@@ -1,0 +1,7 @@
+websockets
+sounddevice
+soundfile
+numpy
+aiohttp
+certifi
+pyyaml

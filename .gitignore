@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.mypy_cache/
+.pytest_cache/
+
+# Docker
+*.log
+tts_models/  # Stored models will be ignored
+
+# macOS
+.DS_Store
+
+.env
+docker-compose.local.yml
+
+data/
+tts_models/
+apps/tts-service/models/
+apps/tts-service/data/
+venv-client/

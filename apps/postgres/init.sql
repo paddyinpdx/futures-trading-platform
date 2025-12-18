@@ -1,0 +1,165 @@
+-- Keryx Trading Validation Schema
+-- Automatically run on first container startup
+
+-- Levels from indicators (KDLI, MPKL, etc.)
+CREATE TABLE IF NOT EXISTS levels (
+    id SERIAL PRIMARY KEY,
+    timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    ticker VARCHAR(20) NOT NULL,
+    name VARCHAR(30) NOT NULL,
+    price DECIMAL(10,2) NOT NULL,
+    source VARCHAR(20),
+    display_name VARCHAR(100)
+);
+CREATE INDEX IF NOT EXISTS idx_levels_lookup ON levels (ticker, name, timestamp DESC);
+
+
+-- Zones (FVGs, order blocks, etc.)
+CREATE TABLE IF NOT EXISTS zones (
+    id SERIAL PRIMARY KEY,
+    timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    ticker VARCHAR(20) NOT NULL,
+    name VARCHAR(30) NOT NULL,
+    top_price DECIMAL(10,2) NOT NULL,
+    bottom_price DECIMAL(10,2) NOT NULL,
+    invalidated_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_zones_lookup ON zones (ticker, name, timestamp DESC);
+
+CREATE TABLE IF NOT EXISTS option_quotes (
+    id SERIAL PRIMARY KEY,
+    timestamp TIMESTAMPTZ NOT NULL,
+    symbol VARCHAR(50),
+    option_type VARCHAR(4) NOT NULL,
+    strike DECIMAL(10,2) NOT NULL,
+    underlying_price DECIMAL(10,2) NOT NULL,
+    bid DECIMAL(10,2),
+    ask DECIMAL(10,2),
+    mid DECIMAL(10,2),
+    last DECIMAL(10,2),
+    delta DECIMAL(10,4),
+    gamma DECIMAL(10,4),
+    theta DECIMAL(10,4),
+    vega DECIMAL(10,4),
+    iv DECIMAL(10,4),
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_quotes_timestamp ON option_quotes(timestamp);
+CREATE INDEX IF NOT EXISTS idx_quotes_strike_type ON option_quotes(strike, option_type);
+CREATE INDEX IF NOT EXISTS idx_quotes_symbol ON option_quotes(symbol);
+
+-- Raw alerts (everything received)
+CREATE TABLE IF NOT EXISTS alerts (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    ticker VARCHAR(20) NOT NULL,
+    source VARCHAR(20),
+    message TEXT NOT NULL,
+    direction VARCHAR(10),
+    confidence INT,
+    price DECIMAL(10,2),
+    alert_type VARCHAR(20) NOT NULL DEFAULT 'signal'
+);
+CREATE INDEX IF NOT EXISTS idx_alerts_time ON alerts (ticker, timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_alerts_type ON alerts (alert_type, timestamp DESC);
+
+-- Theoretical trades
+CREATE TABLE IF NOT EXISTS trades (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    alert_id UUID REFERENCES alerts(id),
+    
+    -- Entry
+    opened_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    ticker VARCHAR(20) NOT NULL,
+    direction VARCHAR(10) NOT NULL,
+    entry_price DECIMAL(10,2) NOT NULL,
+    confidence INT NOT NULL,
+
+    max_drawdown_pct DECIMAL(10,2) DEFAULT 0,
+    tags TEXT DEFAULT '',
+    peak_pnl_pct DECIMAL(10,2) DEFAULT 0,
+    management_mode VARCHAR(20),
+    action VARCHAR(20),
+    action_reason TEXT,
+
+    -- Option simulation
+    option_type VARCHAR(4) NOT NULL,
+    strike DECIMAL(10,2) NOT NULL,
+    entry_option_price DECIMAL(10,2) NOT NULL,
+    entry_delta DECIMAL(5,3),
+    entry_time_value DECIMAL(10,2),
+    
+    -- Targets
+    breakeven_triggered BOOLEAN NOT NULL DEFAULT false,
+    profit_target_pct DECIMAL(5,2),
+    stop_loss_pct DECIMAL(5,2) NOT NULL,
+    
+    -- Exit (filled when closed)
+    closed_at TIMESTAMPTZ,
+    exit_price DECIMAL(10,2),
+    exit_option_price DECIMAL(10,2),
+    exit_reason VARCHAR(20),
+
+    -- Results
+    underlying_pnl DECIMAL(10,2),
+    option_pnl_pct DECIMAL(10,2),
+    option_pnl_dollars DECIMAL(10,2),
+    
+    -- Status
+    status VARCHAR(10) DEFAULT 'open'
+);
+CREATE INDEX IF NOT EXISTS idx_trades_open ON trades (status, ticker) WHERE status = 'open';
+CREATE INDEX IF NOT EXISTS idx_trades_time ON trades (opened_at DESC);
+
+-- FVG Zones table
+CREATE TABLE IF NOT EXISTS fvg_zones (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    ticker VARCHAR(20) NOT NULL,
+    direction VARCHAR(10) NOT NULL,  -- 'bullish' or 'bearish'
+    top DECIMAL(10,2) NOT NULL,
+    bottom DECIMAL(10,2) NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    filled BOOLEAN NOT NULL DEFAULT FALSE,
+    filled_at TIMESTAMPTZ,
+    source VARCHAR(50) DEFAULT 'indicator'
+);
+
+CREATE INDEX idx_fvg_zones_active ON fvg_zones(ticker, filled, created_at);
+
+-- Daily summaries
+CREATE TABLE IF NOT EXISTS daily_reports (
+    id SERIAL PRIMARY KEY,
+    report_date DATE NOT NULL UNIQUE,
+    total_trades INT,
+    wins INT,
+    losses INT,
+    breakevens INTEGER DEFAULT 0,
+    win_rate DECIMAL(5,2),
+    total_pnl_pct DECIMAL(10,2),
+    total_pnl_dollars DECIMAL(10,2),
+    avg_win_pct DECIMAL(10,2),
+    avg_loss_pct DECIMAL(10,2),
+    profit_factor DECIMAL(10,2),
+    largest_win_pct DECIMAL(10,2),
+    largest_loss_pct DECIMAL(10,2),
+    generated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+
+-- Price snapshots for outcome tracking
+CREATE TABLE IF NOT EXISTS price_snapshots (
+    id SERIAL PRIMARY KEY,
+    timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    ticker VARCHAR(20) NOT NULL,
+    price DECIMAL(10,2) NOT NULL,
+    source VARCHAR(20) DEFAULT 'indicator'
+);
+CREATE INDEX IF NOT EXISTS idx_price_snapshots ON price_snapshots (ticker, timestamp DESC);
+
+
+-- Confirm initialization
+DO $$
+BEGIN
+    RAISE NOTICE 'Keryx database initialized successfully';
+END $$;

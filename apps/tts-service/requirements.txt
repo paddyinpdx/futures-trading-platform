@@ -1,0 +1,21 @@
+# apps/tts-service/requirements.txt
+fastapi
+uvicorn[standard]
+websockets
+requests
+
+# TTS and Audio Processing Libraries
+numpy
+pydub
+soundfile
+kokoro-onnx
+onnxruntime
+asyncpg>=0.29.0
+pyyaml>=6.0
+pytz>=2024.1
+
+websockets>=10.4
+requests>=2.31.0
+
+# Optional - for database storage
+psycopg2-binary>=2.9.9

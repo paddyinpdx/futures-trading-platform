@@ -1,0 +1,870 @@
+"""
+Trading Engine for Keryx
+
+Manages simulated 0DTE option trades based on indicator signals.
+Handles trade entry, exit logic, P&L tracking, and daily reporting.
+
+Now supports live Schwab data via options_service with simulator fallback.
+"""
+
+import asyncio
+import logging
+from datetime import datetime, date, time, timedelta
+from decimal import Decimal
+from typing import Optional
+from uuid import UUID
+import pytz
+
+import asyncpg
+from options_simulator import ZeroDTESimulator, OptionQuote
+from logger import log_info, log_debug, log_error, log_warning
+
+
+class TradingEngine:
+    """
+    Manages simulated options trades.
+
+    Flow:
+    1. Signal arrives with confidence score
+    2. If confidence >= threshold, open simulated trade
+    3. Monitor price updates, check stop/target based on management mode
+    4. Close trade when target/stop hit or at EOD
+    5. Generate daily report
+
+    Uses live Schwab data when available, falls back to simulator.
+    """
+
+    def __init__(self, db_pool: asyncpg.Pool, config: dict, options_service=None):
+        """
+        Initialize trading engine.
+
+        Args:
+            db_pool: asyncpg connection pool
+            config: Trading configuration dict
+            options_service: Optional OptionsService for live data
+        """
+        self.db = db_pool
+        self.config = config
+        self.tz = pytz.timezone(config.get("timezone", "America/Los_Angeles"))
+
+        # Live options service (if available)
+        self.options_service = options_service
+
+        # Initialize option simulator (fallback)
+        sim_config = config.get("simulation", {})
+        self.simulator = ZeroDTESimulator(
+            base_extrinsic=sim_config.get("base_extrinsic", 4.00),
+            strike_interval=sim_config.get("strike_interval", 5)
+        )
+
+        # Parse times
+        self.eod_close_time = self._parse_time(config.get("eod_close_time", "12:59"))
+        self.market_open = self._parse_time(config.get("market_open", "06:30"))
+        self.market_close = self._parse_time(config.get("market_close", "13:00"))
+        self.last_entry_time = self._parse_time(config.get("last_entry_time", "12:30"))
+
+        # Management modes
+        self.default_mode = config.get("default_mode", "runner")
+        self.modes = config.get("modes", {})
+
+        log_info(f"TradingEngine initialized: min_confidence={config.get('min_confidence')}, "
+                 f"default_mode={self.default_mode}")
+
+    def _parse_time(self, time_str: str) -> time:
+        """Parse HH:MM string to time object."""
+        parts = time_str.split(":")
+        return time(int(parts[0]), int(parts[1]))
+
+    def _now(self) -> datetime:
+        """Get current time in configured timezone."""
+        return datetime.now(self.tz)
+
+    def _current_time(self) -> time:
+        """Get current time (just time component)."""
+        return self._now().time()
+
+    def is_trading_enabled(self) -> bool:
+        """Check if trading is enabled."""
+        return self.config.get("enabled", False)
+
+    def is_market_hours(self) -> bool:
+        """Check if within market hours."""
+        current = self._current_time()
+        return self.market_open <= current < self.market_close
+
+    def is_past_eod_close(self) -> bool:
+        """Check if past EOD close time."""
+        return self._current_time() >= self.eod_close_time
+
+    def is_past_last_entry(self) -> bool:
+        """Check if past last entry time (no new trades)."""
+        return self._current_time() >= self.last_entry_time
+
+    def get_mode_config(self, mode_name: str = None) -> dict:
+        """Get configuration for a management mode."""
+        mode = mode_name or self.default_mode
+        return self.modes.get(mode, {})
+
+    def get_available_modes(self) -> list:
+        """Get list of available management modes."""
+        return list(self.modes.keys())
+
+    # =========================================================================
+    # Option Quote Helpers (Live or Simulated)
+    # =========================================================================
+
+    def _get_option_quote(
+        self,
+        underlying: Decimal,
+        strike: Decimal,
+        option_type: str,
+        current_time: time
+    ) -> OptionQuote:
+        """
+        Get option quote from live service or simulator.
+        """
+        if self.options_service and self.options_service.is_streaming:
+            try:
+                opt = self.options_service.get_option(
+                    strike=float(strike),
+                    option_type=option_type,
+                    underlying=float(underlying),
+                )
+
+                if opt.price > 0:
+                    log_debug(f"Using LIVE quote: {strike} {option_type} @ ${opt.price:.2f}")
+
+                    return OptionQuote(
+                        option_type=option_type,
+                        strike=strike,
+                        underlying_price=Decimal(str(opt.underlying_price)),
+                        price=opt.price,
+                        intrinsic=self._calc_intrinsic(opt.underlying_price, strike, option_type),
+                        extrinsic=opt.price - self._calc_intrinsic(opt.underlying_price, strike, option_type),
+                        delta=opt.delta or Decimal("0"),
+                        minutes_to_expiry=opt.minutes_to_expiry or self.simulator.minutes_to_expiry(current_time),
+                    )
+            except Exception as e:
+                log_warning(f"Live quote failed, falling back to simulator: {e}")
+
+        log_debug(f"Using SIMULATED quote: {strike} {option_type}")
+        return self.simulator.price_option(underlying, strike, option_type, current_time)
+
+    def _get_atm_quote(
+        self,
+        underlying: Decimal,
+        direction: str,
+        current_time: time
+    ) -> OptionQuote:
+        """
+        Get ATM quote from live service or simulator.
+        """
+        if self.options_service and self.options_service.is_streaming:
+            try:
+                opt = self.options_service.get_atm_option(float(underlying), direction)
+
+                if opt.price > 0:
+                    log_debug(f"Using LIVE ATM quote: {opt.strike} {opt.option_type} @ ${opt.price:.2f}")
+
+                    strike = Decimal(str(opt.strike))
+                    return OptionQuote(
+                        option_type=opt.option_type,
+                        strike=strike,
+                        underlying_price=Decimal(str(opt.underlying_price)),
+                        price=opt.price,
+                        intrinsic=self._calc_intrinsic(opt.underlying_price, strike, opt.option_type),
+                        extrinsic=opt.price - self._calc_intrinsic(opt.underlying_price, strike, opt.option_type),
+                        delta=opt.delta or Decimal("0"),
+                        minutes_to_expiry=opt.minutes_to_expiry or self.simulator.minutes_to_expiry(current_time),
+                    )
+            except Exception as e:
+                log_warning(f"Live ATM quote failed, falling back to simulator: {e}")
+
+        log_debug(f"Using SIMULATED ATM quote: {direction}")
+        return self.simulator.get_atm_quote(underlying, direction, current_time)
+
+    def _calc_intrinsic(self, underlying, strike, option_type) -> Decimal:
+        """Calculate intrinsic value."""
+        underlying = Decimal(str(underlying))
+        strike = Decimal(str(strike))
+        if option_type == "call":
+            return max(Decimal("0"), underlying - strike)
+        else:
+            return max(Decimal("0"), strike - underlying)
+
+    def is_using_live_data(self) -> bool:
+        """Check if currently using live data."""
+        return self.options_service is not None and self.options_service.is_streaming
+
+    # =========================================================================
+    # Database Operations
+    # =========================================================================
+
+    async def store_alert(self, alert: dict) -> UUID:
+        """Store raw alert in database."""
+        row = await self.db.fetchrow("""
+            INSERT INTO alerts (ticker, source, message, direction, confidence, price, alert_type)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            RETURNING id
+        """,
+            alert.get("ticker"),
+            alert.get("source"),
+            alert.get("message", ""),
+            alert.get("direction"),
+            alert.get("confidence"),
+            Decimal(str(alert["price"])) if alert.get("price") else None,
+            alert.get("alert_type", "signal")
+        )
+        return row["id"]
+
+    async def store_level(self, ticker: str, name: str, price: float, source: str = None, display_name: str = None):
+        """Store a level snapshot only if value changed."""
+        last = await self.db.fetchrow("""
+            SELECT price FROM levels
+            WHERE ticker = $1 AND name = $2
+            ORDER BY timestamp DESC LIMIT 1
+        """, ticker, name)
+
+        if last and float(last["price"]) == price:
+            return
+
+        await self.db.execute("""
+            INSERT INTO levels (ticker, name, price, source, display_name)
+            VALUES ($1, $2, $3, $4, $5)
+        """, ticker, name, Decimal(str(price)), source, display_name)
+
+    async def store_price_snapshot(self, ticker: str, price: float, source: str = "indicator"):
+        """Store price snapshot for outcome tracking."""
+        await self.db.execute("""
+            INSERT INTO price_snapshots (ticker, price, source)
+            VALUES ($1, $2, $3)
+        """, ticker, Decimal(str(price)), source)
+
+    async def store_zone(self, ticker: str, zone_type: str, top: float, bottom: float, source: str = None):
+        """Store a new FVG zone if it doesn't already exist."""
+        if "bull" in zone_type:
+            zone_name = "demand"
+        elif "bear" in zone_type:
+            zone_name = "supply"
+        else:
+            zone_name = zone_type
+
+        existing = await self.db.fetchrow("""
+            SELECT id FROM zones
+            WHERE ticker = $1 AND name = $2
+              AND ABS(top_price - $3) < 0.25
+              AND ABS(bottom_price - $4) < 0.25
+              AND invalidated_at IS NULL
+        """, ticker, zone_name, top, bottom)
+
+        if existing:
+            return
+
+        await self.db.execute("""
+            INSERT INTO zones (ticker, name, top_price, bottom_price)
+            VALUES ($1, $2, $3, $4)
+        """, ticker, zone_name, Decimal(str(top)), Decimal(str(bottom)))
+
+    async def check_zone_fills(self, ticker: str, price: float):
+        """Check if price has tapped any open zones and mark them filled."""
+        filled_zones = await self.db.fetch("""
+            UPDATE zones
+            SET invalidated_at = NOW()
+            WHERE ticker = $1
+              AND invalidated_at IS NULL
+              AND $2 BETWEEN bottom_price AND top_price
+            RETURNING *
+        """, ticker, Decimal(str(price)))
+
+        return [dict(z) for z in filled_zones]
+
+    async def get_open_trades(self, ticker: str = None) -> list:
+        """Get all open trades, optionally filtered by ticker."""
+        if ticker:
+            return await self.db.fetch(
+                "SELECT * FROM trades WHERE status = 'open' AND ticker = $1",
+                ticker
+            )
+        return await self.db.fetch("SELECT * FROM trades WHERE status = 'open'")
+
+    async def update_trade_mode(self, trade_id: UUID, mode: str) -> bool:
+        """Update management mode for a trade."""
+        if mode not in self.modes:
+            return False
+        await self.db.execute(
+            "UPDATE trades SET management_mode = $1 WHERE id = $2",
+            mode, trade_id
+        )
+        return True
+
+    # =========================================================================
+    # Trade Management
+    # =========================================================================
+
+    async def process_signal(self, alert: dict) -> dict:
+        """Process incoming signal and potentially open trade."""
+        alert_id = await self.store_alert(alert)
+
+        if not self.is_trading_enabled():
+            return {"action": "disabled", "alert_id": str(alert_id)}
+
+        if not self.is_market_hours():
+            return {"action": "skip", "reason": "outside market hours", "alert_id": str(alert_id)}
+
+        ticker = alert.get("ticker", "")
+        allowed = self.config.get("allowed_tickers", [])
+        if allowed and ticker not in allowed:
+            return {
+                "action": "skip",
+                "reason": f"ticker {ticker} not in allowed list",
+                "alert_id": str(alert_id)
+            }
+
+        if self.is_past_last_entry():
+            return {"action": "skip", "reason": "past last entry time", "alert_id": str(alert_id)}
+
+        if self.is_past_eod_close():
+            return {"action": "skip", "reason": "past EOD close time", "alert_id": str(alert_id)}
+
+        confidence = alert.get("confidence", 0) or 0
+        min_confidence = self.config.get("min_confidence", 75)
+        if confidence < min_confidence:
+            log_debug(f"Signal confidence {confidence} < threshold {min_confidence}")
+            return {
+                "action": "skip",
+                "reason": f"confidence {confidence} < {min_confidence}",
+                "alert_id": str(alert_id)
+            }
+
+        open_trades = await self.get_open_trades()
+        max_trades = self.config.get("max_open_trades", 1)
+        if len(open_trades) >= max_trades:
+            return {
+                "action": "skip",
+                "reason": f"max open trades ({max_trades}) reached",
+                "alert_id": str(alert_id)
+            }
+
+        trade = await self.open_trade(alert_id, alert)
+        return {
+            "action": "opened",
+            "trade_id": str(trade["id"]),
+            "alert_id": str(alert_id),
+            "trade": trade
+        }
+
+    async def open_trade(self, alert_id: UUID, alert: dict) -> dict:
+        """Open a new simulated trade."""
+        ticker = alert.get("ticker", "SPX")
+        direction = alert.get("direction", "bullish")
+        entry_price = Decimal(str(alert["price"]))
+        confidence = alert.get("confidence", 0)
+        current_time = self._current_time()
+
+        quote = self._get_atm_quote(entry_price, direction, current_time)
+
+        trade_direction = "long"
+        option_type = "call" if direction == "bullish" else "put"
+
+        # Close opposite direction trades before opening new one
+        open_trades = await self.get_open_trades(ticker)
+        opposite_type = "put" if option_type == "call" else "call"
+
+        for trade in open_trades:
+            if trade["option_type"] == opposite_type:
+                exit_quote = self._get_option_quote(
+                    entry_price,
+                    trade["strike"],
+                    trade["option_type"],
+                    current_time
+                )
+                await self.close_trade(
+                    trade["id"],
+                    entry_price,
+                    exit_quote,
+                    "direction_change"
+                )
+                log_info(f"Closed {opposite_type} trade due to direction change to {option_type}")
+
+        # Get mode config
+        mode_name = self.config.get("default_mode", "scalper")
+        modes = self.config.get("modes", {})
+        mode_config = modes.get(mode_name, {})
+
+        # Get targets from mode config
+        profit_target = mode_config.get("profit_target_pct")
+        stop_loss = mode_config.get("stop_loss_pct", 30.0)
+
+        # profit_target can be None for runner mode (no fixed target)
+        profit_target_pct = Decimal(str(profit_target)) if profit_target is not None else None
+        stop_loss_pct = Decimal(str(stop_loss))
+
+        trade = await self.db.fetchrow("""
+                                       INSERT INTO trades (alert_id, ticker, direction, entry_price, confidence,
+                                                           option_type, strike, entry_option_price, entry_delta,
+                                                           entry_time_value,
+                                                           profit_target_pct, stop_loss_pct, management_mode)
+                                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                                       RETURNING *
+                                       """,
+                                       alert_id,
+                                       ticker,
+                                       trade_direction,
+                                       entry_price,
+                                       confidence,
+                                       option_type,
+                                       quote.strike,
+                                       quote.price,
+                                       quote.delta,
+                                       quote.extrinsic,
+                                       profit_target_pct,
+                                       stop_loss_pct,
+                                       mode_name
+                                       )
+
+        data_source = "LIVE" if self.is_using_live_data() else "SIM"
+        log_info(
+            f"[{data_source}] Opened trade: {option_type.upper()} {quote.strike} @ ${quote.price:.2f} "
+            f"(underlying: {entry_price}, confidence: {confidence}, mode: {mode_name})"
+        )
+
+        return dict(trade)
+
+    async def check_open_trades(self, ticker: str, current_price: float) -> list:
+        """Check open trades against current price for stop/target based on management mode."""
+        log_debug(f"check_open_trades: ticker={ticker}, price={current_price}")
+
+        open_trades = await self.get_open_trades(ticker)
+        log_debug(f"Found {len(open_trades)} open trades for {ticker}")
+
+        closed = []
+        current_time = self._current_time()
+        now = self._now()
+
+        # Calculate minutes to close for time decay
+        market_close_dt = datetime.combine(date.today(), self.market_close)
+        market_close_dt = self.tz.localize(market_close_dt)
+        minutes_to_close = (market_close_dt - now).total_seconds() / 60
+        scale_out_pct = self.config.get("scale_out_pct", 100)
+
+        for trade in open_trades:
+            entry_option_price = float(trade["entry_option_price"])
+            strike = Decimal(str(trade["strike"]))
+            option_type = trade["option_type"]
+            breakeven_triggered = trade.get("breakeven_triggered", False)
+            peak_pnl = float(trade.get("peak_pnl_pct", 0) or 0)
+
+            # Get mode config for this trade
+            trade_mode = trade.get("management_mode") or self.default_mode
+            mode_config = self.get_mode_config(trade_mode)
+
+            # Get stop/target from trade or mode
+            profit_target = float(trade["profit_target_pct"]) if trade["profit_target_pct"] else None
+            stop_loss = float(trade["stop_loss_pct"])
+
+            # Get current option price
+            quote = self._get_option_quote(
+                Decimal(str(current_price)),
+                strike,
+                option_type,
+                current_time
+            )
+            current_option_price = float(quote.price)
+
+            # Calculate P&L
+            pnl_pct = ((current_option_price - entry_option_price) / entry_option_price) * 100
+
+            # Track peak P&L
+            if pnl_pct > peak_pnl:
+                peak_pnl = pnl_pct
+                await self.db.execute(
+                    "UPDATE trades SET peak_pnl_pct = $1 WHERE id = $2",
+                    Decimal(str(peak_pnl)), trade["id"]
+                )
+
+            # Track max drawdown
+            current_drawdown = float(trade.get("max_drawdown_pct", 0) or 0)
+            if pnl_pct < current_drawdown:
+                await self.db.execute(
+                    "UPDATE trades SET max_drawdown_pct = $1 WHERE id = $2",
+                    Decimal(str(pnl_pct)), trade["id"]
+                )
+
+            # === BREAKEVEN LOGIC ===
+            be_config = mode_config.get("breakeven", {})
+            be_enabled = be_config.get("enabled", False)
+            be_trigger = be_config.get("trigger_pct", 25.0)
+            be_lock = be_config.get("lock_pct", 2.0)
+
+            if be_enabled and not breakeven_triggered and pnl_pct >= be_trigger:
+                breakeven_triggered = True
+                await self.db.execute(
+                    "UPDATE trades SET breakeven_triggered = TRUE WHERE id = $1",
+                    trade["id"]
+                )
+                log_info(f"🔒 Breakeven triggered for {option_type.upper()} {strike} at {pnl_pct:.1f}%")
+
+            # === TRAILING STOP LOGIC ===
+            trail_config = mode_config.get("trailing", {})
+            trail_enabled = trail_config.get("enabled", False)
+            trail_trigger = trail_config.get("trigger_pct", 30.0)
+            trail_pct = trail_config.get("trail_pct", 15.0)
+
+            trailing_stop = None
+            if trail_enabled and peak_pnl >= trail_trigger:
+                trailing_stop = peak_pnl - trail_pct
+
+            # === TIME DECAY GUARD ===
+            time_config = mode_config.get("time_decay", {})
+            time_enabled = time_config.get("enabled", False)
+            time_start = time_config.get("start_minutes", 30)
+            time_final_stop = time_config.get("final_stop_pct", 10)
+
+            time_adjusted_stop = None
+            if time_enabled and minutes_to_close <= time_start:
+                # Linear interpolation from current stop to final stop
+                progress = 1 - (minutes_to_close / time_start)  # 0 at start, 1 at close
+                time_adjusted_stop = stop_loss - (stop_loss - time_final_stop) * progress
+
+            # === DETERMINE EFFECTIVE STOP ===
+            effective_stop = -stop_loss  # Default
+
+            if be_enabled and breakeven_triggered:
+                effective_stop = -be_lock
+
+            if trailing_stop is not None and trailing_stop > effective_stop:
+                effective_stop = trailing_stop
+
+            if time_adjusted_stop is not None:
+                time_stop_value = -time_adjusted_stop
+                if time_stop_value > effective_stop:
+                    effective_stop = time_stop_value
+
+            # === CHECK EXIT CONDITIONS ===
+            exit_reason = None
+
+            # Scale out: close at 100% if multiple positions open
+            if len(open_trades) > 1 and pnl_pct >= scale_out_pct:
+                exit_reason = "scale_out"
+
+            # Check fixed target (if set)
+            elif profit_target is not None and pnl_pct >= profit_target:
+                exit_reason = "target"
+
+            # Check trailing stop
+            elif trailing_stop is not None and pnl_pct <= trailing_stop:
+                exit_reason = "trailing_stop"
+
+            # Check fixed target (if set)
+            if profit_target is not None and pnl_pct >= profit_target:
+                exit_reason = "target"
+
+            # Check trailing stop
+            elif trailing_stop is not None and pnl_pct <= trailing_stop:
+                exit_reason = "trailing_stop"
+
+            # Check time decay stop
+            elif time_adjusted_stop is not None and pnl_pct <= -time_adjusted_stop:
+                exit_reason = "time_decay"
+
+            # Check breakeven stop
+            elif be_enabled and breakeven_triggered and pnl_pct <= -be_lock:
+                exit_reason = "breakeven"
+
+            # Check regular stop
+            elif pnl_pct <= -stop_loss:
+                exit_reason = "stop_loss"
+
+            if exit_reason:
+                closed_trade = await self.close_trade(
+                    trade["id"],
+                    Decimal(str(current_price)),
+                    quote,
+                    exit_reason
+                )
+                closed.append(closed_trade)
+
+        return closed
+
+    async def close_trade(
+        self,
+        trade_id: UUID,
+        exit_underlying: Decimal,
+        exit_quote: OptionQuote,
+        reason: str
+    ) -> dict:
+        """Close an open trade."""
+        trade = await self.db.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
+
+        underlying_pnl = exit_underlying - trade["entry_price"]
+        option_pnl = exit_quote.price - trade["entry_option_price"]
+        option_pnl_pct = round((option_pnl / trade["entry_option_price"] * 100)) if trade["entry_option_price"] > 0 else Decimal("0")
+        option_pnl_dollars = option_pnl * 100
+
+        updated = await self.db.fetchrow("""
+            UPDATE trades
+            SET closed_at = NOW(),
+                exit_price = $1,
+                exit_option_price = $2,
+                exit_reason = $3,
+                underlying_pnl = $4,
+                option_pnl_pct = $5,
+                option_pnl_dollars = $6,
+                status = 'closed'
+            WHERE id = $7
+            RETURNING *
+        """,
+            exit_underlying,
+            exit_quote.price,
+            reason,
+            underlying_pnl,
+            option_pnl_pct,
+            option_pnl_dollars,
+            trade_id
+        )
+
+        data_source = "LIVE" if self.is_using_live_data() else "SIM"
+        log_info(
+            f"[{data_source}] Closed trade ({reason}): {trade['option_type'].upper()} {trade['strike']} "
+            f"@ ${exit_quote.price:.2f} (P&L: {option_pnl_pct:+.1f}%, ${option_pnl_dollars:+.2f})",
+            "💰" if option_pnl_pct > 0 else "📉"
+        )
+
+        return dict(updated)
+
+    async def close_all_eod(self, current_price: float) -> list:
+        """Close all open trades at end of day using settlement."""
+        current_price = Decimal(str(current_price))
+        expiry_time = self.market_close
+        closed_trades = []
+
+        open_trades = await self.db.fetch("SELECT * FROM trades WHERE status = 'open'")
+
+        for trade in open_trades:
+            exit_quote = self._get_option_quote(
+                underlying=current_price,
+                strike=trade["strike"],
+                option_type=trade["option_type"],
+                current_time=expiry_time
+            )
+
+            result = await self.close_trade(
+                trade["id"],
+                current_price,
+                exit_quote,
+                "settlement"
+            )
+            closed_trades.append(result)
+
+        if closed_trades:
+            log_info(f"Settlement: Closed {len(closed_trades)} positions at intrinsic value")
+
+        return closed_trades
+
+    async def close_risky_eod_positions(self, current_price: float) -> list:
+        """Close positions near expiry that aren't sufficiently ITM."""
+        risk_config = self.config.get("eod_risk_close", {})
+        if not risk_config.get("enabled", False):
+            return []
+
+        minutes_before = risk_config.get("minutes_before_close", 1)
+        risk_time = (datetime.combine(date.today(), self.market_close) -
+                     timedelta(minutes=minutes_before)).time()
+
+        current = self._current_time()
+        if current < risk_time:
+            return []
+
+        current_price_dec = Decimal(str(current_price))
+        min_itm = Decimal(str(risk_config.get("min_itm_points", 5.0)))
+        closed = []
+
+        open_trades = await self.get_open_trades()
+
+        for trade in open_trades:
+            strike = trade["strike"]
+            option_type = trade["option_type"]
+
+            if option_type == "call":
+                itm_amount = current_price_dec - strike
+            else:
+                itm_amount = strike - current_price_dec
+
+            if itm_amount < min_itm:
+                exit_quote = self._get_option_quote(
+                    current_price_dec,
+                    strike,
+                    option_type,
+                    current
+                )
+
+                result = await self.close_trade(
+                    trade["id"],
+                    current_price_dec,
+                    exit_quote,
+                    "eod_risk"
+                )
+                closed.append(result)
+                log_info(
+                    f"Closed {option_type} {strike} for EOD risk management "
+                    f"({itm_amount:.1f} pts ITM, need {min_itm})"
+                )
+
+        return closed
+
+    # =========================================================================
+    # Reporting
+    # =========================================================================
+
+    async def generate_daily_report(self, report_date: date = None) -> dict:
+        """Generate daily trading report."""
+        if report_date is None:
+            report_date = date.today()
+
+        trades = await self.db.fetch("""
+                                     SELECT *
+                                     FROM trades
+                                     WHERE DATE(opened_at AT TIME ZONE $1) = $2
+                                       AND status = 'closed'
+                                     """, str(self.tz), report_date)
+
+        if not trades:
+            return {
+                "date": report_date.isoformat(),
+                "total_trades": 0,
+                "message": "No trades today"
+            }
+
+        # Categorize trades
+        wins = [t for t in trades if t["option_pnl_pct"] > 0]
+        breakevens = [t for t in trades if t["exit_reason"] == "breakeven"]
+        losses = [t for t in trades if t["option_pnl_pct"] <= 0 and t["exit_reason"] != "breakeven"]
+
+        total_pnl_pct = sum(t["option_pnl_pct"] for t in trades)
+        total_pnl_dollars = sum(t["option_pnl_dollars"] for t in trades)
+
+        # Avg win/loss excludes breakevens
+        avg_win = sum(t["option_pnl_pct"] for t in wins) / len(wins) if wins else Decimal("0")
+        avg_loss = sum(t["option_pnl_pct"] for t in losses) / len(losses) if losses else Decimal("0")
+
+        # Profit factor based on wins vs actual losses
+        gross_wins = sum(t["option_pnl_pct"] for t in wins)
+        gross_losses = abs(sum(t["option_pnl_pct"] for t in losses))
+        profit_factor = round(float(gross_wins / gross_losses), 2) if gross_losses > 0 else 999.99
+
+        # Win rate excludes breakevens (wins / decisions that weren't scratched)
+        decisions = len(wins) + len(losses)
+        win_rate = round(100 * len(wins) / decisions) if decisions > 0 else 0
+
+        report = {
+            "date": report_date.isoformat(),
+            "total_trades": len(trades),
+            "wins": len(wins),
+            "losses": len(losses),
+            "breakevens": len(breakevens),
+            "total_pnl_pct": round(float(total_pnl_pct)),
+            "total_pnl_dollars": round(float(total_pnl_dollars)),
+            "win_rate": win_rate,
+            "avg_win_pct": round(float(avg_win)),
+            "avg_loss_pct": round(float(avg_loss)),
+            "profit_factor": profit_factor,
+            "largest_win_pct": round(float(max(t["option_pnl_pct"] for t in trades))),
+            "largest_loss_pct": round(float(min(t["option_pnl_pct"] for t in trades))),
+        }
+
+        await self.db.execute("""
+                              INSERT INTO daily_reports (report_date, total_trades, wins, losses, breakevens, win_rate,
+                                                         total_pnl_pct, total_pnl_dollars, avg_win_pct, avg_loss_pct,
+                                                         profit_factor, largest_win_pct, largest_loss_pct)
+                              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                              ON CONFLICT (report_date) DO UPDATE SET total_trades      = $2,
+                                                                      wins              = $3,
+                                                                      losses            = $4,
+                                                                      breakevens        = $5,
+                                                                      win_rate          = $6,
+                                                                      total_pnl_pct     = $7,
+                                                                      total_pnl_dollars = $8,
+                                                                      avg_win_pct       = $9,
+                                                                      avg_loss_pct      = $10,
+                                                                      profit_factor     = $11,
+                                                                      largest_win_pct   = $12,
+                                                                      largest_loss_pct  = $13,
+                                                                      generated_at      = NOW()
+                              """,
+                              report_date,
+                              report["total_trades"],
+                              report["wins"],
+                              report["losses"],
+                              report["breakevens"],
+                              Decimal(str(report["win_rate"])),
+                              Decimal(str(report["total_pnl_pct"])),
+                              Decimal(str(report["total_pnl_dollars"])),
+                              Decimal(str(report["avg_win_pct"])),
+                              Decimal(str(report["avg_loss_pct"])),
+                              Decimal(str(report["profit_factor"])),
+                              Decimal(str(report["largest_win_pct"])),
+                              Decimal(str(report["largest_loss_pct"]))
+                              )
+
+        log_info(
+            f"Daily report: {report['total_trades']} trades, "
+            f"{report['win_rate']}% win rate, "
+            f"{report['breakevens']} breakevens, "
+            f"${report['total_pnl_dollars']:+.2f} P&L"
+        )
+
+        return report
+
+    # =========================================================================
+    # TTS Formatting
+    # =========================================================================
+
+    def format_report_for_tts(self, report: dict) -> str:
+        """Format daily report for TTS announcement."""
+        if report.get("total_trades", 0) == 0:
+            return "No trades completed today."
+
+        pnl_word = "profit" if report["total_pnl_dollars"] >= 0 else "loss"
+
+        be_text = f"{report['breakevens']} breakeven, " if report.get('breakevens', 0) > 0 else ""
+
+        return (
+            f"Daily summary. {report['total_trades']} trades. "
+            f"{report['wins']} wins, {report['losses']} losses, {be_text}"
+            f"{report['win_rate']:.0f} percent win rate. "
+            f"Total {pnl_word}: {abs(report['total_pnl_dollars']):.0f} dollars. "
+            f"Profit factor: {report['profit_factor']:.1f}."
+        )
+
+    def format_trade_open_for_tts(self, trade: dict) -> str:
+        """Format trade open for TTS announcement."""
+        mode = trade.get("management_mode", self.default_mode)
+        return (
+            f"Opened {trade['option_type']} at {trade['strike']:.0f} strike "
+            f"for {trade['entry_option_price']:.2f} dollars. "
+            f"Confidence {trade['confidence']}. Mode {mode}."
+        )
+
+    def format_trade_close_for_tts(self, trade: dict) -> str:
+        """Format trade close for TTS announcement."""
+        pnl_word = "profit" if trade["option_pnl_dollars"] >= 0 else "loss"
+        reason_map = {
+            "target": "target hit",
+            "stop_loss": "stop loss",
+            "breakeven": "breakeven stop",
+            "trailing_stop": "trailing stop",
+            "time_decay": "time decay stop",
+            "eod_close": "end of day",
+            "eod_risk": "E O D risk close",
+            "settlement": "settlement",
+            "direction_change": "direction change",
+            "manual": "manually closed"
+        }
+        reason_text = reason_map.get(trade["exit_reason"], trade["exit_reason"])
+
+        return (
+            f"Closed {trade['option_type']} at {trade['strike']:.0f}. "
+            f"{reason_text}. "
+            f"{abs(trade['option_pnl_pct']):.0f} percent {pnl_word}. "
+            f"{abs(trade['option_pnl_dollars']):.0f} dollars."
+        )

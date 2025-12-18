@@ -1,0 +1,163 @@
+# Keryx Trading Configuration
+
+trading:
+  enabled: true
+
+  allowed_tickers:
+    - "MES1!"
+    - "ES1!"
+    - "SPX"
+
+  # Minimum enriched confidence to open a trade
+  min_confidence: 75
+
+  # Timing
+  timezone: "America/Los_Angeles"
+  market_open: "06:30"      # RTH open (PT)
+  market_close: "13:00"     # SPX 0DTE expiry (PT)
+  eod_close_time: "12:59"   # Close all positions by this time
+  last_entry_time: "12:50"  # No new trades after this time
+
+  # Default management mode (can be overridden per-trade)
+  default_mode: "runner"
+
+  # Management modes
+  modes:
+    # Quick scalps - fixed target/stop
+    scalper:
+      profit_target_pct: 100
+      stop_loss_pct: 50
+      breakeven:
+        enabled: false
+      trailing:
+        enabled: false
+      time_decay:
+        enabled: false
+
+    # Let winners run - no fixed target, breakeven protection
+    runner:
+      profit_target_pct: null  # No fixed target - only closes on reversal or EOD
+      stop_loss_pct: 30
+      breakeven:
+        enabled: true
+        trigger_pct: 25
+        lock_pct: 5
+      trailing:
+        enabled: false
+      time_decay:
+        enabled: true
+        start_minutes: 30      # Start tightening 30 min before close
+        final_stop_pct: 10     # Tighten stop to 10% at close
+
+    # Trail profits - lock in gains as they grow
+    trailing:
+      profit_target_pct: null
+      stop_loss_pct: 30
+      breakeven:
+        enabled: true
+        trigger_pct: 20
+        lock_pct: 2
+      trailing:
+        enabled: true
+        trigger_pct: 30   # Start trailing after 30% profit
+        trail_pct: 15     # Always trail 15% behind peak
+      time_decay:
+        enabled: true
+        start_minutes: 30
+        final_stop_pct: 10
+
+    # Aggressive - tight stops, trail everything
+    aggressive:
+      profit_target_pct: null
+      stop_loss_pct: 20
+      breakeven:
+        enabled: true
+        trigger_pct: 15
+        lock_pct: 5
+      trailing:
+        enabled: true
+        trigger_pct: 25
+        trail_pct: 10
+      time_decay:
+        enabled: true
+        start_minutes: 45
+        final_stop_pct: 5
+
+  # 0DTE option simulation parameters
+  simulation:
+    base_extrinsic: 13.00
+    strike_interval: 5
+
+  # Risk management
+  eod_risk_close:
+    enabled: true
+    minutes_before_close: 1
+    min_itm_points: 5.0
+
+# Limits
+  max_open_trades: 3
+  scale_out_pct: 100  # Take profit on one when multiple positions open
+
+  # TTS announcements
+  announce_trades: true
+  announce_report: true
+
+# Enrichment rules
+enrichment:
+  enabled: false
+  threshold: 75
+
+  rules:
+    near_support:
+      direction: bullish
+      levels: ["prior_rth_low", "val", "on_low"]
+      max_distance: 5.0
+      side: above
+      adjustment: 10
+
+    into_resistance:
+      direction: bullish
+      levels: ["prior_rth_high", "vah", "on_high"]
+      max_distance: 5.0
+      side: below
+      adjustment: -15
+
+    near_vwap:
+      levels: ["vwap"]
+      max_distance: 3.0
+      adjustment: 5
+
+    near_poc:
+      levels: ["poc"]
+      max_distance: 3.0
+      adjustment: 5
+
+# Level name mappings
+level_names:
+  sett: settlement
+  ph: prior_rth_high
+  pl: prior_rth_low
+  phb: prior_halfback
+  po: prior_rth_open
+  onh: on_high
+  onl: on_low
+  onhb: on_halfback
+  vwap: vwap
+  dhb: developing_halfback
+  rthh: rth_high
+  rthl: rth_low
+  vah: vah
+  poc: poc
+  val: val
+  vpoc1: vpoc_1121
+  vpoc2: vpoc_1125
+  vpoc3: vpoc_1029
+  vpoc4: vpoc_1103
+  misc1: single_prints_top
+  misc2: single_prints_bottom
+  misc3: single_prints_top_2
+
+# Logging
+logging:
+  level: INFO
+  trade_debug: true

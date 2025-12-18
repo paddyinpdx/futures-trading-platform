@@ -1,0 +1,1825 @@
+import uvicorn
+import asyncio
+import json
+import io
+import numpy as np
+import pytz
+import struct
+import time
+import os
+import re
+import traceback
+from datetime import datetime, timedelta, time as dt_time, date
+from decimal import Decimal
+from typing import Optional
+from uuid import UUID
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from websockets.server import serve as ws_serve
+from websockets import WebSocketServerProtocol
+import soundfile as sf
+import asyncpg
+import yaml
+from kokoro_onnx import Kokoro
+import onnxruntime as rt
+
+from logger import log_info, log_debug, log_error, log_warning
+from notify import notify
+from schwab_auth import router as schwab_router
+from options_service import OptionsService, QUOTES_TABLE_SQL
+from trading_engine import TradingEngine
+from alert_parser import is_data_alert, parse_data_alert, parse_signal_alert, extract_price_from_message
+from enrichment import EnrichmentEngine
+from spx_options_provider import SPXOptionsProvider
+
+DEBUG = os.getenv("DEBUG", "false").lower() in ("true", "1", "yes")
+
+db_pool: Optional[asyncpg.Pool] = None
+trading_engine: Optional[TradingEngine] = None
+
+# --- Configuration ---
+WS_PORT = 8001
+WS_HOST = "0.0.0.0"
+MODEL_PATH = "./models/kokoro-v1.0.onnx"
+VOICES_PATH = "./models/voices-v1.0.bin"
+SAMPLE_RATE = 24000
+
+# Voice configuration
+# See https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX#voicessamples
+DEFAULT_VOICE = "af_sarah"
+VOICE_BULLISH = "af_heart"
+VOICE_BEARISH = "am_onyx"
+
+# How to speak acronyms
+# - Value is None: speak as a word ("VWAP" → "vwap")
+# - Value is str: expand to phrase ("VAH" → "Value Area High")
+# - Not in dict: spell out ("EMA" → "E M A")
+ACRONYM_SPEECH = {
+    # Speak as words
+    "VWAP": None,
+    "POC": None,
+
+    # Expand to phrases
+    "DZ": "Demand Zone",
+    "SZ": "Supply Zone",
+    "VAH": "Value Area High",
+    "VAL": "Value Area Low",
+    "ONH": "Overnight High",
+    "ONL": "Overnight Low",
+    "HOD": "High of Day",
+    "LOD": "Low of Day",
+    "ATH": "All-Time High",
+    "ATL": "All-Time Low",
+}
+
+ws_server_task = None
+
+async def get_db_pool():
+    """Lazy database connection - connects on first use."""
+    global db_pool, trading_engine, options_service
+
+    if db_pool is not None:
+        return db_pool
+
+    database_url = os.environ.get("DATABASE_URL")
+    if not database_url:
+        return None
+
+    try:
+        db_pool = await asyncpg.create_pool(database_url, min_size=1, max_size=5)
+
+        # Initialize options service FIRST
+        options_service = OptionsService(
+            token_file="/app/data/schwab_tokens.json",
+            db_pool=db_pool,
+        )
+        await options_service.start()
+
+        # Then trading engine with options_service
+        trading_engine = TradingEngine(db_pool, config.get("trading", {}), options_service)
+
+        log_info("✅ Database connected, trading engine initialized")
+        return db_pool
+    except Exception as e:
+        log_error(f"Database connection failed: {e}")
+        return None
+
+def normalize_for_speech(text: str) -> str:
+    """Convert text to more speakable format."""
+    result = text
+
+    # 1. DECIMAL NUMBERS: "2.5" → "2 point 5"
+    result = re.sub(r'(\d+)\.(\d+)', r'\1 point \2', result)
+
+    # 2. PERCENTAGES: "50%" → "50 percent"
+    result = re.sub(r'(\d+)%', r'\1 percent', result)
+
+    # 3. DOLLAR AMOUNTS: "$500" → "500 dollars"
+    result = re.sub(r'\$(\d+(?:,\d{3})*(?:\.\d{2})?)', r'\1 dollars', result)
+
+    # 4. TIMEFRAMES: "5m" → "5 minutes", "1h" → "1 hour"
+    timeframe_map = {
+        's': ('second', 'seconds'),
+        'm': ('minute', 'minutes'),
+        'h': ('hour', 'hours'),
+        'd': ('day', 'days'),
+        'w': ('week', 'weeks'),
+    }
+
+    def expand_timeframe(match):
+        num = match.group(1)
+        unit = match.group(2).lower()
+        if unit in timeframe_map:
+            singular, plural = timeframe_map[unit]
+            return f"{num} {singular if num == '1' else plural}"
+        return match.group(0)
+
+    result = re.sub(r'\b(\d+)([smhdw])\b', expand_timeframe, result, flags=re.IGNORECASE)
+
+    # 5. TICKER SYMBOLS: "MES1!" → "M E S 1!", "NQ1" → "N Q 1"
+    # Requires numbers to distinguish from acronyms like VWAP
+    def space_ticker(match):
+        letters = match.group(1)
+        numbers = match.group(2)
+        punct = match.group(3) or ""
+        spaced_letters = " ".join(letters)
+        return f"{spaced_letters} {numbers}{punct}"
+
+    result = re.sub(r'\b([A-Z]{2,})(\d+)([!?]?)\b', space_ticker, result)
+
+    # 6. ACRONYMS: Expand, preserve, or spell out
+    def transform_acronym(match):
+        acronym = match.group(0)
+        if acronym in ACRONYM_SPEECH:
+            expansion = ACRONYM_SPEECH[acronym]
+            return acronym if expansion is None else expansion
+        return " ".join(acronym)  # Spell out unknown acronyms
+
+    result = re.sub(r'\b[A-Z]{2,}\b', transform_acronym, result)
+
+    # 7. LARGE NUMBERS: "1234" → "12 34", "12345" → "12 3 45"
+    def phoneticize_number(match):
+        num = match.group(0)
+        n = len(num)
+        if n <= 3:
+            return num
+
+        num_groups = (n + 1) // 2
+        has_single = n % 2 == 1
+        single_pos = num_groups // 2 if has_single else -1
+
+        parts = []
+        idx = 0
+        for group_idx in range(num_groups):
+            if group_idx == single_pos and has_single:
+                parts.append(num[idx])
+                idx += 1
+            else:
+                parts.append(num[idx:idx + 2])
+                idx += 2
+
+        return " ".join(parts)
+
+    result = re.sub(r'\b\d{4,}\b', phoneticize_number, result)
+
+    # 8. LETTER-NUMBER COMBOS: "R1" → "R 1", "S2" → "S 2"
+    result = re.sub(r'\b([A-Z])(\d+)\b', r'\1 \2', result)
+
+    # 9. COMMON SYMBOLS
+    result = result.replace("&", " and ")
+    result = result.replace("+", " plus ")
+    result = result.replace("->", " to ")
+    result = result.replace("=>", " implies ")
+
+    # 10. CLEAN UP: Collapse multiple spaces
+    result = re.sub(r'\s+', ' ', result).strip()
+
+    return result
+
+
+# Icons configuration
+ICON_INFO = "ℹ️"
+ICON_BULLISH = "🟢"
+ICON_BEARISH = "🔴"
+ICON_SIGNAL = "💥"
+ICON_OPPOSITE_BODY = "⇅"
+ICON_MOMENTUM_UP = "⬆"
+ICON_MOMENTUM_DOWN = "⬇"
+ICON_MOVING_AVG = "📈"
+ICON_GOLDEN_CROSS = "✨"
+ICON_DEATH_CROSS = "💀"
+ICON_LEVEL = "📏"
+ICON_VWAP = "〰️"
+ICON_COOLING = "❄️"
+ICON_HEATING = "🌡️"
+ICON_TREND_BULLISH = "📈"
+ICON_TREND_BEARISH = "📉"
+ICON_SQUEEZE_BULLISH = "🚀📈"
+ICON_SQUEEZE_BEARISH = "🚀📉"
+ICON_BREAKOUT = "🚀"
+ICON_QUIET = "😴"
+ICON_WARNING = "⚠️"
+ICON_CHOP = "🔪"
+ICON_EXHAUSTION = "😮‍💨"
+ICON_CONVICTION = "💪"
+ICON_EMERGING = "⚡"
+ICON_APPROACH = "📍"
+ICON_BOUNCE = "↩️"
+ICON_BREAK = "💔"
+ICON_RECLAIM = "🔄"
+
+def select_icons(message: str) -> str:
+    """
+    Select icons based on message content.
+    Returns concatenated icons string for logging.
+    """
+    msg_lower = message.lower()
+    icons = []
+
+    # 1. Direction detection (always first if present)
+    is_bullish = "bullish" in msg_lower
+    is_bearish = "bearish" in msg_lower
+
+    if is_bullish:
+        icons.append(ICON_BULLISH)
+    elif is_bearish:
+        icons.append(ICON_BEARISH)
+
+    # 2. Keyword-based icons (order matters for readability)
+
+    # Signal
+    if "signal" in msg_lower:
+        icons.append(ICON_SIGNAL)
+
+    if "emerging" in msg_lower:
+        icons.append(ICON_EMERGING)
+
+    # 2. Level alert types
+    if "approaching" in msg_lower:
+        icons.append(ICON_APPROACH)
+
+    if "bounced" in msg_lower:
+        icons.append(ICON_BOUNCE)
+
+    if "broke above" in msg_lower or "broke below" in msg_lower:
+        icons.append(ICON_BREAK)
+
+    if "reclaimed" in msg_lower or "false break" in msg_lower:
+        icons.append(ICON_RECLAIM)
+
+    # Opposite body
+    if "opposite body" in msg_lower:
+        icons.append(ICON_OPPOSITE_BODY)
+
+    # Momentum / Pin bar (directional arrow)
+    if "momentum" in msg_lower or "pin bar" in msg_lower:
+        icons.append(ICON_MOMENTUM_UP if is_bullish else ICON_MOMENTUM_DOWN)
+
+    # Moving averages (EMA/SMA) - but not if trend/trending (same icon)
+    if ("ema" in msg_lower or "sma" in msg_lower) and "trend" not in msg_lower:
+        icons.append(ICON_MOVING_AVG)
+
+    # Golden cross
+    if "golden cross" in msg_lower:
+        icons.append(ICON_GOLDEN_CROSS)
+
+    # Death cross
+    if "death cross" in msg_lower:
+        icons.append(ICON_DEATH_CROSS)
+
+    if "dominant" in msg_lower:
+        icons.append(ICON_CONVICTION)
+
+    if "conviction" in msg_lower:
+        icons.append(ICON_CONVICTION)
+
+    # Levels: VAH, POC, VAL, RTH, Settlement
+    level_keywords = ["vah", "poc", "val", " rth", "settlement"]
+    if any(kw in msg_lower for kw in level_keywords):
+        icons.append(ICON_LEVEL)
+
+    # VWAP
+    if "vwap" in msg_lower:
+        icons.append(ICON_VWAP)
+
+    # Cooling
+    if "cooling" in msg_lower:
+        icons.append(ICON_COOLING)
+
+    # Heating
+    if "heating" in msg_lower:
+        icons.append(ICON_HEATING)
+
+    # Trend / Trending
+    if "trend" in msg_lower:
+        if "bullish" in msg_lower:
+            icons.append(ICON_TREND_BULLISH)
+        if "bearish" in msg_lower:
+            icons.append(ICON_TREND_BEARISH)
+
+    # Breakout
+    if "breakout" in msg_lower:
+        icons.append(ICON_BREAKOUT)
+
+    if "squeeze releasing bullish" in msg_lower:
+        icons.append(ICON_SQUEEZE_BULLISH)
+
+    if "squeeze releasing bearish" in msg_lower:
+        icons.append(ICON_SQUEEZE_BEARISH)
+
+    # Quiet
+    if "quiet" in msg_lower:
+        icons.append(ICON_QUIET)
+
+    # Warning
+    if "warning" in msg_lower:
+        icons.append(ICON_WARNING)
+
+    # Chop / Choppy
+    if "chop" in msg_lower:
+        icons.append(ICON_CHOP)
+
+    # Exhaustion
+    if "exhaustion" in msg_lower or "exhausted" in msg_lower:
+        icons.append(ICON_EXHAUSTION)
+
+    # 3. Default to info icon only if nothing else matched
+    if not icons:
+        icons.append(ICON_INFO)
+
+    return "".join(icons)
+
+
+def select_voice(message: str, requested_voice: str = None) -> str:
+    """Select voice based on message content or explicit request."""
+    if requested_voice:
+        return requested_voice
+
+    msg_lower = message.lower()
+    if "bullish" in msg_lower:
+        return VOICE_BULLISH
+    if "bearish" in msg_lower:
+        return VOICE_BEARISH
+
+    return DEFAULT_VOICE
+
+
+def load_config() -> dict:
+    """Load trading configuration from YAML file."""
+    config_paths = [
+        "/config/trading.yml",
+        "./config/trading.yml",
+    ]
+    for path in config_paths:
+        if os.path.exists(path):
+            with open(path) as f:
+                config = yaml.safe_load(f)
+                log_info(f"Loaded config from {path}")
+                return config
+    log_info("No config file found, using defaults", "⚠️")
+    return {"trading": {"enabled": False}}
+
+config = load_config()
+
+
+# --- Global State ---
+app = FastAPI()
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    """Catch unhandled exceptions and notify."""
+    error_msg = f"{type(exc).__name__}: {str(exc)[:100]}"
+    log_error(f"Unhandled exception on {request.url.path}: {error_msg}")
+
+    # Notify via TTS (but not for every little thing)
+    critical_paths = ["/webhook/alert", "/eod", "/trades"]
+    if any(request.url.path.startswith(p) for p in critical_paths):
+        notify(f"Server error: {type(exc).__name__}")
+
+    return JSONResponse(
+        status_code=500,
+        content={"error": error_msg, "path": request.url.path}
+    )
+
+active_websockets = set()
+kokoro_tts: Kokoro = None
+
+
+# --- WebSocket Handling ---
+async def audio_websocket_handler(websocket: WebSocketServerProtocol):
+    """Handles new WebSocket connections."""
+    active_websockets.add(websocket)
+    log_debug(f"Client connected: {websocket.remote_address}")
+    try:
+        await websocket.wait_closed()
+    finally:
+        active_websockets.remove(websocket)
+        log_debug(f"Client disconnected: {websocket.remote_address}")
+
+
+# --- TradingView Webhook Endpoint ---
+@app.post("/webhook/alert")
+async def receive_tradingview_alert(request: Request):
+    """Receives the HTTP POST request from TradingView."""
+    try:
+        payload = await request.json()
+    except json.JSONDecodeError:
+        payload = {"message": (await request.body()).decode("utf-8")}
+
+    message = payload.get("message", "")
+    if not message:
+        return {"status": "error", "message": "No message provided"}
+
+    # Route based on message type
+    if is_data_alert(message):
+        return await handle_data_alert(message)
+    else:
+        return await handle_signal_alert(message, payload)
+
+
+"""
+Updated handle_data_alert() for main.py
+
+Replace the existing handle_data_alert function with this version.
+It adds handlers for:
+- "level" type (MA, RVW, DVW single-level updates)
+- "price" type (SPX price updates for trade management)
+- "zone" type (FVG zones)
+"""
+
+
+async def handle_data_alert(message: str) -> dict:
+    """Handle data alert (levels, zones, prices) - no TTS."""
+    log_debug(f"DEBUG raw message: {message}")
+    parsed = parse_data_alert(message, config.get("level_names", {}))
+
+    if not parsed:
+        return {"status": "ok", "type": "data", "error": "parse failed"}
+
+    source = parsed.get("source", "unknown")
+    ticker = parsed.get("ticker", "unknown")
+    alert_type = parsed["type"]
+
+    # Log with relevant data for each type
+    if alert_type == "price":
+        log_debug(f"PRICE {ticker} @ {parsed['price']}", "📊")
+    elif alert_type == "level":
+        log_debug(f"LEVEL {ticker} | {parsed.get('display_name', parsed['name'])} @ {parsed['price']}", "📊")
+    elif alert_type == "levels":
+        count = len(parsed.get('levels', {}))
+        log_debug(f"LEVELS {ticker} | {count} from {source}", "📊")
+    elif alert_type == "zone":
+        zone_type = parsed.get('zone_type', 'unknown')
+        log_debug(f"ZONE {ticker} | {zone_type} {parsed.get('bottom_price')} - {parsed.get('top_price')}", "📊")
+    # Handle batch zone updates (FVGBATCH)
+    if parsed["type"] == "zones":
+        zones = parsed.get("zones", [])
+        stored = 0
+        for zone in zones:
+            await trading_engine.store_zone(
+                ticker,
+                zone["zone_type"],
+                zone["top_price"],
+                zone["bottom_price"],
+                source
+            )
+            stored += 1
+
+        log_info(f"ZONES {ticker} | {stored} FVG zones from {source}", "📊")
+        return {"status": "ok", "type": "zones", "count": stored}
+    else:
+        log_debug(f"{alert_type.upper()} from {source} | {ticker}", "📊")
+
+    await get_db_pool()
+
+    if not trading_engine:
+        return {"status": "ok", "type": "data", "trading": "disabled"}
+
+    # Handle batch level updates (KDL/MPL/STATIC/DYNAMIC)
+    if parsed["type"] == "levels":
+        for name, price in parsed.get("levels", {}).items():
+            await trading_engine.store_level(ticker, name, price, source)
+
+        if parsed.get("current_price"):
+            await trading_engine.store_price_snapshot(ticker, parsed["current_price"])
+
+        log_debug(f"Stored {len(parsed.get('levels', {}))} levels for {ticker}")
+        return {"status": "ok", "type": "levels", "count": len(parsed.get("levels", {}))}
+
+    # Handle single level updates (MA/RVW/DVW)
+    if parsed["type"] == "level":
+        name = parsed["name"]
+        price = parsed["price"]
+        display_name = parsed.get("display_name", name)
+
+        await trading_engine.store_level(ticker, name, price, source, display_name)
+
+        log_debug(f"Stored {source} level: {display_name} = {price}")
+        return {"status": "ok", "type": "level", "name": name, "price": price}
+
+    # Handle price updates (PRICE - triggers trade management)
+    if parsed["type"] == "price":
+        price = parsed["price"]
+        timeframe = parsed.get("timeframe", "1m")
+
+        await trading_engine.store_price_snapshot(ticker, price, source)
+
+        # Only check trades on SPX price updates
+        if ticker == "SPX":
+            current_time = datetime.now(trading_engine.tz).time()
+
+            # Check stops/targets
+            closed = await trading_engine.check_open_trades(ticker, price)
+
+            # Check EOD risk close (12:59)
+            risk_closed = await trading_engine.close_risky_eod_positions(price)
+            closed.extend(risk_closed)
+
+            # Auto-settlement at market close (13:00)
+            if current_time >= trading_engine.market_close:
+                settled = await trading_engine.close_all_eod(price)
+                closed.extend(settled)
+
+            log_debug(f"Checked SPX trades at {price}, closed {len(closed)}")
+
+            # Announce closed trades
+            for trade in closed:
+                msg = trading_engine.format_trade_close_for_tts(trade)
+                icons = select_icons(msg)
+                voice = select_voice(msg)
+                asyncio.create_task(process_and_broadcast_alert(msg, voice, icons))
+
+        return {"status": "ok", "type": "price", "ticker": ticker, "price": price, "timeframe": timeframe}
+
+    # Handle zone updates (FVG)
+    if parsed["type"] == "zone":
+        zone_type = parsed.get("zone_type", "unknown")
+        top = parsed.get("top_price")
+        bottom = parsed.get("bottom_price")
+
+        await trading_engine.store_zone(ticker, zone_type, top, bottom, source)
+
+        log_info(f"ZONE {ticker} | {zone_type} {bottom} - {top}", "📊")
+        return {"status": "ok", "type": "zone", "zone_type": zone_type}
+
+    return {"status": "ok", "type": parsed["type"]}
+
+
+async def handle_signal_alert(message: str, payload: dict) -> dict:
+    """Handle signal alert - TTS + potential trade."""
+    # Parse signal
+    parsed = parse_signal_alert(message)
+
+    # Override with payload values if present
+    if payload.get("ticker"):
+        parsed["ticker"] = payload["ticker"]
+    if payload.get("direction"):
+        parsed["direction"] = payload["direction"]
+    if payload.get("confidence"):
+        parsed["confidence"] = int(payload["confidence"])
+    if payload.get("price"):
+        parsed["price"] = float(payload["price"])
+
+    if not parsed.get("price"):
+        parsed["price"] = extract_price_from_message(message)
+
+    requested_voice = payload.get("voice")
+    voice = select_voice(message, requested_voice)
+    icons = select_icons(message)
+
+    log_info(f"Alert Received: {message} (voice: {voice})", icons)
+
+    # Broadcast TTS
+    asyncio.create_task(process_and_broadcast_alert(message, voice, icons))
+
+    # Process for trading
+    trade_result = {"action": "skipped", "reason": "trading disabled or missing data"}
+
+    await get_db_pool()
+
+    if trading_engine and parsed.get("direction") and parsed.get("price"):
+        alert = {
+            "ticker": parsed.get("ticker", "SPX"),
+            "source": parsed.get("source"),
+            "message": message,
+            "direction": parsed["direction"],
+            "confidence": parsed.get("confidence", 0),
+            "price": parsed["price"],
+            "alert_type": "signal"
+        }
+
+        trade_result = await trading_engine.process_signal(alert)
+
+    if trade_result.get("action") == "opened":
+        trade = trade_result.get("trade", {})
+        msg = trading_engine.format_trade_open_for_tts(trade)
+        asyncio.create_task(process_and_broadcast_alert(msg, voice, "🎯"))
+
+    if trade_result.get("action") == "opened":
+        log_info(f"Trade opened: {trade_result.get('trade_id')}", "🎯")
+    elif DEBUG:
+        log_debug(f"Trade skipped: {trade_result.get('reason')}")
+
+    return {"status": "ok", "parsed": parsed, "trade": trade_result}
+
+# --- Core TTS Streaming Logic ---
+async def process_and_broadcast_alert(alert_text: str, voice: str = DEFAULT_VOICE, icons: str = ICON_INFO):
+    """
+    Generates full WAV audio (using soundfile) and broadcasts it.
+    """
+    if not kokoro_tts:
+        log_info("Model not loaded. Cannot generate audio.", "⚠️")
+        return
+
+    start_time = time.time()
+
+    # Normalize for TTS pronunciation
+    phrase_to_synthesize = normalize_for_speech(alert_text)
+
+    try:
+        full_audio_samples = []
+        log_debug(f"Normalized text: {phrase_to_synthesize}")
+        log_debug(f"Starting TTS generation with voice '{voice}'")
+
+        audio_stream = kokoro_tts.create_stream(
+            phrase_to_synthesize,
+            voice=voice,
+            speed=1.0
+        )
+        async for samples, sr in audio_stream:
+            full_audio_samples.append(samples)
+
+        if not full_audio_samples:
+            log_info("TTS stream yielded no samples.", "⚠️")
+            return
+
+        log_debug(f"Collected {len(full_audio_samples)} audio chunks")
+
+        final_audio_samples = np.concatenate(full_audio_samples)
+
+        wav_io = io.BytesIO()
+        sf.write(wav_io, final_audio_samples, SAMPLE_RATE, format='WAV')
+        wav_io.seek(0)
+        audio_bytes = wav_io.getvalue()
+
+        log_debug(f"WAV buffer generated: {len(audio_bytes)} bytes")
+
+    except Exception as e:
+        log_error(f"CRITICAL ERROR in TTS Generation: {e}")
+        traceback.print_exc()
+        return
+
+    # CREATE HEADER AND FINAL PAYLOAD
+    text_header = json.dumps({"text": alert_text, "format": "WAV", "voice": voice}).encode("utf-8")
+    header_payload = struct.pack('>I', len(text_header)) + text_header
+    final_payload_to_send = header_payload + audio_bytes
+
+    # STREAM TO ALL ACTIVE CLIENTS
+    if not active_websockets:
+        log_info("No clients connected to receive audio.", "⚠️")
+        return
+
+    broadcast_tasks = [ws.send(final_payload_to_send) for ws in active_websockets]
+    await asyncio.gather(*broadcast_tasks, return_exceptions=True)
+
+    end_time = time.time()
+    log_info(f"Broadcast complete ({end_time - start_time:.2f}s): {alert_text[:50]}...", icons)
+
+app.include_router(schwab_router)
+options_service: OptionsService = None
+
+@app.get("/status")
+async def status():
+    """Service status."""
+    return {
+        "status": "running",
+        "tts_available": kokoro_tts is not None,
+        "database_connected": db_pool is not None,
+        "trading_enabled": trading_engine.is_trading_enabled() if trading_engine else False,
+        "connected_clients": len(active_websockets),
+    }
+
+
+@app.get("/trades")
+async def get_trades():
+    """Get open trades."""
+    if not trading_engine:
+        return {"error": "Trading not initialized"}
+    trades = await trading_engine.get_open_trades()
+    return {"open_trades": [dict(t) for t in trades], "count": len(trades)}
+
+
+@app.post("/trades/from-alert/{alert_id}")
+async def open_trade_from_alert(alert_id: str):
+    """
+    Manually trigger a trade from an existing alert.
+    Bypasses confidence threshold and max trades check.
+    """
+    await get_db_pool()
+
+    if not trading_engine:
+        return {"error": "Trading engine not initialized"}
+
+    try:
+        alert_uuid = UUID(alert_id)
+    except ValueError:
+        return {"error": "Invalid alert_id format"}
+
+    # Fetch the alert
+    alert = await db_pool.fetchrow(
+        "SELECT * FROM alerts WHERE id = $1",
+        alert_uuid
+    )
+
+    if not alert:
+        return {"error": "Alert not found"}
+
+    if not alert["direction"]:
+        return {"error": "Alert has no direction (not a signal alert)"}
+
+    if not alert["price"]:
+        return {"error": "Alert has no price"}
+
+    # Check if trade already exists for this alert
+    existing = await db_pool.fetchrow(
+        "SELECT id FROM trades WHERE alert_id = $1",
+        alert_uuid
+    )
+
+    if existing:
+        return {"error": "Trade already exists for this alert", "trade_id": str(existing["id"])}
+
+    # Open the trade
+    trade = await trading_engine.open_trade(alert_uuid, {
+        "ticker": alert["ticker"],
+        "direction": alert["direction"],
+        "price": float(alert["price"]),
+        "confidence": alert["confidence"] or 0
+    })
+
+    # Announce via TTS
+    msg = trading_engine.format_trade_open_for_tts(trade)
+    voice = select_voice(msg)
+    asyncio.create_task(process_and_broadcast_alert(msg, voice, "🎯"))
+
+    return {
+        "status": "opened",
+        "trade_id": str(trade["id"]),
+        "alert_id": alert_id,
+        "direction": alert["direction"],
+        "strike": float(trade["strike"]),
+        "entry_option_price": float(trade["entry_option_price"])
+    }
+
+
+@app.patch("/trades/{trade_id}/mode")
+async def update_trade_mode(trade_id: str, request: Request):
+    """
+    Change management mode of an open trade.
+
+    Body: {"mode": "runner"} or {"mode": "scalper"} etc.
+    """
+    await get_db_pool()
+
+    if not trading_engine:
+        return {"error": "Trading engine not initialized"}
+
+    try:
+        trade_uuid = UUID(trade_id)
+    except ValueError:
+        return {"error": "Invalid trade_id format"}
+
+    data = await request.json()
+    new_mode = data.get("mode")
+
+    if not new_mode:
+        return {"error": "mode is required"}
+
+    # Validate mode exists in config
+    available_modes = config.get("trading", {}).get("modes", {}).keys()
+    if new_mode not in available_modes:
+        return {"error": f"Invalid mode. Available: {list(available_modes)}"}
+
+    # Check trade exists and is open
+    trade = await db_pool.fetchrow(
+        "SELECT * FROM trades WHERE id = $1",
+        trade_uuid
+    )
+
+    if not trade:
+        return {"error": "Trade not found"}
+
+    if trade["status"] != "open":
+        return {"error": "Trade is not open", "status": trade["status"]}
+
+    # Update mode
+    await db_pool.execute(
+        "UPDATE trades SET management_mode = $1 WHERE id = $2",
+        new_mode, trade_uuid
+    )
+
+    log_info(f"Trade {trade_id} mode changed to {new_mode}", "⚙️")
+
+    return {
+        "status": "ok",
+        "trade_id": trade_id,
+        "previous_mode": trade.get("management_mode"),
+        "new_mode": new_mode
+    }
+
+@app.post("/trades/{trade_id}/close")
+async def close_trade_manually(trade_id: str):
+    """
+    Manually close an open trade.
+    """
+    await get_db_pool()
+
+    if not trading_engine:
+        return {"error": "Trading engine not initialized"}
+
+    try:
+        trade_uuid = UUID(trade_id)
+    except ValueError:
+        return {"error": "Invalid tradeId format"}
+
+    # Fetch the trade
+    trade = await db_pool.fetchrow(
+        "SELECT * FROM trades WHERE id = $1",
+        trade_uuid
+    )
+
+    if not trade:
+        return {"error": "Trade not found"}
+
+    if trade["status"] != "open":
+        return {"error": "Trade is not open", "status": trade["status"]}
+
+    # Get current price
+    latest_price = await db_pool.fetchrow("""
+                                          SELECT price
+                                          FROM price_snapshots
+                                          WHERE ticker = 'SPX'
+                                          ORDER BY timestamp DESC
+                                          LIMIT 1
+                                          """)
+
+    if not latest_price:
+        return {"error": "No current price available"}
+
+    current_price = Decimal(str(latest_price["price"]))
+    current_time = trading_engine._current_time()
+
+    # Get exit quote
+    exit_quote = trading_engine._get_option_quote(
+        current_price,
+        trade["strike"],
+        trade["option_type"],
+        current_time
+    )
+
+    # Close the trade
+    closed = await trading_engine.close_trade(
+        trade_uuid,
+        current_price,
+        exit_quote,
+        "manual"
+    )
+
+    # Announce via TTS
+    msg = trading_engine.format_trade_close_for_tts(closed)
+    voice = select_voice(msg)
+    asyncio.create_task(process_and_broadcast_alert(msg, voice, select_icons(msg)))
+
+    return {
+        "status": "closed",
+        "trade_id": trade_id,
+        "exit_reason": "manual",
+        "exit_price": float(current_price),
+        "exit_option_price": float(exit_quote.price),
+        "pnl_pct": float(closed["option_pnl_pct"]),
+        "pnl_dollars": float(closed["option_pnl_dollars"])
+    }
+
+
+@app.post("/trades/close-all")
+async def close_all_trades_manually():
+    """
+    Manually close all open trades.
+    """
+    await get_db_pool()
+
+    if not trading_engine:
+        return {"error": "Trading engine not initialized"}
+
+    # Get current price
+    latest_price = await db_pool.fetchrow("""
+        SELECT price
+        FROM price_snapshots
+        WHERE ticker = 'SPX'
+        ORDER BY timestamp DESC
+        LIMIT 1
+    """)
+
+    if not latest_price:
+        return {"error": "No current price available"}
+
+    current_price = Decimal(str(latest_price["price"]))
+    current_time = trading_engine._current_time()
+
+    # Get all open trades
+    trades = await trading_engine.get_open_trades()
+
+    if not trades:
+        return {"status": "ok", "message": "No open trades", "closed": 0}
+
+    closed_trades = []
+
+    for trade in trades:
+        # Get exit quote
+        exit_quote = trading_engine._get_option_quote(
+            current_price,
+            trade["strike"],
+            trade["option_type"],
+            current_time
+        )
+
+        # Close the trade
+        closed = await trading_engine.close_trade(
+            trade["id"],
+            current_price,
+            exit_quote,
+            "manual"
+        )
+
+        closed_trades.append({
+            "trade_id": str(trade["id"]),
+            "option_type": trade["option_type"],
+            "strike": float(trade["strike"]),
+            "pnl_pct": float(closed["option_pnl_pct"]),
+            "pnl_dollars": float(closed["option_pnl_dollars"])
+        })
+
+        # Announce via TTS
+        msg = trading_engine.format_trade_close_for_tts(closed)
+        voice = select_voice(msg)
+        asyncio.create_task(process_and_broadcast_alert(msg, voice, select_icons(msg)))
+
+    total_pnl = sum(t["pnl_dollars"] for t in closed_trades)
+
+    return {
+        "status": "closed",
+        "count": len(closed_trades),
+        "total_pnl_dollars": round(total_pnl, 2),
+        "trades": closed_trades
+    }
+
+
+@app.get("/report")
+async def get_report(report_date: str = None):
+    """Get daily report."""
+    if not trading_engine:
+        return {"error": "Trading not initialized"}
+    rd = date.fromisoformat(report_date) if report_date else None
+    return await trading_engine.generate_daily_report(rd)
+
+
+@app.post("/eod")
+async def trigger_eod(request: Request):
+    """Trigger end-of-day close."""
+    if not trading_engine:
+        return {"error": "Trading not initialized"}
+
+    data = {}
+    try:
+        data = await request.json()
+    except:
+        pass
+
+    price = data.get("price")
+    if not price and db_pool:
+        row = await db_pool.fetchrow("SELECT price FROM price_snapshots ORDER BY timestamp DESC LIMIT 1")
+        if row:
+            price = float(row["price"])
+
+    if not price:
+        return {"error": "No price available"}
+
+    closed = await trading_engine.close_all_eod(price)
+    report = await trading_engine.generate_daily_report()
+
+    # Announce report via TTS
+    if trading_engine.config.get("announce_report", True):
+        tts_text = trading_engine.format_report_for_tts(report)
+        notify(tts_text)
+
+    return {"closed": len(closed), "report": report}
+
+
+@app.get("/positions")
+async def get_positions():
+    """Get open positions with current P&L."""
+    await get_db_pool()
+
+    if not trading_engine:
+        return {"error": "Trading not initialized"}
+
+    # Get latest price
+    latest_price = await db_pool.fetchrow("""
+                                          SELECT price, timestamp
+                                          FROM price_snapshots
+                                          WHERE ticker = 'SPX'
+                                          ORDER BY timestamp DESC
+                                          LIMIT 1
+                                          """)
+
+    if not latest_price:
+        return {"error": "No price data available"}
+
+    current_price = float(latest_price["price"])
+    current_time = datetime.now(trading_engine.tz).time()
+
+    trades = await trading_engine.get_open_trades()
+    positions = []
+
+    total_pnl_pct = 0
+    total_pnl_dollars = 0
+
+    for trade in trades:
+        entry_option = float(trade["entry_option_price"])
+        strike = Decimal(str(trade["strike"]))
+        option_type = trade["option_type"]
+
+        # Calculate current option price (uses live data if streaming)
+        quote = trading_engine._get_option_quote(
+            Decimal(str(current_price)),
+            strike,
+            option_type,
+            current_time
+        )
+        current_option = float(quote.price)
+
+        pnl_pct = ((current_option - entry_option) / entry_option) * 100
+        pnl_dollars = (current_option - entry_option) * 100  # x100 for contract
+
+        total_pnl_pct += pnl_pct
+        total_pnl_dollars += pnl_dollars
+
+        # Calculate peak/drawdown in dollars
+        peak_pnl_pct = float(trade.get("peak_pnl_pct", 0) or 0)
+        max_drawdown_pct = float(trade.get("max_drawdown_pct", 0) or 0)
+
+        # Current P&L might exceed stored peak (peak only updates on price snapshots)
+        if pnl_pct > peak_pnl_pct:
+            peak_pnl_pct = pnl_pct
+
+        peak_pnl_dollars = (peak_pnl_pct / 100) * entry_option * 100
+        max_drawdown_dollars = (max_drawdown_pct / 100) * entry_option * 100
+
+        positions.append({
+            "id": str(trade["id"]),
+            "opened_at": trade["opened_at"].isoformat(),
+            "type": trade["option_type"],
+            "strike": float(trade["strike"]),
+            "entry_price": float(trade["entry_price"]),
+            "entry_option_price": entry_option,
+            "current_price": current_price,
+            "current_option_price": round(current_option, 2),
+            "pnl_pct": round(pnl_pct),
+            "pnl_dollars": round(pnl_dollars, 2),
+            "peak_pnl_pct": round(peak_pnl_pct),
+            "peak_pnl_dollars": round(peak_pnl_dollars, 2),
+            "max_drawdown_pct": round(max_drawdown_pct),
+            "max_drawdown_dollars": round(max_drawdown_dollars, 2),
+            "profit_target": float(trade["profit_target_pct"]) if trade["profit_target_pct"] is not None else None,
+            "stop_loss": float(trade["stop_loss_pct"]) if trade["stop_loss_pct"] is not None else None,
+            "breakeven_triggered": trade.get("breakeven_triggered", False),
+            "management_mode": trade.get("management_mode")
+        })
+
+    return {
+        "current_price": current_price,
+        "price_time": latest_price["timestamp"].isoformat(),
+        "open_positions": len(positions),
+        "positions": positions,
+        "total_pnl_pct": round(total_pnl_pct),
+        "total_pnl_dollars": round(total_pnl_dollars, 2)
+    }
+
+
+@app.get("/positions/pnl")
+async def get_positions_pnl():
+    """Get quick P&L summary."""
+    await get_db_pool()
+
+    if not trading_engine:
+        return {"error": "Trading not initialized"}
+
+    # Get latest price
+    latest_price = await db_pool.fetchrow("""
+                                          SELECT price
+                                          FROM price_snapshots
+                                          WHERE ticker = 'SPX'
+                                          ORDER BY timestamp DESC
+                                          LIMIT 1
+                                          """)
+
+    if not latest_price:
+        return {"error": "No price data available"}
+
+    current_price = float(latest_price["price"])
+    current_time = datetime.now(trading_engine.tz).time()
+
+    trades = await trading_engine.get_open_trades()
+
+    if not trades:
+        return {
+            "open_positions": 0,
+            "breakeven_count": 0,
+            "total_pnl_dollars": 0
+        }
+
+    total_pnl_dollars = 0
+    breakeven_count = 0
+
+    for trade in trades:
+        entry_option = float(trade["entry_option_price"])
+        strike = Decimal(str(trade["strike"]))
+        option_type = trade["option_type"]
+
+        if trade.get("breakeven_triggered", False):
+            breakeven_count += 1
+
+        quote = trading_engine._get_option_quote(
+            Decimal(str(current_price)),
+            strike,
+            option_type,
+            current_time
+        )
+        current_option = float(quote.price)
+        pnl_dollars = (current_option - entry_option) * 100
+        total_pnl_dollars += pnl_dollars
+
+    max_drawdown = 0
+    for trade in trades:
+        dd = float(trade.get("max_drawdown_pct", 0) or 0)
+        if dd < max_drawdown:
+            max_drawdown = dd
+
+    return {
+        "open_positions": len(trades),
+        "max_drawdown_pct": round(max_drawdown),
+        "breakeven_count": breakeven_count,
+        "total_pnl_dollars": round(total_pnl_dollars, 2)
+    }
+
+
+@app.post("/backtest")
+async def backtest_day(params: dict):
+    """
+    Backtest a day with alternate trading/enrichment parameters.
+
+    Example:
+    curl -X POST http://localhost:8000/backtest \
+      -H "Content-Type: application/json" \
+      -d '{
+        "date": "2025-12-16",
+        "enrichment": {
+          "enabled": true,
+          "min_confidence": 80,
+          "proximity": {"near_support": 20, "into_resistance": -25}
+        }
+      }'
+    """
+    await get_db_pool()
+
+    if not trading_engine:
+        return {"error": "Trading engine not initialized"}
+
+    # Parse date
+    date_str = params.get("date", date.today().isoformat())
+    try:
+        backtest_date = date.fromisoformat(date_str)
+    except ValueError:
+        return {"error": f"Invalid date format: {date_str}"}
+
+    # Build enrichment config with overrides
+    base_enrichment_config = config.get("enrichment", {})
+    enrichment_override = params.get("enrichment", {})
+    enrichment_config = deep_merge(base_enrichment_config, enrichment_override)
+
+    # Build trading config with overrides
+    profit_target = params.get("profit_target_pct", config.get("profit_target_pct", 50))
+    stop_loss = params.get("stop_loss_pct", config.get("stop_loss_pct", 30))
+    max_open = params.get("max_open_trades", config.get("max_open_trades", 10))
+
+    be_config = params.get("breakeven", config.get("breakeven", {}))
+    be_enabled = be_config.get("enabled", False)
+    be_trigger = be_config.get("trigger_pct", 25)
+    be_lock = be_config.get("lock_pct", 2)
+
+    eod_risk = params.get("eod_risk_close", config.get("eod_risk_close", {}))
+    eod_risk_enabled = eod_risk.get("enabled", False)
+    eod_risk_minutes = eod_risk.get("minutes_before_close", 1)
+    eod_risk_min_itm = eod_risk.get("min_itm_points", 5)
+
+    tz = trading_engine.tz
+
+    # Create enrichment engine with merged config
+    enrichment_engine = EnrichmentEngine(enrichment_config, tz)
+
+    # Load signals
+    signals = await db_pool.fetch("""
+                                  SELECT *
+                                  FROM alerts
+                                  WHERE DATE(received_at AT TIME ZONE $1) = $2
+                                    AND alert_type = 'signal'
+                                    AND direction IS NOT NULL
+                                  ORDER BY received_at
+                                  """, str(tz), backtest_date)
+
+    # Load price snapshots
+    prices = await db_pool.fetch("""
+                                 SELECT price, timestamp
+                                 FROM price_snapshots
+                                 WHERE ticker = 'SPX'
+                                   AND DATE(timestamp AT TIME ZONE $1) = $2
+                                 ORDER BY timestamp
+                                 """, str(tz), backtest_date)
+
+    if not prices:
+        return {"error": f"No price data for {date_str}"}
+
+    # Load all levels for the day (keyed by timestamp for lookup)
+    all_levels = await db_pool.fetch("""
+                                     SELECT name, price, timestamp
+                                     FROM levels
+                                     WHERE ticker = 'SPX'
+                                       AND DATE(timestamp AT TIME ZONE $1) = $2
+                                     ORDER BY timestamp
+                                     """, str(tz), backtest_date)
+
+    # Load FVG zones
+    fvg_zones = await db_pool.fetch("""
+                                    SELECT direction, top, bottom, created_at, filled, filled_at
+                                    FROM fvg_zones
+                                    WHERE ticker = 'SPX'
+                                      AND DATE(created_at AT TIME ZONE $1) = $2
+                                    ORDER BY created_at
+                                    """, str(tz), backtest_date)
+
+    price_timeline = [(p["timestamp"], float(p["price"])) for p in prices]
+
+    def get_levels_at(ts) -> dict:
+        """Get most recent levels at timestamp."""
+        levels = {}
+        for row in all_levels:
+            if row["timestamp"] <= ts:
+                levels[row["name"]] = float(row["price"])
+        return levels
+
+    def get_active_fvgs_at(ts) -> list:
+        """Get active FVG zones at timestamp."""
+        active = []
+        for fvg in fvg_zones:
+            if fvg["created_at"] <= ts:
+                if not fvg["filled"] or (fvg["filled_at"] and fvg["filled_at"] > ts):
+                    active.append({
+                        "direction": fvg["direction"],
+                        "top": float(fvg["top"]),
+                        "bottom": float(fvg["bottom"])
+                    })
+        return active
+
+    def get_price_at(ts):
+        price = None
+        for pts, p in price_timeline:
+            if pts <= ts:
+                price = p
+            else:
+                break
+        return price
+
+    def get_option_price(underlying, strike, option_type, current_time):
+        quote = trading_engine._get_option_quote(
+            Decimal(str(underlying)),
+            Decimal(str(strike)),
+            option_type,
+            current_time
+        )
+        return float(quote.price)
+
+    # Simulation state
+    open_trades = []
+    closed_trades = []
+    trade_log = []
+    skipped_signals = []
+
+    # Process signals
+    for signal in signals:
+        signal_time = signal["received_at"].astimezone(tz)
+        current_time = signal_time.time()
+        direction = signal["direction"]
+        price = float(signal["price"]) if signal["price"] else get_price_at(signal_time)
+
+        if not price:
+            continue
+
+        if current_time < trading_engine.market_open or current_time >= trading_engine.market_close:
+            continue
+
+        if current_time >= trading_engine.eod_close_time:
+            continue
+
+        # Get levels and FVGs at signal time
+        levels = get_levels_at(signal_time)
+        active_fvgs = get_active_fvgs_at(signal_time)
+
+        # Run enrichment
+        enrichment_result = enrichment_engine.process(
+            signal={"direction": direction, "confidence": signal["confidence"] or 50, "price": price},
+            levels=levels,
+            current_price=price,
+            fvg_zones=active_fvgs
+        )
+
+        if enrichment_result.action == "skip":
+            skipped_signals.append({
+                "time": signal_time.isoformat(),
+                "direction": direction,
+                "original_confidence": enrichment_result.original_confidence,
+                "enriched_confidence": enrichment_result.confidence,
+                "reason": enrichment_result.skip_reason,
+                "tags": enrichment_result.tags
+            })
+            trade_log.append(
+                f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - {enrichment_result.skip_reason} (conf: {enrichment_result.original_confidence} -> {enrichment_result.confidence})")
+            continue
+
+        if len(open_trades) >= max_open:
+            continue
+
+        option_type = "call" if direction == "bullish" else "put"
+
+        # Close opposite direction trades
+        opposite_type = "put" if option_type == "call" else "call"
+        for trade in open_trades[:]:
+            if trade["option_type"] == opposite_type:
+                exit_option = get_option_price(price, trade["strike"], trade["option_type"], current_time)
+                pnl_pct = ((exit_option - trade["entry_option"]) / trade["entry_option"]) * 100
+                pnl_dollars = (exit_option - trade["entry_option"]) * 100
+
+                closed_trades.append({
+                    **trade,
+                    "exit_time": signal_time.isoformat(),
+                    "exit_price": price,
+                    "exit_option": round(exit_option, 2),
+                    "exit_reason": "direction_change",
+                    "pnl_pct": round(pnl_pct),
+                    "pnl_dollars": round(pnl_dollars)
+                })
+                open_trades.remove(trade)
+                trade_log.append(
+                    f"{signal_time.strftime('%H:%M')} CLOSE {opposite_type.upper()} {trade['strike']} - direction_change ({pnl_pct:+.0f}%)")
+
+        # Open new trade with enriched parameters
+        strike = trading_engine.simulator.round_to_strike(Decimal(str(price)))
+        entry_option = get_option_price(price, strike, option_type, current_time)
+
+        trade = {
+            "entry_time": signal_time.isoformat(),
+            "direction": direction,
+            "option_type": option_type,
+            "entry_price": price,
+            "strike": float(strike),
+            "entry_option": round(entry_option, 2),
+            "original_confidence": enrichment_result.original_confidence,
+            "enriched_confidence": enrichment_result.confidence,
+            "stop_loss_pct": enrichment_result.stop_loss_pct,
+            "profit_target_pct": enrichment_result.profit_target_pct,
+            "breakeven_triggered": False,
+            "max_drawdown_pct": 0,
+            "tags": enrichment_result.tags
+        }
+        open_trades.append(trade)
+        trade_log.append(
+            f"{signal_time.strftime('%H:%M')} OPEN {option_type.upper()} {strike} @ ${entry_option:.2f} (conf: {enrichment_result.original_confidence} -> {enrichment_result.confidence}, tags: {enrichment_result.tags})")
+
+    # Process price updates (same as before, but use trade-specific stop/target)
+    for ts, price in price_timeline:
+        ts_tz = ts.astimezone(tz)
+        current_time = ts_tz.time()
+
+        if current_time < trading_engine.market_open:
+            continue
+
+        # EOD risk close
+        if eod_risk_enabled:
+            risk_time = (datetime.combine(backtest_date, trading_engine.market_close) -
+                         timedelta(minutes=eod_risk_minutes)).time()
+
+            if current_time >= risk_time and current_time < trading_engine.market_close:
+                for trade in open_trades[:]:
+                    strike = trade["strike"]
+                    option_type = trade["option_type"]
+
+                    if option_type == "call":
+                        itm_amount = price - strike
+                    else:
+                        itm_amount = strike - price
+
+                    if itm_amount < eod_risk_min_itm:
+                        exit_option = get_option_price(price, strike, option_type, current_time)
+                        pnl_pct = ((exit_option - trade["entry_option"]) / trade["entry_option"]) * 100
+                        pnl_dollars = (exit_option - trade["entry_option"]) * 100
+
+                        closed_trades.append({
+                            **trade,
+                            "exit_time": ts_tz.isoformat(),
+                            "exit_price": price,
+                            "exit_option": round(exit_option, 2),
+                            "exit_reason": "eod_risk",
+                            "pnl_pct": round(pnl_pct),
+                            "pnl_dollars": round(pnl_dollars)
+                        })
+                        open_trades.remove(trade)
+                        trade_log.append(
+                            f"{ts_tz.strftime('%H:%M')} CLOSE {trade['option_type'].upper()} {trade['strike']} - EOD risk ({pnl_pct:+.0f}%)")
+
+        # Settlement
+        if current_time >= trading_engine.market_close:
+            for trade in open_trades[:]:
+                exit_option = get_option_price(price, trade["strike"], trade["option_type"],
+                                               trading_engine.market_close)
+                pnl_pct = ((exit_option - trade["entry_option"]) / trade["entry_option"]) * 100
+                pnl_dollars = (exit_option - trade["entry_option"]) * 100
+
+                closed_trades.append({
+                    **trade,
+                    "exit_time": ts_tz.isoformat(),
+                    "exit_price": price,
+                    "exit_option": round(exit_option, 2),
+                    "exit_reason": "settlement",
+                    "pnl_pct": round(pnl_pct),
+                    "pnl_dollars": round(pnl_dollars)
+                })
+                trade_log.append(
+                    f"{ts_tz.strftime('%H:%M')} SETTLE {trade['option_type'].upper()} {trade['strike']} ({pnl_pct:+.0f}%)")
+            open_trades.clear()
+            break
+
+        # Check stops/targets with trade-specific parameters
+        for trade in open_trades[:]:
+            current_option = get_option_price(price, trade["strike"], trade["option_type"], current_time)
+            pnl_pct = ((current_option - trade["entry_option"]) / trade["entry_option"]) * 100
+
+            if pnl_pct < trade["max_drawdown_pct"]:
+                trade["max_drawdown_pct"] = pnl_pct
+
+            # Use trade-specific stop/target
+            trade_stop = trade.get("stop_loss_pct", stop_loss)
+            trade_target = trade.get("profit_target_pct", profit_target)
+
+            if be_enabled and not trade["breakeven_triggered"] and pnl_pct >= be_trigger:
+                trade["breakeven_triggered"] = True
+                trade_log.append(
+                    f"{ts_tz.strftime('%H:%M')} 🔒 BE triggered for {trade['option_type'].upper()} {trade['strike']} at {pnl_pct:.0f}%")
+
+            if be_enabled and trade["breakeven_triggered"]:
+                effective_stop = -be_lock
+            else:
+                effective_stop = -trade_stop
+
+            exit_reason = None
+
+            if pnl_pct >= trade_target:
+                exit_reason = "target"
+            elif pnl_pct <= effective_stop:
+                exit_reason = "breakeven" if trade["breakeven_triggered"] else "stop_loss"
+
+            if exit_reason:
+                pnl_dollars = (current_option - trade["entry_option"]) * 100
+
+                closed_trades.append({
+                    **trade,
+                    "exit_time": ts_tz.isoformat(),
+                    "exit_price": price,
+                    "exit_option": round(current_option, 2),
+                    "exit_reason": exit_reason,
+                    "pnl_pct": round(pnl_pct),
+                    "pnl_dollars": round(pnl_dollars)
+                })
+                open_trades.remove(trade)
+                trade_log.append(
+                    f"{ts_tz.strftime('%H:%M')} CLOSE {trade['option_type'].upper()} {trade['strike']} - {exit_reason} ({pnl_pct:+.0f}%)")
+
+    # Calculate stats
+    if not closed_trades:
+        return {
+            "date": date_str,
+            "params": params,
+            "signals_found": len(signals),
+            "signals_skipped": len(skipped_signals),
+            "trades": 0,
+            "message": "No trades generated",
+            "skipped_signals": skipped_signals[:20],
+            "trade_log": trade_log
+        }
+
+    wins = [t for t in closed_trades if t["pnl_pct"] > 0]
+    losses = [t for t in closed_trades if t["pnl_pct"] <= 0]
+    total_pnl = sum(t["pnl_dollars"] for t in closed_trades)
+
+    gross_wins = sum(t["pnl_pct"] for t in wins) if wins else 0
+    gross_losses = abs(sum(t["pnl_pct"] for t in losses)) if losses else 0
+
+    if gross_losses > 0:
+        profit_factor = round(gross_wins / gross_losses, 2)
+    else:
+        profit_factor = 999.99
+
+    max_drawdown = min(t.get("max_drawdown_pct", 0) for t in closed_trades)
+
+    # Tag analysis
+    tag_stats = {}
+    for trade in closed_trades:
+        for tag in trade.get("tags", []):
+            if tag not in tag_stats:
+                tag_stats[tag] = {"count": 0, "wins": 0, "total_pnl": 0}
+            tag_stats[tag]["count"] += 1
+            if trade["pnl_pct"] > 0:
+                tag_stats[tag]["wins"] += 1
+            tag_stats[tag]["total_pnl"] += trade["pnl_dollars"]
+
+    return {
+        "date": date_str,
+        "params": {
+            "enrichment": enrichment_config,
+            "profit_target_pct": profit_target,
+            "stop_loss_pct": stop_loss,
+            "max_open_trades": max_open,
+            "breakeven": be_config if be_enabled else None,
+            "eod_risk_close": eod_risk if eod_risk_enabled else None
+        },
+        "signals_found": len(signals),
+        "signals_skipped": len(skipped_signals),
+        "trades": len(closed_trades),
+        "wins": len(wins),
+        "losses": len(losses),
+        "win_rate": round(100 * len(wins) / len(closed_trades)),
+        "total_pnl_dollars": round(total_pnl),
+        "avg_win_dollars": round(sum(t["pnl_dollars"] for t in wins) / len(wins)) if wins else 0,
+        "avg_loss_dollars": round(sum(t["pnl_dollars"] for t in losses) / len(losses)) if losses else 0,
+        "profit_factor": profit_factor,
+        "max_drawdown_pct": round(max_drawdown),
+        "tag_analysis": tag_stats,
+        "trade_log": trade_log,
+        "trades_detail": closed_trades,
+        "skipped_signals": skipped_signals[:20]
+    }
+
+
+def deep_merge(base: dict, override: dict) -> dict:
+    """Deep merge two dicts, override takes precedence."""
+    result = base.copy()
+    for key, value in override.items():
+        if key in result and isinstance(result[key], dict) and isinstance(value, dict):
+            result[key] = deep_merge(result[key], value)
+        else:
+            result[key] = value
+    return result
+
+@app.post("/reset")
+async def reset_daily_data(timestamp: int):
+    """
+    Reset all trading data for today.
+
+    Requires a Unix timestamp within 5 seconds of current time to prevent accidental resets.
+
+    Usage: curl -X POST "http://localhost:8000/reset?timestamp=$(date +%s)"
+    """
+    await get_db_pool()
+
+    if not trading_engine:
+        return {"error": "Trading engine not initialized"}
+
+    # Validate timestamp is within 5 seconds
+    current_time = int(time.time())
+    if abs(current_time - timestamp) > 5:
+        return {
+            "error": "Timestamp expired or invalid",
+            "hint": f"Use current timestamp: {current_time}"
+        }
+
+    # Get today's date in trading timezone
+    tz = trading_engine.tz
+    today = datetime.now(tz).date()
+
+    # Delete in order respecting foreign keys
+    trades_deleted = await db_pool.execute("""
+                                           DELETE
+                                           FROM trades
+                                           WHERE DATE(opened_at AT TIME ZONE $1) = $2
+                                           """, str(tz), today)
+
+    alerts_deleted = await db_pool.execute("""
+                                           DELETE
+                                           FROM alerts
+                                           WHERE DATE(timestamp AT TIME ZONE $1) = $2
+                                           """, str(tz), today)
+
+    prices_deleted = await db_pool.execute("""
+                                           DELETE
+                                           FROM price_snapshots
+                                           WHERE DATE(timestamp AT TIME ZONE $1) = $2
+                                           """, str(tz), today)
+
+    levels_deleted = await db_pool.execute("""
+                                           DELETE
+                                           FROM levels
+                                           WHERE DATE(timestamp AT TIME ZONE $1) = $2
+                                           """, str(tz), today)
+
+    reports_deleted = await db_pool.execute("""
+                                            DELETE
+                                            FROM daily_reports
+                                            WHERE report_date = $1
+                                            """, today)
+
+    return {
+        "status": "reset complete",
+        "date": today.isoformat(),
+        "deleted": {
+            "trades": trades_deleted,
+            "alerts": alerts_deleted,
+            "price_snapshots": prices_deleted,
+            "levels": levels_deleted,
+            "daily_reports": reports_deleted
+        }
+    }
+
+
+@app.get("/schwab/test-stream")
+async def test_stream():
+    """Quick test to verify Schwab streaming works."""
+    provider = SPXOptionsProvider(
+        token_file="/app/data/schwab_tokens.json"
+    )
+
+    # Just fetch current SPX price and symbols (no streaming yet)
+    price = provider._get_spx_price()
+    symbols = provider._get_option_symbols()
+
+    return {
+        "spx_price": price,
+        "symbol_count": len(symbols),
+        "sample_symbols": symbols[:5]
+    }
+
+
+@app.get("/options/status")
+async def options_status():
+    await get_db_pool()  # Ensure initialized
+    return {
+        "streaming": options_service.is_streaming if options_service else False,
+        "market_open": options_service.is_market_open if options_service else False,
+        "underlying": options_service.underlying_price if options_service else 0,
+        "quotes_cached": len(options_service._quotes) if options_service else 0,
+    }
+
+
+# --- Startup Hook for WebSocket Server ---
+@app.on_event("startup")
+async def startup_event():
+    global kokoro_tts
+
+    log_debug("startup_event starting")
+
+    # Load TTS model
+    log_debug("Loading Kokoro model...")
+    try:
+        session = rt.InferenceSession(MODEL_PATH, providers=['CPUExecutionProvider'])
+        kokoro_tts = Kokoro.from_session(session, VOICES_PATH)
+        log_debug("Kokoro loaded successfully")
+    except Exception as e:
+        log_error(f"Kokoro failed: {e}")
+        traceback.print_exc()
+        kokoro_tts = None
+
+    # Start WebSocket server
+    log_debug(f"Starting WebSocket server on port {WS_PORT}")
+
+    async def run_ws_server():
+        try:
+            async with ws_serve(audio_websocket_handler, WS_HOST, WS_PORT):
+                log_debug(f"WebSocket server running on {WS_HOST}:{WS_PORT}")
+                await asyncio.Future()
+        except Exception as e:
+            log_error(f"WebSocket server failed: {e}")
+            traceback.print_exc()
+
+    global ws_server_task
+    ws_server_task = asyncio.create_task(run_ws_server())
+
+    # Start schedulers
+    asyncio.create_task(eod_scheduler())
+    asyncio.create_task(positions_update_scheduler())
+
+    log_debug("startup_event complete")
+
+
+async def positions_update_scheduler():
+    """Announce positions status every 15 minutes during market hours."""
+    while True:
+        await asyncio.sleep(60)  # Check every minute
+
+        now = datetime.now(pytz.timezone("America/Los_Angeles"))
+
+        # Only during market hours
+        if not trading_engine or not trading_engine.is_market_hours():
+            continue
+
+        # Every 15 minutes (on the quarter hour)
+        if now.minute not in (0, 15, 30, 45):
+            continue
+
+        try:
+            open_trades = await trading_engine.get_open_trades()
+
+            if not open_trades:
+                notify("You have no positions open")
+            else:
+                # Get current price for P&L calc
+                row = await db_pool.fetchrow(
+                    "SELECT price FROM price_snapshots ORDER BY timestamp DESC LIMIT 1"
+                )
+                current_price = float(row["price"]) if row else 0
+
+                # Count calls vs puts
+                calls = [t for t in open_trades if t["option_type"] == "call"]
+                puts = [t for t in open_trades if t["option_type"] == "put"]
+
+                # Count breakevens
+                be_count = sum(1 for t in open_trades if t.get("breakeven_triggered"))
+
+                # Calculate total P&L
+                total_pnl = 0
+                for trade in open_trades:
+                    entry = float(trade["entry_option_price"])
+                    quote = trading_engine._get_option_quote(
+                        Decimal(str(current_price)),
+                        trade["strike"],
+                        trade["option_type"],
+                        trading_engine._current_time()
+                    )
+                    pnl_dollars = (float(quote.price) - entry) * 100
+                    total_pnl += pnl_dollars
+
+                # Build message
+                count = len(open_trades)
+                if calls and puts:
+                    position_text = f"{len(calls)} calls and {len(puts)} puts"
+                elif calls:
+                    position_text = f"{count} {'call' if count == 1 else 'calls'}"
+                else:
+                    position_text = f"{count} {'put' if count == 1 else 'puts'}"
+
+                be_text = ""
+                if be_count > 0:
+                    be_text = f", {be_count} moved to breakeven"
+
+                pnl_word = "profit" if total_pnl >= 0 else "loss"
+
+                notify(
+                    f"You have {position_text} open{be_text}. "
+                    f"Current {pnl_word}: {abs(total_pnl):.0f} dollars"
+                )
+
+            await asyncio.sleep(60)  # Don't trigger again this minute
+
+        except Exception as e:
+            log_error(f"Positions update error: {e}")
+
+
+async def eod_scheduler():
+    """Auto-trigger EOD at configured time."""
+    while True:
+        now = datetime.now(pytz.timezone("America/Los_Angeles"))
+        eod_time = trading_engine.eod_close_time if trading_engine else dt_time(12, 59)
+
+        if now.time().hour == eod_time.hour and now.time().minute == eod_time.minute:
+            if trading_engine:
+                log_info("⏰ Auto-triggering EOD close")
+                row = await db_pool.fetchrow("SELECT price FROM price_snapshots ORDER BY timestamp DESC LIMIT 1")
+                if row:
+                    await trading_engine.close_all_eod(float(row["price"]))
+                    report = await trading_engine.generate_daily_report()
+                    if trading_engine.config.get("announce_report", True):
+                        notify(trading_engine.format_report_for_tts(report))
+            await asyncio.sleep(60)  # Don't trigger again this minute
+
+        await asyncio.sleep(30)
+
+if __name__ == "__main__":
+    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)

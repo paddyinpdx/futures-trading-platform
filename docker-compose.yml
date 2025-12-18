@@ -1,0 +1,55 @@
+services:
+  postgres:
+    build:
+      context: ./apps/postgres
+      dockerfile: Dockerfile
+    container_name: keryx-postgres
+    ports:
+      - "5440:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  tts-service:
+    build:
+      context: ./apps/tts-service
+      dockerfile: Dockerfile
+    container_name: keryx-tts
+    ports:
+      - "8000:8000" # Webhook (TradingView) and Internal API
+      - "8001:8001" # WebSocket for audio streaming
+    environment:
+      - TAKER_SERVICE_PORT=8001
+      - DATABASE_URL=postgresql://keryx:keryx_dev@postgres:5432/keryx
+      - TZ=America/Los_Angeles
+      - DEBUG=false
+      - LOG_LEVEL=INFO
+      - SCHWAB_CLIENT_ID=your_client_id
+      - SCHWAB_CLIENT_SECRET=your_secret
+      - SCHWAB_CALLBACK_URL=your_callback_url
+    volumes:
+      - ./tts_models:/app/models # To store the Kokoro-82M model files
+      - ./apps/tts-service:/app
+      - ./config:/config
+      - ./data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # Remove or comment out if you want to use the built image
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      - tts-service
+
+networks:
+  default:
+    driver: bridge
+
+volumes:
+  postgres_data:

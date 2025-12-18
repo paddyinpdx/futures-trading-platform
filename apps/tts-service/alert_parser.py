@@ -1,0 +1,649 @@
+"""
+Alert Parser for Keryx
+
+Parses incoming TradingView webhook alerts:
+- Data alerts (pipe-delimited): KDL|..., MPL|..., MA|..., etc.
+- Signal alerts (plain text): Human-readable trade signals
+
+Alert Prefixes:
+- KDL: Key Daily Levels (prior day OHLC, overnight H/L, etc.)
+- MPL: Market Profile Levels (VAH, VAL, POC, etc.)
+- FVG: Fair Value Gaps (bull/bear zones)
+- MA:  Moving Averages (EMAs, SMAs at various timeframes)
+- RVW: Rolling VWAP (daily, weekly, monthly, quarterly, yearly)
+- DVW: Daily VWAP (1-3 day anchored VWAPs)
+"""
+
+import re
+from typing import Optional
+from logger import log_info, log_debug, log_error, log_warning
+
+# Field mappings from indicator short names to full names
+DEFAULT_LEVEL_NAMES = {
+    # KDL levels (Key Daily Levels)
+    "sett": "settlement",
+    "ph": "prior_rth_high",
+    "pl": "prior_rth_low",
+    "phb": "prior_halfback",
+    "po": "prior_rth_open",
+    "onh": "on_high",
+    "onl": "on_low",
+    "onhb": "on_halfback",
+    "dhb": "developing_halfback",
+    "rthh": "rth_high",
+    "rthl": "rth_low",
+    # MPL levels (Market Profile Levels)
+    "poc": "poc",
+    "vah": "vah",
+    "val": "val",
+    # Common
+    "vwap": "vwap",
+    "price": "current_price",
+}
+
+# Display names for MA levels
+MA_DISPLAY_NAMES = {
+    "1m50SMA": "1m 50 SMA",
+    "1m200SMA": "1m 200 SMA",
+    "5m8EMA": "5m 8 EMA",
+    "5m21EMA": "5m 21 EMA",
+    "15m800EMA": "15m 800 EMA",
+    "15m150SMA": "15m 150 SMA",
+    "D8EMA": "Daily 8 EMA",
+    "D21EMA": "Daily 21 EMA",
+    "D50EMA": "Daily 50 EMA",
+    "D200EMA": "Daily 200 EMA",
+}
+
+# Display names for RVW (Rolling VWAP) levels
+RVW_DISPLAY_NAMES = {
+    "D": "Daily VWAP",
+    "DAlt": "Daily Alt VWAP",
+    "D+1": "Daily VWAP +1σ",
+    "D+2": "Daily VWAP +2σ",
+    "D+3": "Daily VWAP +3σ",
+    "D-1": "Daily VWAP -1σ",
+    "D-2": "Daily VWAP -2σ",
+    "D-3": "Daily VWAP -3σ",
+    "W": "Weekly VWAP",
+    "M": "Monthly VWAP",
+    "Q": "Quarterly VWAP",
+    "Y": "Yearly VWAP",
+}
+
+# Display names for DVW (Daily VWAP 1-3 day) levels
+DVW_DISPLAY_NAMES = {
+    "1D": "1-Day VWAP",
+    "2D": "2-Day VWAP",
+    "3D": "3-Day VWAP",
+}
+
+# Valid timeframes for PRICE alerts
+VALID_TIMEFRAMES = {"1m", "5m", "15m", "1h", "4h", "D"}
+
+
+def is_data_alert(message: str) -> bool:
+    """Check if message is a pipe-delimited data alert."""
+    return "|" in message
+
+
+def parse_data_alert(message: str, level_names: dict = None) -> Optional[dict]:
+    """
+    Parse pipe-delimited data alert.
+
+    Formats:
+    - KDL|MES1!|sett:6050|ph:6075|...     (Key Daily Levels)
+    - MPL|MES1!|poc:6045|vah:6060|...     (Market Profile Levels)
+    - FVG|MES1!|bull|6050|6045            (Fair Value Gap)
+    - MA|MES1!|5m8EMA|6048.75             (Moving Average)
+    - RVW|MES1!|D|6045.25                 (Rolling VWAP)
+    - DVW|MES1!|2D|6042.75                (Daily VWAP)
+
+    Legacy formats (still supported):
+    - STATIC|MES1!|sett:6050|ph:6075|...
+    - DYNAMIC|MES1!|price:6045|vwap:6048|...
+
+    Args:
+        message: Raw alert message
+        level_names: Optional mapping of short names to full names
+
+    Returns:
+        Parsed dict or None if invalid
+    """
+    if level_names is None:
+        level_names = DEFAULT_LEVEL_NAMES
+
+    parts = message.split("|")
+
+    if len(parts) < 2:
+        log_warning(f"Invalid data alert format: {message}")
+        return None
+
+    alert_type = parts[0].upper()
+    ticker = parts[1]
+
+    result = None
+
+    # Legacy formats
+    if alert_type in ("STATIC", "DYNAMIC"):
+        result = _parse_level_alert(alert_type.lower(), ticker, parts[2:], level_names)
+        if result:
+            result["source"] = alert_type
+
+    # Key Daily Levels (batch, key:value format)
+    elif alert_type == "KDL":
+        result = _parse_level_alert("static", ticker, parts[2:], level_names)
+        if result:
+            result["source"] = "KDL"
+
+    # Market Profile Levels (batch, key:value format)
+    elif alert_type == "MPL":
+        result = _parse_level_alert("static", ticker, parts[2:], level_names)
+        if result:
+            result["source"] = "MPL"
+
+    # Fair Value Gaps (zone format)
+    elif alert_type == "FVG":
+        result = _parse_fvg_alert(ticker, parts[2:])
+
+    elif alert_type == "FVGBATCH":
+        result = _parse_fvg_batch_alert(ticker, parts[2:])
+
+    # Moving Averages (single level format)
+    elif alert_type == "MA":
+        result = _parse_ma_alert(ticker, parts[2:])
+
+    # Rolling VWAP (single level format)
+    elif alert_type == "RVW":
+        result = _parse_rvw_alert(ticker, parts[2:])
+
+    # Daily VWAP (single level format)
+    elif alert_type == "DVW":
+        result = _parse_dvw_alert(ticker, parts[2:])
+
+    # Price update (for trade management)
+    elif alert_type == "PRICE":
+        result = _parse_price_alert(ticker, parts[2:])
+
+    else:
+        log_warning(f"Unknown data alert type: {alert_type}")
+        return None
+
+    # Extract source override if present in message
+    if result:
+        for part in parts:
+            if part.startswith("source:"):
+                result["source"] = part.split(":")[1]
+                break
+
+    return result
+
+
+def _parse_level_alert(alert_type: str, ticker: str, data_parts: list, level_names: dict) -> dict:
+    """Parse KDL, MPL, STATIC, or DYNAMIC level alert (batch key:value format)."""
+    levels = {}
+    current_price = None
+
+    for part in data_parts:
+        if ":" not in part:
+            continue
+
+        key, value = part.split(":", 1)
+        key = key.strip().lower()
+
+        if key == "source":
+            continue
+
+        try:
+            price = float(value.strip())
+        except ValueError:
+            log_warning(f"Invalid price value: {value}")
+            continue
+
+        # Map short name to full name
+        full_name = level_names.get(key, key)
+
+        if full_name == "current_price" or key == "price":
+            current_price = price
+        else:
+            levels[full_name] = price
+
+    return {
+        "type": "levels",
+        "alert_type": alert_type,
+        "ticker": ticker,
+        "current_price": current_price,
+        "levels": levels
+    }
+
+
+def _parse_fvg_alert(ticker: str, parts: list) -> Optional[dict]:
+    """
+    Parse FVG (Fair Value Gap) alert.
+
+    Format: FVG|MES1!|bull|6050|6045
+    """
+    if len(parts) < 3:
+        log_warning("Invalid FVG alert: missing parts")
+        return None
+
+    try:
+        zone_type = parts[0].lower()  # bull or bear
+        top_price = float(parts[1])
+        bottom_price = float(parts[2])
+    except (ValueError, IndexError) as e:
+        log_warning(f"Invalid FVG alert values: {e}")
+        return None
+
+    return {
+        "type": "zone",
+        "zone_type": f"{zone_type}_fvg",
+        "ticker": ticker,
+        "top_price": top_price,
+        "bottom_price": bottom_price,
+        "source": "FVG"
+    }
+
+
+def _parse_fvg_batch_alert(ticker: str, parts: list) -> Optional[dict]:
+    """
+    Parse FVGBATCH (multiple FVG zones in one message).
+
+    Format: FVGBATCH|MES1!|bull|6045|6040;bear|6080|6075;bear|6090|6085
+    """
+    if len(parts) < 1 or not parts[0]:
+        return None
+
+    # Parts come in as a single string with semicolon separators
+    zones_str = "|".join(parts)  # Rejoin in case pipe was in data
+    zone_entries = zones_str.split(";")
+
+    zones = []
+    for entry in zone_entries:
+        entry_parts = entry.split("|")
+        if len(entry_parts) < 3:
+            continue
+
+        try:
+            direction = entry_parts[0].lower()  # bull or bear
+            top_price = float(entry_parts[1])
+            bottom_price = float(entry_parts[2])
+
+            zone_type = "demand" if direction == "bull" else "supply"
+
+            zones.append({
+                "zone_type": zone_type,
+                "top_price": top_price,
+                "bottom_price": bottom_price
+            })
+        except (ValueError, IndexError):
+            continue
+
+    if not zones:
+        return None
+
+    return {
+        "type": "zones",
+        "ticker": ticker,
+        "zones": zones,
+        "source": "FVG"
+    }
+
+
+def _parse_ma_alert(ticker: str, parts: list) -> Optional[dict]:
+    """
+    Parse MA (Moving Average) alert.
+
+    Format: MA|MES1!|5m8EMA|6048.75
+    """
+    if len(parts) < 2:
+        log_warning("Invalid MA alert: missing parts")
+        return None
+
+    try:
+        ma_name = parts[0]  # e.g., "5m8EMA", "D21EMA"
+        price = float(parts[1])
+    except (ValueError, IndexError) as e:
+        log_warning(f"Invalid MA alert values: {e}")
+        return None
+
+    display_name = MA_DISPLAY_NAMES.get(ma_name, ma_name)
+
+    return {
+        "type": "level",
+        "level_type": "ma",
+        "ticker": ticker,
+        "name": ma_name,
+        "display_name": display_name,
+        "price": price,
+        "source": "MA"
+    }
+
+
+def _parse_rvw_alert(ticker: str, parts: list) -> Optional[dict]:
+    """
+    Parse RVW (Rolling VWAP) alert.
+
+    Format: RVW|MES1!|D|6045.25
+    """
+    if len(parts) < 2:
+        log_warning("Invalid RVW alert: missing parts")
+        return None
+
+    try:
+        period = parts[0]  # e.g., "D", "W", "M", "Q", "Y", "D+1", "D-2"
+        price = float(parts[1])
+    except (ValueError, IndexError) as e:
+        log_warning(f"Invalid RVW alert values: {e}")
+        return None
+
+    display_name = RVW_DISPLAY_NAMES.get(period, f"{period} VWAP")
+
+    # Create safe name for storage (replace + and - for database compatibility)
+    safe_name = f"rvw_{period.lower().replace('+', 'p').replace('-', 'm')}"
+
+    return {
+        "type": "level",
+        "level_type": "vwap",
+        "ticker": ticker,
+        "name": safe_name,
+        "display_name": display_name,
+        "price": price,
+        "source": "RVW"
+    }
+
+
+def _parse_dvw_alert(ticker: str, parts: list) -> Optional[dict]:
+    """
+    Parse DVW (Daily VWAP 1-3 day) alert.
+
+    Format: DVW|MES1!|2D|6042.75
+    """
+    if len(parts) < 2:
+        log_warning("Invalid DVW alert: missing parts")
+        return None
+
+    try:
+        period = parts[0]  # e.g., "1D", "2D", "3D"
+        price = float(parts[1])
+    except (ValueError, IndexError) as e:
+        log_warning(f"Invalid DVW alert values: {e}")
+        return None
+
+    display_name = DVW_DISPLAY_NAMES.get(period, f"{period} VWAP")
+
+    return {
+        "type": "level",
+        "level_type": "vwap",
+        "ticker": ticker,
+        "name": f"dvw_{period.lower()}",
+        "display_name": display_name,
+        "price": price,
+        "source": "DVW"
+    }
+
+
+def _parse_price_alert(ticker: str, parts: list) -> Optional[dict]:
+    """
+    Parse PRICE alert (for trade management).
+
+    Format: PRICE|SPX|1m|6045.25
+    """
+    if len(parts) < 2:
+        log_warning("Invalid PRICE alert: missing parts")
+        return None
+
+    try:
+        timeframe = parts[0]  # e.g., "1m", "5m", "15m"
+        price = float(parts[1])
+    except (ValueError, IndexError) as e:
+        log_warning(f"Invalid PRICE alert values: {e}")
+        return None
+
+    if timeframe not in VALID_TIMEFRAMES:
+        log_warning(f"Invalid PRICE timeframe: {timeframe}")
+        # Still parse it, just warn
+
+    return {
+        "type": "price",
+        "ticker": ticker,
+        "timeframe": timeframe,
+        "price": price,
+        "source": "PRICE"
+    }
+
+
+def parse_signal_alert(message: str) -> dict:
+    """
+    Parse signal alert from plain text message.
+
+    Expected patterns (from PB Reversals, etc.):
+    - "MES1! 5m Bullish pin bar at 6045, confidence 75"
+    - "MES approaching Settlement"
+    - "MES broke above Prior RTH High by 5 points"
+
+    Args:
+        message: Raw alert message
+
+    Returns:
+        Parsed signal dict
+    """
+    result = {
+        "type": "signal",
+        "message": message,
+        "ticker": None,
+        "direction": None,
+        "signal_type": None,
+        "confidence": None,
+        "price": None,
+        "timeframe": None,
+        "source": None
+    }
+
+    # Extract ticker (e.g., MES1!, NQ1!, SPX, ES)
+    ticker_match = re.search(r'\b([A-Z]{2,4}\d?!?)\b', message)
+    if ticker_match:
+        result["ticker"] = ticker_match.group(1)
+
+    # Extract direction
+    msg_lower = message.lower()
+    if "bullish" in msg_lower or "bull" in msg_lower:
+        result["direction"] = "bullish"
+    elif "bearish" in msg_lower or "bear" in msg_lower:
+        result["direction"] = "bearish"
+    elif "crossed above" in msg_lower or "broke above" in msg_lower:
+        result["direction"] = "bullish"
+    elif "crossed below" in msg_lower or "broke below" in msg_lower:
+        result["direction"] = "bearish"
+
+    # Extract signal type
+    signal_patterns = [
+        (r'pin\s*bar', 'pin_bar'),
+        (r'engulfing', 'engulfing'),
+        (r'doji', 'doji'),
+        (r'hammer', 'hammer'),
+        (r'shooting\s*star', 'shooting_star'),
+        (r'reversal', 'reversal'),
+        (r'inside\s*bar', 'inside_bar'),
+        (r'outside\s*bar', 'outside_bar'),
+        (r'approaching', 'level_approach'),
+        (r'bounced', 'level_bounce'),
+        (r'broke\s*(above|below)', 'level_break'),
+        (r'crossed\s*(above|below)', 'level_cross'),
+        (r'reclaimed', 'level_reclaim'),
+    ]
+
+    for pattern, signal_type in signal_patterns:
+        if re.search(pattern, msg_lower):
+            result["signal_type"] = signal_type
+            break
+
+    # Extract confidence
+    conf_match = re.search(r'confidence[:\s]+(\d+)', msg_lower)
+    if conf_match:
+        result["confidence"] = int(conf_match.group(1))
+    else:
+        # Also try "(XX%)" format
+        pct_match = re.search(r'\((\d+)%\)', message)
+        if pct_match:
+            result["confidence"] = int(pct_match.group(1))
+
+    # Extract price
+    price_patterns = [
+        r'at\s+(\d+\.?\d*)',
+        r'@\s*(\d+\.?\d*)',
+        r'price[:\s]+(\d+\.?\d*)',
+    ]
+    for pattern in price_patterns:
+        price_match = re.search(pattern, message)
+        if price_match:
+            result["price"] = float(price_match.group(1))
+            break
+
+    # Extract timeframe
+    tf_match = re.search(r'\b(\d+)\s*(m|min|minute|h|hour|d|day|w|week)\b', msg_lower)
+    if tf_match:
+        result["timeframe"] = f"{tf_match.group(1)}{tf_match.group(2)[0]}"
+
+    # Determine source based on content
+    if "pb reversal" in msg_lower or result["signal_type"] in ['pin_bar', 'engulfing', 'reversal']:
+        result["source"] = "PBR"
+    elif result["signal_type"] and result["signal_type"].startswith("level_"):
+        result["source"] = "KDL"
+
+    return result
+
+
+def extract_price_from_message(message: str) -> Optional[float]:
+    """
+    Extract price from any message format.
+
+    Looks for patterns like:
+    - "at 6045"
+    - "@ 6045.25"
+    - "price: 6045"
+    - Just a number like "6045"
+    """
+    # Try specific patterns first
+    patterns = [
+        r'at\s+(\d+\.?\d*)',
+        r'@\s*(\d+\.?\d*)',
+        r'price[:\s]+(\d+\.?\d*)',
+        r':(\d{4,}\.?\d*)',  # After colon, 4+ digit number
+    ]
+
+    for pattern in patterns:
+        match = re.search(pattern, message, re.IGNORECASE)
+        if match:
+            return float(match.group(1))
+
+    # Fallback: find any 4+ digit number that looks like a price
+    numbers = re.findall(r'\b(\d{4,}\.?\d*)\b', message)
+    if numbers:
+        # Return the first reasonable price (between 1000 and 99999)
+        for num in numbers:
+            price = float(num)
+            if 1000 <= price <= 99999:
+                return price
+
+    return None
+
+
+# Testing
+if __name__ == "__main__":
+    log_info("=== KDL/MPL Tests (batch key:value format) ===")
+
+    test_kdl = "KDL|MES1!|sett:6050|ph:6075|pl:5980|phb:6027"
+    result = parse_data_alert(test_kdl)
+    log_info(f"KDL: {result}")
+
+    test_mpl = "MPL|MES1!|poc:6045|vah:6060|val:6030"
+    result = parse_data_alert(test_mpl)
+    log_info(f"MPL: {result}")
+
+    log_info("\n=== Legacy Format Tests ===")
+
+    test_static = "STATIC|MES1!|sett:6050|ph:6075|pl:5980"
+    result = parse_data_alert(test_static)
+    log_info(f"STATIC: {result}")
+
+    test_dynamic = "DYNAMIC|MES1!|price:6045|vwap:6048|dhb:6042"
+    result = parse_data_alert(test_dynamic)
+    log_info(f"DYNAMIC: {result}")
+
+    log_info("\n=== FVG Tests (zone format) ===")
+
+    test_fvg_bull = "FVG|MES1!|bull|6050|6045"
+    result = parse_data_alert(test_fvg_bull)
+    log_info(f"FVG Bull: {result}")
+
+    test_fvg_bear = "FVG|MES1!|bear|6080|6075"
+    result = parse_data_alert(test_fvg_bear)
+    log_info(f"FVG Bear: {result}")
+
+    log_info("\n=== FVGBATCH Tests ===")
+
+    test_fvg_batch = "FVGBATCH|MES1!|bull|6045|6040;bear|6080|6075;bear|6090|6085"
+    result = parse_data_alert(test_fvg_batch)
+    log_info(f"FVGBATCH: {result}")
+
+    log_info("\n=== MA Tests (single level format) ===")
+
+    test_ma = "MA|MES1!|5m8EMA|6048.75"
+    result = parse_data_alert(test_ma)
+    log_info(f"MA 5m8EMA: {result}")
+
+    test_ma_daily = "MA|MES1!|D21EMA|6100.50"
+    result = parse_data_alert(test_ma_daily)
+    log_info(f"MA D21EMA: {result}")
+
+    log_info("\n=== RVW Tests (Rolling VWAP) ===")
+
+    test_rvw_d = "RVW|MES1!|D|6045.25"
+    result = parse_data_alert(test_rvw_d)
+    log_info(f"RVW Daily: {result}")
+
+    test_rvw_w = "RVW|MES1!|W|6030.00"
+    result = parse_data_alert(test_rvw_w)
+    log_info(f"RVW Weekly: {result}")
+
+    test_rvw_dev = "RVW|MES1!|D+2|6075.00"
+    result = parse_data_alert(test_rvw_dev)
+    log_info(f"RVW +2σ: {result}")
+
+    test_rvw_dev_neg = "RVW|MES1!|D-1|6020.00"
+    result = parse_data_alert(test_rvw_dev_neg)
+    log_info(f"RVW -1σ: {result}")
+
+    log_info("\n=== DVW Tests (Daily VWAP 1-3 day) ===")
+
+    test_dvw_1d = "DVW|MES1!|1D|6045.00"
+    result = parse_data_alert(test_dvw_1d)
+    log_info(f"DVW 1-Day: {result}")
+
+    test_dvw_2d = "DVW|MES1!|2D|6042.75"
+    result = parse_data_alert(test_dvw_2d)
+    log_info(f"DVW 2-Day: {result}")
+
+    log_info("\n=== PRICE Tests (trade management) ===")
+
+    test_price_1m = "PRICE|SPX|1m|6045.25"
+    result = parse_data_alert(test_price_1m)
+    log_info(f"PRICE 1m: {result}")
+
+    test_price_5m = "PRICE|SPX|5m|6048.00"
+    result = parse_data_alert(test_price_5m)
+    log_info(f"PRICE 5m: {result}")
+
+    log_info("\n=== Signal Alert Tests ===")
+    
+    test_signals = [
+        "MES1! 5m Bullish pin bar at 6045, confidence 75",
+        "MES1! approaching Settlement",
+        "MES1! broke above Prior RTH High by 5 points",
+        "NQ1! 15m Bearish engulfing at 21500, confidence 82",
+    ]
+    
+    for sig in test_signals:
+        result = parse_signal_alert(sig)
+        log_info(f"Signal: {result}")
