@@ -1,0 +1,672 @@
+//@version=6
+indicator("PB Key Daily Levels", overlay=true)
+
+import paddyinpdx/PBUtilsLib/15 as utils
+import paddyinpdx/PBLevelAlertsLib/5 as LA
+
+
+// Display options
+var session_values = input.bool(true, "Show Session OHLC", group="Session Analysis")
+var input_show_background = input.bool(true, "Show Session Background", group="Display Options")
+var input_show_halfback = input.bool(true, "Show Session Halfback", group="Session Analysis")
+var input_show_initial_balance_period = input.bool(false, "Show Initial Balance Period During RTH Session", group="Session Analysis", tooltip = "The price range resulting from the market's trade during the first two 30 minute periods of the regular trading hours session. For the /ES contract, this would be the 9:30 – 10:30am EST period. When the initial balance is relatively narrow, you should expect that it will be \"knocked over\" at some point in the session and price will extend out of the initial balance. This is called 'range extension'. When the balance is wide, then look for the initial balance range to possibly be the range for the entire session. It is common that the highs and lows of the day will be established within the first hour of trade. Look for that to happen more often when the market is in balance or experiencing an Inside Day. When the market starts to trend right away off of the open and continues as such with little balancing anywhere, then there is no initial balance. On days like that, don't look for the initial balance range to have any meaning. (taken from https://www.shadowtrader.net/glossary/initial-balance/)")
+var input_show_london_close = input.bool(false, "Show London Close", group="Session Analysis")
+var input_show_avoid_trading_period = input.bool(false, "Show Hours to Avoid Trading", group="Session Analysis")
+var input_show_bar_index_for_rth = input(false, "Show Bar Index for RTH")
+var input_show_pivots = input(false, title = "Show Pivots")
+var input_show_fibs = input(true, title = "Show Fibs")
+var input_show_current_rth_open = input(false, title = "Show Current RTH Open")
+var input_show_prev_rth_open = input(true, title = "Show Prev RTH Open")
+var input_show_prev_rth_close = input(false, title = "Show Prev RTH Close")
+var input_rth_high_lows_to_show = input.int(3, "Number of RTH Highs/Lows to Show", minval=1, maxval=20)
+
+grp_alerts = "Level Alerts"
+input_alerts_enabled = input.bool(true, "Enable Level Alerts", group=grp_alerts)
+input_threshold = input.float(2.5, "Proximity Threshold", group=grp_alerts)
+input_break_points = input.float(5.0, "Break Confirmation Points", group=grp_alerts)
+input_reclaim_bars = input.int(30, "Reclaim Window (bars)", group=grp_alerts)
+input_cooldown_bars = input.int(5, "Alert Cooldown (bars)", group=grp_alerts)
+input_alert_debug = input.bool(false, "Debug Level Alerts", group=grp_alerts)
+
+// State variables - simple types that persist correctly
+var string settlement_state = "away"
+var string settlement_side = na
+var int settlement_crossBar = 0
+var int settlement_lastAlertBar = 0
+
+var string priorHigh_state = "away"
+var string priorHigh_side = na
+var int priorHigh_crossBar = 0
+var int priorHigh_lastAlertBar = 0
+
+var string priorLow_state = "away"
+var string priorLow_side = na
+var int priorLow_crossBar = 0
+var int priorLow_lastAlertBar = 0
+
+var string priorHB_state = "away"
+var string priorHB_side = na
+var int priorHB_crossBar = 0
+var int priorHB_lastAlertBar = 0
+
+var string devHB_state = "away"
+var string devHB_side = na
+var int devHB_crossBar = 0
+var int devHB_lastAlertBar = 0
+
+var bool staticAlertSent = false
+
+group_alert_threshold = "Alert Thresholds"
+var time_zone = "America/Los_Angeles"
+
+is_initial_balance_period() => not na(time_close(timeframe.period, "0630-0730", time_zone))
+is_london_close() => not na(time_close(timeframe.period, "0745-0830", time_zone))
+is_avoid_trading_period() => not na(time_close(timeframe.period, "0900-1030", time_zone))
+
+[_hour_tz, _minute_tz] = utils.current_hour_and_minute()
+is_on = utils.is_on_session()
+is_rth = utils.is_rth_session()
+is_ext = utils.is_ext_session()
+is_london_close = is_london_close()
+is_initial_balance_period = is_initial_balance_period()
+is_avoid_trading_period = is_avoid_trading_period()
+is_futures = utils.is_futures()
+is_settlement_time = utils.is_settlement_time()
+
+// Background default colors
+var BG_TRANSPARENCY = 90
+var color on_color = color.new(#2962FF, BG_TRANSPARENCY)
+var color rth_color = color.new(color.green, BG_TRANSPARENCY)
+var color ext_color = color.new(#FF9800, BG_TRANSPARENCY)
+var color initial_balance_color = color.new(color.purple, BG_TRANSPARENCY)
+var color london_close_color = color.new(color.orange, BG_TRANSPARENCY)
+var color avoid_trading_color = color.new(color.red, BG_TRANSPARENCY)
+
+// OHLC default plot colors
+var color open_color = color.gray
+var color high_color = color.green
+var color low_color = color.red
+var color settlement_color = color.maroon
+var color hb_color = color.blue
+var color close_color = color.new(color.black, 60)
+var color pivot_color = color.new(color.orange, 0)
+
+// Plot default style settings
+var on_style = plot.style_circles
+var market_style = plot.style_circles
+
+create_session_box(int _left_bar_index, float _top_price, int _right_bar_index, float _bottom_price, color _border_color, color _bgcolor) => box.new(_left_bar_index, _top_price, _right_bar_index, _bottom_price, bgcolor = _bgcolor, border_color = _border_color, border_width = 0)
+create_historical_high_low_line(float price, int _bar_index, color _color, int line_width) => line.new(x1 = _bar_index, y1 = price, x2 = bar_index + 23, y2 = price, color = _color, width = line_width, style = line.style_dotted)
+create_historical_high_low_label(float price, string _text, color _color) => label.new(bar_index + 23, price, _text, style=label.style_label_left, color=color.new(_color, 70), textcolor=color.black, size=size.small, text_formatting = text.format_bold)
+calculate_halfback(float _high, float _low) => _high - ((_high - _low) / 2)
+calculate_fibs(float _high, float _low, float halfback) =>
+    fib_382 = (_high - _low) * .382
+    fib_618 = (_high - _low) * .618
+    fib_786 = (_high - _low) * .786
+    if close >= halfback
+        [_low + fib_382, _low + fib_618, _low + fib_786]
+    else
+        [_high - fib_382, _high - fib_618, _high - fib_786]
+
+// Is this the first bar of a new session of interest?
+new_on = not is_on[1] and is_on
+new_rth = not is_rth[1] and is_rth
+new_initial_balance = not is_initial_balance_period[1] and is_initial_balance_period
+new_london_close = not is_london_close[1] and is_london_close
+new_avoid_trading_period = not is_avoid_trading_period[1] and is_avoid_trading_period
+new_ext = not is_ext[1] and is_ext
+new_session = new_on or new_rth or new_ext
+
+// Session color based on current time
+session_color = is_on ? on_color : is_rth ? rth_color : is_ext ? ext_color : na
+
+type Session
+    int     bar_index_start = 0
+    int     bar_index_curr = 0
+    float   open = na
+    float   open_final = na
+
+    float   high_curr = na
+    int     bar_index_high = 0
+    float   high_final = na
+
+    float   low_curr = na
+    int     bar_index_low = 0
+    float   low_final = na
+
+    float   hb_curr = na
+    float   hb_final = na
+    float   close = na
+    float   close_final = na
+
+    float   settlement = na
+    float   pivot = na
+    float   r1 = na
+    float   r2 = na
+    float   r3 = na
+    float   s1 = na
+    float   s2 = na
+    float   s3 = na
+
+    box     high_low_box
+
+type SessionHighLow
+    float   high_final = na
+    int     bar_index_high = na
+    line    line_high
+    label   label_high
+
+    float   low_final = na
+    int     bar_index_low = na
+    line    line_low
+    label   label_low
+
+var rth = Session.new()
+var array<SessionHighLow> rth_history = array.new<SessionHighLow>()
+
+var on = Session.new()
+var ib = Session.new()
+var lc = Session.new()
+var at = Session.new()
+var ext = Session.new()
+
+// Reset values at session starts
+if new_on
+    on.open := open
+    on.high_curr := high
+    on.low_curr := low
+    on.close := close
+    on.hb_curr := calculate_halfback(high, low)
+    on.high_low_box := create_session_box(bar_index, high, bar_index, low, na, session_color)
+
+if new_rth
+    rth.bar_index_start := bar_index
+    rth.bar_index_curr := bar_index
+    rth.bar_index_high := bar_index
+    rth.bar_index_low := bar_index
+    rth.open := open
+    rth.high_curr := high
+    rth.low_curr := low
+    rth.hb_curr := calculate_halfback(high, low)
+    // Note: can't initialize rth.close here b/c it will record the close of the previous bar, which is from the ON session.
+
+    // Reset all level states
+    settlement_state := "away"
+    settlement_side := string(na)
+    settlement_crossBar := 0
+    settlement_lastAlertBar := 0
+
+    priorHigh_state := "away"
+    priorHigh_side := string(na)
+    priorHigh_crossBar := 0
+    priorHigh_lastAlertBar := 0
+
+    priorLow_state := "away"
+    priorLow_side := string(na)
+    priorLow_crossBar := 0
+    priorLow_lastAlertBar := 0
+
+    priorHB_state := "away"
+    priorHB_side := string(na)
+    priorHB_crossBar := 0
+    priorHB_lastAlertBar := 0
+
+    devHB_state := "away"
+    devHB_side := string(na)
+    devHB_crossBar := 0
+    devHB_lastAlertBar := 0
+
+    if input_show_background
+        rth.high_low_box := create_session_box(bar_index, high, bar_index, low, na, session_color)
+
+    staticAlertSent := false
+
+if new_initial_balance
+    ib.high_curr := high
+    ib.low_curr := low
+    ib.hb_curr := calculate_halfback(high, low)
+    ib.high_low_box := create_session_box(bar_index, ib.high_curr, bar_index, ib.low_curr, initial_balance_color, na)
+
+if new_london_close
+    lc.high_curr := high
+    lc.low_curr := low
+    lc.high_low_box := create_session_box(bar_index, lc.high_curr, bar_index, lc.low_curr, london_close_color, na)
+
+if new_avoid_trading_period
+    at.high_curr := high
+    at.low_curr := low
+    at.high_low_box := create_session_box(bar_index, at.high_curr, bar_index, at.low_curr, avoid_trading_color, na)
+
+if new_ext
+    rth.open_final := nz(rth.open, open)
+    rth.high_final := nz(rth.high_curr, high)
+    rth.low_final := nz(rth.low_curr, low)
+    rth.hb_final := nz(rth.hb_curr, calculate_halfback(rth.high_final, rth.low_final))
+    rth.close_final := close[1]
+
+    rth_high_low = SessionHighLow.new()
+    rth_high_low.high_final := rth.high_final
+    rth_high_low.bar_index_high := rth.bar_index_high
+
+    rth_high_low.low_final := rth.low_final
+    rth_high_low.bar_index_low := rth.bar_index_low
+
+    array.unshift(rth_history, rth_high_low)
+
+    // Keep only the requested number of days
+    while array.size(rth_history) > input_rth_high_lows_to_show
+        oldest_high_low = array.pop(rth_history)
+        line.delete(oldest_high_low.line_high)
+        line.delete(oldest_high_low.line_low)
+        label.delete(oldest_high_low.label_high)
+        label.delete(oldest_high_low.label_low)
+
+    ext.open := open
+    ext.high_curr := high
+    ext.low_curr := low
+    ext.close := close
+    ext.hb_curr := calculate_halfback(high, low)
+    ext.high_low_box := create_session_box(bar_index, high, bar_index, low, na, session_color)
+
+// Update session OHLC values
+if is_on
+    on.open := nz(on.open, open)
+    on.close := nz(on.close, close)
+
+    on.high_curr := math.max(high, nz(on.high_curr, high))
+    on.low_curr := math.min(low, nz(on.low_curr, low))
+    on.hb_curr := calculate_halfback(on.high_curr, on.low_curr)
+
+    on.high_low_box.set_top(on.high_curr)
+    on.high_low_box.set_bottom(on.low_curr)
+    on.high_low_box.set_right(bar_index)
+
+if is_rth and (timeframe.isseconds or timeframe.isminutes)
+    rth.open := nz(rth.open, open)
+
+    high_potential_new = math.max(high, nz(rth.high_curr, high))
+    if high_potential_new > rth.high_curr
+        // Set a new RTH session high
+        rth.high_curr := high_potential_new
+        rth.bar_index_high := rth.bar_index_curr
+
+    low_potential_new = math.min(low, nz(rth.low_curr, low))
+    if low_potential_new < rth.low_curr
+        // Set a new RTH session low
+        rth.low_curr := low_potential_new
+        rth.bar_index_low := rth.bar_index_curr
+
+    rth.close := nz(rth.close, close)
+    rth.hb_curr := calculate_halfback(rth.high_curr, rth.low_curr)
+
+    rth.high_low_box.set_top(rth.high_curr)
+    rth.high_low_box.set_bottom(rth.low_curr)
+    rth.high_low_box.set_right(bar_index)
+
+    // === LEVEL ALERTS - Realtime only ===
+    if barstate.isrealtime and input_alerts_enabled
+
+        // Settlement
+        [settState, settSide, settCrossBar, settLastBar, settAlertType, settAlertDir, settAlertDist] = LA.processLevel("Settlement", (rth[1]).settlement, close, settlement_state, settlement_side, settlement_crossBar, settlement_lastAlertBar, input_threshold, input_break_points, input_reclaim_bars, input_cooldown_bars, input_alert_debug)
+        settlement_state := settState
+        settlement_side := settSide
+        settlement_crossBar := settCrossBar
+        settlement_lastAlertBar := settLastBar
+        if not na(settAlertType)
+            alert(LA.formatMessage(syminfo.ticker, "Settlement", settAlertType, settAlertDir, settAlertDist), alert.freq_once_per_bar)
+
+        // Prior RTH High
+        [phState, phSide, phCrossBar, phLastBar, phAlertType, phAlertDir, phAlertDist] = LA.processLevel("Prior RTH High", (rth[1]).high_final, close, priorHigh_state, priorHigh_side, priorHigh_crossBar, priorHigh_lastAlertBar, input_threshold, input_break_points, input_reclaim_bars, input_cooldown_bars, input_alert_debug)
+        priorHigh_state := phState
+        priorHigh_side := phSide
+        priorHigh_crossBar := phCrossBar
+        priorHigh_lastAlertBar := phLastBar
+        if not na(phAlertType)
+            alert(LA.formatMessage(syminfo.ticker, "Prior RTH High", phAlertType, phAlertDir, phAlertDist), alert.freq_once_per_bar)
+
+        // Prior RTH Low
+        [plState, plSide, plCrossBar, plLastBar, plAlertType, plAlertDir, plAlertDist] = LA.processLevel("Prior RTH Low", (rth[1]).low_final, close, priorLow_state, priorLow_side, priorLow_crossBar, priorLow_lastAlertBar, input_threshold, input_break_points, input_reclaim_bars, input_cooldown_bars, input_alert_debug)
+        priorLow_state := plState
+        priorLow_side := plSide
+        priorLow_crossBar := plCrossBar
+        priorLow_lastAlertBar := plLastBar
+        if not na(plAlertType)
+            alert(LA.formatMessage(syminfo.ticker, "Prior RTH Low", plAlertType, plAlertDir, plAlertDist), alert.freq_once_per_bar)
+
+        // Prior Halfback
+        [phbState, phbSide, phbCrossBar, phbLastBar, phbAlertType, phbAlertDir, phbAlertDist] = LA.processLevel("Prior Halfback", (rth[1]).hb_final, close, priorHB_state, priorHB_side, priorHB_crossBar, priorHB_lastAlertBar, input_threshold, input_break_points, input_reclaim_bars, input_cooldown_bars, input_alert_debug)
+        priorHB_state := phbState
+        priorHB_side := phbSide
+        priorHB_crossBar := phbCrossBar
+        priorHB_lastAlertBar := phbLastBar
+        if not na(phbAlertType)
+            alert(LA.formatMessage(syminfo.ticker, "Prior Halfback", phbAlertType, phbAlertDir, phbAlertDist), alert.freq_once_per_bar)
+
+        // Developing Halfback - only after 7:30 AM PST
+        isAfter730 = (_hour_tz == 7 and _minute_tz >= 30) or _hour_tz >= 8
+        if isAfter730
+            [dhbState, dhbSide, dhbCrossBar, dhbLastBar, dhbAlertType, dhbAlertDir, dhbAlertDist] = LA.processLevel("Developing Halfback", rth.hb_curr, close, devHB_state, devHB_side, devHB_crossBar, devHB_lastAlertBar, input_threshold, input_break_points, input_reclaim_bars, input_cooldown_bars, input_alert_debug)
+            devHB_state := dhbState
+            devHB_side := dhbSide
+            devHB_crossBar := dhbCrossBar
+            devHB_lastAlertBar := dhbLastBar
+            if not na(dhbAlertType)
+                alert(LA.formatMessage(syminfo.ticker, "Developing Halfback", dhbAlertType, dhbAlertDir, dhbAlertDist), alert.freq_once_per_bar)
+
+if is_initial_balance_period and (timeframe.isseconds or timeframe.isminutes)
+    ib.high_curr := math.max(high, nz(ib.high_curr, high))
+    ib.low_curr := math.min(low, nz(ib.low_curr, low))
+    ib.hb_curr := calculate_halfback(ib.high_curr, ib.low_curr)
+
+    if input_show_initial_balance_period
+        ib.high_low_box.set_top(ib.high_curr)
+        ib.high_low_box.set_bottom(ib.low_curr)
+        ib.high_low_box.set_right(bar_index)
+
+if is_london_close
+    lc.high_curr := math.max(high, nz(lc.high_curr, high))
+    lc.low_curr := math.min(low, nz(lc.low_curr, low))
+
+    if input_show_london_close
+        lc.high_low_box.set_top(lc.high_curr)
+        lc.high_low_box.set_bottom(lc.low_curr)
+        lc.high_low_box.set_right(bar_index)
+
+if is_avoid_trading_period
+    at.high_curr := math.max(high, nz(at.high_curr, high))
+    at.low_curr := math.min(low, nz(at.low_curr, low))
+
+    if input_show_avoid_trading_period
+        at.high_low_box.set_top(at.high_curr)
+        at.high_low_box.set_bottom(at.low_curr)
+        at.high_low_box.set_right(bar_index)
+
+if is_ext
+    // The RTH session is done, so for each main value, add to the series for the previous regular market.
+    if (is_settlement_time)
+        rth.settlement := close[1]
+        // log.info(str.format("RTH high: {0}, low: {1}, close: {2}, pivot: {3}", rth.high_final, rth.low_final, rth.settlement, (rth.high_final + rth.low_final + rth.settlement) / 3))
+        rth.pivot := (rth.high_final + rth.low_final + rth.settlement) / 3
+        rth.r1 := (2 * rth.pivot) - rth.low_final
+        rth.s1 := (2 * rth.pivot) - rth.high_final
+        rth.r2 := rth.pivot + (rth.r1 - rth.s1)
+        rth.s2 := rth.pivot - (rth.r1 - rth.s1)
+        rth.s3 := rth.low_final - 2 * (rth.high_final - rth.pivot)
+        rth.r3 := rth.high_final + 2 * (rth.pivot - rth.low_final)
+
+    ext.open := nz(ext.open, open)
+    ext.high_curr := math.max(high, nz(ext.high_curr, high))
+    ext.low_curr := math.min(low, nz(ext.low_curr, low))
+    ext.close := close
+    ext.hb_curr := calculate_halfback(ext.high_curr, ext.low_curr)
+
+    ext.high_low_box.set_top(ext.high_curr)
+    ext.high_low_box.set_bottom(ext.low_curr)
+    ext.high_low_box.set_right(bar_index)
+
+// Global scope plots
+// Pre-Market
+plot(is_rth ? on.high_curr : na, "Previous ON High", color=high_color, style=on_style, linewidth=1)
+plot(is_rth ? on.low_curr : na, "Previous ON Low", color=low_color, style=on_style, linewidth=1)
+plot(is_rth ? on.hb_curr : na, "Previous ON Halfback", color=hb_color, style=on_style, linewidth=1)
+
+// Regular Market
+plot(is_rth ? rth.open : na, "Current RTH Open", display = display.data_window)
+plot(is_rth ? rth.high_curr : na, "Current RTH High", display = display.data_window)
+plot(is_rth ? rth.low_curr : na, "Current RTH Low", display = display.data_window)
+plot(is_rth ? rth.close : na, "Current RTH Close", display = display.data_window)
+plot(is_rth ? rth.hb_curr : na, "Developing HB", display = display.data_window, color = color.new(hb_color, 50))
+
+[fib_382, fib_618, fib_786] = calculate_fibs(rth.high_curr, rth.low_curr, rth.hb_curr)
+show_hb = true // bar_index >= rth.bar_index_start and bar_index <= rth.bar_index_curr
+show_fibs = input_show_fibs and is_rth and _hour_tz >=7
+plot(show_fibs ? fib_382 : na, title="Current RTH 38.2%", color = color.new(color.blue, 50), linewidth=1, style = plot.style_cross, display = display.all)
+plot(show_fibs ? fib_618 : na, title="Current RTH 61.8%", color = color.new(color.purple, 50), linewidth=1, style = plot.style_cross, display = display.all)
+plot(show_fibs ? fib_786 : na, title="Current RTH 78.6%", color = color.new(color.maroon, 50), linewidth=1, style = plot.style_cross, display = display.all)
+
+plot(is_rth ? rth.bar_index_start : na, "Starting RTH Bar Index", display = display.data_window, precision = 0)
+plot(is_rth ? rth.bar_index_curr : na, "Current RTH Bar Index", display = display.data_window, precision = 0)
+
+// For debugging bar index: only show every 5th bar (0-based index, so +1)
+bar_index_diff = rth.bar_index_curr - rth.bar_index_start
+if input_show_bar_index_for_rth and is_rth and (bar_index_diff) % 5 == 0
+    label.new(bar_index, high, text=str.tostring(bar_index_diff, "#"), style=label.style_none, textcolor=color.blue, size=size.small)
+
+// ============================================================================
+// ACTIONABLE ALERT PLOTS
+// ============================================================================
+plot(not na(rth[1]) ? (rth[1]).bar_index_high : na, "Prev RTH High Bar Index", display = display.data_window, precision = 0, color = high_color)
+plot(not na(rth[1]) ? (rth[1]).bar_index_low : na, "Prev RTH Low Bar Index", display = display.data_window, precision = 0, color = low_color)
+
+plot(not na(rth[1]) ? (rth[1]).open_final : na, "Prev RTH Open", color=open_color, style=market_style, linewidth=2)
+plot(not na(rth[1]) ? (rth[1]).high_final : na, "Prev RTH High", color=high_color, style=market_style, linewidth=2)
+plot(not na(rth[1]) ? (rth[1]).low_final : na, "Prev RTH Low", color=low_color, style=market_style, linewidth=2)
+plot(not na(rth[1]) ? (rth[1]).close_final : na, "Prev RTH Close", color=close_color, style=market_style, linewidth=2)
+plot(not na(rth[1]) ? (rth[1]).hb_final : na, "Prev RTH Halfback", color=hb_color, style=market_style, linewidth=2)
+plot(not na(rth[1]) ? (rth[1]).settlement : na, "Prev Settlement", color=settlement_color, style=plot.style_cross, linewidth=2)
+
+// Pivot for coming day based on previous RTH.
+plot(not na(rth[1]) and input_show_pivots ? (rth[1]).r3 : na, "R3", color=pivot_color, style=plot.style_cross, linewidth=1)
+plot(not na(rth[1]) and input_show_pivots ? (rth[1]).r2 : na, "R2", color=pivot_color, style=plot.style_cross, linewidth=1)
+plot(not na(rth[1]) and input_show_pivots ? (rth[1]).r1 : na, "R1", color=pivot_color, style=plot.style_cross, linewidth=1)
+plot(not na(rth[1]) and input_show_pivots ? (rth[1]).pivot : na, "Pivot", color=pivot_color, style=plot.style_cross, linewidth=1)
+plot(not na(rth[1]) and input_show_pivots ? (rth[1]).s1 : na, "S1", color=pivot_color, style=plot.style_cross, linewidth=1)
+plot(not na(rth[1]) and input_show_pivots ? (rth[1]).s2 : na, "S2", color=pivot_color, style=plot.style_cross, linewidth=1)
+plot(not na(rth[1]) and input_show_pivots ? (rth[1]).s3 : na, "S3", color=pivot_color, style=plot.style_cross, linewidth=1)
+
+price_exceeded_percent(priceToCompare, priceLevel, above = true, percent_threshold = .2) =>
+    percent_diff = 0.0
+    if above
+        percent_diff := ((priceToCompare - priceLevel) / priceLevel) * 100
+    else
+        percent_diff := ((priceLevel - priceToCompare) / priceLevel) * 100
+    // log.info(str.format("{0}", percent_diff))
+    if percent_diff > percent_threshold
+        true
+    else
+        false
+
+ib_high_low_breach_threshold = syminfo.ticker == 'MES1!' ? .07 : .2
+
+if barstate.islast
+    // Use var here instead of a property of a UDT to ensure the labels only get created once and then updated from then on.
+    var rth_prev_open_label = utils.create_label((rth[1]).open, open_color)
+    var rth_prev_high_label = utils.create_label((rth[1]).high_final, high_color)
+    var rth_prev_low_label = utils.create_label((rth[1]).low_final, low_color)
+    var rth_prev_close_label = utils.create_label((rth[1]).close_final, close_color)
+    var rth_prev_hb_label = utils.create_label((rth[1]).hb_final, hb_color)
+    var rth_prev_settlement_label = utils.create_label((rth[1]).settlement, settlement_color)
+    var ib_high_label = utils.create_label(ib.high_curr, color.new(initial_balance_color, 50))
+    var ib_hb_label = utils.create_label(ib.hb_curr, color.new(initial_balance_color, 50))
+    var ib_low_label = utils.create_label(ib.low_curr,  color.new(initial_balance_color, 50))
+    var rth_curr_fib_382_label = utils.create_label(fib_382, color = color.new(color.blue, 50))
+    var rth_curr_fib_618_label = utils.create_label(fib_618, color = color.new(color.purple, 50))
+    var rth_curr_fib_786_label = utils.create_label(fib_786, color = color.new(color.maroon, 50))
+
+    var ib_high_breached = false
+    var ib_low_breached = false
+    if input_show_initial_balance_period and is_rth and is_futures
+        utils.update_label(ib_high_label, ib.high_curr, "IB High")
+        utils.update_label(ib_hb_label, ib.hb_curr, "IB HB", offset = 23)
+        utils.update_label(ib_low_label, ib.low_curr, "IB Low")
+
+        if not ib_high_breached
+            ib_high_breached := price_exceeded_percent(rth.high_curr, ib.high_curr, true, ib_high_low_breach_threshold)
+        if not ib_low_breached
+            ib_low_breached := price_exceeded_percent(rth.low_curr, ib.low_curr, false, ib_high_low_breach_threshold)
+
+        emphasize_possible_hod_lod = (_hour_tz == 7 and _minute_tz >= 30) or _hour_tz >= 8
+        if emphasize_possible_hod_lod
+            if not ib_high_breached
+                utils.update_label(ib_high_label, ib.high_curr, str.format("IB High{0}", emphasize_possible_hod_lod ? " (HOD?)" : ""), bold = emphasize_possible_hod_lod, offset = 1)
+                utils.emphasize_label(ib_high_label, initial_balance_color, color.black)
+            if not ib_low_breached
+                utils.update_label(ib_low_label, ib.low_curr, str.format("IB Low{0}", emphasize_possible_hod_lod ? " (LOD?)" : ""), bold = emphasize_possible_hod_lod, offset = 1)
+                utils.emphasize_label(ib_low_label, initial_balance_color, color.black)
+
+    else
+        ib_high_label.delete()
+        ib_low_label.delete()
+        ib_hb_label.delete()
+
+    if input_show_prev_rth_open
+        utils.update_label(rth_prev_open_label, (rth[1]).open_final, "Prev RTH Open", offset = 23)
+    else
+        rth_prev_open_label.delete()
+    if input_show_prev_rth_close
+        utils.update_label(rth_prev_close_label, (rth[1]).close_final, "Prev RTH Close", offset = 23)
+    else
+        rth_prev_close_label.delete()
+    utils.update_label(rth_prev_high_label, (rth[1]).high_final, "Prev RTH High", offset = 1)
+    utils.emphasize_label(rth_prev_high_label, high_color)
+    utils.update_label(rth_prev_low_label, (rth[1]).low_final, "Prev RTH Low", offset = 1)
+    utils.emphasize_label(rth_prev_low_label, low_color)
+    utils.update_label(rth_prev_hb_label, (rth[1]).hb_final, "Prev RTH HB", offset = 23)
+    utils.emphasize_label(rth_prev_hb_label, hb_color)
+    utils.update_label(rth_prev_settlement_label, (rth[1]).settlement, "Prev Settlement", offset = 1)
+    utils.emphasize_label(rth_prev_settlement_label, settlement_color)
+
+    var rth_r3_label = utils.create_label(input_show_pivots ? (rth[1]).r3 : na, pivot_color)
+    var rth_r2_label = utils.create_label(input_show_pivots ? (rth[1]).r2 : na, pivot_color)
+    var rth_r1_label = utils.create_label(input_show_pivots ? (rth[1]).r1 : na, pivot_color)
+    var rth_pivot_label = utils.create_label(input_show_pivots ? (rth[1]).pivot : na, pivot_color)
+    var rth_s1_label = utils.create_label(input_show_pivots ? (rth[1]).s1 : na, pivot_color)
+    var rth_s2_label = utils.create_label(input_show_pivots ? (rth[1]).s2 : na, pivot_color)
+    var rth_s3_label = utils.create_label(input_show_pivots ? (rth[1]).s3 : na, pivot_color)
+
+    utils.update_label(rth_pivot_label, input_show_pivots ? (rth[1]).pivot : na, "Pivot", offset = 23)
+    utils.update_label(rth_s1_label, input_show_pivots ? (rth[1]).s1 : na, "S1", offset = 23)
+    utils.update_label(rth_s2_label, input_show_pivots ? (rth[1]).s2 : na, "S2", offset = 23)
+    utils.update_label(rth_s3_label, input_show_pivots ? (rth[1]).s3 : na, "S3", offset = 23)
+    utils.update_label(rth_r1_label, input_show_pivots ? (rth[1]).r1 : na, "R1", offset = 23)
+    utils.update_label(rth_r2_label, input_show_pivots ? (rth[1]).r2 : na, "R2", offset = 23)
+    utils.update_label(rth_r3_label, input_show_pivots ? (rth[1]).r3 : na, "R3", offset = 23)
+
+    var rth_curr_hb_label = utils.create_label(rth.hb_curr, color = color.new(hb_color, 50))
+    var rth_curr_open_label = utils.create_label(rth.open, color = color.new(open_color, 50))
+
+    if input_show_current_rth_open
+        utils.update_label(rth_curr_open_label, rth.open, "RTH Open")
+    else
+        rth_curr_open_label.delete()
+
+    if show_hb and is_rth
+        utils.update_label(rth_curr_hb_label, rth.hb_curr, "Developing HB", offset = 1)
+        utils.emphasize_label(rth_curr_hb_label, color.new(hb_color, 60), _textcolor = color.black)
+    else
+        rth_curr_hb_label.delete()
+
+    if show_fibs and is_rth
+        utils.update_label(rth_curr_fib_382_label, fib_382, "RTH 38.2%", offset = 23)
+        utils.update_label(rth_curr_fib_618_label, fib_618, "RTH 61.8%", offset = 23)
+        utils.update_label(rth_curr_fib_786_label, fib_786, "RTH 78.6%", offset = 23)
+    else
+        rth_curr_fib_382_label.delete()
+        rth_curr_fib_618_label.delete()
+        rth_curr_fib_786_label.delete()
+
+    if is_rth and is_futures
+        var on_high_curr_label = utils.create_label(on.high_curr, high_color)
+        var on_low_curr_label = utils.create_label(on.low_curr, low_color)
+        var on_hb_label = utils.create_label(on.hb_curr, hb_color)
+        utils.update_label(on_high_curr_label, on.high_curr, "ON High", offset = 23)
+        utils.emphasize_label(on_high_curr_label, color.new(high_color, 30), color.blue)
+        utils.update_label(on_low_curr_label, on.low_curr, "ON Low", offset = 23)
+        utils.emphasize_label(on_low_curr_label, color.new(low_color, 30), color.blue)
+        utils.update_label(on_hb_label, on.hb_curr, "ON HB", offset = 23)
+        utils.emphasize_label(on_hb_label, color.new(hb_color, 30), color.black)
+
+    if array.size(rth_history) > 0
+        for i = 0 to math.min(array.size(rth_history) - 1, input_rth_high_lows_to_show - 1)
+            historical_rth = array.get(rth_history, i)
+
+            if not na(historical_rth.high_final) and na(historical_rth.label_high) and i > 0  // Skip historical_rth[1] as it already has a line and label
+                historical_rth.label_high := create_historical_high_low_label(historical_rth.high_final, str.format("{0} RTH High {1}d ago", str.tostring(historical_rth.high_final, format.mintick), str.tostring(i + 1)), color.new(high_color, 70))
+                historical_rth.line_high := create_historical_high_low_line(historical_rth.high_final, historical_rth.bar_index_high, high_color, 2)
+
+            if not na(historical_rth.low_final) and na(historical_rth.label_low) and i > 0  // Skip historical_rth[1] as it already has a line and label
+                historical_rth.label_low := create_historical_high_low_label(historical_rth.low_final, str.format("{0} RTH Low {1}d ago", str.tostring(historical_rth.low_final, format.mintick), str.tostring(i + 1)), color.new(low_color, 70))
+                historical_rth.line_low := create_historical_high_low_line(historical_rth.low_final, historical_rth.bar_index_low, low_color, 2)
+
+rth.bar_index_curr += 1
+
+// ====================== TABLE ============================
+
+var show_table = false //array.includes(array.from('30S','1','5','15'), timeframe.period)
+
+color_above = color.lime
+color_near = color.yellow
+color_below = color.red
+
+color_for_threshold(float _price_current, float _level_price, float _neutral_threshold_percentage) =>
+    _color = color_near
+    _price_within_percentage = math.abs((_price_current - _level_price) / _level_price) * 100
+
+    if _price_within_percentage > _neutral_threshold_percentage and _price_current > _level_price
+        _color := color_above
+    if _price_within_percentage > _neutral_threshold_percentage and _price_current < _level_price
+        _color := color_below
+    [_color, _price_within_percentage]
+
+create_threshhold_table_cell(_table, _row, _col, _text, _price_current, _level_price, _text_size = size.small, _text_formatting = text.format_none, _tooltip = "", _threshold_color_min = 0.3, _neutral_threshold_percentage = 0.1) =>
+    [_bgcolor, _threshold] = color_for_threshold(_price_current, _level_price, _neutral_threshold_percentage)
+    table.cell(_table, column = _col, row = _row, text = str.format("{0}\n {1,number,##}%", _text, math.round(_threshold * 100, 1)), bgcolor = color.new(_bgcolor, (1 - (math.abs(_threshold) > _threshold_color_min ? math.abs(_threshold) : _threshold_color_min)) * 100), text_size = _text_size, tooltip = _tooltip, text_formatting = _text_formatting)
+
+var t_rth = table.new(position = position.top_right, columns = 12, rows = 3, border_width = 1)
+if show_table and barstate.islast
+    // This is a way to move the table down one from the top right position
+    //utils.create_empty_row(t_rth)
+// Assuming your table has, say, 3 columns (adjust as needed)
+    utils.create_header(t_rth, "Prev RTH", 0, 1, 4, 1)
+    if is_rth
+        utils.create_header(t_rth, "Today RTH", 5, 1, 9, 1)
+    // Now add the real data
+    create_threshhold_table_cell(t_rth, 2, 0, "O", close, not na(rth[1]) ? (rth[1]).open_final : na)
+    create_threshhold_table_cell(t_rth, 2, 1, "H", close, not na(rth[1]) ? (rth[1]).high_final : na)
+    // "B" = "Halfback"
+    create_threshhold_table_cell(t_rth, 2, 2, "HB", close, not na(rth[1]) ? (rth[1]).hb_final : na)
+    create_threshhold_table_cell(t_rth, 2, 3, "L", close, not na(rth[1]) ? (rth[1]).low_final : na)
+    if not na(rth[1]) and not na((rth[1]).settlement)
+        create_threshhold_table_cell(t_rth, 2, 4, "S", close, not na(rth[1]) ? (rth[1]).settlement : na)
+    else
+        create_threshhold_table_cell(t_rth, 2, 4, "C", close, not na(rth[1]) ? (rth[1]).close : na)
+    if is_rth
+        create_threshhold_table_cell(t_rth, 2, 5, "IBH", close, not na(ib.high_curr) ? ib.high_curr : na)
+        create_threshhold_table_cell(t_rth, 2, 6, "IBL", close, not na(ib.low_curr) ? ib.low_curr : na)
+        create_threshhold_table_cell(t_rth, 2, 7, "H", close, not na(rth.high_curr) ? rth.high_curr : na)
+        create_threshhold_table_cell(t_rth, 2, 8, "HB", close, not na(rth.hb_curr) ? rth.hb_curr : na, _neutral_threshold_percentage = 0.2)
+        create_threshhold_table_cell(t_rth, 2, 9, "L", close, not na(rth.low_curr) ? rth.low_curr : na)
+
+// ALERTS
+var map<string, int>map_alert_tracker = map.new<string, int>()
+CLEAR_MAP_EVERY_N_MIN = 15
+if _minute_tz % CLEAR_MAP_EVERY_N_MIN == 0
+    map.clear(map_alert_tracker)
+
+// ============================================================================
+// DATA ALERT (silent, webhook only)
+// ============================================================================
+minutes_into_rth = ((_hour_tz - 6) * 60 + _minute_tz - 30)
+is_early_rth = minutes_into_rth >= 0 and minutes_into_rth <= 60
+
+// STATIC - first 60 min of RTH on 5m chart (server deduplicates)
+staticCondition = timeframe.period == "5" and barstate.isconfirmed and is_rth and is_early_rth
+
+if staticCondition and not staticAlertSent
+    staticAlertSent := true
+    staticMsg = "KDL|" + syminfo.ticker
+    staticMsg += "|sett:" + str.tostring(nz((rth[1]).settlement, 0))
+    staticMsg += "|ph:" + str.tostring(nz((rth[1]).high_final, 0))
+    staticMsg += "|pl:" + str.tostring(nz((rth[1]).low_final, 0))
+    staticMsg += "|phb:" + str.tostring(nz((rth[1]).hb_final, 0))
+    staticMsg += "|onh:" + str.tostring(nz(on.high_curr, 0))
+    staticMsg += "|onl:" + str.tostring(nz(on.low_curr, 0))
+    alert(staticMsg, alert.freq_once_per_bar)
+
+// Debug: verify state persistence
+if input_alert_debug
+    log.info("[KDL] Settlement: state={0}, side={1}, lastAlertBar={2}, bar_index={3}", settlement_state, settlement_side, settlement_lastAlertBar, bar_index)
+    log.info("[KDL] Prior High: state={0}, side={1}, lastAlertBar={2}, bar_index={3}", priorHigh_state, priorHigh_side, priorHigh_lastAlertBar, bar_index)
+    log.info("[KDL] Prior Low: state={0}, side={1}, lastAlertBar={2}, bar_index={3}", priorLow_state, priorLow_side, priorLow_lastAlertBar, bar_index)
+    log.info("[KDL] Prior HB: state={0}, side={1}, lastAlertBar={2}, bar_index={3}", priorHB_state, priorHB_side, priorHB_lastAlertBar, bar_index)
+    log.info("[KDL] Dev HB: state={0}, side={1}, lastAlertBar={2}, bar_index={3}", devHB_state, devHB_side, devHB_lastAlertBar, bar_index)

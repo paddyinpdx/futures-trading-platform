@@ -1,0 +1,221 @@
+//@version=6
+indicator("PB Moving Averages", overlay = true)
+import paddyinpdx/PBUtilsLib/15 as utils
+
+time_zone = "America/Los_Angeles"
+
+var input_show_1m_50sma = input.bool(false, "Show 1m 50 SMA")
+
+var sma_1m_50_color = color.new(color.aqua, 0)
+var ema_5m_8_color = color.new(color.green, 0)
+var ema_5m_21_color = color.new(color.blue, 0)
+var ema_15m_800_color = color.new(color.green, 50)
+var sma_15m_150_color = color.new(color.blue, 40)
+var ema_daily_8_color = color.new(color.green, 0)
+var ema_daily_21_color = color.new(color.blue, 0)
+var ema_daily_50_color = color.new(color.aqua, 0)
+var ema_daily_200_color = color.new(color.maroon, 0)
+
+timeframes_for_5m_emas = array.from(1,5)
+show_5m_mas = timeframe.isseconds or (timeframe.isminutes and array.includes(timeframes_for_5m_emas, timeframe.multiplier))
+
+timeframes_for_15m_emas = array.from(1,5,15,30)
+show_15m_mas = timeframe.isseconds or (timeframe.isminutes and array.includes(timeframes_for_15m_emas, timeframe.multiplier))
+
+// Check if we're on 5m timeframe for Keryx alerts
+is_5m_timeframe = timeframe.isminutes and timeframe.multiplier == 5
+
+// These are 1m and 5m moving averages, but to make the lines smooth, I use 1 minute in the request.security call.
+sma_1m_50_title = "1m 50 SMA"
+sma_1m_50 = request.security(syminfo.tickerid, '1', ta.sma(close, 50), barmerge.gaps_off, barmerge.lookahead_on)
+plot(input_show_1m_50sma and show_5m_mas ? sma_1m_50 : na, title=sma_1m_50_title, color=sma_1m_50_color, linewidth=3)
+
+if input_show_1m_50sma and show_5m_mas
+    var sma_1m_50_label = utils.create_label(sma_1m_50, color = sma_1m_50_color)
+    utils.update_label(sma_1m_50_label, sma_1m_50, sma_1m_50_title, offset = 23)
+
+sma_1m_200_title = "1m 200 SMA"
+sma_1m_200 = request.security(syminfo.tickerid, '1', ta.sma(close, 200), barmerge.gaps_off, barmerge.lookahead_on)
+
+// Determine the slope
+// We compare the current SMA value to the previous SMA value
+// sma200 > sma200[1] means it's rising
+// sma200 < sma200[1] means it's falling
+// Otherwise, it's considered flat (or very close to flat)
+
+// Calculate the difference between current SMA and previous SMA
+slope_sensitivity = input.float(defval=0.05, title="Slope Sensitivity (for flat)", minval=0.0)
+sma_1m_200_diff = sma_1m_200 - sma_1m_200[1]
+
+// Determine the color based on the slope
+var color sma_1m_200_color = na
+if sma_1m_200_diff > slope_sensitivity
+    sma_1m_200_color := color.green
+else if sma_1m_200_diff < -slope_sensitivity
+    sma_1m_200_color := color.red
+else
+    sma_1m_200_color := color.yellow
+
+plot(show_5m_mas ? sma_1m_200 : na, title=sma_1m_200_title, color=sma_1m_200_color, linewidth=2, style = plot.style_circles)
+
+if show_5m_mas
+    var sma_1m_200_label = utils.create_label(sma_1m_200, color = color.maroon)
+    utils.update_label(sma_1m_200_label, sma_1m_200, sma_1m_200_title, offset = 1, bold = true)
+    utils.emphasize_label(sma_1m_200_label, color.yellow, color.green)
+
+ema_5m_8_title = "5m 8 EMA"
+ema_5m_8 = request.security(syminfo.tickerid, '1', ta.ema(close, 40), barmerge.gaps_off, barmerge.lookahead_on)
+plot(show_5m_mas ? ema_5m_8 : na, title=ema_5m_8_title, color=ema_5m_8_color, linewidth=3)
+
+if show_5m_mas
+    var ema_5m_8_label = utils.create_label(ema_5m_8, color = ema_5m_8_color)
+    utils.update_label(ema_5m_8_label, ema_5m_8, ema_5m_8_title, offset = 23)
+
+ema_5m_21_title = "5m 21 EMA"
+ema_5m_21 = request.security(syminfo.tickerid, '1', ta.ema(close, 105), barmerge.gaps_off, barmerge.lookahead_on)
+plot(show_5m_mas ? ema_5m_21 : na, title=ema_5m_21_title, color=ema_5m_21_color, linewidth=3)
+
+if show_5m_mas
+    var ema_5m_21_label = utils.create_label(ema_5m_21, color = ema_5m_21_color)
+    utils.update_label(ema_5m_21_label, ema_5m_21, ema_5m_21_title, offset = 23)
+
+var bar_index_last_golden_cross = 0
+var bar_index_last_death_cross = 0
+
+golden_cross = ta.crossover(ema_5m_8, ema_5m_21)
+if golden_cross == true
+    bar_index_last_golden_cross := bar_index
+    alert(utils.getAlertText("Bullish", "Golden Cross", close), alert.freq_once_per_bar)
+
+// Check for Death Cross (Fast SMA crosses below Slow SMA)
+death_cross = ta.crossunder(ema_5m_8, ema_5m_21)
+if death_cross == true
+    bar_index_last_death_cross := bar_index
+    alert(utils.getAlertText("Bearish", "Death Cross", close), alert.freq_once_per_bar)
+
+crossover_yval = (ema_5m_8 + ema_5m_21) / 2
+
+// --- Plot Crossover Circles, but not if they are close together ---
+BAR_INDEX_MIN_CROSS_SPACING = 5
+// log.info(str.format("{0} {1} {2} {3}", death_cross, bar_index_last_death_cross, bar_index, bar_index - bar_index_last_death_cross))
+// Plot for Golden Cross (green, 50% transparent circle)
+plotshape(show_5m_mas and golden_cross and (bar_index - bar_index_last_golden_cross[1] > BAR_INDEX_MIN_CROSS_SPACING) ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.green, 70), size=size.large, title="Golden Cross")
+// plotshape(show_5m_mas and golden_cross ? crossover_yval - 4 : na, style=shape.diamond, location=location.absolute, color=color.new(color.black, 100), size=size.small, text = "❎")
+plotshape(show_5m_mas and death_cross and (bar_index - bar_index_last_death_cross[1] > BAR_INDEX_MIN_CROSS_SPACING) ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.red, 70), size=size.large, title="Death Cross")
+// plotshape(show_5m_mas and death_cross ? crossover_yval + 4 : na, style=shape.diamond, location=location.absolute, color=color.new(color.black, 100), size=size.small, text = "💀")
+
+// Calculate the 800 EMA on the 15-minute timeframe
+// This doesn't work:
+//  ema_15m_800 = ta.ema(request.security(syminfo.tickerid, "15", ohlc4), 800)
+// request.security() runs the requested expression from within the specified context so instead, use the following.
+// Lesson: When you want to calculate an indicator (like EMA, SMA, etc.) based on a specific timeframe and then plot it on a
+// different timeframe, the correct approach is to perform the indicator calculation within the request.security() function's
+// expression parameter. This ensures that the calculation happens on the requested timeframe before the result is brought to
+// the current chart's timeframe.
+ema_15m_800 = request.security(syminfo.tickerid, '15', ta.ema(close, 800), barmerge.gaps_off, barmerge.lookahead_on)
+
+// Calculate the 150 SMA on the 15-minute timeframe
+// This doesn't work:
+//  sma_15m_150 = ta.sma(request.security(syminfo.tickerid, "15", ohlc4), 150)
+// request.security() runs the requested expression from within the specified context so instead, use the following.
+sma_15m_150 = request.security(syminfo.tickerid, '15', ta.sma(close, 150), barmerge.gaps_off, barmerge.lookahead_on)
+
+ema_15m_800_title = "15m 800 EMA"
+plot(show_15m_mas ? ema_15m_800 : na, title=ema_15m_800_title, color=ema_15m_800_color, linewidth=2, style = plot.style_circles)
+sma_15m_150_title = "15m 150 SMA"
+plot(show_15m_mas ? sma_15m_150 : na, title=sma_15m_150_title, color=sma_15m_150_color, linewidth=2, style = plot.style_circles)
+
+if show_15m_mas
+    // Plot the 15-minute 800 EMA
+    var ema_15m_800_label = utils.create_label(ema_15m_800, color = ema_15m_800_color)
+    utils.update_label(ema_15m_800_label, ema_15m_800, ema_15m_800_title, offset = 23)
+
+    // Plot the 15-minute 150 SMA
+    var sma_15m_150_label = utils.create_label(sma_15m_150, color = sma_15m_150_color)
+    utils.update_label(sma_15m_150_label, sma_15m_150, sma_15m_150_title, offset = 23)
+
+// The all-important daily moving averages
+ema_daily_8 = request.security(syminfo.tickerid, 'D', ta.ema(close, 8), barmerge.gaps_off, barmerge.lookahead_on)
+ema_daily_8_title = "Daily 8 EMA"
+plot(ema_daily_8, title=ema_daily_8_title, color=ema_daily_8_color, linewidth=4)
+
+var ema_daily_8_label = utils.create_label(ema_daily_8, color = ema_daily_8_color)
+utils.update_label(ema_daily_8_label, ema_daily_8, ema_daily_8_title, bold = true, offset = 1)
+utils.emphasize_label(ema_daily_8_label, color.new(ema_daily_8_color, 60), color.black)
+
+ema_daily_21 = request.security(syminfo.tickerid, 'D', ta.ema(close, 21), barmerge.gaps_off, barmerge.lookahead_on)
+ema_daily_21_title = "Daily 21 EMA"
+plot(ema_daily_21, title=ema_daily_21_title, color=ema_daily_21_color, linewidth=4)
+
+var ema_daily_21_label = utils.create_label(ema_daily_21, color = ema_daily_21_color)
+utils.update_label(ema_daily_21_label, ema_daily_21, ema_daily_21_title, bold = true, offset = 1)
+utils.emphasize_label(ema_daily_21_label, color.new(ema_daily_21_color, 60), color.blue)
+
+ema_daily_50 = request.security(syminfo.tickerid, 'D', ta.ema(close, 50), barmerge.gaps_off, barmerge.lookahead_on)
+ema_daily_50_title = "Daily 50 EMA"
+plot(ema_daily_50, title=ema_daily_50_title, color=ema_daily_50_color, linewidth=4)
+
+var ema_daily_50_label = utils.create_label(ema_daily_50, color = ema_daily_50_color)
+utils.update_label(ema_daily_50_label, ema_daily_50, ema_daily_50_title, bold = true)
+
+ema_daily_200 = request.security(syminfo.tickerid, 'D', ta.ema(close, 200), barmerge.gaps_off, barmerge.lookahead_on)
+ema_daily_200_title = "Daily 200 EMA"
+plot(ema_daily_200, title=ema_daily_200_title, color=ema_daily_200_color, linewidth=4)
+
+var ema_daily_200_label = utils.create_label(ema_daily_200, color = ema_daily_200_color)
+utils.update_label(ema_daily_200_label, ema_daily_200, ema_daily_200_title, bold = true)
+
+// ALERTS
+[_hour_tz, _minute_tz] = utils.current_hour_and_minute()
+
+var map<string, int>map_alert_tracker = map.new<string, int>()
+CLEAR_MAP_EVERY_N_MIN = 15
+if _minute_tz % CLEAR_MAP_EVERY_N_MIN == 0
+    map.clear(map_alert_tracker)
+
+if barstate.isconfirmed
+    utils.maybe_trigger_level_alert(low, sma_1m_200, "1m 200 SMA", map_alert_tracker, 1, 5)
+    utils.maybe_trigger_level_alert(high, sma_1m_200, "1m 200 SMA", map_alert_tracker, 1, 5)
+
+    utils.maybe_trigger_level_alert(low, ema_daily_8, "8d EMA", map_alert_tracker, 1, 5)
+    utils.maybe_trigger_level_alert(high, ema_daily_8, "8d EMA", map_alert_tracker, 1, 5)
+    utils.maybe_trigger_level_alert(low, ema_daily_21, "21d EMA", map_alert_tracker, 1, 5)
+    utils.maybe_trigger_level_alert(high, ema_daily_21, "21d EMA", map_alert_tracker, 1, 5)
+    utils.maybe_trigger_level_alert(low, ema_daily_50, "50d SMA", map_alert_tracker, 1, 5)
+    utils.maybe_trigger_level_alert(high, ema_daily_50, "50d SMA", map_alert_tracker, 1, 5)
+    utils.maybe_trigger_level_alert(low, ema_daily_200, "200d SMA", map_alert_tracker, 1, 5)
+    utils.maybe_trigger_level_alert(high, ema_daily_200, "200d SMA", map_alert_tracker, 1, 5)
+
+// ============================================================================
+// KERYX DYNAMIC LEVEL ALERTS (5m timeframe only)
+// ============================================================================
+if barstate.isconfirmed and is_5m_timeframe
+    if input_show_1m_50sma and not na(sma_1m_50)
+        alert("MA|" + syminfo.ticker + "|1m50SMA|" + str.tostring(sma_1m_50), alert.freq_once_per_bar)
+
+    if not na(sma_1m_200)
+        alert("MA|" + syminfo.ticker + "|1m200SMA|" + str.tostring(sma_1m_200), alert.freq_once_per_bar)
+
+    if not na(ema_5m_8)
+        alert("MA|" + syminfo.ticker + "|5m8EMA|" + str.tostring(ema_5m_8), alert.freq_once_per_bar)
+
+    if not na(ema_5m_21)
+        alert("MA|" + syminfo.ticker + "|5m21EMA|" + str.tostring(ema_5m_21), alert.freq_once_per_bar)
+
+    if not na(ema_15m_800)
+        alert("MA|" + syminfo.ticker + "|15m800EMA|" + str.tostring(ema_15m_800), alert.freq_once_per_bar)
+
+    if not na(sma_15m_150)
+        alert("MA|" + syminfo.ticker + "|15m150SMA|" + str.tostring(sma_15m_150), alert.freq_once_per_bar)
+
+    if not na(ema_daily_8)
+        alert("MA|" + syminfo.ticker + "|D8EMA|" + str.tostring(ema_daily_8), alert.freq_once_per_bar)
+
+    if not na(ema_daily_21)
+        alert("MA|" + syminfo.ticker + "|D21EMA|" + str.tostring(ema_daily_21), alert.freq_once_per_bar)
+
+    if not na(ema_daily_50)
+        alert("MA|" + syminfo.ticker + "|D50EMA|" + str.tostring(ema_daily_50), alert.freq_once_per_bar)
+
+    if not na(ema_daily_200)
+        alert("MA|" + syminfo.ticker + "|D200EMA|" + str.tostring(ema_daily_200), alert.freq_once_per_bar)
