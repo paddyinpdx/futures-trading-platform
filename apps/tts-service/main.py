@@ -13,6 +13,8 @@ from datetime import datetime, timedelta, time as dt_time, date
 from decimal import Decimal
 from typing import Optional
 from uuid import UUID
+import asyncio
+
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -76,6 +78,8 @@ ACRONYM_SPEECH = {
 
 ws_server_task = None
 
+_init_lock = asyncio.Lock()
+
 async def get_db_pool():
     """Lazy database connection - connects on first use."""
     global db_pool, trading_engine, options_service
@@ -83,28 +87,33 @@ async def get_db_pool():
     if db_pool is not None:
         return db_pool
 
-    database_url = os.environ.get("DATABASE_URL")
-    if not database_url:
-        return None
+    async with _init_lock:
+        # Double-check after acquiring lock
+        if db_pool is not None:
+            return db_pool
 
-    try:
-        db_pool = await asyncpg.create_pool(database_url, min_size=1, max_size=5)
+        database_url = os.environ.get("DATABASE_URL")
+        if not database_url:
+            return None
 
-        # Initialize options service FIRST
-        options_service = OptionsService(
-            token_file="/app/data/schwab_tokens.json",
-            db_pool=db_pool,
-        )
-        await options_service.start()
+        try:
+            db_pool = await asyncpg.create_pool(database_url, min_size=1, max_size=5)
 
-        # Then trading engine with options_service
-        trading_engine = TradingEngine(db_pool, config.get("trading", {}), options_service)
+            # Initialize options service FIRST
+            options_service = OptionsService(
+                token_file="/app/data/schwab_tokens.json",
+                db_pool=db_pool,
+            )
+            await options_service.start()
 
-        log_info("✅ Database connected, trading engine initialized")
-        return db_pool
-    except Exception as e:
-        log_error(f"Database connection failed: {e}")
-        return None
+            # Then trading engine with options_service
+            trading_engine = TradingEngine(db_pool, config.get("trading", {}), options_service)
+
+            log_info("✅ Database connected, trading engine initialized")
+            return db_pool
+        except Exception as e:
+            log_error(f"Database connection failed: {e}")
+            return None
 
 def normalize_for_speech(text: str) -> str:
     """Convert text to more speakable format."""

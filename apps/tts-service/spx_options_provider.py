@@ -25,7 +25,6 @@ import asyncio
 import datetime
 import json
 import logging
-import time
 import os
 import base64
 import threading
@@ -38,53 +37,6 @@ import websockets
 from notify import notify
 
 logger = logging.getLogger("SPXOptionsProvider")
-
-
-# =============================================================================
-# NOTIFICATION THROTTLER (Module-level singleton)
-# =============================================================================
-
-class _NotificationThrottler:
-    """Module-level singleton to throttle notifications across all instances."""
-    _instance = None
-    _lock = threading.Lock()
-
-    def __new__(cls):
-        if cls._instance is None:
-            with cls._lock:
-                if cls._instance is None:
-                    cls._instance = super().__new__(cls)
-                    cls._instance._last_notify_time = 0
-                    cls._instance._last_message = ""
-                    cls._instance._same_message_cooldown = 120  # 2 minutes for same message
-                    cls._instance._any_message_cooldown = 30    # 30 seconds for any message
-        return cls._instance
-
-    def notify_if_allowed(self, message: str) -> bool:
-        """Only notify if cooldown passed and message is different."""
-        now = time.time()
-        with self._lock:
-            time_since_last = now - self._last_notify_time
-
-            # Skip if any message within short cooldown
-            if time_since_last < self._any_message_cooldown:
-                logger.debug(f"Notification suppressed (too soon): {message}")
-                return False
-
-            # Skip if same message within longer cooldown
-            if message == self._last_message and time_since_last < self._same_message_cooldown:
-                logger.debug(f"Notification suppressed (same message): {message}")
-                return False
-
-            self._last_notify_time = now
-            self._last_message = message
-
-        # notify(message)
-        return True
-
-
-_throttler = _NotificationThrottler()
-
 
 # =============================================================================
 # PUBLIC DATA CLASSES
@@ -261,7 +213,7 @@ class SPXOptionsProvider:
 
     def _notify_with_cooldown(self, message: str):
         """Only notify if cooldown has passed (uses module-level throttler)."""
-        if _throttler.notify_if_allowed(message):
+        if notify(message):
             logger.info(f"📢 Notified: {message}")
 
     # =========================================================================
