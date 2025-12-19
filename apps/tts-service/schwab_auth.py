@@ -256,23 +256,33 @@ async def schwab_callback(
 @router.get("/status")
 async def schwab_status():
     """Check the current status of Schwab tokens."""
+    # First check if credentials are configured
+    if not SCHWAB_CLIENT_ID or not SCHWAB_CLIENT_SECRET:
+        return {
+            "authenticated": False,
+            "credentials_configured": False,
+            "message": "Schwab API credentials not configured. Set SCHWAB_CLIENT_ID and SCHWAB_CLIENT_SECRET environment variables."
+        }
+
     tokens = load_tokens()
-    
+
     if not tokens:
         return {
             "authenticated": False,
+            "credentials_configured": True,
             "message": "No tokens found. Visit /schwab/login to authenticate."
         }
-    
+
     expires_at = tokens.get("expires_at")
     saved_at = tokens.get("saved_at")
-    
+
     is_expired = False
     if expires_at:
         is_expired = datetime.now() > datetime.fromisoformat(expires_at)
-    
+
     return {
         "authenticated": True,
+        "credentials_configured": True,
         "expired": is_expired,
         "saved_at": saved_at,
         "expires_at": expires_at,

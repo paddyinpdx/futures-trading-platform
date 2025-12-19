@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { PnLDisplay } from './PnLDisplay'
 import { DirectionBadge } from './DirectionBadge'
 import { formatPrice } from '@/lib/utils'
@@ -39,6 +40,8 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
   const [changing, setChanging] = useState(false)
   const [adjustingStop, setAdjustingStop] = useState(false)
   const [pendingStopLoss, setPendingStopLoss] = useState<number | null>(null)
+  const [showCloseConfirm, setShowCloseConfirm] = useState(false)
+  const [closing, setClosing] = useState(false)
 
   // Direction should match option type: call = bullish, put = bearish
   const direction = position.option_type.toLowerCase() === 'call' ? 'bullish' : 'bearish'
@@ -52,11 +55,14 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
   const hasChanges = pendingStopLoss !== null && pendingStopLoss !== baseStopLoss
 
   const handleClose = async () => {
+    setClosing(true)
     try {
       await api.closeTrade(position.id)
       onClose?.()
     } catch (error) {
       console.error('Failed to close trade:', error)
+    } finally {
+      setClosing(false)
     }
   }
 
@@ -286,10 +292,22 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
                 variant="destructive"
                 size="sm"
                 className="w-full"
-                onClick={handleClose}
+                onClick={() => setShowCloseConfirm(true)}
               >
                 Close Position
               </Button>
+
+              <ConfirmDialog
+                open={showCloseConfirm}
+                onOpenChange={setShowCloseConfirm}
+                title="Close Position"
+                description={`Are you sure you want to close this ${position.option_type.toUpperCase()} position? Current P&L: ${position.pnl_pct > 0 ? '+' : ''}${position.pnl_pct.toFixed(1)}%`}
+                confirmText="Close Position"
+                cancelText="Keep Open"
+                variant="destructive"
+                onConfirm={handleClose}
+                loading={closing}
+              />
             </>
           )}
         </div>

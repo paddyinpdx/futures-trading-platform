@@ -1,22 +1,28 @@
+import { useState } from 'react'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useAlertsStore } from '@/stores/useAlertsStore'
 import { Dashboard } from './Dashboard'
+import { Trades } from './Trades'
 import { Alerts } from './Alerts'
 import { Levels } from './Levels'
 import { Report } from './Report'
+import { ManualTradeDialog } from '@/components/trading/ManualTradeDialog'
 
 export function MainView() {
   const { activeTab, setActiveTab } = useSystemStore()
   const { summary } = usePositionsStore()
   const { alerts } = useAlertsStore()
+  const [showManualTrade, setShowManualTrade] = useState(false)
 
   return (
     <div>
-      <Tabs className="mb-6">
-        <TabsList>
+      <div className="flex items-center justify-between mb-6">
+        <Tabs>
+          <TabsList>
           <TabsTrigger
             active={activeTab === 'dashboard'}
             onClick={() => setActiveTab('dashboard')}
@@ -27,6 +33,12 @@ export function MainView() {
                 {summary.open_count}
               </Badge>
             )}
+          </TabsTrigger>
+          <TabsTrigger
+            active={activeTab === 'trades'}
+            onClick={() => setActiveTab('trades')}
+          >
+            Trades
           </TabsTrigger>
           <TabsTrigger
             active={activeTab === 'alerts'}
@@ -54,10 +66,25 @@ export function MainView() {
         </TabsList>
       </Tabs>
 
+      <Button
+        onClick={() => setShowManualTrade(true)}
+        className="bg-green-600 hover:bg-green-700 text-white font-semibold shadow-lg whitespace-nowrap"
+        size="lg"
+      >
+        Open Position
+      </Button>
+    </div>
+
       {activeTab === 'dashboard' && <Dashboard />}
+      {activeTab === 'trades' && <Trades />}
       {activeTab === 'alerts' && <Alerts />}
       {activeTab === 'levels' && <Levels />}
       {activeTab === 'reports' && <Report />}
+
+      <ManualTradeDialog
+        open={showManualTrade}
+        onOpenChange={setShowManualTrade}
+      />
     </div>
   )
 }

@@ -1,6 +1,7 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { PositionCard } from '@/components/trading/PositionCard'
 import { PnLDisplay } from '@/components/trading/PnLDisplay'
 import { usePositionsStore } from '@/stores/usePositionsStore'
@@ -8,6 +9,8 @@ import { api } from '@/api/client'
 
 export function Dashboard() {
   const { openPositions, closedPositions, summary, loading, fetchAll } = usePositionsStore()
+  const [showCloseAllConfirm, setShowCloseAllConfirm] = useState(false)
+  const [closingAll, setClosingAll] = useState(false)
 
   useEffect(() => {
     fetchAll()
@@ -19,6 +22,18 @@ export function Dashboard() {
 
     return () => clearInterval(interval)
   }, [fetchAll])
+
+  const handleCloseAll = async () => {
+    setClosingAll(true)
+    try {
+      await api.closeAllTrades()
+      fetchAll()
+    } catch (error) {
+      console.error('Failed to close all trades:', error)
+    } finally {
+      setClosingAll(false)
+    }
+  }
 
   if (loading && openPositions.length === 0 && closedPositions.length === 0) {
     return (
@@ -78,10 +93,7 @@ export function Dashboard() {
           {openPositions.length > 0 && (
             <Button
               variant="destructive"
-              onClick={async () => {
-                await api.closeAllTrades()
-                fetchAll()
-              }}
+              onClick={() => setShowCloseAllConfirm(true)}
             >
               Close All
             </Button>
@@ -122,6 +134,18 @@ export function Dashboard() {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={showCloseAllConfirm}
+        onOpenChange={setShowCloseAllConfirm}
+        title="Close All Positions"
+        description={`Are you sure you want to close all ${openPositions.length} open position${openPositions.length !== 1 ? 's' : ''}? This action cannot be undone.`}
+        confirmText={`Close ${openPositions.length} Position${openPositions.length !== 1 ? 's' : ''}`}
+        cancelText="Cancel"
+        variant="destructive"
+        onConfirm={handleCloseAll}
+        loading={closingAll}
+      />
     </div>
   )
 }

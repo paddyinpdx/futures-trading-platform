@@ -1,0 +1,339 @@
+import { useEffect, useState } from 'react'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { ManualTradeDialog } from '@/components/trading/ManualTradeDialog'
+import { PnLDisplay } from '@/components/trading/PnLDisplay'
+import { DirectionBadge } from '@/components/trading/DirectionBadge'
+import { usePositionsStore } from '@/stores/usePositionsStore'
+import type { Position } from '@/api/types'
+import { api } from '@/api/client'
+import { formatPrice } from '@/lib/utils'
+
+export function Trades() {
+  const { openPositions, closedPositions, fetchAll } = usePositionsStore()
+  const [selectedTrade, setSelectedTrade] = useState<Position | null>(null)
+  const [showManualTrade, setShowManualTrade] = useState(false)
+  const [showCloseConfirm, setShowCloseConfirm] = useState(false)
+  const [closing, setClosing] = useState(false)
+
+  // Combine all trades (open + closed)
+  const allTrades = [...openPositions, ...closedPositions].sort((a, b) => {
+    return new Date(b.opened_at).getTime() - new Date(a.opened_at).getTime()
+  })
+
+  useEffect(() => {
+    fetchAll()
+
+    // Refresh every 30 seconds
+    const interval = setInterval(() => {
+      fetchAll()
+    }, 30000)
+
+    return () => clearInterval(interval)
+  }, [fetchAll])
+
+  const handleClose = async (tradeId: string) => {
+    setClosing(true)
+    try {
+      await api.closeTrade(tradeId)
+      fetchAll()
+      setSelectedTrade(null)
+    } catch (error) {
+      console.error('Failed to close trade:', error)
+    } finally {
+      setClosing(false)
+    }
+  }
+
+  const formatTime = (timestamp: string) => {
+    const date = new Date(timestamp)
+    return date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })
+  }
+
+  const formatDuration = (startTime: string, endTime?: string) => {
+    const start = new Date(startTime)
+    const end = endTime ? new Date(endTime) : new Date()
+    const diffMs = end.getTime() - start.getTime()
+
+    const hours = Math.floor(diffMs / (1000 * 60 * 60))
+    const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60))
+
+    if (hours > 0) {
+      return `${hours}h ${minutes}m`
+    }
+    return `${minutes}m`
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Header with Manual Trade Button */}
+      <div className="flex items-center justify-between">
+        <h2 className="text-3xl font-bold">All Trades</h2>
+        <Button
+          onClick={() => setShowManualTrade(true)}
+          className="bg-green-600 hover:bg-green-700 text-white whitespace-nowrap"
+          size="lg"
+        >
+          Open Position
+        </Button>
+      </div>
+
+      {/* Trades List */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* List Column */}
+        <div className="space-y-2">
+          <h3 className="text-lg font-semibold mb-3">Trade History ({allTrades.length})</h3>
+          <div className="space-y-2 max-h-[700px] overflow-y-auto pr-2">
+            {allTrades.length === 0 ? (
+              <Card>
+                <CardContent className="flex items-center justify-center h-32">
+                  <p className="text-muted-foreground">No trades yet</p>
+                </CardContent>
+              </Card>
+            ) : (
+              allTrades.map((trade) => {
+                const direction = trade.option_type.toLowerCase() === 'call' ? 'bullish' : 'bearish'
+                const isOpen = !trade.closed_at
+                const isSelected = selectedTrade?.id === trade.id
+
+                return (
+                  <Card
+                    key={trade.id}
+                    className={`cursor-pointer transition-all hover:shadow-md ${
+                      isSelected ? 'ring-2 ring-primary' : ''
+                    }`}
+                    onClick={() => setSelectedTrade(trade)}
+                  >
+                    <CardContent className="p-4">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-3">
+                          <DirectionBadge direction={direction} />
+                          <div>
+                            <div className="font-semibold">
+                              {trade.ticker} {trade.option_type.toUpperCase()}
+                            </div>
+                            <div className="text-xs text-muted-foreground">
+                              {formatTime(trade.opened_at)} • {formatDuration(trade.opened_at, trade.closed_at)}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {isOpen && (
+                            <Badge variant="default" className="bg-green-500/20 text-green-500 border-green-500/30">
+                              Open
+                            </Badge>
+                          )}
+                          {trade.is_live && (
+                            <Badge variant="default" className="bg-orange-500/20 text-orange-500 border-orange-500/30">
+                              LIVE
+                            </Badge>
+                          )}
+                          <div className="text-right">
+                            <PnLDisplay value={trade.pnl_pct} type="percent" />
+                          </div>
+                        </div>
+                      </div>
+                    </CardContent>
+                  </Card>
+                )
+              })
+            )}
+          </div>
+        </div>
+
+        {/* Details Column */}
+        <div className="sticky top-0">
+          {selectedTrade ? (
+            <Card>
+              <CardHeader>
+                <div className="flex items-center justify-between">
+                  <CardTitle>Trade Details</CardTitle>
+                  <div className="flex items-center gap-2">
+                    {!selectedTrade.closed_at && (
+                      <Badge variant="default" className="bg-green-500/20 text-green-500 border-green-500/30">
+                        Open
+                      </Badge>
+                    )}
+                    {selectedTrade.is_live && (
+                      <Badge variant="default" className="bg-orange-500/20 text-orange-500 border-orange-500/30">
+                        LIVE
+                      </Badge>
+                    )}
+                    {selectedTrade.breakeven_triggered && (
+                      <Badge variant="default" className="bg-blue-500/20 text-blue-500 border-blue-500/30">
+                        BE
+                      </Badge>
+                    )}
+                    <DirectionBadge
+                      direction={selectedTrade.option_type.toLowerCase() === 'call' ? 'bullish' : 'bearish'}
+                    />
+                  </div>
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {/* P&L Display */}
+                <div className="bg-muted rounded-md p-4 text-center">
+                  <div className="text-3xl font-bold mb-1">
+                    <PnLDisplay value={selectedTrade.pnl_pct} type="percent" />
+                  </div>
+                  <div className="text-sm text-muted-foreground">
+                    <PnLDisplay value={selectedTrade.pnl_dollars} type="currency" />
+                  </div>
+                </div>
+
+                {/* Peak & Drawdown */}
+                <div className="grid grid-cols-2 gap-4 text-sm">
+                  <div className="bg-muted rounded-md p-3">
+                    <div className="text-muted-foreground mb-1">Peak P&L</div>
+                    <div className="font-semibold text-green-500">
+                      <PnLDisplay value={selectedTrade.peak_pnl_pct} type="percent" />
+                    </div>
+                  </div>
+                  <div className="bg-muted rounded-md p-3">
+                    <div className="text-muted-foreground mb-1">Max Drawdown</div>
+                    <div className="font-semibold text-red-500">
+                      <PnLDisplay value={selectedTrade.max_drawdown_pct} type="percent" />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Trade Info Grid */}
+                <div className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
+                  <div>
+                    <div className="text-muted-foreground">Ticker</div>
+                    <div className="font-medium">{selectedTrade.ticker}</div>
+                  </div>
+                  <div>
+                    <div className="text-muted-foreground">Type</div>
+                    <div className="font-medium">{selectedTrade.option_type.toUpperCase()}</div>
+                  </div>
+                  <div>
+                    <div className="text-muted-foreground">Strike</div>
+                    <div className="font-medium">${formatPrice(selectedTrade.strike)}</div>
+                  </div>
+                  <div>
+                    <div className="text-muted-foreground">Entry Price</div>
+                    <div className="font-medium">${formatPrice(selectedTrade.entry_option_price)}</div>
+                  </div>
+                  <div>
+                    <div className="text-muted-foreground">
+                      {selectedTrade.closed_at ? 'Exit Price' : 'Current Price'}
+                    </div>
+                    <div className="font-medium">
+                      $
+                      {formatPrice(
+                        selectedTrade.closed_at
+                          ? selectedTrade.exit_option_price ?? 0
+                          : selectedTrade.current_option_price ?? 0
+                      )}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-muted-foreground">Duration</div>
+                    <div className="font-medium">
+                      {formatDuration(selectedTrade.opened_at, selectedTrade.closed_at)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-muted-foreground">Confidence</div>
+                    <div className="font-medium flex items-center gap-1">
+                      <span>{selectedTrade.original_confidence}%</span>
+                      <span
+                        className={`cursor-pointer ${
+                          selectedTrade.confidence > selectedTrade.original_confidence
+                            ? 'text-green-500'
+                            : selectedTrade.confidence < selectedTrade.original_confidence
+                            ? 'text-red-500'
+                            : 'text-blue-500'
+                        }`}
+                        title={selectedTrade.tags || 'No enrichment applied'}
+                      >
+                        {selectedTrade.confidence > selectedTrade.original_confidence
+                          ? '↑'
+                          : selectedTrade.confidence < selectedTrade.original_confidence
+                          ? '↓'
+                          : '•'}
+                      </span>
+                      <span>{selectedTrade.confidence}%</span>
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-muted-foreground">Mode</div>
+                    <div className="font-medium">{selectedTrade.management_mode}</div>
+                  </div>
+                  <div>
+                    <div className="text-muted-foreground">Profit Target</div>
+                    <div className="font-medium">
+                      {selectedTrade.profit_target ? `${selectedTrade.profit_target}%` : 'None'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-muted-foreground">Stop Loss</div>
+                    <div
+                      className={`font-medium ${
+                        selectedTrade.breakeven_triggered ? 'text-blue-500' : 'text-red-500'
+                      }`}
+                    >
+                      {selectedTrade.breakeven_triggered
+                        ? 'BE (0%)'
+                        : selectedTrade.stop_loss
+                        ? `-${selectedTrade.stop_loss}%`
+                        : 'None'}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Exit Reason (if closed) */}
+                {selectedTrade.closed_at && (
+                  <div className="bg-muted rounded-md p-3 text-sm">
+                    <div className="text-muted-foreground mb-1">Exit Reason</div>
+                    <div className="font-medium">{selectedTrade.exit_reason || 'Manual'}</div>
+                  </div>
+                )}
+
+                {/* Close Button (if open) */}
+                {!selectedTrade.closed_at && (
+                  <Button
+                    variant="destructive"
+                    className="w-full"
+                    onClick={() => setShowCloseConfirm(true)}
+                  >
+                    Close Position
+                  </Button>
+                )}
+              </CardContent>
+            </Card>
+          ) : (
+            <Card>
+              <CardContent className="flex items-center justify-center h-64">
+                <p className="text-muted-foreground">Select a trade to view details</p>
+              </CardContent>
+            </Card>
+          )}
+        </div>
+      </div>
+
+      {/* Manual Trade Dialog */}
+      <ManualTradeDialog open={showManualTrade} onOpenChange={setShowManualTrade} />
+
+      {/* Close Confirmation Dialog */}
+      {selectedTrade && (
+        <ConfirmDialog
+          open={showCloseConfirm}
+          onOpenChange={setShowCloseConfirm}
+          title="Close Position"
+          description={`Are you sure you want to close this ${selectedTrade.option_type.toUpperCase()} position? Current P&L: ${
+            selectedTrade.pnl_pct > 0 ? '+' : ''
+          }${selectedTrade.pnl_pct.toFixed(1)}%`}
+          confirmText="Close Position"
+          cancelText="Keep Open"
+          variant="destructive"
+          onConfirm={() => handleClose(selectedTrade.id)}
+          loading={closing}
+        />
+      )}
+    </div>
+  )
+}

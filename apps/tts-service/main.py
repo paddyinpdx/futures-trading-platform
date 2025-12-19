@@ -81,6 +81,8 @@ ACRONYM_SPEECH = {
 }
 
 ws_server_task = None
+schwab_monitor_task = None
+last_schwab_error_time = None
 
 _init_lock = asyncio.Lock()
 
@@ -840,8 +842,69 @@ async def process_and_broadcast_alert(alert_text: str, voice: str = DEFAULT_VOIC
     broadcast_tasks = [ws.send(final_payload_to_send) for ws in active_websockets]
     await asyncio.gather(*broadcast_tasks, return_exceptions=True)
 
+async def schwab_auth_monitor():
+    """Monitor Schwab authentication and alert if failed."""
+    global last_schwab_error_time
+
+    while True:
+        try:
+            await asyncio.sleep(60)  # Check every 1 minute
+
+            if not trading_engine or not trading_engine.schwab_client:
+                continue
+
+            # Try to check if client is working
+            try:
+                # Test the token by checking if it's valid
+                from schwab_auth import load_tokens
+                tokens = load_tokens()
+
+                if not tokens:
+                    # Send voice alert - no tokens found
+                    current_time = datetime.utcnow()
+                    if last_schwab_error_time is None or (current_time - last_schwab_error_time).total_seconds() > 55:
+                        msg = "Warning: Schwab authentication token is missing. Please re-authenticate to continue trading."
+                        voice = select_voice(msg)
+                        asyncio.create_task(process_and_broadcast_alert(msg, voice, "⚠️"))
+                        last_schwab_error_time = current_time
+                        log_warning("Schwab auth missing - voice alert sent")
+                else:
+                    # Check if token is expired
+                    expires_at = tokens.get("expires_at")
+                    if expires_at:
+                        from datetime import datetime as dt
+                        exp_time = dt.fromisoformat(expires_at)
+                        if dt.now() > exp_time:
+                            # Token expired - send alert
+                            current_time = datetime.utcnow()
+                            if last_schwab_error_time is None or (current_time - last_schwab_error_time).total_seconds() > 55:
+                                msg = "Warning: Schwab authentication token has expired. Please re-authenticate to continue trading."
+                                voice = select_voice(msg)
+                                asyncio.create_task(process_and_broadcast_alert(msg, voice, "⚠️"))
+                                last_schwab_error_time = current_time
+                                log_warning("Schwab token expired - voice alert sent")
+
+            except Exception as e:
+                current_time = datetime.utcnow()
+                if last_schwab_error_time is None or (current_time - last_schwab_error_time).total_seconds() > 55:
+                    msg = "Warning: Schwab authentication has failed. Please re-authenticate to continue trading."
+                    voice = select_voice(msg)
+                    asyncio.create_task(process_and_broadcast_alert(msg, voice, "⚠️"))
+                    last_schwab_error_time = current_time
+                    log_warning(f"Schwab auth check failed: {e}")
+
+        except Exception as e:
+            log_error(f"Schwab monitor error: {e}")
+
 app.include_router(schwab_router)
 schwab_client: SchwabClient = None
+
+@app.on_event("startup")
+async def startup_event():
+    """Start background tasks on startup."""
+    global schwab_monitor_task
+    schwab_monitor_task = asyncio.create_task(schwab_auth_monitor())
+    log_info("Schwab auth monitor started", "🔐")
 
 @app.get("/status")
 async def status():
@@ -985,6 +1048,172 @@ async def open_trade_from_alert(alert_id: str):
         "direction": alert["direction"],
         "strike": float(trade["strike"]),
         "entry_option_price": float(trade["entry_option_price"])
+    }
+
+
+@app.get("/options/quotes")
+async def get_option_quotes(ticker: str = "SPX", price: float = None, direction: str = "bullish"):
+    """
+    Get option quotes for ATM and ±2 strikes.
+
+    Returns quotes for 5 strikes: ATM-2, ATM-1, ATM, ATM+1, ATM+2
+    """
+    await get_db_pool()
+
+    if not trading_engine or not trading_engine.schwab_client:
+        return {"error": "Schwab client not initialized"}
+
+    if not price:
+        return {"error": "price parameter required"}
+
+    try:
+        # Get option chain for the direction
+        contract_type = "CALL" if direction == "bullish" else "PUT"
+        chain = trading_engine.schwab_client.get_option_chain(
+            symbol=ticker,
+            contract_type=contract_type,
+            strike_count=5,  # Get 5 strikes around ATM
+            include_quotes=True
+        )
+
+        if not chain:
+            return {"error": "Failed to fetch option chain"}
+
+        # Extract strikes and quotes
+        map_key = "callExpDateMap" if direction == "bullish" else "putExpDateMap"
+        exp_map = chain.get(map_key, {})
+
+        if not exp_map:
+            return {"error": "No option data available"}
+
+        # Get today's expiration (DTE0)
+        today_key = None
+        for exp_date in exp_map.keys():
+            # Find today's expiration
+            if date.today().strftime("%Y-%m-%d") in exp_date:
+                today_key = exp_date
+                break
+
+        if not today_key:
+            # If no exact match, use first available
+            today_key = list(exp_map.keys())[0]
+
+        strikes_data = exp_map[today_key]
+
+        # Find ATM strike (closest to current price)
+        strikes = sorted([float(s) for s in strikes_data.keys()])
+        atm_strike = min(strikes, key=lambda x: abs(x - price))
+        atm_index = strikes.index(atm_strike)
+
+        # Get ATM ±2 strikes
+        result_strikes = []
+        for offset in range(-2, 3):  # -2, -1, 0, 1, 2
+            idx = atm_index + offset
+            if 0 <= idx < len(strikes):
+                strike = strikes[idx]
+                strike_key = f"{strike:.1f}"
+
+                options = strikes_data.get(strike_key, [])
+                if options:
+                    option = options[0]  # First option at this strike
+                    result_strikes.append({
+                        "strike": strike,
+                        "offset": offset,
+                        "bid": option.get("bid", 0),
+                        "ask": option.get("ask", 0),
+                        "mark": option.get("mark", 0),
+                        "last": option.get("last", 0),
+                        "delta": option.get("delta", 0),
+                        "symbol": option.get("symbol", "")
+                    })
+
+        return {
+            "ticker": ticker,
+            "underlying_price": price,
+            "direction": direction,
+            "contract_type": contract_type,
+            "atm_strike": atm_strike,
+            "strikes": result_strikes
+        }
+
+    except Exception as e:
+        log_error(f"Failed to get option quotes: {e}")
+        return {"error": str(e)}
+
+
+@app.post("/trades/manual")
+async def open_manual_trade(request: Request):
+    """
+    Manually open a trade without an alert.
+    Bypasses confidence threshold and max trades check.
+
+    Body: {
+        "ticker": "SPX",
+        "direction": "bullish" | "bearish",
+        "price": 5950.25,
+        "confidence": 75
+    }
+    """
+    await get_db_pool()
+
+    if not trading_engine:
+        return {"error": "Trading engine not initialized"}
+
+    data = await request.json()
+    ticker = data.get("ticker", "SPX")
+    direction = data.get("direction")
+    price = data.get("price")
+    confidence = data.get("confidence", 50)
+
+    if not direction:
+        return {"error": "direction is required (bullish or bearish)"}
+
+    if direction not in ["bullish", "bearish"]:
+        return {"error": "direction must be 'bullish' or 'bearish'"}
+
+    if not price:
+        return {"error": "price is required"}
+
+    # Create a synthetic alert ID for this manual trade
+    alert_id = uuid4()
+
+    # Store a synthetic alert for tracking
+    await db_pool.execute(
+        """
+        INSERT INTO alerts (id, timestamp, ticker, alert_type, direction, price, confidence, message)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        """,
+        alert_id,
+        datetime.utcnow(),
+        ticker,
+        "manual",
+        direction,
+        Decimal(str(price)),
+        confidence,
+        f"Manual {direction} trade at {price}"
+    )
+
+    # Open the trade
+    trade = await trading_engine.open_trade(alert_id, {
+        "ticker": ticker,
+        "direction": direction,
+        "price": float(price),
+        "confidence": confidence
+    })
+
+    # Announce via TTS
+    msg = trading_engine.format_trade_open_for_tts(trade)
+    voice = select_voice(msg)
+    asyncio.create_task(process_and_broadcast_alert(msg, voice, "🎯"))
+
+    return {
+        "status": "opened",
+        "trade_id": str(trade["id"]),
+        "direction": direction,
+        "strike": float(trade["strike"]),
+        "entry_option_price": float(trade["entry_option_price"]),
+        "ticker": ticker,
+        "confidence": confidence
     }
 
 
