@@ -103,9 +103,70 @@ FVG|MES1!|bull|6050|6045
 | `/eod` | POST | Trigger end-of-day close and report |
 | `/ws` | WebSocket | Real-time updates |
 
+## Schwab API Integration
+
+Keryx uses the **Schwab REST API** (via [schwab-py](https://github.com/alexgolec/schwab-py)) for live option pricing and order execution.
+
+### Pricing Modes
+
+**Live Pricing** (when Schwab client configured):
+- Real-time 0DTE SPX option quotes via REST API
+- ATM option selection by delta (~0.50)
+- Fallback to simulator if API unavailable
+
+**Simulated Pricing** (fallback):
+- Realistic time decay model
+- ~0.50 delta ATM, varies with moneyness
+- Square root time decay, accelerates toward expiry
+
+### Trading Modes
+
+Configure in `config/trading.yml`:
+
+```yaml
+trading:
+  enabled: true           # Enable trade tracking
+  live_trading: false     # false = simulation, true = real orders
+```
+
+**Simulation Mode** (`live_trading: false`, default):
+- Uses real Schwab prices (if available)
+- Records trades in database only
+- No real orders placed
+- Safe for testing and strategy validation
+
+**Live Trading Mode** (`live_trading: true`):
+- Places real market orders via Schwab API
+- Tracks order IDs and fills
+- Requires Schwab account with trading permissions
+- **Start with paper trading account!**
+
+### Setup Schwab API
+
+See [SCHWAB_SETUP.md](SCHWAB_SETUP.md) for detailed instructions:
+
+1. Register app at https://developer.schwab.com
+2. Configure credentials in `.env`
+3. Authenticate via OAuth
+4. Tokens auto-refresh
+
+### Verify Integration
+
+```bash
+# Check Schwab client status
+curl http://localhost:8000/options/status
+
+# Should show:
+# {
+#   "client": "schwab_rest",
+#   "live_trading": false,
+#   "underlying_price": 6050.25
+# }
+```
+
 ## Option Price Simulation
 
-The simulator models key 0DTE dynamics:
+When Schwab API is unavailable, the simulator models key 0DTE dynamics:
 
 - **Time Decay**: Square root decay, accelerates toward expiry
 - **Delta**: ~0.50 ATM, varies with moneyness
@@ -117,7 +178,7 @@ The simulator models key 0DTE dynamics:
 # 7:00 AM entry, exit at 7:30 (+5 pts)
 Entry: $3.80, Exit: $5.60, P&L: +47%
 
-# 11:00 AM entry, exit at 11:30 (+5 pts)  
+# 11:00 AM entry, exit at 11:30 (+5 pts)
 Entry: $2.20, Exit: $5.15, P&L: +134% (less time value to lose)
 ```
 
