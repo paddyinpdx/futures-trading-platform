@@ -43,7 +43,9 @@ function shouldPlayAlert(alertText: string): boolean {
   if (text.includes('rth')) {
     return settings.rth_levels
   }
-  if (text.includes('ma') || text.includes('sma') || text.includes('moving average')) {
+  // MA filtering - use word boundaries to avoid false positives (e.g., "manual")
+  if (text.match(/\b(sma|ema|moving average|simple moving|exponential moving)\b/) ||
+      text.match(/\b\d+\s*ma\b/)) { // e.g., "20 MA", "50MA"
     return settings.ma_levels
   }
 
@@ -56,6 +58,9 @@ export class AudioService {
   private queue: AudioBuffer[] = []
   private playing = false
   private enabled = false
+  private recentAlerts: Map<string, number> = new Map() // alertText -> timestamp
+  private dedupeWindow = 5000 // 5 seconds
+  private currentSource: AudioBufferSourceNode | null = null
 
   async enable() {
     if (this.enabled) return
@@ -77,11 +82,30 @@ export class AudioService {
     this.enabled = false
     this.queue = []
     this.playing = false
+    this.recentAlerts.clear()
     log('Audio disabled')
   }
 
   async play(audioBytes: ArrayBuffer, alertText?: string) {
-    // Check quiet period first
+    // Deduplicate: check if same alert was played recently
+    if (alertText) {
+      const now = Date.now()
+      const lastPlayed = this.recentAlerts.get(alertText)
+      if (lastPlayed && (now - lastPlayed) < this.dedupeWindow) {
+        log(`🔇 Suppressed (duplicate): ${alertText}`)
+        return
+      }
+      this.recentAlerts.set(alertText, now)
+
+      // Cleanup old entries (older than 10 seconds)
+      for (const [key, timestamp] of this.recentAlerts.entries()) {
+        if (now - timestamp > 10000) {
+          this.recentAlerts.delete(key)
+        }
+      }
+    }
+
+    // Check quiet period
     if (configService.isQuietTime()) {
       log(`🔇 Suppressed (quiet period): ${alertText || 'Audio'}`)
       return
@@ -133,12 +157,14 @@ export class AudioService {
   private playNext() {
     if (this.queue.length === 0) {
       this.playing = false
+      this.currentSource = null
       return
     }
 
     if (!this.context) {
       console.warn('[Audio] Context lost during playback')
       this.playing = false
+      this.currentSource = null
       return
     }
 
@@ -148,12 +174,31 @@ export class AudioService {
     const source = this.context.createBufferSource()
     source.buffer = buffer
     source.connect(this.context.destination)
+    this.currentSource = source
 
     source.onended = () => {
+      this.currentSource = null
       this.playNext()
     }
 
     source.start()
+  }
+
+  clearQueue() {
+    // Stop current playback
+    if (this.currentSource) {
+      try {
+        this.currentSource.stop()
+      } catch (e) {
+        // Ignore if already stopped
+      }
+      this.currentSource = null
+    }
+
+    // Clear queue
+    this.queue = []
+    this.playing = false
+    log('🔇 Queue cleared')
   }
 
   isEnabled(): boolean {

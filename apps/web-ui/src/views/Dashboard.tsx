@@ -7,22 +7,20 @@ import { usePositionsStore } from '@/stores/usePositionsStore'
 import { api } from '@/api/client'
 
 export function Dashboard() {
-  const { positions, pnl, loading, fetchPositions, fetchPnL } = usePositionsStore()
+  const { openPositions, closedPositions, summary, loading, fetchAll } = usePositionsStore()
 
   useEffect(() => {
-    fetchPositions()
-    fetchPnL()
+    fetchAll()
 
     // Refresh every 30 seconds
     const interval = setInterval(() => {
-      fetchPositions()
-      fetchPnL()
+      fetchAll()
     }, 30000)
 
     return () => clearInterval(interval)
-  }, [fetchPositions, fetchPnL])
+  }, [fetchAll])
 
-  if (loading && positions.length === 0) {
+  if (loading && openPositions.length === 0 && closedPositions.length === 0) {
     return (
       <div className="flex items-center justify-center h-64">
         <p className="text-muted-foreground">Loading positions...</p>
@@ -33,13 +31,22 @@ export function Dashboard() {
   return (
     <div className="space-y-6">
       {/* Stats Row */}
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid gap-4 md:grid-cols-4">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">Open Positions</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{pnl?.open_count ?? 0}</div>
+            <div className="text-2xl font-bold">{summary?.open_count ?? 0}</div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">Closed Today</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold">{summary?.closed_count ?? 0}</div>
           </CardContent>
         </Card>
 
@@ -49,7 +56,7 @@ export function Dashboard() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">
-              {pnl && <PnLDisplay value={pnl.total_pnl_dollars} type="currency" />}
+              {summary && <PnLDisplay value={summary.total_pnl_dollars} type="currency" />}
             </div>
           </CardContent>
         </Card>
@@ -59,22 +66,21 @@ export function Dashboard() {
             <CardTitle className="text-sm font-medium">At Break Even</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{pnl?.breakeven_count ?? 0}</div>
+            <div className="text-2xl font-bold">{summary?.breakeven_count ?? 0}</div>
           </CardContent>
         </Card>
       </div>
 
-      {/* Positions Grid */}
+      {/* Open Positions Grid */}
       <div>
         <div className="flex items-center justify-between mb-4">
-          <h2 className="text-2xl font-bold">Live Positions</h2>
-          {positions.length > 0 && (
+          <h2 className="text-2xl font-bold">Open Positions</h2>
+          {openPositions.length > 0 && (
             <Button
               variant="destructive"
               onClick={async () => {
                 await api.closeAllTrades()
-                fetchPositions()
-                fetchPnL()
+                fetchAll()
               }}
             >
               Close All
@@ -82,7 +88,7 @@ export function Dashboard() {
           )}
         </div>
 
-        {positions.length === 0 ? (
+        {openPositions.length === 0 ? (
           <Card>
             <CardContent className="flex items-center justify-center h-32">
               <p className="text-muted-foreground">No open positions</p>
@@ -90,19 +96,32 @@ export function Dashboard() {
           </Card>
         ) : (
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {positions.map((position) => (
+            {openPositions.map((position) => (
               <PositionCard
                 key={position.id}
                 position={position}
-                onClose={() => {
-                  fetchPositions()
-                  fetchPnL()
-                }}
+                onClose={fetchAll}
               />
             ))}
           </div>
         )}
       </div>
+
+      {/* Closed Positions Grid */}
+      {closedPositions.length > 0 && (
+        <div>
+          <h2 className="text-2xl font-bold mb-4">Closed Positions Today</h2>
+          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {closedPositions.map((position) => (
+              <PositionCard
+                key={position.id}
+                position={position}
+                isClosed={true}
+              />
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

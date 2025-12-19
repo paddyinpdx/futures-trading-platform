@@ -8,7 +8,7 @@ import { useAlertsStore } from '@/stores/useAlertsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
 
 export function useWebSocket() {
-  const { updatePosition, fetchPositions, fetchPnL } = usePositionsStore()
+  const { updatePosition, fetchAll } = usePositionsStore()
   const { addAlert } = useAlertsStore()
   const { setConnected, updatePrice } = useSystemStore()
 
@@ -39,8 +39,7 @@ export function useWebSocket() {
         log('Connection successful. Waiting for alerts...')
         setConnected(true)
         // Fetch initial data
-        fetchPositions()
-        fetchPnL()
+        fetchAll()
       },
 
       onDisconnect: () => {
@@ -59,9 +58,8 @@ export function useWebSocket() {
 
       trade_update: (data) => {
         console.log('[App] Trade update:', data)
-        // Refresh positions when trade opens/closes
-        fetchPositions()
-        fetchPnL()
+        // Refresh all positions when trade opens/closes
+        fetchAll()
       },
 
       position_update: (data) => {
@@ -92,7 +90,7 @@ export function useWebSocket() {
       wsService.disconnect()
       schedulerService.stop()
     }
-  }, [updatePosition, fetchPositions, fetchPnL, setConnected, updatePrice, addAlert])
+  }, [updatePosition, fetchAll, setConnected, updatePrice, addAlert])
 
   return {
     isConnected: wsService.isConnected(),

@@ -3,51 +3,78 @@ import type { Position, PositionsPnL } from '@/api/types'
 import { api } from '@/api/client'
 
 interface PositionsStore {
-  positions: Position[]
-  pnl: PositionsPnL | null
+  openPositions: Position[]
+  closedPositions: Position[]
+  summary: PositionsPnL | null
   loading: boolean
   error: string | null
 
-  fetchPositions: () => Promise<void>
-  fetchPnL: () => Promise<void>
+  fetchOpenPositions: () => Promise<void>
+  fetchClosedPositions: () => Promise<void>
+  fetchSummary: () => Promise<void>
+  fetchAll: () => Promise<void>
   updatePosition: (id: string, updates: Partial<Position>) => void
-  setPositions: (positions: Position[]) => void
+  setOpenPositions: (positions: Position[]) => void
 }
 
 export const usePositionsStore = create<PositionsStore>((set) => ({
-  positions: [],
-  pnl: null,
+  openPositions: [],
+  closedPositions: [],
+  summary: null,
   loading: false,
   error: null,
 
-  fetchPositions: async () => {
+  fetchOpenPositions: async () => {
     set({ loading: true, error: null })
     try {
-      const positions = await api.getPositions()
-      set({ positions, loading: false })
+      const openPositions = await api.getOpenPositions()
+      set({ openPositions, loading: false })
     } catch (error) {
       set({ error: (error as Error).message, loading: false })
     }
   },
 
-  fetchPnL: async () => {
+  fetchClosedPositions: async () => {
     try {
-      const pnl = await api.getPositionsPnL()
-      set({ pnl })
+      const closedPositions = await api.getClosedPositions()
+      set({ closedPositions })
     } catch (error) {
       set({ error: (error as Error).message })
     }
   },
 
+  fetchSummary: async () => {
+    try {
+      const summary = await api.getPositionsSummary()
+      set({ summary })
+    } catch (error) {
+      set({ error: (error as Error).message })
+    }
+  },
+
+  fetchAll: async () => {
+    set({ loading: true, error: null })
+    try {
+      const [openPositions, closedPositions, summary] = await Promise.all([
+        api.getOpenPositions(),
+        api.getClosedPositions(),
+        api.getPositionsSummary(),
+      ])
+      set({ openPositions, closedPositions, summary, loading: false })
+    } catch (error) {
+      set({ error: (error as Error).message, loading: false })
+    }
+  },
+
   updatePosition: (id, updates) => {
     set((state) => ({
-      positions: state.positions.map((p) =>
+      openPositions: state.openPositions.map((p) =>
         p.id === id ? { ...p, ...updates } : p
       ),
     }))
   },
 
-  setPositions: (positions) => {
-    set({ positions })
+  setOpenPositions: (positions) => {
+    set({ openPositions: positions })
   },
 }))

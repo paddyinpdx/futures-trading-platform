@@ -51,13 +51,18 @@ class KeryxAPI {
   }
 
   // Positions
-  async getPositions(): Promise<Position[]> {
-    const response = await this.request<{ positions: Position[] }>('/positions')
+  async getOpenPositions(): Promise<Position[]> {
+    const response = await this.request<{ positions: Position[] }>('/positions/open')
     return response.positions
   }
 
-  async getPositionsPnL(): Promise<PositionsPnL> {
-    return this.request('/positions/pnl')
+  async getClosedPositions(): Promise<Position[]> {
+    const response = await this.request<{ positions: Position[] }>('/positions/closed')
+    return response.positions
+  }
+
+  async getPositionsSummary(): Promise<PositionsPnL> {
+    return this.request('/positions/summary')
   }
 
   // Trades

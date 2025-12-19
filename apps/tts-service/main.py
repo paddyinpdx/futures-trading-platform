@@ -63,6 +63,10 @@ ACRONYM_SPEECH = {
     "VWAP": None,
     "POC": None,
 
+    # Spell out letter by letter
+    "EMA": "E M A",
+    "SMA": "S M A",
+
     # Expand to phrases
     "DZ": "Demand Zone",
     "SZ": "Supply Zone",
@@ -1222,8 +1226,8 @@ async def trigger_eod(request: Request):
     return {"closed": len(closed), "report": report}
 
 
-@app.get("/positions")
-async def get_positions():
+@app.get("/positions/open")
+async def get_open_positions():
     """Get open positions with current P&L."""
     await get_db_pool()
 
@@ -1318,9 +1322,132 @@ async def get_positions():
     }
 
 
+@app.get("/positions/closed")
+async def get_closed_positions():
+    """Get closed positions from today."""
+    await get_db_pool()
+
+    if not trading_engine:
+        return {"error": "Trading not initialized"}
+
+    # Get today's closed trades
+    today_start = datetime.now(trading_engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
+
+    closed_trades = await db_pool.fetch("""
+        SELECT
+            id, opened_at, closed_at, ticker, direction, option_type,
+            strike, entry_price, exit_price, entry_option_price, exit_option_price,
+            option_pnl_pct, option_pnl_dollars, exit_reason, management_mode,
+            is_live, tags, confidence, breakeven_triggered,
+            peak_pnl_pct, max_drawdown_pct
+        FROM trades
+        WHERE status = 'closed'
+        AND closed_at >= $1
+        ORDER BY closed_at DESC
+    """, today_start)
+
+    positions = []
+    for trade in closed_trades:
+        positions.append({
+            "id": str(trade["id"]),
+            "opened_at": trade["opened_at"].isoformat(),
+            "closed_at": trade["closed_at"].isoformat() if trade["closed_at"] else None,
+            "ticker": trade.get("ticker", "SPX"),
+            "direction": trade.get("direction", "bullish" if trade["option_type"] == "call" else "bearish"),
+            "option_type": trade["option_type"],
+            "strike": float(trade["strike"]),
+            "entry_price": float(trade["entry_price"]),
+            "exit_price": float(trade["exit_price"]) if trade["exit_price"] else None,
+            "entry_option_price": float(trade["entry_option_price"]),
+            "exit_option_price": float(trade["exit_option_price"]) if trade["exit_option_price"] else None,
+            "pnl_pct": round(float(trade["option_pnl_pct"])) if trade["option_pnl_pct"] else 0,
+            "pnl_dollars": round(float(trade["option_pnl_dollars"]), 2) if trade["option_pnl_dollars"] else 0,
+            "peak_pnl_pct": round(float(trade["peak_pnl_pct"])) if trade["peak_pnl_pct"] else 0,
+            "max_drawdown_pct": round(float(trade["max_drawdown_pct"])) if trade["max_drawdown_pct"] else 0,
+            "exit_reason": trade.get("exit_reason", ""),
+            "management_mode": trade.get("management_mode"),
+            "breakeven_triggered": trade.get("breakeven_triggered", False),
+            "is_live": trade.get("is_live", False),
+            "tags": trade.get("tags", ""),
+            "confidence": float(trade.get("confidence", 0))
+        })
+
+    return {"positions": positions, "count": len(positions)}
+
+
+@app.get("/positions/summary")
+async def get_positions_summary():
+    """Get position summary stats for dashboard."""
+    await get_db_pool()
+
+    if not trading_engine:
+        return {"error": "Trading not initialized"}
+
+    # Get latest price
+    latest_price = await db_pool.fetchrow("""
+        SELECT price
+        FROM price_snapshots
+        WHERE ticker = 'SPX'
+        ORDER BY timestamp DESC
+        LIMIT 1
+    """)
+
+    if not latest_price:
+        return {"error": "No price data available"}
+
+    current_price = float(latest_price["price"])
+    current_time = datetime.now(trading_engine.tz).time()
+
+    # Get open trades
+    trades = await trading_engine.get_open_trades()
+
+    total_pnl_dollars = 0
+    breakeven_count = 0
+
+    # Calculate P&L for open positions
+    for trade in trades:
+        entry_option = float(trade["entry_option_price"])
+        strike = Decimal(str(trade["strike"]))
+        option_type = trade["option_type"]
+
+        if trade.get("breakeven_triggered", False):
+            breakeven_count += 1
+
+        quote = trading_engine._get_option_quote(
+            Decimal(str(current_price)),
+            strike,
+            option_type,
+            current_time
+        )
+        current_option = float(quote.price)
+        pnl_dollars = (current_option - entry_option) * 100
+        total_pnl_dollars += pnl_dollars
+
+    # Add P&L from closed trades today
+    today_start = datetime.now(trading_engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
+    closed_trades = await db_pool.fetch("""
+        SELECT option_pnl_dollars
+        FROM trades
+        WHERE status = 'closed'
+        AND closed_at >= $1
+    """, today_start)
+
+    closed_count = len(closed_trades)
+    for trade in closed_trades:
+        if trade["option_pnl_dollars"] is not None:
+            total_pnl_dollars += float(trade["option_pnl_dollars"])
+
+    return {
+        "open_count": len(trades),
+        "closed_count": closed_count,
+        "breakeven_count": breakeven_count,
+        "total_pnl_dollars": round(total_pnl_dollars, 2)
+    }
+
+
 @app.get("/positions/pnl")
 async def get_positions_pnl():
-    """Get quick P&L summary."""
+    """DEPRECATED: Use /positions/summary instead."""
     await get_db_pool()
 
     if not trading_engine:
@@ -1343,16 +1470,10 @@ async def get_positions_pnl():
 
     trades = await trading_engine.get_open_trades()
 
-    if not trades:
-        return {
-            "open_positions": 0,
-            "breakeven_count": 0,
-            "total_pnl_dollars": 0
-        }
-
     total_pnl_dollars = 0
     breakeven_count = 0
 
+    # Calculate P&L for open positions
     for trade in trades:
         entry_option = float(trade["entry_option_price"])
         strike = Decimal(str(trade["strike"]))
@@ -1377,8 +1498,21 @@ async def get_positions_pnl():
         if dd < max_drawdown:
             max_drawdown = dd
 
+    # Add P&L from closed trades today
+    today_start = datetime.now(trading_engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
+    closed_trades = await db_pool.fetch("""
+        SELECT option_pnl_dollars
+        FROM trades
+        WHERE status = 'closed'
+        AND closed_at >= $1
+    """, today_start)
+
+    for trade in closed_trades:
+        if trade["option_pnl_dollars"] is not None:
+            total_pnl_dollars += float(trade["option_pnl_dollars"])
+
     return {
-        "open_positions": len(trades),
+        "open_count": len(trades),
         "max_drawdown_pct": round(max_drawdown),
         "breakeven_count": breakeven_count,
         "total_pnl_dollars": round(total_pnl_dollars, 2)
