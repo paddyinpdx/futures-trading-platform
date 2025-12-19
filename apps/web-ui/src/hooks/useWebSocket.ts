@@ -6,11 +6,13 @@ import { schedulerService } from '@/services/scheduler'
 import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useAlertsStore } from '@/stores/useAlertsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
+import { useErrorStore } from '@/stores/useErrorStore'
 
 export function useWebSocket() {
   const { updatePosition, fetchAll } = usePositionsStore()
   const { addAlert } = useAlertsStore()
   const { setConnected, updatePrice } = useSystemStore()
+  const { addError } = useErrorStore()
 
   useEffect(() => {
     // Try to enable audio (may be suspended until user interaction)
@@ -83,6 +85,14 @@ export function useWebSocket() {
         console.log('[App] Alert received:', data.message)
         addAlert(data)
       },
+
+      error: (data) => {
+        console.error('[App] Server error:', data.message)
+        addError({
+          message: data.message,
+          timestamp: data.timestamp || new Date().toISOString(),
+        })
+      },
     })
 
     // Cleanup on unmount
@@ -90,7 +100,7 @@ export function useWebSocket() {
       wsService.disconnect()
       schedulerService.stop()
     }
-  }, [updatePosition, fetchAll, setConnected, updatePrice, addAlert])
+  }, [updatePosition, fetchAll, setConnected, updatePrice, addAlert, addError])
 
   return {
     isConnected: wsService.isConnected(),

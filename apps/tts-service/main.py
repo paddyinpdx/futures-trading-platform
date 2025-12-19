@@ -521,6 +521,22 @@ async def broadcast_alert_update(alert: dict):
     await asyncio.gather(*[ws.send(payload) for ws in active_websockets], return_exceptions=True)
 
 
+async def broadcast_error(error_message: str):
+    """Notify all WebSocket clients of server error."""
+    if not active_websockets:
+        return
+
+    message = {
+        "type": "error",
+        "data": {
+            "message": error_message,
+            "timestamp": datetime.now().isoformat()
+        }
+    }
+    payload = json.dumps(message).encode("utf-8")
+    await asyncio.gather(*[ws.send(payload) for ws in active_websockets], return_exceptions=True)
+
+
 # --- TradingView Webhook Endpoint ---
 @app.post("/webhook/alert")
 async def receive_tradingview_alert(request: Request):
@@ -712,8 +728,9 @@ async def handle_signal_alert(message: str, payload: dict) -> dict:
     await get_db_pool()
 
     # Always store the alert to database, even if it can't trigger a trade
+    # Use 'or' to handle None values, not just missing keys
     alert = {
-        "ticker": parsed.get("ticker", "SPX"),
+        "ticker": parsed.get("ticker") or "SPX",  # Default to SPX if None or missing
         "source": parsed.get("source"),
         "message": message,
         "direction": parsed.get("direction"),
@@ -726,14 +743,23 @@ async def handle_signal_alert(message: str, payload: dict) -> dict:
     # Store alert if trading engine is available
     alert_id = None
     if trading_engine:
-        # If alert has direction and price, process for potential trade
-        if parsed.get("direction") and parsed.get("price"):
-            trade_result = await trading_engine.process_signal(alert)
-            alert_id = trade_result.get("alert_id")
-        else:
-            # Just store the alert without attempting to trade
-            alert_id = await trading_engine.store_alert(alert)
-            trade_result = {"action": "stored", "reason": "informational alert", "alert_id": str(alert_id)}
+        try:
+            # If alert has direction and price, process for potential trade
+            if parsed.get("direction") and parsed.get("price"):
+                trade_result = await trading_engine.process_signal(alert)
+                alert_id = trade_result.get("alert_id")
+            else:
+                # Just store the alert without attempting to trade
+                alert_id = await trading_engine.store_alert(alert)
+                trade_result = {"action": "stored", "reason": "informational alert", "alert_id": str(alert_id)}
+        except Exception as e:
+            error_msg = f"Failed to store alert: {e}"
+            log_error(error_msg)
+            log_error(f"Alert data: {alert}")
+            log_error(f"Parsed data: {parsed}")
+            # Broadcast error to WebSocket clients
+            asyncio.create_task(broadcast_error(error_msg))
+            trade_result = {"action": "error", "reason": str(e)}
 
         # Broadcast alert to WebSocket clients
         if alert_id:

@@ -1,5 +1,5 @@
 export interface WebSocketMessage {
-  type: 'trade_update' | 'position_update' | 'price_update' | 'alert'
+  type: 'trade_update' | 'position_update' | 'price_update' | 'alert' | 'error'
   data: any
 }
 
@@ -13,6 +13,7 @@ export interface MessageHandlers {
   position_update?: (data: any) => void
   price_update?: (data: any) => void
   alert?: (data: any) => void
+  error?: (data: any) => void
   onAudio?: (message: AudioMessage) => void
   onConnect?: () => void
   onDisconnect?: () => void
