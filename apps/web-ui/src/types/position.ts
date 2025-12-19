@@ -25,6 +25,7 @@ export interface Position {
   tags: string
   confidence: number
   original_confidence: number
+  price_source?: string
 }
 
 export interface PositionsPnL {

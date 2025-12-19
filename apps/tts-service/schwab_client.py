@@ -317,7 +317,7 @@ class SchwabClient:
             chain = self.get_option_chain(
                 contract_type=direction,
                 strike_count=30,
-                include_quotes=True,
+                include_underlying_quote=True,
             )
 
             # Parse chain to find closest delta

@@ -101,7 +101,7 @@ export function Trades() {
                 return (
                   <Card
                     key={trade.id}
-                    className={`cursor-pointer transition-all hover:shadow-md ${
+                    className={`cursor-pointer transition-all hover:shadow-md relative ${
                       isSelected ? 'ring-2 ring-primary' : ''
                     }`}
                     onClick={() => setSelectedTrade(trade)}
@@ -120,6 +120,15 @@ export function Trades() {
                           </div>
                         </div>
                         <div className="flex items-center gap-2">
+                          {trade.price_source === 'simulated' ? (
+                            <Badge variant="default" className="bg-blue-500/20 text-blue-500 border-blue-500/30">
+                              SIM
+                            </Badge>
+                          ) : (
+                            <Badge variant="default" className="bg-green-500/20 text-green-500 border-green-500/30">
+                              LIVE
+                            </Badge>
+                          )}
                           {isOpen && (
                             <Badge variant="default" className="bg-green-500/20 text-green-500 border-green-500/30">
                               Open
@@ -146,11 +155,20 @@ export function Trades() {
         {/* Details Column */}
         <div className="sticky top-0">
           {selectedTrade ? (
-            <Card>
+            <Card className="relative">
               <CardHeader>
                 <div className="flex items-center justify-between">
                   <CardTitle>Trade Details</CardTitle>
                   <div className="flex items-center gap-2">
+                    {selectedTrade.price_source === 'simulated' ? (
+                      <Badge variant="default" className="bg-blue-500/20 text-blue-500 border-blue-500/30">
+                        SIM
+                      </Badge>
+                    ) : (
+                      <Badge variant="default" className="bg-green-500/20 text-green-500 border-green-500/30">
+                        LIVE
+                      </Badge>
+                    )}
                     {!selectedTrade.closed_at && (
                       <Badge variant="default" className="bg-green-500/20 text-green-500 border-green-500/30">
                         Open

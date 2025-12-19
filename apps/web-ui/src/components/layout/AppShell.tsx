@@ -11,7 +11,7 @@ export function AppShell({ children }: AppShellProps) {
     <div className="min-h-screen bg-background">
       <SchwabAuthBanner />
       <Header />
-      <main className="container mx-auto p-6">
+      <main className="px-6 py-6">
         {children}
       </main>
     </div>

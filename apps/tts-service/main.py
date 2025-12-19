@@ -1625,7 +1625,8 @@ async def get_open_positions():
             "is_live": trade.get("is_live", False),
             "tags": trade.get("tags", ""),
             "confidence": float(trade.get("confidence", 0)),
-            "original_confidence": float(trade.get("original_confidence") or trade.get("confidence", 0))
+            "original_confidence": float(trade.get("original_confidence") or trade.get("confidence", 0)),
+            "price_source": trade.get("price_source", "live")
         })
 
     return {
@@ -1655,7 +1656,7 @@ async def get_closed_positions():
             strike, entry_price, exit_price, entry_option_price, exit_option_price,
             option_pnl_pct, option_pnl_dollars, exit_reason, management_mode,
             is_live, tags, confidence, original_confidence, breakeven_triggered,
-            peak_pnl_pct, max_drawdown_pct
+            peak_pnl_pct, max_drawdown_pct, price_source
         FROM trades
         WHERE status = 'closed'
         AND closed_at >= $1
@@ -1686,7 +1687,8 @@ async def get_closed_positions():
             "is_live": trade.get("is_live", False),
             "tags": trade.get("tags", ""),
             "confidence": float(trade.get("confidence", 0)),
-            "original_confidence": float(trade.get("original_confidence") or trade.get("confidence", 0))
+            "original_confidence": float(trade.get("original_confidence") or trade.get("confidence", 0)),
+            "price_source": trade.get("price_source", "live")
         })
 
     return {"positions": positions, "count": len(positions)}
