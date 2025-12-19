@@ -473,15 +473,15 @@ async def handle_data_alert(message: str) -> dict:
 
     # Log with relevant data for each type
     if alert_type == "price":
-        log_debug(f"PRICE {ticker} @ {parsed['price']}", "📊")
+        log_debug(f"Level Received: {ticker} @ {parsed['price']}", "📊")
     elif alert_type == "level":
-        log_debug(f"LEVEL {ticker} | {parsed.get('display_name', parsed['name'])} @ {parsed['price']}", "📊")
+        log_debug(f"Level Received: {ticker} | {parsed.get('display_name', parsed['name'])} @ {parsed['price']}", "📊")
     elif alert_type == "levels":
         count = len(parsed.get('levels', {}))
-        log_debug(f"LEVELS {ticker} | {count} from {source}", "📊")
+        log_debug(f"Level Received: {ticker} | {count} from {source}", "📊")
     elif alert_type == "zone":
         zone_type = parsed.get('zone_type', 'unknown')
-        log_debug(f"ZONE {ticker} | {zone_type} {parsed.get('bottom_price')} - {parsed.get('top_price')}", "📊")
+        log_debug(f"Level Received: {ticker} | {zone_type} {parsed.get('bottom_price')} - {parsed.get('top_price')}", "📊")
     # Handle batch zone updates (FVGBATCH)
     if parsed["type"] == "zones":
         zones = parsed.get("zones", [])
@@ -496,10 +496,10 @@ async def handle_data_alert(message: str) -> dict:
             )
             stored += 1
 
-        log_info(f"ZONES {ticker} | {stored} FVG zones from {source}", "📊")
+        log_info(f"Level Received: {ticker} | {stored} zones from {source}", "📊")
         return {"status": "ok", "type": "zones", "count": stored}
     else:
-        log_debug(f"{alert_type.upper()} from {source} | {ticker}", "📊")
+        log_debug(f"Level Received: {alert_type.upper()} from {source} | {ticker}", "📊")
 
     await get_db_pool()
 
@@ -570,7 +570,7 @@ async def handle_data_alert(message: str) -> dict:
 
         await trading_engine.store_zone(ticker, zone_type, top, bottom, source)
 
-        log_info(f"ZONE {ticker} | {zone_type} {bottom} - {top}", "📊")
+        log_info(f"Level Received: {ticker} | {zone_type} zone {bottom} - {top}", "📊")
         return {"status": "ok", "type": "zone", "zone_type": zone_type}
 
     return {"status": "ok", "type": parsed["type"]}
@@ -1271,11 +1271,20 @@ async def backtest_day(params: dict):
 
     # Load FVG zones
     fvg_zones = await db_pool.fetch("""
-                                    SELECT direction, top, bottom, created_at, filled, filled_at
-                                    FROM fvg_zones
+                                    SELECT
+                                        CASE
+                                            WHEN name = 'demand' THEN 'bullish'
+                                            WHEN name = 'supply' THEN 'bearish'
+                                            ELSE name
+                                        END as direction,
+                                        top_price as top,
+                                        bottom_price as bottom,
+                                        timestamp as created_at,
+                                        invalidated_at
+                                    FROM zones
                                     WHERE ticker = 'SPX'
-                                      AND DATE(created_at AT TIME ZONE $1) = $2
-                                    ORDER BY created_at
+                                      AND DATE(timestamp AT TIME ZONE $1) = $2
+                                    ORDER BY timestamp
                                     """, str(tz), backtest_date)
 
     price_timeline = [(p["timestamp"], float(p["price"])) for p in prices]
@@ -1293,7 +1302,8 @@ async def backtest_day(params: dict):
         active = []
         for fvg in fvg_zones:
             if fvg["created_at"] <= ts:
-                if not fvg["filled"] or (fvg["filled_at"] and fvg["filled_at"] > ts):
+                # Zone is active if not invalidated, or invalidated after this timestamp
+                if not fvg["invalidated_at"] or fvg["invalidated_at"] > ts:
                     active.append({
                         "direction": fvg["direction"],
                         "top": float(fvg["top"]),

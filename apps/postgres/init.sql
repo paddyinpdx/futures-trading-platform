@@ -112,21 +112,6 @@ CREATE TABLE IF NOT EXISTS trades (
 CREATE INDEX IF NOT EXISTS idx_trades_open ON trades (status, ticker) WHERE status = 'open';
 CREATE INDEX IF NOT EXISTS idx_trades_time ON trades (opened_at DESC);
 
--- FVG Zones table
-CREATE TABLE IF NOT EXISTS fvg_zones (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    ticker VARCHAR(20) NOT NULL,
-    direction VARCHAR(10) NOT NULL,  -- 'bullish' or 'bearish'
-    top DECIMAL(10,2) NOT NULL,
-    bottom DECIMAL(10,2) NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    filled BOOLEAN NOT NULL DEFAULT FALSE,
-    filled_at TIMESTAMPTZ,
-    source VARCHAR(50) DEFAULT 'indicator'
-);
-
-CREATE INDEX idx_fvg_zones_active ON fvg_zones(ticker, filled, created_at);
-
 -- Daily summaries
 CREATE TABLE IF NOT EXISTS daily_reports (
     id SERIAL PRIMARY KEY,
