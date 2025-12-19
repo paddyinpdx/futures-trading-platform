@@ -3,6 +3,10 @@
 trading:
   enabled: true
 
+  # Live order execution (via Schwab API)
+  # Set to true to place real orders, false for simulation only
+  live_trading: false
+
   allowed_tickers:
     - "MES1!"
     - "ES1!"

@@ -89,6 +89,12 @@ CREATE TABLE IF NOT EXISTS trades (
     entry_option_price DECIMAL(10,2) NOT NULL,
     entry_delta DECIMAL(5,3),
     entry_time_value DECIMAL(10,2),
+
+    -- Live trading (Schwab API)
+    option_symbol VARCHAR(50),
+    entry_order_id VARCHAR(50),
+    exit_order_id VARCHAR(50),
+    is_live BOOLEAN DEFAULT false,
     
     -- Targets
     breakeven_triggered BOOLEAN NOT NULL DEFAULT false,
