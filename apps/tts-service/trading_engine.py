@@ -550,13 +550,28 @@ class TradingEngine:
         # Determine price source: 'live' if we have schwab_client and option_symbol, else 'simulated'
         price_source = 'live' if (schwab_client and option_symbol) else 'simulated'
 
+        # Capture config snapshot for audit trail
+        config_snapshot = {
+            "profit_target_pct": float(profit_target_pct) if profit_target_pct else None,
+            "stop_loss_pct": float(stop_loss_pct),
+            "max_open_trades": self.config.get("max_open_trades", 10),
+            "default_mode": mode_name,
+            "mode_config": mode_config,
+            "breakeven": self.config.get("breakeven"),
+            "eod_risk_close": self.config.get("eod_risk_close"),
+            "enrichment": self.config.get("enrichment", {})
+        }
+
+        import json
+        config_json = json.dumps(config_snapshot)
+
         trade = await self.db.fetchrow("""
                                        INSERT INTO trades (alert_id, ticker, schwab_account, direction, entry_price, confidence, original_confidence,
                                                            option_type, strike, entry_option_price, entry_delta,
                                                            entry_time_value,
                                                            profit_target_pct, stop_loss_pct, management_mode,
-                                                           option_symbol, entry_order_id, is_live, tags, price_source)
-                                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+                                                           option_symbol, entry_order_id, is_live, tags, price_source, config_snapshot)
+                                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
                                        RETURNING *
                                        """,
                                        alert_id,
@@ -578,7 +593,8 @@ class TradingEngine:
                                        entry_order_id,
                                        is_live,
                                        tags,
-                                       price_source
+                                       price_source,
+                                       config_json
                                        )
 
         data_source = "LIVE" if schwab_client else "SIM"

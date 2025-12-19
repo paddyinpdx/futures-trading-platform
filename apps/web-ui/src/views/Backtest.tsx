@@ -306,6 +306,41 @@ export function Backtest() {
                 </Card>
               </div>
 
+              {/* Configuration Used */}
+              {result.params && (
+                <Card>
+                  <CardHeader>
+                    <CardTitle>Configuration Used</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
+                      <div>
+                        <div className="text-muted-foreground">Profit Target</div>
+                        <div className="font-semibold">{result.params.profit_target_pct}%</div>
+                      </div>
+                      <div>
+                        <div className="text-muted-foreground">Stop Loss</div>
+                        <div className="font-semibold">{result.params.stop_loss_pct}%</div>
+                      </div>
+                      <div>
+                        <div className="text-muted-foreground">Max Open Trades</div>
+                        <div className="font-semibold">{result.params.max_open_trades}</div>
+                      </div>
+                      <div>
+                        <div className="text-muted-foreground">Enrichment</div>
+                        <div className="font-semibold">
+                          {result.params.enrichment?.enabled ? (
+                            <span className="text-green-500">Enabled (min {result.params.enrichment.min_confidence}%)</span>
+                          ) : (
+                            <span className="text-muted-foreground">Disabled</span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
+
               {/* Trade Timeline */}
               <Card>
                 <CardHeader>
