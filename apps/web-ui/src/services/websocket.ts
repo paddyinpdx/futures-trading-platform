@@ -42,8 +42,18 @@ export class WebSocketService {
 
       this.ws.onmessage = async (event) => {
         if (event.data instanceof Blob) {
-          // Binary message (audio)
-          await this.handleAudioMessage(event.data)
+          // Check if this is JSON or binary audio
+          const buffer = await event.data.arrayBuffer()
+          const firstByte = new Uint8Array(buffer)[0]
+
+          // If starts with '{' (0x7B), it's JSON
+          if (firstByte === 0x7B) {
+            const text = new TextDecoder().decode(buffer)
+            this.handleDataMessage(text)
+          } else {
+            // Binary audio message
+            await this.handleAudioMessage(event.data)
+          }
         } else {
           // Text message (data)
           this.handleDataMessage(event.data)

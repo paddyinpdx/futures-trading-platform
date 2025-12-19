@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { Button } from '@/components/ui/button'
 import { audioService } from '@/services/audio'
 import { useSystemStore } from '@/stores/useSystemStore'
 
@@ -26,26 +25,22 @@ export function AudioPlayer() {
 
   if (audioEnabled) {
     return (
-      <Button
-        variant="ghost"
-        size="sm"
+      <button
         onClick={handleDisable}
-        className="text-xs"
+        className="text-xs text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
       >
         🔊 Audio On
-      </Button>
+      </button>
     )
   }
 
   return (
-    <Button
-      variant="outline"
-      size="sm"
+    <button
       onClick={handleEnable}
       disabled={enabling}
-      className="text-xs"
+      className="text-xs font-bold text-destructive hover:text-destructive/80 cursor-pointer transition-colors disabled:opacity-50"
     >
       {enabling ? 'Enabling...' : '🔇 Enable Audio'}
-    </Button>
+    </button>
   )
 }

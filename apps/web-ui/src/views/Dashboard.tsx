@@ -56,7 +56,7 @@ export function Dashboard() {
 
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">At Breakeven</CardTitle>
+            <CardTitle className="text-sm font-medium">At Break Even</CardTitle>
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">{pnl?.breakeven_count ?? 0}</div>

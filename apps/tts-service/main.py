@@ -2001,7 +2001,7 @@ async def positions_update_scheduler():
 
                 be_text = ""
                 if be_count > 0:
-                    be_text = f", {be_count} moved to breakeven"
+                    be_text = f", {be_count} moved to break even"
 
                 pnl_word = "profit" if total_pnl >= 0 else "loss"
 

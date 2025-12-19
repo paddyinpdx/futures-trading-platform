@@ -42,6 +42,7 @@ class Config:
         self.holidays = set()
         self.early_close = set()
         self.quiet_periods = []
+        self.alerts_start_time = None
         self.voices = {
             "scheduled": "bm_daniel",
             "bullish": "af_heart",
@@ -61,6 +62,11 @@ class Config:
         # Parse voices
         if "voices" in raw:
             self.voices.update(raw["voices"])
+
+        # Parse alerts start time
+        if "alerts_start_time" in raw:
+            hour, minute = map(int, raw["alerts_start_time"].split(":"))
+            self.alerts_start_time = dt_time(hour, minute)
 
         # Parse quiet periods
         for item in raw.get("quiet_periods", []) or []:
@@ -148,6 +154,27 @@ class Config:
         if item["skip_early_close"] and is_early:
             return False
 
+        return True
+
+    def should_suppress_alert(self, alert_text: str, now: datetime) -> bool:
+        """Check if alert should be suppressed before alerts start time."""
+        if not self.alerts_start_time:
+            return False
+
+        current_time = now.time()
+        if current_time >= self.alerts_start_time:
+            return False
+
+        # Always allow trade notifications
+        alert_lower = alert_text.lower()
+        if "opened" in alert_lower or "closed" in alert_lower or "trade" in alert_lower:
+            return False
+
+        # Always allow PBR reversals
+        if "pbr" in alert_lower or "reversal" in alert_lower:
+            return False
+
+        # Suppress everything else before alerts start time
         return True
 
 
@@ -257,6 +284,11 @@ async def listen_and_play():
                     # Check quiet period
                     if config and config.is_quiet_time(datetime.now()):
                         log(f"🔇 Suppressed (quiet period): {alert_text}")
+                        continue
+
+                    # Check if alert should be suppressed before alerts start time
+                    if config and config.should_suppress_alert(alert_text, datetime.now()):
+                        log(f"🔇 Suppressed (before alerts start time): {alert_text}")
                         continue
 
                     log(f"--- Alert Received: {alert_text} ({audio_format}, {voice}) ---")

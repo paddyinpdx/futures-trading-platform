@@ -607,7 +607,7 @@ class TradingEngine:
                     "UPDATE trades SET breakeven_triggered = TRUE WHERE id = $1",
                     trade["id"]
                 )
-                log_info(f"🔒 Breakeven triggered for {option_type.upper()} {strike} at {pnl_pct:.1f}%")
+                log_info(f"🔒 Break even triggered for {option_type.upper()} {strike} at {pnl_pct:.1f}%")
 
             # === TRAILING STOP LOGIC ===
             trail_config = mode_config.get("trailing", {})
@@ -937,7 +937,7 @@ class TradingEngine:
         log_info(
             f"Daily report: {report['total_trades']} trades, "
             f"{report['win_rate']}% win rate, "
-            f"{report['breakevens']} breakevens, "
+            f"{report['breakevens']} break evens, "
             f"${report['total_pnl_dollars']:+.2f} P&L"
         )
 
@@ -954,7 +954,7 @@ class TradingEngine:
 
         pnl_word = "profit" if report["total_pnl_dollars"] >= 0 else "loss"
 
-        be_text = f"{report['breakevens']} breakeven, " if report.get('breakevens', 0) > 0 else ""
+        be_text = f"{report['breakevens']} break even, " if report.get('breakevens', 0) > 0 else ""
 
         return (
             f"Daily summary. {report['total_trades']} trades. "
@@ -979,7 +979,7 @@ class TradingEngine:
         reason_map = {
             "target": "target hit",
             "stop_loss": "stop loss",
-            "breakeven": "breakeven stop",
+            "breakeven": "break even stop",
             "trailing_stop": "trailing stop",
             "time_decay": "time decay stop",
             "eod_close": "end of day",

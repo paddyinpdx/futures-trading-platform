@@ -19,7 +19,7 @@ export const useSystemStore = create<SystemStore>((set) => ({
   connected: false,
   currentPrice: null,
   priceTimestamp: null,
-  audioEnabled: false,
+  audioEnabled: true,
   activeTab: 'dashboard',
 
   setConnected: (connected) => {

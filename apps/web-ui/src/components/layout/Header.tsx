@@ -1,10 +1,15 @@
+import { useState } from 'react'
+import { Settings } from 'lucide-react'
 import { ConnectionStatus } from '@/components/common/ConnectionStatus'
 import { AudioPlayer } from '@/components/common/AudioPlayer'
+import { AnnouncementDisplay } from '@/components/common/AnnouncementDisplay'
+import { SettingsModal } from '@/components/common/SettingsModal'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { formatPrice } from '@/lib/utils'
 
 export function Header() {
   const { currentPrice } = useSystemStore()
+  const [settingsOpen, setSettingsOpen] = useState(false)
 
   return (
     <header className="border-b bg-card">
@@ -22,6 +27,9 @@ export function Header() {
             />
           </div>
         </div>
+        <div className="ml-5">
+          <AnnouncementDisplay />
+        </div>
         <div className="ml-auto flex items-center space-x-6">
           {currentPrice && (
             <div className="text-sm">
@@ -38,8 +46,16 @@ export function Header() {
               day: 'numeric',
             })}
           </span>
+          <button
+            onClick={() => setSettingsOpen(true)}
+            className="text-muted-foreground hover:text-foreground transition-colors"
+            aria-label="Settings"
+          >
+            <Settings size={18} />
+          </button>
         </div>
       </div>
+      <SettingsModal isOpen={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </header>
   )
 }
