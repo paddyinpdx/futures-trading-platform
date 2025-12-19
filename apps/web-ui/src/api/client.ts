@@ -99,8 +99,12 @@ class KeryxAPI {
   }
 
   // Reports
+  async getReports(): Promise<Array<{ report_date: string; total_trades: number; win_rate: number; total_pnl_dollars: number }>> {
+    return this.request('/reports')
+  }
+
   async getReport(date?: string): Promise<DailyReport> {
-    const path = date ? `/report?date=${date}` : '/report'
+    const path = date ? `/report?report_date=${date}` : '/report'
     return this.request(path)
   }
 

@@ -1,14 +1,18 @@
 import { create } from 'zustand'
 
+type TabType = 'dashboard' | 'alerts' | 'reports'
+
 interface SystemStore {
   connected: boolean
   currentPrice: number | null
   priceTimestamp: Date | null
   audioEnabled: boolean
+  activeTab: TabType
 
   setConnected: (connected: boolean) => void
   updatePrice: (ticker: string, price: number) => void
   setAudioEnabled: (enabled: boolean) => void
+  setActiveTab: (tab: TabType) => void
 }
 
 export const useSystemStore = create<SystemStore>((set) => ({
@@ -16,6 +20,7 @@ export const useSystemStore = create<SystemStore>((set) => ({
   currentPrice: null,
   priceTimestamp: null,
   audioEnabled: false,
+  activeTab: 'dashboard',
 
   setConnected: (connected) => {
     set({ connected })
@@ -30,5 +35,9 @@ export const useSystemStore = create<SystemStore>((set) => ({
 
   setAudioEnabled: (enabled) => {
     set({ audioEnabled: enabled })
+  },
+
+  setActiveTab: (tab) => {
+    set({ activeTab: tab })
   },
 }))

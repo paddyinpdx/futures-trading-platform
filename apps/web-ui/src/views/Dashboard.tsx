@@ -68,23 +68,18 @@ export function Dashboard() {
       <div>
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-2xl font-bold">Live Positions</h2>
-          <div className="flex gap-2">
-            {positions.length > 0 && (
-              <Button
-                variant="destructive"
-                onClick={async () => {
-                  await api.closeAllTrades()
-                  fetchPositions()
-                  fetchPnL()
-                }}
-              >
-                Close All
-              </Button>
-            )}
-            <Button onClick={() => { fetchPositions(); fetchPnL(); }}>
-              Refresh
+          {positions.length > 0 && (
+            <Button
+              variant="destructive"
+              onClick={async () => {
+                await api.closeAllTrades()
+                fetchPositions()
+                fetchPnL()
+              }}
+            >
+              Close All
             </Button>
-          </div>
+          )}
         </div>
 
         {positions.length === 0 ? (

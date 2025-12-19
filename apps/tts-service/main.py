@@ -1079,6 +1079,21 @@ async def close_all_trades_manually():
     }
 
 
+@app.get("/reports")
+async def get_available_reports():
+    """Get list of available report dates."""
+    await get_db_pool()
+
+    reports = await db_pool.fetch("""
+        SELECT report_date, total_trades, win_rate, total_pnl_dollars
+        FROM daily_reports
+        ORDER BY report_date DESC
+        LIMIT 30
+    """)
+
+    return [dict(r) for r in reports]
+
+
 @app.get("/report")
 async def get_report(report_date: str = None):
     """Get daily report."""

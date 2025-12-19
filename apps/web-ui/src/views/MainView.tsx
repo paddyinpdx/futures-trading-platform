@@ -1,11 +1,11 @@
-import { useState } from 'react'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useSystemStore } from '@/stores/useSystemStore'
 import { Dashboard } from './Dashboard'
 import { Alerts } from './Alerts'
 import { Report } from './Report'
 
 export function MainView() {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'alerts' | 'report'>('dashboard')
+  const { activeTab, setActiveTab } = useSystemStore()
 
   return (
     <div>
@@ -24,17 +24,17 @@ export function MainView() {
             Alerts
           </TabsTrigger>
           <TabsTrigger
-            active={activeTab === 'report'}
-            onClick={() => setActiveTab('report')}
+            active={activeTab === 'reports'}
+            onClick={() => setActiveTab('reports')}
           >
-            Report
+            Reports
           </TabsTrigger>
         </TabsList>
       </Tabs>
 
       {activeTab === 'dashboard' && <Dashboard />}
       {activeTab === 'alerts' && <Alerts />}
-      {activeTab === 'report' && <Report />}
+      {activeTab === 'reports' && <Report />}
     </div>
   )
 }

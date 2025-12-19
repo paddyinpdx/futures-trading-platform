@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
+import { Select } from '@/components/ui/select'
 import { PnLDisplay } from '@/components/trading/PnLDisplay'
 import { api } from '@/api/client'
 import type { DailyReport } from '@/api/types'
@@ -8,11 +9,13 @@ import type { DailyReport } from '@/api/types'
 export function Report() {
   const [report, setReport] = useState<DailyReport | null>(null)
   const [loading, setLoading] = useState(true)
+  const [availableReports, setAvailableReports] = useState<Array<{ report_date: string; total_trades: number; win_rate: number; total_pnl_dollars: number }>>([])
+  const [selectedDate, setSelectedDate] = useState<string>('')
 
-  const fetchReport = async () => {
+  const fetchReport = async (date?: string) => {
     setLoading(true)
     try {
-      const data = await api.getReport()
+      const data = await api.getReport(date)
       setReport(data)
     } catch (error) {
       console.error('Failed to fetch report:', error)
@@ -21,9 +24,28 @@ export function Report() {
     }
   }
 
+  const fetchAvailableReports = async () => {
+    try {
+      const reports = await api.getReports()
+      setAvailableReports(reports)
+    } catch (error) {
+      console.error('Failed to fetch available reports:', error)
+    }
+  }
+
   useEffect(() => {
-    fetchReport()
+    const loadReports = async () => {
+      await fetchAvailableReports()
+      await fetchReport()
+    }
+    loadReports()
   }, [])
+
+  const handleDateChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const date = e.target.value
+    setSelectedDate(date)
+    fetchReport(date)
+  }
 
   if (loading) {
     return (
@@ -48,12 +70,20 @@ export function Report() {
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
-        <h2 className="text-2xl font-bold">Daily Report</h2>
-        <div className="flex gap-2">
+        <h2 className="text-2xl font-bold">Daily Reports</h2>
+        <div className="flex gap-2 items-center">
+          {availableReports.length > 0 && (
+            <Select value={selectedDate || availableReports[0]?.report_date} onChange={handleDateChange} className="w-48">
+              {availableReports.map((r) => (
+                <option key={r.report_date} value={r.report_date}>
+                  {new Date(r.report_date).toLocaleDateString()} ({r.total_trades} trades)
+                </option>
+              ))}
+            </Select>
+          )}
           <Button variant="outline" onClick={() => api.triggerEOD()}>
             Trigger EOD
           </Button>
-          <Button onClick={fetchReport}>Refresh</Button>
         </div>
       </div>
 
