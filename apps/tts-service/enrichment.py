@@ -569,15 +569,15 @@ def map_ticker_for_levels(signal_ticker: str) -> str:
     """
     Map signal ticker to the ticker used for levels/zones.
 
-    SPX uses MES1 levels (volume-based analysis on futures)
-    MNQ1/MES1 use their own levels
+    SPX uses MES1! levels (volume-based analysis on futures)
+    MNQ1!/MES1! use their own levels
     """
     ticker_map = {
-        "SPX": "MES1",     # SPX options use MES levels
-        "MES1": "MES1",    # MES uses own levels
-        "MNQ1": "MNQ1",    # MNQ uses own levels
-        "ES": "MES1",      # ES maps to MES
-        "NQ": "MNQ1",      # NQ maps to MNQ
+        "SPX": "MES1!",     # SPX options use MES levels
+        "MES1!": "MES1!",   # MES uses own levels
+        "MNQ1!": "MNQ1!",   # MNQ uses own levels
+        "ES": "MES1!",      # ES maps to MES
+        "NQ": "MNQ1!",      # NQ maps to MNQ
     }
     return ticker_map.get(signal_ticker, signal_ticker)
 
