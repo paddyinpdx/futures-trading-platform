@@ -387,6 +387,77 @@ OPEN TRADE
 Record outcome
 ```
 
+## Ticker Mapping & Level Correlation
+
+Keryx intelligently maps signal tickers to the appropriate ticker for level lookups, ensuring accurate enrichment regardless of which instrument generates the signal.
+
+### How Ticker Mapping Works
+
+When a signal arrives (e.g., SPX reversal from PBR indicator), the enrichment engine automatically maps it to the correct ticker for level/zone lookups:
+
+```python
+def map_ticker_for_levels(signal_ticker: str) -> str:
+    """
+    Map signal ticker to the ticker used for levels/zones.
+
+    SPX uses MES1 levels (volume-based analysis on futures)
+    """
+    ticker_map = {
+        "SPX": "MES1",     # SPX options use MES levels
+        "MES1": "MES1",    # MES uses own levels
+        "MNQ1": "MNQ1",    # MNQ uses own levels
+        "ES": "MES1",      # ES maps to MES
+        "NQ": "MNQ1",      # NQ maps to MNQ
+    }
+    return ticker_map.get(signal_ticker, signal_ticker)
+```
+
+### Why SPX Uses MES Levels
+
+**Volume Profile:** ES/MES futures have significantly higher volume than SPX cash index. Levels derived from futures volume profile (VWAP, POC, VAH/VAL) are more reliable and meaningful.
+
+**High Correlation:** SPX and ES/MES move in near-perfect lockstep (correlation ~1.0), making MES levels directly applicable to SPX trading.
+
+**Consistent Data Source:** All key levels (VWAP, Market Profile, settlement, etc.) come from the same instrument, ensuring consistency in enrichment logic.
+
+### Practical Example
+
+**Your Setup:**
+- PBR indicator on SPX 5m chart generates reversal signals
+- KDLI/MPL indicators on MES1 chart track levels (VWAP, POC, settlement)
+- Enrichment engine receives: `"SPX reversal at 6050, confidence 75"`
+
+**What Happens:**
+1. Signal ticker = `SPX`
+2. Enrichment maps: `SPX → MES1`
+3. Looks up MES1 levels from database (VWAP: 6048, POC: 6045, etc.)
+4. Enriches confidence based on proximity to MES1 levels
+5. Opens SPX option trade using enriched confidence
+
+**Result:** SPX signals are enriched using MES volume-based levels, combining the best of both instruments.
+
+### Supported Mappings
+
+| Signal Ticker | Levels Ticker | Use Case |
+|---------------|---------------|----------|
+| SPX | MES1 | SPX option trading with MES levels |
+| MES1 | MES1 | Direct MES futures trading |
+| MNQ1 | MNQ1 | Direct MNQ futures trading |
+| ES | MES1 | Legacy ES signals |
+| NQ | MNQ1 | Legacy NQ signals |
+
+### When To Use Which Ticker
+
+**For Signal Generation (PBR, reversals):**
+- Use **SPX** if trading SPX options
+- Use **MES1** if trading MES futures
+
+**For Level Tracking (KDLI, MPL, VWAP):**
+- Always use **MES1** or **MNQ1** (requires volume data)
+- Levels will automatically apply to SPX signals via mapping
+
+**Bottom Line:** You can safely run PBR on SPX while all your levels come from MES/MNQ. The system handles the mapping automatically.
+
 ## Database Schema
 
 Key tables:
