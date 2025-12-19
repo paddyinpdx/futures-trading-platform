@@ -676,18 +676,26 @@ async def handle_signal_alert(message: str, payload: dict) -> dict:
 
     await get_db_pool()
 
-    if trading_engine and parsed.get("direction") and parsed.get("price"):
-        alert = {
-            "ticker": parsed.get("ticker", "SPX"),
-            "source": parsed.get("source"),
-            "message": message,
-            "direction": parsed["direction"],
-            "confidence": parsed.get("confidence", 0),
-            "price": parsed["price"],
-            "alert_type": "signal"
-        }
+    # Always store the alert to database, even if it can't trigger a trade
+    alert = {
+        "ticker": parsed.get("ticker", "SPX"),
+        "source": parsed.get("source"),
+        "message": message,
+        "direction": parsed.get("direction"),
+        "confidence": parsed.get("confidence", 0),
+        "price": parsed.get("price"),
+        "alert_type": "signal"
+    }
 
-        trade_result = await trading_engine.process_signal(alert)
+    # Store alert if trading engine is available
+    if trading_engine:
+        # If alert has direction and price, process for potential trade
+        if parsed.get("direction") and parsed.get("price"):
+            trade_result = await trading_engine.process_signal(alert)
+        else:
+            # Just store the alert without attempting to trade
+            alert_id = await trading_engine.store_alert(alert)
+            trade_result = {"action": "stored", "reason": "informational alert", "alert_id": str(alert_id)}
 
     if trade_result.get("action") == "opened":
         trade = trade_result.get("trade", {})
