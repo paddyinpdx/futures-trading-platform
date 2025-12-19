@@ -1095,7 +1095,8 @@ async def get_positions():
             "profit_target": float(trade["profit_target_pct"]) if trade["profit_target_pct"] is not None else None,
             "stop_loss": float(trade["stop_loss_pct"]) if trade["stop_loss_pct"] is not None else None,
             "breakeven_triggered": trade.get("breakeven_triggered", False),
-            "management_mode": trade.get("management_mode")
+            "management_mode": trade.get("management_mode"),
+            "is_live": trade.get("is_live", False)
         })
 
     return {

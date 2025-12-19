@@ -809,6 +809,10 @@ class TradingEngine:
         breakevens = [t for t in trades if t["exit_reason"] == "breakeven"]
         losses = [t for t in trades if t["option_pnl_pct"] <= 0 and t["exit_reason"] != "breakeven"]
 
+        # Count live vs demo trades
+        live_trades = [t for t in trades if t.get("is_live", False)]
+        demo_trades = [t for t in trades if not t.get("is_live", False)]
+
         total_pnl_pct = sum(t["option_pnl_pct"] for t in trades)
         total_pnl_dollars = sum(t["option_pnl_dollars"] for t in trades)
 
@@ -828,6 +832,8 @@ class TradingEngine:
         report = {
             "date": report_date.isoformat(),
             "total_trades": len(trades),
+            "live_trades": len(live_trades),
+            "demo_trades": len(demo_trades),
             "wins": len(wins),
             "losses": len(losses),
             "breakevens": len(breakevens),
