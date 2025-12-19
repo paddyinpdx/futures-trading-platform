@@ -2112,16 +2112,28 @@ async def backtest_day(params: dict):
                 signal_dt = datetime.fromisoformat(timestamp_str)
                 signal_dt_utc = signal_dt.astimezone(pytz.UTC)
 
-                # Parse CSV data (ticker,direction,price,confidence,message)
-                parts = csv_data.split(',', 4)  # Split max 5 parts
-                if len(parts) < 4:
-                    continue
+                # Parse CSV data (may have optional time column from older indicator version)
+                parts = csv_data.split(',', 5)  # Split max 6 parts
 
-                ticker = parts[0].strip()
-                direction = parts[1].strip()
-                price = float(parts[2].strip())
-                confidence = int(parts[3].strip())
-                message = parts[4].strip() if len(parts) > 4 else ''
+                # Detect if first column is time (HH:MM format) or ticker
+                if ':' in parts[0] and len(parts[0].strip()) <= 5:
+                    # Format: time,ticker,direction,price,confidence,message
+                    if len(parts) < 5:
+                        continue
+                    ticker = parts[1].strip()
+                    direction = parts[2].strip()
+                    price = float(parts[3].strip())
+                    confidence = int(parts[4].strip())
+                    message = parts[5].strip() if len(parts) > 5 else ''
+                else:
+                    # Format: ticker,direction,price,confidence,message
+                    if len(parts) < 4:
+                        continue
+                    ticker = parts[0].strip()
+                    direction = parts[1].strip()
+                    price = float(parts[2].strip())
+                    confidence = int(parts[3].strip())
+                    message = parts[4].strip() if len(parts) > 4 else ''
 
                 signals.append({
                     'id': None,
