@@ -123,7 +123,7 @@ export function Backtest() {
                   <option value="">Select date...</option>
                   {availableDates.map((date) => (
                     <option key={date.date} value={date.date}>
-                      {new Date(date.date).toLocaleDateString('en-US', {
+                      {new Date(date.date + 'T12:00:00').toLocaleDateString('en-US', {
                         weekday: 'short',
                         month: 'short',
                         day: 'numeric'
