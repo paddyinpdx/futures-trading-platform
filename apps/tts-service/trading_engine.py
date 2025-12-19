@@ -135,7 +135,8 @@ class TradingEngine:
         strike: Decimal,
         option_type: str,
         current_time: time,
-        option_symbol: str = None
+        option_symbol: str = None,
+        schwab_client=None
     ) -> OptionQuote:
         """
         Get option quote from Schwab client or simulator.
@@ -146,10 +147,11 @@ class TradingEngine:
             option_type: "call" or "put"
             current_time: Current time for expiry calculation
             option_symbol: Schwab option symbol (if available)
+            schwab_client: Schwab client to use for live quotes
         """
-        if self.schwab_client and option_symbol:
+        if schwab_client and option_symbol:
             try:
-                quote = self.schwab_client.get_option_quote(option_symbol)
+                quote = schwab_client.get_option_quote(option_symbol)
 
                 if quote and quote.mid:
                     log_debug(f"Using LIVE quote: {strike} {option_type} @ ${quote.mid:.2f}")
@@ -177,7 +179,8 @@ class TradingEngine:
         self,
         underlying: Decimal,
         direction: str,
-        current_time: time
+        current_time: time,
+        schwab_client=None
     ) -> tuple:
         """
         Get ATM quote from Schwab client or simulator.
@@ -187,10 +190,10 @@ class TradingEngine:
         """
         option_symbol = None
 
-        if self.schwab_client:
+        if schwab_client:
             try:
                 # Get option by delta (0.50 for ATM)
-                symbol, quote = self.schwab_client.get_option_by_delta(
+                symbol, quote = schwab_client.get_option_by_delta(
                     direction=direction,
                     target_delta=0.50,
                     underlying_price=float(underlying)
@@ -234,7 +237,7 @@ class TradingEngine:
 
     def is_using_live_data(self) -> bool:
         """Check if currently using live data."""
-        return self.schwab_client is not None
+        return len(self.schwab_clients) > 0
 
     # =========================================================================
     # Database Operations
@@ -477,7 +480,7 @@ class TradingEngine:
         current_time = self._current_time()
 
         # Get ATM quote (returns tuple now)
-        quote, option_symbol = self._get_atm_quote(entry_price, direction, current_time)
+        quote, option_symbol = self._get_atm_quote(entry_price, direction, current_time, schwab_client)
 
         trade_direction = "long"
         option_type = "call" if direction == "bullish" else "put"
@@ -488,12 +491,14 @@ class TradingEngine:
 
         for trade in open_trades:
             if trade["option_type"] == opposite_type:
+                trade_client = self.schwab_clients.get(trade.get("schwab_account"))
                 exit_quote = self._get_option_quote(
                     entry_price,
                     trade["strike"],
                     trade["option_type"],
                     current_time,
-                    trade.get("option_symbol")
+                    trade.get("option_symbol"),
+                    trade_client
                 )
                 await self.close_trade(
                     trade["id"],
@@ -618,11 +623,14 @@ class TradingEngine:
             stop_loss = float(trade["stop_loss_pct"])
 
             # Get current option price
+            trade_client = self.schwab_clients.get(trade.get("schwab_account"))
             quote = self._get_option_quote(
                 Decimal(str(current_price)),
                 strike,
                 option_type,
-                current_time
+                current_time,
+                trade.get("option_symbol"),
+                trade_client
             )
             current_option_price = float(quote.price)
 
@@ -756,11 +764,14 @@ class TradingEngine:
         option_pnl_pct = round((option_pnl / trade["entry_option_price"] * 100)) if trade["entry_option_price"] > 0 else Decimal("0")
         option_pnl_dollars = option_pnl * 100
 
+        # Get Schwab client for this trade's account
+        trade_client = self.schwab_clients.get(trade.get("schwab_account"))
+
         # Place real exit order if this is a live trade
         exit_order_id = None
-        if trade.get("is_live") and self.schwab_client and trade.get("option_symbol"):
+        if trade.get("is_live") and trade_client and trade.get("option_symbol"):
             try:
-                order_result = self.schwab_client.place_option_order(
+                order_result = trade_client.place_option_order(
                     option_symbol=trade["option_symbol"],
                     direction="SELL",
                     quantity=1
@@ -794,7 +805,7 @@ class TradingEngine:
             trade_id
         )
 
-        data_source = "LIVE" if self.schwab_client else "SIM"
+        data_source = "LIVE" if trade_client else "SIM"
         trading_mode = "🔴 REAL" if trade.get("is_live") else "SIM"
         log_info(
             f"[{data_source}/{trading_mode}] Closed trade ({reason}): {trade['option_type'].upper()} {trade['strike']} "
@@ -813,11 +824,14 @@ class TradingEngine:
         open_trades = await self.db.fetch("SELECT * FROM trades WHERE status = 'open'")
 
         for trade in open_trades:
+            trade_client = self.schwab_clients.get(trade.get("schwab_account"))
             exit_quote = self._get_option_quote(
                 underlying=current_price,
                 strike=trade["strike"],
                 option_type=trade["option_type"],
-                current_time=expiry_time
+                current_time=expiry_time,
+                option_symbol=trade.get("option_symbol"),
+                schwab_client=trade_client
             )
 
             result = await self.close_trade(
@@ -863,11 +877,14 @@ class TradingEngine:
                 itm_amount = strike - current_price_dec
 
             if itm_amount < min_itm:
+                trade_client = self.schwab_clients.get(trade.get("schwab_account"))
                 exit_quote = self._get_option_quote(
                     current_price_dec,
                     strike,
                     option_type,
-                    current
+                    current,
+                    trade.get("option_symbol"),
+                    trade_client
                 )
 
                 result = await self.close_trade(

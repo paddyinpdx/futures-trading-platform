@@ -865,7 +865,7 @@ async def schwab_auth_monitor():
         try:
             await asyncio.sleep(60)  # Check every 1 minute
 
-            if not trading_engine or not trading_engine.schwab_client:
+            if not trading_engine or not trading_engine.schwab_clients:
                 continue
 
             # Try to check if client is working
@@ -1699,12 +1699,17 @@ async def get_open_positions():
         strike = Decimal(str(trade["strike"]))
         option_type = trade["option_type"]
 
+        # Get Schwab client for this trade's account
+        trade_client = trading_engine.schwab_clients.get(trade.get("schwab_account"))
+
         # Calculate current option price (uses live data if streaming)
         quote = trading_engine._get_option_quote(
             Decimal(str(current_price)),
             strike,
             option_type,
-            current_time
+            current_time,
+            trade.get("option_symbol"),
+            trade_client
         )
         current_option = float(quote.price)
 
@@ -1729,6 +1734,7 @@ async def get_open_positions():
             "id": str(trade["id"]),
             "opened_at": trade["opened_at"].isoformat(),
             "ticker": trade.get("ticker", "SPX"),
+            "schwab_account": trade.get("schwab_account", "Demo"),
             "direction": trade.get("direction", "bullish" if trade["option_type"] == "call" else "bearish"),
             "option_type": trade["option_type"],
             "strike": float(trade["strike"]),
@@ -1776,7 +1782,7 @@ async def get_closed_positions():
 
     closed_trades = await db_pool.fetch("""
         SELECT
-            id, opened_at, closed_at, ticker, direction, option_type,
+            id, opened_at, closed_at, ticker, schwab_account, direction, option_type,
             strike, entry_price, exit_price, entry_option_price, exit_option_price,
             option_pnl_pct, option_pnl_dollars, exit_reason, management_mode,
             is_live, tags, confidence, original_confidence, breakeven_triggered,
@@ -1794,6 +1800,7 @@ async def get_closed_positions():
             "opened_at": trade["opened_at"].isoformat(),
             "closed_at": trade["closed_at"].isoformat() if trade["closed_at"] else None,
             "ticker": trade.get("ticker", "SPX"),
+            "schwab_account": trade.get("schwab_account", "Demo"),
             "direction": trade.get("direction", "bullish" if trade["option_type"] == "call" else "bearish"),
             "option_type": trade["option_type"],
             "strike": float(trade["strike"]),
