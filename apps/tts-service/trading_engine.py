@@ -18,6 +18,7 @@ import pytz
 import asyncpg
 from options_simulator import ZeroDTESimulator, OptionQuote
 from logger import log_info, log_debug, log_error, log_warning
+from enrichment import EnrichmentEngine, get_latest_levels_async, get_active_fvg_zones
 
 
 class TradingEngine:
@@ -68,10 +69,16 @@ class TradingEngine:
         self.default_mode = config.get("default_mode", "runner")
         self.modes = config.get("modes", {})
 
+        # Initialize enrichment engine
+        # Note: enrichment config should be in the same config dict under 'enrichment' key
+        enrichment_config = config.get("enrichment", {"enabled": False})
+        self.enrichment = EnrichmentEngine(enrichment_config, self.tz)
+
         data_source = "LIVE" if self.schwab_client else "SIM"
         trading_mode = "REAL ORDERS" if self.live_trading else "SIMULATED"
         log_info(f"TradingEngine initialized: {data_source} pricing, {trading_mode}, "
-                 f"min_confidence={config.get('min_confidence')}, default_mode={self.default_mode}")
+                 f"min_confidence={config.get('min_confidence')}, default_mode={self.default_mode}, "
+                 f"enrichment={'ON' if self.enrichment.enabled else 'OFF'}")
 
     def _parse_time(self, time_str: str) -> time:
         """Parse HH:MM string to time object."""
@@ -353,15 +360,52 @@ class TradingEngine:
         if self.is_past_eod_close():
             return {"action": "skip", "reason": "past EOD close time", "alert_id": str(alert_id)}
 
-        confidence = alert.get("confidence", 0) or 0
-        min_confidence = self.config.get("min_confidence", 75)
-        if confidence < min_confidence:
-            log_debug(f"Signal confidence {confidence} < threshold {min_confidence}")
-            return {
-                "action": "skip",
-                "reason": f"confidence {confidence} < {min_confidence}",
-                "alert_id": str(alert_id)
-            }
+        # Run enrichment if enabled
+        enriched_confidence = alert.get("confidence", 0) or 0
+        enrichment_tags = []
+
+        if self.enrichment.enabled:
+            # Get levels and zones for enrichment
+            ticker = alert.get("ticker", "SPX")
+            levels = await get_latest_levels_async(self.db, ticker)
+            fvg_zones = await get_active_fvg_zones(self.db, ticker)
+            current_price = float(alert.get("price", 0))
+
+            # Process through enrichment engine
+            enrichment_result = self.enrichment.process(
+                signal={
+                    "direction": alert.get("direction"),
+                    "confidence": alert.get("confidence", 50),
+                    "price": current_price
+                },
+                levels=levels,
+                current_price=current_price,
+                fvg_zones=fvg_zones
+            )
+
+            # Check if enrichment says skip
+            if enrichment_result.action == "skip":
+                log_debug(f"Signal skipped by enrichment: {enrichment_result.skip_reason}")
+                return {
+                    "action": "skip",
+                    "reason": enrichment_result.skip_reason,
+                    "alert_id": str(alert_id),
+                    "enrichment": enrichment_result.to_dict()
+                }
+
+            enriched_confidence = enrichment_result.confidence
+            enrichment_tags = enrichment_result.tags
+            log_info(f"Enrichment: {alert.get('confidence', 0)} → {enriched_confidence}, tags: {enrichment_tags}")
+        else:
+            # Enrichment disabled - check raw confidence
+            min_confidence = self.config.get("min_confidence", 75)
+            if enriched_confidence < min_confidence:
+                log_debug(f"Signal confidence {enriched_confidence} < threshold {min_confidence}")
+                return {
+                    "action": "skip",
+                    "reason": f"confidence {enriched_confidence} < {min_confidence}",
+                    "alert_id": str(alert_id)
+                }
 
         open_trades = await self.get_open_trades()
         max_trades = self.config.get("max_open_trades", 1)
@@ -372,7 +416,7 @@ class TradingEngine:
                 "alert_id": str(alert_id)
             }
 
-        trade = await self.open_trade(alert_id, alert)
+        trade = await self.open_trade(alert_id, alert, enriched_confidence, enrichment_tags)
         return {
             "action": "opened",
             "trade_id": str(trade["id"]),
@@ -380,12 +424,20 @@ class TradingEngine:
             "trade": trade
         }
 
-    async def open_trade(self, alert_id: UUID, alert: dict) -> dict:
+    async def open_trade(
+            self,
+            alert_id: UUID,
+            alert: dict,
+            enriched_confidence: int = None,
+            enrichment_tags: list = None
+    ) -> dict:
         """Open a new trade (simulated or live)."""
         ticker = alert.get("ticker", "SPX")
         direction = alert.get("direction", "bullish")
         entry_price = Decimal(str(alert["price"]))
-        confidence = alert.get("confidence", 0)
+        # Use enriched confidence if provided, otherwise use raw confidence
+        confidence = enriched_confidence if enriched_confidence is not None else alert.get("confidence", 0)
+        tags = ",".join(enrichment_tags) if enrichment_tags else ""
         current_time = self._current_time()
 
         # Get ATM quote (returns tuple now)
@@ -451,8 +503,8 @@ class TradingEngine:
                                                            option_type, strike, entry_option_price, entry_delta,
                                                            entry_time_value,
                                                            profit_target_pct, stop_loss_pct, management_mode,
-                                                           option_symbol, entry_order_id, is_live)
-                                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+                                                           option_symbol, entry_order_id, is_live, tags)
+                                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
                                        RETURNING *
                                        """,
                                        alert_id,
@@ -470,7 +522,8 @@ class TradingEngine:
                                        mode_name,
                                        option_symbol,
                                        entry_order_id,
-                                       is_live
+                                       is_live,
+                                       tags
                                        )
 
         data_source = "LIVE" if self.schwab_client else "SIM"

@@ -104,7 +104,9 @@ async def get_db_pool():
             )
 
             # Initialize trading engine with schwab_client
-            trading_engine = TradingEngine(db_pool, config.get("trading", {}), schwab_client)
+            # Merge trading and enrichment config for engine
+            engine_config = {**config.get("trading", {}), "enrichment": config.get("enrichment", {})}
+            trading_engine = TradingEngine(db_pool, engine_config, schwab_client)
 
             log_info("✅ Database connected, trading engine initialized with Schwab REST API")
             return db_pool
