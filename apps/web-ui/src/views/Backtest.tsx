@@ -122,6 +122,17 @@ export function Backtest() {
   const [profitTarget, setProfitTarget] = useState<number | null>(null)
   const [stopLoss, setStopLoss] = useState<number>(30)
 
+  // Enrichment overrides
+  const [showEnrichment, setShowEnrichment] = useState(false)
+  const [biasAligned, setBiasAligned] = useState<number>(10)
+  const [biasOpposed, setBiasOpposed] = useState<number>(-15)
+  const [nearSupport, setNearSupport] = useState<number>(15)
+  const [nearResistance, setNearResistance] = useState<number>(15)
+  const [intoSupport, setIntoSupport] = useState<number>(-20)
+  const [intoResistance, setIntoResistance] = useState<number>(-20)
+  const [confluenceBonus, setConfluenceBonus] = useState<number>(5)
+  const [fvgBonus, setFvgBonus] = useState<number>(10)
+
   // Custom signals
   const [useCustomSignals, setUseCustomSignals] = useState(false)
   const [customSignalsCsv, setCustomSignalsCsv] = useState('')
@@ -175,6 +186,28 @@ export function Backtest() {
       if (showAdvanced) {
         if (profitTarget !== null) requestBody.profit_target_pct = profitTarget
         if (stopLoss !== 30) requestBody.stop_loss_pct = stopLoss
+      }
+
+      // Add enrichment overrides if specified
+      if (showEnrichment) {
+        requestBody.enrichment = {
+          bias_adjustment: {
+            aligned: biasAligned,
+            opposed: biasOpposed
+          },
+          proximity: {
+            near_support: nearSupport,
+            near_resistance: nearResistance,
+            into_support: intoSupport,
+            into_resistance: intoResistance
+          },
+          confluence: {
+            bonus_per_level: confluenceBonus
+          },
+          fvg: {
+            in_zone_bonus: fvgBonus
+          }
+        }
       }
 
       const response = await fetch('/api/backtest', {
@@ -316,6 +349,122 @@ export function Backtest() {
                   </div>
                 </div>
               )}
+
+              {/* Enrichment Settings Toggle */}
+              <div className="border-t pt-4">
+                <button
+                  onClick={() => setShowEnrichment(!showEnrichment)}
+                  className="text-sm text-blue-500 hover:text-blue-600 mb-2"
+                  disabled={loading}
+                >
+                  {showEnrichment ? '▼' : '▶'} Enrichment Settings
+                </button>
+
+                {showEnrichment && (
+                  <div className="space-y-3 pl-4 border-l-2 border-border">
+                    {/* Bias Adjustment */}
+                    <div className="space-y-2">
+                      <div className="text-xs font-semibold text-muted-foreground">Bias Alignment</div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="text-xs mb-1 block">Aligned Boost</label>
+                          <input
+                            type="number"
+                            value={biasAligned}
+                            onChange={(e) => setBiasAligned(Number(e.target.value))}
+                            className="w-full p-1.5 border rounded bg-background text-xs"
+                            disabled={loading}
+                          />
+                        </div>
+                        <div>
+                          <label className="text-xs mb-1 block">Opposed Penalty</label>
+                          <input
+                            type="number"
+                            value={biasOpposed}
+                            onChange={(e) => setBiasOpposed(Number(e.target.value))}
+                            className="w-full p-1.5 border rounded bg-background text-xs"
+                            disabled={loading}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Proximity */}
+                    <div className="space-y-2">
+                      <div className="text-xs font-semibold text-muted-foreground">Level Proximity</div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="text-xs mb-1 block">Near Support</label>
+                          <input
+                            type="number"
+                            value={nearSupport}
+                            onChange={(e) => setNearSupport(Number(e.target.value))}
+                            className="w-full p-1.5 border rounded bg-background text-xs"
+                            disabled={loading}
+                          />
+                        </div>
+                        <div>
+                          <label className="text-xs mb-1 block">Near Resistance</label>
+                          <input
+                            type="number"
+                            value={nearResistance}
+                            onChange={(e) => setNearResistance(Number(e.target.value))}
+                            className="w-full p-1.5 border rounded bg-background text-xs"
+                            disabled={loading}
+                          />
+                        </div>
+                        <div>
+                          <label className="text-xs mb-1 block">Into Support</label>
+                          <input
+                            type="number"
+                            value={intoSupport}
+                            onChange={(e) => setIntoSupport(Number(e.target.value))}
+                            className="w-full p-1.5 border rounded bg-background text-xs"
+                            disabled={loading}
+                          />
+                        </div>
+                        <div>
+                          <label className="text-xs mb-1 block">Into Resistance</label>
+                          <input
+                            type="number"
+                            value={intoResistance}
+                            onChange={(e) => setIntoResistance(Number(e.target.value))}
+                            className="w-full p-1.5 border rounded bg-background text-xs"
+                            disabled={loading}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Other Bonuses */}
+                    <div className="space-y-2">
+                      <div className="text-xs font-semibold text-muted-foreground">Other Adjustments</div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="text-xs mb-1 block">Confluence Bonus</label>
+                          <input
+                            type="number"
+                            value={confluenceBonus}
+                            onChange={(e) => setConfluenceBonus(Number(e.target.value))}
+                            className="w-full p-1.5 border rounded bg-background text-xs"
+                            disabled={loading}
+                          />
+                        </div>
+                        <div>
+                          <label className="text-xs mb-1 block">FVG Zone Bonus</label>
+                          <input
+                            type="number"
+                            value={fvgBonus}
+                            onChange={(e) => setFvgBonus(Number(e.target.value))}
+                            className="w-full p-1.5 border rounded bg-background text-xs"
+                            disabled={loading}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
 
               {/* Custom Signals */}
               <div className="border-t pt-4">
