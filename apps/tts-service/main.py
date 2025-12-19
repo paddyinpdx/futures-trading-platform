@@ -2076,42 +2076,90 @@ async def backtest_day(params: dict):
     custom_signals_csv = params.get("custom_signals")
 
     if custom_signals_csv:
-        # Parse custom signals from CSV
+        # Parse custom signals from CSV (supports TradingView Pine Logs format)
         import csv
         import io
+        import re
         from datetime import datetime
         import pytz
 
         signals = []
-        reader = csv.DictReader(io.StringIO(custom_signals_csv.strip()))
+        lines = custom_signals_csv.strip().split('\n')
 
-        for row in reader:
-            # Parse time (HH:MM format) and combine with backtest date
-            time_str = row['time'].strip()
-            hours, minutes = time_str.split(':')
+        # Detect format by checking first data line
+        first_data_line = None
+        for line in lines:
+            if line and not line.startswith('time,') and not line.startswith('ticker,'):
+                first_data_line = line
+                break
 
-            # Create datetime in Pacific timezone
+        is_tv_log_format = first_data_line and first_data_line.startswith('[')
+
+        if is_tv_log_format:
+            # TradingView Pine Logs format: [2025-12-19T07:00:00.000-08:00]: SPX,bullish,6830.52,78,message
+            for line in lines:
+                if not line or line.startswith('ticker,') or line.startswith('[2024'):  # Skip header and old entries
+                    continue
+
+                # Extract timestamp and CSV data
+                match = re.match(r'\[([^\]]+)\]:\s*(.+)', line)
+                if not match:
+                    continue
+
+                timestamp_str, csv_data = match.groups()
+
+                # Parse timestamp (ISO 8601 format with timezone)
+                signal_dt = datetime.fromisoformat(timestamp_str)
+                signal_dt_utc = signal_dt.astimezone(pytz.UTC)
+
+                # Parse CSV data (ticker,direction,price,confidence,message)
+                parts = csv_data.split(',', 4)  # Split max 5 parts
+                if len(parts) < 4:
+                    continue
+
+                ticker = parts[0].strip()
+                direction = parts[1].strip()
+                price = float(parts[2].strip())
+                confidence = int(parts[3].strip())
+                message = parts[4].strip() if len(parts) > 4 else ''
+
+                signals.append({
+                    'id': None,
+                    'ticker': ticker,
+                    'source': 'custom',
+                    'message': message,
+                    'direction': direction,
+                    'confidence': confidence,
+                    'price': price,
+                    'alert_type': 'signal',
+                    'timestamp': signal_dt_utc
+                })
+        else:
+            # Legacy format: time,ticker,direction,price,confidence,message
+            reader = csv.DictReader(io.StringIO(custom_signals_csv.strip()))
             pacific = pytz.timezone(str(tz))
-            signal_dt = pacific.localize(
-                datetime(backtest_date.year, backtest_date.month, backtest_date.day,
-                        int(hours), int(minutes), 0)
-            )
 
-            # Convert to UTC for storage (matching DB format)
-            signal_dt_utc = signal_dt.astimezone(pytz.UTC)
+            for row in reader:
+                time_str = row['time'].strip()
+                hours, minutes = time_str.split(':')
 
-            # Create signal dict matching alerts table structure
-            signals.append({
-                'id': None,  # No ID for custom signals
-                'ticker': row.get('ticker', 'SPX').strip(),
-                'source': 'custom',
-                'message': row.get('message', '').strip(),
-                'direction': row['direction'].strip(),
-                'confidence': int(row['confidence']),
-                'price': float(row['price']),
-                'alert_type': 'signal',
-                'timestamp': signal_dt_utc
-            })
+                signal_dt = pacific.localize(
+                    datetime(backtest_date.year, backtest_date.month, backtest_date.day,
+                            int(hours), int(minutes), 0)
+                )
+                signal_dt_utc = signal_dt.astimezone(pytz.UTC)
+
+                signals.append({
+                    'id': None,
+                    'ticker': row.get('ticker', 'SPX').strip(),
+                    'source': 'custom',
+                    'message': row.get('message', '').strip(),
+                    'direction': row['direction'].strip(),
+                    'confidence': int(row['confidence']),
+                    'price': float(row['price']),
+                    'alert_type': 'signal',
+                    'timestamp': signal_dt_utc
+                })
     else:
         # Load from database
         signals = await db_pool.fetch("""

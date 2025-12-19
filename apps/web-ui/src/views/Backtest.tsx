@@ -336,18 +336,18 @@ export function Backtest() {
                 {useCustomSignals && (
                   <div>
                     <label className="text-xs text-muted-foreground mb-1 block">
-                      CSV Format: time,ticker,direction,price,confidence,message
+                      Paste from TradingView Pine Logs (auto-detects format)
                     </label>
                     <textarea
                       value={customSignalsCsv}
                       onChange={(e) => setCustomSignalsCsv(e.target.value)}
-                      placeholder="06:35,SPX,bullish,6827.00,82,1m bullish signal&#10;09:15,SPX,bearish,6845.00,78,1m bearish signal"
+                      placeholder="[2025-12-19T06:35:00.000-08:00]: SPX,bullish,6827.00,82,Multi-Candle Reversal signal&#10;[2025-12-19T09:15:00.000-08:00]: SPX,bearish,6845.00,78,Engulfment signal"
                       className="w-full p-2 border rounded bg-background text-xs font-mono"
                       rows={6}
                       disabled={loading}
                     />
                     <div className="text-xs text-muted-foreground mt-1">
-                      Paste signals from TradingView replay. Time in HH:MM format (Pacific).
+                      Copy all from TradingView Pine Logs panel (includes timestamps automatically)
                     </div>
                   </div>
                 )}
