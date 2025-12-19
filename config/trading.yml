@@ -7,10 +7,47 @@ trading:
   # Set to true to place real orders, false for simulation only
   live_trading: false
 
+  # Multi-account configuration
+  # Each account has its own default ticker and Schwab account hash
+  accounts:
+    - name: "Demo"
+      type: "demo"
+      account_hash: null  # No real account = never places real orders (safety-first)
+      default_ticker: "SPX"
+      enabled: true
+
+    - name: "Brokerage"
+      type: "brokerage"
+      account_hash: "${SCHWAB_ACCOUNT_BROKERAGE}"  # From environment variable
+      default_ticker: "SPY"
+      enabled: true
+
+    - name: "Roth IRA"
+      type: "rothira"
+      account_hash: "${SCHWAB_ACCOUNT_ROTHIRA}"  # From environment variable
+      default_ticker: "SPY"
+      enabled: true
+
+  # Active account for auto-trading (webhook alerts use this account)
+  active_account: "Demo"
+
+  # Ticker symbol mapping for Schwab API
+  ticker_config:
+    SPX:
+      symbol: "$SPX"  # Schwab uses $SPX symbol
+      strike_width: 5
+      option_prefix: "SPXW"
+
+    SPY:
+      symbol: "SPY"  # Schwab uses SPY symbol
+      strike_width: 1
+      option_prefix: "SPY"
+
   allowed_tickers:
     - "MES1!"
     - "ES1!"
     - "SPX"
+    - "SPY"
 
   # Minimum enriched confidence to open a trade
   min_confidence: 75

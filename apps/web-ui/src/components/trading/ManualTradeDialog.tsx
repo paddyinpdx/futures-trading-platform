@@ -32,15 +32,43 @@ export function ManualTradeDialog({ open, onOpenChange }: ManualTradeDialogProps
   const [loadingQuotes, setLoadingQuotes] = useState(false)
   const [lastFetchedPrice, setLastFetchedPrice] = useState<number | null>(null)
 
+  // Multi-account and ticker support
+  const [ticker, setTicker] = useState<'SPX' | 'SPY'>('SPX')
+  const [account, setAccount] = useState<string>('Demo')
+  const [accounts, setAccounts] = useState<any[]>([])
+  const [loadingAccounts, setLoadingAccounts] = useState(false)
+
+  // Fetch accounts when dialog opens
+  useEffect(() => {
+    const fetchAccounts = async () => {
+      if (!open) return
+
+      setLoadingAccounts(true)
+      try {
+        const data = await api.getAccounts()
+        setAccounts(data.accounts)
+        setAccount(data.active_account) // Default to active account
+      } catch (error) {
+        console.error('Failed to fetch accounts:', error)
+        toast.error('Failed to load accounts')
+      } finally {
+        setLoadingAccounts(false)
+      }
+    }
+
+    fetchAccounts()
+  }, [open])
+
   const handleInitialSubmit = () => {
     if (!currentPrice) {
-      toast.error('Current SPX price not available')
+      toast.error('Current price not available')
       return
     }
 
     // Log the API request details
     const requestData = {
-      ticker: 'SPX',
+      ticker,
+      account,
       direction,
       price: currentPrice,
       confidence,
@@ -48,11 +76,12 @@ export function ManualTradeDialog({ open, onOpenChange }: ManualTradeDialogProps
       dte: 0,
     }
 
-    console.log('=== Schwab API Request Preview ===')
+    console.log('=== Trade Request Preview ===')
     console.log('Trade Parameters:', requestData)
     console.log('Endpoint: POST /trades/manual')
-    console.log('Will fetch ATM strike for SPX at $' + currentPrice.toFixed(2))
+    console.log(`Will fetch ATM strike for ${ticker} at $${currentPrice.toFixed(2)}`)
     console.log('Option Type:', requestData.optionType)
+    console.log('Account:', account)
     console.log('Expiration: DTE0 (same day)')
     console.log('================================')
 
@@ -65,17 +94,22 @@ export function ManualTradeDialog({ open, onOpenChange }: ManualTradeDialogProps
     setSubmitting(true)
     try {
       await api.openManualTrade({
-        ticker: 'SPX',
+        ticker,
+        account,
         direction,
         price: currentPrice,
         confidence,
       })
-      toast.success(`${direction === 'bullish' ? 'Call' : 'Put'} trade opened at $${currentPrice.toFixed(2)}`)
+      toast.success(
+        `${direction === 'bullish' ? 'Call' : 'Put'} trade opened on ${ticker} via ${account} at $${currentPrice.toFixed(2)}`
+      )
       onOpenChange(false)
       setShowConfirmation(false)
       // Reset form
       setDirection('bullish')
       setConfidence(75)
+      setTicker('SPX')
+      setAccount('Demo')
     } catch (error) {
       console.error('Failed to open manual trade:', error)
       toast.error('Failed to open trade')
@@ -241,6 +275,58 @@ export function ManualTradeDialog({ open, onOpenChange }: ManualTradeDialogProps
         </DialogHeader>
 
         <div className="space-y-6 py-4">
+          {/* Ticker Selection */}
+          <div>
+            <label className="text-sm font-medium mb-2 block">Ticker</label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setTicker('SPX')}
+                className={`py-3 px-4 rounded-md border-2 font-medium transition-all ${
+                  ticker === 'SPX'
+                    ? 'border-primary bg-primary/10 text-primary'
+                    : 'border-border bg-background hover:bg-muted'
+                }`}
+              >
+                SPX (Index)
+              </button>
+              <button
+                type="button"
+                onClick={() => setTicker('SPY')}
+                className={`py-3 px-4 rounded-md border-2 font-medium transition-all ${
+                  ticker === 'SPY'
+                    ? 'border-primary bg-primary/10 text-primary'
+                    : 'border-border bg-background hover:bg-muted'
+                }`}
+              >
+                SPY (ETF)
+              </button>
+            </div>
+          </div>
+
+          {/* Account Selection */}
+          <div>
+            <label className="text-sm font-medium mb-2 block">Account</label>
+            <select
+              value={account}
+              onChange={(e) => setAccount(e.target.value)}
+              className="w-full px-3 py-2 bg-background border rounded-md text-sm"
+              disabled={loadingAccounts}
+            >
+              {accounts.map((acc) => (
+                <option key={acc.name} value={acc.name}>
+                  {acc.name} ({acc.type}) - Default: {acc.default_ticker}
+                  {acc.is_demo ? ' [DEMO - No Real Orders]' : ''}
+                </option>
+              ))}
+            </select>
+            {accounts.find((a) => a.name === account)?.is_demo && (
+              <div className="text-xs text-yellow-600 mt-1">
+                ⚠️ Demo account: uses real pricing but NEVER places real orders
+              </div>
+            )}
+          </div>
+
           {/* Direction Selection */}
           <div>
             <label className="text-sm font-medium mb-2 block">Direction</label>

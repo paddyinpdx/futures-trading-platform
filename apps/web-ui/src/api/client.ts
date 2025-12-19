@@ -115,7 +115,7 @@ class KeryxAPI {
     return this.request(`/trades/from-alert/${alertId}`, { method: 'POST' })
   }
 
-  async openManualTrade(params: { ticker: string; direction: string; price: number; confidence: number }): Promise<Trade> {
+  async openManualTrade(params: { ticker: string; account: string; direction: string; price: number; confidence: number }): Promise<Trade> {
     return this.request('/trades/manual', {
       method: 'POST',
       body: JSON.stringify(params),
@@ -124,6 +124,20 @@ class KeryxAPI {
 
   async getOptionQuotes(ticker: string, price: number, direction: string): Promise<any> {
     return this.request(`/options/quotes?ticker=${ticker}&price=${price}&direction=${direction}`)
+  }
+
+  async getAccounts(): Promise<{
+    accounts: Array<{
+      name: string
+      type: string
+      default_ticker: string
+      enabled: boolean
+      is_demo: boolean
+      can_place_orders: boolean
+    }>
+    active_account: string
+  }> {
+    return this.request('/accounts')
   }
 
   // Schwab Auth

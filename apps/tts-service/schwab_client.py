@@ -82,13 +82,13 @@ class SchwabClient:
             api_key: Schwab API key (from env if not provided)
             app_secret: Schwab app secret (from env if not provided)
             callback_url: OAuth callback URL (from env if not provided)
-            account_hash: Account hash for trading (from env if not provided)
+            account_hash: Account hash for trading (explicitly provided, not from env)
         """
         self.token_path = token_path
         self.api_key = api_key or os.getenv("SCHWAB_CLIENT_ID")
         self.app_secret = app_secret or os.getenv("SCHWAB_CLIENT_SECRET")
         self.callback_url = callback_url or os.getenv("SCHWAB_CALLBACK_URL", "https://localhost:8000")
-        self.account_hash = account_hash or os.getenv("SCHWAB_ACCOUNT_HASH")
+        self.account_hash = account_hash  # CHANGED: No longer fallback to env var
 
         self._client = None
         self._last_underlying_price = None

@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS trades (
     -- Entry
     opened_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     ticker VARCHAR(20) NOT NULL,
+    schwab_account VARCHAR(50) NOT NULL DEFAULT 'Demo',
     direction VARCHAR(10) NOT NULL,
     entry_price DECIMAL(10,2) NOT NULL,
     confidence INT NOT NULL,
@@ -96,7 +97,8 @@ CREATE TABLE IF NOT EXISTS trades (
     entry_order_id VARCHAR(50),
     exit_order_id VARCHAR(50),
     is_live BOOLEAN DEFAULT false,
-    
+    price_source VARCHAR(20) DEFAULT 'simulated',
+
     -- Targets
     breakeven_triggered BOOLEAN NOT NULL DEFAULT false,
     profit_target_pct DECIMAL(5,2),
@@ -118,6 +120,7 @@ CREATE TABLE IF NOT EXISTS trades (
 );
 CREATE INDEX IF NOT EXISTS idx_trades_open ON trades (status, ticker) WHERE status = 'open';
 CREATE INDEX IF NOT EXISTS idx_trades_time ON trades (opened_at DESC);
+CREATE INDEX IF NOT EXISTS idx_trades_account ON trades (schwab_account, status);
 
 -- Daily summaries
 CREATE TABLE IF NOT EXISTS daily_reports (

@@ -105,17 +105,32 @@ async def get_db_pool():
         try:
             db_pool = await asyncpg.create_pool(database_url, min_size=1, max_size=5)
 
-            # Initialize Schwab client for live data and order execution
-            schwab_client = SchwabClient(
-                token_path="/app/data/schwab_tokens.json"
-            )
+            # Initialize Schwab clients for multi-account trading
+            from config_loader import TradingConfig
+            trading_config = TradingConfig(config.get("trading", {}))
 
-            # Initialize trading engine with schwab_client
-            # Merge trading and enrichment config for engine
+            schwab_clients = {}
+            for account in trading_config.accounts.values():
+                if account.account_hash:  # Skip demo accounts (account_hash is None)
+                    try:
+                        schwab_clients[account.name] = SchwabClient(
+                            token_path="/app/data/schwab_tokens.json",
+                            account_hash=account.account_hash
+                        )
+                        log_info(f"🔐 Initialized Schwab client for account: {account.name}")
+                    except Exception as e:
+                        log_error(f"Failed to initialize Schwab client for {account.name}: {e}")
+                else:
+                    log_info(f"📝 Skipping Schwab client for demo account: {account.name}")
+
+            # Keep backward compatibility: set schwab_client to first non-demo client
+            schwab_client = next(iter(schwab_clients.values()), None)
+
+            # Initialize trading engine with all Schwab clients
             engine_config = {**config.get("trading", {}), "enrichment": config.get("enrichment", {})}
-            trading_engine = TradingEngine(db_pool, engine_config, schwab_client)
+            trading_engine = TradingEngine(db_pool, engine_config, schwab_clients)
 
-            log_info("✅ Database connected, trading engine initialized with Schwab REST API")
+            log_info("✅ Database connected, trading engine initialized with multi-account support")
             return db_pool
         except Exception as e:
             log_error(f"Database connection failed: {e}")
@@ -1143,6 +1158,38 @@ async def get_option_quotes(ticker: str = "SPX", price: float = None, direction:
         return {"error": str(e)}
 
 
+@app.get("/accounts")
+async def get_accounts():
+    """
+    Get list of available trading accounts.
+
+    Returns:
+        {
+            "accounts": [
+                {
+                    "name": "Demo",
+                    "type": "demo",
+                    "default_ticker": "SPX",
+                    "enabled": true,
+                    "is_demo": true,
+                    "can_place_orders": false
+                },
+                ...
+            ],
+            "active_account": "Demo"
+        }
+    """
+    await get_db_pool()
+
+    if not trading_engine:
+        return {"error": "Trading engine not initialized"}
+
+    return {
+        "accounts": trading_engine.trading_config.list_accounts(),
+        "active_account": trading_engine.trading_config.active_account_name
+    }
+
+
 @app.post("/trades/manual")
 async def open_manual_trade(request: Request):
     """
@@ -1150,7 +1197,8 @@ async def open_manual_trade(request: Request):
     Bypasses confidence threshold and max trades check.
 
     Body: {
-        "ticker": "SPX",
+        "ticker": "SPX" | "SPY",
+        "account": "Demo" | "Brokerage" | "Roth IRA",
         "direction": "bullish" | "bearish",
         "price": 5950.25,
         "confidence": 75
@@ -1163,6 +1211,7 @@ async def open_manual_trade(request: Request):
 
     data = await request.json()
     ticker = data.get("ticker", "SPX")
+    account_name = data.get("account")  # NEW: optional account selection
     direction = data.get("direction")
     price = data.get("price")
     confidence = data.get("confidence", 50)
@@ -1175,6 +1224,19 @@ async def open_manual_trade(request: Request):
 
     if not price:
         return {"error": "price is required"}
+
+    # Validate account if specified
+    if account_name:
+        account = trading_engine.trading_config.get_account(account_name)
+        if not account:
+            return {"error": f"Unknown account: {account_name}"}
+        if not account.enabled:
+            return {"error": f"Account disabled: {account_name}"}
+
+    # Validate ticker
+    allowed_tickers = trading_engine.config.get("allowed_tickers", [])
+    if ticker not in allowed_tickers:
+        return {"error": f"Ticker {ticker} not in allowed list: {allowed_tickers}"}
 
     # Create a synthetic alert ID for this manual trade
     alert_id = uuid4()
@@ -1195,13 +1257,18 @@ async def open_manual_trade(request: Request):
         f"Manual {direction} trade at {price}"
     )
 
-    # Open the trade
-    trade = await trading_engine.open_trade(alert_id, {
-        "ticker": ticker,
-        "direction": direction,
-        "price": float(price),
-        "confidence": confidence
-    })
+    # Open the trade with account and ticker
+    trade = await trading_engine.open_trade(
+        alert_id,
+        {
+            "ticker": ticker,
+            "direction": direction,
+            "price": float(price),
+            "confidence": confidence
+        },
+        account_name=account_name,  # NEW
+        ticker=ticker  # NEW
+    )
 
     # Announce via TTS
     msg = trading_engine.format_trade_open_for_tts(trade)

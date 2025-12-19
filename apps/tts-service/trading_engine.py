@@ -35,21 +35,25 @@ class TradingEngine:
     Uses live Schwab data when available, falls back to simulator.
     """
 
-    def __init__(self, db_pool: asyncpg.Pool, config: dict, schwab_client=None):
+    def __init__(self, db_pool: asyncpg.Pool, config: dict, schwab_clients: dict = None):
         """
-        Initialize trading engine.
+        Initialize trading engine with multi-account support.
 
         Args:
             db_pool: asyncpg connection pool
             config: Trading configuration dict
-            schwab_client: Optional SchwabClient for live data and order execution
+            schwab_clients: Dict of account_name -> SchwabClient instances
         """
         self.db = db_pool
         self.config = config
         self.tz = pytz.timezone(config.get("timezone", "America/Los_Angeles"))
 
-        # Schwab client for live data and orders
-        self.schwab_client = schwab_client
+        # Multi-account configuration
+        from config_loader import TradingConfig
+        self.trading_config = TradingConfig(config)
+
+        # Schwab clients for live data and orders (one per account)
+        self.schwab_clients = schwab_clients or {}
         self.live_trading = config.get("live_trading", False)
 
         # Initialize option simulator (fallback)
@@ -74,9 +78,11 @@ class TradingEngine:
         enrichment_config = config.get("enrichment", {"enabled": False})
         self.enrichment = EnrichmentEngine(enrichment_config, self.tz)
 
-        data_source = "LIVE" if self.schwab_client else "SIM"
+        data_source = "LIVE" if self.schwab_clients else "SIM"
         trading_mode = "REAL ORDERS" if self.live_trading else "SIMULATED"
+        account_count = len(self.schwab_clients)
         log_info(f"TradingEngine initialized: {data_source} pricing, {trading_mode}, "
+                 f"accounts={account_count}, active={self.trading_config.active_account_name}, "
                  f"min_confidence={config.get('min_confidence')}, default_mode={self.default_mode}, "
                  f"enrichment={'ON' if self.enrichment.enabled else 'OFF'}")
 
@@ -429,10 +435,38 @@ class TradingEngine:
             alert_id: UUID,
             alert: dict,
             enriched_confidence: int = None,
-            enrichment_tags: list = None
+            enrichment_tags: list = None,
+            account_name: str = None,
+            ticker: str = None
     ) -> dict:
-        """Open a new trade (simulated or live)."""
-        ticker = alert.get("ticker", "SPX")
+        """
+        Open a new trade (simulated or live).
+
+        Args:
+            alert_id: Alert UUID
+            alert: Alert data dict
+            enriched_confidence: Confidence after enrichment
+            enrichment_tags: List of enrichment tag strings
+            account_name: Account to use (uses active account if not specified)
+            ticker: Ticker to trade (uses account default or alert ticker if not specified)
+        """
+        # Determine account (use active if not specified)
+        if account_name is None:
+            account = self.trading_config.get_active_account()
+            account_name = account.name
+        else:
+            account = self.trading_config.get_account(account_name)
+            if not account:
+                raise ValueError(f"Unknown account: {account_name}")
+            if not account.enabled:
+                raise ValueError(f"Account disabled: {account_name}")
+
+        # Determine ticker (priority: parameter > alert > account default)
+        ticker = ticker or alert.get("ticker") or account.default_ticker
+
+        # Get Schwab client for this account
+        schwab_client = self.schwab_clients.get(account_name)
+
         direction = alert.get("direction", "bullish")
         entry_price = Decimal(str(alert["price"]))
         # Store original confidence from alert
@@ -486,34 +520,43 @@ class TradingEngine:
         entry_order_id = None
         is_live = False
 
-        if self.live_trading and self.schwab_client and option_symbol:
+        # CRITICAL SAFETY CHECK: Demo accounts NEVER place real orders
+        if account.is_demo():
+            if self.live_trading:
+                log_warning(f"⚠️ SAFETY: Demo account '{account_name}' blocked from placing real orders")
+            can_place_orders = False
+        else:
+            can_place_orders = self.live_trading and schwab_client and option_symbol
+
+        if can_place_orders:
             try:
-                order_result = self.schwab_client.place_option_order(
+                order_result = schwab_client.place_option_order(
                     option_symbol=option_symbol,
                     direction="BUY",
                     quantity=1
                 )
                 entry_order_id = order_result.order_id
                 is_live = True
-                log_info(f"🔴 LIVE ORDER PLACED: {option_symbol}, Order ID: {entry_order_id}")
+                log_info(f"🔴 LIVE ORDER PLACED: {option_symbol} on {account_name}, Order ID: {entry_order_id}")
             except Exception as e:
                 log_error(f"Failed to place live order: {e}")
                 log_info("Falling back to simulated trade")
 
         # Determine price source: 'live' if we have schwab_client and option_symbol, else 'simulated'
-        price_source = 'live' if (self.schwab_client and option_symbol) else 'simulated'
+        price_source = 'live' if (schwab_client and option_symbol) else 'simulated'
 
         trade = await self.db.fetchrow("""
-                                       INSERT INTO trades (alert_id, ticker, direction, entry_price, confidence, original_confidence,
+                                       INSERT INTO trades (alert_id, ticker, schwab_account, direction, entry_price, confidence, original_confidence,
                                                            option_type, strike, entry_option_price, entry_delta,
                                                            entry_time_value,
                                                            profit_target_pct, stop_loss_pct, management_mode,
                                                            option_symbol, entry_order_id, is_live, tags, price_source)
-                                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+                                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
                                        RETURNING *
                                        """,
                                        alert_id,
                                        ticker,
+                                       account_name,
                                        trade_direction,
                                        entry_price,
                                        confidence,
@@ -533,7 +576,7 @@ class TradingEngine:
                                        price_source
                                        )
 
-        data_source = "LIVE" if self.schwab_client else "SIM"
+        data_source = "LIVE" if schwab_client else "SIM"
         trading_mode = "🔴 REAL" if is_live else "SIM"
         log_info(
             f"[{data_source}/{trading_mode}] Opened trade: {option_type.upper()} {quote.strike} @ ${quote.price:.2f} "

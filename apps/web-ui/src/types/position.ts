@@ -3,6 +3,7 @@ export interface Position {
   opened_at: string
   closed_at?: string
   ticker: string
+  schwab_account: string
   direction: 'bullish' | 'bearish'
   option_type: 'call' | 'put'
   strike: number
@@ -25,7 +26,7 @@ export interface Position {
   tags: string
   confidence: number
   original_confidence: number
-  price_source?: string
+  price_source: string
 }
 
 export interface PositionsPnL {
