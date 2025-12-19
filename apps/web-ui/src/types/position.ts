@@ -24,6 +24,7 @@ export interface Position {
   is_live: boolean
   tags: string
   confidence: number
+  original_confidence: number
 }
 
 export interface PositionsPnL {

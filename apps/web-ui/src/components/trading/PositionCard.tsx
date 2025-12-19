@@ -81,8 +81,27 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
               </p>
             </div>
             <div>
-              <p className="text-muted-foreground">Conf.</p>
-              <p className="font-medium">{position.confidence}%</p>
+              <p className="text-muted-foreground">Confidence</p>
+              <div className="font-medium flex items-center gap-1">
+                <span>{position.original_confidence}%</span>
+                <span
+                  className={`cursor-pointer ${
+                    position.confidence > position.original_confidence
+                      ? 'text-green-500'
+                      : position.confidence < position.original_confidence
+                      ? 'text-red-500'
+                      : 'text-blue-500'
+                  }`}
+                  title={position.tags || 'No enrichment applied'}
+                >
+                  {position.confidence > position.original_confidence
+                    ? '↑'
+                    : position.confidence < position.original_confidence
+                    ? '↓'
+                    : '•'}
+                </span>
+                <span>{position.confidence}%</span>
+              </div>
             </div>
           </div>
 

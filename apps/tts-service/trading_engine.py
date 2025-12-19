@@ -435,8 +435,10 @@ class TradingEngine:
         ticker = alert.get("ticker", "SPX")
         direction = alert.get("direction", "bullish")
         entry_price = Decimal(str(alert["price"]))
+        # Store original confidence from alert
+        original_confidence = alert.get("confidence", 0)
         # Use enriched confidence if provided, otherwise use raw confidence
-        confidence = enriched_confidence if enriched_confidence is not None else alert.get("confidence", 0)
+        confidence = enriched_confidence if enriched_confidence is not None else original_confidence
         tags = ",".join(enrichment_tags) if enrichment_tags else ""
         current_time = self._current_time()
 
@@ -499,12 +501,12 @@ class TradingEngine:
                 log_info("Falling back to simulated trade")
 
         trade = await self.db.fetchrow("""
-                                       INSERT INTO trades (alert_id, ticker, direction, entry_price, confidence,
+                                       INSERT INTO trades (alert_id, ticker, direction, entry_price, confidence, original_confidence,
                                                            option_type, strike, entry_option_price, entry_delta,
                                                            entry_time_value,
                                                            profit_target_pct, stop_loss_pct, management_mode,
                                                            option_symbol, entry_order_id, is_live, tags)
-                                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+                                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
                                        RETURNING *
                                        """,
                                        alert_id,
@@ -512,6 +514,7 @@ class TradingEngine:
                                        trade_direction,
                                        entry_price,
                                        confidence,
+                                       original_confidence,
                                        option_type,
                                        quote.strike,
                                        quote.price,

@@ -1335,7 +1335,8 @@ async def get_open_positions():
             "management_mode": trade.get("management_mode"),
             "is_live": trade.get("is_live", False),
             "tags": trade.get("tags", ""),
-            "confidence": float(trade.get("confidence", 0))
+            "confidence": float(trade.get("confidence", 0)),
+            "original_confidence": float(trade.get("original_confidence") or trade.get("confidence", 0))
         })
 
     return {
@@ -1364,7 +1365,7 @@ async def get_closed_positions():
             id, opened_at, closed_at, ticker, direction, option_type,
             strike, entry_price, exit_price, entry_option_price, exit_option_price,
             option_pnl_pct, option_pnl_dollars, exit_reason, management_mode,
-            is_live, tags, confidence, breakeven_triggered,
+            is_live, tags, confidence, original_confidence, breakeven_triggered,
             peak_pnl_pct, max_drawdown_pct
         FROM trades
         WHERE status = 'closed'
@@ -1395,7 +1396,8 @@ async def get_closed_positions():
             "breakeven_triggered": trade.get("breakeven_triggered", False),
             "is_live": trade.get("is_live", False),
             "tags": trade.get("tags", ""),
-            "confidence": float(trade.get("confidence", 0))
+            "confidence": float(trade.get("confidence", 0)),
+            "original_confidence": float(trade.get("original_confidence") or trade.get("confidence", 0))
         })
 
     return {"positions": positions, "count": len(positions)}

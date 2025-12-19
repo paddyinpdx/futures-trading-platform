@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
-import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
 import { AlertCard } from '@/components/alerts/AlertCard'
 import { useAlertsStore } from '@/stores/useAlertsStore'

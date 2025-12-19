@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS trades (
     direction VARCHAR(10) NOT NULL,
     entry_price DECIMAL(10,2) NOT NULL,
     confidence INT NOT NULL,
+    original_confidence INT,
 
     max_drawdown_pct DECIMAL(10,2) DEFAULT 0,
     tags TEXT DEFAULT '',
