@@ -114,13 +114,17 @@ CREATE TABLE IF NOT EXISTS trades (
     underlying_pnl DECIMAL(10,2),
     option_pnl_pct DECIMAL(10,2),
     option_pnl_dollars DECIMAL(10,2),
-    
+
     -- Status
-    status VARCHAR(10) DEFAULT 'open'
+    status VARCHAR(10) DEFAULT 'open',
+
+    -- Config snapshot (audit trail)
+    config_snapshot JSONB
 );
 CREATE INDEX IF NOT EXISTS idx_trades_open ON trades (status, ticker) WHERE status = 'open';
 CREATE INDEX IF NOT EXISTS idx_trades_time ON trades (opened_at DESC);
 CREATE INDEX IF NOT EXISTS idx_trades_account ON trades (schwab_account, status);
+CREATE INDEX IF NOT EXISTS idx_trades_config_snapshot ON trades USING GIN (config_snapshot);
 
 -- Daily summaries
 CREATE TABLE IF NOT EXISTS daily_reports (
