@@ -595,7 +595,7 @@ async def handle_signal_alert(message: str, payload: dict) -> dict:
     voice = select_voice(message, requested_voice)
     icons = select_icons(message)
 
-    log_info(f"Alert Received: {message} (voice: {voice})", icons)
+    log_info(f"Alert Received: {message}", icons)
 
     # Broadcast TTS
     asyncio.create_task(process_and_broadcast_alert(message, voice, icons))
@@ -639,15 +639,12 @@ async def process_and_broadcast_alert(alert_text: str, voice: str = DEFAULT_VOIC
         log_info("Model not loaded. Cannot generate audio.", "⚠️")
         return
 
-    start_time = time.time()
-
     # Normalize for TTS pronunciation
     phrase_to_synthesize = normalize_for_speech(alert_text)
 
     try:
         full_audio_samples = []
         log_debug(f"Normalized text: {phrase_to_synthesize}")
-        log_debug(f"Starting TTS generation with voice '{voice}'")
 
         audio_stream = kokoro_tts.create_stream(
             phrase_to_synthesize,
@@ -689,9 +686,6 @@ async def process_and_broadcast_alert(alert_text: str, voice: str = DEFAULT_VOIC
 
     broadcast_tasks = [ws.send(final_payload_to_send) for ws in active_websockets]
     await asyncio.gather(*broadcast_tasks, return_exceptions=True)
-
-    end_time = time.time()
-    log_info(f"Broadcast complete ({end_time - start_time:.2f}s): {alert_text[:50]}...", icons)
 
 app.include_router(schwab_router)
 schwab_client: SchwabClient = None
