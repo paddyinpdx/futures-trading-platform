@@ -500,13 +500,16 @@ class TradingEngine:
                 log_error(f"Failed to place live order: {e}")
                 log_info("Falling back to simulated trade")
 
+        # Determine price source: 'live' if we have schwab_client and option_symbol, else 'simulated'
+        price_source = 'live' if (self.schwab_client and option_symbol) else 'simulated'
+
         trade = await self.db.fetchrow("""
                                        INSERT INTO trades (alert_id, ticker, direction, entry_price, confidence, original_confidence,
                                                            option_type, strike, entry_option_price, entry_delta,
                                                            entry_time_value,
                                                            profit_target_pct, stop_loss_pct, management_mode,
-                                                           option_symbol, entry_order_id, is_live, tags)
-                                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+                                                           option_symbol, entry_order_id, is_live, tags, price_source)
+                                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
                                        RETURNING *
                                        """,
                                        alert_id,
@@ -526,7 +529,8 @@ class TradingEngine:
                                        option_symbol,
                                        entry_order_id,
                                        is_live,
-                                       tags
+                                       tags,
+                                       price_source
                                        )
 
         data_source = "LIVE" if self.schwab_client else "SIM"
