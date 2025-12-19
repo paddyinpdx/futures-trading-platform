@@ -16,11 +16,38 @@ interface PositionCardProps {
 
 const MODES = ['runner', 'scalper', 'trailing', 'aggressive']
 
+function formatDuration(startTime: string, endTime?: string): string {
+  const start = new Date(startTime)
+  const end = endTime ? new Date(endTime) : new Date()
+  const diffMs = end.getTime() - start.getTime()
+
+  const hours = Math.floor(diffMs / (1000 * 60 * 60))
+  const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60))
+
+  if (hours > 0) {
+    return `${hours}h ${minutes}m`
+  }
+  return `${minutes}m`
+}
+
+function formatTime(timestamp: string): string {
+  const date = new Date(timestamp)
+  return date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })
+}
+
 export function PositionCard({ position, onClose, isClosed = false }: PositionCardProps) {
   const [changing, setChanging] = useState(false)
+  const [adjustingStop, setAdjustingStop] = useState(false)
+  const [pendingStopLoss, setPendingStopLoss] = useState<number | null>(null)
 
   // Direction should match option type: call = bullish, put = bearish
   const direction = position.option_type.toLowerCase() === 'call' ? 'bullish' : 'bearish'
+  const duration = formatDuration(position.opened_at, position.closed_at)
+  const entryTime = formatTime(position.opened_at)
+
+  // Current stop loss value (either pending or saved)
+  const currentStopLoss = pendingStopLoss !== null ? pendingStopLoss : (position.stop_loss || 0)
+  const hasChanges = pendingStopLoss !== null && pendingStopLoss !== position.stop_loss
 
   const handleClose = async () => {
     try {
@@ -46,13 +73,50 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
     }
   }
 
+  const adjustStopLoss = (delta: number) => {
+    const current = pendingStopLoss !== null ? pendingStopLoss : (position.stop_loss || 0)
+    const newStop = Math.max(5, Math.min(100, current + delta))
+    if (newStop !== current) {
+      setPendingStopLoss(newStop)
+    }
+  }
+
+  const commitStopLoss = async () => {
+    if (pendingStopLoss === null) return
+
+    setAdjustingStop(true)
+    try {
+      await api.updateStopLoss(position.id, pendingStopLoss)
+      setPendingStopLoss(null)
+      onClose?.() // Trigger refresh
+    } catch (error) {
+      console.error('Failed to update stop loss:', error)
+    } finally {
+      setAdjustingStop(false)
+    }
+  }
+
+  const cancelStopLossChange = () => {
+    setPendingStopLoss(null)
+  }
+
   return (
     <Card>
       <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-        <CardTitle className="text-sm font-medium">
-          {position.ticker} {position.option_type.toUpperCase()}
-        </CardTitle>
+        <div className="flex flex-col gap-1">
+          <CardTitle className="text-sm font-medium">
+            {position.ticker} {position.option_type.toUpperCase()}
+          </CardTitle>
+          <div className="text-xs text-muted-foreground">
+            {entryTime} • {duration}
+          </div>
+        </div>
         <div className="flex items-center gap-2">
+          {position.is_live && (
+            <span className="text-xs px-2 py-0.5 rounded-full bg-orange-500/10 text-orange-500 border border-orange-500/20 font-semibold">
+              LIVE
+            </span>
+          )}
           {position.breakeven_triggered && (
             <span className="text-xs px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-500 border border-blue-500/20">
               BE
@@ -70,6 +134,22 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
             <span className="text-sm text-muted-foreground">
               <PnLDisplay value={position.pnl_dollars} type="currency" />
             </span>
+          </div>
+
+          {/* Peak & Drawdown */}
+          <div className="flex items-center justify-between text-xs border-t pt-2">
+            <div className="flex items-center gap-1">
+              <span className="text-muted-foreground">Peak:</span>
+              <span className="font-medium text-green-500">
+                <PnLDisplay value={position.peak_pnl_pct} type="percent" />
+              </span>
+            </div>
+            <div className="flex items-center gap-1">
+              <span className="text-muted-foreground">Drawdown:</span>
+              <span className="font-medium text-red-500">
+                <PnLDisplay value={position.max_drawdown_pct} type="percent" />
+              </span>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-2 text-sm">
@@ -109,6 +189,68 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
                 </span>
                 <span>{position.confidence}%</span>
               </div>
+            </div>
+            <div>
+              <p className="text-muted-foreground">Target</p>
+              <p className="font-medium">
+                {position.profit_target ? `${position.profit_target}%` : 'None'}
+              </p>
+            </div>
+            <div>
+              <p className="text-muted-foreground">Stop</p>
+              {!isClosed ? (
+                <div className="flex items-center gap-1">
+                  <button
+                    onClick={() => adjustStopLoss(-5)}
+                    disabled={adjustingStop || currentStopLoss <= 5}
+                    className="h-5 w-5 rounded text-xs hover:bg-muted disabled:opacity-30 disabled:cursor-not-allowed"
+                    title="Tighten stop (less loss)"
+                  >
+                    −
+                  </button>
+                  <span className={`font-medium ${
+                    hasChanges ? 'text-yellow-500' :
+                    position.breakeven_triggered ? 'text-blue-500' :
+                    'text-red-500'
+                  }`}>
+                    {position.breakeven_triggered ? 'BE (0%)' :
+                     currentStopLoss ? `-${currentStopLoss}%` : 'None'}
+                  </span>
+                  <button
+                    onClick={() => adjustStopLoss(5)}
+                    disabled={adjustingStop || currentStopLoss >= 100}
+                    className="h-5 w-5 rounded text-xs hover:bg-muted disabled:opacity-30 disabled:cursor-not-allowed"
+                    title="Widen stop (more loss)"
+                  >
+                    +
+                  </button>
+                  {hasChanges && (
+                    <>
+                      <button
+                        onClick={commitStopLoss}
+                        disabled={adjustingStop}
+                        className="h-5 w-5 rounded text-xs bg-green-500/20 text-green-500 hover:bg-green-500/30 disabled:opacity-50"
+                        title="Commit change"
+                      >
+                        ✓
+                      </button>
+                      <button
+                        onClick={cancelStopLossChange}
+                        disabled={adjustingStop}
+                        className="h-5 w-5 rounded text-xs bg-red-500/20 text-red-500 hover:bg-red-500/30 disabled:opacity-50"
+                        title="Cancel change"
+                      >
+                        ✕
+                      </button>
+                    </>
+                  )}
+                </div>
+              ) : (
+                <p className={`font-medium ${position.breakeven_triggered ? 'text-blue-500' : 'text-red-500'}`}>
+                  {position.breakeven_triggered ? 'BE (0%)' :
+                   position.stop_loss ? `-${position.stop_loss}%` : 'None'}
+                </p>
+              )}
             </div>
           </div>
 

@@ -1043,6 +1043,64 @@ async def update_trade_mode(trade_id: str, request: Request):
         "new_mode": new_mode
     }
 
+@app.patch("/trades/{trade_id}/stop-loss")
+async def update_trade_stop_loss(trade_id: str, request: Request):
+    """
+    Update stop loss for an open trade.
+
+    Body: {"stop_loss_pct": 35}
+    """
+    await get_db_pool()
+
+    if not trading_engine:
+        return {"error": "Trading engine not initialized"}
+
+    try:
+        trade_uuid = UUID(trade_id)
+    except ValueError:
+        return {"error": "Invalid trade_id format"}
+
+    data = await request.json()
+    new_stop_loss = data.get("stop_loss_pct")
+
+    if new_stop_loss is None:
+        return {"error": "stop_loss_pct is required"}
+
+    # Validate stop loss is reasonable (between 5% and 100%)
+    try:
+        new_stop_loss = float(new_stop_loss)
+        if new_stop_loss < 5 or new_stop_loss > 100:
+            return {"error": "stop_loss_pct must be between 5 and 100"}
+    except (ValueError, TypeError):
+        return {"error": "stop_loss_pct must be a number"}
+
+    # Check trade exists and is open
+    trade = await db_pool.fetchrow(
+        "SELECT * FROM trades WHERE id = $1",
+        trade_uuid
+    )
+
+    if not trade:
+        return {"error": "Trade not found"}
+
+    if trade["status"] != "open":
+        return {"error": "Trade is not open", "status": trade["status"]}
+
+    # Update stop loss
+    await db_pool.execute(
+        "UPDATE trades SET stop_loss_pct = $1 WHERE id = $2",
+        new_stop_loss, trade_uuid
+    )
+
+    log_info(f"Trade {trade_id} stop loss changed to {new_stop_loss}%", "⚙️")
+
+    return {
+        "status": "ok",
+        "trade_id": trade_id,
+        "previous_stop_loss": float(trade.get("stop_loss_pct")) if trade.get("stop_loss_pct") else None,
+        "new_stop_loss": new_stop_loss
+    }
+
 @app.post("/trades/{trade_id}/close")
 async def close_trade_manually(trade_id: str):
     """

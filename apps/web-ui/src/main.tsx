@@ -13,7 +13,15 @@ function Root() {
   return (
     <>
       <App />
-      <Toaster position="top-right" richColors />
+      <Toaster
+        position="top-center"
+        richColors
+        toastOptions={{
+          style: {
+            marginTop: '6rem',
+          },
+        }}
+      />
     </>
   )
 }
