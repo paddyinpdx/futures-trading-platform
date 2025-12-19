@@ -8,4 +8,5 @@ export interface Alert {
   confidence: number | null
   price: number | null
   alert_type: 'signal' | 'level' | 'zone' | 'price'
+  icons?: string
 }

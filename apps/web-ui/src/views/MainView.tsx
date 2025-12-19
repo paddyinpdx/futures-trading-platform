@@ -2,6 +2,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { Dashboard } from './Dashboard'
 import { Alerts } from './Alerts'
+import { Levels } from './Levels'
 import { Report } from './Report'
 
 export function MainView() {
@@ -24,6 +25,12 @@ export function MainView() {
             Alerts
           </TabsTrigger>
           <TabsTrigger
+            active={activeTab === 'levels'}
+            onClick={() => setActiveTab('levels')}
+          >
+            Levels
+          </TabsTrigger>
+          <TabsTrigger
             active={activeTab === 'reports'}
             onClick={() => setActiveTab('reports')}
           >
@@ -34,6 +41,7 @@ export function MainView() {
 
       {activeTab === 'dashboard' && <Dashboard />}
       {activeTab === 'alerts' && <Alerts />}
+      {activeTab === 'levels' && <Levels />}
       {activeTab === 'reports' && <Report />}
     </div>
   )

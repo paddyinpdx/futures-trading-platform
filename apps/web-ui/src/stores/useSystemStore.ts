@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 
-type TabType = 'dashboard' | 'alerts' | 'reports'
+type TabType = 'dashboard' | 'alerts' | 'levels' | 'reports'
 
 interface SystemStore {
   connected: boolean

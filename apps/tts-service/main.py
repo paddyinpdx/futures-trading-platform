@@ -509,6 +509,7 @@ async def broadcast_alert_update(alert: dict):
             "confidence": alert.get("confidence"),
             "price": float(alert.get("price")) if alert.get("price") else None,
             "alert_type": alert.get("alert_type", "signal"),
+            "icons": alert.get("icons", "ℹ️"),
             "timestamp": alert.get("timestamp", datetime.now()).isoformat()
         }
     }
@@ -707,7 +708,8 @@ async def handle_signal_alert(message: str, payload: dict) -> dict:
         "direction": parsed.get("direction"),
         "confidence": parsed.get("confidence", 0),
         "price": parsed.get("price"),
-        "alert_type": "signal"
+        "alert_type": "signal",
+        "icons": icons
     }
 
     # Store alert if trading engine is available
@@ -725,6 +727,7 @@ async def handle_signal_alert(message: str, payload: dict) -> dict:
         # Broadcast alert to WebSocket clients
         if alert_id:
             alert["id"] = str(alert_id)
+            alert["icons"] = icons
             await broadcast_alert_update(alert)
 
     if trade_result.get("action") == "opened":
@@ -844,6 +847,45 @@ async def get_alerts(limit: int = 100, offset: int = 0, alert_type: str = None):
         alerts = await db_pool.fetch(query, limit, offset)
 
     return [dict(a) for a in alerts]
+
+
+@app.get("/levels/current")
+async def get_current_levels(ticker: str = "SPX"):
+    """
+    Get the most recent value for each level for a given ticker.
+    Returns one row per level name with the latest timestamp.
+    """
+    await get_db_pool()
+
+    query = """
+        SELECT DISTINCT ON (name)
+            name,
+            display_name,
+            price,
+            source,
+            timestamp
+        FROM levels
+        WHERE ticker = $1
+        ORDER BY name, timestamp DESC
+    """
+    levels = await db_pool.fetch(query, ticker)
+
+    # Add icons based on level name/source
+    result = []
+    for level in levels:
+        level_dict = dict(level)
+        # Determine icon based on source and name
+        if level_dict["source"] == "MA":
+            level_dict["icons"] = "📈"
+        elif level_dict["source"] in ["RVW", "DVW"] or "vwap" in level_dict["name"].lower():
+            level_dict["icons"] = "〰️"
+        elif level_dict["source"] in ["KDL", "MPL"]:
+            level_dict["icons"] = "📏"
+        else:
+            level_dict["icons"] = "📊"
+        result.append(level_dict)
+
+    return result
 
 
 @app.post("/trades/from-alert/{alert_id}")

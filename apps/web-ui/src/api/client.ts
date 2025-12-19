@@ -1,4 +1,4 @@
-import type { Position, PositionsPnL, Trade, Alert, SystemStatus, OptionsStatus, DailyReport } from './types'
+import type { Position, PositionsPnL, Trade, Alert, Level, SystemStatus, OptionsStatus, DailyReport } from './types'
 import { toast } from 'sonner'
 
 class KeryxAPI {
@@ -96,6 +96,11 @@ class KeryxAPI {
       path += `&alert_type=${alertType}`
     }
     return this.request(path)
+  }
+
+  // Levels
+  async getLevels(ticker = 'SPX'): Promise<Level[]> {
+    return this.request(`/levels/current?ticker=${ticker}`)
   }
 
   // Reports
