@@ -30,11 +30,10 @@ import onnxruntime as rt
 from logger import log_info, log_debug, log_error, log_warning
 from notify import notify
 from schwab_auth import router as schwab_router
-from options_service import OptionsService, QUOTES_TABLE_SQL
+from schwab_client import SchwabClient
 from trading_engine import TradingEngine
 from alert_parser import is_data_alert, parse_data_alert, parse_signal_alert, extract_price_from_message
 from enrichment import EnrichmentEngine
-from spx_options_provider import SPXOptionsProvider
 
 DEBUG = os.getenv("DEBUG", "false").lower() in ("true", "1", "yes")
 
@@ -82,7 +81,7 @@ _init_lock = asyncio.Lock()
 
 async def get_db_pool():
     """Lazy database connection - connects on first use."""
-    global db_pool, trading_engine, options_service
+    global db_pool, trading_engine, schwab_client
 
     if db_pool is not None:
         return db_pool
@@ -99,17 +98,15 @@ async def get_db_pool():
         try:
             db_pool = await asyncpg.create_pool(database_url, min_size=1, max_size=5)
 
-            # Initialize options service FIRST
-            options_service = OptionsService(
-                token_file="/app/data/schwab_tokens.json",
-                db_pool=db_pool,
+            # Initialize Schwab client for live data and order execution
+            schwab_client = SchwabClient(
+                token_path="/app/data/schwab_tokens.json"
             )
-            await options_service.start()
 
-            # Then trading engine with options_service
-            trading_engine = TradingEngine(db_pool, config.get("trading", {}), options_service)
+            # Initialize trading engine with schwab_client
+            trading_engine = TradingEngine(db_pool, config.get("trading", {}), schwab_client)
 
-            log_info("✅ Database connected, trading engine initialized")
+            log_info("✅ Database connected, trading engine initialized with Schwab REST API")
             return db_pool
         except Exception as e:
             log_error(f"Database connection failed: {e}")
@@ -697,7 +694,7 @@ async def process_and_broadcast_alert(alert_text: str, voice: str = DEFAULT_VOIC
     log_info(f"Broadcast complete ({end_time - start_time:.2f}s): {alert_text[:50]}...", icons)
 
 app.include_router(schwab_router)
-options_service: OptionsService = None
+schwab_client: SchwabClient = None
 
 @app.get("/status")
 async def status():
@@ -1679,32 +1676,21 @@ async def reset_daily_data(timestamp: int):
     }
 
 
-@app.get("/schwab/test-stream")
-async def test_stream():
-    """Quick test to verify Schwab streaming works."""
-    provider = SPXOptionsProvider(
-        token_file="/app/data/schwab_tokens.json"
-    )
-
-    # Just fetch current SPX price and symbols (no streaming yet)
-    price = provider._get_spx_price()
-    symbols = provider._get_option_symbols()
-
-    return {
-        "spx_price": price,
-        "symbol_count": len(symbols),
-        "sample_symbols": symbols[:5]
-    }
-
-
 @app.get("/options/status")
 async def options_status():
     await get_db_pool()  # Ensure initialized
+
+    underlying_price = 0
+    if schwab_client:
+        try:
+            underlying_price = schwab_client.get_underlying_price()
+        except:
+            pass
+
     return {
-        "streaming": options_service.is_streaming if options_service else False,
-        "market_open": options_service.is_market_open if options_service else False,
-        "underlying": options_service.underlying_price if options_service else 0,
-        "quotes_cached": len(options_service._quotes) if options_service else 0,
+        "client": "schwab_rest" if schwab_client else "none",
+        "live_trading": config.get("trading", {}).get("live_trading", False),
+        "underlying_price": underlying_price,
     }
 
 

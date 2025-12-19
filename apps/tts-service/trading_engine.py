@@ -34,21 +34,22 @@ class TradingEngine:
     Uses live Schwab data when available, falls back to simulator.
     """
 
-    def __init__(self, db_pool: asyncpg.Pool, config: dict, options_service=None):
+    def __init__(self, db_pool: asyncpg.Pool, config: dict, schwab_client=None):
         """
         Initialize trading engine.
 
         Args:
             db_pool: asyncpg connection pool
             config: Trading configuration dict
-            options_service: Optional OptionsService for live data
+            schwab_client: Optional SchwabClient for live data and order execution
         """
         self.db = db_pool
         self.config = config
         self.tz = pytz.timezone(config.get("timezone", "America/Los_Angeles"))
 
-        # Live options service (if available)
-        self.options_service = options_service
+        # Schwab client for live data and orders
+        self.schwab_client = schwab_client
+        self.live_trading = config.get("live_trading", False)
 
         # Initialize option simulator (fallback)
         sim_config = config.get("simulation", {})
@@ -67,8 +68,10 @@ class TradingEngine:
         self.default_mode = config.get("default_mode", "runner")
         self.modes = config.get("modes", {})
 
-        log_info(f"TradingEngine initialized: min_confidence={config.get('min_confidence')}, "
-                 f"default_mode={self.default_mode}")
+        data_source = "LIVE" if self.schwab_client else "SIM"
+        trading_mode = "REAL ORDERS" if self.live_trading else "SIMULATED"
+        log_info(f"TradingEngine initialized: {data_source} pricing, {trading_mode}, "
+                 f"min_confidence={config.get('min_confidence')}, default_mode={self.default_mode}")
 
     def _parse_time(self, time_str: str) -> time:
         """Parse HH:MM string to time object."""
@@ -118,31 +121,38 @@ class TradingEngine:
         underlying: Decimal,
         strike: Decimal,
         option_type: str,
-        current_time: time
+        current_time: time,
+        option_symbol: str = None
     ) -> OptionQuote:
         """
-        Get option quote from live service or simulator.
-        """
-        if self.options_service and self.options_service.is_streaming:
-            try:
-                opt = self.options_service.get_option(
-                    strike=float(strike),
-                    option_type=option_type,
-                    underlying=float(underlying),
-                )
+        Get option quote from Schwab client or simulator.
 
-                if opt.price > 0:
-                    log_debug(f"Using LIVE quote: {strike} {option_type} @ ${opt.price:.2f}")
+        Args:
+            underlying: Current SPX price
+            strike: Option strike
+            option_type: "call" or "put"
+            current_time: Current time for expiry calculation
+            option_symbol: Schwab option symbol (if available)
+        """
+        if self.schwab_client and option_symbol:
+            try:
+                quote = self.schwab_client.get_option_quote(option_symbol)
+
+                if quote and quote.mid:
+                    log_debug(f"Using LIVE quote: {strike} {option_type} @ ${quote.mid:.2f}")
+
+                    intrinsic = self._calc_intrinsic(underlying, strike, option_type)
+                    extrinsic = Decimal(str(quote.mid)) - intrinsic
 
                     return OptionQuote(
                         option_type=option_type,
                         strike=strike,
-                        underlying_price=Decimal(str(opt.underlying_price)),
-                        price=opt.price,
-                        intrinsic=self._calc_intrinsic(opt.underlying_price, strike, option_type),
-                        extrinsic=opt.price - self._calc_intrinsic(opt.underlying_price, strike, option_type),
-                        delta=opt.delta or Decimal("0"),
-                        minutes_to_expiry=opt.minutes_to_expiry or self.simulator.minutes_to_expiry(current_time),
+                        underlying_price=underlying,
+                        price=Decimal(str(quote.mid)),
+                        intrinsic=intrinsic,
+                        extrinsic=extrinsic,
+                        delta=Decimal(str(quote.delta)) if quote.delta else Decimal("0"),
+                        minutes_to_expiry=self.simulator.minutes_to_expiry(current_time),
                     )
             except Exception as e:
                 log_warning(f"Live quote failed, falling back to simulator: {e}")
@@ -155,33 +165,50 @@ class TradingEngine:
         underlying: Decimal,
         direction: str,
         current_time: time
-    ) -> OptionQuote:
+    ) -> tuple:
         """
-        Get ATM quote from live service or simulator.
+        Get ATM quote from Schwab client or simulator.
+
+        Returns:
+            (OptionQuote, option_symbol) tuple
         """
-        if self.options_service and self.options_service.is_streaming:
+        option_symbol = None
+
+        if self.schwab_client:
             try:
-                opt = self.options_service.get_atm_option(float(underlying), direction)
+                # Get option by delta (0.50 for ATM)
+                symbol, quote = self.schwab_client.get_option_by_delta(
+                    direction=direction,
+                    target_delta=0.50,
+                    underlying_price=float(underlying)
+                )
 
-                if opt.price > 0:
-                    log_debug(f"Using LIVE ATM quote: {opt.strike} {opt.option_type} @ ${opt.price:.2f}")
+                if symbol and quote and quote.mid:
+                    log_debug(f"Using LIVE ATM quote: {quote.strike} {direction} @ ${quote.mid:.2f}")
 
-                    strike = Decimal(str(opt.strike))
-                    return OptionQuote(
-                        option_type=opt.option_type,
+                    strike = Decimal(str(quote.strike))
+                    intrinsic = self._calc_intrinsic(underlying, strike, quote.option_type.lower())
+                    extrinsic = Decimal(str(quote.mid)) - intrinsic
+
+                    opt_quote = OptionQuote(
+                        option_type=quote.option_type.lower(),
                         strike=strike,
-                        underlying_price=Decimal(str(opt.underlying_price)),
-                        price=opt.price,
-                        intrinsic=self._calc_intrinsic(opt.underlying_price, strike, opt.option_type),
-                        extrinsic=opt.price - self._calc_intrinsic(opt.underlying_price, strike, opt.option_type),
-                        delta=opt.delta or Decimal("0"),
-                        minutes_to_expiry=opt.minutes_to_expiry or self.simulator.minutes_to_expiry(current_time),
+                        underlying_price=underlying,
+                        price=Decimal(str(quote.mid)),
+                        intrinsic=intrinsic,
+                        extrinsic=extrinsic,
+                        delta=Decimal(str(quote.delta)) if quote.delta else Decimal("0.50"),
+                        minutes_to_expiry=self.simulator.minutes_to_expiry(current_time),
                     )
+
+                    return opt_quote, symbol
+
             except Exception as e:
                 log_warning(f"Live ATM quote failed, falling back to simulator: {e}")
 
         log_debug(f"Using SIMULATED ATM quote: {direction}")
-        return self.simulator.get_atm_quote(underlying, direction, current_time)
+        sim_quote = self.simulator.get_atm_quote(underlying, direction, current_time)
+        return sim_quote, None
 
     def _calc_intrinsic(self, underlying, strike, option_type) -> Decimal:
         """Calculate intrinsic value."""
@@ -194,7 +221,7 @@ class TradingEngine:
 
     def is_using_live_data(self) -> bool:
         """Check if currently using live data."""
-        return self.options_service is not None and self.options_service.is_streaming
+        return self.schwab_client is not None
 
     # =========================================================================
     # Database Operations
@@ -354,14 +381,15 @@ class TradingEngine:
         }
 
     async def open_trade(self, alert_id: UUID, alert: dict) -> dict:
-        """Open a new simulated trade."""
+        """Open a new trade (simulated or live)."""
         ticker = alert.get("ticker", "SPX")
         direction = alert.get("direction", "bullish")
         entry_price = Decimal(str(alert["price"]))
         confidence = alert.get("confidence", 0)
         current_time = self._current_time()
 
-        quote = self._get_atm_quote(entry_price, direction, current_time)
+        # Get ATM quote (returns tuple now)
+        quote, option_symbol = self._get_atm_quote(entry_price, direction, current_time)
 
         trade_direction = "long"
         option_type = "call" if direction == "bullish" else "put"
@@ -376,7 +404,8 @@ class TradingEngine:
                     entry_price,
                     trade["strike"],
                     trade["option_type"],
-                    current_time
+                    current_time,
+                    trade.get("option_symbol")
                 )
                 await self.close_trade(
                     trade["id"],
@@ -399,12 +428,31 @@ class TradingEngine:
         profit_target_pct = Decimal(str(profit_target)) if profit_target is not None else None
         stop_loss_pct = Decimal(str(stop_loss))
 
+        # Place real order if live trading is enabled
+        entry_order_id = None
+        is_live = False
+
+        if self.live_trading and self.schwab_client and option_symbol:
+            try:
+                order_result = self.schwab_client.place_option_order(
+                    option_symbol=option_symbol,
+                    direction="BUY",
+                    quantity=1
+                )
+                entry_order_id = order_result.order_id
+                is_live = True
+                log_info(f"🔴 LIVE ORDER PLACED: {option_symbol}, Order ID: {entry_order_id}")
+            except Exception as e:
+                log_error(f"Failed to place live order: {e}")
+                log_info("Falling back to simulated trade")
+
         trade = await self.db.fetchrow("""
                                        INSERT INTO trades (alert_id, ticker, direction, entry_price, confidence,
                                                            option_type, strike, entry_option_price, entry_delta,
                                                            entry_time_value,
-                                                           profit_target_pct, stop_loss_pct, management_mode)
-                                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                                                           profit_target_pct, stop_loss_pct, management_mode,
+                                                           option_symbol, entry_order_id, is_live)
+                                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
                                        RETURNING *
                                        """,
                                        alert_id,
@@ -419,12 +467,16 @@ class TradingEngine:
                                        quote.extrinsic,
                                        profit_target_pct,
                                        stop_loss_pct,
-                                       mode_name
+                                       mode_name,
+                                       option_symbol,
+                                       entry_order_id,
+                                       is_live
                                        )
 
-        data_source = "LIVE" if self.is_using_live_data() else "SIM"
+        data_source = "LIVE" if self.schwab_client else "SIM"
+        trading_mode = "🔴 REAL" if is_live else "SIM"
         log_info(
-            f"[{data_source}] Opened trade: {option_type.upper()} {quote.strike} @ ${quote.price:.2f} "
+            f"[{data_source}/{trading_mode}] Opened trade: {option_type.upper()} {quote.strike} @ ${quote.price:.2f} "
             f"(underlying: {entry_price}, confidence: {confidence}, mode: {mode_name})"
         )
 
@@ -593,13 +645,27 @@ class TradingEngine:
         exit_quote: OptionQuote,
         reason: str
     ) -> dict:
-        """Close an open trade."""
+        """Close an open trade (simulated or live)."""
         trade = await self.db.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
 
         underlying_pnl = exit_underlying - trade["entry_price"]
         option_pnl = exit_quote.price - trade["entry_option_price"]
         option_pnl_pct = round((option_pnl / trade["entry_option_price"] * 100)) if trade["entry_option_price"] > 0 else Decimal("0")
         option_pnl_dollars = option_pnl * 100
+
+        # Place real exit order if this is a live trade
+        exit_order_id = None
+        if trade.get("is_live") and self.schwab_client and trade.get("option_symbol"):
+            try:
+                order_result = self.schwab_client.place_option_order(
+                    option_symbol=trade["option_symbol"],
+                    direction="SELL",
+                    quantity=1
+                )
+                exit_order_id = order_result.order_id
+                log_info(f"🔴 LIVE EXIT ORDER PLACED: {trade['option_symbol']}, Order ID: {exit_order_id}")
+            except Exception as e:
+                log_error(f"Failed to place live exit order: {e}")
 
         updated = await self.db.fetchrow("""
             UPDATE trades
@@ -610,8 +676,9 @@ class TradingEngine:
                 underlying_pnl = $4,
                 option_pnl_pct = $5,
                 option_pnl_dollars = $6,
+                exit_order_id = $7,
                 status = 'closed'
-            WHERE id = $7
+            WHERE id = $8
             RETURNING *
         """,
             exit_underlying,
@@ -620,12 +687,14 @@ class TradingEngine:
             underlying_pnl,
             option_pnl_pct,
             option_pnl_dollars,
+            exit_order_id,
             trade_id
         )
 
-        data_source = "LIVE" if self.is_using_live_data() else "SIM"
+        data_source = "LIVE" if self.schwab_client else "SIM"
+        trading_mode = "🔴 REAL" if trade.get("is_live") else "SIM"
         log_info(
-            f"[{data_source}] Closed trade ({reason}): {trade['option_type'].upper()} {trade['strike']} "
+            f"[{data_source}/{trading_mode}] Closed trade ({reason}): {trade['option_type'].upper()} {trade['strike']} "
             f"@ ${exit_quote.price:.2f} (P&L: {option_pnl_pct:+.1f}%, ${option_pnl_dollars:+.2f})",
             "💰" if option_pnl_pct > 0 else "📉"
         )
