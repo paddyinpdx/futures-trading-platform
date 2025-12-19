@@ -2,10 +2,12 @@ import { useEffect } from 'react'
 import { wsService } from '@/services/websocket'
 import { audioService } from '@/services/audio'
 import { usePositionsStore } from '@/stores/usePositionsStore'
+import { useAlertsStore } from '@/stores/useAlertsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
 
 export function useWebSocket() {
   const { updatePosition, fetchPositions, fetchPnL } = usePositionsStore()
+  const { addAlert } = useAlertsStore()
   const { setConnected, updatePrice } = useSystemStore()
 
   useEffect(() => {
@@ -59,13 +61,18 @@ export function useWebSocket() {
         console.log('[App] Price update:', data.ticker, data.price)
         updatePrice(data.ticker, data.price)
       },
+
+      alert: (data) => {
+        console.log('[App] Alert received:', data.message)
+        addAlert(data)
+      },
     })
 
     // Cleanup on unmount
     return () => {
       wsService.disconnect()
     }
-  }, [updatePosition, fetchPositions, fetchPnL, setConnected, updatePrice])
+  }, [updatePosition, fetchPositions, fetchPnL, setConnected, updatePrice, addAlert])
 
   return {
     isConnected: wsService.isConnected(),

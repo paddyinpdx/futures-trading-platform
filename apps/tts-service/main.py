@@ -493,6 +493,29 @@ async def broadcast_price_update(ticker: str, price: float):
     await asyncio.gather(*[ws.send(payload) for ws in active_websockets], return_exceptions=True)
 
 
+async def broadcast_alert_update(alert: dict):
+    """Notify all WebSocket clients of new alert."""
+    if not active_websockets:
+        return
+
+    message = {
+        "type": "alert",
+        "data": {
+            "id": str(alert.get("id")),
+            "ticker": alert.get("ticker"),
+            "source": alert.get("source"),
+            "message": alert.get("message"),
+            "direction": alert.get("direction"),
+            "confidence": alert.get("confidence"),
+            "price": float(alert.get("price")) if alert.get("price") else None,
+            "alert_type": alert.get("alert_type", "signal"),
+            "timestamp": alert.get("timestamp", datetime.now()).isoformat()
+        }
+    }
+    payload = json.dumps(message).encode("utf-8")
+    await asyncio.gather(*[ws.send(payload) for ws in active_websockets], return_exceptions=True)
+
+
 # --- TradingView Webhook Endpoint ---
 @app.post("/webhook/alert")
 async def receive_tradingview_alert(request: Request):
@@ -688,14 +711,21 @@ async def handle_signal_alert(message: str, payload: dict) -> dict:
     }
 
     # Store alert if trading engine is available
+    alert_id = None
     if trading_engine:
         # If alert has direction and price, process for potential trade
         if parsed.get("direction") and parsed.get("price"):
             trade_result = await trading_engine.process_signal(alert)
+            alert_id = trade_result.get("alert_id")
         else:
             # Just store the alert without attempting to trade
             alert_id = await trading_engine.store_alert(alert)
             trade_result = {"action": "stored", "reason": "informational alert", "alert_id": str(alert_id)}
+
+        # Broadcast alert to WebSocket clients
+        if alert_id:
+            alert["id"] = str(alert_id)
+            await broadcast_alert_update(alert)
 
     if trade_result.get("action") == "opened":
         trade = trade_result.get("trade", {})

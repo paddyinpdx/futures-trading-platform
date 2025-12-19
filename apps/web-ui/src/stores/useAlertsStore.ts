@@ -10,6 +10,7 @@ interface AlertsStore {
 
   fetchAlerts: () => Promise<void>
   setFilter: (filter: string | null) => void
+  addAlert: (alert: Alert) => void
 }
 
 export const useAlertsStore = create<AlertsStore>((set, get) => ({
@@ -31,5 +32,11 @@ export const useAlertsStore = create<AlertsStore>((set, get) => ({
   setFilter: (filter) => {
     set({ filter })
     get().fetchAlerts()
+  },
+
+  addAlert: (alert) => {
+    set((state) => ({
+      alerts: [alert, ...state.alerts]
+    }))
   },
 }))
