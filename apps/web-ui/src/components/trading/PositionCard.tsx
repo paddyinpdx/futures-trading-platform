@@ -52,7 +52,14 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
         <CardTitle className="text-sm font-medium">
           {position.ticker} {position.option_type.toUpperCase()}
         </CardTitle>
-        <DirectionBadge direction={direction} />
+        <div className="flex items-center gap-2">
+          {position.breakeven_triggered && (
+            <span className="text-xs px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-500 border border-blue-500/20">
+              BE
+            </span>
+          )}
+          <DirectionBadge direction={direction} />
+        </div>
       </CardHeader>
       <CardContent>
         <div className="space-y-3">
