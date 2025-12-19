@@ -565,6 +565,23 @@ class EnrichmentEngine:
         return None
 
 
+def map_ticker_for_levels(signal_ticker: str) -> str:
+    """
+    Map signal ticker to the ticker used for levels/zones.
+
+    SPX uses MES1 levels (volume-based analysis on futures)
+    MNQ1/MES1 use their own levels
+    """
+    ticker_map = {
+        "SPX": "MES1",     # SPX options use MES levels
+        "MES1": "MES1",    # MES uses own levels
+        "MNQ1": "MNQ1",    # MNQ uses own levels
+        "ES": "MES1",      # ES maps to MES
+        "NQ": "MNQ1",      # NQ maps to MNQ
+    }
+    return ticker_map.get(signal_ticker, signal_ticker)
+
+
 def get_latest_levels(db_pool, ticker: str) -> dict:
     """
     Fetch the most recent value for each level from the database.
@@ -574,12 +591,14 @@ def get_latest_levels(db_pool, ticker: str) -> dict:
     import asyncio
 
     async def _fetch():
+        # Map ticker for level lookup (e.g., SPX -> MES1)
+        level_ticker = map_ticker_for_levels(ticker)
         rows = await db_pool.fetch("""
                                    SELECT DISTINCT ON (name) name, price
                                    FROM levels
                                    WHERE ticker = $1
                                    ORDER BY name, timestamp DESC
-                                   """, ticker)
+                                   """, level_ticker)
         return {row["name"]: float(row["price"]) for row in rows}
 
     return asyncio.get_event_loop().run_until_complete(_fetch())
@@ -587,22 +606,26 @@ def get_latest_levels(db_pool, ticker: str) -> dict:
 
 async def get_latest_levels_async(db_pool, ticker: str) -> dict:
     """Async version of get_latest_levels."""
+    # Map ticker for level lookup (e.g., SPX -> MES1)
+    level_ticker = map_ticker_for_levels(ticker)
     rows = await db_pool.fetch("""
                                SELECT DISTINCT ON (name) name, price
                                FROM levels
                                WHERE ticker = $1
                                ORDER BY name, timestamp DESC
-                               """, ticker)
+                               """, level_ticker)
     return {row["name"]: float(row["price"]) for row in rows}
 
 
 async def get_active_fvg_zones(db_pool, ticker: str) -> list:
     """Fetch active (unfilled) FVG zones."""
+    # Map ticker for zone lookup (e.g., SPX -> MES1)
+    level_ticker = map_ticker_for_levels(ticker)
     rows = await db_pool.fetch("""
         SELECT name, top_price as top, bottom_price as bottom, timestamp as created_at
         FROM zones
         WHERE ticker = $1
           AND invalidated_at IS NULL
         ORDER BY timestamp DESC
-    """, ticker)
+    """, level_ticker)
     return [dict(row) for row in rows]

@@ -1254,13 +1254,17 @@ async def backtest_day(params: dict):
         return {"error": f"No price data for {date_str}"}
 
     # Load all levels for the day (keyed by timestamp for lookup)
+    # SPX signals use MES1 levels (volume-based analysis)
+    from enrichment import map_ticker_for_levels
+    level_ticker = map_ticker_for_levels('SPX')
+
     all_levels = await db_pool.fetch("""
                                      SELECT name, price, timestamp
                                      FROM levels
-                                     WHERE ticker = 'SPX'
-                                       AND DATE(timestamp AT TIME ZONE $1) = $2
+                                     WHERE ticker = $1
+                                       AND DATE(timestamp AT TIME ZONE $2) = $3
                                      ORDER BY timestamp
-                                     """, str(tz), backtest_date)
+                                     """, level_ticker, str(tz), backtest_date)
 
     # Load FVG zones
     fvg_zones = await db_pool.fetch("""
@@ -1275,10 +1279,10 @@ async def backtest_day(params: dict):
                                         timestamp as created_at,
                                         invalidated_at
                                     FROM zones
-                                    WHERE ticker = 'SPX'
-                                      AND DATE(timestamp AT TIME ZONE $1) = $2
+                                    WHERE ticker = $1
+                                      AND DATE(timestamp AT TIME ZONE $2) = $3
                                     ORDER BY timestamp
-                                    """, str(tz), backtest_date)
+                                    """, level_ticker, str(tz), backtest_date)
 
     price_timeline = [(p["timestamp"], float(p["price"])) for p in prices]
 

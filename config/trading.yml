@@ -108,33 +108,48 @@ trading:
 
 # Enrichment rules
 enrichment:
-  enabled: false
-  threshold: 75
+  enabled: true
+  min_confidence: 75
 
-  rules:
-    near_support:
-      direction: bullish
-      levels: ["prior_rth_low", "val", "on_low"]
-      max_distance: 5.0
-      side: above
-      adjustment: 10
+  # Directional bias (based on price vs key levels)
+  bias_levels: ["vwap", "poc", "settlement"]
+  bias_threshold: 0.6  # 60% of levels must agree
+  bias_adjustment:
+    aligned: 10    # Bullish signal when price above bias levels
+    opposed: -15   # Bullish signal when price below bias levels
 
-    into_resistance:
-      direction: bullish
-      levels: ["prior_rth_high", "vah", "on_high"]
-      max_distance: 5.0
-      side: below
-      adjustment: -15
+  # Support/Resistance proximity
+  proximity:
+    max_distance: 5.0              # Points from level
+    near_support: 15               # Bullish near support bonus
+    near_resistance: 15            # Bearish near resistance bonus
+    into_resistance: -20           # Bullish into resistance penalty
+    into_support: -20              # Bearish into support penalty
+    support_stop_modifier: -10     # Tighten stop when near support
+    resistance_stop_modifier: -10  # Tighten stop when near resistance
 
-    near_vwap:
-      levels: ["vwap"]
-      max_distance: 3.0
-      adjustment: 5
+  # Confluence (multiple levels nearby)
+  confluence:
+    threshold: 5          # Points to consider "nearby"
+    min_for_bonus: 3      # Minimum levels to trigger bonus
+    bonus_per_level: 5    # Bonus per confluent level
+    max_bonus: 20         # Cap on confluence bonus
 
-    near_poc:
-      levels: ["poc"]
-      max_distance: 3.0
-      adjustment: 5
+  # FVG zones
+  fvg:
+    in_zone_bonus: 10     # Bonus when price in aligned FVG
+
+  # Time-based adjustments
+  time_adjustments:
+    early_session: -5              # 6:30-8:00 AM PT (choppy)
+    early_session_stop_modifier: 5 # Wider stop in early session
+    lunch_session: -5              # 8:00-9:00 AM PT (low volume)
+    late_session: -10              # 12:30-1:00 PM PT (theta decay)
+
+  # Hard rejections (automatic skip)
+  hard_rejections:
+    bullish_at_resistance_distance: 2  # Skip bullish within 2pts of resistance
+    bearish_at_support_distance: 2     # Skip bearish within 2pts of support
 
 # Level name mappings
 level_names:

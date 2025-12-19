@@ -443,7 +443,8 @@ def parse_signal_alert(message: str) -> dict:
     # Extract ticker (e.g., MES1!, NQ1!, SPX, ES)
     ticker_match = re.search(r'\b([A-Z]{2,4}\d?!?)\b', message)
     if ticker_match:
-        result["ticker"] = ticker_match.group(1)
+        # Normalize: remove exclamation mark for consistency
+        result["ticker"] = ticker_match.group(1).replace('!', '')
 
     # Extract direction
     msg_lower = message.lower()
