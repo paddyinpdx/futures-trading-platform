@@ -2121,8 +2121,34 @@ async def positions_update_scheduler():
         try:
             open_trades = await trading_engine.get_open_trades()
 
+            # Get closed trades from today for daily totals
+            today_start = datetime.now(pytz.timezone("America/Los_Angeles")).replace(
+                hour=0, minute=0, second=0, microsecond=0
+            )
+            closed_trades = await db_pool.fetch(
+                """
+                SELECT option_pnl_pct, option_pnl_dollars
+                FROM trades
+                WHERE status = 'closed' AND closed_at >= $1
+                """,
+                today_start
+            )
+
+            # Calculate daily totals
+            total_trades_today = len(open_trades) + len(closed_trades)
+            closed_pnl = sum(float(t["option_pnl_dollars"] or 0) for t in closed_trades)
+
             if not open_trades:
-                notify("You have no positions open")
+                # No open positions, but show daily totals if there were trades
+                if total_trades_today > 0:
+                    day_pnl_word = "profit" if closed_pnl >= 0 else "loss"
+                    notify(
+                        f"You have no positions open. "
+                        f"Today: {total_trades_today} {'trade' if total_trades_today == 1 else 'trades'}, "
+                        f"{abs(closed_pnl):.0f} dollars {day_pnl_word}"
+                    )
+                else:
+                    notify("You have no positions open")
             else:
                 # Get current price for P&L calc
                 row = await db_pool.fetchrow(
@@ -2137,8 +2163,8 @@ async def positions_update_scheduler():
                 # Count breakevens
                 be_count = sum(1 for t in open_trades if t.get("breakeven_triggered"))
 
-                # Calculate total P&L
-                total_pnl = 0
+                # Calculate open P&L
+                open_pnl = 0
                 for trade in open_trades:
                     entry = float(trade["entry_option_price"])
                     quote = trading_engine._get_option_quote(
@@ -2148,7 +2174,10 @@ async def positions_update_scheduler():
                         trading_engine._current_time()
                     )
                     pnl_dollars = (float(quote.price) - entry) * 100
-                    total_pnl += pnl_dollars
+                    open_pnl += pnl_dollars
+
+                # Calculate total day P&L
+                total_day_pnl = open_pnl + closed_pnl
 
                 # Build message
                 count = len(open_trades)
@@ -2163,11 +2192,14 @@ async def positions_update_scheduler():
                 if be_count > 0:
                     be_text = f", {be_count} moved to break even"
 
-                pnl_word = "profit" if total_pnl >= 0 else "loss"
+                open_pnl_word = "profit" if open_pnl >= 0 else "loss"
+                day_pnl_word = "profit" if total_day_pnl >= 0 else "loss"
 
                 notify(
                     f"You have {position_text} open{be_text}. "
-                    f"Current {pnl_word}: {abs(total_pnl):.0f} dollars"
+                    f"Current {open_pnl_word}: {abs(open_pnl):.0f} dollars. "
+                    f"Today: {total_trades_today} {'trade' if total_trades_today == 1 else 'trades'}, "
+                    f"{abs(total_day_pnl):.0f} dollars {day_pnl_word}"
                 )
 
             await asyncio.sleep(60)  # Don't trigger again this minute
