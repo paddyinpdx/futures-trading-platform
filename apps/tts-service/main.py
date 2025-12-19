@@ -1234,10 +1234,11 @@ async def backtest_day(params: dict):
     signals = await db_pool.fetch("""
                                   SELECT *
                                   FROM alerts
-                                  WHERE DATE(received_at AT TIME ZONE $1) = $2
+                                  WHERE ticker = 'SPX'
+                                    AND DATE(timestamp AT TIME ZONE $1) = $2
                                     AND alert_type = 'signal'
                                     AND direction IS NOT NULL
-                                  ORDER BY received_at
+                                  ORDER BY timestamp
                                   """, str(tz), backtest_date)
 
     # Load price snapshots
@@ -1329,7 +1330,7 @@ async def backtest_day(params: dict):
 
     # Process signals
     for signal in signals:
-        signal_time = signal["received_at"].astimezone(tz)
+        signal_time = signal["timestamp"].astimezone(tz)
         current_time = signal_time.time()
         direction = signal["direction"]
         price = float(signal["price"]) if signal["price"] else get_price_at(signal_time)
