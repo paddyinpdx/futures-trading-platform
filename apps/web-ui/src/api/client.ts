@@ -99,6 +99,18 @@ class KeryxAPI {
     toast.success(`Stop loss ${actionText} to -${stopLossPct}%`)
   }
 
+  async updateProfitTarget(tradeId: string, profitTargetPct: number | null): Promise<void> {
+    await this.request(`/trades/${tradeId}/profit-target`, {
+      method: 'PATCH',
+      body: JSON.stringify({ profit_target_pct: profitTargetPct }),
+    }, true)
+    if (profitTargetPct === null) {
+      toast.success('Profit target removed')
+    } else {
+      toast.success(`Profit target set to +${profitTargetPct}%`)
+    }
+  }
+
   async openTradeFromAlert(alertId: string): Promise<Trade> {
     return this.request(`/trades/from-alert/${alertId}`, { method: 'POST' })
   }

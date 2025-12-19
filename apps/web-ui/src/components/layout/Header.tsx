@@ -15,7 +15,7 @@ export function Header() {
 
   return (
     <header className="border-b bg-card">
-      <div className="flex h-24 items-center pr-6">
+      <div className="flex h-24 items-center px-6">
         <div className="flex items-center">
           <div className="relative h-24 overflow-hidden" style={{ width: 'auto' }}>
             <img

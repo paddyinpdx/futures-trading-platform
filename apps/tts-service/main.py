@@ -1332,6 +1332,63 @@ async def update_trade_stop_loss(trade_id: str, request: Request):
         "new_stop_loss": new_stop_loss
     }
 
+@app.patch("/trades/{trade_id}/profit-target")
+async def update_trade_profit_target(trade_id: str, request: Request):
+    """
+    Update profit target for an open trade.
+
+    Body: {"profit_target_pct": 50} or {"profit_target_pct": null} to remove target
+    """
+    await get_db_pool()
+
+    if not trading_engine:
+        return {"error": "Trading engine not initialized"}
+
+    try:
+        trade_uuid = UUID(trade_id)
+    except ValueError:
+        return {"error": "Invalid trade_id format"}
+
+    data = await request.json()
+    new_target = data.get("profit_target_pct")
+
+    # Allow null to remove target
+    if new_target is not None:
+        try:
+            new_target = float(new_target)
+            if new_target < 10 or new_target > 500:
+                return {"error": "profit_target_pct must be between 10 and 500 or null"}
+        except (ValueError, TypeError):
+            return {"error": "profit_target_pct must be a number or null"}
+
+    # Check trade exists and is open
+    trade = await db_pool.fetchrow(
+        "SELECT * FROM trades WHERE id = $1",
+        trade_uuid
+    )
+
+    if not trade:
+        return {"error": "Trade not found"}
+
+    if trade["status"] != "open":
+        return {"error": "Trade is not open", "status": trade["status"]}
+
+    # Update profit target
+    await db_pool.execute(
+        "UPDATE trades SET profit_target_pct = $1 WHERE id = $2",
+        new_target, trade_uuid
+    )
+
+    target_str = f"{new_target}%" if new_target is not None else "None"
+    log_info(f"Trade {trade_id} profit target changed to {target_str}", "⚙️")
+
+    return {
+        "status": "ok",
+        "trade_id": trade_id,
+        "previous_target": float(trade.get("profit_target_pct")) if trade.get("profit_target_pct") else None,
+        "new_target": new_target
+    }
+
 @app.post("/trades/{trade_id}/close")
 async def close_trade_manually(trade_id: str):
     """

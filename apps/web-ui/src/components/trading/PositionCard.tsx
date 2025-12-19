@@ -41,6 +41,8 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
   const [changing, setChanging] = useState(false)
   const [adjustingStop, setAdjustingStop] = useState(false)
   const [pendingStopLoss, setPendingStopLoss] = useState<number | null>(null)
+  const [adjustingTarget, setAdjustingTarget] = useState(false)
+  const [pendingTarget, setPendingTarget] = useState<number | null | undefined>(undefined)
   const [showCloseConfirm, setShowCloseConfirm] = useState(false)
   const [closing, setClosing] = useState(false)
 
@@ -53,7 +55,12 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
   // When breakeven is triggered, treat it as 0% not the stored value
   const baseStopLoss = position.breakeven_triggered ? 0 : (position.stop_loss || 0)
   const currentStopLoss = pendingStopLoss !== null ? pendingStopLoss : baseStopLoss
-  const hasChanges = pendingStopLoss !== null && pendingStopLoss !== baseStopLoss
+  const hasStopChanges = pendingStopLoss !== null && pendingStopLoss !== baseStopLoss
+
+  // Current profit target value (either pending or saved)
+  const baseTarget = position.profit_target || null
+  const currentTarget = pendingTarget !== undefined ? pendingTarget : baseTarget
+  const hasTargetChanges = pendingTarget !== undefined && pendingTarget !== baseTarget
 
   const handleClose = async () => {
     setClosing(true)
@@ -111,6 +118,49 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
 
   const cancelStopLossChange = () => {
     setPendingStopLoss(null)
+  }
+
+  const adjustTarget = (delta: number) => {
+    const current = currentTarget || 0
+
+    if (current === 0 && delta > 0) {
+      // First up click from None: set to 50%
+      setPendingTarget(50)
+      return
+    }
+
+    const newTarget = current + delta
+
+    // If decreasing below 10%, set to None (null)
+    if (newTarget < 10) {
+      setPendingTarget(null)
+      return
+    }
+
+    // Cap at 500%
+    const cappedTarget = Math.min(500, newTarget)
+    if (cappedTarget !== current) {
+      setPendingTarget(cappedTarget)
+    }
+  }
+
+  const commitTarget = async () => {
+    if (pendingTarget === undefined) return
+
+    setAdjustingTarget(true)
+    try {
+      await api.updateProfitTarget(position.id, pendingTarget)
+      setPendingTarget(undefined)
+      onClose?.() // Trigger refresh
+    } catch (error) {
+      console.error('Failed to update profit target:', error)
+    } finally {
+      setAdjustingTarget(false)
+    }
+  }
+
+  const cancelTargetChange = () => {
+    setPendingTarget(undefined)
   }
 
   // Format tags for tooltip display
@@ -250,9 +300,55 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
             </div>
             <div>
               <p className="text-muted-foreground">Target</p>
-              <p className="font-medium">
-                {position.profit_target ? `${position.profit_target}%` : 'None'}
-              </p>
+              {!isClosed ? (
+                <div className="flex items-center gap-1">
+                  <button
+                    onClick={() => adjustTarget(-10)}
+                    disabled={adjustingTarget || (currentTarget !== null && currentTarget <= 10)}
+                    className="h-5 w-5 rounded text-xs hover:bg-muted disabled:opacity-30 disabled:cursor-not-allowed"
+                    title="Lower target (easier to hit)"
+                  >
+                    ↓
+                  </button>
+                  <span className={`font-medium ${
+                    hasTargetChanges ? 'text-yellow-500' : 'text-green-500'
+                  }`}>
+                    {currentTarget ? `+${currentTarget}%` : 'None'}
+                  </span>
+                  <button
+                    onClick={() => adjustTarget(10)}
+                    disabled={adjustingTarget || (currentTarget !== null && currentTarget >= 500)}
+                    className="h-5 w-5 rounded text-xs hover:bg-muted disabled:opacity-30 disabled:cursor-not-allowed"
+                    title="Raise target (higher profit)"
+                  >
+                    ↑
+                  </button>
+                  {hasTargetChanges && (
+                    <>
+                      <button
+                        onClick={commitTarget}
+                        disabled={adjustingTarget}
+                        className="h-5 w-5 rounded text-xs bg-green-500/20 text-green-500 hover:bg-green-500/30 disabled:opacity-50"
+                        title="Commit change"
+                      >
+                        ✓
+                      </button>
+                      <button
+                        onClick={cancelTargetChange}
+                        disabled={adjustingTarget}
+                        className="h-5 w-5 rounded text-xs bg-red-500/20 text-red-500 hover:bg-red-500/30 disabled:opacity-50"
+                        title="Cancel change"
+                      >
+                        ✕
+                      </button>
+                    </>
+                  )}
+                </div>
+              ) : (
+                <p className="font-medium text-green-500">
+                  {position.profit_target ? `+${position.profit_target}%` : 'None'}
+                </p>
+              )}
             </div>
             <div>
               <p className="text-muted-foreground">Stop</p>
