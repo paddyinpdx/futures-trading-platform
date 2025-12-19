@@ -3,6 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { ManualTradeDialog } from '@/components/trading/ManualTradeDialog'
 import { PnLDisplay } from '@/components/trading/PnLDisplay'
 import { DirectionBadge } from '@/components/trading/DirectionBadge'
@@ -10,6 +11,21 @@ import { usePositionsStore } from '@/stores/usePositionsStore'
 import type { Position } from '@/api/types'
 import { api } from '@/api/client'
 import { formatPrice } from '@/lib/utils'
+
+// Format tags for tooltip display
+const formatTags = (tags: string | null | undefined) => {
+  if (!tags) return 'No enrichment applied'
+
+  const tagList = tags.split(',').map(tag => {
+    const [name, ...rest] = tag.trim().split(':')
+    return {
+      name: name.replace(/_/g, ' '),
+      details: rest.join(':')
+    }
+  })
+
+  return tagList
+}
 
 export function Trades() {
   const { openPositions, closedPositions, fetchAll } = usePositionsStore()
@@ -66,7 +82,10 @@ export function Trades() {
     return `${minutes}m`
   }
 
+  const enrichmentTags = selectedTrade ? formatTags(selectedTrade.tags) : null
+
   return (
+    <TooltipProvider>
     <div className="space-y-6">
       {/* Header with Manual Trade Button */}
       <div className="flex items-center justify-between">
@@ -258,22 +277,42 @@ export function Trades() {
                     <div className="text-muted-foreground">Confidence</div>
                     <div className="font-medium flex items-center gap-1">
                       <span>{selectedTrade.original_confidence}%</span>
-                      <span
-                        className={`cursor-pointer ${
-                          selectedTrade.confidence > selectedTrade.original_confidence
-                            ? 'text-green-500'
-                            : selectedTrade.confidence < selectedTrade.original_confidence
-                            ? 'text-red-500'
-                            : 'text-blue-500'
-                        }`}
-                        title={selectedTrade.tags || 'No enrichment applied'}
-                      >
-                        {selectedTrade.confidence > selectedTrade.original_confidence
-                          ? '↑'
-                          : selectedTrade.confidence < selectedTrade.original_confidence
-                          ? '↓'
-                          : '•'}
-                      </span>
+                      <Tooltip delayDuration={0}>
+                        <TooltipTrigger asChild>
+                          <span
+                            className={`cursor-pointer ${
+                              selectedTrade.confidence > selectedTrade.original_confidence
+                                ? 'text-green-500'
+                                : selectedTrade.confidence < selectedTrade.original_confidence
+                                ? 'text-red-500'
+                                : 'text-blue-500'
+                            }`}
+                          >
+                            {selectedTrade.confidence > selectedTrade.original_confidence
+                              ? '↑'
+                              : selectedTrade.confidence < selectedTrade.original_confidence
+                              ? '↓'
+                              : '•'}
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent className="max-w-xs bg-blue-500 text-black border-blue-600">
+                          {typeof enrichmentTags === 'string' ? (
+                            <p className="text-sm">{enrichmentTags}</p>
+                          ) : enrichmentTags ? (
+                            <div className="space-y-1">
+                              <p className="font-semibold text-xs mb-2">Enrichment Tags:</p>
+                              {enrichmentTags.map((tag, idx) => (
+                                <div key={idx} className="text-xs">
+                                  <span className="font-medium capitalize">{tag.name}</span>
+                                  {tag.details && <span className="text-white ml-1">({tag.details})</span>}
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-sm">No enrichment applied</p>
+                          )}
+                        </TooltipContent>
+                      </Tooltip>
                       <span>{selectedTrade.confidence}%</span>
                     </div>
                   </div>
@@ -353,5 +392,6 @@ export function Trades() {
         />
       )}
     </div>
+    </TooltipProvider>
   )
 }

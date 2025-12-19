@@ -3,6 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { PnLDisplay } from './PnLDisplay'
 import { DirectionBadge } from './DirectionBadge'
 import { formatPrice } from '@/lib/utils'
@@ -112,7 +113,25 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
     setPendingStopLoss(null)
   }
 
+  // Format tags for tooltip display
+  const formatTags = (tags: string | null | undefined) => {
+    if (!tags) return 'No enrichment applied'
+
+    const tagList = tags.split(',').map(tag => {
+      const [name, ...rest] = tag.trim().split(':')
+      return {
+        name: name.replace(/_/g, ' '),
+        details: rest.join(':')
+      }
+    })
+
+    return tagList
+  }
+
+  const enrichmentTags = formatTags(position.tags)
+
   return (
+    <TooltipProvider>
     <Card>
       <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
         <div className="flex flex-col gap-1">
@@ -192,22 +211,40 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
               <p className="text-muted-foreground">Confidence</p>
               <div className="font-medium flex items-center gap-1">
                 <span>{position.original_confidence}%</span>
-                <span
-                  className={`cursor-pointer ${
-                    position.confidence > position.original_confidence
-                      ? 'text-green-500'
-                      : position.confidence < position.original_confidence
-                      ? 'text-red-500'
-                      : 'text-blue-500'
-                  }`}
-                  title={position.tags || 'No enrichment applied'}
-                >
-                  {position.confidence > position.original_confidence
-                    ? '↑'
-                    : position.confidence < position.original_confidence
-                    ? '↓'
-                    : '•'}
-                </span>
+                <Tooltip delayDuration={0}>
+                  <TooltipTrigger asChild>
+                    <span
+                      className={`cursor-pointer ${
+                        position.confidence > position.original_confidence
+                          ? 'text-green-500'
+                          : position.confidence < position.original_confidence
+                          ? 'text-red-500'
+                          : 'text-blue-500'
+                      }`}
+                    >
+                      {position.confidence > position.original_confidence
+                        ? '↑'
+                        : position.confidence < position.original_confidence
+                        ? '↓'
+                        : '•'}
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-xs bg-blue-500 text-black border-blue-600">
+                    {typeof enrichmentTags === 'string' ? (
+                      <p className="text-sm">{enrichmentTags}</p>
+                    ) : (
+                      <div className="space-y-1">
+                        <p className="font-semibold text-xs mb-2">Enrichment Tags:</p>
+                        {enrichmentTags.map((tag, idx) => (
+                          <div key={idx} className="text-xs">
+                            <span className="font-medium capitalize">{tag.name}</span>
+                            {tag.details && <span className="text-white ml-1">({tag.details})</span>}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </TooltipContent>
+                </Tooltip>
                 <span>{position.confidence}%</span>
               </div>
             </div>
@@ -322,5 +359,6 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
         </div>
       </CardContent>
     </Card>
+    </TooltipProvider>
   )
 }
