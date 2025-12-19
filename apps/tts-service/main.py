@@ -2046,12 +2046,18 @@ async def backtest_day(params: dict):
     enrichment_override = params.get("enrichment", {})
     enrichment_config = deep_merge(base_enrichment_config, enrichment_override)
 
-    # Build trading config with overrides
-    profit_target = params.get("profit_target_pct", config.get("profit_target_pct", 50))
-    stop_loss = params.get("stop_loss_pct", config.get("stop_loss_pct", 30))
+    # Select mode (from param or use default)
+    mode_name = params.get("mode", config.get("default_mode", "runner"))
+    modes = config.get("modes", {})
+    mode_config = modes.get(mode_name, {})
+
+    # Build trading config with mode defaults + overrides
+    profit_target = params.get("profit_target_pct", mode_config.get("profit_target_pct", 50))
+    stop_loss = params.get("stop_loss_pct", mode_config.get("stop_loss_pct", 30))
     max_open = params.get("max_open_trades", config.get("max_open_trades", 10))
 
-    be_config = params.get("breakeven", config.get("breakeven", {}))
+    be_config_base = mode_config.get("breakeven", config.get("breakeven", {}))
+    be_config = params.get("breakeven", be_config_base)
     be_enabled = be_config.get("enabled", False)
     be_trigger = be_config.get("trigger_pct", 25)
     be_lock = be_config.get("lock_pct", 2)
@@ -2407,6 +2413,7 @@ async def backtest_day(params: dict):
     return {
         "date": date_str,
         "params": {
+            "mode": mode_name,
             "enrichment": enrichment_config,
             "profit_target_pct": profit_target,
             "stop_loss_pct": stop_loss,

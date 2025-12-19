@@ -115,6 +115,13 @@ export function Backtest() {
   const [result, setResult] = useState<BacktestResult | null>(null)
   const [error, setError] = useState<string>('')
 
+  // Configuration overrides
+  const [mode, setMode] = useState<string>('runner')
+  const [minConfidence, setMinConfidence] = useState<number>(75)
+  const [showAdvanced, setShowAdvanced] = useState(false)
+  const [profitTarget, setProfitTarget] = useState<number | null>(null)
+  const [stopLoss, setStopLoss] = useState<number>(30)
+
   // Load available dates on mount
   useEffect(() => {
     loadAvailableDates()
@@ -147,10 +154,24 @@ export function Backtest() {
     setResult(null)
 
     try {
+      const requestBody: any = {
+        date: selectedDate,
+        mode,
+        enrichment: {
+          min_confidence: minConfidence
+        }
+      }
+
+      // Add advanced overrides if specified
+      if (showAdvanced) {
+        if (profitTarget !== null) requestBody.profit_target_pct = profitTarget
+        if (stopLoss !== 30) requestBody.stop_loss_pct = stopLoss
+      }
+
       const response = await fetch('/api/backtest', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ date: selectedDate })
+        body: JSON.stringify(requestBody)
       })
 
       if (!response.ok) {
@@ -215,6 +236,77 @@ export function Backtest() {
                   </div>
                 )}
               </div>
+
+              {/* Mode Selection */}
+              <div>
+                <label className="text-sm font-medium mb-2 block">Trading Mode</label>
+                <select
+                  value={mode}
+                  onChange={(e) => setMode(e.target.value)}
+                  className="w-full p-2 border rounded bg-background"
+                  disabled={loading}
+                >
+                  <option value="scalper">Scalper (100% target, 50% stop)</option>
+                  <option value="runner">Runner (no target, breakeven)</option>
+                  <option value="trailing">Trailing (breakeven + trail)</option>
+                  <option value="aggressive">Aggressive (tight stops, aggressive trail)</option>
+                </select>
+              </div>
+
+              {/* Min Confidence */}
+              <div>
+                <label className="text-sm font-medium mb-2 block">Min Confidence: {minConfidence}%</label>
+                <input
+                  type="range"
+                  min="50"
+                  max="100"
+                  step="5"
+                  value={minConfidence}
+                  onChange={(e) => setMinConfidence(Number(e.target.value))}
+                  className="w-full"
+                  disabled={loading}
+                />
+                <div className="flex justify-between text-xs text-muted-foreground mt-1">
+                  <span>50%</span>
+                  <span>75%</span>
+                  <span>100%</span>
+                </div>
+              </div>
+
+              {/* Advanced Settings Toggle */}
+              <button
+                onClick={() => setShowAdvanced(!showAdvanced)}
+                className="text-sm text-blue-500 hover:text-blue-600"
+                disabled={loading}
+              >
+                {showAdvanced ? '▼' : '▶'} Advanced Overrides
+              </button>
+
+              {showAdvanced && (
+                <div className="space-y-3 pl-4 border-l-2 border-border">
+                  <div>
+                    <label className="text-sm font-medium mb-1 block">Profit Target %</label>
+                    <input
+                      type="number"
+                      value={profitTarget ?? ''}
+                      onChange={(e) => setProfitTarget(e.target.value ? Number(e.target.value) : null)}
+                      placeholder="From mode"
+                      className="w-full p-2 border rounded bg-background text-sm"
+                      disabled={loading}
+                    />
+                  </div>
+                  <div>
+                    <label className="text-sm font-medium mb-1 block">Stop Loss %</label>
+                    <input
+                      type="number"
+                      value={stopLoss}
+                      onChange={(e) => setStopLoss(Number(e.target.value))}
+                      className="w-full p-2 border rounded bg-background text-sm"
+                      disabled={loading}
+                    />
+                  </div>
+                </div>
+              )}
 
               {/* Run Button */}
               <Button
@@ -313,24 +405,30 @@ export function Backtest() {
                     <CardTitle>Configuration Used</CardTitle>
                   </CardHeader>
                   <CardContent>
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
+                    <div className="grid grid-cols-2 md:grid-cols-5 gap-4 text-sm">
+                      <div>
+                        <div className="text-muted-foreground">Mode</div>
+                        <div className="font-semibold capitalize">{result.params.mode}</div>
+                      </div>
                       <div>
                         <div className="text-muted-foreground">Profit Target</div>
-                        <div className="font-semibold">{result.params.profit_target_pct}%</div>
+                        <div className="font-semibold">
+                          {result.params.profit_target_pct !== null ? `${result.params.profit_target_pct}%` : 'None'}
+                        </div>
                       </div>
                       <div>
                         <div className="text-muted-foreground">Stop Loss</div>
                         <div className="font-semibold">{result.params.stop_loss_pct}%</div>
                       </div>
                       <div>
-                        <div className="text-muted-foreground">Max Open Trades</div>
+                        <div className="text-muted-foreground">Max Open</div>
                         <div className="font-semibold">{result.params.max_open_trades}</div>
                       </div>
                       <div>
                         <div className="text-muted-foreground">Enrichment</div>
                         <div className="font-semibold">
                           {result.params.enrichment?.enabled ? (
-                            <span className="text-green-500">Enabled (min {result.params.enrichment.min_confidence}%)</span>
+                            <span className="text-green-500">Min {result.params.enrichment.min_confidence}%</span>
                           ) : (
                             <span className="text-muted-foreground">Disabled</span>
                           )}
