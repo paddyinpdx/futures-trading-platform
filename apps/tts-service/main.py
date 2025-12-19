@@ -2072,16 +2072,57 @@ async def backtest_day(params: dict):
     # Create enrichment engine with merged config
     enrichment_engine = EnrichmentEngine(enrichment_config, tz)
 
-    # Load signals
-    signals = await db_pool.fetch("""
-                                  SELECT *
-                                  FROM alerts
-                                  WHERE ticker = 'SPX'
-                                    AND DATE(timestamp AT TIME ZONE $1) = $2
-                                    AND alert_type = 'signal'
-                                    AND direction IS NOT NULL
-                                  ORDER BY timestamp
-                                  """, str(tz), backtest_date)
+    # Load signals (from custom CSV or database)
+    custom_signals_csv = params.get("custom_signals")
+
+    if custom_signals_csv:
+        # Parse custom signals from CSV
+        import csv
+        import io
+        from datetime import datetime
+        import pytz
+
+        signals = []
+        reader = csv.DictReader(io.StringIO(custom_signals_csv.strip()))
+
+        for row in reader:
+            # Parse time (HH:MM format) and combine with backtest date
+            time_str = row['time'].strip()
+            hours, minutes = time_str.split(':')
+
+            # Create datetime in Pacific timezone
+            pacific = pytz.timezone(str(tz))
+            signal_dt = pacific.localize(
+                datetime(backtest_date.year, backtest_date.month, backtest_date.day,
+                        int(hours), int(minutes), 0)
+            )
+
+            # Convert to UTC for storage (matching DB format)
+            signal_dt_utc = signal_dt.astimezone(pytz.UTC)
+
+            # Create signal dict matching alerts table structure
+            signals.append({
+                'id': None,  # No ID for custom signals
+                'ticker': row.get('ticker', 'SPX').strip(),
+                'source': 'custom',
+                'message': row.get('message', '').strip(),
+                'direction': row['direction'].strip(),
+                'confidence': int(row['confidence']),
+                'price': float(row['price']),
+                'alert_type': 'signal',
+                'timestamp': signal_dt_utc
+            })
+    else:
+        # Load from database
+        signals = await db_pool.fetch("""
+                                      SELECT *
+                                      FROM alerts
+                                      WHERE ticker = 'SPX'
+                                        AND DATE(timestamp AT TIME ZONE $1) = $2
+                                        AND alert_type = 'signal'
+                                        AND direction IS NOT NULL
+                                      ORDER BY timestamp
+                                      """, str(tz), backtest_date)
 
     # Load price snapshots
     prices = await db_pool.fetch("""

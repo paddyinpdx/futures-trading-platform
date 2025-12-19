@@ -122,6 +122,10 @@ export function Backtest() {
   const [profitTarget, setProfitTarget] = useState<number | null>(null)
   const [stopLoss, setStopLoss] = useState<number>(30)
 
+  // Custom signals
+  const [useCustomSignals, setUseCustomSignals] = useState(false)
+  const [customSignalsCsv, setCustomSignalsCsv] = useState('')
+
   // Load available dates on mount
   useEffect(() => {
     loadAvailableDates()
@@ -160,6 +164,11 @@ export function Backtest() {
         enrichment: {
           min_confidence: minConfidence
         }
+      }
+
+      // Add custom signals if enabled
+      if (useCustomSignals && customSignalsCsv.trim()) {
+        requestBody.custom_signals = customSignalsCsv.trim()
       }
 
       // Add advanced overrides if specified
@@ -307,6 +316,42 @@ export function Backtest() {
                   </div>
                 </div>
               )}
+
+              {/* Custom Signals */}
+              <div className="border-t pt-4">
+                <div className="flex items-center gap-2 mb-2">
+                  <input
+                    type="checkbox"
+                    id="useCustomSignals"
+                    checked={useCustomSignals}
+                    onChange={(e) => setUseCustomSignals(e.target.checked)}
+                    disabled={loading}
+                    className="w-4 h-4"
+                  />
+                  <label htmlFor="useCustomSignals" className="text-sm font-medium cursor-pointer">
+                    Use Custom Signals (from TradingView replay)
+                  </label>
+                </div>
+
+                {useCustomSignals && (
+                  <div>
+                    <label className="text-xs text-muted-foreground mb-1 block">
+                      CSV Format: time,ticker,direction,price,confidence,message
+                    </label>
+                    <textarea
+                      value={customSignalsCsv}
+                      onChange={(e) => setCustomSignalsCsv(e.target.value)}
+                      placeholder="06:35,SPX,bullish,6827.00,82,1m bullish signal&#10;09:15,SPX,bearish,6845.00,78,1m bearish signal"
+                      className="w-full p-2 border rounded bg-background text-xs font-mono"
+                      rows={6}
+                      disabled={loading}
+                    />
+                    <div className="text-xs text-muted-foreground mt-1">
+                      Paste signals from TradingView replay. Time in HH:MM format (Pacific).
+                    </div>
+                  </div>
+                )}
+              </div>
 
               {/* Run Button */}
               <Button
