@@ -13,7 +13,7 @@ export function ConnectionStatus() {
         )}
       />
       <span className="text-xs text-muted-foreground">
-        {connected ? 'Live' : 'Disconnected'}
+        {connected ? 'Server Online' : 'Disconnected'}
       </span>
     </div>
   )

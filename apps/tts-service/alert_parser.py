@@ -78,6 +78,42 @@ DVW_DISPLAY_NAMES = {
     "3D": "3-Day VWAP",
 }
 
+# Display names for KDL (Key Daily Levels)
+KDL_DISPLAY_NAMES = {
+    "settlement": "Settlement",
+    "prior_rth_high": "Prior RTH High",
+    "prior_rth_low": "Prior RTH Low",
+    "prior_halfback": "Prior Halfback",
+    "prior_rth_open": "Prior RTH Open",
+    "on_high": "Overnight High",
+    "on_low": "Overnight Low",
+    "on_halfback": "Overnight Halfback",
+    "developing_halfback": "Developing Halfback",
+    "rth_high": "RTH High",
+    "rth_low": "RTH Low",
+}
+
+# Display names for MPL (Market Profile Levels)
+MPL_DISPLAY_NAMES = {
+    "poc": "POC",
+    "vah": "VAH",
+    "val": "VAL",
+    "vpoc1": "VPOC 1",
+    "vpoc2": "VPOC 2",
+    "vpoc3": "VPOC 3",
+    "vpoc4": "VPOC 4",
+    "vpoc_1029": "VPOC 10/29",
+    "vpoc_1103": "VPOC 11/03",
+    "vpoc_1121": "VPOC 11/21",
+    "vpoc_1125": "VPOC 11/25",
+    "top_sp1": "Top SP 1",
+    "top_sp2": "Top SP 2",
+    "top_sp3": "Top SP 3",
+    "bottom_sp1": "Bottom SP 1",
+    "bottom_sp2": "Bottom SP 2",
+    "bottom_sp3": "Bottom SP 3",
+}
+
 # Valid timeframes for PRICE alerts
 VALID_TIMEFRAMES = {"1m", "5m", "15m", "1h", "4h", "D"}
 
@@ -126,19 +162,19 @@ def parse_data_alert(message: str, level_names: dict = None) -> Optional[dict]:
 
     # Legacy formats
     if alert_type in ("STATIC", "DYNAMIC"):
-        result = _parse_level_alert(alert_type.lower(), ticker, parts[2:], level_names)
+        result = _parse_level_alert(alert_type.lower(), ticker, parts[2:], level_names, source=alert_type)
         if result:
             result["source"] = alert_type
 
     # Key Daily Levels (batch, key:value format)
     elif alert_type == "KDL":
-        result = _parse_level_alert("static", ticker, parts[2:], level_names)
+        result = _parse_level_alert("static", ticker, parts[2:], level_names, source="KDL")
         if result:
             result["source"] = "KDL"
 
     # Market Profile Levels (batch, key:value format)
     elif alert_type == "MPL":
-        result = _parse_level_alert("static", ticker, parts[2:], level_names)
+        result = _parse_level_alert("static", ticker, parts[2:], level_names, source="MPL")
         if result:
             result["source"] = "MPL"
 
@@ -179,7 +215,7 @@ def parse_data_alert(message: str, level_names: dict = None) -> Optional[dict]:
     return result
 
 
-def _parse_level_alert(alert_type: str, ticker: str, data_parts: list, level_names: dict) -> dict:
+def _parse_level_alert(alert_type: str, ticker: str, data_parts: list, level_names: dict, source: str = None) -> dict:
     """Parse KDL, MPL, STATIC, or DYNAMIC level alert (batch key:value format)."""
     levels = {}
     current_price = None
@@ -206,7 +242,15 @@ def _parse_level_alert(alert_type: str, ticker: str, data_parts: list, level_nam
         if full_name == "current_price" or key == "price":
             current_price = price
         else:
-            levels[full_name] = price
+            # Get display name based on source
+            display_name = None
+            if source == "KDL":
+                display_name = KDL_DISPLAY_NAMES.get(full_name, full_name.replace("_", " ").title())
+            elif source == "MPL":
+                display_name = MPL_DISPLAY_NAMES.get(full_name, full_name.upper())
+
+            # Store both price and display_name
+            levels[full_name] = {"price": price, "display_name": display_name}
 
     return {
         "type": "levels",

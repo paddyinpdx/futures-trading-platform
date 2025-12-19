@@ -597,8 +597,15 @@ async def handle_data_alert(message: str) -> dict:
 
     # Handle batch level updates (KDL/MPL/STATIC/DYNAMIC)
     if parsed["type"] == "levels":
-        for name, price in parsed.get("levels", {}).items():
-            await trading_engine.store_level(ticker, name, price, source)
+        for name, level_data in parsed.get("levels", {}).items():
+            # Handle both old format (price only) and new format (dict with price and display_name)
+            if isinstance(level_data, dict):
+                price = level_data["price"]
+                display_name = level_data.get("display_name")
+            else:
+                price = level_data
+                display_name = None
+            await trading_engine.store_level(ticker, name, price, source, display_name)
 
         if parsed.get("current_price"):
             await trading_engine.store_price_snapshot(ticker, parsed["current_price"])

@@ -1,23 +1,186 @@
 import type { Alert } from '@/api/types'
+import { cn } from '@/lib/utils'
 
 interface AlertCardProps {
   alert: Alert
 }
 
+interface AlertStyle {
+  badge?: { icon: string; label: string; color: string }
+  borderColor: string
+  bgColor: string
+}
+
 export function AlertCard({ alert }: AlertCardProps) {
-  const time = new Date(alert.timestamp).toLocaleTimeString('en-US', {
-    hour: '2-digit',
-    minute: '2-digit',
-  })
+  const date = new Date(alert.timestamp)
+  const dateStr = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  const timeStr = date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+
+  const isBullish = alert.direction === 'bullish'
+  const isBearish = alert.direction === 'bearish'
+  const msg = alert.message.toLowerCase()
+
+  // Determine alert style based on message content
+  const getAlertStyle = (): AlertStyle => {
+    // Golden Cross
+    if (msg.includes('golden cross')) {
+      return {
+        badge: { icon: '✨', label: 'Golden Cross', color: 'bg-yellow-500/20 text-yellow-600 dark:text-yellow-400 border-yellow-500/30' },
+        borderColor: 'border-l-yellow-500',
+        bgColor: 'bg-yellow-500/5'
+      }
+    }
+
+    // Death Cross
+    if (msg.includes('death cross')) {
+      return {
+        badge: { icon: '💀', label: 'Death Cross', color: 'bg-gray-500/20 text-gray-700 dark:text-gray-300 border-gray-500/30' },
+        borderColor: 'border-l-gray-500',
+        bgColor: 'bg-gray-500/5'
+      }
+    }
+
+    // VWAP proximity
+    if (msg.includes('vwap')) {
+      return {
+        badge: { icon: '〰️', label: 'Near VWAP', color: 'bg-cyan-500/20 text-cyan-700 dark:text-cyan-400 border-cyan-500/30' },
+        borderColor: 'border-l-cyan-500',
+        bgColor: 'bg-cyan-500/5'
+      }
+    }
+
+    // SMA/EMA proximity
+    if (msg.includes('sma') || msg.includes('ema')) {
+      return {
+        badge: { icon: '📊', label: 'Near MA', color: 'bg-purple-500/20 text-purple-700 dark:text-purple-400 border-purple-500/30' },
+        borderColor: 'border-l-purple-500',
+        bgColor: 'bg-purple-500/5'
+      }
+    }
+
+    // Level approaches
+    if (msg.includes('approach')) {
+      return {
+        badge: { icon: '📍', label: 'Approaching', color: 'bg-orange-500/20 text-orange-700 dark:text-orange-400 border-orange-500/30' },
+        borderColor: 'border-l-orange-500',
+        bgColor: 'bg-orange-500/5'
+      }
+    }
+
+    // Breaks
+    if (msg.includes('broke')) {
+      return {
+        badge: { icon: '💥', label: 'Breakout', color: 'bg-pink-500/20 text-pink-700 dark:text-pink-400 border-pink-500/30' },
+        borderColor: 'border-l-pink-500',
+        bgColor: 'bg-pink-500/5'
+      }
+    }
+
+    // Bounces
+    if (msg.includes('bounce')) {
+      return {
+        badge: { icon: '↩️', label: 'Bounce', color: 'bg-teal-500/20 text-teal-700 dark:text-teal-400 border-teal-500/30' },
+        borderColor: 'border-l-teal-500',
+        bgColor: 'bg-teal-500/5'
+      }
+    }
+
+    // Reclaim
+    if (msg.includes('reclaim')) {
+      return {
+        badge: { icon: '🔄', label: 'Reclaimed', color: 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border-emerald-500/30' },
+        borderColor: 'border-l-emerald-500',
+        bgColor: 'bg-emerald-500/5'
+      }
+    }
+
+    // Momentum
+    if (msg.includes('momentum')) {
+      const momentumIcon = isBullish ? '🚀' : '⬇️'
+      const momentumLabel = isBullish ? 'Bull Momentum' : 'Bear Momentum'
+      return {
+        badge: { icon: momentumIcon, label: momentumLabel, color: isBullish ? 'bg-green-500/20 text-green-700 dark:text-green-400 border-green-500/30' : 'bg-red-500/20 text-red-700 dark:text-red-400 border-red-500/30' },
+        borderColor: isBullish ? 'border-l-green-500' : 'border-l-red-500',
+        bgColor: isBullish ? 'bg-green-500/5' : 'bg-red-500/5'
+      }
+    }
+
+    // Bullish/Bearish signals
+    if (isBullish) {
+      return {
+        badge: { icon: '🐂', label: 'Bullish', color: 'bg-green-500/20 text-green-700 dark:text-green-400 border-green-500/30' },
+        borderColor: 'border-l-green-500',
+        bgColor: 'bg-green-500/5'
+      }
+    }
+
+    if (isBearish) {
+      return {
+        badge: { icon: '🐻', label: 'Bearish', color: 'bg-red-500/20 text-red-700 dark:text-red-400 border-red-500/30' },
+        borderColor: 'border-l-red-500',
+        bgColor: 'bg-red-500/5'
+      }
+    }
+
+    // Default for other alerts
+    return {
+      badge: { icon: '📢', label: 'Signal', color: 'bg-blue-500/20 text-blue-700 dark:text-blue-400 border-blue-500/30' },
+      borderColor: 'border-l-blue-500',
+      bgColor: 'bg-blue-500/5'
+    }
+  }
+
+  const style = getAlertStyle()
 
   return (
-    <div className="flex items-center gap-2 px-3 py-2 bg-card border border-border rounded-md text-sm hover:bg-accent transition-colors">
-      <span className="text-lg">{alert.icons || 'ℹ️'}</span>
-      <span className="text-xs text-muted-foreground font-mono">{time}</span>
-      <span className="flex-1">{alert.message}</span>
+    <div
+      className={cn(
+        "flex items-center gap-3 px-3 py-2.5 bg-card border-l-4 border-y border-r rounded-md text-sm hover:bg-accent transition-all",
+        style.borderColor,
+        style.bgColor
+      )}
+    >
+      {/* DateTime */}
+      <span className="text-xs text-muted-foreground font-mono whitespace-nowrap">
+        {dateStr} {timeStr}
+      </span>
+
+      {/* Ticker Badge */}
+      <span className="px-2 py-0.5 rounded-md bg-slate-500/20 text-slate-700 dark:text-slate-300 border border-slate-500/30 text-xs font-bold whitespace-nowrap">
+        {alert.ticker}
+      </span>
+
+      {/* Alert Type Badge */}
+      {style.badge && (
+        <span className={cn(
+          "px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border",
+          style.badge.color
+        )}>
+          {style.badge.icon} {style.badge.label}
+        </span>
+      )}
+
+      {/* Message */}
+      <span className="flex-1 min-w-0 font-medium">{alert.message}</span>
+
+      {/* Confidence Badge */}
       {alert.confidence !== null && alert.confidence > 0 && (
-        <span className="text-xs text-muted-foreground">
+        <span
+          className={cn(
+            "px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border",
+            alert.confidence >= 75 && "bg-green-500/20 text-green-700 dark:text-green-400 border-green-500/30",
+            alert.confidence >= 50 && alert.confidence < 75 && "bg-yellow-500/20 text-yellow-700 dark:text-yellow-400 border-yellow-500/30",
+            alert.confidence < 50 && "bg-red-500/20 text-red-700 dark:text-red-400 border-red-500/30"
+          )}
+        >
           {alert.confidence}%
+        </span>
+      )}
+
+      {/* Price Badge */}
+      {alert.price !== null && (
+        <span className="px-2.5 py-1 rounded-full bg-indigo-500/20 text-indigo-700 dark:text-indigo-400 border border-indigo-500/30 text-xs font-mono font-bold whitespace-nowrap">
+          ${alert.price.toFixed(2)}
         </span>
       )}
     </div>
