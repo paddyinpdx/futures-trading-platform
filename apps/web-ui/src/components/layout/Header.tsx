@@ -17,15 +17,11 @@ export function Header() {
     <header className="border-b bg-card">
       <div className="flex h-24 items-center px-6">
         <div className="flex items-center">
-          <div className="relative h-24 overflow-hidden" style={{ width: 'auto' }}>
+          <div className="bg-white rounded px-3 py-2">
             <img
               src="/keryx-logo.png"
               alt="Keryx"
-              className="h-24"
-              style={{
-                clipPath: 'inset(0 0 0 50%)',
-                marginLeft: '-50%',
-              }}
+              className="h-20"
             />
           </div>
         </div>
