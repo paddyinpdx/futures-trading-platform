@@ -1,0 +1,43 @@
+@import "tailwindcss";
+
+@theme {
+  --color-background: oklch(0% 0 0);
+  --color-foreground: oklch(98% 0 0);
+
+  --color-card: oklch(5% 0 0);
+  --color-card-foreground: oklch(98% 0 0);
+
+  --color-primary: oklch(98% 0 0);
+  --color-primary-foreground: oklch(9% 0 0);
+
+  --color-secondary: oklch(27% 0.015 265);
+  --color-secondary-foreground: oklch(98% 0 0);
+
+  --color-muted: oklch(27% 0.015 265);
+  --color-muted-foreground: oklch(65% 0.015 265);
+
+  --color-accent: oklch(27% 0.015 265);
+  --color-accent-foreground: oklch(98% 0 0);
+
+  --color-destructive: oklch(55% 0.22 25);
+  --color-destructive-foreground: oklch(98% 0 0);
+
+  --color-success: oklch(60% 0.15 145);
+  --color-success-foreground: oklch(98% 0 0);
+
+  --color-border: oklch(27% 0.015 265);
+  --color-input: oklch(27% 0.015 265);
+  --color-ring: oklch(84% 0.015 265);
+
+  --radius: 0.5rem;
+}
+
+* {
+  border-color: var(--color-border);
+}
+
+body {
+  background: var(--color-background);
+  color: var(--color-foreground);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}

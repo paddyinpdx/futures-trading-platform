@@ -18,6 +18,7 @@ import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from websockets.server import serve as ws_serve
 from websockets import WebSocketServerProtocol
@@ -395,6 +396,15 @@ config = load_config()
 # --- Global State ---
 app = FastAPI()
 
+# CORS middleware for development (web-ui on port 5173)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
     """Catch unhandled exceptions and notify."""
@@ -425,6 +435,62 @@ async def audio_websocket_handler(websocket: WebSocketServerProtocol):
     finally:
         active_websockets.remove(websocket)
         log_debug(f"Client disconnected: {websocket.remote_address}")
+
+
+async def broadcast_trade_update(trade: dict):
+    """Notify all WebSocket clients of trade state change."""
+    if not active_websockets:
+        return
+
+    message = {
+        "type": "trade_update",
+        "data": {
+            "id": str(trade["id"]),
+            "status": trade.get("status", "open"),
+            "pnl_pct": float(trade.get("option_pnl_pct", 0)) if trade.get("option_pnl_pct") else 0,
+            "pnl_dollars": float(trade.get("option_pnl_dollars", 0)) if trade.get("option_pnl_dollars") else 0,
+            "exit_reason": trade.get("exit_reason"),
+        }
+    }
+    payload = json.dumps(message).encode("utf-8")
+    await asyncio.gather(*[ws.send(payload) for ws in active_websockets], return_exceptions=True)
+
+
+async def broadcast_position_update(position: dict):
+    """Notify all WebSocket clients of position P&L update."""
+    if not active_websockets:
+        return
+
+    message = {
+        "type": "position_update",
+        "data": {
+            "id": str(position["id"]),
+            "current_option_price": float(position.get("current_option_price", 0)),
+            "pnl_pct": float(position.get("pnl_pct", 0)),
+            "pnl_dollars": float(position.get("pnl_dollars", 0)),
+            "peak_pnl_pct": float(position.get("peak_pnl_pct", 0)),
+            "max_drawdown_pct": float(position.get("max_drawdown_pct", 0)),
+        }
+    }
+    payload = json.dumps(message).encode("utf-8")
+    await asyncio.gather(*[ws.send(payload) for ws in active_websockets], return_exceptions=True)
+
+
+async def broadcast_price_update(ticker: str, price: float):
+    """Notify all WebSocket clients of price tick."""
+    if not active_websockets:
+        return
+
+    message = {
+        "type": "price_update",
+        "data": {
+            "ticker": ticker,
+            "price": float(price),
+            "timestamp": datetime.now().isoformat()
+        }
+    }
+    payload = json.dumps(message).encode("utf-8")
+    await asyncio.gather(*[ws.send(payload) for ws in active_websockets], return_exceptions=True)
 
 
 # --- TradingView Webhook Endpoint ---
@@ -534,6 +600,9 @@ async def handle_data_alert(message: str) -> dict:
 
         await trading_engine.store_price_snapshot(ticker, price, source)
 
+        # Broadcast price update to WebSocket clients
+        await broadcast_price_update(ticker, price)
+
         # Only check trades on SPX price updates
         if ticker == "SPX":
             current_time = datetime.now(trading_engine.tz).time()
@@ -622,6 +691,10 @@ async def handle_signal_alert(message: str, payload: dict) -> dict:
 
     if trade_result.get("action") == "opened":
         trade = trade_result.get("trade", {})
+
+        # Broadcast trade update to WebSocket clients
+        await broadcast_trade_update(trade)
+
         msg = trading_engine.format_trade_open_for_tts(trade)
         asyncio.create_task(process_and_broadcast_alert(msg, voice, "🎯"))
 
@@ -711,6 +784,28 @@ async def get_trades():
         return {"error": "Trading not initialized"}
     trades = await trading_engine.get_open_trades()
     return {"open_trades": [dict(t) for t in trades], "count": len(trades)}
+
+
+@app.get("/alerts")
+async def get_alerts(limit: int = 100, offset: int = 0, alert_type: str = None):
+    """
+    Get recent alerts with optional filtering.
+
+    Args:
+        limit: Maximum number of alerts to return (default 100)
+        offset: Number of alerts to skip (default 0)
+        alert_type: Filter by alert_type ('signal', 'level', 'zone', 'price')
+    """
+    await get_db_pool()
+
+    if alert_type:
+        query = "SELECT * FROM alerts WHERE alert_type = $1 ORDER BY timestamp DESC LIMIT $2 OFFSET $3"
+        alerts = await db_pool.fetch(query, alert_type, limit, offset)
+    else:
+        query = "SELECT * FROM alerts ORDER BY timestamp DESC LIMIT $1 OFFSET $2"
+        alerts = await db_pool.fetch(query, limit, offset)
+
+    return [dict(a) for a in alerts]
 
 
 @app.post("/trades/from-alert/{alert_id}")
@@ -889,6 +984,9 @@ async def close_trade_manually(trade_id: str):
         "manual"
     )
 
+    # Broadcast trade update to WebSocket clients
+    await broadcast_trade_update(closed)
+
     # Announce via TTS
     msg = trading_engine.format_trade_close_for_tts(closed)
     voice = select_voice(msg)
@@ -954,6 +1052,9 @@ async def close_all_trades_manually():
             exit_quote,
             "manual"
         )
+
+        # Broadcast trade update to WebSocket clients
+        await broadcast_trade_update(closed)
 
         closed_trades.append({
             "trade_id": str(trade["id"]),

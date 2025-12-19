@@ -4,7 +4,7 @@ A system for validating TradingView indicator signals using simulated 0DTE SPX o
 
 ## Overview
 
-Keryx receives alerts from TradingView indicators, optionally enriches confidence scores based on market context (levels, zones), and simulates options trades to validate signal quality.
+Keryx receives alerts from TradingView indicators, enriches confidence scores based on market context (levels, zones), and validates signal quality through 0DTE SPX options trading. The system includes a React web dashboard for real-time monitoring and trade management.
 
 ```
 ┌─────────────────┐     ┌─────────────────┐     ┌─────────────────┐
@@ -19,10 +19,13 @@ Keryx receives alerts from TradingView indicators, optionally enriches confidenc
 
 ## Features
 
+- **Web Dashboard**: React-based UI with real-time monitoring and trade management
 - **Signal Reception**: Webhook endpoint for TradingView alerts
-- **TTS Alerts**: Spoken alerts via Kokoro TTS
-- **0DTE Simulation**: Realistic option price simulation with time decay
-- **Trade Management**: Automated profit target and stop loss
+- **Signal Enrichment**: Confidence scoring using market context (levels, zones, patterns)
+- **TTS Alerts**: Spoken alerts via Kokoro TTS (browser and CLI)
+- **Schwab Integration**: Real-time 0DTE SPX option pricing and live order execution
+- **0DTE Simulation**: Realistic option price simulation with time decay (fallback mode)
+- **Advanced Trade Management**: Multiple modes (scalper, runner, trailing, aggressive) with breakeven, trailing stops, and time decay protection
 - **Daily Reports**: Win rate, P&L, profit factor statistics
 - **TV Replay Compatible**: Test strategies using TradingView's replay feature
 
@@ -62,7 +65,7 @@ docker-compose logs -f tts-service
 
 ### 4. Configure TradingView Alerts
 
-Set webhook URL in TradingView: `http://YOUR_IP:8000/webhook/alert`
+Set webhook URL in TradingView: `http://YOUR_IP:8001/webhook/alert`
 
 **Signal Alert Example (from PB Reversals):**
 ```
@@ -73,6 +76,153 @@ MES1! 5m Bullish pin bar at {{close}}, confidence 75
 ```
 STATIC|{{ticker}}|sett:{{plot_0}}|ph:{{plot_1}}|pl:{{plot_2}}
 ```
+
+## Web Dashboard
+
+Keryx includes a React-based web dashboard that provides real-time monitoring, trade management, and analytics. The dashboard connects via WebSocket for live updates and audio alerts.
+
+### Features
+
+**Dashboard Tab:**
+- Live positions grid with real-time P&L updates
+- Quick stats: Open positions count, Total P&L, Breakeven count
+- SPX price ticker
+- WebSocket connection status indicator
+- Individual position cards with:
+  - Entry/current/strike prices
+  - P&L percentage and dollar amounts
+  - Peak P&L and max drawdown tracking
+  - Confidence score display
+  - Management mode selector (scalper/runner/trailing/aggressive)
+  - Close position button
+- Close All button (appears when positions are open)
+
+**Alerts Tab:**
+- Real-time alert stream from TradingView
+- Filter by type: All, Signals Only, Levels, Zones, Price Updates
+- Color-coded confidence scores
+- Alert metadata: timestamp, source, direction
+
+**Report Tab:**
+- Daily performance statistics
+- Win rate, total P&L, profit factor
+- Average winner/loser percentages
+- Largest winner/loser tracking
+- Trigger EOD button for end-of-day close
+
+**Audio Alerts:**
+- TTS alerts play directly in browser
+- Requires one-time "Enable Audio" click (browser autoplay policy)
+- Audio status indicator in header
+
+### Development Mode
+
+```bash
+# Terminal 1: Start backend services (if not already running)
+cd /path/to/keryx
+docker-compose up -d
+
+# Terminal 2: Start React dev server
+cd apps/web-ui
+npm install
+npm run dev
+```
+
+The dashboard will be available at `http://localhost:5173` with hot reload enabled. The Vite dev server proxies API requests to `http://localhost:8001`.
+
+### Production Build
+
+```bash
+cd apps/web-ui
+npm run build
+```
+
+Build output goes to `apps/web-ui/dist/` (228-276kb bundle, 73-84kb gzipped).
+
+### Production Deployment (Docker)
+
+The FastAPI service can serve the React build directly in production:
+
+1. **Add StaticFiles mount to `main.py`:**
+```python
+from fastapi.staticfiles import StaticFiles
+
+# Mount React build (after all API routes)
+app.mount("/", StaticFiles(directory="/app/web-ui/dist", html=True), name="ui")
+```
+
+2. **Update `docker-compose.yml`:**
+```yaml
+tts-service:
+  volumes:
+    - ./apps/tts-service:/app
+    - ./apps/web-ui/dist:/app/web-ui/dist  # Mount React build
+```
+
+3. **Rebuild and deploy:**
+```bash
+cd apps/web-ui
+npm run build
+
+cd ../..
+docker-compose restart tts-service
+```
+
+Dashboard will be available at your Keryx base URL (e.g., `https://keryx.io/`). The `/webhook/alerts` endpoint remains unchanged for TradingView.
+
+### Usage Tips
+
+**Audio Alerts:**
+- Click "Enable Audio" in the header before expecting TTS playback
+- Required due to browser autoplay policies
+- Green indicator shows audio is enabled and playing
+
+**WebSocket Connection:**
+- Green dot = connected, red dot = disconnected
+- Dashboard auto-reconnects with exponential backoff
+- Real-time position P&L updates require active WebSocket
+
+**Management Modes:**
+- Change trade mode on-the-fly using the dropdown on each position card
+- Modes: scalper, runner, trailing, aggressive
+- Changes take effect immediately
+- See [Trade Management](#trade-management) section for mode details
+
+**Close All Trades:**
+- Close All button only appears when positions are open
+- Confirmation via toast notification
+- Useful for emergency exits or EOD cleanup
+
+**Alert Filtering:**
+- Use dropdown to focus on specific alert types
+- "Signals Only" shows actionable trade alerts
+- Levels/Zones show enrichment data from KDLI/FVG
+
+**Keyboard Shortcuts:**
+- `Cmd/Ctrl + R` - Refresh current view
+- Use browser's built-in navigation (tab, arrow keys, enter)
+
+### Troubleshooting
+
+**WebSocket won't connect:**
+- Verify backend is running: `docker-compose ps`
+- Check CORS configuration in `main.py` includes your origin
+- Development: Ensure `allow_origins=["http://localhost:5173"]`
+
+**Audio not playing:**
+- Click "Enable Audio" button in header (required on first visit)
+- Check browser console for audio decoding errors
+- Verify TTS service is generating audio (check backend logs)
+
+**API requests failing:**
+- Development: Vite proxy should forward `/api/*` to `http://localhost:8001`
+- Production: Verify StaticFiles mount comes after all API routes
+- Check browser network tab for CORS or 404 errors
+
+**Build errors:**
+- Clear cache: `rm -rf node_modules dist && npm install`
+- Verify Node.js version >= 18
+- Check for TypeScript errors: `npm run type-check`
 
 ## Alert Formats
 
@@ -94,14 +244,34 @@ FVG|MES1!|bull|6050|6045
 
 ## API Endpoints
 
+### Core Endpoints
+
 | Endpoint | Method | Description |
 |----------|--------|-------------|
 | `/webhook/alert` | POST | Receive TradingView alerts |
-| `/status` | GET | Service status |
-| `/trades` | GET | Open trades |
-| `/report` | GET | Daily report (optional `?report_date=2024-12-12`) |
+| `/status` | GET | Service status and available modes |
+| `/options/status` | GET | Schwab client status and underlying price |
+| `/ws` | WebSocket | Real-time updates (audio + JSON) |
+
+### Trading Endpoints
+
+| Endpoint | Method | Description |
+|----------|--------|-------------|
+| `/positions` | GET | Current open positions |
+| `/positions/pnl` | GET | Aggregated P&L stats |
+| `/trades` | GET | All trades (open and closed) |
+| `/trades/{id}/close` | POST | Close specific trade |
+| `/trades/close-all` | POST | Close all open trades |
+| `/trades/{id}/mode` | PATCH | Change trade management mode |
+| `/trades/from-alert/{alert_id}` | POST | Open trade from alert |
+
+### Data Endpoints
+
+| Endpoint | Method | Description |
+|----------|--------|-------------|
+| `/alerts` | GET | Alert history (params: `limit`, `offset`, `alert_type`) |
+| `/report` | GET | Daily report (param: `date=YYYY-MM-DD`) |
 | `/eod` | POST | Trigger end-of-day close and report |
-| `/ws` | WebSocket | Real-time updates |
 
 ## Schwab API Integration
 
@@ -154,7 +324,7 @@ See [SCHWAB_SETUP.md](SCHWAB_SETUP.md) for detailed instructions:
 
 ```bash
 # Check Schwab client status
-curl http://localhost:8000/options/status
+curl http://localhost:8001/options/status
 
 # Should show:
 # {
@@ -215,22 +385,14 @@ Record outcome
 
 ## Database Schema
 
-```sql
--- Levels from indicators
-levels (ticker, name, price, timestamp)
+Key tables:
+- **alerts**: All received TradingView alerts (signal and data)
+- **trades**: Trade records with entry/exit prices, P&L, management mode, and order IDs
+- **levels**: Static and dynamic price levels (settlement, VWAP, POC, etc.)
+- **zones**: Fair value gaps and supply/demand zones
+- **daily_reports**: End-of-day performance summaries
 
--- Zones (FVGs, order blocks)
-zones (ticker, name, top_price, bottom_price, timestamp)
-
--- All received alerts
-alerts (ticker, source, message, direction, confidence, price)
-
--- Simulated trades
-trades (entry_price, entry_option_price, exit_price, exit_reason, pnl_pct)
-
--- Daily summaries
-daily_reports (win_rate, total_pnl, profit_factor)
-```
+See `apps/postgres/init.sql` for complete schema definitions.
 
 ## Testing with TV Replay
 
@@ -299,9 +461,11 @@ if bullishSignal
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `DATABASE_URL` | `postgresql://keryx:keryx_dev@postgres:5432/keryx` | PostgreSQL connection |
-| `TZ` | `America/Los_Angeles` | Timezone |
+| `TZ` | `America/Los_Angeles` | Timezone for market hours |
 
-For connecting from your local maching use `postgresql://localhost:keryx_dev@postgres:5440/keryx`
+For connecting from your local machine: `postgresql://keryx:keryx_dev@localhost:5440/keryx`
+
+For Schwab API credentials, see [SCHWAB_SETUP.md](SCHWAB_SETUP.md).
 
 ## Troubleshooting
 
@@ -388,9 +552,9 @@ FVG|MES1!|bull|6050.25|6045.00
 4. **Condition**: Select the indicator, then "Any alert() function call"
 5. **Trigger**: "Once Per Bar Close"
 6. **Expiration**: Set to "Open-ended" or your preferred duration
-7. **Alert actions**: 
+7. **Alert actions**:
    - Enable "Webhook URL"
-   - Enter your Keryx webhook endpoint: `http://localhost:PORT/webhook`
+   - Enter your Keryx webhook endpoint: `http://localhost:8001/webhook/alert`
 8. **Alert name**: Use indicator name for easy identification (e.g., "Keryx - MA")
 
 ### Alert Frequency
@@ -440,15 +604,6 @@ For those: `docker-compose build --no-cache tts-service && docker-compose up -d`
 * config/*.yml files
 
 For those: `docker-compose restart tts-service`
-
-## Setting Up Alerts
-
-Alerts that merely pass dynamic and static market data to Keryx are coded as `alertcondition`, and will appear
-as options in the second Condition dropdown menu of the TV Alert dialog. Select the condition "STATIC" or "DYNAMIC",
-then select "once per bar" as the trigger. In the Notifications tab, deselect all but the Webhook.
-
-Actionable trade alerts are the normal Condition: "any alert() function call". For these you want to enable additional
-notifications.
 
 ## Trade Management
 
@@ -557,7 +712,7 @@ trading:
 #### Change Trade Mode
 Change the management mode of an open trade.
 ```bash
-curl -X PATCH http://localhost:8000/trades/{trade_id}/mode \
+curl -X PATCH http://localhost:8001/trades/{trade_id}/mode \
   -H "Content-Type: application/json" \
   -d '{"mode": "trailing"}'
 ```
@@ -574,7 +729,7 @@ curl -X PATCH http://localhost:8000/trades/{trade_id}/mode \
 
 #### Get Available Modes
 ```bash
-curl http://localhost:8000/status
+curl http://localhost:8001/status
 ```
 
 Returns `available_modes` in the response.
@@ -594,11 +749,3 @@ Trades can close with the following `exit_reason` values:
 | `eod_risk` | EOD risk management (not sufficiently ITM) |
 | `settlement` | Market close / 0DTE expiry |
 | `manual` | Manually closed via API |
-
-## Future Enhancements
-
-- [ ] Schwab API integration for real 0DTE prices
-- [ ] Enrichment rules engine
-- [ ] LLM analysis layer
-- [ ] Real trade execution
-- [ ] Multi-timeframe signals

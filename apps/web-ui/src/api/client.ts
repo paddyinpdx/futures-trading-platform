@@ -1,0 +1,126 @@
+import type { Position, PositionsPnL, Trade, Alert, SystemStatus, OptionsStatus, DailyReport } from './types'
+import { toast } from 'sonner'
+
+class KeryxAPI {
+  private baseURL: string
+
+  constructor() {
+    // In development, use the proxy configured in vite.config.ts
+    // In production, API is served from the same origin
+    this.baseURL = import.meta.env.DEV ? '/api' : ''
+  }
+
+  private async request<T>(path: string, options?: RequestInit, showToast = false): Promise<T> {
+    const url = `${this.baseURL}${path}`
+
+    try {
+      const response = await fetch(url, {
+        ...options,
+        headers: {
+          'Content-Type': 'application/json',
+          ...options?.headers,
+        },
+      })
+
+      if (!response.ok) {
+        const errorMsg = `HTTP ${response.status}: ${response.statusText}`
+        if (showToast) {
+          toast.error(`Request failed: ${errorMsg}`)
+        }
+        throw new Error(errorMsg)
+      }
+
+      const data = await response.json()
+      return data
+    } catch (error) {
+      console.error(`API request failed: ${path}`, error)
+      if (showToast && error instanceof Error) {
+        toast.error(`Error: ${error.message}`)
+      }
+      throw error
+    }
+  }
+
+  // System Status
+  async getStatus(): Promise<SystemStatus> {
+    return this.request('/status')
+  }
+
+  async getOptionsStatus(): Promise<OptionsStatus> {
+    return this.request('/options/status')
+  }
+
+  // Positions
+  async getPositions(): Promise<Position[]> {
+    return this.request('/positions')
+  }
+
+  async getPositionsPnL(): Promise<PositionsPnL> {
+    return this.request('/positions/pnl')
+  }
+
+  // Trades
+  async getTrades(): Promise<Trade[]> {
+    return this.request('/trades')
+  }
+
+  async closeTrade(tradeId: string): Promise<void> {
+    await this.request(`/trades/${tradeId}/close`, { method: 'POST' }, true)
+    toast.success('Trade closed successfully')
+  }
+
+  async closeAllTrades(): Promise<any> {
+    const result = await this.request<any>('/trades/close-all', { method: 'POST' }, true)
+    toast.success(`Closed ${result.count || 0} trade(s)`)
+    return result
+  }
+
+  async updateTradeMode(tradeId: string, mode: string): Promise<void> {
+    await this.request(`/trades/${tradeId}/mode`, {
+      method: 'PATCH',
+      body: JSON.stringify({ mode }),
+    }, true)
+    toast.success(`Mode changed to ${mode}`)
+  }
+
+  async openTradeFromAlert(alertId: string): Promise<Trade> {
+    return this.request(`/trades/from-alert/${alertId}`, { method: 'POST' })
+  }
+
+  // Alerts
+  async getAlerts(limit = 100, offset = 0, alertType?: string): Promise<Alert[]> {
+    let path = `/alerts?limit=${limit}&offset=${offset}`
+    if (alertType) {
+      path += `&alert_type=${alertType}`
+    }
+    return this.request(path)
+  }
+
+  // Reports
+  async getReport(date?: string): Promise<DailyReport> {
+    const path = date ? `/report?date=${date}` : '/report'
+    return this.request(path)
+  }
+
+  async triggerEOD(): Promise<DailyReport> {
+    return this.request('/eod', { method: 'POST' })
+  }
+
+  // Backtest
+  async runBacktest(config: any): Promise<any> {
+    return this.request('/backtest', {
+      method: 'POST',
+      body: JSON.stringify(config),
+    })
+  }
+
+  // Reset
+  async reset(timestamp: number): Promise<void> {
+    return this.request('/reset', {
+      method: 'POST',
+      body: JSON.stringify({ timestamp }),
+    })
+  }
+}
+
+export const api = new KeryxAPI()
