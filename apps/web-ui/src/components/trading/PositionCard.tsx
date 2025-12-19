@@ -46,8 +46,10 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
   const entryTime = formatTime(position.opened_at)
 
   // Current stop loss value (either pending or saved)
-  const currentStopLoss = pendingStopLoss !== null ? pendingStopLoss : (position.stop_loss || 0)
-  const hasChanges = pendingStopLoss !== null && pendingStopLoss !== position.stop_loss
+  // When breakeven is triggered, treat it as 0% not the stored value
+  const baseStopLoss = position.breakeven_triggered ? 0 : (position.stop_loss || 0)
+  const currentStopLoss = pendingStopLoss !== null ? pendingStopLoss : baseStopLoss
+  const hasChanges = pendingStopLoss !== null && pendingStopLoss !== baseStopLoss
 
   const handleClose = async () => {
     try {
@@ -74,7 +76,9 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
   }
 
   const adjustStopLoss = (delta: number) => {
-    const current = pendingStopLoss !== null ? pendingStopLoss : (position.stop_loss || 0)
+    // When breakeven is triggered, treat current stop as 0%, not the stored stop_loss value
+    const baseStop = position.breakeven_triggered ? 0 : (position.stop_loss || 0)
+    const current = pendingStopLoss !== null ? pendingStopLoss : baseStop
     const newStop = Math.max(5, Math.min(100, current + delta))
     if (newStop !== current) {
       setPendingStopLoss(newStop)
@@ -86,7 +90,9 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
 
     setAdjustingStop(true)
     try {
-      await api.updateStopLoss(position.id, pendingStopLoss)
+      const previousStop = baseStopLoss
+      const action = pendingStopLoss < previousStop ? 'raised' : 'lowered'
+      await api.updateStopLoss(position.id, pendingStopLoss, action)
       setPendingStopLoss(null)
       onClose?.() // Trigger refresh
     } catch (error) {
@@ -202,27 +208,28 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
                 <div className="flex items-center gap-1">
                   <button
                     onClick={() => adjustStopLoss(-5)}
-                    disabled={adjustingStop || currentStopLoss <= 5}
+                    disabled={adjustingStop || currentStopLoss <= 5 || (position.breakeven_triggered && !hasChanges)}
                     className="h-5 w-5 rounded text-xs hover:bg-muted disabled:opacity-30 disabled:cursor-not-allowed"
-                    title="Tighten stop (less loss)"
+                    title="Raise stop (tighter, less loss)"
                   >
-                    −
+                    ↑
                   </button>
                   <span className={`font-medium ${
                     hasChanges ? 'text-yellow-500' :
                     position.breakeven_triggered ? 'text-blue-500' :
                     'text-red-500'
                   }`}>
-                    {position.breakeven_triggered ? 'BE (0%)' :
+                    {hasChanges ? `-${currentStopLoss}%` :
+                     position.breakeven_triggered ? 'BE (0%)' :
                      currentStopLoss ? `-${currentStopLoss}%` : 'None'}
                   </span>
                   <button
                     onClick={() => adjustStopLoss(5)}
                     disabled={adjustingStop || currentStopLoss >= 100}
                     className="h-5 w-5 rounded text-xs hover:bg-muted disabled:opacity-30 disabled:cursor-not-allowed"
-                    title="Widen stop (more loss)"
+                    title="Lower stop (wider, more loss)"
                   >
-                    +
+                    ↓
                   </button>
                   {hasChanges && (
                     <>

@@ -1086,13 +1086,13 @@ async def update_trade_stop_loss(trade_id: str, request: Request):
     if trade["status"] != "open":
         return {"error": "Trade is not open", "status": trade["status"]}
 
-    # Update stop loss
+    # Update stop loss and clear breakeven flag (manual adjustment overrides BE)
     await db_pool.execute(
-        "UPDATE trades SET stop_loss_pct = $1 WHERE id = $2",
+        "UPDATE trades SET stop_loss_pct = $1, breakeven_triggered = false WHERE id = $2",
         new_stop_loss, trade_uuid
     )
 
-    log_info(f"Trade {trade_id} stop loss changed to {new_stop_loss}%", "⚙️")
+    log_info(f"Trade {trade_id} stop loss changed to {new_stop_loss}% (BE cleared)", "⚙️")
 
     return {
         "status": "ok",

@@ -90,12 +90,13 @@ class KeryxAPI {
     toast.success(`Mode changed to ${mode}`)
   }
 
-  async updateStopLoss(tradeId: string, stopLossPct: number): Promise<void> {
+  async updateStopLoss(tradeId: string, stopLossPct: number, action?: string): Promise<void> {
     await this.request(`/trades/${tradeId}/stop-loss`, {
       method: 'PATCH',
       body: JSON.stringify({ stop_loss_pct: stopLossPct }),
     }, true)
-    toast.success(`Stop loss updated to ${stopLossPct}%`)
+    const actionText = action || 'updated'
+    toast.success(`Stop loss ${actionText} to -${stopLossPct}%`)
   }
 
   async openTradeFromAlert(alertId: string): Promise<Trade> {
