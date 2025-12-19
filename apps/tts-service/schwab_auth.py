@@ -57,20 +57,32 @@ def load_tokens() -> Optional[dict]:
 
 
 def save_tokens(tokens: dict):
-    """Save tokens to file with metadata."""
+    """Save tokens to file with metadata in schwab-py format."""
     try:
         path = Path(TOKEN_FILE)
         path.parent.mkdir(parents=True, exist_ok=True)
-        
-        # Add metadata
-        tokens["saved_at"] = datetime.now().isoformat()
-        tokens["expires_at"] = (
-            datetime.now() + timedelta(seconds=tokens.get("expires_in", 1800))
+
+        now = datetime.now()
+
+        # schwab-py expects this exact structure:
+        # {
+        #   "creation_timestamp": <float>,
+        #   "token": { <OAuth data> }
+        # }
+        token_file = {
+            "creation_timestamp": now.timestamp(),  # Required by schwab-py
+            "token": tokens  # Wrap OAuth data in 'token' key
+        }
+
+        # Add our own metadata for convenience (not used by schwab-py)
+        token_file["saved_at"] = now.isoformat()
+        token_file["expires_at"] = (
+            now + timedelta(seconds=tokens.get("expires_in", 1800))
         ).isoformat()
-        
+
         with open(path, 'w') as f:
-            json.dump(tokens, f, indent=2)
-        
+            json.dump(token_file, f, indent=2)
+
         logger.info(f"Tokens saved to {path}")
     except Exception as e:
         logger.error(f"Failed to save tokens: {e}")
@@ -79,12 +91,15 @@ def save_tokens(tokens: dict):
 
 def get_access_token() -> Optional[str]:
     """Get current access token, refreshing if needed."""
-    tokens = load_tokens()
-    if not tokens:
+    token_file = load_tokens()
+    if not token_file:
         return None
-    
+
+    # Extract OAuth data from wrapped format
+    tokens = token_file.get("token", {})
+
     # Check if expired
-    expires_at = tokens.get("expires_at")
+    expires_at = token_file.get("expires_at")
     if expires_at:
         exp_time = datetime.fromisoformat(expires_at)
         if datetime.now() > exp_time - timedelta(minutes=5):
@@ -92,9 +107,9 @@ def get_access_token() -> Optional[str]:
             logger.info("Access token expired, refreshing...")
             new_tokens = refresh_tokens(tokens.get("refresh_token"))
             if new_tokens:
-                return new_tokens.get("access_token")
+                return new_tokens.get("token", {}).get("access_token")
             return None
-    
+
     return tokens.get("access_token")
 
 
@@ -264,17 +279,19 @@ async def schwab_status():
             "message": "Schwab API credentials not configured. Set SCHWAB_CLIENT_ID and SCHWAB_CLIENT_SECRET environment variables."
         }
 
-    tokens = load_tokens()
+    token_file = load_tokens()
 
-    if not tokens:
+    if not token_file:
         return {
             "authenticated": False,
             "credentials_configured": True,
             "message": "No tokens found. Visit /schwab/login to authenticate."
         }
 
-    expires_at = tokens.get("expires_at")
-    saved_at = tokens.get("saved_at")
+    # Extract OAuth data from wrapped format
+    tokens = token_file.get("token", {})
+    expires_at = token_file.get("expires_at")
+    saved_at = token_file.get("saved_at")
 
     is_expired = False
     if expires_at:
@@ -294,24 +311,120 @@ async def schwab_status():
 @router.post("/refresh")
 async def schwab_refresh():
     """Manually trigger a token refresh."""
-    tokens = load_tokens()
-    
-    if not tokens or "refresh_token" not in tokens:
+    token_file = load_tokens()
+
+    if not token_file:
+        raise HTTPException(
+            status_code=400,
+            detail="No tokens found. Visit /schwab/login to authenticate."
+        )
+
+    tokens = token_file.get("token", {})
+    if "refresh_token" not in tokens:
         raise HTTPException(
             status_code=400,
             detail="No refresh token available. Visit /schwab/login to authenticate."
         )
-    
-    new_tokens = refresh_tokens(tokens["refresh_token"])
-    
-    if not new_tokens:
+
+    new_token_file = refresh_tokens(tokens["refresh_token"])
+
+    if not new_token_file:
         raise HTTPException(status_code=500, detail="Token refresh failed")
-    
+
     return {
         "success": True,
-        "expires_at": new_tokens.get("expires_at"),
+        "expires_at": new_token_file.get("expires_at"),
         "message": "Tokens refreshed successfully"
     }
+
+
+@router.get("/health")
+async def schwab_health():
+    """
+    Health check endpoint - verifies Schwab API connectivity.
+
+    Tests:
+    1. Token exists and is valid
+    2. Can make API calls to Schwab
+
+    Returns health status and SPX price if connected.
+    """
+    # Check if credentials configured
+    if not SCHWAB_CLIENT_ID or not SCHWAB_CLIENT_SECRET:
+        return {
+            "status": "error",
+            "authenticated": False,
+            "api_connected": False,
+            "message": "Schwab credentials not configured"
+        }
+
+    # Check if token exists
+    token_file = load_tokens()
+    if not token_file:
+        return {
+            "status": "error",
+            "authenticated": False,
+            "api_connected": False,
+            "message": "No token found. Re-authentication required."
+        }
+
+    # Check if token expired
+    expires_at = token_file.get("expires_at")
+    if expires_at:
+        is_expired = datetime.now() > datetime.fromisoformat(expires_at)
+        if is_expired:
+            return {
+                "status": "warning",
+                "authenticated": True,
+                "api_connected": False,
+                "message": "Token expired. Will auto-refresh on next API call."
+            }
+
+    # Try a simple API call to verify connectivity
+    try:
+        import requests
+        access_token = get_access_token()
+        if not access_token:
+            return {
+                "status": "error",
+                "authenticated": False,
+                "api_connected": False,
+                "message": "Failed to get access token"
+            }
+
+        # Try to get SPX quote
+        response = requests.get(
+            "https://api.schwabapi.com/marketdata/v1/quotes",
+            params={"symbols": "$SPX"},
+            headers={"Authorization": f"Bearer {access_token}"},
+            timeout=5
+        )
+
+        if response.status_code == 200:
+            data = response.json()
+            spx_price = data.get("$SPX", {}).get("quote", {}).get("lastPrice")
+            return {
+                "status": "healthy",
+                "authenticated": True,
+                "api_connected": True,
+                "spx_price": spx_price,
+                "message": "Schwab API connected successfully"
+            }
+        else:
+            return {
+                "status": "error",
+                "authenticated": True,
+                "api_connected": False,
+                "message": f"API call failed with status {response.status_code}"
+            }
+
+    except Exception as e:
+        return {
+            "status": "error",
+            "authenticated": True,
+            "api_connected": False,
+            "message": f"API connection test failed: {str(e)}"
+        }
 
 
 # =============================================================================

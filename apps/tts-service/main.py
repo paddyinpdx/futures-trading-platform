@@ -1068,12 +1068,14 @@ async def get_option_quotes(ticker: str = "SPX", price: float = None, direction:
 
     try:
         # Get option chain for the direction
+        # Note: Schwab API requires $ prefix for indices
+        symbol = f"${ticker}" if not ticker.startswith("$") else ticker
         contract_type = "CALL" if direction == "bullish" else "PUT"
         chain = trading_engine.schwab_client.get_option_chain(
-            symbol=ticker,
+            symbol=symbol,
             contract_type=contract_type,
             strike_count=5,  # Get 5 strikes around ATM
-            include_quotes=True
+            include_underlying_quote=True
         )
 
         if not chain:

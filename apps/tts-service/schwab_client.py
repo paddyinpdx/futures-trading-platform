@@ -92,9 +92,29 @@ class SchwabClient:
 
         self._client = None
         self._last_underlying_price = None
+        self._token_mtime = None  # Track token file modification time
+
+    def reload_client(self):
+        """Force reload of Schwab client (e.g., after token refresh)."""
+        logger.info("🔄 Reloading Schwab client...")
+        self._client = None
+        self._token_mtime = None
+        self._ensure_client()
 
     def _ensure_client(self):
-        """Lazy initialization of Schwab API client."""
+        """Lazy initialization of Schwab API client with auto-reload on token change."""
+        # Check if token file was modified since last load
+        try:
+            import os.path
+            if os.path.exists(self.token_path):
+                current_mtime = os.path.getmtime(self.token_path)
+                if self._token_mtime and current_mtime > self._token_mtime:
+                    logger.info("🔄 Token file updated, reloading client...")
+                    self._client = None
+                self._token_mtime = current_mtime
+        except Exception as e:
+            logger.warning(f"Could not check token file mtime: {e}")
+
         if self._client is not None:
             return
 
@@ -147,10 +167,10 @@ class SchwabClient:
 
     def get_option_chain(
         self,
-        symbol: str = "SPX",
+        symbol: str = "$SPX",
         contract_type: str = "ALL",
         strike_count: int = 30,
-        include_quotes: bool = True,
+        include_underlying_quote: bool = True,
         from_date: date = None,
         to_date: date = None,
     ) -> Dict:
@@ -158,10 +178,10 @@ class SchwabClient:
         Get 0DTE option chain for SPX.
 
         Args:
-            symbol: Underlying symbol (default SPX)
+            symbol: Underlying symbol (default $SPX for index)
             contract_type: "CALL", "PUT", or "ALL"
             strike_count: Number of strikes around ATM
-            include_quotes: Include quote data
+            include_underlying_quote: Include underlying quote data
             from_date: Start date for expirations (default today)
             to_date: End date for expirations (default today)
 
@@ -176,11 +196,24 @@ class SchwabClient:
             to_date = date.today()
 
         try:
+            # Convert string to enum
+            if isinstance(contract_type, str):
+                contract_type_map = {
+                    "CALL": client.Client.Options.ContractType.CALL,
+                    "PUT": client.Client.Options.ContractType.PUT,
+                    "ALL": client.Client.Options.ContractType.ALL,
+                }
+                contract_type_enum = contract_type_map.get(contract_type.upper())
+                if not contract_type_enum:
+                    raise ValueError(f"Invalid contract_type: {contract_type}")
+            else:
+                contract_type_enum = contract_type
+
             response = self._client.get_option_chain(
                 symbol,
-                contract_type=client.Client.Options.ContractType(contract_type),
+                contract_type=contract_type_enum,
                 strike_count=strike_count,
-                include_quotes=include_quotes,
+                include_underlying_quote=include_underlying_quote,
                 from_date=from_date,
                 to_date=to_date,
             )

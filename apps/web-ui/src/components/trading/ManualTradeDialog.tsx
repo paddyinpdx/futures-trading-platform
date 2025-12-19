@@ -232,14 +232,12 @@ export function ManualTradeDialog({ open, onOpenChange }: ManualTradeDialogProps
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Open Manual Trade</DialogTitle>
-          <DialogDescription>
-            <div className="flex items-center gap-2 mt-1">
-              <span className="text-xs px-2 py-0.5 rounded-full bg-muted border">
-                SPX: ${currentPrice?.toFixed(2) ?? '—'}
-              </span>
-              <span className="text-xs text-muted-foreground">DTE0</span>
-            </div>
-          </DialogDescription>
+          <div className="flex items-center gap-2 mt-1">
+            <span className="text-xs px-2 py-0.5 rounded-full bg-muted border">
+              SPX: ${currentPrice?.toFixed(2) ?? '—'}
+            </span>
+            <span className="text-xs text-muted-foreground">DTE0</span>
+          </div>
         </DialogHeader>
 
         <div className="space-y-6 py-4">

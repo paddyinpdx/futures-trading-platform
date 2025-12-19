@@ -119,6 +119,10 @@ class KeryxAPI {
     return this.request('/schwab/status')
   }
 
+  async getSchwabHealth(): Promise<{ status: string; authenticated: boolean; api_connected: boolean; spx_price?: number; message: string }> {
+    return this.request('/schwab/health')
+  }
+
   getSchwabLoginUrl(): string {
     return `${this.baseURL}/schwab/login`
   }
