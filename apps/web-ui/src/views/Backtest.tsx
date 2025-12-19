@@ -30,6 +30,84 @@ interface BacktestResult {
   skipped_signals?: any[]
 }
 
+// Helper function to colorize trade log entries
+function colorizeTradeLog(log: string) {
+  const parts: { text?: string; className?: string; tags?: string[] }[] = []
+  let remaining = log
+
+  // Extract time (first part before action)
+  const timeMatch = remaining.match(/^(\d{2}:\d{2})\s+/)
+  if (timeMatch) {
+    parts.push({ text: timeMatch[1] + ' ', className: 'text-muted-foreground' })
+    remaining = remaining.slice(timeMatch[0].length)
+  }
+
+  // Match action (OPEN/CLOSE/SKIP)
+  const actionMatch = remaining.match(/^(OPEN|CLOSE|SKIP)\s+/)
+  if (actionMatch) {
+    const action = actionMatch[1]
+    const color = action === 'OPEN' ? 'text-blue-400' : action === 'CLOSE' ? 'text-orange-400' : 'text-yellow-400'
+    parts.push({ text: action + ' ', className: `font-bold ${color}` })
+    remaining = remaining.slice(actionMatch[0].length)
+  }
+
+  // Match option type (CALL/PUT) or direction (BULLISH/BEARISH)
+  const typeMatch = remaining.match(/^(CALL|PUT|BULLISH|BEARISH)\s+/)
+  if (typeMatch) {
+    const type = typeMatch[1]
+    const color = type === 'CALL' || type === 'BULLISH' ? 'text-green-400' : 'text-red-400'
+    parts.push({ text: type + ' ', className: `font-semibold ${color}` })
+    remaining = remaining.slice(typeMatch[0].length)
+  }
+
+  // Match everything up to tags or exit reason
+  const beforeTagsMatch = remaining.match(/^(.*?), tags: \[(.+?)\](.*)$/)
+  if (beforeTagsMatch) {
+    parts.push({ text: beforeTagsMatch[1] })
+    // Extract tags
+    const tagsStr = beforeTagsMatch[2]
+    const tags = tagsStr.split(',').map(t => t.trim().replace(/['"]/g, ''))
+    parts.push({ tags })
+    remaining = beforeTagsMatch[3]
+  } else {
+    // No tags, match everything up to exit reason or P&L
+    const beforeReasonMatch = remaining.match(/^(.*?)\s+-\s+/)
+    if (beforeReasonMatch) {
+      parts.push({ text: beforeReasonMatch[1] + ' - ' })
+      remaining = remaining.slice(beforeReasonMatch[0].length)
+    }
+  }
+
+  // Match exit reason
+  const reasonMatch = remaining.match(/^(direction_change|stop_loss|profit_target|breakeven|eod_close|runner_partial)\s+/)
+  if (reasonMatch) {
+    const reason = reasonMatch[1]
+    const color = reason === 'profit_target' ? 'text-green-400' :
+                  reason === 'stop_loss' ? 'text-red-400' :
+                  'text-cyan-400'
+    parts.push({ text: reason + ' ', className: `font-medium ${color}` })
+    remaining = remaining.slice(reasonMatch[0].length)
+  }
+
+  // Match P&L percentage
+  const pnlMatch = remaining.match(/\(([+-]\d+%)\)/)
+  if (pnlMatch) {
+    const pnl = pnlMatch[1]
+    const color = pnl.startsWith('+') ? 'text-green-400' : 'text-red-400'
+    const before = remaining.slice(0, pnlMatch.index)
+    parts.push({ text: before })
+    parts.push({ text: '(' + pnl + ')', className: `font-bold ${color}` })
+    remaining = remaining.slice((pnlMatch.index || 0) + pnlMatch[0].length)
+  }
+
+  // Add any remaining text
+  if (remaining && remaining.trim()) {
+    parts.push({ text: remaining })
+  }
+
+  return parts
+}
+
 export function Backtest() {
   const [availableDates, setAvailableDates] = useState<AvailableDate[]>([])
   const [selectedDate, setSelectedDate] = useState<string>('')
@@ -236,11 +314,31 @@ export function Backtest() {
                 <CardContent>
                   {result.trade_log && result.trade_log.length > 0 ? (
                     <div className="space-y-1 max-h-96 overflow-y-auto font-mono text-sm">
-                      {result.trade_log.map((log, idx) => (
-                        <div key={idx} className="py-1 border-b border-border/30 last:border-0">
-                          {log}
-                        </div>
-                      ))}
+                      {result.trade_log.map((log, idx) => {
+                        const parts = colorizeTradeLog(log)
+                        return (
+                          <div key={idx} className="py-1 border-b border-border/30 last:border-0 flex flex-wrap items-center gap-1">
+                            {parts.map((part, i) => {
+                              if (part.tags) {
+                                return (
+                                  <span key={i} className="inline-flex gap-1 flex-wrap">
+                                    {part.tags.map((tag, j) => (
+                                      <Badge key={j} variant="secondary" className="text-xs font-normal">
+                                        {tag}
+                                      </Badge>
+                                    ))}
+                                  </span>
+                                )
+                              }
+                              return (
+                                <span key={i} className={part.className}>
+                                  {part.text}
+                                </span>
+                              )
+                            })}
+                          </div>
+                        )
+                      })}
                     </div>
                   ) : (
                     <div className="text-muted-foreground text-sm">No trade log available</div>
@@ -261,14 +359,16 @@ export function Backtest() {
                         .map(([tag, stats]) => {
                           const winRate = stats.count > 0 ? (stats.wins / stats.count) * 100 : 0
                           return (
-                            <div key={tag} className="flex items-center justify-between p-2 bg-muted/30 rounded">
+                            <div key={tag} className="flex items-center justify-between p-3 bg-muted/30 rounded gap-3">
                               <div className="flex-1">
-                                <div className="font-medium text-sm">{tag}</div>
-                                <div className="text-xs text-muted-foreground">
+                                <Badge variant="secondary" className="text-sm font-normal mb-1">
+                                  {tag}
+                                </Badge>
+                                <div className="text-xs text-muted-foreground mt-1">
                                   {stats.count} trades • {stats.wins}/{stats.count} wins ({winRate.toFixed(0)}%)
                                 </div>
                               </div>
-                              <div className={`font-bold ${stats.total_pnl >= 0 ? 'text-green-500' : 'text-red-500'}`}>
+                              <div className={`font-bold text-lg ${stats.total_pnl >= 0 ? 'text-green-500' : 'text-red-500'}`}>
                                 {stats.total_pnl >= 0 ? '+' : ''}${stats.total_pnl.toFixed(0)}
                               </div>
                             </div>
