@@ -16,7 +16,7 @@ import certifi
 
 WS_URL = "ws://localhost:8001"
 WEBHOOK_URL = "https://alerts.keryx.io/webhook/alert"
-CONFIG_FILE = Path(__file__).parent / "../../voice-config.yml"
+CONFIG_FILE = Path(__file__).parent / "../../config/voice.yml"
 
 DAY_MAP = {
     "mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6

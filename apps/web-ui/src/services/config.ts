@@ -57,8 +57,8 @@ class ConfigService {
 
   async load(): Promise<VoiceConfig> {
     try {
-      log('Loading voice-config.yml...')
-      const response = await fetch('/voice-config.yml')
+      log('Loading config/voice.yml...')
+      const response = await fetch('/config/voice.yml')
       const text = await response.text()
       const raw = yaml.load(text) as any
 
