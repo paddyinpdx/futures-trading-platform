@@ -65,7 +65,11 @@ docker-compose logs -f tts-service
 
 ### 4. Configure TradingView Alerts
 
-Set webhook URL in TradingView: `http://YOUR_IP:8001/webhook/alert`
+Set webhook URL in TradingView: `http://YOUR_IP:8000/webhook/alert`
+
+**Port Configuration:**
+- Port 8000: FastAPI HTTP server (webhooks, API endpoints)
+- Port 8001: WebSocket server (audio + real-time updates)
 
 **Signal Alert Example (from PB Reversals):**
 ```
@@ -128,7 +132,7 @@ npm install
 npm run dev
 ```
 
-The dashboard will be available at `http://localhost:5173` with hot reload enabled. The Vite dev server proxies API requests to `http://localhost:8001`.
+The dashboard will be available at `http://localhost:5173` with hot reload enabled. The Vite dev server proxies API requests to `http://localhost:8000` and connects to WebSocket on port 8001.
 
 ### Production Build
 
@@ -215,7 +219,7 @@ Dashboard will be available at your Keryx base URL (e.g., `https://keryx.io/`). 
 - Verify TTS service is generating audio (check backend logs)
 
 **API requests failing:**
-- Development: Vite proxy should forward `/api/*` to `http://localhost:8001`
+- Development: Vite proxy should forward `/api/*` to `http://localhost:8000`
 - Production: Verify StaticFiles mount comes after all API routes
 - Check browser network tab for CORS or 404 errors
 
@@ -324,7 +328,7 @@ See [SCHWAB_SETUP.md](SCHWAB_SETUP.md) for detailed instructions:
 
 ```bash
 # Check Schwab client status
-curl http://localhost:8001/options/status
+curl http://localhost:8000/options/status
 
 # Should show:
 # {
@@ -554,7 +558,7 @@ FVG|MES1!|bull|6050.25|6045.00
 6. **Expiration**: Set to "Open-ended" or your preferred duration
 7. **Alert actions**:
    - Enable "Webhook URL"
-   - Enter your Keryx webhook endpoint: `http://localhost:8001/webhook/alert`
+   - Enter your Keryx webhook endpoint: `http://localhost:8000/webhook/alert`
 8. **Alert name**: Use indicator name for easy identification (e.g., "Keryx - MA")
 
 ### Alert Frequency
@@ -712,7 +716,7 @@ trading:
 #### Change Trade Mode
 Change the management mode of an open trade.
 ```bash
-curl -X PATCH http://localhost:8001/trades/{trade_id}/mode \
+curl -X PATCH http://localhost:8000/trades/{trade_id}/mode \
   -H "Content-Type: application/json" \
   -d '{"mode": "trailing"}'
 ```
@@ -729,7 +733,7 @@ curl -X PATCH http://localhost:8001/trades/{trade_id}/mode \
 
 #### Get Available Modes
 ```bash
-curl http://localhost:8001/status
+curl http://localhost:8000/status
 ```
 
 Returns `available_modes` in the response.
