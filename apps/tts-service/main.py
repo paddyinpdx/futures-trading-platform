@@ -1969,6 +1969,49 @@ async def get_positions_pnl():
     }
 
 
+@app.get("/backtest/available-dates")
+async def get_backtest_available_dates(days: int = 60):
+    """
+    Get dates that have sufficient data for backtesting.
+    Returns dates with both price snapshots and signal alerts.
+    """
+    await get_db_pool()
+
+    if not trading_engine:
+        return {"error": "Trading engine not initialized"}
+
+    tz = trading_engine.tz
+
+    # Query dates with both price snapshots AND signals
+    dates = await db_pool.fetch("""
+        SELECT
+            DATE(p.timestamp AT TIME ZONE $1) as date,
+            COUNT(DISTINCT CASE WHEN a.alert_type = 'signal' THEN a.id END) as signal_count,
+            COUNT(DISTINCT p.timestamp) as price_count
+        FROM price_snapshots p
+        LEFT JOIN alerts a
+            ON DATE(p.timestamp AT TIME ZONE $1) = DATE(a.timestamp AT TIME ZONE $1)
+            AND a.ticker = 'SPX'
+        WHERE p.ticker = 'SPX'
+            AND p.timestamp >= NOW() - INTERVAL '1 day' * $2
+        GROUP BY DATE(p.timestamp AT TIME ZONE $1)
+        HAVING COUNT(DISTINCT p.timestamp) >= 10  -- At least 10 price points
+            AND COUNT(DISTINCT CASE WHEN a.alert_type = 'signal' THEN a.id END) >= 1  -- At least 1 signal
+        ORDER BY date DESC
+    """, str(tz), days)
+
+    return {
+        "available_dates": [
+            {
+                "date": row["date"].isoformat(),
+                "signal_count": row["signal_count"],
+                "price_snapshots": row["price_count"]
+            }
+            for row in dates
+        ]
+    }
+
+
 @app.post("/backtest")
 async def backtest_day(params: dict):
     """
