@@ -1183,7 +1183,9 @@ async def get_positions():
         positions.append({
             "id": str(trade["id"]),
             "opened_at": trade["opened_at"].isoformat(),
-            "type": trade["option_type"],
+            "ticker": trade.get("ticker", "SPX"),
+            "direction": trade.get("direction", "bullish" if trade["option_type"] == "call" else "bearish"),
+            "option_type": trade["option_type"],
             "strike": float(trade["strike"]),
             "entry_price": float(trade["entry_price"]),
             "entry_option_price": entry_option,
@@ -1199,7 +1201,9 @@ async def get_positions():
             "stop_loss": float(trade["stop_loss_pct"]) if trade["stop_loss_pct"] is not None else None,
             "breakeven_triggered": trade.get("breakeven_triggered", False),
             "management_mode": trade.get("management_mode"),
-            "is_live": trade.get("is_live", False)
+            "is_live": trade.get("is_live", False),
+            "tags": trade.get("tags", ""),
+            "confidence": float(trade.get("confidence", 0))
         })
 
     return {
