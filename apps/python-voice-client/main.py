@@ -16,7 +16,7 @@ import certifi
 
 WS_URL = "ws://localhost:8001"
 WEBHOOK_URL = "https://alerts.keryx.io/webhook/alert"
-CONFIG_FILE = Path(__file__).parent / "config.yml"
+CONFIG_FILE = Path(__file__).parent / "../../voice-config.yml"
 
 DAY_MAP = {
     "mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6
@@ -239,6 +239,12 @@ async def listen_and_play():
                 while True:
                     full_payload = await websocket.recv()
 
+                    # Check if this is a JSON message (for web UI) or binary audio
+                    if isinstance(full_payload, str) or (isinstance(full_payload, bytes) and full_payload[0:1] == b'{'):
+                        # JSON message - ignore (meant for web UI)
+                        continue
+
+                    # Binary audio message
                     header_len = struct.unpack('>I', full_payload[:4])[0]
                     header_bytes = full_payload[4:4 + header_len]
                     audio_bytes = full_payload[4 + header_len:]
