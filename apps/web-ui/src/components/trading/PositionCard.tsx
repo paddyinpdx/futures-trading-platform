@@ -37,6 +37,29 @@ function formatTime(timestamp: string): string {
   return date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })
 }
 
+function calculateProgressPct(
+  currentPrice: number,
+  stopPrice: number,
+  targetPrice: number,
+  optionType: string
+): number {
+  // Calculate where current price is between stop and target
+  // For calls: target > entry > stop
+  // For puts: stop > entry > target
+
+  if (optionType === 'call') {
+    // Call: price rises toward target
+    const range = targetPrice - stopPrice
+    const progress = currentPrice - stopPrice
+    return Math.max(0, Math.min(100, (progress / range) * 100))
+  } else {
+    // Put: price falls toward target
+    const range = stopPrice - targetPrice
+    const progress = stopPrice - currentPrice
+    return Math.max(0, Math.min(100, (progress / range) * 100))
+  }
+}
+
 export function PositionCard({ position, onClose, isClosed = false }: PositionCardProps) {
   const [changing, setChanging] = useState(false)
   const [adjustingStop, setAdjustingStop] = useState(false)
@@ -415,6 +438,81 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
               )}
             </div>
           </div>
+
+          {/* SPX Price Targets Section (for spx_price mode) */}
+          {position.target_mode === 'spx_price' && !isClosed && position.current_price && (
+            <div className="border-t pt-3 space-y-2">
+              <div className="text-xs font-semibold text-muted-foreground">SPX Price Targets</div>
+
+              {/* Current SPX */}
+              <div className="flex justify-between text-sm">
+                <span className="text-muted-foreground">Current SPX</span>
+                <span className="font-mono font-medium">${position.current_price.toFixed(2)}</span>
+              </div>
+
+              {/* Profit Target */}
+              {position.spx_profit_target && (
+                <div className="flex justify-between text-sm">
+                  <span className="text-muted-foreground">Target</span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-green-500">
+                      ${position.spx_profit_target.toFixed(2)}
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      ({position.option_type === 'call' ? '↑' : '↓'}
+                      {Math.abs(position.spx_profit_target - position.current_price).toFixed(1)} pts)
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Stop Loss */}
+              {position.spx_stop_loss && (
+                <div className="flex justify-between text-sm">
+                  <span className="text-muted-foreground">Stop</span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-red-500">
+                      ${position.spx_stop_loss.toFixed(2)}
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      ({position.option_type === 'call' ? '↓' : '↑'}
+                      {Math.abs(position.spx_stop_loss - position.current_price).toFixed(1)} pts)
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Progress Bar (Stop → Entry → Target) */}
+              {position.spx_stop_loss && position.spx_profit_target && (
+                <div className="mt-2">
+                  <div className="h-2 bg-muted rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-red-500 via-yellow-500 to-green-500"
+                      style={{
+                        width: `${calculateProgressPct(
+                          position.current_price,
+                          position.spx_stop_loss,
+                          position.spx_profit_target,
+                          position.option_type
+                        )}%`
+                      }}
+                    />
+                  </div>
+                  <div className="flex justify-between text-xs text-muted-foreground mt-1">
+                    <span>Stop</span>
+                    <span>Entry</span>
+                    <span>Target</span>
+                  </div>
+                </div>
+              )}
+
+              {position.spx_profit_target === null && (
+                <div className="text-xs text-muted-foreground italic">
+                  Runner mode - no fixed target
+                </div>
+              )}
+            </div>
+          )}
 
           {isClosed ? (
             <div className="text-sm">

@@ -38,6 +38,13 @@ export function ManualTradeDialog({ open, onOpenChange }: ManualTradeDialogProps
   const [accounts, setAccounts] = useState<any[]>([])
   const [loadingAccounts, setLoadingAccounts] = useState(false)
 
+  // SPX price management
+  const [targetMode, setTargetMode] = useState<'spx_price' | 'option_pct'>('spx_price')
+  const [spxProfitTarget, setSpxProfitTarget] = useState<string>('')
+  const [spxStopLoss, setSpxStopLoss] = useState<string>('')
+  const [breakevenMode, setBreakevenMode] = useState<'option_pct' | 'spx_price'>('option_pct')
+  const [spxBreakevenPrice, setSpxBreakevenPrice] = useState<string>('')
+
   // Fetch accounts when dialog opens
   useEffect(() => {
     const fetchAccounts = async () => {
@@ -91,6 +98,37 @@ export function ManualTradeDialog({ open, onOpenChange }: ManualTradeDialogProps
   const handleFinalConfirm = async () => {
     if (!currentPrice) return
 
+    // Validate SPX inputs if in spx_price mode
+    if (targetMode === 'spx_price') {
+      if (!spxStopLoss) {
+        toast.error('Stop loss required for SPX price mode')
+        return
+      }
+
+      const stopVal = parseFloat(spxStopLoss)
+      const targetVal = spxProfitTarget ? parseFloat(spxProfitTarget) : null
+
+      if (direction === 'bullish') {
+        if (stopVal >= currentPrice) {
+          toast.error('For calls, stop must be below current price')
+          return
+        }
+        if (targetVal && targetVal <= currentPrice) {
+          toast.error('For calls, target must be above current price')
+          return
+        }
+      } else {
+        if (stopVal <= currentPrice) {
+          toast.error('For puts, stop must be above current price')
+          return
+        }
+        if (targetVal && targetVal >= currentPrice) {
+          toast.error('For puts, target must be below current price')
+          return
+        }
+      }
+    }
+
     setSubmitting(true)
     try {
       await api.openManualTrade({
@@ -99,6 +137,11 @@ export function ManualTradeDialog({ open, onOpenChange }: ManualTradeDialogProps
         direction,
         price: currentPrice,
         confidence,
+        target_mode: targetMode,
+        spx_profit_target: spxProfitTarget ? parseFloat(spxProfitTarget) : undefined,
+        spx_stop_loss: spxStopLoss ? parseFloat(spxStopLoss) : undefined,
+        breakeven_mode: breakevenMode,
+        spx_breakeven_price: spxBreakevenPrice ? parseFloat(spxBreakevenPrice) : undefined,
       })
       toast.success(
         `${direction === 'bullish' ? 'Call' : 'Put'} trade opened on ${ticker} via ${account} at $${currentPrice.toFixed(2)}`
@@ -110,6 +153,11 @@ export function ManualTradeDialog({ open, onOpenChange }: ManualTradeDialogProps
       setConfidence(75)
       setTicker('SPX')
       setAccount('Demo')
+      setTargetMode('spx_price')
+      setSpxProfitTarget('')
+      setSpxStopLoss('')
+      setBreakevenMode('option_pct')
+      setSpxBreakevenPrice('')
     } catch (error) {
       console.error('Failed to open manual trade:', error)
       toast.error('Failed to open trade')
@@ -445,6 +493,144 @@ export function ManualTradeDialog({ open, onOpenChange }: ManualTradeDialogProps
               <span>100%</span>
             </div>
           </div>
+
+          {/* Target Mode Toggle */}
+          <div>
+            <label className="text-sm font-medium mb-2 block">Trade Management Mode</label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setTargetMode('spx_price')}
+                className={`py-3 px-4 rounded-md border-2 font-medium transition-all ${
+                  targetMode === 'spx_price'
+                    ? 'border-primary bg-primary/10 text-primary'
+                    : 'border-border bg-background hover:bg-muted'
+                }`}
+              >
+                SPX Price Levels
+              </button>
+              <button
+                type="button"
+                onClick={() => setTargetMode('option_pct')}
+                className={`py-3 px-4 rounded-md border-2 font-medium transition-all ${
+                  targetMode === 'option_pct'
+                    ? 'border-primary bg-primary/10 text-primary'
+                    : 'border-border bg-background hover:bg-muted'
+                }`}
+              >
+                Option % Gains
+              </button>
+            </div>
+            <div className="text-xs text-muted-foreground mt-1">
+              {targetMode === 'spx_price'
+                ? 'Exit when SPX hits price levels (easier to watch on charts)'
+                : 'Exit when option gains/loses % value (legacy mode)'}
+            </div>
+          </div>
+
+          {/* SPX Price Inputs (conditional) */}
+          {targetMode === 'spx_price' && (
+            <div className="space-y-4 border-t pt-4">
+              {/* Current Price Reference */}
+              <div className="bg-muted p-3 rounded">
+                <div className="text-xs text-muted-foreground mb-1">Current SPX</div>
+                <div className="text-lg font-mono font-semibold">${currentPrice?.toFixed(2) || '—'}</div>
+              </div>
+
+              {/* Profit Target (optional) */}
+              <div>
+                <label className="text-sm font-medium mb-2 block">
+                  Profit Target (SPX Price) <span className="text-xs text-muted-foreground">Optional</span>
+                </label>
+                <input
+                  type="number"
+                  step="0.25"
+                  value={spxProfitTarget}
+                  onChange={(e) => setSpxProfitTarget(e.target.value)}
+                  placeholder={direction === 'bullish'
+                    ? `e.g., ${currentPrice ? (currentPrice + 25).toFixed(2) : '—'} (+25 pts)`
+                    : `e.g., ${currentPrice ? (currentPrice - 25).toFixed(2) : '—'} (-25 pts)`}
+                  className="w-full px-3 py-2 border rounded font-mono"
+                />
+                <div className="text-xs text-muted-foreground mt-1">
+                  {direction === 'bullish'
+                    ? '↑ Call exits when SPX rises to this price'
+                    : '↓ Put exits when SPX falls to this price'}
+                </div>
+              </div>
+
+              {/* Stop Loss (required) */}
+              <div>
+                <label className="text-sm font-medium mb-2 block">
+                  Stop Loss (SPX Price) <span className="text-xs text-red-500">Required</span>
+                </label>
+                <input
+                  type="number"
+                  step="0.25"
+                  value={spxStopLoss}
+                  onChange={(e) => setSpxStopLoss(e.target.value)}
+                  placeholder={direction === 'bullish'
+                    ? `e.g., ${currentPrice ? (currentPrice - 15).toFixed(2) : '—'} (-15 pts)`
+                    : `e.g., ${currentPrice ? (currentPrice + 15).toFixed(2) : '—'} (+15 pts)`}
+                  className="w-full px-3 py-2 border rounded font-mono"
+                />
+                <div className="text-xs text-muted-foreground mt-1">
+                  {direction === 'bullish'
+                    ? '↓ Call exits when SPX falls to this price'
+                    : '↑ Put exits when SPX rises to this price'}
+                </div>
+              </div>
+
+              {/* Quick Presets */}
+              <div>
+                <label className="text-xs text-muted-foreground mb-2 block">Quick Set:</label>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (currentPrice) {
+                        const dir = direction === 'bullish' ? 1 : -1
+                        setSpxProfitTarget((currentPrice + (25 * dir)).toFixed(2))
+                        setSpxStopLoss((currentPrice - (15 * dir)).toFixed(2))
+                      }
+                    }}
+                    className="px-2 py-1 text-xs border rounded hover:bg-muted"
+                  >
+                    ±25 / ∓15
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (currentPrice) {
+                        const dir = direction === 'bullish' ? 1 : -1
+                        setSpxProfitTarget((currentPrice + (50 * dir)).toFixed(2))
+                        setSpxStopLoss((currentPrice - (25 * dir)).toFixed(2))
+                      }
+                    }}
+                    className="px-2 py-1 text-xs border rounded hover:bg-muted"
+                  >
+                    ±50 / ∓25
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (currentPrice) {
+                        const dir = direction === 'bullish' ? 1 : -1
+                        setSpxProfitTarget('')
+                        setSpxStopLoss((currentPrice - (30 * dir)).toFixed(2))
+                      }
+                    }}
+                    className="px-2 py-1 text-xs border rounded hover:bg-muted"
+                  >
+                    Runner ∓30
+                  </button>
+                </div>
+                <div className="text-xs text-muted-foreground mt-1">
+                  ± means in profit direction, ∓ means against
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Trade Details */}
           <div className="bg-muted rounded-md p-4 space-y-2 text-sm">

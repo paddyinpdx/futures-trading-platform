@@ -27,6 +27,12 @@ export interface Position {
   confidence: number
   original_confidence: number
   price_source: string
+  // SPX price management fields
+  target_mode: 'spx_price' | 'option_pct'
+  spx_profit_target?: number | null
+  spx_stop_loss?: number | null
+  breakeven_mode: 'spx_price' | 'option_pct'
+  spx_breakeven_price?: number | null
 }
 
 export interface PositionsPnL {
