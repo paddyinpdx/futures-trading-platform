@@ -1,5 +1,5 @@
 -- ============================================================================
--- ENRICHED BACKTEST DEMO DATA - Triggers All Enrichment Rules
+-- QUALIFIED BACKTEST DEMO DATA - Triggers All Signal Qualification Rules
 -- ============================================================================
 -- Creates demo data for Dec 10, 2025 with signals positioned to trigger:
 --   - bias_aligned / bias_opposed
@@ -50,7 +50,7 @@ INSERT INTO price_snapshots (ticker, price, source, timestamp) VALUES
   ('SPX', 6837.00, 'indicator', '2025-12-10 12:58:00-08');
 
 -- ============================================================================
--- LEVELS (Positioned to trigger enrichment)
+-- LEVELS (Positioned to trigger qualification)
 -- ============================================================================
 -- VWAP trending up, below price (bullish bias)
 INSERT INTO levels (ticker, name, price, source, display_name, timestamp) VALUES
@@ -94,7 +94,7 @@ INSERT INTO zones (ticker, name, top_price, bottom_price, timestamp) VALUES
   ('MES1', 'supply', 6847.00, 6843.00, '2025-12-10 09:00:00-08');
 
 -- ============================================================================
--- SIGNAL ALERTS (Positioned to trigger enrichment tags)
+-- SIGNAL ALERTS (Positioned to trigger qualification tags)
 -- ============================================================================
 
 -- Signal 1: Bullish near support (6827) + bias_aligned + in FVG
@@ -128,7 +128,7 @@ INSERT INTO alerts (ticker, source, message, direction, confidence, price, alert
 -- ============================================================================
 -- SUMMARY
 -- ============================================================================
--- Expected enrichment tags:
+-- Expected qualification tags:
 --   ✅ bias_aligned:bullish (most bullish signals)
 --   ✅ near_support (signal at 6827)
 --   ✅ confluence:4+ (signals at 6833, 6845)

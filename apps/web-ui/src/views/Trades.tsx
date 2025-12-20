@@ -14,7 +14,7 @@ import { formatPrice } from '@/lib/utils'
 
 // Format tags for tooltip display
 const formatTags = (tags: string | null | undefined) => {
-  if (!tags) return 'No enrichment applied'
+  if (!tags) return 'No qualification applied'
 
   const tagList = tags.split(',').map(tag => {
     const [name, ...rest] = tag.trim().split(':')
@@ -82,7 +82,7 @@ export function Trades() {
     return `${minutes}m`
   }
 
-  const enrichmentTags = selectedTrade ? formatTags(selectedTrade.tags) : null
+  const qualificationTags = selectedTrade ? formatTags(selectedTrade.tags) : null
 
   return (
     <TooltipProvider>
@@ -316,12 +316,12 @@ export function Trades() {
                           </span>
                         </TooltipTrigger>
                         <TooltipContent className="max-w-xs bg-blue-500 text-black border-blue-600">
-                          {typeof enrichmentTags === 'string' ? (
-                            <p className="text-sm">{enrichmentTags}</p>
-                          ) : enrichmentTags ? (
+                          {typeof qualificationTags === 'string' ? (
+                            <p className="text-sm">{qualificationTags}</p>
+                          ) : qualificationTags ? (
                             <div className="space-y-1">
-                              <p className="font-semibold text-xs mb-2">Enrichment Tags:</p>
-                              {enrichmentTags.map((tag, idx) => (
+                              <p className="font-semibold text-xs mb-2">Qualification Tags:</p>
+                              {qualificationTags.map((tag, idx) => (
                                 <div key={idx} className="text-xs">
                                   <span className="font-medium capitalize">{tag.name}</span>
                                   {tag.details && <span className="text-white ml-1">({tag.details})</span>}
@@ -329,7 +329,7 @@ export function Trades() {
                               ))}
                             </div>
                           ) : (
-                            <p className="text-sm">No enrichment applied</p>
+                            <p className="text-sm">No qualification applied</p>
                           )}
                         </TooltipContent>
                       </Tooltip>

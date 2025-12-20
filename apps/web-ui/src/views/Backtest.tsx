@@ -131,8 +131,8 @@ export function Backtest() {
   const [profitTarget, setProfitTarget] = useState<number | null>(null)
   const [stopLoss, setStopLoss] = useState<number>(30)
 
-  // Enrichment overrides
-  const [showEnrichment, setShowEnrichment] = useState(false)
+  // Signal qualification overrides
+  const [showQualification, setShowQualification] = useState(false)
   const [biasAligned, setBiasAligned] = useState<number>(10)
   const [biasOpposed, setBiasOpposed] = useState<number>(-15)
   const [nearSupport, setNearSupport] = useState<number>(15)
@@ -141,7 +141,7 @@ export function Backtest() {
   const [intoResistance, setIntoResistance] = useState<number>(-20)
   const [confluenceBonus, setConfluenceBonus] = useState<number>(5)
   const [fvgBonus, setFvgBonus] = useState<number>(10)
-  const [minEnrichmentBoost, setMinEnrichmentBoost] = useState<number>(0)
+  const [minQualificationBoost, setMinQualificationBoost] = useState<number>(0)
 
 
   // Custom signals
@@ -246,8 +246,9 @@ export function Backtest() {
               if (stopLoss !== 30) requestBody.stop_loss_pct = stopLoss
             }
 
-            // Add enrichment overrides
-            if (showEnrichment) {
+            // Add signal qualification overrides
+            // Note: config key is still 'enrichment' for backwards compatibility
+            if (showQualification) {
               requestBody.enrichment = {
                 bias_adjustment: {
                   aligned: biasAligned,
@@ -265,7 +266,7 @@ export function Backtest() {
                 fvg: {
                   in_zone_bonus: fvgBonus
                 },
-                min_enrichment_boost: minEnrichmentBoost
+                min_qualification_boost: minQualificationBoost
               }
             }
 
@@ -316,8 +317,9 @@ export function Backtest() {
           if (stopLoss !== 30) requestBody.stop_loss_pct = stopLoss
         }
 
-        // Add enrichment overrides
-        if (showEnrichment) {
+        // Add signal qualification overrides
+        // Note: config key is still 'enrichment' for backwards compatibility
+        if (showQualification) {
           requestBody.enrichment = {
             bias_adjustment: {
               aligned: biasAligned,
@@ -335,7 +337,7 @@ export function Backtest() {
             fvg: {
               in_zone_bonus: fvgBonus
             },
-            min_enrichment_boost: minEnrichmentBoost
+            min_qualification_boost: minQualificationBoost
           }
         }
 
@@ -565,17 +567,17 @@ export function Backtest() {
                 </div>
               )}
 
-              {/* Enrichment Settings Toggle */}
+              {/* Signal Qualification Settings Toggle */}
               <div className="border-t pt-4">
                 <button
-                  onClick={() => setShowEnrichment(!showEnrichment)}
+                  onClick={() => setShowQualification(!showQualification)}
                   className="text-sm text-blue-500 hover:text-blue-600 mb-2"
                   disabled={loading}
                 >
-                  {showEnrichment ? '▼' : '▶'} Enrichment Settings
+                  {showQualification ? '▼' : '▶'} Signal Qualification Settings
                 </button>
 
-                {showEnrichment && (
+                {showQualification && (
                   <div className="space-y-3 pl-4 border-l-2 border-border">
                     {/* Bias Adjustment */}
                     <div className="space-y-2">
@@ -678,26 +680,26 @@ export function Backtest() {
                       </div>
                     </div>
 
-                    {/* Minimum Enrichment Boost Filter */}
+                    {/* Minimum Qualification Boost Filter */}
                     <div className="space-y-2 border-t pt-2">
                       <div className="text-xs font-semibold text-muted-foreground">Filtering</div>
                       <div>
-                        <label className="text-xs mb-1 block">Min Total Enrichment Boost</label>
+                        <label className="text-xs mb-1 block">Min Total Qualification Boost</label>
                         <div className="flex items-center gap-2">
                           <input
                             type="range"
                             min="0"
                             max="30"
                             step="5"
-                            value={minEnrichmentBoost}
-                            onChange={(e) => setMinEnrichmentBoost(Number(e.target.value))}
+                            value={minQualificationBoost}
+                            onChange={(e) => setMinQualificationBoost(Number(e.target.value))}
                             className="flex-1"
                             disabled={loading}
                           />
-                          <span className="text-xs font-mono w-8">{minEnrichmentBoost}</span>
+                          <span className="text-xs font-mono w-8">{minQualificationBoost}</span>
                         </div>
                         <div className="text-xs text-muted-foreground mt-1">
-                          Skip trades with less than +{minEnrichmentBoost} total boost
+                          Skip trades with less than +{minQualificationBoost} total boost
                         </div>
                       </div>
                     </div>
@@ -942,7 +944,7 @@ export function Backtest() {
                         <div className="font-semibold">{result.params.max_open_trades}</div>
                       </div>
                       <div>
-                        <div className="text-muted-foreground">Enrichment</div>
+                        <div className="text-muted-foreground">Qualification</div>
                         <div className="font-semibold">
                           {result.params.enrichment?.enabled ? (
                             <span className="text-green-500">Min {result.params.enrichment.min_confidence}%</span>

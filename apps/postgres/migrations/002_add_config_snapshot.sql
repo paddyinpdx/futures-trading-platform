@@ -16,7 +16,7 @@ CREATE INDEX IF NOT EXISTS idx_trades_config_snapshot ON trades USING GIN (confi
 -- Backfill existing trades with NULL (config unknown)
 -- Future trades will have config captured at open time
 
-COMMENT ON COLUMN trades.config_snapshot IS 'Snapshot of trading and enrichment config at trade open time';
+COMMENT ON COLUMN trades.config_snapshot IS 'Snapshot of trading and signal qualification config at trade open time';
 
 -- Example config_snapshot structure:
 -- {

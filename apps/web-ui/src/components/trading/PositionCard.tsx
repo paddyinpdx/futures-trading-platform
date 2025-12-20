@@ -165,7 +165,7 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
 
   // Format tags for tooltip display
   const formatTags = (tags: string | null | undefined) => {
-    if (!tags) return 'No enrichment applied'
+    if (!tags) return 'No qualification applied'
 
     const tagList = tags.split(',').map(tag => {
       const [name, ...rest] = tag.trim().split(':')
@@ -178,7 +178,7 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
     return tagList
   }
 
-  const enrichmentTags = formatTags(position.tags)
+  const qualificationTags = formatTags(position.tags)
 
   return (
     <TooltipProvider>
@@ -287,12 +287,12 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
                     </span>
                   </TooltipTrigger>
                   <TooltipContent className="max-w-xs bg-blue-500 text-black border-blue-600">
-                    {typeof enrichmentTags === 'string' ? (
-                      <p className="text-sm">{enrichmentTags}</p>
+                    {typeof qualificationTags === 'string' ? (
+                      <p className="text-sm">{qualificationTags}</p>
                     ) : (
                       <div className="space-y-1">
-                        <p className="font-semibold text-xs mb-2">Enrichment Tags:</p>
-                        {enrichmentTags.map((tag, idx) => (
+                        <p className="font-semibold text-xs mb-2">Qualification Tags:</p>
+                        {qualificationTags.map((tag, idx) => (
                           <div key={idx} className="text-xs">
                             <span className="font-medium capitalize">{tag.name}</span>
                             {tag.details && <span className="text-white ml-1">({tag.details})</span>}

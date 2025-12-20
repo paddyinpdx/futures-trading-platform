@@ -25,7 +25,7 @@ Keryx features a clean, modular architecture with shared trading logic:
 Shared Modules:
 ├─ pnl_calculator.py      → P&L calculations
 ├─ exit_checker.py        → Exit condition logic (breakeven, trailing, etc.)
-└─ signal_qualifier.py    → Signal enrichment and confidence scoring
+└─ signal_qualifier.py    → Signal qualification and confidence scoring
 
 Core Components:
 ├─ TradeManager           → Live trading (uses shared modules)
@@ -45,7 +45,7 @@ See `apps/tts-service/REFACTOR_SUMMARY.md` for complete refactoring details.
 
 - **Web Dashboard**: React-based UI with real-time monitoring and trade management
 - **Signal Reception**: Webhook endpoint for TradingView alerts
-- **Signal Enrichment**: Confidence scoring using market context (levels, zones, patterns)
+- **Signal Qualification**: Confidence scoring using market context (levels, zones, patterns)
 - **TTS Alerts**: Spoken alerts via Kokoro TTS (browser and CLI)
 - **Schwab Integration**: Real-time 0DTE SPX option pricing and live order execution
 - **0DTE Simulation**: Realistic option price simulation with time decay (fallback mode)
@@ -224,7 +224,7 @@ Dashboard will be available at your Keryx base URL (e.g., `https://keryx.io/`). 
 **Alert Filtering:**
 - Use dropdown to focus on specific alert types
 - "Signals Only" shows actionable trade alerts
-- Levels/Zones show enrichment data from KDLI/FVG
+- Levels/Zones show qualification data from KDLI/FVG
 
 **Keyboard Shortcuts:**
 - `Cmd/Ctrl + R` - Refresh current view
@@ -413,11 +413,11 @@ Record outcome
 
 ## Ticker Mapping & Level Correlation
 
-Keryx intelligently maps signal tickers to the appropriate ticker for level lookups, ensuring accurate enrichment regardless of which instrument generates the signal.
+Keryx intelligently maps signal tickers to the appropriate ticker for level lookups, ensuring accurate qualification regardless of which instrument generates the signal.
 
 ### How Ticker Mapping Works
 
-When a signal arrives (e.g., SPX reversal from PBR indicator), the enrichment engine automatically maps it to the correct ticker for level/zone lookups:
+When a signal arrives (e.g., SPX reversal from PBR indicator), the signal qualifier automatically maps it to the correct ticker for level/zone lookups:
 
 ```python
 def map_ticker_for_levels(signal_ticker: str) -> str:
@@ -442,23 +442,23 @@ def map_ticker_for_levels(signal_ticker: str) -> str:
 
 **High Correlation:** SPX and ES/MES move in near-perfect lockstep (correlation ~1.0), making MES levels directly applicable to SPX trading.
 
-**Consistent Data Source:** All key levels (VWAP, Market Profile, settlement, etc.) come from the same instrument, ensuring consistency in enrichment logic.
+**Consistent Data Source:** All key levels (VWAP, Market Profile, settlement, etc.) come from the same instrument, ensuring consistency in qualification logic.
 
 ### Practical Example
 
 **Your Setup:**
 - PBR indicator on SPX 5m chart generates reversal signals
 - KDLI/MPL indicators on MES1 chart track levels (VWAP, POC, settlement)
-- Enrichment engine receives: `"SPX reversal at 6050, confidence 75"`
+- Signal qualifier receives: `"SPX reversal at 6050, confidence 75"`
 
 **What Happens:**
 1. Signal ticker = `SPX`
-2. Enrichment maps: `SPX → MES1`
+2. Qualifier maps: `SPX → MES1`
 3. Looks up MES1 levels from database (VWAP: 6048, POC: 6045, etc.)
-4. Enriches confidence based on proximity to MES1 levels
-5. Opens SPX option trade using enriched confidence
+4. Adjusts confidence based on proximity to MES1 levels
+5. Opens SPX option trade using qualified confidence
 
-**Result:** SPX signals are enriched using MES volume-based levels, combining the best of both instruments.
+**Result:** SPX signals are qualified using MES volume-based levels, combining the best of both instruments.
 
 ### Supported Mappings
 

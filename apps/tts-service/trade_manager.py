@@ -75,10 +75,10 @@ class TradeManager:
         self.default_mode = config.get("default_mode", "runner")
         self.modes = config.get("modes", {})
 
-        # Initialize enrichment engine
-        # Note: enrichment config should be in the same config dict under 'enrichment' key
-        enrichment_config = config.get("enrichment", {"enabled": False})
-        self.enrichment = SignalQualifier(enrichment_config, self.tz)
+        # Initialize signal qualifier
+        # Note: config key is still 'enrichment' for backwards compatibility
+        qualifier_config = config.get("enrichment", {"enabled": False})
+        self.qualifier = SignalQualifier(qualifier_config, self.tz)
 
         data_source = "LIVE" if self.schwab_clients else "SIM"
         trading_mode = "REAL ORDERS" if self.live_trading else "SIMULATED"
@@ -86,7 +86,7 @@ class TradeManager:
         log_info(f"TradeManager initialized: {data_source} pricing, {trading_mode}, "
                  f"accounts={account_count}, active={self.trading_config.active_account_name}, "
                  f"min_confidence={config.get('min_confidence')}, default_mode={self.default_mode}, "
-                 f"enrichment={'ON' if self.enrichment.enabled else 'OFF'}")
+                 f"signal_qualifier={'ON' if self.qualifier.enabled else 'OFF'}")
 
     def _parse_time(self, time_str: str) -> time:
         """Parse HH:MM string to time object."""
@@ -371,19 +371,19 @@ class TradeManager:
         if self.is_past_eod_close():
             return {"action": "skip", "reason": "past EOD close time", "alert_id": str(alert_id)}
 
-        # Run enrichment if enabled
-        enriched_confidence = alert.get("confidence", 0) or 0
-        enrichment_tags = []
+        # Run signal qualification if enabled
+        qualified_confidence = alert.get("confidence", 0) or 0
+        qualification_tags = []
 
-        if self.enrichment.enabled:
-            # Get levels and zones for enrichment
+        if self.qualifier.enabled:
+            # Get levels and zones for signal qualification
             ticker = alert.get("ticker", "SPX")
             levels = await get_latest_levels_async(self.db, ticker)
             fvg_zones = await get_active_fvg_zones(self.db, ticker)
             current_price = float(alert.get("price", 0))
 
-            # Process through enrichment engine
-            enrichment_result = self.enrichment.process(
+            # Process through signal qualifier
+            qualification_result = self.qualifier.process(
                 signal={
                     "direction": alert.get("direction"),
                     "confidence": alert.get("confidence", 50),
@@ -394,27 +394,27 @@ class TradeManager:
                 fvg_zones=fvg_zones
             )
 
-            # Check if enrichment says skip
-            if enrichment_result.action == "skip":
-                log_debug(f"Signal skipped by enrichment: {enrichment_result.skip_reason}")
+            # Check if qualifier says skip
+            if qualification_result.action == "skip":
+                log_debug(f"Signal skipped by qualifier: {qualification_result.skip_reason}")
                 return {
                     "action": "skip",
-                    "reason": enrichment_result.skip_reason,
+                    "reason": qualification_result.skip_reason,
                     "alert_id": str(alert_id),
-                    "enrichment": enrichment_result.to_dict()
+                    "qualification": qualification_result.to_dict()
                 }
 
-            enriched_confidence = enrichment_result.confidence
-            enrichment_tags = enrichment_result.tags
-            log_info(f"Enrichment: {alert.get('confidence', 0)} → {enriched_confidence}, tags: {enrichment_tags}")
+            qualified_confidence = qualification_result.confidence
+            qualification_tags = qualification_result.tags
+            log_info(f"Signal qualification: {alert.get('confidence', 0)} → {qualified_confidence}, tags: {qualification_tags}")
         else:
-            # Enrichment disabled - check raw confidence
+            # Signal qualification disabled - check raw confidence
             min_confidence = self.config.get("min_confidence", 75)
-            if enriched_confidence < min_confidence:
-                log_debug(f"Signal confidence {enriched_confidence} < threshold {min_confidence}")
+            if qualified_confidence < min_confidence:
+                log_debug(f"Signal confidence {qualified_confidence} < threshold {min_confidence}")
                 return {
                     "action": "skip",
-                    "reason": f"confidence {enriched_confidence} < {min_confidence}",
+                    "reason": f"confidence {qualified_confidence} < {min_confidence}",
                     "alert_id": str(alert_id)
                 }
 
@@ -427,7 +427,7 @@ class TradeManager:
                 "alert_id": str(alert_id)
             }
 
-        trade = await self.open_trade(alert_id, alert, enriched_confidence, enrichment_tags)
+        trade = await self.open_trade(alert_id, alert, qualified_confidence, qualification_tags)
         return {
             "action": "opened",
             "trade_id": str(trade["id"]),
@@ -439,8 +439,8 @@ class TradeManager:
             self,
             alert_id: UUID,
             alert: dict,
-            enriched_confidence: int = None,
-            enrichment_tags: list = None,
+            qualified_confidence: int = None,
+            qualification_tags: list = None,
             account_name: str = None,
             ticker: str = None
     ) -> dict:
@@ -450,8 +450,8 @@ class TradeManager:
         Args:
             alert_id: Alert UUID
             alert: Alert data dict
-            enriched_confidence: Confidence after enrichment
-            enrichment_tags: List of enrichment tag strings
+            qualified_confidence: Confidence after signal qualification
+            qualification_tags: List of qualification tag strings
             account_name: Account to use (uses active account if not specified)
             ticker: Ticker to trade (uses account default or alert ticker if not specified)
         """
@@ -476,9 +476,9 @@ class TradeManager:
         entry_price = Decimal(str(alert["price"]))
         # Store original confidence from alert
         original_confidence = alert.get("confidence", 0)
-        # Use enriched confidence if provided, otherwise use raw confidence
-        confidence = enriched_confidence if enriched_confidence is not None else original_confidence
-        tags = ",".join(enrichment_tags) if enrichment_tags else ""
+        # Use qualified confidence if provided, otherwise use raw confidence
+        confidence = qualified_confidence if qualified_confidence is not None else original_confidence
+        tags = ",".join(qualification_tags) if qualification_tags else ""
         current_time = self._current_time()
 
         # Get ATM quote (returns tuple now)
@@ -561,7 +561,7 @@ class TradeManager:
             "mode_config": mode_config,
             "breakeven": self.config.get("breakeven"),
             "eod_risk_close": self.config.get("eod_risk_close"),
-            "enrichment": self.config.get("enrichment", {})
+            "enrichment": self.config.get("enrichment", {})  # Signal qualification config (legacy key name)
         }
 
         import json

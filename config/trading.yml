@@ -143,7 +143,8 @@ trading:
   announce_trades: true
   announce_report: true
 
-# Enrichment rules
+# Signal qualification rules
+# Note: config key is still 'enrichment' for backwards compatibility
 enrichment:
   enabled: true
   min_confidence: 75

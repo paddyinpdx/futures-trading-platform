@@ -2178,10 +2178,11 @@ async def backtest_day(params: dict):
         except ValueError:
             return {"error": f"Invalid date format: {date_str}"}
 
-    # Build enrichment config with overrides
-    base_enrichment_config = config.get("enrichment", {})
-    enrichment_override = params.get("enrichment", {})
-    enrichment_config = deep_merge(base_enrichment_config, enrichment_override)
+    # Build signal qualifier config with overrides
+    # Note: config key is still 'enrichment' for backwards compatibility
+    base_qualifier_config = config.get("enrichment", {})
+    qualifier_override = params.get("enrichment", {})
+    qualifier_config = deep_merge(base_qualifier_config, qualifier_override)
 
     # Select mode (from param or use default)
     trading_config = config.get("trading", {})
@@ -2197,15 +2198,15 @@ async def backtest_day(params: dict):
     stop_loss = params.get("stop_loss_pct", mode_config.get("stop_loss_pct", 30))
     max_open = params.get("max_open_trades", trading_config.get("max_open_trades", 10))
 
-    # Inject mode-specific stop/target into enrichment config (if not explicitly overridden)
+    # Inject mode-specific stop/target into qualifier config (if not explicitly overridden)
     # Note: null profit_target means "no fixed target" - use a very high value (500%) so it never hits
-    if "profit_target_pct" not in enrichment_override:
-        enrichment_config["profit_target_pct"] = profit_target if profit_target is not None else 500
-    if "stop_loss_pct" not in enrichment_override:
-        enrichment_config["stop_loss_pct"] = stop_loss if stop_loss is not None else 30
+    if "profit_target_pct" not in qualifier_override:
+        qualifier_config["profit_target_pct"] = profit_target if profit_target is not None else 500
+    if "stop_loss_pct" not in qualifier_override:
+        qualifier_config["stop_loss_pct"] = stop_loss if stop_loss is not None else 30
 
     # Debug logging
-    log_info(f"🔍 Backtest mode={mode_name}, profit_target={enrichment_config.get('profit_target_pct')}%, stop_loss={enrichment_config.get('stop_loss_pct')}%")
+    log_info(f"🔍 Backtest mode={mode_name}, profit_target={qualifier_config.get('profit_target_pct')}%, stop_loss={qualifier_config.get('stop_loss_pct')}%")
 
     be_config_base = mode_config.get("breakeven", trading_config.get("breakeven", {}))
     be_config = params.get("breakeven", be_config_base)
@@ -2220,8 +2221,8 @@ async def backtest_day(params: dict):
 
     tz = trading_engine.tz
 
-    # Create enrichment engine with merged config
-    enrichment_engine = SignalQualifier(enrichment_config, tz)
+    # Create signal qualifier with merged config
+    signal_qualifier = SignalQualifier(qualifier_config, tz)
 
     # Load signals (from custom CSV or database)
     custom_signals_csv = params.get("custom_signals")
@@ -2445,39 +2446,39 @@ async def backtest_day(params: dict):
         levels = get_levels_at(signal_time)
         active_fvgs = get_active_fvgs_at(signal_time)
 
-        # Run enrichment
-        enrichment_result = enrichment_engine.process(
+        # Run signal qualification
+        qualification_result = signal_qualifier.process(
             signal={"direction": direction, "confidence": signal["confidence"] or 50, "price": price},
             levels=levels,
             current_price=price,
             fvg_zones=active_fvgs
         )
 
-        if enrichment_result.action == "skip":
+        if qualification_result.action == "skip":
             skipped_signals.append({
                 "time": signal_time.isoformat(),
                 "direction": direction,
-                "original_confidence": enrichment_result.original_confidence,
-                "enriched_confidence": enrichment_result.confidence,
-                "reason": enrichment_result.skip_reason,
-                "tags": enrichment_result.tags
+                "original_confidence": qualification_result.original_confidence,
+                "qualified_confidence": qualification_result.confidence,
+                "reason": qualification_result.skip_reason,
+                "tags": qualification_result.tags
             })
             trade_log.append(
-                f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - {enrichment_result.skip_reason} (conf: {enrichment_result.original_confidence} -> {enrichment_result.confidence})")
+                f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - {qualification_result.skip_reason} (conf: {qualification_result.original_confidence} -> {qualification_result.confidence})")
             continue
 
-        # Apply min_enrichment_boost filter (Feature 1)
-        min_boost = enrichment_config.get("min_enrichment_boost", 0)
+        # Apply min_qualification_boost filter (Feature 1)
+        min_boost = qualifier_config.get("min_qualification_boost", 0)
         if min_boost > 0:
-            total_boost = enrichment_result.confidence - enrichment_result.original_confidence
+            total_boost = qualification_result.confidence - qualification_result.original_confidence
             if total_boost < min_boost:
                 skipped_signals.append({
                     "time": signal_time.isoformat(),
                     "direction": direction,
-                    "original_confidence": enrichment_result.original_confidence,
-                    "enriched_confidence": enrichment_result.confidence,
-                    "reason": f"min_enrichment_boost filter (+{total_boost} < +{min_boost})",
-                    "tags": enrichment_result.tags
+                    "original_confidence": qualification_result.original_confidence,
+                    "qualified_confidence": qualification_result.confidence,
+                    "reason": f"min_qualification_boost filter (+{total_boost} < +{min_boost})",
+                    "tags": qualification_result.tags
                 })
                 trade_log.append(
                     f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - min boost filter (+{total_boost} < +{min_boost})")
@@ -2487,34 +2488,34 @@ async def backtest_day(params: dict):
         tag_whitelist = params.get("tag_whitelist", [])
         if tag_whitelist:
             # Check if ANY of the trade's tags are in the whitelist
-            has_whitelisted_tag = any(tag in tag_whitelist for tag in enrichment_result.tags)
+            has_whitelisted_tag = any(tag in tag_whitelist for tag in qualification_result.tags)
             if not has_whitelisted_tag:
                 skipped_signals.append({
                     "time": signal_time.isoformat(),
                     "direction": direction,
-                    "original_confidence": enrichment_result.original_confidence,
-                    "enriched_confidence": enrichment_result.confidence,
+                    "original_confidence": qualification_result.original_confidence,
+                    "qualified_confidence": qualification_result.confidence,
                     "reason": f"tag whitelist filter (no whitelisted tags)",
-                    "tags": enrichment_result.tags
+                    "tags": qualification_result.tags
                 })
                 trade_log.append(
-                    f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - tag whitelist filter (tags: {enrichment_result.tags})")
+                    f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - tag whitelist filter (tags: {qualification_result.tags})")
                 continue
 
         # Apply tag blacklist filter (Feature 2)
         tag_blacklist = params.get("tag_blacklist", [])
         if tag_blacklist:
             # Check if ANY of the trade's tags are in the blacklist
-            has_blacklisted_tag = any(tag in tag_blacklist for tag in enrichment_result.tags)
+            has_blacklisted_tag = any(tag in tag_blacklist for tag in qualification_result.tags)
             if has_blacklisted_tag:
-                blacklisted_tags = [tag for tag in enrichment_result.tags if tag in tag_blacklist]
+                blacklisted_tags = [tag for tag in qualification_result.tags if tag in tag_blacklist]
                 skipped_signals.append({
                     "time": signal_time.isoformat(),
                     "direction": direction,
-                    "original_confidence": enrichment_result.original_confidence,
-                    "enriched_confidence": enrichment_result.confidence,
+                    "original_confidence": qualification_result.original_confidence,
+                    "qualified_confidence": qualification_result.confidence,
                     "reason": f"tag blacklist filter ({', '.join(blacklisted_tags)})",
-                    "tags": enrichment_result.tags
+                    "tags": qualification_result.tags
                 })
                 trade_log.append(
                     f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - tag blacklist filter ({', '.join(blacklisted_tags)})")
@@ -2545,7 +2546,7 @@ async def backtest_day(params: dict):
                 trade_log.append(
                     f"{signal_time.strftime('%H:%M')} CLOSE {opposite_type.upper()} {trade['strike']} - direction_change ({pnl_pct:+.0f}%)")
 
-        # Open new trade with enriched parameters
+        # Open new trade with qualified parameters
         strike = trading_engine.simulator.round_to_strike(Decimal(str(price)))
         entry_option = get_option_price(price, strike, option_type, current_time)
 
@@ -2556,17 +2557,17 @@ async def backtest_day(params: dict):
             "entry_price": price,
             "strike": float(strike),
             "entry_option": round(entry_option, 2),
-            "original_confidence": enrichment_result.original_confidence,
-            "enriched_confidence": enrichment_result.confidence,
-            "stop_loss_pct": enrichment_result.stop_loss_pct,
-            "profit_target_pct": enrichment_result.profit_target_pct,
+            "original_confidence": qualification_result.original_confidence,
+            "qualified_confidence": qualification_result.confidence,
+            "stop_loss_pct": qualification_result.stop_loss_pct,
+            "profit_target_pct": qualification_result.profit_target_pct,
             "breakeven_triggered": False,
             "max_drawdown_pct": 0,
-            "tags": enrichment_result.tags
+            "tags": qualification_result.tags
         }
         open_trades.append(trade)
         trade_log.append(
-            f"{signal_time.strftime('%H:%M')} OPEN {option_type.upper()} {strike} @ ${entry_option:.2f} (conf: {enrichment_result.original_confidence} -> {enrichment_result.confidence}, tags: {enrichment_result.tags})")
+            f"{signal_time.strftime('%H:%M')} OPEN {option_type.upper()} {strike} @ ${entry_option:.2f} (conf: {qualification_result.original_confidence} -> {qualification_result.confidence}, tags: {qualification_result.tags})")
 
     # Process price updates (same as before, but use trade-specific stop/target)
     for ts, price in price_timeline:

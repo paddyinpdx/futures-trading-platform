@@ -100,7 +100,7 @@ class SignalQualifier:
         Initialize qualification engine.
 
         Args:
-            config: Enrichment configuration dict
+            config: Signal qualification configuration dict
             tz: Timezone for time-based rules
         """
         self.config = config
@@ -154,7 +154,7 @@ class SignalQualifier:
         config = {**self.config, **(override_config or {})}
 
         if not config.get("enabled", self.enabled):
-            # Enrichment disabled - pass through with defaults
+            # Signal qualification disabled - pass through with defaults
             return SignalQualificationResult(
                 action="trade",
                 confidence=signal.get("confidence", 50),

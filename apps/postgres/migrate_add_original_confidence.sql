@@ -15,5 +15,5 @@ WHERE original_confidence IS NULL;
 SELECT
     COUNT(*) as total_trades,
     COUNT(original_confidence) as trades_with_original,
-    COUNT(CASE WHEN original_confidence != confidence THEN 1 END) as trades_with_enrichment
+    COUNT(CASE WHEN original_confidence != confidence THEN 1 END) as trades_with_qualification
 FROM trades;

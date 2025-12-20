@@ -175,7 +175,7 @@ class TestBacktestModeCharacterization:
 
 class TestSignalQualifierIntegration:
     """
-    Tests that verify SignalQualifier (EnrichmentEngine) is being used correctly.
+    Tests that verify SignalQualifier is being used correctly.
     """
 
     @pytest.mark.asyncio
