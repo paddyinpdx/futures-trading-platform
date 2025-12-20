@@ -848,3 +848,272 @@ Trades can close with the following `exit_reason` values:
 | `eod_risk` | EOD risk management (not sufficiently ITM) |
 | `settlement` | Market close / 0DTE expiry |
 | `manual` | Manually closed via API |
+
+## Backtesting
+
+Keryx includes a powerful backtesting engine that allows you to validate TradingView signals against historical options pricing data. The backtest engine uses the same shared modules (`pnl_calculator.py`, `exit_checker.py`, `signal_qualifier.py`) as live trading, ensuring consistent behavior between simulation and production.
+
+### How It Works
+
+The backtesting process:
+
+1. **Gather signals**: Collects all TradingView signals that occurred during the selected date range
+2. **Apply qualification**: Runs signals through the Signal Qualifier (or uses raw confidence if toggled)
+3. **Simulate trades**: Opens trades based on qualified signals and selected management modes
+4. **Calculate P&L**: Uses historical options pricing data to determine entry/exit prices and profits
+5. **Generate reports**: Provides detailed statistics, trade logs, and tag analysis
+
+### What Backtesting Validates
+
+✅ **Signal quality**: Whether TradingView reversal signals have predictive edge
+✅ **Trade management**: Which mode (runner, trailing, aggressive, scalper) performs best
+✅ **Win rate and risk/reward**: Realistic expectation of success rates
+✅ **Optimal settings**: Best confidence thresholds, profit targets, stop losses
+✅ **Time-of-day patterns**: When signals work best during the trading session
+✅ **Tag performance**: Which signal characteristics correlate with winning trades
+
+### Critical Limitations
+
+While backtesting is extremely valuable for strategy validation, **live trading results will differ from backtest results** due to real-world frictions:
+
+#### 1. Bid-Ask Spread
+
+**The Issue**: Historical pricing data typically shows mid-prices or last traded prices, not the actual bid-ask spread you'll encounter when trading.
+
+**Impact**:
+- You buy options at the **ASK** (higher price)
+- You sell options at the **BID** (lower price)
+- This costs you on EVERY trade
+
+**Example**: For a $5.00 option with a $0.30 spread:
+- Backtest assumes: Buy at $5.00, sell at $5.00 = breakeven
+- Reality: Buy at $5.15 (ask), sell at $4.85 (bid) = -6% loss
+
+**SPX Reality**: SPX options are highly liquid. Typical spreads:
+- ATM options: $0.10-0.30 (2-6% on a $5 option)
+- OTM options: $0.20-0.50 (4-10% on a $5 option)
+
+**Mitigation**: Add spread cost to your backtest by deducting 2-5% from each trade's P&L.
+
+#### 2. Slippage
+
+**The Issue**: Backtests assume instant fills at exact prices. Real markets don't work that way.
+
+**Impact**:
+- **Entry slippage**: Price moves away while your order fills
+- **Exit slippage**: Stop losses trigger during fast moves, fill at worse prices
+- **Partial fills**: Your order might only partially fill at the quoted price
+- **Market impact**: Large orders can move the market against you (minimal for SPX)
+
+**Example**:
+- Backtest: Stop loss at -30% triggers, exit at exactly -30%
+- Reality: Stop triggers at -30%, fills at -32% during volatile move
+
+**Mitigation**: Assume 0.5-1% additional slippage on entries and 1-2% on stop loss exits.
+
+#### 3. Signal Timing and Repainting
+
+**The Issue**: When does the signal actually generate, and does it repaint after the fact?
+
+**Critical Questions**:
+- If signal is based on candle close, can you enter on the SAME candle or must you wait for the NEXT candle?
+- Does your Pine Script indicator repaint historical signals?
+- What's the delay between signal generation and when you could realistically place an order?
+
+**Repainting Risk**: Some Pine Script indicators look perfect historically but change their signals after the fact. This makes backtests unrealistically optimistic.
+
+**Verification**:
+```pine
+// Ensure your indicator uses confirmed bars
+if barstate.isconfirmed
+    // Only generate signals on confirmed candles
+```
+
+**Mitigation**:
+- Verify indicator doesn't repaint using TradingView's replay feature
+- Assume 1-candle delay between signal and entry in backtest
+- Test on out-of-sample data (dates not used during indicator development)
+
+#### 4. Commission and Fees
+
+**The Issue**: Every trade costs money, but backtests often ignore this.
+
+**Costs Per Trade**:
+- Broker commission: $0.50-0.65 per contract per side = $1.00-1.30 round trip
+- Index options fee: ~$0.10-0.25 per contract
+- Exchange fees: ~$0.05-0.15 per contract
+- **Total**: $1.20-1.70 per contract round trip
+
+**Impact**: On a $500 option trade, $1.50 in fees = 0.3% (not huge, but adds up)
+
+**Mitigation**: Deduct $1.50 per trade from backtest P&L, or use percentage (0.3-0.5%).
+
+#### 5. Fill Certainty
+
+**The Issue**: Backtests assume 100% fill rate at your desired price.
+
+**Reality**:
+- Some limit orders won't fill if price moves away
+- Market orders can fill at worse-than-expected prices
+- During high volatility, orders may sit unfilled
+- Stop losses might not trigger exactly at your stop price
+
+**Mitigation**: Assume 95-98% fill rate, especially for limit orders near market price.
+
+#### 6. Data Quality
+
+**The Issue**: Historical options data can have gaps, stale quotes, or inaccuracies.
+
+**Considerations**:
+- Are the historical prices accurate and complete?
+- Do they represent actual tradeable prices or theoretical models?
+- Are there missing data points during volatile periods?
+- Is the timestamp precision sufficient (minute-level vs tick-level)?
+
+**Using Thetadata**: Generally high-quality data, but verify:
+- Check for gaps in the data
+- Compare prices to known reference points
+- Validate that bid-ask spreads look reasonable
+
+### Realistic Expectations
+
+**Rule of Thumb**: Live trading results are typically **10-30% worse** than backtest results due to the frictions above.
+
+**Example**:
+- Backtest shows: +$500/day average
+- Realistic live expectation: +$350-450/day
+- Conservative estimate: +$300-400/day
+
+**Why the range?**
+- SPX options are VERY liquid (better end of range)
+- Tight stops in volatile markets (worse end of range)
+- Order size matters (larger orders = more slippage)
+
+### Making Backtests More Realistic
+
+To improve backtest accuracy, account for real-world costs:
+
+```yaml
+# Add these adjustments to your backtest logic:
+
+# 1. Bid-ask spread cost (per trade)
+spread_cost_pct = 3.0  # Assume 3% round-trip cost
+
+# 2. Commission and fees (per contract)
+commission_per_trade = 1.50  # dollars
+
+# 3. Slippage adjustment
+entry_slippage_pct = 0.5   # 0.5% worse entry
+stop_slippage_pct = 1.0    # 1% worse stop loss exit
+
+# 4. Fill rate (% of trades that actually fill)
+fill_rate = 0.97  # 97% fill rate
+```
+
+**Adjusted P&L Calculation**:
+```python
+# Backtest P&L
+raw_pnl = (exit_price - entry_price) / entry_price * 100
+
+# Adjusted P&L
+adjusted_pnl = raw_pnl - spread_cost_pct - (commission / entry_price * 100)
+
+# Apply slippage
+if pnl < 0:  # Loss
+    adjusted_pnl -= stop_slippage_pct
+else:  # Win
+    adjusted_pnl -= entry_slippage_pct
+```
+
+### Backtesting Best Practices
+
+1. **Verify signal repainting**: Use TradingView replay mode to confirm signals don't change after the fact
+2. **Account for spreads**: Deduct 2-5% per trade for bid-ask spreads
+3. **Include commissions**: Add $1.50 per contract round trip
+4. **Assume realistic slippage**: 0.5-1% on entries, 1-2% on stop losses
+5. **Use out-of-sample data**: Don't backtest on the same dates used to develop your indicator
+6. **Start small live**: Begin with 1 contract to validate backtest vs reality
+7. **Track the difference**: Compare live results to backtest to calibrate expectations
+8. **Test multiple periods**: Include volatile and calm market conditions
+9. **Verify data quality**: Check for gaps, stale quotes, or suspicious prices
+10. **Conservative position sizing**: Size positions based on adjusted (pessimistic) backtest results
+
+### Historical Data Requirements
+
+For comprehensive backtesting, you'll need:
+
+**1. Historical Options Pricing**:
+- Source: [Thetadata](https://thetadata.net) (~$50/month, best option)
+- Data: SPX 0DTE option chains with bid/ask/last for each strike
+- Timeframe: At least 30 days, ideally 3-6 months
+- Resolution: Minute-level bars minimum
+
+**2. Historical Underlying Prices**:
+- Source: Included with Thetadata or free from most providers
+- Data: SPX index price (minute bars)
+- Purpose: Delta calculation and strike selection
+
+**3. Historical TradingView Signals**:
+- Source: Export from Pine Script indicator logs
+- Format: CSV with timestamp, direction, price, confidence
+- **Critical**: Verify signals don't repaint
+
+**Greeks**: Delta is actively used for strike selection in Keryx. Other Greeks (gamma, theta, vega) are stored but not used for backtesting. If using fixed strikes from TradingView signals, you likely don't need Greeks.
+
+### Getting Started with Historical Backtesting
+
+**Step 1: Acquire historical data**
+```bash
+# Sign up for Thetadata (~$50/month)
+# Download SPX options data for desired date range
+# Export to CSV or use their API
+```
+
+**Step 2: Export TradingView signals**
+```pine
+// In your Pine Script indicator
+// Add logging for historical signal export
+if bullishSignal
+    log.info(str.tostring(time) + "," + "BULL" + "," + str.tostring(close) + "," + str.tostring(confidence))
+```
+
+**Step 3: Ingest data into Keryx**
+```bash
+# Create ingestion script (future enhancement)
+python scripts/ingest_historical_data.py --start 2024-12-01 --end 2024-12-31
+```
+
+**Step 4: Run backtests**
+- Use the Backtest UI in the web dashboard
+- Select date range
+- Choose trading modes to compare
+- Adjust qualification settings
+- Review results and tag analysis
+
+**Step 5: Validate live**
+- Start with 1 contract
+- Compare live P&L to backtest expectations
+- Adjust position sizing based on actual results
+
+### What Makes Keryx's Backtesting Valuable
+
+Despite the limitations above, Keryx's backtesting is still **extremely valuable** because:
+
+✅ **Same code path**: Uses identical modules as live trading (no simulation divergence)
+✅ **Real options prices**: Uses actual historical Schwab/Thetadata prices, not theoretical models
+✅ **Sophisticated trade management**: Tests all exit rules (breakeven, trailing, time decay)
+✅ **Multi-mode comparison**: Quickly identifies which management style works best
+✅ **Tag analysis**: Reveals which signal characteristics predict winning trades
+✅ **SPX liquidity**: SPX options are highly liquid, minimizing real-world friction vs other underlyings
+
+### Bottom Line
+
+Backtesting will tell you whether your strategy has **fundamental edge**. The exact profit numbers will be optimistic, but the **relative performance** between different modes, thresholds, and settings will be accurate.
+
+Use backtesting to:
+- Identify profitable signals vs unprofitable ones
+- Optimize trade management rules
+- Set realistic profit expectations (with adjustments)
+- Build confidence before going live
+
+Then start small, track reality vs backtest, and scale up as you validate the edge.
