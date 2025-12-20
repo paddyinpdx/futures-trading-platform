@@ -103,7 +103,18 @@ CREATE TABLE IF NOT EXISTS trades (
     breakeven_triggered BOOLEAN NOT NULL DEFAULT false,
     profit_target_pct DECIMAL(5,2),
     stop_loss_pct DECIMAL(5,2) NOT NULL,
-    
+
+    -- SPX price-based targets (new: 2024-12-20)
+    target_mode VARCHAR(20) DEFAULT 'option_pct',
+    spx_profit_target DECIMAL(10,2),
+    spx_stop_loss DECIMAL(10,2),
+    breakeven_mode VARCHAR(20) DEFAULT 'option_pct',
+    spx_breakeven_price DECIMAL(10,2),
+
+    -- Constraints for mode validation
+    CONSTRAINT check_target_mode CHECK (target_mode IN ('option_pct', 'spx_price')),
+    CONSTRAINT check_breakeven_mode CHECK (breakeven_mode IN ('option_pct', 'spx_price')),
+
     -- Exit (filled when closed)
     closed_at TIMESTAMPTZ,
     exit_price DECIMAL(10,2),
@@ -124,6 +135,7 @@ CREATE TABLE IF NOT EXISTS trades (
 CREATE INDEX IF NOT EXISTS idx_trades_open ON trades (status, ticker) WHERE status = 'open';
 CREATE INDEX IF NOT EXISTS idx_trades_time ON trades (opened_at DESC);
 CREATE INDEX IF NOT EXISTS idx_trades_account ON trades (schwab_account, status);
+CREATE INDEX IF NOT EXISTS idx_trades_target_mode ON trades (target_mode, status);
 CREATE INDEX IF NOT EXISTS idx_trades_config_snapshot ON trades USING GIN (config_snapshot);
 
 -- Daily summaries

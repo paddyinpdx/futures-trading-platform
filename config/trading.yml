@@ -66,10 +66,19 @@ trading:
   modes:
     # Quick scalps - fixed target/stop
     scalper:
+      target_mode: "spx_price"  # Trade management mode (spx_price or option_pct)
+
+      # Option % targets (legacy, used when target_mode = "option_pct")
       profit_target_pct: 100
       stop_loss_pct: 50
+
+      # SPX price offsets (used when target_mode = "spx_price")
+      spx_profit_offset: 50    # +50 pts profit target
+      spx_stop_offset: -25     # -25 pts stop loss
+
       breakeven:
         enabled: false
+        mode: "option_pct"  # Breakeven mode (option_pct or spx_price)
       trailing:
         enabled: false
       time_decay:
@@ -77,12 +86,24 @@ trading:
 
     # Let winners run - no fixed target, breakeven protection
     runner:
+      target_mode: "spx_price"  # Trade management mode (spx_price or option_pct)
+
+      # Option % targets (legacy, used when target_mode = "option_pct")
       profit_target_pct: null  # No fixed target - only closes on reversal or EOD
       stop_loss_pct: 30
+
+      # SPX price offsets (used when target_mode = "spx_price")
+      spx_profit_offset: null  # Runner mode - no fixed target
+      spx_stop_offset: -30     # -30 pts stop loss
+
       breakeven:
         enabled: true
-        trigger_pct: 25
-        lock_pct: 5
+        mode: "option_pct"     # Breakeven mode (option_pct or spx_price)
+        trigger_pct: 25        # For option % mode
+        lock_pct: 5            # For option % mode
+        # For SPX price mode (if mode = "spx_price"):
+        trigger_offset: 20     # Move to BE after SPX moves +20 pts
+        lock_offset: 0         # Lock at entry price
       trailing:
         enabled: false
       time_decay:
@@ -92,12 +113,23 @@ trading:
 
     # Trail profits - lock in gains as they grow
     trailing:
+      target_mode: "spx_price"  # Trade management mode (spx_price or option_pct)
+
+      # Option % targets (legacy, used when target_mode = "option_pct")
       profit_target_pct: null
       stop_loss_pct: 30
+
+      # SPX price offsets (used when target_mode = "spx_price")
+      spx_profit_offset: null  # No fixed target for trailing mode
+      spx_stop_offset: -30     # -30 pts stop loss
+
       breakeven:
         enabled: true
-        trigger_pct: 20
-        lock_pct: 2
+        mode: "option_pct"     # Breakeven mode (option_pct or spx_price)
+        trigger_pct: 20        # For option % mode
+        lock_pct: 2            # For option % mode
+        trigger_offset: 15     # For SPX price mode
+        lock_offset: 0         # For SPX price mode
       trailing:
         enabled: true
         trigger_pct: 30   # Start trailing after 30% profit
@@ -109,12 +141,23 @@ trading:
 
     # Aggressive - tight stops, trail everything
     aggressive:
+      target_mode: "spx_price"  # Trade management mode (spx_price or option_pct)
+
+      # Option % targets (legacy, used when target_mode = "option_pct")
       profit_target_pct: null
       stop_loss_pct: 20
+
+      # SPX price offsets (used when target_mode = "spx_price")
+      spx_profit_offset: null  # No fixed target for aggressive mode
+      spx_stop_offset: -20     # -20 pts tight stop loss
+
       breakeven:
         enabled: true
-        trigger_pct: 15
-        lock_pct: 5
+        mode: "option_pct"     # Breakeven mode (option_pct or spx_price)
+        trigger_pct: 15        # For option % mode
+        lock_pct: 5            # For option % mode
+        trigger_offset: 10     # For SPX price mode
+        lock_offset: 0         # For SPX price mode
       trailing:
         enabled: true
         trigger_pct: 25
