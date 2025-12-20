@@ -1,0 +1,234 @@
+"""
+ThetaData HTTP API Client
+
+Fetches historical option quotes from local Theta Terminal instance.
+Terminal must be running on localhost:25510 (via Docker or standalone).
+"""
+
+import httpx
+from datetime import datetime, date
+from typing import List, Dict, Any, Optional
+from decimal import Decimal
+from logger import log_info, log_debug, log_error, log_warning
+
+
+class ThetaDataClient:
+    """
+    Client for ThetaData HTTP API (via Theta Terminal).
+
+    Provides historical option quotes for replay mode and backtesting.
+    """
+
+    def __init__(self, base_url: str = "http://theta-terminal:25510"):
+        """
+        Initialize ThetaData client.
+
+        Args:
+            base_url: Theta Terminal HTTP endpoint (default: docker service name)
+        """
+        self.base_url = base_url
+        self.client = httpx.AsyncClient(timeout=30.0)
+        log_info(f"ThetaDataClient initialized: {base_url}")
+
+    async def close(self):
+        """Close HTTP client."""
+        await self.client.aclose()
+
+    async def health_check(self) -> bool:
+        """
+        Check if Theta Terminal is running and accessible.
+
+        Returns:
+            True if terminal is healthy
+        """
+        try:
+            response = await self.client.get(f"{self.base_url}/v2/system/status")
+            return response.status_code == 200
+        except Exception as e:
+            log_error(f"Theta Terminal health check failed: {e}")
+            return False
+
+    async def get_option_quotes(
+        self,
+        root: str,
+        expiration: date,
+        strike: float,
+        right: str,
+        start_date: date,
+        end_date: date,
+        interval_ms: int = 0  # 0 = tick-level data
+    ) -> List[Dict[str, Any]]:
+        """
+        Fetch historical option quotes for a specific contract.
+
+        Args:
+            root: Underlying symbol (e.g., "SPX")
+            expiration: Option expiration date
+            strike: Strike price (e.g., 6000.0)
+            right: 'C' for call or 'P' for put
+            start_date: Start date (inclusive)
+            end_date: End date (inclusive)
+            interval_ms: Interval in milliseconds (0 for tick-level)
+
+        Returns:
+            List of quote dictionaries with parsed fields
+        """
+        # Convert parameters to ThetaData format
+        exp_fmt = int(expiration.strftime("%Y%m%d"))
+        strike_fmt = int(strike * 1000)  # Convert to 1/10th cent (e.g., 6000.00 -> 6000000)
+        start_fmt = int(start_date.strftime("%Y%m%d"))
+        end_fmt = int(end_date.strftime("%Y%m%d"))
+
+        # Build request
+        url = f"{self.base_url}/v2/hist/option/quote"
+        params = {
+            "root": root,
+            "exp": exp_fmt,
+            "strike": strike_fmt,
+            "right": right.upper(),
+            "start_date": start_fmt,
+            "end_date": end_fmt,
+            "ivl": interval_ms,
+            "rth": True  # Regular trading hours only
+        }
+
+        log_debug(f"Fetching option quotes: {root} {strike} {right} exp={expiration}")
+
+        try:
+            response = await self.client.get(url, params=params)
+            response.raise_for_status()
+
+            data = response.json()
+
+            # Parse response
+            if not isinstance(data, dict) or "response" not in data:
+                log_error(f"Unexpected ThetaData response format: {data}")
+                return []
+
+            quotes = []
+            for row in data["response"]:
+                # Format: [ms_of_day, bid_size, bid_exchange, bid, bid_condition,
+                #          ask_size, ask_exchange, ask, ask_condition, date]
+                if len(row) < 10:
+                    continue
+
+                quote = {
+                    "ms_of_day": row[0],
+                    "bid_size": row[1],
+                    "bid_exchange": row[2],
+                    "bid": float(row[3]) / 100 if row[3] else None,  # Convert from cents
+                    "bid_condition": row[4],
+                    "ask_size": row[5],
+                    "ask_exchange": row[6],
+                    "ask": float(row[7]) / 100 if row[7] else None,  # Convert from cents
+                    "ask_condition": row[8],
+                    "date": row[9],
+                    "mid": None
+                }
+
+                # Calculate mid price
+                if quote["bid"] and quote["ask"]:
+                    quote["mid"] = (quote["bid"] + quote["ask"]) / 2
+                elif quote["bid"]:
+                    quote["mid"] = quote["bid"]
+                elif quote["ask"]:
+                    quote["mid"] = quote["ask"]
+
+                quotes.append(quote)
+
+            log_info(f"Fetched {len(quotes)} option quotes for {root} {strike} {right}")
+            return quotes
+
+        except httpx.HTTPStatusError as e:
+            log_error(f"ThetaData API error: {e.response.status_code} - {e.response.text}")
+            return []
+        except Exception as e:
+            log_error(f"Failed to fetch option quotes: {e}")
+            return []
+
+    async def get_quote_at_time(
+        self,
+        root: str,
+        expiration: date,
+        strike: float,
+        right: str,
+        target_datetime: datetime
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Get the option quote closest to a specific datetime (for replay mode).
+
+        Args:
+            root: Underlying symbol
+            expiration: Option expiration
+            strike: Strike price
+            right: 'C' or 'P'
+            target_datetime: Target time to find quote
+
+        Returns:
+            Quote dict or None if not found
+        """
+        target_date = target_datetime.date()
+
+        # Fetch quotes for the target day
+        quotes = await self.get_option_quotes(
+            root=root,
+            expiration=expiration,
+            strike=strike,
+            right=right,
+            start_date=target_date,
+            end_date=target_date,
+            interval_ms=0  # Tick-level to find closest match
+        )
+
+        if not quotes:
+            return None
+
+        # Find quote closest to target time
+        target_ms = (
+            target_datetime.hour * 3600000 +
+            target_datetime.minute * 60000 +
+            target_datetime.second * 1000 +
+            target_datetime.microsecond // 1000
+        )
+
+        closest_quote = min(quotes, key=lambda q: abs(q["ms_of_day"] - target_ms))
+
+        # Add timestamp for convenience
+        closest_quote["timestamp"] = target_datetime
+
+        return closest_quote
+
+    def format_option_symbol(
+        self,
+        root: str,
+        expiration: date,
+        strike: float,
+        right: str
+    ) -> str:
+        """
+        Format option symbol for display/logging.
+
+        Example: SPX 241220 C 6000
+        """
+        exp_str = expiration.strftime("%y%m%d")
+        return f"{root} {exp_str} {right.upper()} {strike:.0f}"
+
+
+# Singleton instance
+_theta_client: Optional[ThetaDataClient] = None
+
+
+def get_theta_client() -> ThetaDataClient:
+    """Get or create global ThetaData client instance."""
+    global _theta_client
+    if _theta_client is None:
+        _theta_client = ThetaDataClient()
+    return _theta_client
+
+
+async def close_theta_client():
+    """Close global ThetaData client."""
+    global _theta_client
+    if _theta_client:
+        await _theta_client.close()
+        _theta_client = None
