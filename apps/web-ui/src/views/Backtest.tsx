@@ -3,6 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import { Trash2 } from 'lucide-react'
 
 interface AvailableDate {
   date: string
@@ -500,12 +501,12 @@ export function Backtest() {
               <CardTitle>Configuration</CardTitle>
             </CardHeader>
             <CardContent className="space-y-6">
-              {/* ===== STEP 1: TRADES FROM ===== */}
+              {/* ===== STEP 1: TRADES ===== */}
               <div className="relative pb-6 border-b-2 border-blue-500/20">
                 <div className="flex items-center gap-2 mb-3">
                   <div className="flex items-center justify-center w-7 h-7 rounded-full bg-blue-500 text-white text-sm font-bold shrink-0">1</div>
                   <div>
-                    <h3 className="text-sm font-semibold">Trades From</h3>
+                    <h3 className="text-sm font-semibold">Trades</h3>
                     <p className="text-xs text-muted-foreground">Select date range to determine which trades replay</p>
                   </div>
                 </div>
@@ -891,29 +892,50 @@ export function Backtest() {
                     <label className="text-sm font-medium mb-2 block">Select Modes (max 4)</label>
                     <div className="space-y-2">
                       {/* Predefined modes */}
-                      {Object.keys(modeConfigs).map((modeName) => (
-                        <div key={modeName} className="flex items-center gap-2">
-                          <input
-                            type="checkbox"
-                            id={`mode-${modeName}`}
-                            checked={selectedModes.includes(modeName)}
-                            onChange={(e) => {
-                              if (e.target.checked) {
-                                if (selectedModes.length < 4) {
-                                  setSelectedModes([...selectedModes, modeName])
+                      {Object.keys(modeConfigs).map((modeName) => {
+                        const config = modeConfigs[modeName]
+                        return (
+                          <div key={modeName} className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              id={`mode-${modeName}`}
+                              checked={selectedModes.includes(modeName)}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  if (selectedModes.length < 4) {
+                                    setSelectedModes([...selectedModes, modeName])
+                                  }
+                                } else {
+                                  setSelectedModes(selectedModes.filter(m => m !== modeName))
                                 }
-                              } else {
-                                setSelectedModes(selectedModes.filter(m => m !== modeName))
-                              }
-                            }}
-                            disabled={loading || (!selectedModes.includes(modeName) && selectedModes.length >= 4)}
-                            className="cursor-pointer disabled:cursor-not-allowed"
-                          />
-                          <label htmlFor={`mode-${modeName}`} className="text-sm cursor-pointer capitalize">
-                            {modeName}
-                          </label>
-                        </div>
-                      ))}
+                              }}
+                              disabled={loading || (!selectedModes.includes(modeName) && selectedModes.length >= 4)}
+                              className="cursor-pointer disabled:cursor-not-allowed"
+                            />
+                            <label htmlFor={`mode-${modeName}`} className="text-sm cursor-pointer capitalize flex-1">
+                              {modeName}
+                            </label>
+                            <TooltipProvider>
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-orange-500/20 text-orange-600 text-xs cursor-pointer">
+                                    i
+                                  </span>
+                                </TooltipTrigger>
+                                <TooltipContent className="bg-blue-600 text-white border-blue-600">
+                                  <div className="text-xs space-y-1">
+                                    <div><strong>Profit Target:</strong> {config.profit_target_pct !== null ? `${config.profit_target_pct}%` : 'None'}</div>
+                                    <div><strong>Stop Loss:</strong> {config.stop_loss_pct}%</div>
+                                    <div><strong>Breakeven:</strong> {config.breakeven.enabled ? `${config.breakeven.trigger_pct}% → ${config.breakeven.lock_pct}%` : 'Disabled'}</div>
+                                    <div><strong>Trailing:</strong> {config.trailing.enabled ? `${config.trailing.trigger_pct}% → ${config.trailing.trail_pct}%` : 'Disabled'}</div>
+                                    <div><strong>Time Decay:</strong> {config.time_decay.enabled ? `${config.time_decay.start_minutes}min → ${config.time_decay.final_stop_pct}%` : 'Disabled'}</div>
+                                  </div>
+                                </TooltipContent>
+                              </Tooltip>
+                            </TooltipProvider>
+                          </div>
+                        )
+                      })}
 
                       {/* Custom modes */}
                       {customModes.map((customMode) => (
@@ -934,16 +956,38 @@ export function Backtest() {
                             disabled={loading || (!selectedModes.includes(customMode.name) && selectedModes.length >= 4)}
                             className="cursor-pointer disabled:cursor-not-allowed"
                           />
-                          <label htmlFor={`mode-${customMode.name}`} className="text-sm cursor-pointer flex-1">
+                          <label htmlFor={`mode-${customMode.name}`} className="text-sm cursor-pointer flex-1 flex items-center gap-1">
                             {customMode.name} <span className="text-xs text-muted-foreground">(custom)</span>
+                            <button
+                              onClick={(e) => {
+                                e.preventDefault()
+                                deleteCustomMode(customMode.name)
+                              }}
+                              className="text-red-500 hover:text-red-600"
+                              disabled={loading}
+                              title="Delete custom mode"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
                           </label>
-                          <button
-                            onClick={() => deleteCustomMode(customMode.name)}
-                            className="text-xs text-red-500 hover:text-red-600"
-                            disabled={loading}
-                          >
-                            Delete
-                          </button>
+                          <TooltipProvider>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-orange-500/20 text-orange-600 text-xs cursor-pointer">
+                                  i
+                                </span>
+                              </TooltipTrigger>
+                              <TooltipContent className="bg-blue-600 text-white border-blue-600">
+                                <div className="text-xs space-y-1">
+                                  <div><strong>Profit Target:</strong> {customMode.profit_target_pct !== null ? `${customMode.profit_target_pct}%` : 'None'}</div>
+                                  <div><strong>Stop Loss:</strong> {customMode.stop_loss_pct}%</div>
+                                  <div><strong>Breakeven:</strong> {customMode.breakeven.enabled ? `${customMode.breakeven.trigger_pct}% → ${customMode.breakeven.lock_pct}%` : 'Disabled'}</div>
+                                  <div><strong>Trailing:</strong> {customMode.trailing.enabled ? `${customMode.trailing.trigger_pct}% → ${customMode.trailing.trail_pct}%` : 'Disabled'}</div>
+                                  <div><strong>Time Decay:</strong> {customMode.time_decay.enabled ? `${customMode.time_decay.start_minutes}min → ${customMode.time_decay.final_stop_pct}%` : 'Disabled'}</div>
+                                </div>
+                              </TooltipContent>
+                            </Tooltip>
+                          </TooltipProvider>
                         </div>
                       ))}
                     </div>
@@ -1430,6 +1474,7 @@ export function Backtest() {
                   onChange={(e) => setNewModeName(e.target.value)}
                   placeholder="e.g., My Custom Mode"
                   className="w-full p-2 border rounded bg-background"
+                  maxLength={20}
                   autoFocus
                 />
               </div>
