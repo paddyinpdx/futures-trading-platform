@@ -872,18 +872,22 @@ The backtesting process:
 ✅ **Time-of-day patterns**: When signals work best during the trading session
 ✅ **Tag performance**: Which signal characteristics correlate with winning trades
 
-### Critical Limitations
+### Understanding Backtest vs Live Performance
 
-While backtesting is extremely valuable for strategy validation, **live trading results will differ from backtest results** due to real-world frictions:
+Live trading results will differ from backtest results. It's important to understand which factors are **systematic costs** (always against you) versus which can be **neutral over time**.
 
-#### 1. Bid-Ask Spread
+#### Systematic Costs (Always Against You)
+
+These costs are unavoidable and always reduce your returns:
+
+##### 1. Bid-Ask Spread (ALWAYS A COST)
 
 **The Issue**: Historical pricing data typically shows mid-prices or last traded prices, not the actual bid-ask spread you'll encounter when trading.
 
-**Impact**:
-- You buy options at the **ASK** (higher price)
-- You sell options at the **BID** (lower price)
-- This costs you on EVERY trade
+**Why It's Systematic**:
+- You ALWAYS buy options at the **ASK** (higher price)
+- You ALWAYS sell options at the **BID** (lower price)
+- This costs you on EVERY trade, with no offsetting benefit
 
 **Example**: For a $5.00 option with a $0.30 spread:
 - Backtest assumes: Buy at $5.00, sell at $5.00 = breakeven
@@ -893,32 +897,64 @@ While backtesting is extremely valuable for strategy validation, **live trading 
 - ATM options: $0.10-0.30 (2-6% on a $5 option)
 - OTM options: $0.20-0.50 (4-10% on a $5 option)
 
-**Mitigation**: Add spread cost to your backtest by deducting 2-5% from each trade's P&L.
+**Impact**: 2-6% systematic drag per trade
 
-#### 2. Slippage
+##### 2. Commission and Fees (ALWAYS A COST)
+
+**Costs Per Trade**:
+- Broker commission: $0.50-0.65 per contract per side = $1.00-1.30 round trip
+- Index options fee: ~$0.10-0.25 per contract
+- Exchange fees: ~$0.05-0.15 per contract
+- **Total**: $1.20-1.70 per contract round trip
+
+**Impact**: On a $500 option trade, $1.50 in fees = 0.3% (not huge, but adds up)
+
+**Impact**: 0.3-0.5% systematic drag per trade
+
+#### Potentially Neutral Factors
+
+These factors can work both for and against you, potentially averaging out over time:
+
+##### 3. Slippage (CAN BE NEUTRAL WITH LIMIT ORDERS)
 
 **The Issue**: Backtests assume instant fills at exact prices. Real markets don't work that way.
 
-**Impact**:
-- **Entry slippage**: Price moves away while your order fills
-- **Exit slippage**: Stop losses trigger during fast moves, fill at worse prices
-- **Partial fills**: Your order might only partially fill at the quoted price
-- **Market impact**: Large orders can move the market against you (minimal for SPX)
+**IMPORTANT DISTINCTION - Order Type Matters**:
 
-**Example**:
-- Backtest: Stop loss at -30% triggers, exit at exactly -30%
-- Reality: Stop triggers at -30%, fills at -32% during volatile move
+**Limit Orders (Can Be Neutral)**:
+- ✅ **Favorable**: Place limit buy at $5.00, price dips to $4.95, you get filled at $4.95 (better!)
+- ❌ **Unfavorable**: Place limit buy at $5.00, price jumps to $5.10 before fill, you miss the trade
+- 🔄 **Over time**: These can roughly cancel out if you use limit orders strategically
+- **Net effect**: ~0% (neutral)
 
-**Mitigation**: Assume 0.5-1% additional slippage on entries and 1-2% on stop loss exits.
+**Market Orders (Always Negative)**:
+- You buy at ask, sell at bid, and during volatility you get worse fills
+- **Net effect**: -1-2% per trade
 
-#### 3. Signal Timing and Repainting
+**Stop Loss Orders (Usually Negative)**:
+- Stop triggers at -30%, executes as market order, fills at -32% during volatile move
+- Rarely fills better than your stop price
+- **Net effect**: -0.5-1.5% per trade
 
-**The Issue**: When does the signal actually generate, and does it repaint after the fact?
+**Strategy Impact**:
+- If you use **limit orders** for entries and normal exits: Slippage can be neutral
+- If you use **market orders**: Expect negative slippage
+- **Stop losses**: Almost always slight negative slippage (unavoidable for risk management)
 
-**Critical Questions**:
-- If signal is based on candle close, can you enter on the SAME candle or must you wait for the NEXT candle?
-- Does your Pine Script indicator repaint historical signals?
-- What's the delay between signal generation and when you could realistically place an order?
+##### 4. Signal Timing (CAN BE NEUTRAL)
+
+**The Issue**: Execution delay between signal generation and order placement.
+
+**Can Work Both Ways**:
+- ✅ **Favorable**: Price moves in your favor during delay, you get better entry
+- ❌ **Unfavorable**: Price moves against you during delay, you get worse entry
+- 🔄 **Over time**: If delay is consistent and random relative to price direction, averages to neutral
+
+**Net effect**: ~0% (neutral if delay is random)
+
+**CRITICAL EXCEPTION - Signal Repainting**:
+
+If your indicator repaints historical signals, this is NOT neutral - it's systematically optimistic.
 
 **Repainting Risk**: Some Pine Script indicators look perfect historically but change their signals after the fact. This makes backtests unrealistically optimistic.
 
@@ -931,36 +967,25 @@ if barstate.isconfirmed
 
 **Mitigation**:
 - Verify indicator doesn't repaint using TradingView's replay feature
-- Assume 1-candle delay between signal and entry in backtest
 - Test on out-of-sample data (dates not used during indicator development)
+- If uncertain, assume 1-candle delay systematically (slight negative)
 
-#### 4. Commission and Fees
-
-**The Issue**: Every trade costs money, but backtests often ignore this.
-
-**Costs Per Trade**:
-- Broker commission: $0.50-0.65 per contract per side = $1.00-1.30 round trip
-- Index options fee: ~$0.10-0.25 per contract
-- Exchange fees: ~$0.05-0.15 per contract
-- **Total**: $1.20-1.70 per contract round trip
-
-**Impact**: On a $500 option trade, $1.50 in fees = 0.3% (not huge, but adds up)
-
-**Mitigation**: Deduct $1.50 per trade from backtest P&L, or use percentage (0.3-0.5%).
-
-#### 5. Fill Certainty
+##### 5. Fill Certainty (MOSTLY NEUTRAL)
 
 **The Issue**: Backtests assume 100% fill rate at your desired price.
 
-**Reality**:
-- Some limit orders won't fill if price moves away
-- Market orders can fill at worse-than-expected prices
-- During high volatility, orders may sit unfilled
-- Stop losses might not trigger exactly at your stop price
+**Can Work Both Ways**:
+- ✅ **Favorable**: Miss a trade that would have been a loser
+- ❌ **Unfavorable**: Miss a trade that would have been a winner
+- 🔄 **Over time**: Could average out if fill misses are random
 
-**Mitigation**: Assume 95-98% fill rate, especially for limit orders near market price.
+**Reality**: You're more likely to miss fills during volatile moves, which could be when big winners run or when stops save you. Likely slight net negative.
 
-#### 6. Data Quality
+**Net effect**: -0.5-1% (slightly negative)
+
+#### Data Quality Considerations
+
+##### 6. Historical Data Accuracy
 
 **The Issue**: Historical options data can have gaps, stale quotes, or inaccuracies.
 
@@ -975,68 +1000,145 @@ if barstate.isconfirmed
 - Compare prices to known reference points
 - Validate that bid-ask spreads look reasonable
 
+**Impact**: Variable, but good data sources minimize this issue
+
 ### Realistic Expectations
 
-**Rule of Thumb**: Live trading results are typically **10-30% worse** than backtest results due to the frictions above.
+Live trading performance depends heavily on **order type strategy**:
+
+#### Best Case: Smart Limit Order Usage
+
+**Strategy**: Use limit orders for entries and profit-taking exits. Only use market orders for stop losses (risk management).
+
+**Systematic costs**:
+- Bid-ask spread: 2-6% per trade
+- Commission/fees: 0.3-0.5% per trade
+- **Total systematic drag**: 2.5-6.5% per trade
+
+**Potentially neutral factors**:
+- Limit order slippage: ~0% (averages out)
+- Signal timing: ~0% (if random delay)
+- Fill certainty: -0.5% (slight negative)
+- Stop loss slippage: -1% (only on stopped trades)
+
+**Net effect**: **5-10% worse than backtest**
 
 **Example**:
 - Backtest shows: +$500/day average
-- Realistic live expectation: +$350-450/day
-- Conservative estimate: +$300-400/day
+- Realistic live expectation: +$450-475/day (very achievable with limit orders!)
 
-**Why the range?**
-- SPX options are VERY liquid (better end of range)
-- Tight stops in volatile markets (worse end of range)
-- Order size matters (larger orders = more slippage)
+#### Realistic Case: Mixed Order Types
+
+**Strategy**: Mix of limit entries, some market orders, market stop losses.
+
+**Systematic costs**: 2.5-6.5% per trade
+**Additional slippage**: -1-2% (some market orders)
+**Net effect**: **10-15% worse than backtest**
+
+**Example**:
+- Backtest shows: +$500/day average
+- Realistic live expectation: +$425-450/day
+
+#### Worst Case: All Market Orders
+
+**Strategy**: Market orders for everything (not recommended).
+
+**Systematic costs**: 2.5-6.5% per trade
+**Market order slippage**: -2-3% per trade (all orders at worse prices)
+**Net effect**: **15-20% worse than backtest**
+
+**Example**:
+- Backtest shows: +$500/day average
+- Realistic live expectation: +$400-425/day
+
+#### Key Takeaway
+
+**The gap between backtest and live results is largely within your control** based on order execution strategy:
+- ✅ **Best**: Aggressive limit order usage = ~5-10% gap
+- ⚠️ **Okay**: Mixed approach = ~10-15% gap
+- ❌ **Suboptimal**: All market orders = ~15-20% gap
+
+**SPX Advantages**:
+- SPX options are VERY liquid (tight spreads, better fills)
+- 1-contract size has minimal market impact
+- Limit orders fill reliably at reasonable prices
 
 ### Making Backtests More Realistic
 
-To improve backtest accuracy, account for real-world costs:
+To improve backtest accuracy, account for systematic costs and your expected order execution strategy:
 
-```yaml
-# Add these adjustments to your backtest logic:
+#### Conservative Adjustment (Limit Order Strategy)
 
-# 1. Bid-ask spread cost (per trade)
-spread_cost_pct = 3.0  # Assume 3% round-trip cost
-
-# 2. Commission and fees (per contract)
-commission_per_trade = 1.50  # dollars
-
-# 3. Slippage adjustment
-entry_slippage_pct = 0.5   # 0.5% worse entry
-stop_slippage_pct = 1.0    # 1% worse stop loss exit
-
-# 4. Fill rate (% of trades that actually fill)
-fill_rate = 0.97  # 97% fill rate
-```
-
-**Adjusted P&L Calculation**:
 ```python
-# Backtest P&L
+# Systematic costs only (best case scenario)
+spread_cost_pct = 3.5      # Average bid-ask spread cost
+commission_pct = 0.4        # Commission and fees
+
+# Only apply stop loss slippage (limit orders don't have systematic slippage)
+stop_slippage_pct = 1.0     # Only on stopped-out trades
+
+# Adjusted P&L calculation
 raw_pnl = (exit_price - entry_price) / entry_price * 100
 
-# Adjusted P&L
-adjusted_pnl = raw_pnl - spread_cost_pct - (commission / entry_price * 100)
+# Deduct systematic costs
+adjusted_pnl = raw_pnl - spread_cost_pct - commission_pct
 
-# Apply slippage
-if pnl < 0:  # Loss
+# If trade hit stop loss, apply stop slippage
+if exit_reason == "stop_loss":
     adjusted_pnl -= stop_slippage_pct
-else:  # Win
-    adjusted_pnl -= entry_slippage_pct
+
+# Result: Backtest P&L reduced by ~4% on wins, ~5% on losses
 ```
+
+#### Pessimistic Adjustment (Market Order Strategy)
+
+```python
+# Systematic costs
+spread_cost_pct = 3.5
+commission_pct = 0.4
+
+# Market order slippage (applies to all trades)
+entry_slippage_pct = 1.0    # Worse entry on all trades
+exit_slippage_pct = 1.5     # Worse exit on all trades
+
+# Adjusted P&L calculation
+raw_pnl = (exit_price - entry_price) / entry_price * 100
+
+# Deduct all costs
+adjusted_pnl = raw_pnl - spread_cost_pct - commission_pct - entry_slippage_pct - exit_slippage_pct
+
+# Result: Backtest P&L reduced by ~6.5% per trade
+```
+
+#### Recommended Approach
+
+**Start with conservative adjustment** (assume limit orders work). Then:
+1. Run historical backtest with conservative adjustments
+2. If results still show strong edge, proceed to live trading
+3. Start with 1 contract to validate real-world vs adjusted backtest
+4. Track actual slippage and fills over 20-30 trades
+5. Refine your adjustment factors based on reality
 
 ### Backtesting Best Practices
 
-1. **Verify signal repainting**: Use TradingView replay mode to confirm signals don't change after the fact
-2. **Account for spreads**: Deduct 2-5% per trade for bid-ask spreads
-3. **Include commissions**: Add $1.50 per contract round trip
-4. **Assume realistic slippage**: 0.5-1% on entries, 1-2% on stop losses
+1. **Verify signal repainting**: Use TradingView replay mode to confirm signals don't change after the fact (CRITICAL!)
+2. **Account for systematic costs**:
+   - Bid-ask spreads: 3-4% per trade (always a cost)
+   - Commissions: 0.3-0.5% per trade (always a cost)
+3. **Choose your execution strategy**:
+   - Plan to use limit orders? Assume minimal additional slippage (~4% total drag)
+   - Plan to use market orders? Assume 6-7% total drag
+4. **Adjust backtest P&L**: Deduct systematic costs from all trades before evaluating edge
 5. **Use out-of-sample data**: Don't backtest on the same dates used to develop your indicator
-6. **Start small live**: Begin with 1 contract to validate backtest vs reality
-7. **Track the difference**: Compare live results to backtest to calibrate expectations
-8. **Test multiple periods**: Include volatile and calm market conditions
-9. **Verify data quality**: Check for gaps, stale quotes, or suspicious prices
-10. **Conservative position sizing**: Size positions based on adjusted (pessimistic) backtest results
+6. **Test multiple periods**: Include volatile and calm market conditions
+7. **Verify data quality**: Check for gaps, stale quotes, or suspicious prices in historical data
+8. **Start small live**: Begin with 1 contract to validate real-world vs adjusted backtest
+9. **Track reality vs backtest**:
+   - Record actual fills vs intended prices
+   - Measure real slippage over 20-30 trades
+   - Refine your adjustment factors
+10. **Conservative position sizing**: Size positions based on adjusted (conservative) backtest results
+11. **Plan for limit orders**: If backtesting shows edge after adjustments, commit to disciplined limit order usage in live trading
 
 ### Historical Data Requirements
 
@@ -1108,12 +1210,26 @@ Despite the limitations above, Keryx's backtesting is still **extremely valuable
 
 ### Bottom Line
 
-Backtesting will tell you whether your strategy has **fundamental edge**. The exact profit numbers will be optimistic, but the **relative performance** between different modes, thresholds, and settings will be accurate.
+Backtesting will tell you whether your strategy has **fundamental edge**. While raw backtest numbers will be optimistic, the gap is **predictable and manageable**:
 
-Use backtesting to:
-- Identify profitable signals vs unprofitable ones
-- Optimize trade management rules
-- Set realistic profit expectations (with adjustments)
-- Build confidence before going live
+**Key Insights**:
+- Only bid-ask spreads and commissions are truly systematic costs (~3-4% per trade)
+- Slippage can be neutral if you use limit orders strategically
+- With smart execution, live results can be ~90-95% of backtest results (not 70-80%!)
+- The **relative performance** between different modes, thresholds, and settings will be accurate
 
-Then start small, track reality vs backtest, and scale up as you validate the edge.
+**Use backtesting to**:
+- Validate signal quality and identify edge
+- Optimize trade management rules (which mode works best)
+- Compare qualification settings and thresholds
+- Set realistic profit expectations with proper cost adjustments
+- Build confidence before risking capital
+
+**Then**:
+1. Adjust backtest P&L for systematic costs (3-4% per trade)
+2. If edge remains after adjustment, proceed to live trading
+3. Start with 1 contract and limit orders
+4. Track reality vs adjusted backtest over 20-30 trades
+5. Scale up as you validate the edge
+
+**Your execution strategy matters** - commit to limit orders and the gap between backtest and reality can be surprisingly small.
