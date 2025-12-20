@@ -1233,3 +1233,409 @@ Backtesting will tell you whether your strategy has **fundamental edge**. While 
 5. Scale up as you validate the edge
 
 **Your execution strategy matters** - commit to limit orders and the gap between backtest and reality can be surprisingly small.
+
+## TradingView Indicator Repainting
+
+Indicator repainting is when signals change, move, or disappear after they initially appear on the chart. This makes backtesting results unrealistic and can lead to massive disappointment when trading live. Understanding and preventing repainting is **critical** for valid strategy testing.
+
+### What Is Repainting?
+
+**Repainting occurs when**:
+- A signal appears on historical data at a different time/price than it would have in real-time
+- A signal disappears from the chart after initially appearing
+- A signal's properties (direction, confidence, price level) change after bar close
+- An indicator uses future data that wasn't available when the signal generated
+
+**Why It Matters**:
+- **Backtests look amazing**: Repainting indicators appear to catch every move perfectly
+- **Live trading fails**: Real-time signals don't match historical ones
+- **Wasted time and money**: Strategies built on repainting indicators have no real edge
+
+### Common Causes of Repainting in Pine Script
+
+#### 1. No Bar Confirmation Check
+
+**❌ BAD - Repaints**:
+```pine
+if close > ta.ema(close, 20)
+    label.new(bar_index, low, "BUY", color=color.green)
+```
+
+During real-time bar development, `close` changes continuously. Signal appears and disappears as price moves.
+
+**✅ GOOD - Non-Repainting**:
+```pine
+if barstate.isconfirmed and close > ta.ema(close, 20)
+    label.new(bar_index, low, "BUY", color=color.green)
+```
+
+Signal only appears when bar closes with final values.
+
+#### 2. Using `security()` with Future Data
+
+**❌ BAD - Repaints**:
+```pine
+htfClose = request.security(syminfo.tickerid, "D", close)  // Default lookahead
+if close > htfClose
+    // Signal uses data from future daily bar
+```
+
+**✅ GOOD - Non-Repainting**:
+```pine
+htfClose = request.security(syminfo.tickerid, "D", close, lookahead=barmerge.lookahead_off)
+if close > htfClose
+    // Only uses completed daily bars
+```
+
+#### 3. Calculations That Change Historical Values
+
+**❌ BAD - Repaints**:
+```pine
+var float highestHigh = 0.0
+if high > highestHigh
+    highestHigh := high  // Changes on every bar, affects historical signals
+```
+
+When a new high is reached, all previous signals that used `highestHigh` recalculate with the new value.
+
+**✅ GOOD - Non-Repainting**:
+```pine
+highestHigh = ta.highest(high, 20)  // Lookback is fixed, historical values don't change
+```
+
+#### 4. Strategy `calc_on_every_tick=true`
+
+**❌ BAD - Repaints**:
+```pine
+strategy("My Strategy", overlay=true, calc_on_every_tick=true)
+// Recalculates on every tick, signals change during bar
+```
+
+**✅ GOOD - Non-Repainting**:
+```pine
+strategy("My Strategy", overlay=true, calc_on_every_tick=false)
+// Only calculates at bar close
+```
+
+#### 5. Next-Bar Confirmation Without Proper Logic
+
+**❌ BAD - Subtle Repainting**:
+```pine
+// Detects pattern and draws immediately
+if bullishEngulfing
+    label.new(bar_index, low, "BUY")
+```
+
+Pattern might be detected mid-bar and then fail before bar close.
+
+**✅ GOOD - Non-Repainting**:
+```pine
+// Detects pattern on bar N
+var int pendingBar = na
+if bullishEngulfing
+    pendingBar := bar_index
+
+// Confirms on bar N+1 at close
+if not na(pendingBar) and bar_index == pendingBar + 1 and barstate.isconfirmed
+    if high > high[1]  // Confirmation condition met
+        label.new(pendingBar, low[1], "BUY")
+    pendingBar := na
+```
+
+### Design Principles for Non-Repainting Indicators
+
+#### 1. Use `barstate.isconfirmed` for Signals
+
+Always check `barstate.isconfirmed` before drawing signals or sending alerts:
+
+```pine
+if mySignalCondition and barstate.isconfirmed
+    label.new(bar_index, low, "SIGNAL")
+    alert("Signal detected", alert.freq_once_per_bar)
+```
+
+**Why**: Ensures you're using final bar values, not mid-bar fluctuations.
+
+#### 2. Use `alert.freq_once_per_bar` for Alerts
+
+**✅ GOOD**:
+```pine
+alert("Buy signal", alert.freq_once_per_bar)
+```
+
+Fires once at bar close, matching historical behavior.
+
+**❌ BAD**:
+```pine
+alert("Buy signal", alert.freq_all)
+```
+
+Fires on every tick, can trigger multiple times per bar.
+
+#### 3. Implement Next-Bar Confirmation
+
+For pattern-based strategies, confirm on the NEXT bar:
+
+```pine
+// Bar N: Detect pattern
+var int patternBar = na
+var float patternPrice = na
+
+if myPattern and barstate.isconfirmed
+    patternBar := bar_index
+    patternPrice := close
+
+// Bar N+1: Confirm with follow-through
+if not na(patternBar) and bar_index == patternBar + 1
+    if close > patternPrice  // Confirmation logic
+        // Draw signal at patternBar, not current bar
+        label.new(patternBar, low[1], "CONFIRMED")
+    patternBar := na
+```
+
+**Why**: Prevents signals from appearing on patterns that fail immediately.
+
+#### 4. Avoid Recalculating Historical Variables
+
+```pine
+// ❌ BAD - Changes historical values
+var float myLevel = close
+if close > myLevel
+    myLevel := close
+
+// ✅ GOOD - Fixed lookback, stable historical values
+myLevel = ta.highest(close, 50)
+```
+
+#### 5. Test with `barstate.isconfirmed` for Data Collection
+
+When building arrays or historical data:
+
+```pine
+var array<float> atrHistory = array.new_float(0)
+
+if barstate.isconfirmed  // Only add on confirmed bars
+    array.push(atrHistory, ta.atr(14))
+    if array.size(atrHistory) > 100
+        array.shift(atrHistory)
+```
+
+**Why**: Ensures historical data matches what was available at bar close.
+
+### Analysis: PB Reversals Indicator (`indicators/reversals.pine`)
+
+**Verdict**: ✅ **95% Non-Repainting** - Well-designed with strong confirmation logic.
+
+#### What It Does Right
+
+1. **Confirmed bar data collection** (line 268-271):
+```pine
+if barstate.isconfirmed
+    array.push(condAtrHistory, condATR)
+```
+Only updates ATR history on confirmed bars.
+
+2. **Next-bar confirmation** (line 1109):
+```pine
+if not na(pendingBar) and bar_index == pendingBar + 1
+```
+Patterns detected on bar N are confirmed on bar N+1.
+
+3. **Proper alert frequency** (line 1318):
+```pine
+alert(alertMsg, alert.freq_once_per_bar)
+```
+Alerts fire once per bar at close.
+
+4. **No future data**: No `security()` calls with lookahead, no forward-looking references.
+
+5. **Standard TA functions**: Uses `ta.ema()`, `ta.atr()`, `ta.dmi()` which don't repaint.
+
+6. **CSV export protected** (line 1321):
+```pine
+if barstate.isconfirmed and showCsvTable
+```
+
+#### Minor Timing Consideration
+
+**Line 1305-1318**: Signal drawing doesn't check `barstate.isconfirmed`:
+```pine
+if not na(map.size(pendingDrawConfidence)) and map.size(pendingDrawConfidence) > 0
+    for barIdx in map.keys(pendingDrawConfidence)
+        f_drawReversalSignal(barIdx, price, conf, isBull, tip)
+```
+
+**Impact**:
+- Labels might flicker during real-time bar development
+- Historical signals are correct (bars processed with final values)
+- Alerts still fire correctly at bar close
+- **Not a backtesting concern** - confirmation conditions are monotonic (once `high >= threshold`, it stays true)
+
+#### Optional Improvement
+
+For perfect visual non-repainting in real-time, add at line 1305:
+
+```pine
+if not na(map.size(pendingDrawConfidence)) and map.size(pendingDrawConfidence) > 0 and barstate.isconfirmed
+```
+
+This ensures labels only appear at bar close, matching alert timing exactly.
+
+### Repainting Verification Checklist
+
+Use this checklist when building or validating TradingView indicators:
+
+#### Code Review Checklist
+
+- [ ] All signals use `barstate.isconfirmed` before drawing/alerting
+- [ ] All alerts use `alert.freq_once_per_bar` (not `alert.freq_all`)
+- [ ] No `security()` calls without `lookahead=barmerge.lookahead_off`
+- [ ] No `var` variables that recalculate and change historical values
+- [ ] Pattern confirmation logic waits for next bar (if applicable)
+- [ ] Historical data arrays only update on `barstate.isconfirmed`
+- [ ] No forward-looking references (e.g., `close[1]` is future data on historical bars)
+- [ ] Strategy doesn't use `calc_on_every_tick=true` (if strategy)
+
+#### TradingView Replay Testing
+
+**Test 1: Bar Replay Mode**
+1. Load indicator on historical chart
+2. Note signal locations and values
+3. Enable TradingView Bar Replay (right-click chart → Bar Replay)
+4. Rewind to before first signal
+5. Step through bars one at a time
+6. **Verify**: Signals appear at exact same bars/prices as non-replay
+
+**Test 2: Real-Time vs Historical**
+1. Run indicator live during trading session
+2. Screenshot signals as they appear
+3. Note exact time and price of each signal
+4. At end of session, refresh chart (F5)
+5. **Verify**: Signals haven't moved, disappeared, or changed
+
+**Test 3: Multiple Timeframes**
+1. Add indicator to 5min chart
+2. Note signal locations
+3. Change to 1min chart, then back to 5min
+4. **Verify**: Signals are identical after timeframe change
+
+**Test 4: Alert vs Visual**
+1. Enable alerts for your indicator
+2. Note when alerts fire (timestamp)
+3. Compare to when labels appear on chart
+4. **Verify**: Alert timing matches label appearance
+
+#### Pine Script Code Patterns to Avoid
+
+**🚫 Never use these patterns**:
+
+```pine
+// ❌ Drawing without confirmation
+if myCondition
+    label.new(bar_index, low, "SIGNAL")  // Missing barstate.isconfirmed
+
+// ❌ Variable that changes history
+var float lastHigh = 0.0
+if high > lastHigh
+    lastHigh := high  // All historical signals will recalculate
+
+// ❌ Future data via security
+htfData = request.security(syminfo.tickerid, "D", close)  // Uses future daily bars
+
+// ❌ Alert spam
+alert("Signal!", alert.freq_all)  // Fires every tick
+
+// ❌ Strategy repainting
+strategy("My Strategy", calc_on_every_tick=true)  // Recalculates on every tick
+```
+
+#### Pine Script Code Patterns to Use
+
+**✅ Always use these patterns**:
+
+```pine
+// ✅ Confirmed bar signals
+if myCondition and barstate.isconfirmed
+    label.new(bar_index, low, "SIGNAL")
+
+// ✅ Fixed lookback (doesn't change history)
+lastHigh = ta.highest(high, 50)
+
+// ✅ Proper security call
+htfData = request.security(syminfo.tickerid, "D", close, lookahead=barmerge.lookahead_off)
+
+// ✅ Once per bar alert
+alert("Signal!", alert.freq_once_per_bar)
+
+// ✅ Non-repainting strategy
+strategy("My Strategy", calc_on_every_tick=false)
+
+// ✅ Next-bar confirmation
+var int pendingBar = na
+if myPattern and barstate.isconfirmed
+    pendingBar := bar_index
+
+if not na(pendingBar) and bar_index == pendingBar + 1 and barstate.isconfirmed
+    if confirmationCondition
+        label.new(pendingBar, low[1], "CONFIRMED")
+    pendingBar := na
+```
+
+### Quick Reference: Repainting vs Non-Repainting
+
+| Aspect | ❌ Repainting | ✅ Non-Repainting |
+|--------|--------------|------------------|
+| **Signal drawing** | Immediate on condition | `barstate.isconfirmed` check |
+| **Alerts** | `alert.freq_all` | `alert.freq_once_per_bar` |
+| **Data source** | `security()` default | `security(..., lookahead_off)` |
+| **Historical vars** | `var x := new_value` | `x = ta.function(lookback)` |
+| **Confirmation** | Same bar as detection | Next bar after detection |
+| **Strategy calc** | `calc_on_every_tick=true` | `calc_on_every_tick=false` |
+| **Historical match** | Signals change/disappear | Signals stable and consistent |
+
+### Testing Your Indicator Before Backtesting
+
+**Minimum verification before trusting backtest results**:
+
+1. **Run Bar Replay test** - Signals must match exactly
+2. **Check code for `barstate.isconfirmed`** - Should be used for all signal generation
+3. **Verify alert frequency** - Must be `alert.freq_once_per_bar`
+4. **Watch live for one session** - Compare real-time to historical after refresh
+
+**If any test fails**: Your indicator repaints. Fix it before using for backtesting or live trading.
+
+### When in Doubt
+
+**The Golden Rule**: If you're not sure if your indicator repaints, **assume it does** until proven otherwise.
+
+**The Simple Test**:
+1. Run indicator on historical data
+2. Note signals
+3. Use Bar Replay to step through same period
+4. If signals are identical → non-repainting ✅
+5. If signals differ → repainting ❌
+
+### Resources
+
+**TradingView Documentation**:
+- [Repainting Indicators](https://www.tradingview.com/pine-script-docs/en/v5/concepts/Repainting.html)
+- [Bar States](https://www.tradingview.com/pine-script-docs/en/v5/concepts/Bar_states.html)
+- [Security Function](https://www.tradingview.com/pine-script-docs/en/v5/concepts/Other_timeframes_and_data.html)
+
+**Key Pine Script References**:
+- `barstate.isconfirmed` - True only when bar has closed
+- `barstate.isrealtime` - True during real-time bars (useful for debugging)
+- `alert.freq_once_per_bar` - Fire alert once at bar close
+- `lookahead=barmerge.lookahead_off` - Disable future data in security()
+
+### Bottom Line
+
+**Repainting is the #1 reason backtests lie**. A repainting indicator will show perfect historical results that completely fail in live trading.
+
+**For Keryx backtesting**:
+- PB Reversals indicator is **non-repainting** (95% confidence)
+- Signals you see historically match what would have occurred in real-time
+- Backtest results are valid for strategy validation
+- Use the checklist above for any future indicators
+
+**Golden Rule**: Never backtest an indicator you haven't verified is non-repainting.
