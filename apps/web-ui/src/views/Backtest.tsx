@@ -796,9 +796,9 @@ export function Backtest() {
                 </CardHeader>
                 <CardContent>
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                    {Object.keys(multiModeResults).map((modeName) => {
-                      const mr = multiModeResults[modeName]
-                      return (
+                    {Object.entries(multiModeResults)
+                      .sort(([, a], [, b]) => b.total_pnl_dollars - a.total_pnl_dollars)
+                      .map(([modeName, mr]) => (
                         <button
                           key={modeName}
                           onClick={() => setSelectedModeTab(modeName)}
@@ -814,8 +814,7 @@ export function Backtest() {
                           </div>
                           <div className="text-sm text-muted-foreground">{mr.win_rate}% WR • {mr.trades} trades</div>
                         </button>
-                      )
-                    })}
+                      ))}
                   </div>
                   <div className="text-xs text-muted-foreground mt-2 text-center">
                     Click a mode to see detailed breakdown below
