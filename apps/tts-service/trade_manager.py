@@ -20,6 +20,7 @@ from options_simulator import ZeroDTESimulator, OptionQuote
 from logger import log_info, log_debug, log_error, log_warning
 from signal_qualifier import SignalQualifier, get_latest_levels_async, get_active_fvg_zones
 from pnl_calculator import calculate_pnl, calculate_pnl_pct
+from exit_checker import check_exit_conditions
 
 
 class TradeManager:
@@ -670,97 +671,33 @@ class TradeManager:
                     Decimal(str(pnl_pct)), trade["id"]
                 )
 
-            # === BREAKEVEN LOGIC ===
-            be_config = mode_config.get("breakeven", {})
-            be_enabled = be_config.get("enabled", False)
-            be_trigger = be_config.get("trigger_pct", 25.0)
-            be_lock = be_config.get("lock_pct", 2.0)
+            # Check exit conditions using shared logic
+            exit_result = check_exit_conditions(
+                pnl_pct=pnl_pct,
+                peak_pnl_pct=peak_pnl,
+                profit_target=profit_target,
+                stop_loss=stop_loss,
+                mode_config=mode_config,
+                breakeven_triggered=breakeven_triggered,
+                minutes_to_close=minutes_to_close,
+                num_open_trades=len(open_trades),
+                scale_out_pct=scale_out_pct
+            )
 
-            if be_enabled and not breakeven_triggered and pnl_pct >= be_trigger:
-                breakeven_triggered = True
+            # Update breakeven status if just triggered
+            if exit_result.breakeven_just_triggered:
                 await self.db.execute(
                     "UPDATE trades SET breakeven_triggered = TRUE WHERE id = $1",
                     trade["id"]
                 )
                 log_info(f"🔒 Break even triggered for {option_type.upper()} {strike} at {pnl_pct:.1f}%")
 
-            # === TRAILING STOP LOGIC ===
-            trail_config = mode_config.get("trailing", {})
-            trail_enabled = trail_config.get("enabled", False)
-            trail_trigger = trail_config.get("trigger_pct", 30.0)
-            trail_pct = trail_config.get("trail_pct", 15.0)
-
-            trailing_stop = None
-            if trail_enabled and peak_pnl >= trail_trigger:
-                trailing_stop = peak_pnl - trail_pct
-
-            # === TIME DECAY GUARD ===
-            time_config = mode_config.get("time_decay", {})
-            time_enabled = time_config.get("enabled", False)
-            time_start = time_config.get("start_minutes", 30)
-            time_final_stop = time_config.get("final_stop_pct", 10)
-
-            time_adjusted_stop = None
-            if time_enabled and minutes_to_close <= time_start:
-                # Linear interpolation from current stop to final stop
-                progress = 1 - (minutes_to_close / time_start)  # 0 at start, 1 at close
-                time_adjusted_stop = stop_loss - (stop_loss - time_final_stop) * progress
-
-            # === DETERMINE EFFECTIVE STOP ===
-            effective_stop = -stop_loss  # Default
-
-            if be_enabled and breakeven_triggered:
-                effective_stop = -be_lock
-
-            if trailing_stop is not None and trailing_stop > effective_stop:
-                effective_stop = trailing_stop
-
-            if time_adjusted_stop is not None:
-                time_stop_value = -time_adjusted_stop
-                if time_stop_value > effective_stop:
-                    effective_stop = time_stop_value
-
-            # === CHECK EXIT CONDITIONS ===
-            exit_reason = None
-
-            # Scale out: close at 100% if multiple positions open
-            if len(open_trades) > 1 and pnl_pct >= scale_out_pct:
-                exit_reason = "scale_out"
-
-            # Check fixed target (if set)
-            elif profit_target is not None and pnl_pct >= profit_target:
-                exit_reason = "target"
-
-            # Check trailing stop
-            elif trailing_stop is not None and pnl_pct <= trailing_stop:
-                exit_reason = "trailing_stop"
-
-            # Check fixed target (if set)
-            if profit_target is not None and pnl_pct >= profit_target:
-                exit_reason = "target"
-
-            # Check trailing stop
-            elif trailing_stop is not None and pnl_pct <= trailing_stop:
-                exit_reason = "trailing_stop"
-
-            # Check time decay stop
-            elif time_adjusted_stop is not None and pnl_pct <= -time_adjusted_stop:
-                exit_reason = "time_decay"
-
-            # Check breakeven stop
-            elif be_enabled and breakeven_triggered and pnl_pct <= -be_lock:
-                exit_reason = "breakeven"
-
-            # Check regular stop
-            elif pnl_pct <= -stop_loss:
-                exit_reason = "stop_loss"
-
-            if exit_reason:
+            if exit_result.should_exit:
                 closed_trade = await self.close_trade(
                     trade["id"],
                     Decimal(str(current_price)),
                     quote,
-                    exit_reason
+                    exit_result.exit_reason
                 )
                 closed.append(closed_trade)
 

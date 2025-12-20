@@ -36,6 +36,7 @@ from trade_manager import TradeManager
 from alert_parser import is_data_alert, parse_data_alert, parse_signal_alert, extract_price_from_message
 from signal_qualifier import SignalQualifier
 from pnl_calculator import calculate_pnl
+from exit_checker import check_exit_conditions
 
 DEBUG = os.getenv("DEBUG", "false").lower() in ("true", "1", "yes")
 
@@ -2640,24 +2641,31 @@ async def backtest_day(params: dict):
             trade_stop = trade.get("stop_loss_pct", stop_loss)
             trade_target = trade.get("profit_target_pct", profit_target)
 
-            if be_enabled and not trade["breakeven_triggered"] and pnl_pct >= be_trigger:
+            # Build mode config for exit checker (backtest only supports breakeven)
+            simple_mode_config = {
+                "breakeven": be_config if be_enabled else {"enabled": False}
+            }
+
+            # Check exit conditions using shared logic
+            exit_result = check_exit_conditions(
+                pnl_pct=pnl_pct,
+                peak_pnl_pct=trade.get("max_drawdown_pct", 0),  # Not tracking peak in backtest
+                profit_target=trade_target,
+                stop_loss=trade_stop,
+                mode_config=simple_mode_config,
+                breakeven_triggered=trade["breakeven_triggered"],
+                minutes_to_close=9999,  # No time decay in backtest
+                num_open_trades=len(open_trades),
+                scale_out_pct=100.0
+            )
+
+            # Update breakeven status if just triggered
+            if exit_result.breakeven_just_triggered:
                 trade["breakeven_triggered"] = True
                 trade_log.append(
                     f"{ts_tz.strftime('%H:%M')} 🔒 BE triggered for {trade['option_type'].upper()} {trade['strike']} at {pnl_pct:.0f}%")
 
-            if be_enabled and trade["breakeven_triggered"]:
-                effective_stop = -be_lock
-            else:
-                effective_stop = -trade_stop
-
-            exit_reason = None
-
-            if pnl_pct >= trade_target:
-                exit_reason = "target"
-            elif pnl_pct <= effective_stop:
-                exit_reason = "breakeven" if trade["breakeven_triggered"] else "stop_loss"
-
-            if exit_reason:
+            if exit_result.should_exit:
                 _, _, pnl_dollars = calculate_pnl(trade["entry_option"], current_option, use_decimal=False)
 
                 closed_trades.append({
@@ -2665,13 +2673,13 @@ async def backtest_day(params: dict):
                     "exit_time": ts_tz.isoformat(),
                     "exit_price": price,
                     "exit_option": round(current_option, 2),
-                    "exit_reason": exit_reason,
+                    "exit_reason": exit_result.exit_reason,
                     "pnl_pct": round(pnl_pct),
                     "pnl_dollars": round(pnl_dollars)
                 })
                 open_trades.remove(trade)
                 trade_log.append(
-                    f"{ts_tz.strftime('%H:%M')} CLOSE {trade['option_type'].upper()} {trade['strike']} - {exit_reason} ({pnl_pct:+.0f}%)")
+                    f"{ts_tz.strftime('%H:%M')} CLOSE {trade['option_type'].upper()} {trade['strike']} - {exit_result.exit_reason} ({pnl_pct:+.0f}%)")
 
     # Calculate stats
     if not closed_trades:
