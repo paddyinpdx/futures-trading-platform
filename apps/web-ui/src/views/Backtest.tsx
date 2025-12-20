@@ -114,14 +114,17 @@ function colorizeTradeLog(log: string) {
 export function Backtest() {
   const [availableDates, setAvailableDates] = useState<AvailableDate[]>([])
   const [selectedDate, setSelectedDate] = useState<string>('')
-  const [dateRangeMode, setDateRangeMode] = useState<boolean>(false)
+  const [dateRangeMode, setDateRangeMode] = useState<boolean>(true) // Default to date range
   const [startDate, setStartDate] = useState<string>('')
   const [endDate, setEndDate] = useState<string>('')
   const [loading, setLoading] = useState(false)
   const [result, setResult] = useState<BacktestResult | null>(null)
+  const [multiModeResults, setMultiModeResults] = useState<Record<string, BacktestResult> | null>(null)
+  const [selectedModeTab, setSelectedModeTab] = useState<string>('runner') // For multi-mode results tabs
   const [error, setError] = useState<string>('')
 
   // Configuration overrides
+  const [modeSelection, setModeSelection] = useState<string>('all') // 'all' or specific mode
   const [mode, setMode] = useState<string>('runner')
   const [minConfidence, setMinConfidence] = useState<number>(75)
   const [showAdvanced, setShowAdvanced] = useState(false)
@@ -138,6 +141,8 @@ export function Backtest() {
   const [intoResistance, setIntoResistance] = useState<number>(-20)
   const [confluenceBonus, setConfluenceBonus] = useState<number>(5)
   const [fvgBonus, setFvgBonus] = useState<number>(10)
+  const [minEnrichmentBoost, setMinEnrichmentBoost] = useState<number>(0)
+
 
   // Custom signals
   const [useCustomSignals, setUseCustomSignals] = useState(false)
@@ -147,6 +152,30 @@ export function Backtest() {
   useEffect(() => {
     loadAvailableDates()
   }, [])
+
+  // Auto-select default date range (most recent to 30 days back)
+  useEffect(() => {
+    if (availableDates.length > 0) {
+      // End date = most recent (first in array)
+      const mostRecent = availableDates[0].date
+      setEndDate(mostRecent)
+
+      // Calculate 30 days back
+      const thirtyDaysBack = new Date(mostRecent)
+      thirtyDaysBack.setDate(thirtyDaysBack.getDate() - 30)
+      const thirtyDaysBackStr = thirtyDaysBack.toISOString().split('T')[0]
+
+      // Find all dates within the 30-day range
+      const datesInRange = availableDates.filter(d => d.date >= thirtyDaysBackStr)
+
+      // Start date = earliest date in range (last element of filtered array)
+      const earliestInRange = datesInRange.length > 0
+        ? datesInRange[datesInRange.length - 1].date
+        : availableDates[availableDates.length - 1].date
+
+      setStartDate(earliestInRange)
+    }
+  }, [availableDates])
 
   const loadAvailableDates = async () => {
     try {
@@ -180,71 +209,153 @@ export function Backtest() {
     setLoading(true)
     setError('')
     setResult(null)
+    setMultiModeResults(null)
 
     try {
-      const requestBody: any = {
-        mode,
-        enrichment: {
-          min_confidence: minConfidence
-        }
-      }
+      // If "All Modes" selected, run backtest for each mode
+      if (modeSelection === 'all') {
+        const modes = ['scalper', 'runner', 'trailing', 'aggressive']
+        const results: Record<string, BacktestResult> = {}
 
-      // Add date or date_range based on mode
-      if (dateRangeMode) {
-        requestBody.date_range = { start: startDate, end: endDate }
+        // Run all modes in parallel
+        await Promise.all(
+          modes.map(async (modeName) => {
+            console.log(`[Backtest] Running mode: ${modeName}`)
+            const requestBody: any = {
+              mode: modeName,
+              enrichment: {
+                min_confidence: minConfidence
+              }
+            }
+
+            // Add date or date_range
+            if (dateRangeMode) {
+              requestBody.date_range = { start: startDate, end: endDate }
+            } else {
+              requestBody.date = selectedDate
+            }
+
+            // Add custom signals if enabled
+            if (useCustomSignals && customSignalsCsv.trim()) {
+              requestBody.custom_signals = customSignalsCsv.trim()
+            }
+
+            // Add advanced overrides
+            if (showAdvanced) {
+              if (profitTarget !== null) requestBody.profit_target_pct = profitTarget
+              if (stopLoss !== 30) requestBody.stop_loss_pct = stopLoss
+            }
+
+            // Add enrichment overrides
+            if (showEnrichment) {
+              requestBody.enrichment = {
+                bias_adjustment: {
+                  aligned: biasAligned,
+                  opposed: biasOpposed
+                },
+                proximity: {
+                  near_support: nearSupport,
+                  near_resistance: nearResistance,
+                  into_support: intoSupport,
+                  into_resistance: intoResistance
+                },
+                confluence: {
+                  bonus_per_level: confluenceBonus
+                },
+                fvg: {
+                  in_zone_bonus: fvgBonus
+                },
+                min_enrichment_boost: minEnrichmentBoost
+              }
+            }
+
+            const response = await fetch('/api/backtest', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(requestBody)
+            })
+
+            const data = await response.json()
+            console.log(`[Backtest] ${modeName} result:`, {
+              pnl: data.total_pnl_dollars,
+              winRate: data.win_rate,
+              trades: data.trades,
+              mode: data.params?.mode
+            })
+            if (!data.error) {
+              results[modeName] = data
+            }
+          })
+        )
+
+        setMultiModeResults(results)
       } else {
-        requestBody.date = selectedDate
-      }
-
-      // Add custom signals if enabled
-      if (useCustomSignals && customSignalsCsv.trim()) {
-        requestBody.custom_signals = customSignalsCsv.trim()
-      }
-
-      // Add advanced overrides if specified
-      if (showAdvanced) {
-        if (profitTarget !== null) requestBody.profit_target_pct = profitTarget
-        if (stopLoss !== 30) requestBody.stop_loss_pct = stopLoss
-      }
-
-      // Add enrichment overrides if specified
-      if (showEnrichment) {
-        requestBody.enrichment = {
-          bias_adjustment: {
-            aligned: biasAligned,
-            opposed: biasOpposed
-          },
-          proximity: {
-            near_support: nearSupport,
-            near_resistance: nearResistance,
-            into_support: intoSupport,
-            into_resistance: intoResistance
-          },
-          confluence: {
-            bonus_per_level: confluenceBonus
-          },
-          fvg: {
-            in_zone_bonus: fvgBonus
+        // Single mode backtest (existing logic)
+        const requestBody: any = {
+          mode,
+          enrichment: {
+            min_confidence: minConfidence
           }
         }
-      }
 
-      const response = await fetch('/api/backtest', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(requestBody)
-      })
+        // Add date or date_range
+        if (dateRangeMode) {
+          requestBody.date_range = { start: startDate, end: endDate }
+        } else {
+          requestBody.date = selectedDate
+        }
 
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`)
-      }
+        // Add custom signals if enabled
+        if (useCustomSignals && customSignalsCsv.trim()) {
+          requestBody.custom_signals = customSignalsCsv.trim()
+        }
 
-      const data = await response.json()
+        // Add advanced overrides
+        if (showAdvanced) {
+          if (profitTarget !== null) requestBody.profit_target_pct = profitTarget
+          if (stopLoss !== 30) requestBody.stop_loss_pct = stopLoss
+        }
 
-      if (data.error) {
-        setError(data.error)
-      } else {
-        setResult(data)
+        // Add enrichment overrides
+        if (showEnrichment) {
+          requestBody.enrichment = {
+            bias_adjustment: {
+              aligned: biasAligned,
+              opposed: biasOpposed
+            },
+            proximity: {
+              near_support: nearSupport,
+              near_resistance: nearResistance,
+              into_support: intoSupport,
+              into_resistance: intoResistance
+            },
+            confluence: {
+              bonus_per_level: confluenceBonus
+            },
+            fvg: {
+              in_zone_bonus: fvgBonus
+            },
+            min_enrichment_boost: minEnrichmentBoost
+          }
+        }
+
+        const response = await fetch('/api/backtest', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(requestBody)
+        })
+
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`)
+        }
+
+        const data = await response.json()
+
+        if (data.error) {
+          setError(data.error)
+        } else {
+          setResult(data)
+        }
       }
     } catch (err: any) {
       console.error('Backtest failed:', err)
@@ -276,17 +387,6 @@ export function Backtest() {
                 <label className="text-sm font-medium mb-2 block">Date Selection</label>
                 <div className="flex gap-2 mb-3">
                   <button
-                    onClick={() => setDateRangeMode(false)}
-                    className={`flex-1 py-2 px-3 rounded text-sm font-medium transition-colors ${
-                      !dateRangeMode
-                        ? 'bg-blue-500 text-white'
-                        : 'bg-secondary text-secondary-foreground hover:bg-secondary/80'
-                    }`}
-                    disabled={loading}
-                  >
-                    Single Day
-                  </button>
-                  <button
                     onClick={() => setDateRangeMode(true)}
                     className={`flex-1 py-2 px-3 rounded text-sm font-medium transition-colors ${
                       dateRangeMode
@@ -296,6 +396,17 @@ export function Backtest() {
                     disabled={loading}
                   >
                     Date Range
+                  </button>
+                  <button
+                    onClick={() => setDateRangeMode(false)}
+                    className={`flex-1 py-2 px-3 rounded text-sm font-medium transition-colors ${
+                      !dateRangeMode
+                        ? 'bg-blue-500 text-white'
+                        : 'bg-secondary text-secondary-foreground hover:bg-secondary/80'
+                    }`}
+                    disabled={loading}
+                  >
+                    Single Day
                   </button>
                 </div>
 
@@ -381,11 +492,17 @@ export function Backtest() {
               <div>
                 <label className="text-sm font-medium mb-2 block">Trading Mode</label>
                 <select
-                  value={mode}
-                  onChange={(e) => setMode(e.target.value)}
-                  className="w-full p-2 border rounded bg-background"
+                  value={modeSelection}
+                  onChange={(e) => {
+                    setModeSelection(e.target.value)
+                    if (e.target.value !== 'all') {
+                      setMode(e.target.value)
+                    }
+                  }}
+                  className="w-full p-2 border rounded bg-background text-sm"
                   disabled={loading}
                 >
+                  <option value="all">All Modes (compare all)</option>
                   <option value="scalper">Scalper (100% target, 50% stop)</option>
                   <option value="runner">Runner (no target, breakeven)</option>
                   <option value="trailing">Trailing (breakeven + trail)</option>
@@ -560,6 +677,30 @@ export function Backtest() {
                         </div>
                       </div>
                     </div>
+
+                    {/* Minimum Enrichment Boost Filter */}
+                    <div className="space-y-2 border-t pt-2">
+                      <div className="text-xs font-semibold text-muted-foreground">Filtering</div>
+                      <div>
+                        <label className="text-xs mb-1 block">Min Total Enrichment Boost</label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="range"
+                            min="0"
+                            max="30"
+                            step="5"
+                            value={minEnrichmentBoost}
+                            onChange={(e) => setMinEnrichmentBoost(Number(e.target.value))}
+                            className="flex-1"
+                            disabled={loading}
+                          />
+                          <span className="text-xs font-mono w-8">{minEnrichmentBoost}</span>
+                        </div>
+                        <div className="text-xs text-muted-foreground mt-1">
+                          Skip trades with less than +{minEnrichmentBoost} total boost
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
@@ -634,18 +775,103 @@ export function Backtest() {
             </Card>
           )}
 
-          {!loading && !result && (
+          {!loading && !result && !multiModeResults && (
             <Card>
               <CardContent className="flex items-center justify-center h-64">
                 <div className="text-center text-muted-foreground">
                   <div className="text-lg mb-2">No results yet</div>
-                  <div className="text-sm">Select a date and run a backtest to see results</div>
+                  <div className="text-sm">Select dates and run a backtest to see results</div>
                 </div>
               </CardContent>
             </Card>
           )}
 
-          {!loading && result && (
+          {/* Multi-Mode Results (All Modes comparison) */}
+          {!loading && multiModeResults && (
+            <div className="space-y-6">
+              {/* Mode Tabs */}
+              <Card>
+                <CardHeader>
+                  <CardTitle>Mode Comparison</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                    {Object.keys(multiModeResults).map((modeName) => {
+                      const mr = multiModeResults[modeName]
+                      return (
+                        <button
+                          key={modeName}
+                          onClick={() => setSelectedModeTab(modeName)}
+                          className={`p-3 rounded-lg border-2 transition-all cursor-pointer ${
+                            selectedModeTab === modeName
+                              ? 'border-blue-500 bg-blue-500/20 shadow-lg'
+                              : 'border-border hover:border-blue-500/50 hover:bg-blue-500/5 hover:shadow-md'
+                          }`}
+                        >
+                          <div className="font-semibold capitalize mb-1">{modeName}</div>
+                          <div className={`text-2xl font-bold ${mr.total_pnl_dollars >= 0 ? 'text-green-500' : 'text-red-500'}`}>
+                            {mr.total_pnl_dollars >= 0 ? '+' : ''}${mr.total_pnl_dollars.toFixed(0)}
+                          </div>
+                          <div className="text-sm text-muted-foreground">{mr.win_rate}% WR • {mr.trades} trades</div>
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <div className="text-xs text-muted-foreground mt-2 text-center">
+                    Click a mode to see detailed breakdown below
+                  </div>
+                </CardContent>
+              </Card>
+
+              {/* Selected Mode Detailed Results */}
+              {multiModeResults[selectedModeTab] && (() => {
+                const modeResult = multiModeResults[selectedModeTab]
+                return (
+                  <>
+                    {/* Tag Analysis */}
+                    {modeResult.tag_analysis && Object.keys(modeResult.tag_analysis).length > 0 && (
+                      <Card>
+                        <CardHeader>
+                          <CardTitle>Tag Performance Analysis</CardTitle>
+                        </CardHeader>
+                        <CardContent>
+                          <div className="space-y-2">
+                            {Object.entries(modeResult.tag_analysis)
+                              .sort(([, a], [, b]) => b.total_pnl - a.total_pnl)
+                              .map(([tag, stats]) => {
+                                const winRate = stats.count > 0 ? (stats.wins / stats.count) * 100 : 0
+
+                                return (
+                                  <div
+                                    key={tag}
+                                    className="flex items-center justify-between p-3 rounded bg-muted/30 gap-3"
+                                  >
+                                    <div className="flex-1">
+                                      <Badge variant="secondary" className="text-sm font-normal">
+                                        {tag}
+                                      </Badge>
+                                      <div className="text-xs text-muted-foreground mt-1">
+                                        {stats.count} trades • {stats.wins}/{stats.count} wins ({winRate.toFixed(0)}%)
+                                      </div>
+                                    </div>
+                                    <div className={`font-bold text-lg ${stats.total_pnl >= 0 ? 'text-green-500' : 'text-red-500'}`}>
+                                      {stats.total_pnl >= 0 ? '+' : ''}${stats.total_pnl.toFixed(0)}
+                                    </div>
+                                  </div>
+                                )
+                              })}
+                          </div>
+                        </CardContent>
+                      </Card>
+                    )}
+                  </>
+                )
+              })()}
+            </div>
+          )}
+
+          {/* Single Mode Results */}
+          {!loading && result && !multiModeResults && (
             <div className="space-y-6">
               {/* Summary Cards */}
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -690,8 +916,8 @@ export function Backtest() {
                 </Card>
               </div>
 
-              {/* Configuration Used */}
-              {result.params && (
+              {/* Configuration Used - Only show for single-day backtests */}
+              {result.params && !result.date_range && (
                 <Card>
                   <CardHeader>
                     <CardTitle>Configuration Used</CardTitle>
@@ -731,51 +957,53 @@ export function Backtest() {
                 </Card>
               )}
 
-              {/* Trade Timeline */}
-              <Card>
-                <CardHeader>
-                  <CardTitle>Trade Timeline</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  {result.trade_log && result.trade_log.length > 0 ? (
-                    <div className="space-y-1 max-h-96 overflow-y-auto font-mono text-sm">
-                      {result.trade_log.map((log, idx) => {
-                        const parts = colorizeTradeLog(log)
-                        return (
-                          <div key={idx} className="py-1 border-b border-border/30 last:border-0 flex flex-wrap items-center gap-1">
-                            {parts.map((part, i) => {
-                              if (part.tags) {
+              {/* Trade Timeline - Only show for single-day backtests */}
+              {!result.date_range && (
+                <Card>
+                  <CardHeader>
+                    <CardTitle>Trade Timeline</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    {result.trade_log && result.trade_log.length > 0 ? (
+                      <div className="space-y-1 max-h-96 overflow-y-auto font-mono text-sm">
+                        {result.trade_log.map((log, idx) => {
+                          const parts = colorizeTradeLog(log)
+                          return (
+                            <div key={idx} className="py-1 border-b border-border/30 last:border-0 flex flex-wrap items-center gap-1">
+                              {parts.map((part, i) => {
+                                if (part.tags) {
+                                  return (
+                                    <span key={i} className="inline-flex gap-1 flex-wrap">
+                                      {part.tags.map((tag, j) => (
+                                        <Badge key={j} variant="secondary" className="text-xs font-normal">
+                                          {tag}
+                                        </Badge>
+                                      ))}
+                                    </span>
+                                  )
+                                }
                                 return (
-                                  <span key={i} className="inline-flex gap-1 flex-wrap">
-                                    {part.tags.map((tag, j) => (
-                                      <Badge key={j} variant="secondary" className="text-xs font-normal">
-                                        {tag}
-                                      </Badge>
-                                    ))}
+                                  <span key={i} className={part.className}>
+                                    {part.text}
                                   </span>
                                 )
-                              }
-                              return (
-                                <span key={i} className={part.className}>
-                                  {part.text}
-                                </span>
-                              )
-                            })}
-                          </div>
-                        )
-                      })}
-                    </div>
-                  ) : (
-                    <div className="text-muted-foreground text-sm">No trade log available</div>
-                  )}
-                </CardContent>
-              </Card>
+                              })}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    ) : (
+                      <div className="text-muted-foreground text-sm">No trade log available</div>
+                    )}
+                  </CardContent>
+                </Card>
+              )}
 
               {/* Tag Analysis */}
               {result.tag_analysis && Object.keys(result.tag_analysis).length > 0 && (
                 <Card>
                   <CardHeader>
-                    <CardTitle>🏆 Tag Performance Analysis</CardTitle>
+                    <CardTitle>Tag Performance Analysis</CardTitle>
                   </CardHeader>
                   <CardContent>
                     <div className="space-y-2">
@@ -783,10 +1011,14 @@ export function Backtest() {
                         .sort(([, a], [, b]) => b.total_pnl - a.total_pnl)
                         .map(([tag, stats]) => {
                           const winRate = stats.count > 0 ? (stats.wins / stats.count) * 100 : 0
+
                           return (
-                            <div key={tag} className="flex items-center justify-between p-3 bg-muted/30 rounded gap-3">
+                            <div
+                              key={tag}
+                              className="flex items-center justify-between p-3 rounded bg-muted/30 gap-3"
+                            >
                               <div className="flex-1">
-                                <Badge variant="secondary" className="text-sm font-normal mb-1">
+                                <Badge variant="secondary" className="text-sm font-normal">
                                   {tag}
                                 </Badge>
                                 <div className="text-xs text-muted-foreground mt-1">
