@@ -346,6 +346,101 @@ class TradeManager:
     # Trade Management
     # =========================================================================
 
+    def _check_spx_price_exit(
+        self,
+        trade: dict,
+        current_spx_price: float,
+        pnl_pct: float,
+        peak_pnl_pct: float,
+        minutes_to_close: float,
+        mode_config: dict
+    ) -> dict:
+        """
+        Check exit using SPX price levels (direction-aware).
+
+        Call (bullish): profit when SPX >= target, stop when SPX <= stop
+        Put (bearish): profit when SPX <= target, stop when SPX >= stop
+
+        Returns:
+            dict with keys: should_exit, exit_reason, breakeven_just_triggered, effective_stop
+        """
+        from exit_checker import ExitCheckResult
+
+        option_type = trade["option_type"]
+        spx_profit_target = float(trade["spx_profit_target"]) if trade.get("spx_profit_target") else None
+        spx_stop_loss = float(trade["spx_stop_loss"]) if trade.get("spx_stop_loss") else None
+        breakeven_triggered = trade.get("breakeven_triggered", False)
+        breakeven_mode = trade.get("breakeven_mode", "option_pct")
+        spx_breakeven_price = float(trade["spx_breakeven_price"]) if trade.get("spx_breakeven_price") else None
+
+        # Check breakeven trigger (can be % or SPX price)
+        breakeven_just_triggered = False
+        if not breakeven_triggered:
+            be_config = mode_config.get("breakeven", {})
+            if be_config.get("enabled"):
+                if breakeven_mode == "spx_price" and spx_breakeven_price:
+                    # SPX price-based breakeven
+                    if option_type == "call":
+                        breakeven_just_triggered = current_spx_price >= spx_breakeven_price
+                    else:
+                        breakeven_just_triggered = current_spx_price <= spx_breakeven_price
+                else:
+                    # % based breakeven (default)
+                    trigger_pct = be_config.get("trigger_pct", 25)
+                    breakeven_just_triggered = pnl_pct >= trigger_pct
+
+        # Effective stop (considering breakeven)
+        if breakeven_triggered and breakeven_mode == "spx_price" and spx_breakeven_price:
+            effective_stop = spx_breakeven_price
+        else:
+            effective_stop = spx_stop_loss
+
+        # Direction-specific exit checks
+        exit_reason = None
+
+        if option_type == "call":
+            # CALL: profit on SPX rise, stop on SPX fall
+            if spx_profit_target and current_spx_price >= spx_profit_target:
+                exit_reason = "spx_target"
+            elif effective_stop and current_spx_price <= effective_stop:
+                exit_reason = "spx_breakeven" if breakeven_triggered else "spx_stop"
+        else:
+            # PUT: profit on SPX fall, stop on SPX rise
+            if spx_profit_target and current_spx_price <= spx_profit_target:
+                exit_reason = "spx_target"
+            elif effective_stop and current_spx_price >= effective_stop:
+                exit_reason = "spx_breakeven" if breakeven_triggered else "spx_stop"
+
+        # Trailing stops still use option % (protect against decay)
+        if exit_reason is None:
+            trailing_config = mode_config.get("trailing", {})
+            if trailing_config.get("enabled"):
+                trigger_pct = trailing_config.get("trigger_pct", 30)
+                trail_pct = trailing_config.get("trail_pct", 15)
+
+                if peak_pnl_pct >= trigger_pct:
+                    trailing_stop = peak_pnl_pct - trail_pct
+                    if pnl_pct <= trailing_stop:
+                        exit_reason = "trailing_stop"
+
+        # Time decay stops still use option % (protect against decay)
+        if exit_reason is None:
+            time_decay_config = mode_config.get("time_decay", {})
+            if time_decay_config.get("enabled"):
+                start_minutes = time_decay_config.get("start_minutes", 30)
+                final_stop_pct = time_decay_config.get("final_stop_pct", 10)
+
+                if minutes_to_close <= start_minutes:
+                    if pnl_pct <= final_stop_pct:
+                        exit_reason = "time_decay"
+
+        return ExitCheckResult(
+            should_exit=exit_reason is not None,
+            exit_reason=exit_reason,
+            breakeven_just_triggered=breakeven_just_triggered,
+            effective_stop=float(effective_stop) if effective_stop else 0
+        )
+
     async def process_signal(self, alert: dict) -> dict:
         """Process incoming signal and potentially open trade."""
         alert_id = await self.store_alert(alert)
@@ -442,7 +537,13 @@ class TradeManager:
             qualified_confidence: int = None,
             qualification_tags: list = None,
             account_name: str = None,
-            ticker: str = None
+            ticker: str = None,
+            # NEW PARAMETERS (for manual trades to override)
+            target_mode: str = None,
+            spx_profit_target: float = None,
+            spx_stop_loss: float = None,
+            breakeven_mode: str = None,
+            spx_breakeven_price: float = None
     ) -> dict:
         """
         Open a new trade (simulated or live).
@@ -454,6 +555,11 @@ class TradeManager:
             qualification_tags: List of qualification tag strings
             account_name: Account to use (uses active account if not specified)
             ticker: Ticker to trade (uses account default or alert ticker if not specified)
+            target_mode: "spx_price" or "option_pct" (overrides config default)
+            spx_profit_target: SPX profit target price (overrides config calculation)
+            spx_stop_loss: SPX stop loss price (overrides config calculation)
+            breakeven_mode: "spx_price" or "option_pct" (overrides config default)
+            spx_breakeven_price: SPX breakeven price (overrides config calculation)
         """
         # Determine account (use active if not specified)
         if account_name is None:
@@ -523,6 +629,45 @@ class TradeManager:
         profit_target_pct = Decimal(str(profit_target)) if profit_target is not None else None
         stop_loss_pct = Decimal(str(stop_loss))
 
+        # Determine target_mode (manual override or config default)
+        if target_mode is None:
+            target_mode = mode_config.get("target_mode", "option_pct")
+
+        # Calculate SPX targets if in spx_price mode and not manually provided
+        if target_mode == "spx_price":
+            if spx_profit_target is None:
+                # Calculate from config offset
+                profit_offset = mode_config.get("spx_profit_offset")
+                if profit_offset is not None:
+                    if direction == "bullish":
+                        spx_profit_target = float(entry_price) + profit_offset
+                    else:
+                        spx_profit_target = float(entry_price) - profit_offset
+                # else: None (runner mode - no fixed target)
+
+            if spx_stop_loss is None:
+                # Calculate from config offset
+                stop_offset = mode_config.get("spx_stop_offset", -30)  # Default -30
+                if direction == "bullish":
+                    spx_stop_loss = float(entry_price) + stop_offset
+                else:
+                    spx_stop_loss = float(entry_price) - stop_offset
+
+        # Determine breakeven mode (manual override or config default)
+        if breakeven_mode is None:
+            be_config = mode_config.get("breakeven", {})
+            breakeven_mode = be_config.get("mode", "option_pct")
+
+        # Calculate SPX breakeven price if in spx_price mode and not manually provided
+        if breakeven_mode == "spx_price" and spx_breakeven_price is None:
+            be_config = mode_config.get("breakeven", {})
+            if be_config.get("enabled"):
+                trigger_offset = be_config.get("trigger_offset", 20)
+                if direction == "bullish":
+                    spx_breakeven_price = float(entry_price) + trigger_offset
+                else:
+                    spx_breakeven_price = float(entry_price) - trigger_offset
+
         # Place real order if live trading is enabled
         entry_order_id = None
         is_live = False
@@ -572,8 +717,10 @@ class TradeManager:
                                                            option_type, strike, entry_option_price, entry_delta,
                                                            entry_time_value,
                                                            profit_target_pct, stop_loss_pct, management_mode,
-                                                           option_symbol, entry_order_id, is_live, tags, price_source, config_snapshot)
-                                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
+                                                           option_symbol, entry_order_id, is_live, tags, price_source, config_snapshot,
+                                                           target_mode, spx_profit_target, spx_stop_loss,
+                                                           breakeven_mode, spx_breakeven_price)
+                                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
                                        RETURNING *
                                        """,
                                        alert_id,
@@ -596,15 +743,31 @@ class TradeManager:
                                        is_live,
                                        tags,
                                        price_source,
-                                       config_json
+                                       config_json,
+                                       target_mode,
+                                       Decimal(str(spx_profit_target)) if spx_profit_target is not None else None,
+                                       Decimal(str(spx_stop_loss)) if spx_stop_loss is not None else None,
+                                       breakeven_mode,
+                                       Decimal(str(spx_breakeven_price)) if spx_breakeven_price is not None else None
                                        )
 
         data_source = "LIVE" if schwab_client else "SIM"
         trading_mode = "🔴 REAL" if is_live else "SIM"
-        log_info(
-            f"[{data_source}/{trading_mode}] Opened trade: {option_type.upper()} {quote.strike} @ ${quote.price:.2f} "
-            f"(underlying: {entry_price}, confidence: {confidence}, mode: {mode_name})"
-        )
+
+        # Build log message with SPX targets if in spx_price mode
+        if target_mode == "spx_price":
+            target_str = f"${spx_profit_target:.2f}" if spx_profit_target else "runner"
+            stop_str = f"${spx_stop_loss:.2f}" if spx_stop_loss else "N/A"
+            log_info(
+                f"[{data_source}/{trading_mode}] Opened trade: {option_type.upper()} {quote.strike} @ ${quote.price:.2f} "
+                f"(underlying: {entry_price}, mode: {mode_name}, target_mode: spx_price, "
+                f"target: {target_str}, stop: {stop_str})"
+            )
+        else:
+            log_info(
+                f"[{data_source}/{trading_mode}] Opened trade: {option_type.upper()} {quote.strike} @ ${quote.price:.2f} "
+                f"(underlying: {entry_price}, confidence: {confidence}, mode: {mode_name})"
+            )
 
         return dict(trade)
 
@@ -671,18 +834,32 @@ class TradeManager:
                     Decimal(str(pnl_pct)), trade["id"]
                 )
 
-            # Check exit conditions using shared logic
-            exit_result = check_exit_conditions(
-                pnl_pct=pnl_pct,
-                peak_pnl_pct=peak_pnl,
-                profit_target=profit_target,
-                stop_loss=stop_loss,
-                mode_config=mode_config,
-                breakeven_triggered=breakeven_triggered,
-                minutes_to_close=minutes_to_close,
-                num_open_trades=len(open_trades),
-                scale_out_pct=scale_out_pct
-            )
+            # Check exit conditions - branch by target_mode
+            trade_target_mode = trade.get("target_mode", "option_pct")
+
+            if trade_target_mode == "spx_price":
+                # Use SPX price-based exit logic
+                exit_result = self._check_spx_price_exit(
+                    trade=dict(trade),
+                    current_spx_price=current_price,
+                    pnl_pct=pnl_pct,
+                    peak_pnl_pct=peak_pnl,
+                    minutes_to_close=minutes_to_close,
+                    mode_config=mode_config
+                )
+            else:
+                # Use option % based exit logic (legacy)
+                exit_result = check_exit_conditions(
+                    pnl_pct=pnl_pct,
+                    peak_pnl_pct=peak_pnl,
+                    profit_target=profit_target,
+                    stop_loss=stop_loss,
+                    mode_config=mode_config,
+                    breakeven_triggered=breakeven_triggered,
+                    minutes_to_close=minutes_to_close,
+                    num_open_trades=len(open_trades),
+                    scale_out_pct=scale_out_pct
+                )
 
             # Update breakeven status if just triggered
             if exit_result.breakeven_just_triggered:

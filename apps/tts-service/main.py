@@ -1172,7 +1172,12 @@ async def open_manual_trade(request: Request):
         "account": "Demo" | "Brokerage" | "Roth IRA",
         "direction": "bullish" | "bearish",
         "price": 5950.25,
-        "confidence": 75
+        "confidence": 75,
+        "target_mode": "spx_price" | "option_pct",  # Optional, defaults to "spx_price"
+        "spx_profit_target": 6050.0,  # Optional, SPX price for profit target
+        "spx_stop_loss": 6020.0,      # Required if target_mode = "spx_price"
+        "breakeven_mode": "option_pct" | "spx_price",  # Optional, defaults to "option_pct"
+        "spx_breakeven_price": 6040.0  # Optional, SPX price for breakeven
     }
     """
     await get_db_pool()
@@ -1187,6 +1192,13 @@ async def open_manual_trade(request: Request):
     price = data.get("price")
     confidence = data.get("confidence", 50)
 
+    # SPX price management parameters
+    target_mode = data.get("target_mode", "spx_price")
+    spx_profit_target = data.get("spx_profit_target")
+    spx_stop_loss = data.get("spx_stop_loss")
+    breakeven_mode = data.get("breakeven_mode", "option_pct")
+    spx_breakeven_price = data.get("spx_breakeven_price")
+
     if not direction:
         return {"error": "direction is required (bullish or bearish)"}
 
@@ -1195,6 +1207,25 @@ async def open_manual_trade(request: Request):
 
     if not price:
         return {"error": "price is required"}
+
+    # Validate SPX price mode
+    if target_mode == "spx_price":
+        if not spx_stop_loss:
+            return {"error": "spx_stop_loss required when target_mode = 'spx_price'"}
+
+        # Direction-specific validation
+        if direction == "bullish":
+            # Calls: stop must be below entry, target must be above entry
+            if spx_stop_loss >= price:
+                return {"error": "For calls, spx_stop_loss must be below current price"}
+            if spx_profit_target and spx_profit_target <= price:
+                return {"error": "For calls, spx_profit_target must be above current price"}
+        else:
+            # Puts: stop must be above entry, target must be below entry
+            if spx_stop_loss <= price:
+                return {"error": "For puts, spx_stop_loss must be above current price"}
+            if spx_profit_target and spx_profit_target >= price:
+                return {"error": "For puts, spx_profit_target must be below current price"}
 
     # Validate account if specified
     if account_name:
@@ -1228,7 +1259,7 @@ async def open_manual_trade(request: Request):
         f"Manual {direction} trade at {price}"
     )
 
-    # Open the trade with account and ticker
+    # Open the trade with account, ticker, and SPX parameters
     trade = await trading_engine.open_trade(
         alert_id,
         {
@@ -1237,8 +1268,13 @@ async def open_manual_trade(request: Request):
             "price": float(price),
             "confidence": confidence
         },
-        account_name=account_name,  # NEW
-        ticker=ticker  # NEW
+        account_name=account_name,
+        ticker=ticker,
+        target_mode=target_mode,
+        spx_profit_target=spx_profit_target,
+        spx_stop_loss=spx_stop_loss,
+        breakeven_mode=breakeven_mode,
+        spx_breakeven_price=spx_breakeven_price
     )
 
     # Announce via TTS
@@ -1253,7 +1289,12 @@ async def open_manual_trade(request: Request):
         "strike": float(trade["strike"]),
         "entry_option_price": float(trade["entry_option_price"]),
         "ticker": ticker,
-        "confidence": confidence
+        "confidence": confidence,
+        "target_mode": target_mode,
+        "spx_profit_target": spx_profit_target,
+        "spx_stop_loss": spx_stop_loss,
+        "breakeven_mode": breakeven_mode,
+        "spx_breakeven_price": spx_breakeven_price
     }
 
 
@@ -1425,6 +1466,142 @@ async def update_trade_profit_target(trade_id: str, request: Request):
         "trade_id": trade_id,
         "previous_target": float(trade.get("profit_target_pct")) if trade.get("profit_target_pct") else None,
         "new_target": new_target
+    }
+
+@app.patch("/trades/{trade_id}/spx-profit-target")
+async def update_spx_profit_target(trade_id: str, request: Request):
+    """
+    Update SPX profit target for an open trade.
+
+    Body: {"spx_profit_target": 6050.0} or {"spx_profit_target": null} to remove target (runner mode)
+    """
+    await get_db_pool()
+
+    if not trading_engine:
+        return {"error": "Trading engine not initialized"}
+
+    try:
+        trade_uuid = UUID(trade_id)
+    except ValueError:
+        return {"error": "Invalid trade_id format"}
+
+    data = await request.json()
+    new_target = data.get("spx_profit_target")
+
+    # Check trade exists and is open
+    trade = await db_pool.fetchrow(
+        "SELECT * FROM trades WHERE id = $1",
+        trade_uuid
+    )
+
+    if not trade:
+        return {"error": "Trade not found"}
+
+    if trade["status"] != "open":
+        return {"error": "Trade is not open", "status": trade["status"]}
+
+    if trade.get("target_mode") != "spx_price":
+        return {"error": "Trade not in SPX price mode", "current_mode": trade.get("target_mode")}
+
+    # Validate target makes sense for direction
+    if new_target is not None:
+        try:
+            new_target = float(new_target)
+            current_price = float(trade["entry_price"])
+            option_type = trade["option_type"]
+
+            if option_type == "call":
+                if new_target <= current_price:
+                    return {"error": "For calls, spx_profit_target must be above entry price"}
+            else:
+                if new_target >= current_price:
+                    return {"error": "For puts, spx_profit_target must be below entry price"}
+        except (ValueError, TypeError):
+            return {"error": "spx_profit_target must be a number or null"}
+
+    # Update profit target
+    await db_pool.execute(
+        "UPDATE trades SET spx_profit_target = $1 WHERE id = $2",
+        Decimal(str(new_target)) if new_target is not None else None,
+        trade_uuid
+    )
+
+    target_str = f"${new_target:.2f}" if new_target is not None else "runner"
+    log_info(f"Trade {trade_id} SPX profit target changed to {target_str}", "⚙️")
+
+    return {
+        "status": "ok",
+        "trade_id": trade_id,
+        "previous_target": float(trade["spx_profit_target"]) if trade.get("spx_profit_target") else None,
+        "new_target": new_target
+    }
+
+@app.patch("/trades/{trade_id}/spx-stop-loss")
+async def update_spx_stop_loss(trade_id: str, request: Request):
+    """
+    Update SPX stop loss for an open trade.
+
+    Body: {"spx_stop_loss": 6020.0}
+    """
+    await get_db_pool()
+
+    if not trading_engine:
+        return {"error": "Trading engine not initialized"}
+
+    try:
+        trade_uuid = UUID(trade_id)
+    except ValueError:
+        return {"error": "Invalid trade_id format"}
+
+    data = await request.json()
+    new_stop = data.get("spx_stop_loss")
+
+    if new_stop is None:
+        return {"error": "spx_stop_loss is required"}
+
+    # Check trade exists and is open
+    trade = await db_pool.fetchrow(
+        "SELECT * FROM trades WHERE id = $1",
+        trade_uuid
+    )
+
+    if not trade:
+        return {"error": "Trade not found"}
+
+    if trade["status"] != "open":
+        return {"error": "Trade is not open", "status": trade["status"]}
+
+    if trade.get("target_mode") != "spx_price":
+        return {"error": "Trade not in SPX price mode", "current_mode": trade.get("target_mode")}
+
+    # Validate stop makes sense for direction
+    try:
+        new_stop = float(new_stop)
+        current_price = float(trade["entry_price"])
+        option_type = trade["option_type"]
+
+        if option_type == "call":
+            if new_stop >= current_price:
+                return {"error": "For calls, spx_stop_loss must be below entry price"}
+        else:
+            if new_stop <= current_price:
+                return {"error": "For puts, spx_stop_loss must be above entry price"}
+    except (ValueError, TypeError):
+        return {"error": "spx_stop_loss must be a number"}
+
+    # Update stop loss and clear breakeven flag (manual adjustment overrides BE)
+    await db_pool.execute(
+        "UPDATE trades SET spx_stop_loss = $1, breakeven_triggered = false WHERE id = $2",
+        Decimal(str(new_stop)), trade_uuid
+    )
+
+    log_info(f"Trade {trade_id} SPX stop loss changed to ${new_stop:.2f} (BE cleared)", "⚙️")
+
+    return {
+        "status": "ok",
+        "trade_id": trade_id,
+        "previous_stop": float(trade["spx_stop_loss"]) if trade.get("spx_stop_loss") else None,
+        "new_stop": new_stop
     }
 
 @app.post("/trades/{trade_id}/close")
@@ -1726,7 +1903,13 @@ async def get_open_positions():
             "tags": trade.get("tags", ""),
             "confidence": float(trade.get("confidence", 0)),
             "original_confidence": float(trade.get("original_confidence") or trade.get("confidence", 0)),
-            "price_source": trade.get("price_source", "live")
+            "price_source": trade.get("price_source", "live"),
+            # SPX price management fields
+            "target_mode": trade.get("target_mode", "option_pct"),
+            "spx_profit_target": float(trade["spx_profit_target"]) if trade.get("spx_profit_target") else None,
+            "spx_stop_loss": float(trade["spx_stop_loss"]) if trade.get("spx_stop_loss") else None,
+            "breakeven_mode": trade.get("breakeven_mode", "option_pct"),
+            "spx_breakeven_price": float(trade["spx_breakeven_price"]) if trade.get("spx_breakeven_price") else None
         })
 
     return {
