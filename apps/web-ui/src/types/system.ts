@@ -28,3 +28,16 @@ export interface DailyReport {
   largest_loss_pct: number
   generated_at: string
 }
+
+export interface ReplayStatus {
+  active: boolean
+  session_id?: string
+  replay_time?: string
+  speed?: number
+  status?: string
+  progress?: {
+    total: number
+    processed: number
+    percent: number
+  }
+}
