@@ -2442,17 +2442,32 @@ async def backtest_day(params: dict):
         if current_time >= trading_engine.eod_close_time:
             continue
 
-        # Get levels and FVGs at signal time
-        levels = get_levels_at(signal_time)
-        active_fvgs = get_active_fvgs_at(signal_time)
+        # Check if we should skip qualification (use raw confidence)
+        skip_qualification = params.get("skip_qualification", False)
 
-        # Run signal qualification
-        qualification_result = signal_qualifier.process(
-            signal={"direction": direction, "confidence": signal["confidence"] or 50, "price": price},
-            levels=levels,
-            current_price=price,
-            fvg_zones=active_fvgs
-        )
+        if skip_qualification:
+            # Use raw TradingView confidence without qualification
+            from signal_qualifier import QualificationResult
+            raw_confidence = signal["confidence"] or 50
+            qualification_result = QualificationResult(
+                action="accept",
+                confidence=raw_confidence,
+                original_confidence=raw_confidence,
+                tags=["raw_signal"],
+                skip_reason=None
+            )
+        else:
+            # Get levels and FVGs at signal time
+            levels = get_levels_at(signal_time)
+            active_fvgs = get_active_fvgs_at(signal_time)
+
+            # Run signal qualification
+            qualification_result = signal_qualifier.process(
+                signal={"direction": direction, "confidence": signal["confidence"] or 50, "price": price},
+                levels=levels,
+                current_price=price,
+                fvg_zones=active_fvgs
+            )
 
         if qualification_result.action == "skip":
             skipped_signals.append({

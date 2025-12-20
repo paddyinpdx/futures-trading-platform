@@ -155,6 +155,7 @@ export function Backtest() {
   const [timeDecayFinal, setTimeDecayFinal] = useState<number>(10)
 
   // Signal qualification overrides
+  const [useRawSignals, setUseRawSignals] = useState(false)
   const [showQualification, setShowQualification] = useState(false)
   const [biasAligned, setBiasAligned] = useState<number>(10)
   const [biasOpposed, setBiasOpposed] = useState<number>(-15)
@@ -388,7 +389,10 @@ export function Backtest() {
         }
 
         // Add signal qualification overrides
-        if (showQualification) {
+        if (useRawSignals) {
+          // Skip qualification - use raw TradingView confidence
+          requestBody.skip_qualification = true
+        } else if (showQualification) {
           requestBody.enrichment = {
             bias_adjustment: {
               aligned: biasAligned,
@@ -684,18 +688,45 @@ export function Backtest() {
                   <div className="flex items-center justify-center w-7 h-7 rounded-full bg-purple-500 text-white text-sm font-bold shrink-0">3</div>
                   <div>
                     <h3 className="text-sm font-semibold">Signal Qualification</h3>
-                    <p className="text-xs text-muted-foreground">Adjust signal's confidence score based on market context</p>
+                    <p className="text-xs text-muted-foreground">Adjust signal's confidence score based on market context, and set trade trigger threshold</p>
                   </div>
                 </div>
 
                 <div className="pl-9 space-y-4">
+                  {/* Raw Signals Toggle */}
+                  <div className="flex items-center gap-2 p-3 rounded-lg bg-purple-500/10 border border-purple-500/30">
+                    <input
+                      type="checkbox"
+                      id="useRawSignals"
+                      checked={useRawSignals}
+                      onChange={(e) => setUseRawSignals(e.target.checked)}
+                      disabled={loading}
+                      className="cursor-pointer disabled:cursor-not-allowed"
+                    />
+                    <label htmlFor="useRawSignals" className="text-sm font-medium cursor-pointer flex-1">
+                      Use raw signal confidence
+                    </label>
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-purple-500/20 text-purple-600 text-xs cursor-pointer">
+                            i
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent className="bg-blue-600 text-white border-blue-600">
+                          <p className="max-w-xs">When enabled, uses the original signal confidence score without any market context adjustments. Useful for comparing baseline signal quality.</p>
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+                  </div>
+
                   {/* Qualification Settings (Collapsible) */}
-                  <div>
+                  <div className={useRawSignals ? 'opacity-50 pointer-events-none' : ''}>
                     <div className="flex items-center gap-1 mb-2">
                       <button
                         onClick={() => setShowQualification(!showQualification)}
                         className="text-sm text-purple-500 hover:text-purple-600"
-                        disabled={loading}
+                        disabled={loading || useRawSignals}
                       >
                         {showQualification ? '▼' : '▶'} Qualification Settings
                       </button>
