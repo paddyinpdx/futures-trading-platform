@@ -255,6 +255,39 @@ export function Backtest() {
     setSelectedModes(prev => prev.filter(m => m !== modeName))
   }
 
+  // Generate auto-populated mode name based on settings
+  const generateModeName = () => {
+    const parts: string[] = []
+
+    // Profit Target
+    if (profitTarget !== null) {
+      parts.push(`PT${profitTarget}`)
+    }
+
+    // Stop Loss (use absolute value)
+    parts.push(`SL${Math.abs(stopLoss)}`)
+
+    // Breakeven
+    if (breakevenEnabled) {
+      parts.push(`BET-${breakevenTrigger}`)
+      parts.push(`BEL-${breakevenLock}`)
+    }
+
+    // Trailing
+    if (trailingEnabled) {
+      parts.push(`TT-${trailingTrigger}`)
+      parts.push(`TD-${trailingDistance}`)
+    }
+
+    // Time Decay Guard
+    if (timeDecayEnabled) {
+      parts.push(`TDGS-${timeDecayStart}`)
+      parts.push(`TDGF-${Math.abs(timeDecayFinal)}`)
+    }
+
+    return parts.join('-')
+  }
+
   const createCustomMode = () => {
     if (!newModeName.trim()) return
 
@@ -288,6 +321,34 @@ export function Backtest() {
     // Load default runner mode settings on mount
     loadModeSettings('runner')
   }, [])
+
+  // Reset form when Create Custom Mode dialog opens
+  useEffect(() => {
+    if (showCreateModeDialog) {
+      setProfitTarget(null)
+      setStopLoss(-30)
+      setBreakevenEnabled(true)
+      setBreakevenTrigger(30)
+      setBreakevenLock(5)
+      setTrailingEnabled(true)
+      setTrailingTrigger(40)
+      setTrailingDistance(10)
+      setTimeDecayEnabled(true)
+      setTimeDecayStart(30)
+      setTimeDecayFinal(-30)
+      // Generate initial name
+      setNewModeName(generateModeName())
+    }
+  }, [showCreateModeDialog])
+
+  // Auto-update mode name when settings change
+  useEffect(() => {
+    if (showCreateModeDialog) {
+      setNewModeName(generateModeName())
+    }
+  }, [profitTarget, stopLoss, breakevenEnabled, breakevenTrigger, breakevenLock,
+      trailingEnabled, trailingTrigger, trailingDistance,
+      timeDecayEnabled, timeDecayStart, timeDecayFinal])
 
   // Auto-select default date range (most recent to 30 days back)
   useEffect(() => {
@@ -1021,140 +1082,6 @@ export function Backtest() {
                       + Create Custom Mode
                     </Button>
                   </div>
-
-                  {/* Mode Settings (shown only when exactly 1 mode is selected) */}
-                  {selectedModes.length === 1 && (() => {
-                    const selectedMode = selectedModes[0]
-                    const isPredefined = !!modeConfigs[selectedMode]
-                    const customModeConfig = customModes.find(m => m.name === selectedMode)
-
-                    // Load settings for the selected mode
-                    if (isPredefined) {
-                      const config = modeConfigs[selectedMode]
-                      return (
-                        <div>
-                          <div className="text-sm font-medium mb-2">
-                            Mode Settings <span className="text-muted-foreground text-xs">(from config)</span>
-                          </div>
-                          <div className="space-y-3 pl-4 border-l-2 border-orange-500/30">
-                            {/* Profit Target & Stop Loss */}
-                            <div className="grid grid-cols-2 gap-2">
-                              <div>
-                                <label className="text-xs mb-1 block">Profit Target %</label>
-                                <input
-                                  type="text"
-                                  value={config.profit_target_pct ?? 'None'}
-                                  className="w-full p-2 border rounded text-sm bg-muted text-muted-foreground cursor-not-allowed"
-                                  disabled
-                                />
-                              </div>
-                              <div>
-                                <label className="text-xs mb-1 block">Stop Loss %</label>
-                                <input
-                                  type="number"
-                                  value={config.stop_loss_pct}
-                                  className="w-full p-2 border rounded text-sm bg-muted text-muted-foreground cursor-not-allowed"
-                                  disabled
-                                />
-                              </div>
-                            </div>
-
-                            {/* Breakeven */}
-                            <div className="space-y-1 text-xs">
-                              <div className="font-semibold">Breakeven: {config.breakeven.enabled ? 'Enabled' : 'Disabled'}</div>
-                              {config.breakeven.enabled && (
-                                <div className="text-muted-foreground ml-3">
-                                  Trigger: {config.breakeven.trigger_pct}% • Lock: {config.breakeven.lock_pct}%
-                                </div>
-                              )}
-                            </div>
-
-                            {/* Trailing */}
-                            <div className="space-y-1 text-xs">
-                              <div className="font-semibold">Trailing: {config.trailing.enabled ? 'Enabled' : 'Disabled'}</div>
-                              {config.trailing.enabled && (
-                                <div className="text-muted-foreground ml-3">
-                                  Trigger: {config.trailing.trigger_pct}% • Trail: {config.trailing.trail_pct}%
-                                </div>
-                              )}
-                            </div>
-
-                            {/* Time Decay */}
-                            <div className="space-y-1 text-xs">
-                              <div className="font-semibold">Time Decay: {config.time_decay.enabled ? 'Enabled' : 'Disabled'}</div>
-                              {config.time_decay.enabled && (
-                                <div className="text-muted-foreground ml-3">
-                                  Start: {config.time_decay.start_minutes}min • Final: {config.time_decay.final_stop_pct}%
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      )
-                    } else if (customModeConfig) {
-                      return (
-                        <div>
-                          <div className="text-sm font-medium mb-2">
-                            Mode Settings <span className="text-muted-foreground text-xs">(custom)</span>
-                          </div>
-                          <div className="space-y-3 pl-4 border-l-2 border-orange-500/30">
-                            {/* Profit Target & Stop Loss */}
-                            <div className="grid grid-cols-2 gap-2">
-                              <div>
-                                <label className="text-xs mb-1 block">Profit Target %</label>
-                                <input
-                                  type="text"
-                                  value={customModeConfig.profit_target_pct ?? 'None'}
-                                  className="w-full p-2 border rounded text-sm bg-muted text-muted-foreground cursor-not-allowed"
-                                  disabled
-                                />
-                              </div>
-                              <div>
-                                <label className="text-xs mb-1 block">Stop Loss %</label>
-                                <input
-                                  type="number"
-                                  value={customModeConfig.stop_loss_pct}
-                                  className="w-full p-2 border rounded text-sm bg-muted text-muted-foreground cursor-not-allowed"
-                                  disabled
-                                />
-                              </div>
-                            </div>
-
-                            {/* Breakeven */}
-                            <div className="space-y-1 text-xs">
-                              <div className="font-semibold">Breakeven: {customModeConfig.breakeven.enabled ? 'Enabled' : 'Disabled'}</div>
-                              {customModeConfig.breakeven.enabled && (
-                                <div className="text-muted-foreground ml-3">
-                                  Trigger: {customModeConfig.breakeven.trigger_pct}% • Lock: {customModeConfig.breakeven.lock_pct}%
-                                </div>
-                              )}
-                            </div>
-
-                            {/* Trailing */}
-                            <div className="space-y-1 text-xs">
-                              <div className="font-semibold">Trailing: {customModeConfig.trailing.enabled ? 'Enabled' : 'Disabled'}</div>
-                              {customModeConfig.trailing.enabled && (
-                                <div className="text-muted-foreground ml-3">
-                                  Trigger: {customModeConfig.trailing.trigger_pct}% • Trail: {customModeConfig.trailing.trail_pct}%
-                                </div>
-                              )}
-                            </div>
-
-                            {/* Time Decay */}
-                            <div className="space-y-1 text-xs">
-                              <div className="font-semibold">Time Decay: {customModeConfig.time_decay.enabled ? 'Enabled' : 'Disabled'}</div>
-                              {customModeConfig.time_decay.enabled && (
-                                <div className="text-muted-foreground ml-3">
-                                  Start: {customModeConfig.time_decay.start_minutes}min • Final: {customModeConfig.time_decay.final_stop_pct}%
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      )
-                    }
-                    return null
-                  })()}
                 </div>
               </div>
 
@@ -1462,26 +1389,12 @@ export function Backtest() {
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
           <Card className="w-full max-w-2xl max-h-[90vh] overflow-y-auto">
             <CardHeader>
-              <CardTitle>Create Custom Mode</CardTitle>
+              <CardTitle>Create Custom Trading Mode</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
-              {/* Mode Name */}
-              <div>
-                <label className="text-sm font-medium mb-2 block">Mode Name</label>
-                <input
-                  type="text"
-                  value={newModeName}
-                  onChange={(e) => setNewModeName(e.target.value)}
-                  placeholder="e.g., My Custom Mode"
-                  className="w-full p-2 border rounded bg-background"
-                  maxLength={20}
-                  autoFocus
-                />
-              </div>
-
-              {/* Current mode settings are used as defaults */}
+              {/* Header */}
               <div className="text-sm text-muted-foreground">
-                Configure your custom mode settings below:
+                Configure your custom mode settings:
               </div>
 
               {/* Profit Target & Stop Loss */}
@@ -1497,11 +1410,13 @@ export function Backtest() {
                   />
                 </div>
                 <div>
-                  <label className="text-sm mb-1 block">Stop Loss %</label>
+                  <label className="text-sm mb-1 block">Stop Loss % (negative)</label>
                   <input
                     type="number"
                     value={stopLoss}
                     onChange={(e) => setStopLoss(Number(e.target.value))}
+                    step="5"
+                    max="0"
                     className="w-full p-2 border rounded bg-background"
                   />
                 </div>
@@ -1609,11 +1524,13 @@ export function Backtest() {
                       />
                     </div>
                     <div>
-                      <label className="text-xs mb-1 block">Final Stop %</label>
+                      <label className="text-xs mb-1 block">Final Stop % (negative)</label>
                       <input
                         type="number"
                         value={timeDecayFinal}
                         onChange={(e) => setTimeDecayFinal(Number(e.target.value))}
+                        step="5"
+                        max="0"
                         className="w-full p-1.5 border rounded text-xs bg-background"
                       />
                     </div>
@@ -1621,8 +1538,24 @@ export function Backtest() {
                 )}
               </div>
 
+              {/* Mode Name - Auto-populated from settings */}
+              <div className="pt-4 border-t">
+                <label className="text-sm font-medium mb-2 block">Mode Name</label>
+                <input
+                  type="text"
+                  value={newModeName}
+                  onChange={(e) => setNewModeName(e.target.value)}
+                  placeholder="Auto-generated from settings"
+                  className="w-full p-2 border rounded bg-background"
+                  maxLength={20}
+                />
+                <div className="text-xs text-muted-foreground mt-1">
+                  Auto-generated from your settings. You can edit it.
+                </div>
+              </div>
+
               {/* Buttons */}
-              <div className="flex gap-2 pt-4">
+              <div className="flex gap-2 pt-2">
                 <Button
                   onClick={() => {
                     setShowCreateModeDialog(false)
