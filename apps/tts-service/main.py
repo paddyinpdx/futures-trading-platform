@@ -663,42 +663,11 @@ async def handle_data_alert(message: str) -> dict:
         log_debug(f"Stored {source} level: {display_name} = {price}")
         return {"status": "ok", "type": "level", "name": name, "price": price}
 
-    # Handle price updates (PRICE - triggers trade management)
+    # REMOVED: PRICE alert handling - now using trade_monitor_scheduler() instead
+    # SPX1.pine indicator is no longer needed - trade monitoring uses Schwab API directly
     if parsed["type"] == "price":
-        price = parsed["price"]
-        timeframe = parsed.get("timeframe", "1m")
-
-        await trading_engine.store_price_snapshot(ticker, price, source)
-
-        # Broadcast price update to WebSocket clients
-        await broadcast_price_update(ticker, price)
-
-        # Only check trades on SPX price updates
-        if ticker == "SPX":
-            current_time = datetime.now(trading_engine.tz).time()
-
-            # Check stops/targets
-            closed = await trading_engine.check_open_trades(ticker, price)
-
-            # Check EOD risk close (12:59)
-            risk_closed = await trading_engine.close_risky_eod_positions(price)
-            closed.extend(risk_closed)
-
-            # Auto-settlement at market close (13:00)
-            if current_time >= trading_engine.market_close:
-                settled = await trading_engine.close_all_eod(price)
-                closed.extend(settled)
-
-            log_debug(f"Checked SPX trades at {price}, closed {len(closed)}")
-
-            # Announce closed trades
-            for trade in closed:
-                msg = trading_engine.format_trade_close_for_tts(trade)
-                icons = select_icons(msg)
-                voice = select_voice(msg)
-                asyncio.create_task(process_and_broadcast_alert(msg, voice, icons))
-
-        return {"status": "ok", "type": "price", "ticker": ticker, "price": price, "timeframe": timeframe}
+        log_debug(f"PRICE alert received but ignored (using scheduler instead): {ticker} @ {parsed.get('price')}")
+        return {"status": "ok", "type": "price_ignored", "message": "Using trade_monitor_scheduler instead"}
 
     # Handle zone updates (FVG)
     if parsed["type"] == "zone":
@@ -2881,8 +2850,68 @@ async def startup_event():
     # Start schedulers
     asyncio.create_task(eod_scheduler())
     asyncio.create_task(positions_update_scheduler())
+    asyncio.create_task(trade_monitor_scheduler())
 
     log_debug("startup_event complete")
+
+
+async def trade_monitor_scheduler():
+    """
+    Check open trades every minute during market hours.
+    Replaces SPX1.pine PRICE alerts for trade management.
+    """
+    while True:
+        await asyncio.sleep(60)  # Check every minute
+
+        # Only during market hours
+        if not trading_engine or not trading_engine.is_market_hours():
+            continue
+
+        try:
+            # Get current SPX price from Schwab API
+            current_price = None
+            if schwab_client:
+                try:
+                    current_price = schwab_client.get_underlying_price("$SPX")
+                    log_debug(f"Trade monitor: SPX price from Schwab = {current_price}")
+
+                    # Broadcast price to WebSocket clients for ManualTradeDialog
+                    await broadcast_price_update("SPX", current_price)
+                except Exception as e:
+                    log_warning(f"Failed to get SPX price from Schwab: {e}")
+
+            # Fallback to a reasonable default if Schwab unavailable
+            if current_price is None:
+                log_warning("No Schwab price available, skipping trade checks")
+                continue
+
+            current_time = datetime.now(trading_engine.tz).time()
+
+            # Check stops/targets
+            closed = await trading_engine.check_open_trades("SPX", current_price)
+
+            # Check EOD risk close (12:59 PM PT)
+            if current_time >= time(12, 59):
+                risk_closed = await trading_engine.close_risky_eod_positions(current_price)
+                closed.extend(risk_closed)
+
+            # Auto-settlement at market close (1:00 PM PT)
+            if current_time >= trading_engine.market_close:
+                settled = await trading_engine.close_all_eod(current_price)
+                closed.extend(settled)
+
+            if closed:
+                log_info(f"Trade monitor: Checked trades at ${current_price:.2f}, closed {len(closed)}")
+
+                # Announce closed trades
+                for trade in closed:
+                    msg = trading_engine.format_trade_close_for_tts(trade)
+                    icons = select_icons(msg)
+                    voice = select_voice(msg)
+                    asyncio.create_task(process_and_broadcast_alert(msg, voice, icons))
+
+        except Exception as e:
+            log_warning(f"Trade monitor error: {e}")
 
 
 async def positions_update_scheduler():
@@ -2932,11 +2961,14 @@ async def positions_update_scheduler():
                 else:
                     notify("You have no positions open")
             else:
-                # Get current price for P&L calc
-                row = await db_pool.fetchrow(
-                    "SELECT price FROM price_snapshots ORDER BY timestamp DESC LIMIT 1"
-                )
-                current_price = float(row["price"]) if row else 0
+                # Get current price from Schwab API (replaces SPX1.pine price snapshots)
+                current_price = 0
+                if schwab_client:
+                    try:
+                        current_price = schwab_client.get_underlying_price("$SPX")
+                        log_debug(f"Positions update: SPX price from Schwab = {current_price}")
+                    except Exception as e:
+                        log_warning(f"Failed to get SPX price from Schwab for positions update: {e}")
 
                 # Count calls vs puts
                 calls = [t for t in open_trades if t["option_type"] == "call"]

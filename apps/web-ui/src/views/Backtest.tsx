@@ -684,7 +684,7 @@ export function Backtest() {
                 <div className="flex items-center gap-2 mb-3">
                   <div className="flex items-center justify-center w-7 h-7 rounded-full bg-green-500 text-white text-sm font-bold shrink-0">2</div>
                   <div>
-                    <h3 className="text-sm font-semibold">TradingView Signals Source</h3>
+                    <h3 className="text-sm font-semibold">TradingView Signal Source</h3>
                     <p className="text-xs text-muted-foreground">Select the set of raw trading signals that are fed into the Signal Qualifier</p>
                   </div>
                 </div>

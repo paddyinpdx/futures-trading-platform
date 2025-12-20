@@ -4,13 +4,9 @@ import { ConnectionStatus } from '@/components/common/ConnectionStatus'
 import { AudioPlayer } from '@/components/common/AudioPlayer'
 import { AnnouncementDisplay } from '@/components/common/AnnouncementDisplay'
 import { SettingsModal } from '@/components/common/SettingsModal'
-import { PriceRefreshIndicator } from '@/components/common/PriceRefreshIndicator'
 import { ErrorIndicator } from '@/components/common/ErrorIndicator'
-import { useSystemStore } from '@/stores/useSystemStore'
-import { formatPrice } from '@/lib/utils'
 
 export function Header() {
-  const { currentPrice } = useSystemStore()
   const [settingsOpen, setSettingsOpen] = useState(false)
 
   return (
@@ -27,13 +23,6 @@ export function Header() {
           <AnnouncementDisplay />
         </div>
         <div className="ml-auto flex items-center space-x-6">
-          {currentPrice && (
-            <div className="text-sm flex items-center">
-              <span className="text-muted-foreground">SPX: </span>
-              <span className="font-semibold">${formatPrice(currentPrice)}</span>
-              <PriceRefreshIndicator />
-            </div>
-          )}
           <ErrorIndicator />
           <ConnectionStatus />
           <AudioPlayer />

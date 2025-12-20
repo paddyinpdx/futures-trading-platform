@@ -605,7 +605,6 @@ Keryx receives price levels and signals from TradingView via webhook alerts. Ale
 
 | Indicator | Symbol | Timeframe | Condition |
 |-----------|--------|-----------|-----------|
-| SPX1 | SPX | 1m | Any alert() function call |
 | PBR | SPX | 5m | Any alert() function call |
 | KDL | MES, MNQ | 5m | Any alert() function call |
 | MPL | MES, MNQ | 5m | Any alert() function call |
