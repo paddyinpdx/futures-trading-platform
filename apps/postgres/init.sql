@@ -99,6 +99,10 @@ CREATE TABLE IF NOT EXISTS trades (
     is_live BOOLEAN DEFAULT false,
     price_source VARCHAR(20) DEFAULT 'simulated',
 
+    -- Replay mode support (new: 2024-12-20)
+    replay_session_id UUID DEFAULT NULL,
+    is_replay BOOLEAN DEFAULT false,
+
     -- Targets
     breakeven_triggered BOOLEAN NOT NULL DEFAULT false,
     profit_target_pct DECIMAL(5,2),
@@ -137,6 +141,36 @@ CREATE INDEX IF NOT EXISTS idx_trades_time ON trades (opened_at DESC);
 CREATE INDEX IF NOT EXISTS idx_trades_account ON trades (schwab_account, status);
 CREATE INDEX IF NOT EXISTS idx_trades_target_mode ON trades (target_mode, status);
 CREATE INDEX IF NOT EXISTS idx_trades_config_snapshot ON trades USING GIN (config_snapshot);
+CREATE INDEX IF NOT EXISTS idx_trades_replay_session ON trades (replay_session_id);
+CREATE INDEX IF NOT EXISTS idx_trades_real ON trades (is_replay) WHERE is_replay = FALSE;
+
+-- Replay sessions
+CREATE TABLE IF NOT EXISTS replay_sessions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    completed_at TIMESTAMPTZ,
+
+    -- Replay time range
+    start_time TIMESTAMPTZ NOT NULL,
+    end_time TIMESTAMPTZ NOT NULL,
+
+    -- Playback settings
+    speed DECIMAL(4,1) NOT NULL DEFAULT 1.0,
+
+    -- Session state
+    status VARCHAR(20) NOT NULL DEFAULT 'running',
+    current_replay_time TIMESTAMPTZ,
+
+    -- Progress tracking
+    total_events INT,
+    processed_events INT,
+
+    -- Metadata
+    metadata JSONB,
+    error_message TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_replay_sessions_status ON replay_sessions(status);
+CREATE INDEX IF NOT EXISTS idx_replay_sessions_started ON replay_sessions(started_at DESC);
 
 -- Daily summaries
 CREATE TABLE IF NOT EXISTS daily_reports (
