@@ -2,7 +2,6 @@ import { useState, useEffect } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { api } from '@/api/client'
 
 interface AvailableDate {
   date: string
@@ -124,12 +123,22 @@ export function Backtest() {
   const [error, setError] = useState<string>('')
 
   // Configuration overrides
-  const [modeSelection, setModeSelection] = useState<string>('all') // 'all' or specific mode
+  const [modeSelection, setModeSelection] = useState<string>('all') // 'all', specific mode, or 'custom'
   const [mode, setMode] = useState<string>('runner')
   const [minConfidence, setMinConfidence] = useState<number>(75)
-  const [showAdvanced, setShowAdvanced] = useState(false)
+
+  // Mode settings (used when mode === 'custom')
   const [profitTarget, setProfitTarget] = useState<number | null>(null)
   const [stopLoss, setStopLoss] = useState<number>(30)
+  const [breakevenEnabled, setBreakevenEnabled] = useState<boolean>(true)
+  const [breakevenTrigger, setBreakevenTrigger] = useState<number>(25)
+  const [breakevenLock, setBreakevenLock] = useState<number>(5)
+  const [trailingEnabled, setTrailingEnabled] = useState<boolean>(false)
+  const [trailingTrigger, setTrailingTrigger] = useState<number>(30)
+  const [trailingDistance, setTrailingDistance] = useState<number>(15)
+  const [timeDecayEnabled, setTimeDecayEnabled] = useState<boolean>(true)
+  const [timeDecayStart, setTimeDecayStart] = useState<number>(30)
+  const [timeDecayFinal, setTimeDecayFinal] = useState<number>(10)
 
   // Signal qualification overrides
   const [showQualification, setShowQualification] = useState(false)
@@ -148,9 +157,63 @@ export function Backtest() {
   const [useCustomSignals, setUseCustomSignals] = useState(false)
   const [customSignalsCsv, setCustomSignalsCsv] = useState('')
 
+  // Mode configurations (matching config/trading.yml)
+  const modeConfigs: Record<string, any> = {
+    scalper: {
+      profit_target_pct: 100,
+      stop_loss_pct: 50,
+      breakeven: { enabled: false, trigger_pct: 0, lock_pct: 0 },
+      trailing: { enabled: false, trigger_pct: 0, trail_pct: 0 },
+      time_decay: { enabled: false, start_minutes: 0, final_stop_pct: 0 }
+    },
+    runner: {
+      profit_target_pct: null,
+      stop_loss_pct: 30,
+      breakeven: { enabled: true, trigger_pct: 25, lock_pct: 5 },
+      trailing: { enabled: false, trigger_pct: 0, trail_pct: 0 },
+      time_decay: { enabled: true, start_minutes: 30, final_stop_pct: 10 }
+    },
+    trailing: {
+      profit_target_pct: null,
+      stop_loss_pct: 30,
+      breakeven: { enabled: true, trigger_pct: 20, lock_pct: 2 },
+      trailing: { enabled: true, trigger_pct: 30, trail_pct: 15 },
+      time_decay: { enabled: true, start_minutes: 30, final_stop_pct: 10 }
+    },
+    aggressive: {
+      profit_target_pct: null,
+      stop_loss_pct: 20,
+      breakeven: { enabled: true, trigger_pct: 15, lock_pct: 5 },
+      trailing: { enabled: true, trigger_pct: 25, trail_pct: 10 },
+      time_decay: { enabled: true, start_minutes: 45, final_stop_pct: 5 }
+    }
+  }
+
+  // Load mode settings when mode changes
+  const loadModeSettings = (modeName: string) => {
+    if (modeName === 'custom' || modeName === 'all') return
+
+    const config = modeConfigs[modeName]
+    if (config) {
+      setProfitTarget(config.profit_target_pct)
+      setStopLoss(config.stop_loss_pct)
+      setBreakevenEnabled(config.breakeven.enabled)
+      setBreakevenTrigger(config.breakeven.trigger_pct)
+      setBreakevenLock(config.breakeven.lock_pct)
+      setTrailingEnabled(config.trailing.enabled)
+      setTrailingTrigger(config.trailing.trigger_pct)
+      setTrailingDistance(config.trailing.trail_pct)
+      setTimeDecayEnabled(config.time_decay.enabled)
+      setTimeDecayStart(config.time_decay.start_minutes)
+      setTimeDecayFinal(config.time_decay.final_stop_pct)
+    }
+  }
+
   // Load available dates on mount
   useEffect(() => {
     loadAvailableDates()
+    // Load default runner mode settings on mount
+    loadModeSettings('runner')
   }, [])
 
   // Auto-select default date range (most recent to 30 days back)
@@ -240,12 +303,6 @@ export function Backtest() {
               requestBody.custom_signals = customSignalsCsv.trim()
             }
 
-            // Add advanced overrides
-            if (showAdvanced) {
-              if (profitTarget !== null) requestBody.profit_target_pct = profitTarget
-              if (stopLoss !== 30) requestBody.stop_loss_pct = stopLoss
-            }
-
             // Add signal qualification overrides
             // Note: config key is still 'enrichment' for backwards compatibility
             if (showQualification) {
@@ -311,10 +368,28 @@ export function Backtest() {
           requestBody.custom_signals = customSignalsCsv.trim()
         }
 
-        // Add advanced overrides
-        if (showAdvanced) {
+        // Add custom mode settings if mode is 'custom'
+        if (mode === 'custom') {
           if (profitTarget !== null) requestBody.profit_target_pct = profitTarget
-          if (stopLoss !== 30) requestBody.stop_loss_pct = stopLoss
+          requestBody.stop_loss_pct = stopLoss
+
+          requestBody.breakeven = {
+            enabled: breakevenEnabled,
+            trigger_pct: breakevenTrigger,
+            lock_pct: breakevenLock
+          }
+
+          requestBody.trailing = {
+            enabled: trailingEnabled,
+            trigger_pct: trailingTrigger,
+            trail_pct: trailingDistance
+          }
+
+          requestBody.time_decay = {
+            enabled: timeDecayEnabled,
+            start_minutes: timeDecayStart,
+            final_stop_pct: timeDecayFinal
+          }
         }
 
         // Add signal qualification overrides
@@ -496,19 +571,22 @@ export function Backtest() {
                 <select
                   value={modeSelection}
                   onChange={(e) => {
-                    setModeSelection(e.target.value)
-                    if (e.target.value !== 'all') {
-                      setMode(e.target.value)
+                    const newMode = e.target.value
+                    setModeSelection(newMode)
+                    if (newMode !== 'all') {
+                      setMode(newMode)
+                      loadModeSettings(newMode)
                     }
                   }}
                   className="w-full p-2 border rounded bg-background text-sm"
                   disabled={loading}
                 >
                   <option value="all">All Modes (compare all)</option>
-                  <option value="scalper">Scalper (100% target, 50% stop)</option>
-                  <option value="runner">Runner (no target, breakeven)</option>
-                  <option value="trailing">Trailing (breakeven + trail)</option>
-                  <option value="aggressive">Aggressive (tight stops, aggressive trail)</option>
+                  <option value="scalper">Scalper</option>
+                  <option value="runner">Runner</option>
+                  <option value="trailing">Trailing</option>
+                  <option value="aggressive">Aggressive</option>
+                  <option value="custom">Custom</option>
                 </select>
               </div>
 
@@ -532,37 +610,183 @@ export function Backtest() {
                 </div>
               </div>
 
-              {/* Advanced Settings Toggle */}
-              <button
-                onClick={() => setShowAdvanced(!showAdvanced)}
-                className="text-sm text-blue-500 hover:text-blue-600"
-                disabled={loading}
-              >
-                {showAdvanced ? '▼' : '▶'} Advanced Overrides
-              </button>
-
-              {showAdvanced && (
-                <div className="space-y-3 pl-4 border-l-2 border-border">
-                  <div>
-                    <label className="text-sm font-medium mb-1 block">Profit Target %</label>
-                    <input
-                      type="number"
-                      value={profitTarget ?? ''}
-                      onChange={(e) => setProfitTarget(e.target.value ? Number(e.target.value) : null)}
-                      placeholder="From mode"
-                      className="w-full p-2 border rounded bg-background text-sm"
-                      disabled={loading}
-                    />
+              {/* Mode Settings (shown for single mode selection, not for "All Modes") */}
+              {modeSelection !== 'all' && (
+                <div className="border-t pt-4">
+                  <div className="text-sm font-medium mb-3">
+                    Mode Settings {modeSelection === 'custom' ? '(editable)' : '(from config)'}
                   </div>
-                  <div>
-                    <label className="text-sm font-medium mb-1 block">Stop Loss %</label>
-                    <input
-                      type="number"
-                      value={stopLoss}
-                      onChange={(e) => setStopLoss(Number(e.target.value))}
-                      className="w-full p-2 border rounded bg-background text-sm"
-                      disabled={loading}
-                    />
+                  <div className="space-y-3 pl-4 border-l-2 border-border">
+                    {/* Profit Target & Stop Loss */}
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="text-xs mb-1 block">Profit Target %</label>
+                        <input
+                          type="number"
+                          value={profitTarget ?? ''}
+                          onChange={(e) => setProfitTarget(e.target.value ? Number(e.target.value) : null)}
+                          placeholder="None (runner)"
+                          className={`w-full p-2 border rounded text-sm ${
+                            modeSelection === 'custom'
+                              ? 'bg-background'
+                              : 'bg-muted text-muted-foreground cursor-not-allowed'
+                          }`}
+                          disabled={loading || modeSelection !== 'custom'}
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs mb-1 block">Stop Loss %</label>
+                        <input
+                          type="number"
+                          value={stopLoss}
+                          onChange={(e) => setStopLoss(Number(e.target.value))}
+                          className={`w-full p-2 border rounded text-sm ${
+                            modeSelection === 'custom'
+                              ? 'bg-background'
+                              : 'bg-muted text-muted-foreground cursor-not-allowed'
+                          }`}
+                          disabled={loading || modeSelection !== 'custom'}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Breakeven */}
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={breakevenEnabled}
+                          onChange={(e) => setBreakevenEnabled(e.target.checked)}
+                          disabled={loading || modeSelection !== 'custom'}
+                          className="cursor-pointer disabled:cursor-not-allowed"
+                        />
+                        <label className="text-xs font-semibold">Breakeven</label>
+                      </div>
+                      {breakevenEnabled && (
+                        <div className="grid grid-cols-2 gap-2 ml-5">
+                          <div>
+                            <label className="text-xs mb-1 block">Trigger %</label>
+                            <input
+                              type="number"
+                              value={breakevenTrigger}
+                              onChange={(e) => setBreakevenTrigger(Number(e.target.value))}
+                              className={`w-full p-1.5 border rounded text-xs ${
+                                modeSelection === 'custom'
+                                  ? 'bg-background'
+                                  : 'bg-muted text-muted-foreground cursor-not-allowed'
+                              }`}
+                              disabled={loading || modeSelection !== 'custom'}
+                            />
+                          </div>
+                          <div>
+                            <label className="text-xs mb-1 block">Lock %</label>
+                            <input
+                              type="number"
+                              value={breakevenLock}
+                              onChange={(e) => setBreakevenLock(Number(e.target.value))}
+                              className={`w-full p-1.5 border rounded text-xs ${
+                                modeSelection === 'custom'
+                                  ? 'bg-background'
+                                  : 'bg-muted text-muted-foreground cursor-not-allowed'
+                              }`}
+                              disabled={loading || modeSelection !== 'custom'}
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Trailing */}
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={trailingEnabled}
+                          onChange={(e) => setTrailingEnabled(e.target.checked)}
+                          disabled={loading || modeSelection !== 'custom'}
+                          className="cursor-pointer disabled:cursor-not-allowed"
+                        />
+                        <label className="text-xs font-semibold">Trailing Stop</label>
+                      </div>
+                      {trailingEnabled && (
+                        <div className="grid grid-cols-2 gap-2 ml-5">
+                          <div>
+                            <label className="text-xs mb-1 block">Trigger %</label>
+                            <input
+                              type="number"
+                              value={trailingTrigger}
+                              onChange={(e) => setTrailingTrigger(Number(e.target.value))}
+                              className={`w-full p-1.5 border rounded text-xs ${
+                                modeSelection === 'custom'
+                                  ? 'bg-background'
+                                  : 'bg-muted text-muted-foreground cursor-not-allowed'
+                              }`}
+                              disabled={loading || modeSelection !== 'custom'}
+                            />
+                          </div>
+                          <div>
+                            <label className="text-xs mb-1 block">Trail %</label>
+                            <input
+                              type="number"
+                              value={trailingDistance}
+                              onChange={(e) => setTrailingDistance(Number(e.target.value))}
+                              className={`w-full p-1.5 border rounded text-xs ${
+                                modeSelection === 'custom'
+                                  ? 'bg-background'
+                                  : 'bg-muted text-muted-foreground cursor-not-allowed'
+                              }`}
+                              disabled={loading || modeSelection !== 'custom'}
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Time Decay */}
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={timeDecayEnabled}
+                          onChange={(e) => setTimeDecayEnabled(e.target.checked)}
+                          disabled={loading || modeSelection !== 'custom'}
+                          className="cursor-pointer disabled:cursor-not-allowed"
+                        />
+                        <label className="text-xs font-semibold">Time Decay Guard</label>
+                      </div>
+                      {timeDecayEnabled && (
+                        <div className="grid grid-cols-2 gap-2 ml-5">
+                          <div>
+                            <label className="text-xs mb-1 block">Start (min before close)</label>
+                            <input
+                              type="number"
+                              value={timeDecayStart}
+                              onChange={(e) => setTimeDecayStart(Number(e.target.value))}
+                              className={`w-full p-1.5 border rounded text-xs ${
+                                modeSelection === 'custom'
+                                  ? 'bg-background'
+                                  : 'bg-muted text-muted-foreground cursor-not-allowed'
+                              }`}
+                              disabled={loading || modeSelection !== 'custom'}
+                            />
+                          </div>
+                          <div>
+                            <label className="text-xs mb-1 block">Final Stop %</label>
+                            <input
+                              type="number"
+                              value={timeDecayFinal}
+                              onChange={(e) => setTimeDecayFinal(Number(e.target.value))}
+                              className={`w-full p-1.5 border rounded text-xs ${
+                                modeSelection === 'custom'
+                                  ? 'bg-background'
+                                  : 'bg-muted text-muted-foreground cursor-not-allowed'
+                              }`}
+                              disabled={loading || modeSelection !== 'custom'}
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
               )}
