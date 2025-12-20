@@ -2,12 +2,12 @@
 
 Validate your TradingView indicators with simulated 0DTE SPX options trading.
 
-[![Documentation](https://img.shields.io/badge/docs-localhost:3000-blue)](http://localhost:3000)
+[![Documentation](https://img.shields.io/badge/docs-localhost:3005-blue)](http://localhost:3005)
 
 ## Quick Links
 
-- **[📚 Full Documentation](http://localhost:3000)** - Comprehensive guides and reference
-- **[🚀 Quick Start Guide](http://localhost:3000/getting-started/quick-start)** - Get running in 5 minutes
+- **[📚 Full Documentation](http://localhost:3005)** - Comprehensive guides and reference
+- **[🚀 Quick Start Guide](http://localhost:3005/getting-started/quick-start)** - Get running in 5 minutes
 - **[📊 Dashboard](http://localhost:5173)** - Web UI for monitoring trades
 
 ## What is Keryx?
@@ -46,7 +46,7 @@ open http://localhost:5173
 cd docs-site && npm start
 ```
 
-**Full setup guide:** [http://localhost:3000/getting-started/quick-start](http://localhost:3000/getting-started/quick-start)
+**Full setup guide:** [http://localhost:3005/getting-started/quick-start](http://localhost:3005/getting-started/quick-start)
 
 ## Documentation
 
@@ -57,7 +57,7 @@ This README is intentionally minimal. **All documentation has moved to Docusauru
 ```bash
 cd docs-site
 npm install  # First time only
-npm start    # Opens http://localhost:3000
+npm start    # Opens http://localhost:3005
 ```
 
 ### Documentation Structure
@@ -82,7 +82,7 @@ npm start    # Opens http://localhost:3000
 └─────────────────┘     └─────────────────┘     └─────────────────┘
 ```
 
-See [Architecture Documentation](http://localhost:3000/core-concepts/architecture) for details.
+See [Architecture Documentation](http://localhost:3005/core-concepts/architecture) for details.
 
 ## Services
 
@@ -96,7 +96,7 @@ See [Architecture Documentation](http://localhost:3000/core-concepts/architectur
 
 ## Contributing
 
-See [Development Workflow](http://localhost:3000/guides/development) in the documentation.
+See [Development Workflow](http://localhost:3005/guides/development) in the documentation.
 
 ## License
 
@@ -105,4 +105,4 @@ Private project.
 ---
 
 **For complete documentation, setup guides, and troubleshooting:**  
-👉 **[localhost:3000](http://localhost:3000)**
+👉 **[localhost:3005](http://localhost:3005)**
