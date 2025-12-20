@@ -32,14 +32,14 @@ from logger import log_info, log_debug, log_error, log_warning
 from notify import notify
 from schwab_auth import router as schwab_router
 from schwab_client import SchwabClient
-from trading_engine import TradingEngine
+from trade_manager import TradeManager
 from alert_parser import is_data_alert, parse_data_alert, parse_signal_alert, extract_price_from_message
 from signal_qualifier import SignalQualifier
 
 DEBUG = os.getenv("DEBUG", "false").lower() in ("true", "1", "yes")
 
 db_pool: Optional[asyncpg.Pool] = None
-trading_engine: Optional[TradingEngine] = None
+trading_engine: Optional[TradeManager] = None
 
 # --- Configuration ---
 WS_PORT = 8001
@@ -126,11 +126,11 @@ async def get_db_pool():
             # Keep backward compatibility: set schwab_client to first non-demo client
             schwab_client = next(iter(schwab_clients.values()), None)
 
-            # Initialize trading engine with all Schwab clients
+            # Initialize trade manager with all Schwab clients
             engine_config = {**config.get("trading", {}), "enrichment": config.get("enrichment", {})}
-            trading_engine = TradingEngine(db_pool, engine_config, schwab_clients)
+            trading_engine = TradeManager(db_pool, engine_config, schwab_clients)
 
-            log_info("✅ Database connected, trading engine initialized with multi-account support")
+            log_info("✅ Database connected, trade manager initialized with multi-account support")
             return db_pool
         except Exception as e:
             log_error(f"Database connection failed: {e}")

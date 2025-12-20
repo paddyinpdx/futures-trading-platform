@@ -1,5 +1,5 @@
 """
-Trading Engine for Keryx
+Trade Manager for Keryx
 
 Manages simulated 0DTE option trades based on indicator signals.
 Handles trade entry, exit logic, P&L tracking, and daily reporting.
@@ -21,7 +21,7 @@ from logger import log_info, log_debug, log_error, log_warning
 from signal_qualifier import SignalQualifier, get_latest_levels_async, get_active_fvg_zones
 
 
-class TradingEngine:
+class TradeManager:
     """
     Manages simulated options trades.
 
@@ -37,7 +37,7 @@ class TradingEngine:
 
     def __init__(self, db_pool: asyncpg.Pool, config: dict, schwab_clients: dict = None):
         """
-        Initialize trading engine with multi-account support.
+        Initialize trade manager with multi-account support.
 
         Args:
             db_pool: asyncpg connection pool
@@ -81,7 +81,7 @@ class TradingEngine:
         data_source = "LIVE" if self.schwab_clients else "SIM"
         trading_mode = "REAL ORDERS" if self.live_trading else "SIMULATED"
         account_count = len(self.schwab_clients)
-        log_info(f"TradingEngine initialized: {data_source} pricing, {trading_mode}, "
+        log_info(f"TradeManager initialized: {data_source} pricing, {trading_mode}, "
                  f"accounts={account_count}, active={self.trading_config.active_account_name}, "
                  f"min_confidence={config.get('min_confidence')}, default_mode={self.default_mode}, "
                  f"enrichment={'ON' if self.enrichment.enabled else 'OFF'}")
