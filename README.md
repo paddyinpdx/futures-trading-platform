@@ -17,6 +17,30 @@ Keryx receives alerts from TradingView indicators, enriches confidence scores ba
 └─────────────────┘     └─────────────────┘     └─────────────────┘
 ```
 
+## Code Architecture
+
+Keryx features a clean, modular architecture with shared trading logic:
+
+```
+Shared Modules:
+├─ pnl_calculator.py      → P&L calculations
+├─ exit_checker.py        → Exit condition logic (breakeven, trailing, etc.)
+└─ signal_qualifier.py    → Signal enrichment and confidence scoring
+
+Core Components:
+├─ TradeManager           → Live trading (uses shared modules)
+├─ backtest_day()         → Backtesting (uses shared modules)
+└─ FastAPI endpoints      → REST API and WebSocket server
+```
+
+**Recent Improvements** (December 2025):
+- Eliminated ~120 lines of duplicate code between live trading and backtesting
+- Single source of truth for P&L calculations and exit conditions
+- Comprehensive characterization tests for regression detection
+- Better naming: `SignalQualifier`, `TradeManager` (previously `EnrichmentEngine`, `TradingEngine`)
+
+See `apps/tts-service/REFACTOR_SUMMARY.md` for complete refactoring details.
+
 ## Features
 
 - **Web Dashboard**: React-based UI with real-time monitoring and trade management
