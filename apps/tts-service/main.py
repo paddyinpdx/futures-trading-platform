@@ -2467,24 +2467,7 @@ async def backtest_day(params: dict):
                 f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - {qualification_result.skip_reason} (conf: {qualification_result.original_confidence} -> {qualification_result.confidence})")
             continue
 
-        # Apply min_qualification_boost filter (Feature 1)
-        min_boost = qualifier_config.get("min_qualification_boost", 0)
-        if min_boost > 0:
-            total_boost = qualification_result.confidence - qualification_result.original_confidence
-            if total_boost < min_boost:
-                skipped_signals.append({
-                    "time": signal_time.isoformat(),
-                    "direction": direction,
-                    "original_confidence": qualification_result.original_confidence,
-                    "qualified_confidence": qualification_result.confidence,
-                    "reason": f"min_qualification_boost filter (+{total_boost} < +{min_boost})",
-                    "tags": qualification_result.tags
-                })
-                trade_log.append(
-                    f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - min boost filter (+{total_boost} < +{min_boost})")
-                continue
-
-        # Apply tag whitelist filter (Feature 2)
+        # Apply tag whitelist filter
         tag_whitelist = params.get("tag_whitelist", [])
         if tag_whitelist:
             # Check if ANY of the trade's tags are in the whitelist
@@ -2724,7 +2707,7 @@ async def backtest_day(params: dict):
         "date": date_str,
         "params": {
             "mode": mode_name,
-            "enrichment": enrichment_config,
+            "enrichment": qualifier_config,
             "profit_target_pct": profit_target,
             "stop_loss_pct": stop_loss,
             "max_open_trades": max_open,

@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 
 interface AvailableDate {
   date: string
@@ -123,11 +124,24 @@ export function Backtest() {
   const [error, setError] = useState<string>('')
 
   // Configuration overrides
-  const [modeSelection, setModeSelection] = useState<string>('all') // 'all', specific mode, or 'custom'
-  const [mode, setMode] = useState<string>('runner')
   const [minConfidence, setMinConfidence] = useState<number>(75)
 
-  // Mode settings (used when mode === 'custom')
+  // Mode selection (up to 4 modes)
+  const [selectedModes, setSelectedModes] = useState<string[]>(['runner'])
+  const [customModes, setCustomModes] = useState<Array<{
+    name: string
+    profit_target_pct: number | null
+    stop_loss_pct: number
+    breakeven: { enabled: boolean; trigger_pct: number; lock_pct: number }
+    trailing: { enabled: boolean; trigger_pct: number; trail_pct: number }
+    time_decay: { enabled: boolean; start_minutes: number; final_stop_pct: number }
+  }>>([])
+
+  // Create Custom Mode dialog
+  const [showCreateModeDialog, setShowCreateModeDialog] = useState(false)
+  const [newModeName, setNewModeName] = useState('')
+
+  // Mode settings (for viewing/editing single mode)
   const [profitTarget, setProfitTarget] = useState<number | null>(null)
   const [stopLoss, setStopLoss] = useState<number>(30)
   const [breakevenEnabled, setBreakevenEnabled] = useState<boolean>(true)
@@ -150,7 +164,6 @@ export function Backtest() {
   const [intoResistance, setIntoResistance] = useState<number>(-20)
   const [confluenceBonus, setConfluenceBonus] = useState<number>(5)
   const [fvgBonus, setFvgBonus] = useState<number>(10)
-  const [minQualificationBoost, setMinQualificationBoost] = useState<number>(0)
 
 
   // Custom signals
@@ -209,9 +222,67 @@ export function Backtest() {
     }
   }
 
-  // Load available dates on mount
+  // LocalStorage helpers for custom modes
+  const CUSTOM_MODES_KEY = 'backtest-custom-modes'
+
+  const loadCustomModesFromStorage = () => {
+    try {
+      const stored = localStorage.getItem(CUSTOM_MODES_KEY)
+      if (stored) {
+        const parsed = JSON.parse(stored)
+        setCustomModes(parsed)
+      }
+    } catch (err) {
+      console.error('Failed to load custom modes from localStorage:', err)
+    }
+  }
+
+  const saveCustomModesToStorage = (modes: typeof customModes) => {
+    try {
+      localStorage.setItem(CUSTOM_MODES_KEY, JSON.stringify(modes))
+    } catch (err) {
+      console.error('Failed to save custom modes to localStorage:', err)
+    }
+  }
+
+  const deleteCustomMode = (modeName: string) => {
+    const updated = customModes.filter(m => m.name !== modeName)
+    setCustomModes(updated)
+    saveCustomModesToStorage(updated)
+    // Remove from selected modes if it was selected
+    setSelectedModes(prev => prev.filter(m => m !== modeName))
+  }
+
+  const createCustomMode = () => {
+    if (!newModeName.trim()) return
+
+    // Check if name already exists
+    const exists = customModes.some(m => m.name.toLowerCase() === newModeName.toLowerCase())
+    if (exists) {
+      alert('A mode with this name already exists')
+      return
+    }
+
+    const newMode = {
+      name: newModeName.trim(),
+      profit_target_pct: profitTarget,
+      stop_loss_pct: stopLoss,
+      breakeven: { enabled: breakevenEnabled, trigger_pct: breakevenTrigger, lock_pct: breakevenLock },
+      trailing: { enabled: trailingEnabled, trigger_pct: trailingTrigger, trail_pct: trailingDistance },
+      time_decay: { enabled: timeDecayEnabled, start_minutes: timeDecayStart, final_stop_pct: timeDecayFinal }
+    }
+
+    const updated = [...customModes, newMode]
+    setCustomModes(updated)
+    saveCustomModesToStorage(updated)
+    setShowCreateModeDialog(false)
+    setNewModeName('')
+  }
+
+  // Load available dates and custom modes on mount
   useEffect(() => {
     loadAvailableDates()
+    loadCustomModesFromStorage()
     // Load default runner mode settings on mount
     loadModeSettings('runner')
   }, [])
@@ -269,63 +340,87 @@ export function Backtest() {
       }
     }
 
+    if (selectedModes.length === 0) {
+      setError('Please select at least one mode')
+      return
+    }
+
     setLoading(true)
     setError('')
     setResult(null)
     setMultiModeResults(null)
 
     try {
-      // If "All Modes" selected, run backtest for each mode
-      if (modeSelection === 'all') {
-        const modes = ['scalper', 'runner', 'trailing', 'aggressive']
+      // Helper to build request body for a mode
+      const buildRequestBody = (modeName: string) => {
+        const requestBody: any = {
+          mode: modeName,
+          enrichment: {
+            min_confidence: minConfidence
+          }
+        }
+
+        // Add date or date_range
+        if (dateRangeMode) {
+          requestBody.date_range = { start: startDate, end: endDate }
+        } else {
+          requestBody.date = selectedDate
+        }
+
+        // Add custom signals if enabled
+        if (useCustomSignals && customSignalsCsv.trim()) {
+          requestBody.custom_signals = customSignalsCsv.trim()
+        }
+
+        // Check if this is a custom mode (not in predefined modeConfigs)
+        const isCustomMode = !modeConfigs[modeName]
+        const customModeConfig = customModes.find(m => m.name === modeName)
+
+        if (isCustomMode && customModeConfig) {
+          // Apply custom mode settings
+          if (customModeConfig.profit_target_pct !== null) {
+            requestBody.profit_target_pct = customModeConfig.profit_target_pct
+          }
+          requestBody.stop_loss_pct = customModeConfig.stop_loss_pct
+          requestBody.breakeven = customModeConfig.breakeven
+          requestBody.trailing = customModeConfig.trailing
+          requestBody.time_decay = customModeConfig.time_decay
+        }
+
+        // Add signal qualification overrides
+        if (showQualification) {
+          requestBody.enrichment = {
+            bias_adjustment: {
+              aligned: biasAligned,
+              opposed: biasOpposed
+            },
+            proximity: {
+              near_support: nearSupport,
+              near_resistance: nearResistance,
+              into_support: intoSupport,
+              into_resistance: intoResistance
+            },
+            confluence: {
+              bonus_per_level: confluenceBonus
+            },
+            fvg: {
+              in_zone_bonus: fvgBonus
+            }
+          }
+        }
+
+        return requestBody
+      }
+
+      // If multiple modes selected, run comparison
+      if (selectedModes.length > 1) {
         const results: Record<string, BacktestResult> = {}
 
-        // Run all modes in parallel
+        // Run all selected modes in parallel
         await Promise.all(
-          modes.map(async (modeName) => {
+          selectedModes.map(async (modeName) => {
             console.log(`[Backtest] Running mode: ${modeName}`)
-            const requestBody: any = {
-              mode: modeName,
-              enrichment: {
-                min_confidence: minConfidence
-              }
-            }
-
-            // Add date or date_range
-            if (dateRangeMode) {
-              requestBody.date_range = { start: startDate, end: endDate }
-            } else {
-              requestBody.date = selectedDate
-            }
-
-            // Add custom signals if enabled
-            if (useCustomSignals && customSignalsCsv.trim()) {
-              requestBody.custom_signals = customSignalsCsv.trim()
-            }
-
-            // Add signal qualification overrides
-            // Note: config key is still 'enrichment' for backwards compatibility
-            if (showQualification) {
-              requestBody.enrichment = {
-                bias_adjustment: {
-                  aligned: biasAligned,
-                  opposed: biasOpposed
-                },
-                proximity: {
-                  near_support: nearSupport,
-                  near_resistance: nearResistance,
-                  into_support: intoSupport,
-                  into_resistance: intoResistance
-                },
-                confluence: {
-                  bonus_per_level: confluenceBonus
-                },
-                fvg: {
-                  in_zone_bonus: fvgBonus
-                },
-                min_qualification_boost: minQualificationBoost
-              }
-            }
+            const requestBody = buildRequestBody(modeName)
 
             const response = await fetch('/api/backtest', {
               method: 'POST',
@@ -347,74 +442,16 @@ export function Backtest() {
         )
 
         setMultiModeResults(results)
+        // Default to the mode with highest P&L
+        const bestMode = Object.entries(results)
+          .sort(([, a], [, b]) => b.total_pnl_dollars - a.total_pnl_dollars)[0]?.[0]
+        if (bestMode) {
+          setSelectedModeTab(bestMode)
+        }
       } else {
-        // Single mode backtest (existing logic)
-        const requestBody: any = {
-          mode,
-          enrichment: {
-            min_confidence: minConfidence
-          }
-        }
-
-        // Add date or date_range
-        if (dateRangeMode) {
-          requestBody.date_range = { start: startDate, end: endDate }
-        } else {
-          requestBody.date = selectedDate
-        }
-
-        // Add custom signals if enabled
-        if (useCustomSignals && customSignalsCsv.trim()) {
-          requestBody.custom_signals = customSignalsCsv.trim()
-        }
-
-        // Add custom mode settings if mode is 'custom'
-        if (mode === 'custom') {
-          if (profitTarget !== null) requestBody.profit_target_pct = profitTarget
-          requestBody.stop_loss_pct = stopLoss
-
-          requestBody.breakeven = {
-            enabled: breakevenEnabled,
-            trigger_pct: breakevenTrigger,
-            lock_pct: breakevenLock
-          }
-
-          requestBody.trailing = {
-            enabled: trailingEnabled,
-            trigger_pct: trailingTrigger,
-            trail_pct: trailingDistance
-          }
-
-          requestBody.time_decay = {
-            enabled: timeDecayEnabled,
-            start_minutes: timeDecayStart,
-            final_stop_pct: timeDecayFinal
-          }
-        }
-
-        // Add signal qualification overrides
-        // Note: config key is still 'enrichment' for backwards compatibility
-        if (showQualification) {
-          requestBody.enrichment = {
-            bias_adjustment: {
-              aligned: biasAligned,
-              opposed: biasOpposed
-            },
-            proximity: {
-              near_support: nearSupport,
-              near_resistance: nearResistance,
-              into_support: intoSupport,
-              into_resistance: intoResistance
-            },
-            confluence: {
-              bonus_per_level: confluenceBonus
-            },
-            fvg: {
-              in_zone_bonus: fvgBonus
-            },
-            min_qualification_boost: minQualificationBoost
-          }
-        }
+        // Single mode backtest
+        const modeName = selectedModes[0]
+        const requestBody = buildRequestBody(modeName)
 
         const response = await fetch('/api/backtest', {
           method: 'POST',
@@ -458,513 +495,592 @@ export function Backtest() {
             <CardHeader>
               <CardTitle>Configuration</CardTitle>
             </CardHeader>
-            <CardContent className="space-y-4">
-              {/* Date Selection Mode Toggle */}
-              <div>
-                <label className="text-sm font-medium mb-2 block">Date Selection</label>
-                <div className="flex gap-2 mb-3">
-                  <button
-                    onClick={() => setDateRangeMode(true)}
-                    className={`flex-1 py-2 px-3 rounded text-sm font-medium transition-colors ${
-                      dateRangeMode
-                        ? 'bg-blue-500 text-white'
-                        : 'bg-secondary text-secondary-foreground hover:bg-secondary/80'
-                    }`}
-                    disabled={loading}
-                  >
-                    Date Range
-                  </button>
-                  <button
-                    onClick={() => setDateRangeMode(false)}
-                    className={`flex-1 py-2 px-3 rounded text-sm font-medium transition-colors ${
-                      !dateRangeMode
-                        ? 'bg-blue-500 text-white'
-                        : 'bg-secondary text-secondary-foreground hover:bg-secondary/80'
-                    }`}
-                    disabled={loading}
-                  >
-                    Single Day
-                  </button>
+            <CardContent className="space-y-6">
+              {/* ===== STEP 1: TRADES FROM ===== */}
+              <div className="relative pb-6 border-b-2 border-blue-500/20">
+                <div className="flex items-center gap-2 mb-3">
+                  <div className="flex items-center justify-center w-7 h-7 rounded-full bg-blue-500 text-white text-sm font-bold shrink-0">1</div>
+                  <div>
+                    <h3 className="text-sm font-semibold">Trades From</h3>
+                    <p className="text-xs text-muted-foreground">Select date range to determine which trades replay</p>
+                  </div>
                 </div>
 
-                {!dateRangeMode ? (
-                  /* Single Date Picker */
-                  <>
-                    <select
-                      value={selectedDate}
-                      onChange={(e) => setSelectedDate(e.target.value)}
-                      className="w-full p-2 border rounded bg-background"
+                <div className="pl-9 space-y-3">
+                  {/* Date Mode Toggle */}
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => setDateRangeMode(true)}
+                      className={`flex-1 py-2 px-3 rounded text-sm font-medium transition-colors ${
+                        dateRangeMode
+                          ? 'bg-blue-500 text-white'
+                          : 'bg-secondary text-secondary-foreground hover:bg-secondary/80'
+                      }`}
                       disabled={loading}
                     >
-                      <option value="">Select date...</option>
-                      {availableDates.map((date) => (
-                        <option key={date.date} value={date.date}>
-                          {new Date(date.date + 'T12:00:00').toLocaleDateString('en-US', {
-                            weekday: 'short',
-                            month: 'short',
-                            day: 'numeric'
-                          })} ({date.signal_count} signals)
-                        </option>
-                      ))}
-                    </select>
-                    {selectedDateInfo && (
-                      <div className="mt-2 text-xs text-muted-foreground">
-                        ✅ {selectedDateInfo.signal_count} signals, {selectedDateInfo.price_snapshots} price points
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  /* Date Range Pickers */
-                  <div className="space-y-2">
-                    <div>
-                      <label className="text-xs text-muted-foreground mb-1 block">Start Date</label>
+                      Date Range
+                    </button>
+                    <button
+                      onClick={() => setDateRangeMode(false)}
+                      className={`flex-1 py-2 px-3 rounded text-sm font-medium transition-colors ${
+                        !dateRangeMode
+                          ? 'bg-blue-500 text-white'
+                          : 'bg-secondary text-secondary-foreground hover:bg-secondary/80'
+                      }`}
+                      disabled={loading}
+                    >
+                      Single Day
+                    </button>
+                  </div>
+
+                  {/* Date Pickers */}
+                  {!dateRangeMode ? (
+                    /* Single Date Picker */
+                    <>
                       <select
-                        value={startDate}
-                        onChange={(e) => setStartDate(e.target.value)}
-                        className="w-full p-2 border rounded bg-background text-sm"
+                        value={selectedDate}
+                        onChange={(e) => setSelectedDate(e.target.value)}
+                        className="w-full p-2 border rounded bg-background"
                         disabled={loading}
                       >
-                        <option value="">Select start...</option>
+                        <option value="">Select date...</option>
                         {availableDates.map((date) => (
                           <option key={date.date} value={date.date}>
                             {new Date(date.date + 'T12:00:00').toLocaleDateString('en-US', {
                               weekday: 'short',
                               month: 'short',
                               day: 'numeric'
-                            })}
+                            })} ({date.signal_count} signals)
                           </option>
                         ))}
                       </select>
-                    </div>
-                    <div>
-                      <label className="text-xs text-muted-foreground mb-1 block">End Date</label>
-                      <select
-                        value={endDate}
-                        onChange={(e) => setEndDate(e.target.value)}
-                        className="w-full p-2 border rounded bg-background text-sm"
-                        disabled={loading}
-                      >
-                        <option value="">Select end...</option>
-                        {availableDates.map((date) => (
-                          <option key={date.date} value={date.date}>
-                            {new Date(date.date + 'T12:00:00').toLocaleDateString('en-US', {
-                              weekday: 'short',
-                              month: 'short',
-                              day: 'numeric'
-                            })}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    {startDate && endDate && (
-                      <div className="mt-2 text-xs text-muted-foreground">
-                        📅 {Math.abs(new Date(endDate + 'T12:00:00').getTime() - new Date(startDate + 'T12:00:00').getTime()) / (1000 * 60 * 60 * 24) + 1} days selected
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* Mode Selection */}
-              <div>
-                <label className="text-sm font-medium mb-2 block">Trading Mode</label>
-                <select
-                  value={modeSelection}
-                  onChange={(e) => {
-                    const newMode = e.target.value
-                    setModeSelection(newMode)
-                    if (newMode !== 'all') {
-                      setMode(newMode)
-                      loadModeSettings(newMode)
-                    }
-                  }}
-                  className="w-full p-2 border rounded bg-background text-sm"
-                  disabled={loading}
-                >
-                  <option value="all">All Modes (compare all)</option>
-                  <option value="scalper">Scalper</option>
-                  <option value="runner">Runner</option>
-                  <option value="trailing">Trailing</option>
-                  <option value="aggressive">Aggressive</option>
-                  <option value="custom">Custom</option>
-                </select>
-              </div>
-
-              {/* Min Confidence */}
-              <div>
-                <label className="text-sm font-medium mb-2 block">Min Confidence: {minConfidence}%</label>
-                <input
-                  type="range"
-                  min="50"
-                  max="100"
-                  step="5"
-                  value={minConfidence}
-                  onChange={(e) => setMinConfidence(Number(e.target.value))}
-                  className="w-full"
-                  disabled={loading}
-                />
-                <div className="flex justify-between text-xs text-muted-foreground mt-1">
-                  <span>50%</span>
-                  <span>75%</span>
-                  <span>100%</span>
-                </div>
-              </div>
-
-              {/* Mode Settings (shown for single mode selection, not for "All Modes") */}
-              {modeSelection !== 'all' && (
-                <div className="border-t pt-4">
-                  <div className="text-sm font-medium mb-3">
-                    Mode Settings {modeSelection === 'custom' ? '(editable)' : '(from config)'}
-                  </div>
-                  <div className="space-y-3 pl-4 border-l-2 border-border">
-                    {/* Profit Target & Stop Loss */}
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="text-xs mb-1 block">Profit Target %</label>
-                        <input
-                          type="number"
-                          value={profitTarget ?? ''}
-                          onChange={(e) => setProfitTarget(e.target.value ? Number(e.target.value) : null)}
-                          placeholder="None (runner)"
-                          className={`w-full p-2 border rounded text-sm ${
-                            modeSelection === 'custom'
-                              ? 'bg-background'
-                              : 'bg-muted text-muted-foreground cursor-not-allowed'
-                          }`}
-                          disabled={loading || modeSelection !== 'custom'}
-                        />
-                      </div>
-                      <div>
-                        <label className="text-xs mb-1 block">Stop Loss %</label>
-                        <input
-                          type="number"
-                          value={stopLoss}
-                          onChange={(e) => setStopLoss(Number(e.target.value))}
-                          className={`w-full p-2 border rounded text-sm ${
-                            modeSelection === 'custom'
-                              ? 'bg-background'
-                              : 'bg-muted text-muted-foreground cursor-not-allowed'
-                          }`}
-                          disabled={loading || modeSelection !== 'custom'}
-                        />
-                      </div>
-                    </div>
-
-                    {/* Breakeven */}
+                      {selectedDateInfo && (
+                        <div className="mt-2 text-xs text-muted-foreground">
+                          ✅ {selectedDateInfo.signal_count} signals, {selectedDateInfo.price_snapshots} price points
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    /* Date Range Pickers */
                     <div className="space-y-2">
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="checkbox"
-                          checked={breakevenEnabled}
-                          onChange={(e) => setBreakevenEnabled(e.target.checked)}
-                          disabled={loading || modeSelection !== 'custom'}
-                          className="cursor-pointer disabled:cursor-not-allowed"
-                        />
-                        <label className="text-xs font-semibold">Breakeven</label>
+                      <div>
+                        <label className="text-xs text-muted-foreground mb-1 block">Start Date</label>
+                        <select
+                          value={startDate}
+                          onChange={(e) => setStartDate(e.target.value)}
+                          className="w-full p-2 border rounded bg-background text-sm"
+                          disabled={loading}
+                        >
+                          <option value="">Select start...</option>
+                          {availableDates.map((date) => (
+                            <option key={date.date} value={date.date}>
+                              {new Date(date.date + 'T12:00:00').toLocaleDateString('en-US', {
+                                weekday: 'short',
+                                month: 'short',
+                                day: 'numeric'
+                              })}
+                            </option>
+                          ))}
+                        </select>
                       </div>
-                      {breakevenEnabled && (
-                        <div className="grid grid-cols-2 gap-2 ml-5">
-                          <div>
-                            <label className="text-xs mb-1 block">Trigger %</label>
-                            <input
-                              type="number"
-                              value={breakevenTrigger}
-                              onChange={(e) => setBreakevenTrigger(Number(e.target.value))}
-                              className={`w-full p-1.5 border rounded text-xs ${
-                                modeSelection === 'custom'
-                                  ? 'bg-background'
-                                  : 'bg-muted text-muted-foreground cursor-not-allowed'
-                              }`}
-                              disabled={loading || modeSelection !== 'custom'}
-                            />
-                          </div>
-                          <div>
-                            <label className="text-xs mb-1 block">Lock %</label>
-                            <input
-                              type="number"
-                              value={breakevenLock}
-                              onChange={(e) => setBreakevenLock(Number(e.target.value))}
-                              className={`w-full p-1.5 border rounded text-xs ${
-                                modeSelection === 'custom'
-                                  ? 'bg-background'
-                                  : 'bg-muted text-muted-foreground cursor-not-allowed'
-                              }`}
-                              disabled={loading || modeSelection !== 'custom'}
-                            />
-                          </div>
+                      <div>
+                        <label className="text-xs text-muted-foreground mb-1 block">End Date</label>
+                        <select
+                          value={endDate}
+                          onChange={(e) => setEndDate(e.target.value)}
+                          className="w-full p-2 border rounded bg-background text-sm"
+                          disabled={loading}
+                        >
+                          <option value="">Select end...</option>
+                          {availableDates.map((date) => (
+                            <option key={date.date} value={date.date}>
+                              {new Date(date.date + 'T12:00:00').toLocaleDateString('en-US', {
+                                weekday: 'short',
+                                month: 'short',
+                                day: 'numeric'
+                              })}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      {startDate && endDate && (
+                        <div className="mt-2 text-xs text-muted-foreground">
+                          📅 {Math.abs(new Date(endDate + 'T12:00:00').getTime() - new Date(startDate + 'T12:00:00').getTime()) / (1000 * 60 * 60 * 24) + 1} days selected
                         </div>
                       )}
                     </div>
-
-                    {/* Trailing */}
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="checkbox"
-                          checked={trailingEnabled}
-                          onChange={(e) => setTrailingEnabled(e.target.checked)}
-                          disabled={loading || modeSelection !== 'custom'}
-                          className="cursor-pointer disabled:cursor-not-allowed"
-                        />
-                        <label className="text-xs font-semibold">Trailing Stop</label>
-                      </div>
-                      {trailingEnabled && (
-                        <div className="grid grid-cols-2 gap-2 ml-5">
-                          <div>
-                            <label className="text-xs mb-1 block">Trigger %</label>
-                            <input
-                              type="number"
-                              value={trailingTrigger}
-                              onChange={(e) => setTrailingTrigger(Number(e.target.value))}
-                              className={`w-full p-1.5 border rounded text-xs ${
-                                modeSelection === 'custom'
-                                  ? 'bg-background'
-                                  : 'bg-muted text-muted-foreground cursor-not-allowed'
-                              }`}
-                              disabled={loading || modeSelection !== 'custom'}
-                            />
-                          </div>
-                          <div>
-                            <label className="text-xs mb-1 block">Trail %</label>
-                            <input
-                              type="number"
-                              value={trailingDistance}
-                              onChange={(e) => setTrailingDistance(Number(e.target.value))}
-                              className={`w-full p-1.5 border rounded text-xs ${
-                                modeSelection === 'custom'
-                                  ? 'bg-background'
-                                  : 'bg-muted text-muted-foreground cursor-not-allowed'
-                              }`}
-                              disabled={loading || modeSelection !== 'custom'}
-                            />
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Time Decay */}
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="checkbox"
-                          checked={timeDecayEnabled}
-                          onChange={(e) => setTimeDecayEnabled(e.target.checked)}
-                          disabled={loading || modeSelection !== 'custom'}
-                          className="cursor-pointer disabled:cursor-not-allowed"
-                        />
-                        <label className="text-xs font-semibold">Time Decay Guard</label>
-                      </div>
-                      {timeDecayEnabled && (
-                        <div className="grid grid-cols-2 gap-2 ml-5">
-                          <div>
-                            <label className="text-xs mb-1 block">Start (min before close)</label>
-                            <input
-                              type="number"
-                              value={timeDecayStart}
-                              onChange={(e) => setTimeDecayStart(Number(e.target.value))}
-                              className={`w-full p-1.5 border rounded text-xs ${
-                                modeSelection === 'custom'
-                                  ? 'bg-background'
-                                  : 'bg-muted text-muted-foreground cursor-not-allowed'
-                              }`}
-                              disabled={loading || modeSelection !== 'custom'}
-                            />
-                          </div>
-                          <div>
-                            <label className="text-xs mb-1 block">Final Stop %</label>
-                            <input
-                              type="number"
-                              value={timeDecayFinal}
-                              onChange={(e) => setTimeDecayFinal(Number(e.target.value))}
-                              className={`w-full p-1.5 border rounded text-xs ${
-                                modeSelection === 'custom'
-                                  ? 'bg-background'
-                                  : 'bg-muted text-muted-foreground cursor-not-allowed'
-                              }`}
-                              disabled={loading || modeSelection !== 'custom'}
-                            />
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </div>
+                  )}
                 </div>
-              )}
-
-              {/* Signal Qualification Settings Toggle */}
-              <div className="border-t pt-4">
-                <button
-                  onClick={() => setShowQualification(!showQualification)}
-                  className="text-sm text-blue-500 hover:text-blue-600 mb-2"
-                  disabled={loading}
-                >
-                  {showQualification ? '▼' : '▶'} Signal Qualification Settings
-                </button>
-
-                {showQualification && (
-                  <div className="space-y-3 pl-4 border-l-2 border-border">
-                    {/* Bias Adjustment */}
-                    <div className="space-y-2">
-                      <div className="text-xs font-semibold text-muted-foreground">Bias Alignment</div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label className="text-xs mb-1 block">Aligned Boost</label>
-                          <input
-                            type="number"
-                            value={biasAligned}
-                            onChange={(e) => setBiasAligned(Number(e.target.value))}
-                            className="w-full p-1.5 border rounded bg-background text-xs"
-                            disabled={loading}
-                          />
-                        </div>
-                        <div>
-                          <label className="text-xs mb-1 block">Opposed Penalty</label>
-                          <input
-                            type="number"
-                            value={biasOpposed}
-                            onChange={(e) => setBiasOpposed(Number(e.target.value))}
-                            className="w-full p-1.5 border rounded bg-background text-xs"
-                            disabled={loading}
-                          />
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Proximity */}
-                    <div className="space-y-2">
-                      <div className="text-xs font-semibold text-muted-foreground">Level Proximity</div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label className="text-xs mb-1 block">Near Support</label>
-                          <input
-                            type="number"
-                            value={nearSupport}
-                            onChange={(e) => setNearSupport(Number(e.target.value))}
-                            className="w-full p-1.5 border rounded bg-background text-xs"
-                            disabled={loading}
-                          />
-                        </div>
-                        <div>
-                          <label className="text-xs mb-1 block">Near Resistance</label>
-                          <input
-                            type="number"
-                            value={nearResistance}
-                            onChange={(e) => setNearResistance(Number(e.target.value))}
-                            className="w-full p-1.5 border rounded bg-background text-xs"
-                            disabled={loading}
-                          />
-                        </div>
-                        <div>
-                          <label className="text-xs mb-1 block">Into Support</label>
-                          <input
-                            type="number"
-                            value={intoSupport}
-                            onChange={(e) => setIntoSupport(Number(e.target.value))}
-                            className="w-full p-1.5 border rounded bg-background text-xs"
-                            disabled={loading}
-                          />
-                        </div>
-                        <div>
-                          <label className="text-xs mb-1 block">Into Resistance</label>
-                          <input
-                            type="number"
-                            value={intoResistance}
-                            onChange={(e) => setIntoResistance(Number(e.target.value))}
-                            className="w-full p-1.5 border rounded bg-background text-xs"
-                            disabled={loading}
-                          />
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Other Bonuses */}
-                    <div className="space-y-2">
-                      <div className="text-xs font-semibold text-muted-foreground">Other Adjustments</div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label className="text-xs mb-1 block">Confluence Bonus</label>
-                          <input
-                            type="number"
-                            value={confluenceBonus}
-                            onChange={(e) => setConfluenceBonus(Number(e.target.value))}
-                            className="w-full p-1.5 border rounded bg-background text-xs"
-                            disabled={loading}
-                          />
-                        </div>
-                        <div>
-                          <label className="text-xs mb-1 block">FVG Zone Bonus</label>
-                          <input
-                            type="number"
-                            value={fvgBonus}
-                            onChange={(e) => setFvgBonus(Number(e.target.value))}
-                            className="w-full p-1.5 border rounded bg-background text-xs"
-                            disabled={loading}
-                          />
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Minimum Qualification Boost Filter */}
-                    <div className="space-y-2 border-t pt-2">
-                      <div className="text-xs font-semibold text-muted-foreground">Filtering</div>
-                      <div>
-                        <label className="text-xs mb-1 block">Min Total Qualification Boost</label>
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="range"
-                            min="0"
-                            max="30"
-                            step="5"
-                            value={minQualificationBoost}
-                            onChange={(e) => setMinQualificationBoost(Number(e.target.value))}
-                            className="flex-1"
-                            disabled={loading}
-                          />
-                          <span className="text-xs font-mono w-8">{minQualificationBoost}</span>
-                        </div>
-                        <div className="text-xs text-muted-foreground mt-1">
-                          Skip trades with less than +{minQualificationBoost} total boost
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
               </div>
 
-              {/* Custom Signals */}
-              <div className="border-t pt-4">
-                <div className="flex items-center gap-2 mb-2">
-                  <input
-                    type="checkbox"
-                    id="useCustomSignals"
-                    checked={useCustomSignals}
-                    onChange={(e) => setUseCustomSignals(e.target.checked)}
-                    disabled={loading}
-                    className="w-4 h-4"
-                  />
-                  <label htmlFor="useCustomSignals" className="text-sm font-medium cursor-pointer">
-                    Use Custom Signals (from TradingView replay)
-                  </label>
-                </div>
-
-                {useCustomSignals && (
+              {/* ===== STEP 2: TRADINGVIEW SIGNALS ===== */}
+              <div className="relative pb-6 border-b-2 border-green-500/20">
+                <div className="flex items-center gap-2 mb-3">
+                  <div className="flex items-center justify-center w-7 h-7 rounded-full bg-green-500 text-white text-sm font-bold shrink-0">2</div>
                   <div>
-                    <label className="text-xs text-muted-foreground mb-1 block">
-                      Paste from TradingView Pine Logs (auto-detects format)
-                    </label>
-                    <textarea
-                      value={customSignalsCsv}
-                      onChange={(e) => setCustomSignalsCsv(e.target.value)}
-                      placeholder="[2025-12-19T06:35:00.000-08:00]: SPX,bullish,6827.00,82,Multi-Candle Reversal signal&#10;[2025-12-19T09:15:00.000-08:00]: SPX,bearish,6845.00,78,Engulfment signal"
-                      className="w-full p-2 border rounded bg-background text-xs font-mono"
-                      rows={6}
+                    <h3 className="text-sm font-semibold">TradingView Signals</h3>
+                    <p className="text-xs text-muted-foreground">Select the set of raw trading signals</p>
+                  </div>
+                </div>
+
+                <div className="pl-9 space-y-3">
+                  {/* Signal Source Radio Buttons */}
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="radio"
+                        id="useOriginalSignals"
+                        name="signalSource"
+                        checked={!useCustomSignals}
+                        onChange={() => setUseCustomSignals(false)}
+                        disabled={loading}
+                        className="w-4 h-4"
+                      />
+                      <label htmlFor="useOriginalSignals" className="text-sm font-medium cursor-pointer">
+                        Use original signals sent for these trades
+                      </label>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="radio"
+                        id="useRevisedSignals"
+                        name="signalSource"
+                        checked={useCustomSignals}
+                        onChange={() => setUseCustomSignals(true)}
+                        disabled={loading}
+                        className="w-4 h-4"
+                      />
+                      <label htmlFor="useRevisedSignals" className="text-sm font-medium cursor-pointer">
+                        Use revised signals from updated indicator
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Show CSV input if revised signals selected */}
+                  {useCustomSignals && (
+                    <div className="pl-6">
+                      <label className="text-xs text-muted-foreground mb-1 block">
+                        Paste from TradingView Pine Logs (auto-detects format)
+                      </label>
+                      <textarea
+                        value={customSignalsCsv}
+                        onChange={(e) => setCustomSignalsCsv(e.target.value)}
+                        placeholder="[2025-12-19T06:35:00.000-08:00]: SPX,bullish,6827.00,82,Multi-Candle Reversal signal&#10;[2025-12-19T09:15:00.000-08:00]: SPX,bearish,6845.00,78,Engulfment signal"
+                        className="w-full p-2 border rounded bg-background text-xs font-mono"
+                        rows={6}
+                        disabled={loading}
+                      />
+                      <div className="text-xs text-muted-foreground mt-1">
+                        Copy all from TradingView Pine Logs panel (includes timestamps automatically)
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* ===== STEP 3: SIGNAL QUALIFICATION ===== */}
+              <div className="relative pb-6 border-b-2 border-purple-500/20">
+                <div className="flex items-center gap-2 mb-3">
+                  <div className="flex items-center justify-center w-7 h-7 rounded-full bg-purple-500 text-white text-sm font-bold shrink-0">3</div>
+                  <div>
+                    <h3 className="text-sm font-semibold">Signal Qualification</h3>
+                    <p className="text-xs text-muted-foreground">Adjust signal's confidence score based on market context</p>
+                  </div>
+                </div>
+
+                <div className="pl-9 space-y-4">
+                  {/* Qualification Settings (Collapsible) */}
+                  <div>
+                    <div className="flex items-center gap-1 mb-2">
+                      <button
+                        onClick={() => setShowQualification(!showQualification)}
+                        className="text-sm text-purple-500 hover:text-purple-600"
+                        disabled={loading}
+                      >
+                        {showQualification ? '▼' : '▶'} Qualification Settings
+                      </button>
+                      <TooltipProvider>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-purple-500/20 text-purple-600 text-xs cursor-pointer">
+                              i
+                            </span>
+                          </TooltipTrigger>
+                          <TooltipContent className="bg-blue-600 text-white border-blue-600">
+                            <p className="max-w-xs">Adjusting these settings will raise or lower a signal's confidence score based on market levels and conditions.</p>
+                          </TooltipContent>
+                        </Tooltip>
+                      </TooltipProvider>
+                    </div>
+
+                    {showQualification && (
+                      <div className="space-y-3 pl-4 border-l-2 border-purple-500/30 mt-2">
+                        {/* Bias Adjustment */}
+                        <div className="space-y-2">
+                          <div className="text-xs font-semibold text-muted-foreground">Bias Alignment</div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="text-xs mb-1 block">Aligned Boost</label>
+                              <input
+                                type="number"
+                                value={biasAligned}
+                                onChange={(e) => setBiasAligned(Number(e.target.value))}
+                                className="w-full p-1.5 border rounded bg-background text-xs"
+                                disabled={loading}
+                              />
+                            </div>
+                            <div>
+                              <label className="text-xs mb-1 block">Opposed Penalty</label>
+                              <input
+                                type="number"
+                                value={biasOpposed}
+                                onChange={(e) => setBiasOpposed(Number(e.target.value))}
+                                className="w-full p-1.5 border rounded bg-background text-xs"
+                                disabled={loading}
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Level Proximity */}
+                        <div className="space-y-2">
+                          <div className="text-xs font-semibold text-muted-foreground">Level Proximity</div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="text-xs mb-1 block">Near Support</label>
+                              <input
+                                type="number"
+                                value={nearSupport}
+                                onChange={(e) => setNearSupport(Number(e.target.value))}
+                                className="w-full p-1.5 border rounded bg-background text-xs"
+                                disabled={loading}
+                              />
+                            </div>
+                            <div>
+                              <label className="text-xs mb-1 block">Near Resistance</label>
+                              <input
+                                type="number"
+                                value={nearResistance}
+                                onChange={(e) => setNearResistance(Number(e.target.value))}
+                                className="w-full p-1.5 border rounded bg-background text-xs"
+                                disabled={loading}
+                              />
+                            </div>
+                            <div>
+                              <label className="text-xs mb-1 block">Into Support</label>
+                              <input
+                                type="number"
+                                value={intoSupport}
+                                onChange={(e) => setIntoSupport(Number(e.target.value))}
+                                className="w-full p-1.5 border rounded bg-background text-xs"
+                                disabled={loading}
+                              />
+                            </div>
+                            <div>
+                              <label className="text-xs mb-1 block">Into Resistance</label>
+                              <input
+                                type="number"
+                                value={intoResistance}
+                                onChange={(e) => setIntoResistance(Number(e.target.value))}
+                                className="w-full p-1.5 border rounded bg-background text-xs"
+                                disabled={loading}
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Other Adjustments */}
+                        <div className="space-y-2">
+                          <div className="text-xs font-semibold text-muted-foreground">Other Adjustments</div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="text-xs mb-1 block">Confluence Bonus</label>
+                              <input
+                                type="number"
+                                value={confluenceBonus}
+                                onChange={(e) => setConfluenceBonus(Number(e.target.value))}
+                                className="w-full p-1.5 border rounded bg-background text-xs"
+                                disabled={loading}
+                              />
+                            </div>
+                            <div>
+                              <label className="text-xs mb-1 block">FVG Zone Bonus</label>
+                              <input
+                                type="number"
+                                value={fvgBonus}
+                                onChange={(e) => setFvgBonus(Number(e.target.value))}
+                                className="w-full p-1.5 border rounded bg-background text-xs"
+                                disabled={loading}
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Confidence Threshold */}
+                  <div>
+                    <label className="text-sm font-medium mb-2 block">Confidence Threshold: {minConfidence}%</label>
+                    <input
+                      type="range"
+                      min="50"
+                      max="100"
+                      step="5"
+                      value={minConfidence}
+                      onChange={(e) => setMinConfidence(Number(e.target.value))}
+                      className="w-full"
                       disabled={loading}
                     />
-                    <div className="text-xs text-muted-foreground mt-1">
-                      Copy all from TradingView Pine Logs panel (includes timestamps automatically)
+                    <div className="flex justify-between text-xs text-muted-foreground mt-1">
+                      <span>50%</span>
+                      <span>75%</span>
+                      <span>100%</span>
+                    </div>
+                    <div className="text-xs text-muted-foreground mt-2">
+                      The minimum confidence score for a signal to trigger a trade.
                     </div>
                   </div>
-                )}
+                </div>
+              </div>
+
+              {/* ===== STEP 4: TRADE MANAGEMENT ===== */}
+              <div className="relative pb-6">
+                <div className="flex items-center gap-2 mb-3">
+                  <div className="flex items-center justify-center w-7 h-7 rounded-full bg-orange-500 text-white text-sm font-bold shrink-0">4</div>
+                  <div>
+                    <h3 className="text-sm font-semibold">Trade Management</h3>
+                    <p className="text-xs text-muted-foreground">Select up to 4 modes to compare</p>
+                  </div>
+                </div>
+
+                <div className="pl-9 space-y-4">
+                  {/* Mode Selection - Checkboxes */}
+                  <div>
+                    <label className="text-sm font-medium mb-2 block">Select Modes (max 4)</label>
+                    <div className="space-y-2">
+                      {/* Predefined modes */}
+                      {Object.keys(modeConfigs).map((modeName) => (
+                        <div key={modeName} className="flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            id={`mode-${modeName}`}
+                            checked={selectedModes.includes(modeName)}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                if (selectedModes.length < 4) {
+                                  setSelectedModes([...selectedModes, modeName])
+                                }
+                              } else {
+                                setSelectedModes(selectedModes.filter(m => m !== modeName))
+                              }
+                            }}
+                            disabled={loading || (!selectedModes.includes(modeName) && selectedModes.length >= 4)}
+                            className="cursor-pointer disabled:cursor-not-allowed"
+                          />
+                          <label htmlFor={`mode-${modeName}`} className="text-sm cursor-pointer capitalize">
+                            {modeName}
+                          </label>
+                        </div>
+                      ))}
+
+                      {/* Custom modes */}
+                      {customModes.map((customMode) => (
+                        <div key={customMode.name} className="flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            id={`mode-${customMode.name}`}
+                            checked={selectedModes.includes(customMode.name)}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                if (selectedModes.length < 4) {
+                                  setSelectedModes([...selectedModes, customMode.name])
+                                }
+                              } else {
+                                setSelectedModes(selectedModes.filter(m => m !== customMode.name))
+                              }
+                            }}
+                            disabled={loading || (!selectedModes.includes(customMode.name) && selectedModes.length >= 4)}
+                            className="cursor-pointer disabled:cursor-not-allowed"
+                          />
+                          <label htmlFor={`mode-${customMode.name}`} className="text-sm cursor-pointer flex-1">
+                            {customMode.name} <span className="text-xs text-muted-foreground">(custom)</span>
+                          </label>
+                          <button
+                            onClick={() => deleteCustomMode(customMode.name)}
+                            className="text-xs text-red-500 hover:text-red-600"
+                            disabled={loading}
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Selected modes chips */}
+                    {selectedModes.length > 0 && (
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {selectedModes.map((modeName) => (
+                          <Badge key={modeName} variant="secondary" className="px-2 py-1">
+                            {modeName}
+                            <button
+                              onClick={() => setSelectedModes(selectedModes.filter(m => m !== modeName))}
+                              className="ml-1 text-xs hover:text-red-500"
+                              disabled={loading}
+                            >
+                              ×
+                            </button>
+                          </Badge>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Create Custom Mode Button */}
+                    <Button
+                      onClick={() => setShowCreateModeDialog(true)}
+                      variant="outline"
+                      size="sm"
+                      className="w-full mt-3"
+                      disabled={loading}
+                    >
+                      + Create Custom Mode
+                    </Button>
+                  </div>
+
+                  {/* Mode Settings (shown only when exactly 1 mode is selected) */}
+                  {selectedModes.length === 1 && (() => {
+                    const selectedMode = selectedModes[0]
+                    const isPredefined = !!modeConfigs[selectedMode]
+                    const customModeConfig = customModes.find(m => m.name === selectedMode)
+
+                    // Load settings for the selected mode
+                    if (isPredefined) {
+                      const config = modeConfigs[selectedMode]
+                      return (
+                        <div>
+                          <div className="text-sm font-medium mb-2">
+                            Mode Settings <span className="text-muted-foreground text-xs">(from config)</span>
+                          </div>
+                          <div className="space-y-3 pl-4 border-l-2 border-orange-500/30">
+                            {/* Profit Target & Stop Loss */}
+                            <div className="grid grid-cols-2 gap-2">
+                              <div>
+                                <label className="text-xs mb-1 block">Profit Target %</label>
+                                <input
+                                  type="text"
+                                  value={config.profit_target_pct ?? 'None'}
+                                  className="w-full p-2 border rounded text-sm bg-muted text-muted-foreground cursor-not-allowed"
+                                  disabled
+                                />
+                              </div>
+                              <div>
+                                <label className="text-xs mb-1 block">Stop Loss %</label>
+                                <input
+                                  type="number"
+                                  value={config.stop_loss_pct}
+                                  className="w-full p-2 border rounded text-sm bg-muted text-muted-foreground cursor-not-allowed"
+                                  disabled
+                                />
+                              </div>
+                            </div>
+
+                            {/* Breakeven */}
+                            <div className="space-y-1 text-xs">
+                              <div className="font-semibold">Breakeven: {config.breakeven.enabled ? 'Enabled' : 'Disabled'}</div>
+                              {config.breakeven.enabled && (
+                                <div className="text-muted-foreground ml-3">
+                                  Trigger: {config.breakeven.trigger_pct}% • Lock: {config.breakeven.lock_pct}%
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Trailing */}
+                            <div className="space-y-1 text-xs">
+                              <div className="font-semibold">Trailing: {config.trailing.enabled ? 'Enabled' : 'Disabled'}</div>
+                              {config.trailing.enabled && (
+                                <div className="text-muted-foreground ml-3">
+                                  Trigger: {config.trailing.trigger_pct}% • Trail: {config.trailing.trail_pct}%
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Time Decay */}
+                            <div className="space-y-1 text-xs">
+                              <div className="font-semibold">Time Decay: {config.time_decay.enabled ? 'Enabled' : 'Disabled'}</div>
+                              {config.time_decay.enabled && (
+                                <div className="text-muted-foreground ml-3">
+                                  Start: {config.time_decay.start_minutes}min • Final: {config.time_decay.final_stop_pct}%
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      )
+                    } else if (customModeConfig) {
+                      return (
+                        <div>
+                          <div className="text-sm font-medium mb-2">
+                            Mode Settings <span className="text-muted-foreground text-xs">(custom)</span>
+                          </div>
+                          <div className="space-y-3 pl-4 border-l-2 border-orange-500/30">
+                            {/* Profit Target & Stop Loss */}
+                            <div className="grid grid-cols-2 gap-2">
+                              <div>
+                                <label className="text-xs mb-1 block">Profit Target %</label>
+                                <input
+                                  type="text"
+                                  value={customModeConfig.profit_target_pct ?? 'None'}
+                                  className="w-full p-2 border rounded text-sm bg-muted text-muted-foreground cursor-not-allowed"
+                                  disabled
+                                />
+                              </div>
+                              <div>
+                                <label className="text-xs mb-1 block">Stop Loss %</label>
+                                <input
+                                  type="number"
+                                  value={customModeConfig.stop_loss_pct}
+                                  className="w-full p-2 border rounded text-sm bg-muted text-muted-foreground cursor-not-allowed"
+                                  disabled
+                                />
+                              </div>
+                            </div>
+
+                            {/* Breakeven */}
+                            <div className="space-y-1 text-xs">
+                              <div className="font-semibold">Breakeven: {customModeConfig.breakeven.enabled ? 'Enabled' : 'Disabled'}</div>
+                              {customModeConfig.breakeven.enabled && (
+                                <div className="text-muted-foreground ml-3">
+                                  Trigger: {customModeConfig.breakeven.trigger_pct}% • Lock: {customModeConfig.breakeven.lock_pct}%
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Trailing */}
+                            <div className="space-y-1 text-xs">
+                              <div className="font-semibold">Trailing: {customModeConfig.trailing.enabled ? 'Enabled' : 'Disabled'}</div>
+                              {customModeConfig.trailing.enabled && (
+                                <div className="text-muted-foreground ml-3">
+                                  Trigger: {customModeConfig.trailing.trigger_pct}% • Trail: {customModeConfig.trailing.trail_pct}%
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Time Decay */}
+                            <div className="space-y-1 text-xs">
+                              <div className="font-semibold">Time Decay: {customModeConfig.time_decay.enabled ? 'Enabled' : 'Disabled'}</div>
+                              {customModeConfig.time_decay.enabled && (
+                                <div className="text-muted-foreground ml-3">
+                                  Start: {customModeConfig.time_decay.start_minutes}min • Final: {customModeConfig.time_decay.final_stop_pct}%
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      )
+                    }
+                    return null
+                  })()}
+                </div>
               </div>
 
               {/* Run Button */}
@@ -1058,6 +1174,7 @@ export function Backtest() {
                       <Card>
                         <CardHeader>
                           <CardTitle>Tag Performance Analysis</CardTitle>
+                          <div className="text-sm text-blue-500 mt-1">Trading Mode: <span className="capitalize">{selectedModeTab}</span></div>
                         </CardHeader>
                         <CardContent>
                           <div className="space-y-2">
@@ -1264,6 +1381,194 @@ export function Backtest() {
           )}
         </div>
       </div>
+
+      {/* Create Custom Mode Dialog */}
+      {showCreateModeDialog && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+          <Card className="w-full max-w-2xl max-h-[90vh] overflow-y-auto">
+            <CardHeader>
+              <CardTitle>Create Custom Mode</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {/* Mode Name */}
+              <div>
+                <label className="text-sm font-medium mb-2 block">Mode Name</label>
+                <input
+                  type="text"
+                  value={newModeName}
+                  onChange={(e) => setNewModeName(e.target.value)}
+                  placeholder="e.g., My Custom Mode"
+                  className="w-full p-2 border rounded bg-background"
+                  autoFocus
+                />
+              </div>
+
+              {/* Current mode settings are used as defaults */}
+              <div className="text-sm text-muted-foreground">
+                Configure your custom mode settings below:
+              </div>
+
+              {/* Profit Target & Stop Loss */}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-sm mb-1 block">Profit Target %</label>
+                  <input
+                    type="number"
+                    value={profitTarget ?? ''}
+                    onChange={(e) => setProfitTarget(e.target.value ? Number(e.target.value) : null)}
+                    placeholder="None (runner)"
+                    className="w-full p-2 border rounded bg-background"
+                  />
+                </div>
+                <div>
+                  <label className="text-sm mb-1 block">Stop Loss %</label>
+                  <input
+                    type="number"
+                    value={stopLoss}
+                    onChange={(e) => setStopLoss(Number(e.target.value))}
+                    className="w-full p-2 border rounded bg-background"
+                  />
+                </div>
+              </div>
+
+              {/* Breakeven */}
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={breakevenEnabled}
+                    onChange={(e) => setBreakevenEnabled(e.target.checked)}
+                    id="dialog-breakeven"
+                    className="cursor-pointer"
+                  />
+                  <label htmlFor="dialog-breakeven" className="text-sm font-semibold cursor-pointer">
+                    Breakeven
+                  </label>
+                </div>
+                {breakevenEnabled && (
+                  <div className="grid grid-cols-2 gap-2 ml-5">
+                    <div>
+                      <label className="text-xs mb-1 block">Trigger %</label>
+                      <input
+                        type="number"
+                        value={breakevenTrigger}
+                        onChange={(e) => setBreakevenTrigger(Number(e.target.value))}
+                        className="w-full p-1.5 border rounded text-xs bg-background"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs mb-1 block">Lock %</label>
+                      <input
+                        type="number"
+                        value={breakevenLock}
+                        onChange={(e) => setBreakevenLock(Number(e.target.value))}
+                        className="w-full p-1.5 border rounded text-xs bg-background"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Trailing */}
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={trailingEnabled}
+                    onChange={(e) => setTrailingEnabled(e.target.checked)}
+                    id="dialog-trailing"
+                    className="cursor-pointer"
+                  />
+                  <label htmlFor="dialog-trailing" className="text-sm font-semibold cursor-pointer">
+                    Trailing Stop
+                  </label>
+                </div>
+                {trailingEnabled && (
+                  <div className="grid grid-cols-2 gap-2 ml-5">
+                    <div>
+                      <label className="text-xs mb-1 block">Trigger %</label>
+                      <input
+                        type="number"
+                        value={trailingTrigger}
+                        onChange={(e) => setTrailingTrigger(Number(e.target.value))}
+                        className="w-full p-1.5 border rounded text-xs bg-background"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs mb-1 block">Trail %</label>
+                      <input
+                        type="number"
+                        value={trailingDistance}
+                        onChange={(e) => setTrailingDistance(Number(e.target.value))}
+                        className="w-full p-1.5 border rounded text-xs bg-background"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Time Decay */}
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={timeDecayEnabled}
+                    onChange={(e) => setTimeDecayEnabled(e.target.checked)}
+                    id="dialog-timedecay"
+                    className="cursor-pointer"
+                  />
+                  <label htmlFor="dialog-timedecay" className="text-sm font-semibold cursor-pointer">
+                    Time Decay Guard
+                  </label>
+                </div>
+                {timeDecayEnabled && (
+                  <div className="grid grid-cols-2 gap-2 ml-5">
+                    <div>
+                      <label className="text-xs mb-1 block">Start (min before close)</label>
+                      <input
+                        type="number"
+                        value={timeDecayStart}
+                        onChange={(e) => setTimeDecayStart(Number(e.target.value))}
+                        className="w-full p-1.5 border rounded text-xs bg-background"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs mb-1 block">Final Stop %</label>
+                      <input
+                        type="number"
+                        value={timeDecayFinal}
+                        onChange={(e) => setTimeDecayFinal(Number(e.target.value))}
+                        className="w-full p-1.5 border rounded text-xs bg-background"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Buttons */}
+              <div className="flex gap-2 pt-4">
+                <Button
+                  onClick={() => {
+                    setShowCreateModeDialog(false)
+                    setNewModeName('')
+                  }}
+                  variant="outline"
+                  className="flex-1"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  onClick={createCustomMode}
+                  disabled={!newModeName.trim()}
+                  className="flex-1"
+                >
+                  Create Mode
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      )}
     </div>
   )
 }
