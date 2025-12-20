@@ -64,7 +64,71 @@ cd keryx
 mkdir -p config
 ```
 
-### 2. Configure Trading
+### 2. Configure Secrets
+
+Keryx uses **git-crypt + direnv** to securely manage secrets (API keys, passwords, tokens).
+
+**How it works:**
+- Secrets are stored in `.envrc` (a shell script that exports environment variables)
+- **git-crypt** encrypts `.envrc` when committed to git (even you can't read it in git history)
+- **direnv** automatically loads `.envrc` when you `cd` into the project directory
+- Docker Compose reads the environment variables from your shell
+
+**One-time setup:**
+
+```bash
+# 1. Install tools
+brew install git-crypt gnupg direnv
+
+# 2. Initialize git-crypt (already done in this repo)
+# git-crypt init  # Skip this - already configured
+
+# 3. Unlock the encrypted files with your key
+git-crypt unlock ~/keryx-git-crypt.key
+# (If you don't have the key, ask the repo owner)
+
+# 4. Set up direnv in your shell
+echo 'eval "$(direnv hook zsh)"' >> ~/.zshrc
+source ~/.zshrc
+
+# 5. Allow direnv to load .envrc in this directory
+cd /path/to/keryx
+direnv allow
+```
+
+**Creating .envrc (first time or new machine):**
+
+```bash
+# Copy the template
+cp .envrc.template .envrc
+
+# Edit with your actual credentials
+nano .envrc
+
+# Required variables:
+# - THETADATA_USERNAME, THETADATA_PASSWORD (for historical options data)
+# - SCHWAB_CLIENT_ID, SCHWAB_CLIENT_SECRET, SCHWAB_CALLBACK_URL (for live trading)
+# - CLOUDFLARE_TUNNEL_TOKEN (for webhooks)
+
+# Allow direnv to load it
+direnv allow
+
+# Verify it worked
+echo $THETADATA_USERNAME  # Should show your email
+```
+
+**Daily use:**
+- Just `cd` into the project directory - direnv auto-loads secrets
+- No need to manually export variables or source files
+- Secrets never touch the git repository in plaintext
+
+**Security notes:**
+- `.envrc` is encrypted in git commits (git-crypt does this automatically)
+- Even if someone reads the file from git, they see encrypted gibberish
+- Your encryption key (`~/keryx-git-crypt.key`) should be backed up securely
+- Never commit the key to the repository
+
+### 3. Configure Trading
 
 Edit `config/trading.yml`:
 
@@ -77,7 +141,7 @@ trading:
   max_open_trades: 1
 ```
 
-### 3. Start Services
+### 4. Start Services
 
 ```bash
 # Start PostgreSQL and Keryx
@@ -87,7 +151,7 @@ docker-compose up -d
 docker-compose logs -f tts-service
 ```
 
-### 4. Configure TradingView Alerts
+### 5. Configure TradingView Alerts
 
 Set webhook URL in TradingView: `http://YOUR_IP:8000/webhook/alert`
 
@@ -613,7 +677,7 @@ Keryx receives price levels and signals from TradingView via webhook alerts. Ale
 | RVW | MES, MNQ | 5m | Any alert() function call |
 | DVW | MES, MNQ | 5m | Any alert() function call |
 
-**Total: 14 alerts** (2 SPX + 6 indicators × 2 symbols)
+**Total: 13 alerts** (1 SPX + 6 indicators × 2 symbols)
 
 ### Ticker Selection Notes
 
