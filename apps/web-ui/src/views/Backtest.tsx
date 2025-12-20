@@ -11,7 +11,8 @@ interface AvailableDate {
 }
 
 interface BacktestResult {
-  date: string
+  date?: string
+  date_range?: { start: string; end: string; days: number }
   params: any
   signals_found: number
   signals_skipped: number
@@ -25,6 +26,8 @@ interface BacktestResult {
   profit_factor: number
   max_drawdown_pct: number
   tag_analysis?: Record<string, { count: number; wins: number; total_pnl: number }>
+  time_of_day_analysis?: Record<string, { count: number; wins: number; win_rate: number; total_pnl: number; avg_pnl: number }>
+  daily_results?: Array<{ date: string; trades: number; pnl: number; win_rate: number }>
   trade_log?: string[]
   trades_detail?: any[]
   skipped_signals?: any[]
@@ -111,6 +114,9 @@ function colorizeTradeLog(log: string) {
 export function Backtest() {
   const [availableDates, setAvailableDates] = useState<AvailableDate[]>([])
   const [selectedDate, setSelectedDate] = useState<string>('')
+  const [dateRangeMode, setDateRangeMode] = useState<boolean>(false)
+  const [startDate, setStartDate] = useState<string>('')
+  const [endDate, setEndDate] = useState<string>('')
   const [loading, setLoading] = useState(false)
   const [result, setResult] = useState<BacktestResult | null>(null)
   const [error, setError] = useState<string>('')
@@ -159,9 +165,16 @@ export function Backtest() {
   }
 
   const runBacktest = async () => {
-    if (!selectedDate) {
-      setError('Please select a date')
-      return
+    if (dateRangeMode) {
+      if (!startDate || !endDate) {
+        setError('Please select start and end dates')
+        return
+      }
+    } else {
+      if (!selectedDate) {
+        setError('Please select a date')
+        return
+      }
     }
 
     setLoading(true)
@@ -170,11 +183,17 @@ export function Backtest() {
 
     try {
       const requestBody: any = {
-        date: selectedDate,
         mode,
         enrichment: {
           min_confidence: minConfidence
         }
+      }
+
+      // Add date or date_range based on mode
+      if (dateRangeMode) {
+        requestBody.date_range = { start: startDate, end: endDate }
+      } else {
+        requestBody.date = selectedDate
       }
 
       // Add custom signals if enabled
@@ -252,29 +271,108 @@ export function Backtest() {
               <CardTitle>Configuration</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
-              {/* Date Picker */}
+              {/* Date Selection Mode Toggle */}
               <div>
-                <label className="text-sm font-medium mb-2 block">Backtest Date</label>
-                <select
-                  value={selectedDate}
-                  onChange={(e) => setSelectedDate(e.target.value)}
-                  className="w-full p-2 border rounded bg-background"
-                  disabled={loading}
-                >
-                  <option value="">Select date...</option>
-                  {availableDates.map((date) => (
-                    <option key={date.date} value={date.date}>
-                      {new Date(date.date + 'T12:00:00').toLocaleDateString('en-US', {
-                        weekday: 'short',
-                        month: 'short',
-                        day: 'numeric'
-                      })} ({date.signal_count} signals)
-                    </option>
-                  ))}
-                </select>
-                {selectedDateInfo && (
-                  <div className="mt-2 text-xs text-muted-foreground">
-                    ✅ {selectedDateInfo.signal_count} signals, {selectedDateInfo.price_snapshots} price points
+                <label className="text-sm font-medium mb-2 block">Date Selection</label>
+                <div className="flex gap-2 mb-3">
+                  <button
+                    onClick={() => setDateRangeMode(false)}
+                    className={`flex-1 py-2 px-3 rounded text-sm font-medium transition-colors ${
+                      !dateRangeMode
+                        ? 'bg-blue-500 text-white'
+                        : 'bg-secondary text-secondary-foreground hover:bg-secondary/80'
+                    }`}
+                    disabled={loading}
+                  >
+                    Single Day
+                  </button>
+                  <button
+                    onClick={() => setDateRangeMode(true)}
+                    className={`flex-1 py-2 px-3 rounded text-sm font-medium transition-colors ${
+                      dateRangeMode
+                        ? 'bg-blue-500 text-white'
+                        : 'bg-secondary text-secondary-foreground hover:bg-secondary/80'
+                    }`}
+                    disabled={loading}
+                  >
+                    Date Range
+                  </button>
+                </div>
+
+                {!dateRangeMode ? (
+                  /* Single Date Picker */
+                  <>
+                    <select
+                      value={selectedDate}
+                      onChange={(e) => setSelectedDate(e.target.value)}
+                      className="w-full p-2 border rounded bg-background"
+                      disabled={loading}
+                    >
+                      <option value="">Select date...</option>
+                      {availableDates.map((date) => (
+                        <option key={date.date} value={date.date}>
+                          {new Date(date.date + 'T12:00:00').toLocaleDateString('en-US', {
+                            weekday: 'short',
+                            month: 'short',
+                            day: 'numeric'
+                          })} ({date.signal_count} signals)
+                        </option>
+                      ))}
+                    </select>
+                    {selectedDateInfo && (
+                      <div className="mt-2 text-xs text-muted-foreground">
+                        ✅ {selectedDateInfo.signal_count} signals, {selectedDateInfo.price_snapshots} price points
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  /* Date Range Pickers */
+                  <div className="space-y-2">
+                    <div>
+                      <label className="text-xs text-muted-foreground mb-1 block">Start Date</label>
+                      <select
+                        value={startDate}
+                        onChange={(e) => setStartDate(e.target.value)}
+                        className="w-full p-2 border rounded bg-background text-sm"
+                        disabled={loading}
+                      >
+                        <option value="">Select start...</option>
+                        {availableDates.map((date) => (
+                          <option key={date.date} value={date.date}>
+                            {new Date(date.date + 'T12:00:00').toLocaleDateString('en-US', {
+                              weekday: 'short',
+                              month: 'short',
+                              day: 'numeric'
+                            })}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-xs text-muted-foreground mb-1 block">End Date</label>
+                      <select
+                        value={endDate}
+                        onChange={(e) => setEndDate(e.target.value)}
+                        className="w-full p-2 border rounded bg-background text-sm"
+                        disabled={loading}
+                      >
+                        <option value="">Select end...</option>
+                        {availableDates.map((date) => (
+                          <option key={date.date} value={date.date}>
+                            {new Date(date.date + 'T12:00:00').toLocaleDateString('en-US', {
+                              weekday: 'short',
+                              month: 'short',
+                              day: 'numeric'
+                            })}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    {startDate && endDate && (
+                      <div className="mt-2 text-xs text-muted-foreground">
+                        📅 {Math.abs(new Date(endDate + 'T12:00:00').getTime() - new Date(startDate + 'T12:00:00').getTime()) / (1000 * 60 * 60 * 24) + 1} days selected
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

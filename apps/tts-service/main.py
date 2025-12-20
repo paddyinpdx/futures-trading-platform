@@ -2012,12 +2012,114 @@ async def get_backtest_available_dates(days: int = 60):
     }
 
 
+async def backtest_date_range(dates_to_test: list, params: dict):
+    """Run backtests for multiple dates and aggregate results."""
+    all_trades = []
+    all_skipped = []
+    daily_results = []
+
+    # Run backtest for each date
+    for test_date in dates_to_test:
+        # Temporarily override the date param
+        single_date_params = {**params, "date": test_date.isoformat()}
+        single_date_params.pop("date_range", None)  # Remove date_range
+
+        # Run single day backtest
+        result = await backtest_day(single_date_params)
+
+        if "error" in result:
+            continue  # Skip days with errors (e.g., no data)
+
+        # Collect trades and skipped signals
+        all_trades.extend(result.get("trades_detail", []))
+        all_skipped.extend(result.get("skipped_signals", []))
+
+        # Track daily performance
+        daily_results.append({
+            "date": test_date.isoformat(),
+            "trades": result["trades"],
+            "pnl": result["total_pnl_dollars"],
+            "win_rate": result["win_rate"]
+        })
+
+    if not all_trades:
+        return {"error": "No trades found in date range"}
+
+    # Aggregate metrics
+    wins = [t for t in all_trades if t["pnl_pct"] > 0]
+    losses = [t for t in all_trades if t["pnl_pct"] < 0]
+    total_pnl = sum(t["pnl_dollars"] for t in all_trades)
+    profit_factor = (sum(t["pnl_dollars"] for t in wins) / abs(sum(t["pnl_dollars"] for t in losses))) if losses else 0
+
+    # Time of day analysis
+    from collections import defaultdict
+    time_analysis = defaultdict(lambda: {"count": 0, "wins": 0, "total_pnl": 0})
+
+    for trade in all_trades:
+        # Extract hour from entry time
+        from datetime import datetime
+        entry_time = datetime.fromisoformat(trade["entry_time"])
+        hour = entry_time.strftime("%H:00")
+
+        time_analysis[hour]["count"] += 1
+        if trade["pnl_pct"] > 0:
+            time_analysis[hour]["wins"] += 1
+        time_analysis[hour]["total_pnl"] += trade["pnl_dollars"]
+
+    # Calculate win rate and avg P&L per hour
+    time_of_day_analysis = {}
+    for hour, stats in time_analysis.items():
+        time_of_day_analysis[hour] = {
+            "count": stats["count"],
+            "wins": stats["wins"],
+            "win_rate": round(100 * stats["wins"] / stats["count"]) if stats["count"] > 0 else 0,
+            "total_pnl": round(stats["total_pnl"]),
+            "avg_pnl": round(stats["total_pnl"] / stats["count"]) if stats["count"] > 0 else 0
+        }
+
+    # Tag analysis (aggregate across all days)
+    tag_stats = {}
+    for trade in all_trades:
+        for tag in trade.get("tags", []):
+            if tag not in tag_stats:
+                tag_stats[tag] = {"count": 0, "wins": 0, "total_pnl": 0}
+            tag_stats[tag]["count"] += 1
+            if trade["pnl_pct"] > 0:
+                tag_stats[tag]["wins"] += 1
+            tag_stats[tag]["total_pnl"] += trade["pnl_dollars"]
+
+    return {
+        "date_range": {
+            "start": dates_to_test[0].isoformat(),
+            "end": dates_to_test[-1].isoformat(),
+            "days": len(dates_to_test)
+        },
+        "params": params,
+        "signals_found": len(all_trades) + len(all_skipped),
+        "signals_skipped": len(all_skipped),
+        "trades": len(all_trades),
+        "wins": len(wins),
+        "losses": len(losses),
+        "win_rate": round(100 * len(wins) / len(all_trades)) if all_trades else 0,
+        "total_pnl_dollars": round(total_pnl),
+        "avg_win_dollars": round(sum(t["pnl_dollars"] for t in wins) / len(wins)) if wins else 0,
+        "avg_loss_dollars": round(sum(t["pnl_dollars"] for t in losses) / len(losses)) if losses else 0,
+        "profit_factor": round(profit_factor, 2),
+        "max_drawdown_pct": min((t.get("max_drawdown_pct", 0) for t in all_trades), default=0),
+        "tag_analysis": tag_stats,
+        "time_of_day_analysis": time_of_day_analysis,
+        "daily_results": daily_results,
+        "trades_detail": all_trades[:100],  # Limit to first 100 for performance
+        "skipped_signals": all_skipped[:50]  # Limit skipped signals
+    }
+
+
 @app.post("/backtest")
 async def backtest_day(params: dict):
     """
-    Backtest a day with alternate trading/enrichment parameters.
+    Backtest a single day or date range with alternate trading/enrichment parameters.
 
-    Example:
+    Example (single day):
     curl -X POST http://localhost:8000/backtest \
       -H "Content-Type: application/json" \
       -d '{
@@ -2028,18 +2130,50 @@ async def backtest_day(params: dict):
           "proximity": {"near_support": 20, "into_resistance": -25}
         }
       }'
+
+    Example (date range):
+    curl -X POST http://localhost:8000/backtest \
+      -H "Content-Type": "application/json" \
+      -d '{
+        "date_range": {"start": "2025-12-01", "end": "2025-12-15"},
+        "enrichment": {"min_confidence": 80}
+      }'
     """
     await get_db_pool()
 
     if not trading_engine:
         return {"error": "Trading engine not initialized"}
 
-    # Parse date
-    date_str = params.get("date", date.today().isoformat())
-    try:
-        backtest_date = date.fromisoformat(date_str)
-    except ValueError:
-        return {"error": f"Invalid date format: {date_str}"}
+    # Check if date range or single date
+    date_range_param = params.get("date_range")
+    if date_range_param:
+        # Multi-date backtest
+        start_str = date_range_param.get("start")
+        end_str = date_range_param.get("end")
+
+        try:
+            start_date = date.fromisoformat(start_str)
+            end_date = date.fromisoformat(end_str)
+        except (ValueError, AttributeError):
+            return {"error": f"Invalid date range format"}
+
+        # Generate list of dates
+        from datetime import timedelta
+        dates_to_test = []
+        current = start_date
+        while current <= end_date:
+            dates_to_test.append(current)
+            current += timedelta(days=1)
+
+        # Run backtest for each date and aggregate
+        return await backtest_date_range(dates_to_test, params)
+    else:
+        # Single date backtest (existing logic)
+        date_str = params.get("date", date.today().isoformat())
+        try:
+            backtest_date = date.fromisoformat(date_str)
+        except ValueError:
+            return {"error": f"Invalid date format: {date_str}"}
 
     # Build enrichment config with overrides
     base_enrichment_config = config.get("enrichment", {})
