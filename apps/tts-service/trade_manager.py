@@ -19,6 +19,7 @@ import asyncpg
 from options_simulator import ZeroDTESimulator, OptionQuote
 from logger import log_info, log_debug, log_error, log_warning
 from signal_qualifier import SignalQualifier, get_latest_levels_async, get_active_fvg_zones
+from pnl_calculator import calculate_pnl, calculate_pnl_pct
 
 
 class TradeManager:
@@ -651,7 +652,7 @@ class TradeManager:
             current_option_price = float(quote.price)
 
             # Calculate P&L
-            pnl_pct = ((current_option_price - entry_option_price) / entry_option_price) * 100
+            pnl_pct = calculate_pnl_pct(entry_option_price, current_option_price)
 
             # Track peak P&L
             if pnl_pct > peak_pnl:
@@ -776,9 +777,11 @@ class TradeManager:
         trade = await self.db.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
 
         underlying_pnl = exit_underlying - trade["entry_price"]
-        option_pnl = exit_quote.price - trade["entry_option_price"]
-        option_pnl_pct = round((option_pnl / trade["entry_option_price"] * 100)) if trade["entry_option_price"] > 0 else Decimal("0")
-        option_pnl_dollars = option_pnl * 100
+        option_pnl, option_pnl_pct, option_pnl_dollars = calculate_pnl(
+            trade["entry_option_price"],
+            exit_quote.price,
+            use_decimal=True
+        )
 
         # Get Schwab client for this trade's account
         trade_client = self.schwab_clients.get(trade.get("schwab_account"))

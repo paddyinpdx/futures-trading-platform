@@ -35,6 +35,7 @@ from schwab_client import SchwabClient
 from trade_manager import TradeManager
 from alert_parser import is_data_alert, parse_data_alert, parse_signal_alert, extract_price_from_message
 from signal_qualifier import SignalQualifier
+from pnl_calculator import calculate_pnl
 
 DEBUG = os.getenv("DEBUG", "false").lower() in ("true", "1", "yes")
 
@@ -1713,8 +1714,7 @@ async def get_open_positions():
         )
         current_option = float(quote.price)
 
-        pnl_pct = ((current_option - entry_option) / entry_option) * 100
-        pnl_dollars = (current_option - entry_option) * 100  # x100 for contract
+        _, pnl_pct, pnl_dollars = calculate_pnl(entry_option, current_option, use_decimal=False)
 
         total_pnl_pct += pnl_pct
         total_pnl_dollars += pnl_dollars
@@ -2529,8 +2529,7 @@ async def backtest_day(params: dict):
         for trade in open_trades[:]:
             if trade["option_type"] == opposite_type:
                 exit_option = get_option_price(price, trade["strike"], trade["option_type"], current_time)
-                pnl_pct = ((exit_option - trade["entry_option"]) / trade["entry_option"]) * 100
-                pnl_dollars = (exit_option - trade["entry_option"]) * 100
+                _, pnl_pct, pnl_dollars = calculate_pnl(trade["entry_option"], exit_option, use_decimal=False)
 
                 closed_trades.append({
                     **trade,
@@ -2593,8 +2592,7 @@ async def backtest_day(params: dict):
 
                     if itm_amount < eod_risk_min_itm:
                         exit_option = get_option_price(price, strike, option_type, current_time)
-                        pnl_pct = ((exit_option - trade["entry_option"]) / trade["entry_option"]) * 100
-                        pnl_dollars = (exit_option - trade["entry_option"]) * 100
+                        _, pnl_pct, pnl_dollars = calculate_pnl(trade["entry_option"], exit_option, use_decimal=False)
 
                         closed_trades.append({
                             **trade,
@@ -2614,8 +2612,7 @@ async def backtest_day(params: dict):
             for trade in open_trades[:]:
                 exit_option = get_option_price(price, trade["strike"], trade["option_type"],
                                                trading_engine.market_close)
-                pnl_pct = ((exit_option - trade["entry_option"]) / trade["entry_option"]) * 100
-                pnl_dollars = (exit_option - trade["entry_option"]) * 100
+                _, pnl_pct, pnl_dollars = calculate_pnl(trade["entry_option"], exit_option, use_decimal=False)
 
                 closed_trades.append({
                     **trade,
@@ -2634,7 +2631,7 @@ async def backtest_day(params: dict):
         # Check stops/targets with trade-specific parameters
         for trade in open_trades[:]:
             current_option = get_option_price(price, trade["strike"], trade["option_type"], current_time)
-            pnl_pct = ((current_option - trade["entry_option"]) / trade["entry_option"]) * 100
+            _, pnl_pct, _ = calculate_pnl(trade["entry_option"], current_option, use_decimal=False)
 
             if pnl_pct < trade["max_drawdown_pct"]:
                 trade["max_drawdown_pct"] = pnl_pct
@@ -2661,7 +2658,7 @@ async def backtest_day(params: dict):
                 exit_reason = "breakeven" if trade["breakeven_triggered"] else "stop_loss"
 
             if exit_reason:
-                pnl_dollars = (current_option - trade["entry_option"]) * 100
+                _, _, pnl_dollars = calculate_pnl(trade["entry_option"], current_option, use_decimal=False)
 
                 closed_trades.append({
                     **trade,
