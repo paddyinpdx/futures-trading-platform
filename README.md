@@ -1234,6 +1234,266 @@ Backtesting will tell you whether your strategy has **fundamental edge**. While 
 
 **Your execution strategy matters** - commit to limit orders and the gap between backtest and reality can be surprisingly small.
 
+## The Market Tax Framework
+
+Understanding trading costs as "market tax" - unavoidable overhead required to participate in markets - provides clarity and focus for building profitable strategies.
+
+### What Is Market Tax?
+
+**Market tax** is the systematic overhead cost of executing trades, similar to rent, utilities, and taxes for traditional businesses. These costs are unavoidable but predictable.
+
+**Your Market Tax Components**:
+- Bid-ask spreads: ~3-4% per trade (always paid)
+- Commissions/fees: ~0.3-0.5% per trade (always paid)
+- Stop loss slippage: ~1% per trade (only on stopped trades, averaged)
+- **Total market tax**: ~4-5% per trade
+
+**Key insight**: These aren't "unfair" costs - they're the price of participating in liquid markets. Every trader pays them.
+
+### The Profitability Equation
+
+```
+Gross Edge - Market Tax = Net Profit
+
+Profitable trading requires:
+Gross Edge > Market Tax + Desired Net Profit
+```
+
+**Example**:
+```
+Target net profit:     +7% per trade
+Required market tax:   +4% per trade
+Minimum gross edge:    +11% per trade
+```
+
+If your signals and trade management can generate >11% gross profit per trade, you'll net 7% after market tax.
+
+### Why This Mindset Is Powerful
+
+#### 1. Clarity of Goal
+
+**Wrong question**: "How do I minimize slippage and avoid costs?"
+
+**Right question**: "Is my gross edge > 5%?"
+
+- If yes → Profitable after market tax
+- If no → Need better signals or trade management
+
+**Focus shifts** from obsessing over pennies to building real edge.
+
+#### 2. Honest Backtesting
+
+Deduct market tax from every trade in your backtest:
+
+```python
+# Conservative market tax adjustment
+market_tax_pct = 4.0  # 3.5% spread + 0.4% commission + 0.1% buffer
+
+# Apply to each trade
+adjusted_pnl = raw_pnl - market_tax_pct
+
+# If still profitable → you have real edge
+```
+
+**Backtest workflow**:
+1. Run historical backtest with raw data
+2. Deduct 4% market tax from every trade
+3. Look at net results
+4. If net P&L is positive and acceptable → proceed to live trading
+5. Start with 1 contract to validate
+
+**Example results**:
+```
+Raw backtest:    +15% avg per trade, +$800/day (50 trades)
+Market tax:      -4% per trade, -$200/day
+Net expected:    +11% avg per trade, +$600/day
+Live results:    +$550/day (within 10% of expected)
+```
+
+The ~$50 difference is normal variance. You're in the right ballpark.
+
+#### 3. Focus on What Matters
+
+**High-impact activities** (hours spent → big returns):
+- ✅ **Signal quality**: Better reversal detection = +5-10% gross edge per trade
+- ✅ **Trade management**: Optimized exits = +3-5% gross edge per trade
+- ✅ **Qualification logic**: Filter bad signals = +2-3% win rate improvement
+- ✅ **Backtesting validation**: Ensure edge is real = avoid total strategy failure
+
+**Low-impact activities** (hours spent → tiny returns):
+- ❌ Shopping for cheaper broker: Save 0.1-0.2% per trade = +$1-2/day
+- ❌ Optimizing limit orders: Save $0.05-0.10 per fill = +$2-5/day
+- ❌ Micro-managing execution: Save 0.1% slippage = +$5/day
+- ❌ Worrying about unavoidable overhead: Save $0 (impossible)
+
+**ROI comparison**:
+- 10 hours improving signal qualification → +$50-100/day (sustainable)
+- 10 hours optimizing commissions → +$2-3/day (one-time)
+
+**Conclusion**: Spend time building edge, not shaving overhead.
+
+#### 4. Scalability Is Simple
+
+Market tax is **percentage-based**, so it scales linearly with position size:
+
+| Contracts | Trades/Day | Gross/Trade | Market Tax | Net/Trade | Daily Net |
+|-----------|------------|-------------|------------|-----------|-----------|
+| 1 | 10 | +15% | -4% | +11% | +$550 |
+| 2 | 10 | +15% | -4% | +11% | +$1,100 |
+| 5 | 10 | +15% | -4% | +11% | +$2,750 |
+| 10 | 10 | +15% | -4% | +11% | +$5,500 |
+
+**Key observations**:
+- Market tax percentage stays constant (4%)
+- Gross edge percentage stays constant (15%)
+- Net profit percentage stays constant (11%)
+- **Dollar profits scale perfectly with size**
+
+**Scaling strategy**:
+1. Prove edge at 1 contract (net +7-11% per trade)
+2. Validate over 50-100 trades
+3. Scale to 2 contracts, validate again
+4. Continue scaling while maintaining edge
+
+**Market tax doesn't increase with scale** - it's always ~4% whether you're trading 1 contract or 100.
+
+### Comparison to Other Businesses
+
+**Options Trading Overhead**:
+```
+Revenue (gross edge):        100%
+- Market tax (overhead):     -4%
+= Net profit:                 96%
+
+Overhead ratio: 4%
+```
+
+**Traditional Businesses**:
+```
+Restaurant:
+Revenue:                     100%
+- Food cost:                 -30%
+- Labor:                     -30%
+- Rent/utilities:            -15%
+- Other overhead:            -10%
+= Net profit:                 15%
+
+Overhead ratio: 85%
+```
+
+```
+SaaS Startup:
+Revenue:                     100%
+- Engineering salaries:      -25%
+- Sales/marketing:           -20%
+- Hosting/infrastructure:    -10%
+- Other overhead:            -15%
+= Net profit:                 30%
+
+Overhead ratio: 70%
+```
+
+**You've got one of the lowest overhead businesses possible**: Only 4% goes to "rent" (market makers providing liquidity), the rest is yours if you have edge.
+
+### Practical Application
+
+#### Evaluating Strategy Edge
+
+**Step 1**: Run backtest, calculate gross profit per trade
+```
+Example: Average trade makes +12% gross
+```
+
+**Step 2**: Deduct market tax
+```
+Gross:           +12%
+- Spread:        -3.5%
+- Commission:    -0.4%
+- Stop slippage: -0.5% (averaged)
+= Net:           +7.6%
+```
+
+**Step 3**: Evaluate
+```
+Net profit +7.6% per trade = GOOD
+Still profitable after market tax
+Strategy has real edge
+```
+
+**If net profit was negative or <2%**: Strategy doesn't have enough edge, needs improvement.
+
+#### Position Sizing With Market Tax
+
+**Wrong approach**: Size based on gross backtest results
+```
+Backtest shows +$800/day gross
+Trade 5 contracts to make $4,000/day
+Reality: Lose money (market tax ate all profit)
+```
+
+**Right approach**: Size based on NET backtest results (after market tax)
+```
+Backtest shows +$800/day gross
+After market tax: +$600/day net
+Trade 1 contract, expect $600/day
+Validate over 50 trades
+If validated, scale to 2 contracts ($1,200/day)
+```
+
+#### Setting Profit Targets
+
+**Account for market tax in your goals**:
+
+```
+Target: Make $500/day net profit
+
+Working backwards:
+$500/day ÷ 10 trades = $50 net per trade
+$50 = 10% net on $500 option
+
+Add market tax (4%):
+10% net + 4% tax = 14% gross edge required
+
+Your signals must generate 14% gross profit per trade
+to net $500/day after market tax
+```
+
+**Reality check**:
+- If your gross edge is only 8%, you'll net 4% after tax
+- On $500 options, that's $20/trade, $200/day
+- You can't achieve $500/day without higher gross edge or more trades
+
+### The Bottom Line
+
+**Market tax is unavoidable overhead** - the cost of participating in liquid markets:
+- ~4% per trade (spreads + commissions + slight slippage)
+- Percentage stays constant regardless of position size
+- Can't be eliminated, only accepted
+
+**Your job as a trader**:
+1. Build signals/strategy with gross edge > 5%
+2. Deduct market tax from backtest results
+3. If still profitable → you have real edge
+4. Go live, validate with small size
+5. Scale up while maintaining edge
+
+**What to focus on**:
+- ✅ Signal quality (bigger gross edge)
+- ✅ Trade management (higher win rate, better exits)
+- ✅ Qualification logic (filter bad trades)
+- ✅ Volume (more trades = more revenue)
+- ❌ Shaving pennies off commissions
+- ❌ Obsessing over unavoidable costs
+
+**Simple truth**: Every business has overhead. Successful businesses generate enough gross profit to cover overhead and make money. Trading is no different.
+
+**Profitability formula**:
+```
+Gross Edge > Market Tax + Desired Profit = Success
+```
+
+If your backtest shows 15% gross edge per trade, you'll net ~11% after market tax. That's excellent. The 4% market tax is just the price of admission - accept it, factor it in, and focus on building bigger edge.
+
 ## TradingView Indicator Repainting
 
 Indicator repainting is when signals change, move, or disappear after they initially appear on the chart. This makes backtesting results unrealistic and can lead to massive disappointment when trading live. Understanding and preventing repainting is **critical** for valid strategy testing.
