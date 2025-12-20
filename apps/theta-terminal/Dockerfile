@@ -1,12 +1,10 @@
 # Theta Terminal - ThetaData HTTP API Server
 # Runs locally to provide historical options data via HTTP API
 
-FROM openjdk:21-slim
+FROM eclipse-temurin:21-jre-alpine
 
 # Install wget for downloading the terminal JAR
-RUN apt-get update && \
-    apt-get install -y wget && \
-    rm -rf /var/lib/apt/lists/*
+RUN apk add --no-cache wget
 
 # Create directory for Theta Terminal
 WORKDIR /app
