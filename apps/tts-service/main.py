@@ -34,7 +34,7 @@ from schwab_auth import router as schwab_router
 from schwab_client import SchwabClient
 from trading_engine import TradingEngine
 from alert_parser import is_data_alert, parse_data_alert, parse_signal_alert, extract_price_from_message
-from enrichment import EnrichmentEngine
+from signal_qualifier import SignalQualifier
 
 DEBUG = os.getenv("DEBUG", "false").lower() in ("true", "1", "yes")
 
@@ -2220,7 +2220,7 @@ async def backtest_day(params: dict):
     tz = trading_engine.tz
 
     # Create enrichment engine with merged config
-    enrichment_engine = EnrichmentEngine(enrichment_config, tz)
+    enrichment_engine = SignalQualifier(enrichment_config, tz)
 
     # Load signals (from custom CSV or database)
     custom_signals_csv = params.get("custom_signals")
@@ -2347,7 +2347,7 @@ async def backtest_day(params: dict):
 
     # Load all levels for the day (keyed by timestamp for lookup)
     # SPX signals use MES1 levels (volume-based analysis)
-    from enrichment import map_ticker_for_levels
+    from signal_qualifier import map_ticker_for_levels
     level_ticker = map_ticker_for_levels('SPX')
 
     all_levels = await db_pool.fetch("""

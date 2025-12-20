@@ -18,7 +18,7 @@ import pytz
 import asyncpg
 from options_simulator import ZeroDTESimulator, OptionQuote
 from logger import log_info, log_debug, log_error, log_warning
-from enrichment import EnrichmentEngine, get_latest_levels_async, get_active_fvg_zones
+from signal_qualifier import SignalQualifier, get_latest_levels_async, get_active_fvg_zones
 
 
 class TradingEngine:
@@ -76,7 +76,7 @@ class TradingEngine:
         # Initialize enrichment engine
         # Note: enrichment config should be in the same config dict under 'enrichment' key
         enrichment_config = config.get("enrichment", {"enabled": False})
-        self.enrichment = EnrichmentEngine(enrichment_config, self.tz)
+        self.enrichment = SignalQualifier(enrichment_config, self.tz)
 
         data_source = "LIVE" if self.schwab_clients else "SIM"
         trading_mode = "REAL ORDERS" if self.live_trading else "SIMULATED"

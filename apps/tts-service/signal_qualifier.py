@@ -1,5 +1,5 @@
 """
-Enrichment Engine for Keryx
+Signal Qualifier for Keryx
 
 Processes raw signals through a configurable pipeline of rules
 to adjust confidence, modify trade parameters, and filter trades.
@@ -18,8 +18,8 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass
-class EnrichmentResult:
-    """Result of enrichment pipeline."""
+class SignalQualificationResult:
+    """Result of signal qualification pipeline."""
     action: str  # "trade", "skip"
     confidence: int
     original_confidence: int
@@ -50,9 +50,9 @@ class EnrichmentResult:
         }
 
 
-class EnrichmentEngine:
+class SignalQualifier:
     """
-    Configurable signal enrichment pipeline.
+    Configurable signal signal qualification pipeline.
 
     Processes signals through multiple stages:
     1. Directional bias calculation
@@ -97,7 +97,7 @@ class EnrichmentEngine:
 
     def __init__(self, config: dict, tz: pytz.timezone):
         """
-        Initialize enrichment engine.
+        Initialize qualification engine.
 
         Args:
             config: Enrichment configuration dict
@@ -115,7 +115,7 @@ class EnrichmentEngine:
         # Parse time ranges for rules
         self.time_rules = self._parse_time_rules(config.get("time_rules", []))
 
-        log_info(f"EnrichmentEngine initialized: enabled={self.enabled}, "
+        log_info(f"SignalQualifier initialized: enabled={self.enabled}, "
                     f"min_confidence={self.min_confidence}")
 
     def _parse_time_rules(self, rules: list) -> list:
@@ -137,31 +137,31 @@ class EnrichmentEngine:
             current_price: float,
             fvg_zones: list = None,
             override_config: dict = None
-    ) -> EnrichmentResult:
+    ) -> SignalQualificationResult:
         """
-        Process a signal through the enrichment pipeline.
+        Process a signal through the signal qualification pipeline.
 
         Args:
             signal: Raw signal dict with direction, confidence, price
             levels: Current levels dict {name: price}
             current_price: Current underlying price
             fvg_zones: Active FVG zones [{direction, top, bottom}]
-            override_config: Override enrichment config (for backtesting)
+            override_config: Override qualification config (for backtesting)
 
         Returns:
-            EnrichmentResult with final confidence and parameters
+            SignalQualificationResult with final confidence and parameters
         """
         config = {**self.config, **(override_config or {})}
 
         if not config.get("enabled", self.enabled):
             # Enrichment disabled - pass through with defaults
-            return EnrichmentResult(
+            return SignalQualificationResult(
                 action="trade",
                 confidence=signal.get("confidence", 50),
                 original_confidence=signal.get("confidence", 50),
                 stop_loss_pct=config.get("stop_loss_pct", 30),
                 profit_target_pct=config.get("profit_target_pct", 50),
-                tags=["enrichment_disabled"]
+                tags=["qualification_disabled"]
             )
 
         direction = signal.get("direction", "").lower()
@@ -314,7 +314,7 @@ class EnrichmentEngine:
             signal, levels, current_price, config
         )
         if rejection:
-            return EnrichmentResult(
+            return SignalQualificationResult(
                 action="skip",
                 confidence=confidence,
                 original_confidence=original_confidence,
@@ -330,7 +330,7 @@ class EnrichmentEngine:
 
         # Confidence gate
         if confidence < min_conf:
-            return EnrichmentResult(
+            return SignalQualificationResult(
                 action="skip",
                 confidence=confidence,
                 original_confidence=original_confidence,
@@ -349,7 +349,7 @@ class EnrichmentEngine:
         stop_loss_pct = max(10, min(50, stop_loss_pct))
         profit_target_pct = max(20, min(100, profit_target_pct))
 
-        return EnrichmentResult(
+        return SignalQualificationResult(
             action="trade",
             confidence=confidence,
             original_confidence=original_confidence,
