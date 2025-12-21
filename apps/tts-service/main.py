@@ -2076,7 +2076,7 @@ async def get_position_history(date: str = None):
             entry_delta, entry_iv, entry_gamma, exit_iv, exit_gamma,
             option_pnl_pct, option_pnl_dollars, exit_reason, management_mode,
             is_live, tags, confidence, original_confidence, breakeven_triggered,
-            peak_pnl_pct, max_drawdown_pct, price_source, profit_target, stop_loss
+            peak_pnl_pct, max_drawdown_pct, price_source
         FROM trades
         WHERE status = 'closed'
         AND closed_at >= $1
@@ -2116,8 +2116,6 @@ async def get_position_history(date: str = None):
             "confidence": float(trade.get("confidence", 0)),
             "original_confidence": float(trade.get("original_confidence") or trade.get("confidence", 0)),
             "price_source": trade.get("price_source", "live"),
-            "profit_target": float(trade.get("profit_target")) if trade.get("profit_target") else None,
-            "stop_loss": float(trade.get("stop_loss")) if trade.get("stop_loss") else None,
         })
 
     return {"positions": positions, "count": len(positions)}

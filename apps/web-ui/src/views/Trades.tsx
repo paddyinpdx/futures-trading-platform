@@ -43,6 +43,20 @@ export function Trades() {
   useEffect(() => {
     fetchAll()
 
+    // Load most recent historical date
+    const loadRecentDate = async () => {
+      try {
+        const reports = await api.getReports()
+        if (reports.length > 0) {
+          // Reports are ordered by date desc, so first one is most recent
+          setHistoricalDate(reports[0].report_date)
+        }
+      } catch (error) {
+        console.error('Failed to load recent date:', error)
+      }
+    }
+    loadRecentDate()
+
     // Refresh every 30 seconds
     const interval = setInterval(() => {
       fetchAll()
@@ -63,6 +77,10 @@ export function Trades() {
       try {
         const trades = await api.getHistoricalPositions(historicalDate)
         setHistoricalTrades(trades)
+        // Auto-select first trade
+        if (trades.length > 0) {
+          setSelectedTrade(trades[0])
+        }
       } catch (error) {
         console.error('Failed to load historical trades:', error)
         setHistoricalTrades([])
@@ -202,7 +220,7 @@ export function Trades() {
           {/* Today's Trades Section */}
           <div className="space-y-2">
             <h3 className="text-lg font-semibold mb-3">Today's Trades ({todaysTrades.length})</h3>
-            <div className="space-y-2 max-h-[400px] overflow-y-auto pr-2">
+            <div className="space-y-2 max-h-[400px] overflow-y-auto p-1">
               {renderTradeList(todaysTrades)}
             </div>
           </div>
@@ -215,17 +233,33 @@ export function Trades() {
                 <label htmlFor="trade-date" className="text-sm text-muted-foreground">
                   Date:
                 </label>
-                <input
-                  id="trade-date"
-                  type="date"
-                  value={historicalDate}
-                  onChange={(e) => setHistoricalDate(e.target.value)}
-                  max={new Date().toISOString().split('T')[0]}
-                  className="px-3 py-1.5 border border-border rounded-md bg-background text-sm"
-                />
+                <div className="relative">
+                  <input
+                    id="trade-date"
+                    type="date"
+                    value={historicalDate}
+                    onChange={(e) => setHistoricalDate(e.target.value)}
+                    max={new Date().toISOString().split('T')[0]}
+                    className="px-3 py-1.5 pr-8 border border-border rounded-md bg-background text-sm w-40 cursor-pointer"
+                    placeholder="Select date"
+                  />
+                  <svg
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"
+                    />
+                  </svg>
+                </div>
               </div>
             </div>
-            <div className="space-y-2 max-h-[400px] overflow-y-auto pr-2">
+            <div className="space-y-2 max-h-[400px] overflow-y-auto p-1">
               {loadingHistorical ? (
                 <Card>
                   <CardContent className="flex items-center justify-center h-32">
@@ -297,10 +331,10 @@ export function Trades() {
                 {/* P&L Display */}
                 <div className="bg-muted rounded-md p-4 text-center">
                   <div className="text-3xl font-bold mb-1">
-                    <PnLDisplay value={selectedTrade.pnl_pct} type="percent" />
+                    <PnLDisplay value={selectedTrade.pnl_dollars} type="currency" />
                   </div>
                   <div className="text-sm text-muted-foreground">
-                    <PnLDisplay value={selectedTrade.pnl_dollars} type="currency" />
+                    <PnLDisplay value={selectedTrade.pnl_pct} type="percent" />
                   </div>
                 </div>
 
@@ -320,7 +354,7 @@ export function Trades() {
                   </div>
                 </div>
 
-                {/* Trade Info Grid */}
+                {/* Basic Info */}
                 <div className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
                   <div>
                     <div className="text-muted-foreground">Ticker</div>
@@ -335,28 +369,86 @@ export function Trades() {
                     <div className="font-medium">${formatPrice(selectedTrade.strike)}</div>
                   </div>
                   <div>
-                    <div className="text-muted-foreground">Entry Price</div>
-                    <div className="font-medium">${formatPrice(selectedTrade.entry_option_price)}</div>
-                  </div>
-                  <div>
-                    <div className="text-muted-foreground">
-                      {selectedTrade.closed_at ? 'Exit Price' : 'Current Price'}
-                    </div>
-                    <div className="font-medium">
-                      $
-                      {formatPrice(
-                        selectedTrade.closed_at
-                          ? selectedTrade.exit_option_price ?? 0
-                          : selectedTrade.current_option_price ?? 0
-                      )}
-                    </div>
-                  </div>
-                  <div>
                     <div className="text-muted-foreground">Duration</div>
                     <div className="font-medium">
                       {formatDuration(selectedTrade.opened_at, selectedTrade.closed_at)}
                     </div>
                   </div>
+                </div>
+
+                {/* Entry Section */}
+                <div className="bg-muted rounded-md p-3 space-y-2">
+                  <div className="text-sm font-semibold text-muted-foreground mb-2">Entry</div>
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+                    <div>
+                      <div className="text-muted-foreground">SPX Price</div>
+                      <div className="font-medium">${formatPrice(selectedTrade.entry_price)}</div>
+                    </div>
+                    <div>
+                      <div className="text-muted-foreground">Option Price</div>
+                      <div className="font-medium">${formatPrice(selectedTrade.entry_option_price)}</div>
+                    </div>
+                    <div>
+                      <div className="text-muted-foreground">IV</div>
+                      <div className="font-medium">
+                        {selectedTrade.entry_iv ? `${(selectedTrade.entry_iv * 100).toFixed(1)}%` : 'N/A'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-muted-foreground">Gamma</div>
+                      <div className="font-medium">
+                        {selectedTrade.entry_gamma ? selectedTrade.entry_gamma.toFixed(4) : 'N/A'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-muted-foreground">Delta</div>
+                      <div className="font-medium">
+                        {selectedTrade.entry_delta ? selectedTrade.entry_delta.toFixed(3) : 'N/A'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Exit/Current Section */}
+                <div className="bg-muted rounded-md p-3 space-y-2">
+                  <div className="text-sm font-semibold text-muted-foreground mb-2">
+                    {selectedTrade.closed_at ? 'Exit' : 'Current'}
+                  </div>
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+                    <div>
+                      <div className="text-muted-foreground">SPX Price</div>
+                      <div className="font-medium">
+                        {selectedTrade.exit_price ? `$${formatPrice(selectedTrade.exit_price)}` : 'N/A'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-muted-foreground">Option Price</div>
+                      <div className="font-medium">
+                        $
+                        {formatPrice(
+                          selectedTrade.closed_at
+                            ? selectedTrade.exit_option_price ?? 0
+                            : selectedTrade.current_option_price ?? 0
+                        )}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-muted-foreground">IV</div>
+                      <div className="font-medium">
+                        {selectedTrade.exit_iv ? `${(selectedTrade.exit_iv * 100).toFixed(1)}%` : 'N/A'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-muted-foreground">Gamma</div>
+                      <div className="font-medium">
+                        {selectedTrade.exit_gamma ? selectedTrade.exit_gamma.toFixed(4) : 'N/A'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Management Info */}
+                <div className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
                   <div>
                     <div className="text-muted-foreground">Confidence</div>
                     <div className="font-medium flex items-center gap-1">
