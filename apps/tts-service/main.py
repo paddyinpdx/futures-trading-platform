@@ -2040,6 +2040,89 @@ async def get_closed_positions():
     return {"positions": positions, "count": len(positions)}
 
 
+@app.get("/positions/history")
+async def get_position_history(date: str = None):
+    """
+    Get historical closed positions by date.
+
+    Query params:
+        date: Date to fetch trades from (YYYY-MM-DD format). If not provided, returns last 30 days.
+
+    Returns:
+        {"positions": [...], "count": N}
+    """
+    await get_db_pool()
+
+    if not trading_engine:
+        return {"error": "Trading not initialized"}
+
+    # Parse date or use last 30 days
+    if date:
+        try:
+            target_date = datetime.strptime(date, "%Y-%m-%d").replace(tzinfo=trading_engine.tz)
+            date_start = target_date.replace(hour=0, minute=0, second=0, microsecond=0)
+            date_end = target_date.replace(hour=23, minute=59, second=59, microsecond=999999)
+        except ValueError:
+            return {"error": "Invalid date format. Use YYYY-MM-DD"}
+    else:
+        # Last 30 days
+        date_end = datetime.now(trading_engine.tz)
+        date_start = date_end - timedelta(days=30)
+
+    closed_trades = await db_pool.fetch("""
+        SELECT
+            id, opened_at, closed_at, ticker, schwab_account, direction, option_type,
+            strike, entry_price, exit_price, entry_option_price, exit_option_price,
+            entry_delta, entry_iv, entry_gamma, exit_iv, exit_gamma,
+            option_pnl_pct, option_pnl_dollars, exit_reason, management_mode,
+            is_live, tags, confidence, original_confidence, breakeven_triggered,
+            peak_pnl_pct, max_drawdown_pct, price_source, profit_target, stop_loss
+        FROM trades
+        WHERE status = 'closed'
+        AND closed_at >= $1
+        AND closed_at <= $2
+        ORDER BY closed_at DESC
+    """, date_start, date_end)
+
+    positions = []
+    for trade in closed_trades:
+        positions.append({
+            "id": str(trade["id"]),
+            "opened_at": trade["opened_at"].isoformat(),
+            "closed_at": trade["closed_at"].isoformat() if trade["closed_at"] else None,
+            "ticker": trade.get("ticker", "SPX"),
+            "schwab_account": trade.get("schwab_account", "Demo"),
+            "direction": trade.get("direction", "bullish" if trade["option_type"] == "call" else "bearish"),
+            "option_type": trade["option_type"],
+            "strike": float(trade["strike"]),
+            "entry_price": float(trade["entry_price"]),
+            "exit_price": float(trade["exit_price"]) if trade["exit_price"] else None,
+            "entry_option_price": float(trade["entry_option_price"]),
+            "entry_delta": float(trade["entry_delta"]) if trade.get("entry_delta") else None,
+            "entry_iv": float(trade["entry_iv"]) if trade.get("entry_iv") else None,
+            "entry_gamma": float(trade["entry_gamma"]) if trade.get("entry_gamma") else None,
+            "exit_option_price": float(trade["exit_option_price"]) if trade["exit_option_price"] else None,
+            "exit_iv": float(trade["exit_iv"]) if trade.get("exit_iv") else None,
+            "exit_gamma": float(trade["exit_gamma"]) if trade.get("exit_gamma") else None,
+            "pnl_pct": round(float(trade["option_pnl_pct"])) if trade["option_pnl_pct"] else 0,
+            "pnl_dollars": round(float(trade["option_pnl_dollars"]), 2) if trade["option_pnl_dollars"] else 0,
+            "peak_pnl_pct": round(float(trade["peak_pnl_pct"])) if trade["peak_pnl_pct"] else 0,
+            "max_drawdown_pct": round(float(trade["max_drawdown_pct"])) if trade["max_drawdown_pct"] else 0,
+            "exit_reason": trade.get("exit_reason", ""),
+            "management_mode": trade.get("management_mode"),
+            "breakeven_triggered": trade.get("breakeven_triggered", False),
+            "is_live": trade.get("is_live", False),
+            "tags": trade.get("tags", ""),
+            "confidence": float(trade.get("confidence", 0)),
+            "original_confidence": float(trade.get("original_confidence") or trade.get("confidence", 0)),
+            "price_source": trade.get("price_source", "live"),
+            "profit_target": float(trade.get("profit_target")) if trade.get("profit_target") else None,
+            "stop_loss": float(trade.get("stop_loss")) if trade.get("stop_loss") else None,
+        })
+
+    return {"positions": positions, "count": len(positions)}
+
+
 @app.get("/positions/summary")
 async def get_positions_summary():
     """Get position summary stats for dashboard."""

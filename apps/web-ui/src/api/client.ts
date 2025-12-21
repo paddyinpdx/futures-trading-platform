@@ -61,6 +61,12 @@ class KeryxAPI {
     return response.positions
   }
 
+  async getHistoricalPositions(date?: string): Promise<Position[]> {
+    const path = date ? `/positions/history?date=${date}` : '/positions/history'
+    const response = await this.request<{ positions: Position[] }>(path)
+    return response.positions
+  }
+
   async getPositionsSummary(): Promise<PositionsPnL> {
     return this.request('/positions/summary')
   }

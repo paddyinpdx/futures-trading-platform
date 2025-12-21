@@ -4,7 +4,6 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
-import { ManualTradeDialog } from '@/components/trading/ManualTradeDialog'
 import { PnLDisplay } from '@/components/trading/PnLDisplay'
 import { DirectionBadge } from '@/components/trading/DirectionBadge'
 import { usePositionsStore } from '@/stores/usePositionsStore'
@@ -30,12 +29,14 @@ const formatTags = (tags: string | null | undefined) => {
 export function Trades() {
   const { openPositions, closedPositions, fetchAll } = usePositionsStore()
   const [selectedTrade, setSelectedTrade] = useState<Position | null>(null)
-  const [showManualTrade, setShowManualTrade] = useState(false)
   const [showCloseConfirm, setShowCloseConfirm] = useState(false)
   const [closing, setClosing] = useState(false)
+  const [historicalDate, setHistoricalDate] = useState<string>('')
+  const [historicalTrades, setHistoricalTrades] = useState<Position[]>([])
+  const [loadingHistorical, setLoadingHistorical] = useState(false)
 
-  // Combine all trades (open + closed)
-  const allTrades = [...openPositions, ...closedPositions].sort((a, b) => {
+  // Today's trades (open + closed from today)
+  const todaysTrades = [...openPositions, ...closedPositions].sort((a, b) => {
     return new Date(b.opened_at).getTime() - new Date(a.opened_at).getTime()
   })
 
@@ -49,6 +50,29 @@ export function Trades() {
 
     return () => clearInterval(interval)
   }, [fetchAll])
+
+  // Load historical trades when date changes
+  useEffect(() => {
+    const loadHistorical = async () => {
+      if (!historicalDate) {
+        setHistoricalTrades([])
+        return
+      }
+
+      setLoadingHistorical(true)
+      try {
+        const trades = await api.getHistoricalPositions(historicalDate)
+        setHistoricalTrades(trades)
+      } catch (error) {
+        console.error('Failed to load historical trades:', error)
+        setHistoricalTrades([])
+      } finally {
+        setLoadingHistorical(false)
+      }
+    }
+
+    loadHistorical()
+  }, [historicalDate])
 
   const handleClose = async (tradeId: string) => {
     setClosing(true)
@@ -84,100 +108,140 @@ export function Trades() {
 
   const qualificationTags = selectedTrade ? formatTags(selectedTrade.tags) : null
 
+  // Helper function to render trade list
+  const renderTradeList = (trades: Position[], showEmpty: boolean = true) => {
+    if (trades.length === 0 && showEmpty) {
+      return (
+        <Card>
+          <CardContent className="flex items-center justify-center h-32">
+            <p className="text-muted-foreground">No trades</p>
+          </CardContent>
+        </Card>
+      )
+    }
+
+    return trades.map((trade) => {
+      const direction = trade.option_type.toLowerCase() === 'call' ? 'bullish' : 'bearish'
+      const isOpen = !trade.closed_at
+      const isSelected = selectedTrade?.id === trade.id
+
+      return (
+        <Card
+          key={trade.id}
+          className={`cursor-pointer transition-all hover:shadow-md relative ${
+            isSelected ? 'ring-2 ring-primary' : ''
+          }`}
+          onClick={() => setSelectedTrade(trade)}
+        >
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <DirectionBadge direction={direction} />
+                <div>
+                  <div className="font-semibold">
+                    {trade.ticker} {trade.option_type.toUpperCase()}
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    {formatTime(trade.opened_at)} • {formatDuration(trade.opened_at, trade.closed_at)}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                {trade.price_source === 'simulated' ? (
+                  <Badge variant="default" className="bg-blue-500/20 text-blue-500 border-blue-500/30">
+                    SIM
+                  </Badge>
+                ) : (
+                  <Badge variant="default" className="bg-green-500/20 text-green-500 border-green-500/30">
+                    LIVE
+                  </Badge>
+                )}
+                <Badge
+                  variant="default"
+                  className={
+                    trade.schwab_account === 'Demo'
+                      ? 'bg-yellow-500/20 text-yellow-600 border-yellow-500/30'
+                      : 'bg-blue-500/20 text-blue-600 border-blue-500/30'
+                  }
+                >
+                  {trade.schwab_account}
+                </Badge>
+                {isOpen && (
+                  <Badge variant="default" className="bg-green-500/20 text-green-500 border-green-500/30">
+                    Open
+                  </Badge>
+                )}
+                {trade.is_live && (
+                  <Badge variant="default" className="bg-orange-500/20 text-orange-500 border-orange-500/30">
+                    LIVE
+                  </Badge>
+                )}
+                <div className="text-right">
+                  <PnLDisplay value={trade.pnl_pct} type="percent" />
+                </div>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      )
+    })
+  }
+
   return (
     <TooltipProvider>
     <div className="space-y-6">
-      {/* Header with Manual Trade Button */}
+      {/* Header */}
       <div className="flex items-center justify-between">
-        <h2 className="text-3xl font-bold">All Trades</h2>
-        <Button
-          onClick={() => setShowManualTrade(true)}
-          className="bg-green-600 hover:bg-green-700 text-white whitespace-nowrap"
-          size="lg"
-        >
-          Open Position
-        </Button>
+        <h2 className="text-3xl font-bold">Trade History</h2>
       </div>
 
       {/* Trades List */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* List Column */}
-        <div className="space-y-2">
-          <h3 className="text-lg font-semibold mb-3">Trade History ({allTrades.length})</h3>
-          <div className="space-y-2 max-h-[700px] overflow-y-auto pr-2">
-            {allTrades.length === 0 ? (
-              <Card>
-                <CardContent className="flex items-center justify-center h-32">
-                  <p className="text-muted-foreground">No trades yet</p>
-                </CardContent>
-              </Card>
-            ) : (
-              allTrades.map((trade) => {
-                const direction = trade.option_type.toLowerCase() === 'call' ? 'bullish' : 'bearish'
-                const isOpen = !trade.closed_at
-                const isSelected = selectedTrade?.id === trade.id
+        <div className="space-y-6">
+          {/* Today's Trades Section */}
+          <div className="space-y-2">
+            <h3 className="text-lg font-semibold mb-3">Today's Trades ({todaysTrades.length})</h3>
+            <div className="space-y-2 max-h-[400px] overflow-y-auto pr-2">
+              {renderTradeList(todaysTrades)}
+            </div>
+          </div>
 
-                return (
-                  <Card
-                    key={trade.id}
-                    className={`cursor-pointer transition-all hover:shadow-md relative ${
-                      isSelected ? 'ring-2 ring-primary' : ''
-                    }`}
-                    onClick={() => setSelectedTrade(trade)}
-                  >
-                    <CardContent className="p-4">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-3">
-                          <DirectionBadge direction={direction} />
-                          <div>
-                            <div className="font-semibold">
-                              {trade.ticker} {trade.option_type.toUpperCase()}
-                            </div>
-                            <div className="text-xs text-muted-foreground">
-                              {formatTime(trade.opened_at)} • {formatDuration(trade.opened_at, trade.closed_at)}
-                            </div>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {trade.price_source === 'simulated' ? (
-                            <Badge variant="default" className="bg-blue-500/20 text-blue-500 border-blue-500/30">
-                              SIM
-                            </Badge>
-                          ) : (
-                            <Badge variant="default" className="bg-green-500/20 text-green-500 border-green-500/30">
-                              LIVE
-                            </Badge>
-                          )}
-                          <Badge
-                            variant="default"
-                            className={
-                              trade.schwab_account === 'Demo'
-                                ? 'bg-yellow-500/20 text-yellow-600 border-yellow-500/30'
-                                : 'bg-blue-500/20 text-blue-600 border-blue-500/30'
-                            }
-                          >
-                            {trade.schwab_account}
-                          </Badge>
-                          {isOpen && (
-                            <Badge variant="default" className="bg-green-500/20 text-green-500 border-green-500/30">
-                              Open
-                            </Badge>
-                          )}
-                          {trade.is_live && (
-                            <Badge variant="default" className="bg-orange-500/20 text-orange-500 border-orange-500/30">
-                              LIVE
-                            </Badge>
-                          )}
-                          <div className="text-right">
-                            <PnLDisplay value={trade.pnl_pct} type="percent" />
-                          </div>
-                        </div>
-                      </div>
-                    </CardContent>
-                  </Card>
-                )
-              })
-            )}
+          {/* Historical Trades Section */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-lg font-semibold">Historical Trades</h3>
+              <div className="flex items-center gap-2">
+                <label htmlFor="trade-date" className="text-sm text-muted-foreground">
+                  Date:
+                </label>
+                <input
+                  id="trade-date"
+                  type="date"
+                  value={historicalDate}
+                  onChange={(e) => setHistoricalDate(e.target.value)}
+                  max={new Date().toISOString().split('T')[0]}
+                  className="px-3 py-1.5 border border-border rounded-md bg-background text-sm"
+                />
+              </div>
+            </div>
+            <div className="space-y-2 max-h-[400px] overflow-y-auto pr-2">
+              {loadingHistorical ? (
+                <Card>
+                  <CardContent className="flex items-center justify-center h-32">
+                    <p className="text-muted-foreground">Loading...</p>
+                  </CardContent>
+                </Card>
+              ) : historicalDate ? (
+                renderTradeList(historicalTrades)
+              ) : (
+                <Card>
+                  <CardContent className="flex items-center justify-center h-32">
+                    <p className="text-muted-foreground">Select a date to view historical trades</p>
+                  </CardContent>
+                </Card>
+              )}
+            </div>
           </div>
         </div>
 
@@ -391,9 +455,6 @@ export function Trades() {
           )}
         </div>
       </div>
-
-      {/* Manual Trade Dialog */}
-      <ManualTradeDialog open={showManualTrade} onOpenChange={setShowManualTrade} />
 
       {/* Close Confirmation Dialog */}
       {selectedTrade && (
