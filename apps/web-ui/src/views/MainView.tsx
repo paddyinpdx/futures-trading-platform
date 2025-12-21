@@ -17,8 +17,10 @@ import { ManualTradeDialog } from '@/components/trading/ManualTradeDialog'
 export function MainView() {
   const { activeTab, setActiveTab } = useSystemStore()
   const { summary } = usePositionsStore()
-  const { alerts } = useAlertsStore()
+  const { getTodayAlertsCount } = useAlertsStore()
   const [showManualTrade, setShowManualTrade] = useState(false)
+
+  const todayAlertsCount = getTodayAlertsCount()
 
   return (
     <div>
@@ -47,9 +49,9 @@ export function MainView() {
             onClick={() => setActiveTab('alerts')}
           >
             Alerts
-            {alerts.length > 0 && (
-              <Badge variant="secondary" className="ml-2">
-                {alerts.length}
+            {todayAlertsCount > 0 && (
+              <Badge className="ml-2 bg-red-600 text-white hover:bg-red-700">
+                {todayAlertsCount}
               </Badge>
             )}
           </TabsTrigger>
@@ -57,7 +59,7 @@ export function MainView() {
             active={activeTab === 'levels'}
             onClick={() => setActiveTab('levels')}
           >
-            Levels
+            Levels & Zones
           </TabsTrigger>
           <TabsTrigger
             active={activeTab === 'reports'}

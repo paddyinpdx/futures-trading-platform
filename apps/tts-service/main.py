@@ -935,6 +935,34 @@ async def get_alerts(limit: int = 100, offset: int = 0, alert_type: str = None):
     return [dict(a) for a in alerts]
 
 
+@app.get("/alerts/indicator-versions")
+async def get_indicator_versions(source: str = "reversals"):
+    """
+    Get unique indicator versions for a given source.
+
+    Args:
+        source: Alert source to filter by (default 'reversals')
+
+    Returns:
+        List of objects with version, settings, and count
+    """
+    await get_db_pool()
+
+    query = """
+        SELECT
+            indicator_version,
+            indicator_settings,
+            COUNT(*) as count
+        FROM alerts
+        WHERE source = $1 AND indicator_version IS NOT NULL
+        GROUP BY indicator_version, indicator_settings
+        ORDER BY indicator_version DESC
+    """
+
+    versions = await db_pool.fetch(query, source)
+    return [dict(v) for v in versions]
+
+
 @app.get("/levels/current")
 async def get_current_levels(ticker: str = "SPX"):
     """
@@ -972,6 +1000,29 @@ async def get_current_levels(ticker: str = "SPX"):
         result.append(level_dict)
 
     return result
+
+
+@app.get("/zones/current")
+async def get_current_zones(ticker: str = "SPX"):
+    """
+    Get all zones for a given ticker that haven't been invalidated.
+    """
+    await get_db_pool()
+
+    query = """
+        SELECT
+            name as zone_type,
+            'neutral' as direction,
+            top_price as top,
+            bottom_price as bottom,
+            timestamp,
+            'zones' as source
+        FROM zones
+        WHERE ticker = $1 AND invalidated_at IS NULL
+        ORDER BY timestamp DESC
+    """
+    zones = await db_pool.fetch(query, ticker)
+    return [dict(z) for z in zones]
 
 
 @app.post("/trades/from-alert/{alert_id}")
@@ -3304,6 +3355,10 @@ async def positions_update_scheduler():
 
         now = datetime.now(pytz.timezone("America/Los_Angeles"))
 
+        # Skip on weekends
+        if now.weekday() >= 5:  # Saturday = 5, Sunday = 6
+            continue
+
         # Only during market hours
         if not trading_engine or not trading_engine.is_market_hours():
             continue
@@ -3409,6 +3464,12 @@ async def eod_scheduler():
     """Auto-trigger EOD at configured time."""
     while True:
         now = datetime.now(pytz.timezone("America/Los_Angeles"))
+
+        # Skip on weekends
+        if now.weekday() >= 5:  # Saturday = 5, Sunday = 6
+            await asyncio.sleep(60)
+            continue
+
         eod_time = trading_engine.eod_close_time if trading_engine else dt_time(12, 59)
 
         if now.time().hour == eod_time.hour and now.time().minute == eod_time.minute:

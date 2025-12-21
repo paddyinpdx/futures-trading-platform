@@ -5,4 +5,5 @@ export interface Level {
   source: string
   timestamp: string
   icons?: string
+  ticker?: string
 }

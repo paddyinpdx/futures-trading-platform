@@ -162,9 +162,17 @@ class KeryxAPI {
     return this.request(path)
   }
 
+  async getIndicatorVersions(source = 'reversals'): Promise<Array<{ indicator_version: string; indicator_settings: string; count: number }>> {
+    return this.request(`/alerts/indicator-versions?source=${source}`)
+  }
+
   // Levels
   async getLevels(ticker = 'SPX'): Promise<Level[]> {
     return this.request(`/levels/current?ticker=${ticker}`)
+  }
+
+  async getZones(ticker = 'SPX'): Promise<Zone[]> {
+    return this.request(`/zones/current?ticker=${ticker}`)
   }
 
   // Reports
