@@ -5,7 +5,6 @@ import { AudioPlayer } from '@/components/common/AudioPlayer'
 import { AnnouncementDisplay } from '@/components/common/AnnouncementDisplay'
 import { SettingsModal } from '@/components/common/SettingsModal'
 import { ErrorIndicator } from '@/components/common/ErrorIndicator'
-import { SimulationControls } from '@/components/common/SimulationControls'
 
 export function Header() {
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -25,7 +24,6 @@ export function Header() {
         </div>
         <div className="ml-auto flex items-center space-x-6">
           <ErrorIndicator />
-          <SimulationControls />
           <ConnectionStatus />
           <AudioPlayer />
           <span className="text-sm text-muted-foreground">
