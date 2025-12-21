@@ -48,6 +48,7 @@ services:
     volumes:
       - ./tts_models:/app/models # To store the Kokoro-82M model files
       - ./apps/tts-service:/app
+      - ./data/csv_imports:/app/csv_imports # For TradingView CSV file imports
       - ./config:/config
       - ./data:/app/data
     depends_on:

@@ -67,7 +67,7 @@ CREATE TABLE IF NOT EXISTS alerts (
 );
 CREATE INDEX IF NOT EXISTS idx_alerts_time ON alerts (ticker, timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_alerts_type ON alerts (alert_type, timestamp DESC);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_alerts_csv_dedup ON alerts (timestamp, ticker, indicator_version, md5(indicator_settings::text)) WHERE indicator_version IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_alerts_csv_dedup ON alerts (timestamp, ticker, indicator_version);
 CREATE INDEX IF NOT EXISTS idx_alerts_indicator_version ON alerts (indicator_version, timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_alerts_indicator_settings ON alerts USING GIN (indicator_settings) WHERE indicator_settings IS NOT NULL;
 

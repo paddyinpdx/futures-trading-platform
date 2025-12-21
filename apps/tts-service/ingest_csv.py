@@ -6,20 +6,66 @@ Ingests historical TradingView indicator signals from CSV files into the databas
 Supports indicator versioning and settings tracking for Simulator and Backtester features.
 
 Usage:
-    python ingest_csv.py --file reversals_2024-12.csv --indicator reversals
-    python ingest_csv.py --file kdli_levels.csv --indicator levels --dry-run
+    python ingest_csv.py --file pine-logs-PB_Reversals_72611.csv
+    python ingest_csv.py --file pine-logs-KDLI_12345.csv --dry-run
+
+The indicator type is automatically detected from the TradingView filename pattern.
 """
 
 import argparse
 import asyncio
 import csv
+import decimal
 import json
+import os
+import re
 import sys
 from datetime import datetime
 from decimal import Decimal
 from typing import Dict, List, Optional
 import asyncpg
 from logger import log_info, log_warning, log_error
+
+
+def detect_indicator_from_filename(filename: str) -> str:
+    """
+    Detect indicator type from TradingView Pine Logs filename.
+
+    TradingView names files: pine-logs-{INDICATOR_NAME}_{ID}.csv
+    Examples:
+        - pine-logs-PB Reversals_72611.csv -> "reversals"
+        - pine-logs-KDLI_12345.csv -> "levels"
+        - pine-logs-My Custom Indicator_99999.csv -> "my_custom_indicator"
+    """
+    # Get basename without path
+    base = os.path.basename(filename)
+
+    # Match pattern: pine-logs-{NAME}_{DIGITS}.csv
+    match = re.match(r'pine-logs-(.+?)_\d+\.csv', base, re.IGNORECASE)
+
+    if not match:
+        raise ValueError(
+            f"Filename doesn't match TradingView pattern 'pine-logs-NAME_ID.csv': {base}\n"
+            "Expected format: pine-logs-PB Reversals_72611.csv"
+        )
+
+    indicator_name = match.group(1).strip()
+
+    # Map common indicator names to normalized types
+    name_lower = indicator_name.lower()
+
+    # Mapping of common names to canonical types
+    if 'reversal' in name_lower or name_lower.startswith('pb '):
+        return 'reversals'
+    elif 'kdli' in name_lower or 'level' in name_lower:
+        return 'levels'
+    elif 'mpkl' in name_lower or 'zone' in name_lower or 'fvg' in name_lower:
+        return 'zones'
+    else:
+        # Default: normalize to lowercase, replace spaces with underscores
+        normalized = re.sub(r'[^\w\s]', '', name_lower)  # Remove special chars
+        normalized = re.sub(r'\s+', '_', normalized)      # Spaces to underscores
+        return normalized
 
 
 class CSVIngester:
@@ -42,6 +88,23 @@ class CSVIngester:
     async def ingest_file(self, file_path: str, dry_run: bool = False):
         """Main ingestion logic"""
         print(f"\nParsing CSV: {file_path}")
+
+        # Verify database schema if verbose
+        if self.verbose:
+            print("\n--- DATABASE SCHEMA CHECK ---")
+            indexes = await self.db.fetch("""
+                SELECT indexname, indexdef
+                FROM pg_indexes
+                WHERE tablename = 'alerts'
+                AND indexname LIKE '%csv_dedup%'
+            """)
+            if indexes:
+                for idx in indexes:
+                    print(f"✓ Found index: {idx['indexname']}")
+                    print(f"  Definition: {idx['indexdef']}")
+            else:
+                print("⚠ WARNING: No csv_dedup index found!")
+            print()
 
         # Read CSV file
         try:
@@ -170,19 +233,20 @@ class CSVIngester:
         if not message:
             raise ValueError("Empty Message field")
 
-        # Message format: "HH:MM,ticker,direction,price,confidence,signal_type"
+        # Message format: "ticker,direction,price,confidence,signal_type"
+        # Note: TradingView's Pine Logs provide timestamp in Date column, not in message
         parts = [p.strip() for p in message.split(',')]
 
-        if len(parts) < 6:
-            raise ValueError(f"Invalid message format (expected 6+ fields, got {len(parts)}): {message}")
+        if len(parts) < 5:
+            raise ValueError(f"Invalid message format (expected 5+ fields, got {len(parts)}): {message}")
 
-        # Extract fields (skip parts[0] which is HH:MM)
+        # Extract fields
         try:
-            ticker = parts[1]
-            direction = parts[2]
-            price = Decimal(parts[3])
-            confidence = int(parts[4])
-            signal_type = ','.join(parts[5:])  # Join in case signal type contains commas
+            ticker = parts[0]
+            direction = parts[1]
+            price = Decimal(parts[2])
+            confidence = int(parts[3])
+            signal_type = ','.join(parts[4:])  # Join in case signal type contains commas
         except (IndexError, ValueError, decimal.InvalidOperation) as e:
             raise ValueError(f"Failed to parse signal fields: {e}")
 
@@ -209,8 +273,18 @@ class CSVIngester:
 
     async def _insert_signals(self, signals: List[Dict]):
         """Insert signals into alerts table"""
-        for signal in signals:
+        for i, signal in enumerate(signals):
             try:
+                if self.verbose and i < 3:  # Log first 3 signals in detail
+                    print(f"\n--- DEBUG: Signal {i+1} ---")
+                    print(f"timestamp: {signal['timestamp']} (type: {type(signal['timestamp'])})")
+                    print(f"ticker: {signal['ticker']}")
+                    print(f"direction: {signal['direction']}")
+                    print(f"price: {signal['price']}")
+                    print(f"confidence: {signal['confidence']}")
+                    print(f"indicator_version: {self.indicator_version}")
+                    print(f"indicator_settings: {json.dumps(self.indicator_settings)[:100]}...")
+
                 # Attempt insert
                 result = await self.db.execute("""
                     INSERT INTO alerts (
@@ -219,7 +293,7 @@ class CSVIngester:
                         indicator_version, indicator_settings
                     )
                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-                    ON CONFLICT (timestamp, ticker, indicator_version, md5(indicator_settings::text))
+                    ON CONFLICT (timestamp, ticker, indicator_version)
                     DO NOTHING
                 """,
                     signal['timestamp'],
@@ -237,15 +311,27 @@ class CSVIngester:
                 # Check if row was inserted (result is "INSERT 0 1" for success, "INSERT 0 0" for conflict)
                 if 'INSERT 0 1' in result:
                     self.stats['inserted'] += 1
+                    if self.verbose and i < 3:
+                        print(f"✓ Inserted successfully")
                 else:
                     self.stats['duplicates'] += 1
+                    if self.verbose and i < 3:
+                        print(f"⚠ Skipped as duplicate")
 
             except Exception as e:
                 error_msg = f"Error inserting signal at {signal['timestamp']}: {e}"
                 self.stats['errors'] += 1
                 self.stats['error_messages'].append(error_msg)
+
                 if self.verbose:
-                    print(f"✗ {error_msg}")
+                    import traceback
+                    print(f"\n✗ DETAILED ERROR for signal at {signal['timestamp']}:")
+                    print(f"   Exception type: {type(e).__name__}")
+                    print(f"   Exception message: {str(e)}")
+                    print(f"   Signal data: {signal}")
+                    print(f"   Traceback:")
+                    traceback.print_exc()
+                    print()
 
     def _print_stats(self):
         """Print final statistics"""
@@ -281,16 +367,29 @@ async def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  python ingest_csv.py --file reversals_2024-12.csv --indicator reversals
-  python ingest_csv.py --file kdli_levels.csv --indicator levels --dry-run
-  python ingest_csv.py --file signals.csv --indicator reversals --verbose
+  # Auto-detect indicator from TradingView filename
+  python ingest_csv.py --file pine-logs-PB_Reversals_72611.csv
+  python ingest_csv.py --file pine-logs-KDLI_12345.csv --dry-run
+
+  # Override indicator type (optional)
+  python ingest_csv.py --file custom_signals.csv --indicator reversals
+  python ingest_csv.py --file my_file.csv --indicator levels --verbose
+
+Filename Detection:
+  TradingView names downloaded Pine Logs as: pine-logs-{INDICATOR_NAME}_{ID}.csv
+  The script automatically detects the indicator type from this pattern.
+
+  Common mappings:
+    - "PB Reversals" -> reversals
+    - "KDLI" -> levels
+    - "MPKL" -> zones
         """
     )
 
     parser.add_argument('--file', required=True, help='Path to CSV file from TradingView')
-    parser.add_argument('--indicator', required=True,
+    parser.add_argument('--indicator',
                        choices=['reversals', 'levels', 'zones'],
-                       help='Indicator type (determines source field)')
+                       help='Override indicator type (auto-detected from filename if not provided)')
     parser.add_argument('--db-url',
                        default='postgresql://keryx:keryx_dev@postgres:5432/keryx',
                        help='Database URL (default: docker internal)')
@@ -300,6 +399,21 @@ Examples:
                        help='Show detailed logging (all errors)')
 
     args = parser.parse_args()
+
+    # Detect indicator type from filename if not provided
+    if args.indicator:
+        indicator_type = args.indicator
+        print(f"Using indicator type: {indicator_type} (from --indicator flag)")
+    else:
+        try:
+            indicator_type = detect_indicator_from_filename(args.file)
+            print(f"✓ Auto-detected indicator type: {indicator_type}")
+        except ValueError as e:
+            print(f"✗ {e}")
+            print("\nPlease either:")
+            print("  1. Use TradingView's default filename (pine-logs-NAME_ID.csv), OR")
+            print("  2. Specify --indicator manually (e.g., --indicator reversals)")
+            sys.exit(1)
 
     # Connect to database
     try:
@@ -315,7 +429,7 @@ Examples:
         sys.exit(1)
 
     try:
-        ingester = CSVIngester(db_pool, args.indicator, args.verbose)
+        ingester = CSVIngester(db_pool, indicator_type, args.verbose)
         await ingester.ingest_file(args.file, args.dry_run)
     finally:
         await db_pool.close()

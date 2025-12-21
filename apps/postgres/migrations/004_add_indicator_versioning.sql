@@ -8,10 +8,11 @@ ALTER TABLE alerts
   ADD COLUMN IF NOT EXISTS indicator_settings JSONB;
 
 -- Create unique index for deduplication
--- Signals are unique by: timestamp + ticker + version + settings hash
+-- Signals are unique by: timestamp + ticker + version
+-- Note: Same signal at same time with same version = duplicate (even if settings differ)
+-- Must be a full index (not partial) to work with ON CONFLICT
 CREATE UNIQUE INDEX IF NOT EXISTS idx_alerts_csv_dedup
-ON alerts (timestamp, ticker, indicator_version, md5(indicator_settings::text))
-WHERE indicator_version IS NOT NULL;
+ON alerts (timestamp, ticker, indicator_version);
 
 -- Index for querying by version
 CREATE INDEX IF NOT EXISTS idx_alerts_indicator_version
