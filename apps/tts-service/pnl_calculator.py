@@ -30,7 +30,7 @@ def calculate_pnl(
         exit = Decimal(str(exit_price))
 
         option_pnl = exit - entry
-        option_pnl_pct = round((option_pnl / entry * 100)) if entry > 0 else Decimal("0")
+        option_pnl_pct = round((option_pnl / entry * 100), 2) if entry > 0 else Decimal("0")
         option_pnl_dollars = option_pnl * 100
 
         return option_pnl, option_pnl_pct, option_pnl_dollars

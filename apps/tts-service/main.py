@@ -2086,6 +2086,14 @@ async def get_position_history(date: str = None):
 
     positions = []
     for trade in closed_trades:
+        entry_option = float(trade["entry_option_price"])
+        peak_pnl_pct = float(trade["peak_pnl_pct"]) if trade["peak_pnl_pct"] else 0
+        max_drawdown_pct = float(trade["max_drawdown_pct"]) if trade["max_drawdown_pct"] else 0
+
+        # Calculate dollar values from percentages
+        peak_pnl_dollars = (peak_pnl_pct / 100) * entry_option * 100
+        max_drawdown_dollars = (max_drawdown_pct / 100) * entry_option * 100
+
         positions.append({
             "id": str(trade["id"]),
             "opened_at": trade["opened_at"].isoformat(),
@@ -2097,7 +2105,7 @@ async def get_position_history(date: str = None):
             "strike": float(trade["strike"]),
             "entry_price": float(trade["entry_price"]),
             "exit_price": float(trade["exit_price"]) if trade["exit_price"] else None,
-            "entry_option_price": float(trade["entry_option_price"]),
+            "entry_option_price": entry_option,
             "entry_delta": float(trade["entry_delta"]) if trade.get("entry_delta") else None,
             "entry_iv": float(trade["entry_iv"]) if trade.get("entry_iv") else None,
             "entry_gamma": float(trade["entry_gamma"]) if trade.get("entry_gamma") else None,
@@ -2106,8 +2114,10 @@ async def get_position_history(date: str = None):
             "exit_gamma": float(trade["exit_gamma"]) if trade.get("exit_gamma") else None,
             "pnl_pct": round(float(trade["option_pnl_pct"])) if trade["option_pnl_pct"] else 0,
             "pnl_dollars": round(float(trade["option_pnl_dollars"]), 2) if trade["option_pnl_dollars"] else 0,
-            "peak_pnl_pct": round(float(trade["peak_pnl_pct"])) if trade["peak_pnl_pct"] else 0,
-            "max_drawdown_pct": round(float(trade["max_drawdown_pct"])) if trade["max_drawdown_pct"] else 0,
+            "peak_pnl_pct": round(peak_pnl_pct),
+            "peak_pnl_dollars": round(peak_pnl_dollars, 2),
+            "max_drawdown_pct": round(max_drawdown_pct),
+            "max_drawdown_dollars": round(max_drawdown_dollars, 2),
             "exit_reason": trade.get("exit_reason", ""),
             "management_mode": trade.get("management_mode"),
             "breakeven_triggered": trade.get("breakeven_triggered", False),

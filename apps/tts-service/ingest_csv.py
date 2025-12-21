@@ -131,6 +131,10 @@ class CSVIngester:
             print(f"✗ Error parsing SETTINGS row: {e}")
             sys.exit(1)
 
+        # Check for version conflict before processing signals
+        if await self._check_version_conflict():
+            sys.exit(1)
+
         # Skip header row (second data row contains column names)
         if len(rows) < 2:
             print("✗ Error: CSV must have at least SETTINGS row and header row")
@@ -219,6 +223,41 @@ class CSVIngester:
         print(f"✓ Detected indicator: {self.indicator_type}")
         print(f"✓ Found SETTINGS row: version={self.indicator_version}")
         print(f"✓ Parsed settings: {json.dumps(self.indicator_settings, indent=2)}")
+
+    async def _check_version_conflict(self) -> bool:
+        """
+        Check if this indicator version already exists in the database.
+        Returns True if conflict found, False otherwise.
+        """
+        existing = await self.db.fetchrow("""
+            SELECT COUNT(*) as count, MIN(timestamp) as first_signal, MAX(timestamp) as last_signal
+            FROM alerts
+            WHERE source = $1
+            AND indicator_version = $2
+        """, self.indicator_type, self.indicator_version)
+
+        if existing and existing['count'] > 0:
+            print(f"\n{'='*60}")
+            print(f"⚠ VERSION CONFLICT DETECTED")
+            print(f"{'='*60}")
+            print(f"✗ Error: Indicator '{self.indicator_type}' version '{self.indicator_version}' already exists in database")
+            print(f"✗ Found {existing['count']} existing records")
+            print(f"✗ Date range: {existing['first_signal']} to {existing['last_signal']}")
+            print(f"\n{'='*60}")
+            print(f"TO FIX THIS:")
+            print(f"{'='*60}")
+            print(f"1. Open your indicator in TradingView")
+            print(f"2. Update the 'Indicator Version' input field")
+            print(f"   (e.g., change 'v1.0' to 'v1.1' or 'v2.0')")
+            print(f"3. Re-download the Pine Logs CSV")
+            print(f"4. Run this import script again with the new CSV")
+            print(f"\nWhy? Version tracking ensures you can compare different")
+            print(f"indicator configurations in backtests. Each time you change")
+            print(f"settings, you must bump the version number.")
+            print(f"{'='*60}\n")
+            return True
+
+        return False
 
     def _parse_signal_row(self, row: Dict[str, str]) -> Dict:
         """Parse a signal row into database fields"""

@@ -42,7 +42,7 @@ export function MainView() {
             active={activeTab === 'trades'}
             onClick={() => setActiveTab('trades')}
           >
-            Trades
+            Historical Trades
           </TabsTrigger>
           <TabsTrigger
             active={activeTab === 'alerts'}

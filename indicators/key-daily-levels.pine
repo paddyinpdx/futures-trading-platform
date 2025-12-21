@@ -1,9 +1,12 @@
 //@version=6
 indicator("PB Key Daily Levels", overlay=true)
 
-import paddyinpdx/PBUtilsLib/15 as utils
+import paddyinpdx/PBUtilsLib/19 as utils
 import paddyinpdx/PBLevelAlertsLib/5 as LA
 
+// Version tracking
+indicator_version = input.string("v1.0", "Indicator Version",
+    tooltip="Version tag for this indicator configuration")
 
 // Display options
 var session_values = input.bool(true, "Show Session OHLC", group="Session Analysis")
@@ -58,6 +61,20 @@ var bool staticAlertSent = false
 
 group_alert_threshold = "Alert Thresholds"
 var time_zone = "America/Los_Angeles"
+
+// ============================================================================
+// SETTINGS LOGGING - Log configuration once at chart start
+// ============================================================================
+if barstate.isfirst
+    var string settings_str = na
+    settings_str := "show_halfback=" + str.tostring(input_show_halfback)
+    settings_str := settings_str + ",show_pivots=" + str.tostring(input_show_pivots)
+    settings_str := settings_str + ",show_fibs=" + str.tostring(input_show_fibs)
+    settings_str := settings_str + ",rth_highs_lows_count=" + str.tostring(input_rth_high_lows_to_show)
+    settings_str := settings_str + ",alerts_enabled=" + str.tostring(input_alerts_enabled)
+    settings_str := settings_str + ",alert_threshold=" + str.tostring(input_threshold, "#.#")
+    settings_str := settings_str + ",break_points=" + str.tostring(input_break_points, "#.#")
+    utils.log_settings(indicator_version, settings_str)
 
 is_initial_balance_period() => not na(time_close(timeframe.period, "0630-0730", time_zone))
 is_london_close() => not na(time_close(timeframe.period, "0745-0830", time_zone))

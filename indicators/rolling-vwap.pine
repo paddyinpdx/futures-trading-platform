@@ -2,9 +2,13 @@
 indicator("PB Rolling VWAP", overlay=true)
 
 import algotraderdev/polylineplus/1 as pp
-import paddyinpdx/PBUtilsLib/15 as utils
+import paddyinpdx/PBUtilsLib/19 as utils
 
 var time_zone = "America/Los_Angeles"
+
+// Version tracking
+indicator_version = input.string("v1.0", "Indicator Version",
+    tooltip="Version tag for this indicator configuration")
 
 var color_poly_1d_vwap_upper = color.red
 var color_poly_1d_vwap_upper2 = color.new(color_poly_1d_vwap_upper, 30)
@@ -51,6 +55,20 @@ log(msg) =>
 
 // Check if we're on 5m timeframe for Keryx alerts
 is_5m_timeframe = timeframe.isminutes and timeframe.multiplier == 5
+
+// ============================================================================
+// SETTINGS LOGGING - Log configuration once at chart start
+// ============================================================================
+if barstate.isfirst
+    var string settings_str = na
+    settings_str := "anchor_hour=" + str.tostring(input_1d_vwap_anchor_hour)
+    settings_str := settings_str + ",alt_anchor_hour=" + str.tostring(input_1d_alternate_vwap_anchor_hour)
+    settings_str := settings_str + ",show_alt_vwap=" + str.tostring(input_show_1d_alternate_vwap)
+    settings_str := settings_str + ",show_dev_lines=" + str.tostring(input_show_1d_vwap_deviation_lines)
+    settings_str := settings_str + ",stdev_mult1=" + str.tostring(input_stdev_multiplier1, "#.#")
+    settings_str := settings_str + ",stdev_mult2=" + str.tostring(input_stdev_multiplier2, "#.#")
+    settings_str := settings_str + ",stdev_mult3=" + str.tostring(input_stdev_multiplier3, "#.#")
+    utils.log_settings(indicator_version, settings_str)
 
 // var arr_supported_intraday_timeframes_for_1d_vwap = array.from('30S', '1','5','15')
 var show_1d_vwap = timeframe.isseconds or timeframe.isminutes //array.includes(arr_supported_intraday_timeframes_for_1d_vwap, timeframe.period)

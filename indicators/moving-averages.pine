@@ -1,8 +1,12 @@
 //@version=6
 indicator("PB Moving Averages", overlay = true)
-import paddyinpdx/PBUtilsLib/15 as utils
+import paddyinpdx/PBUtilsLib/19 as utils
 
 time_zone = "America/Los_Angeles"
+
+// Version tracking
+indicator_version = input.string("v1.0", "Indicator Version", group="Settings",
+    tooltip="Version tag for this indicator configuration")
 
 var input_show_1m_50sma = input.bool(false, "Show 1m 50 SMA")
 
@@ -24,6 +28,15 @@ show_15m_mas = timeframe.isseconds or (timeframe.isminutes and array.includes(ti
 
 // Check if we're on 5m timeframe for Keryx alerts
 is_5m_timeframe = timeframe.isminutes and timeframe.multiplier == 5
+
+// ============================================================================
+// SETTINGS LOGGING - Log configuration once at chart start
+// ============================================================================
+if barstate.isfirst
+    var string settings_str = na
+    settings_str := "show_1m_50sma=" + str.tostring(input_show_1m_50sma)
+    settings_str := settings_str + ",slope_sensitivity=" + str.tostring(slope_sensitivity, "#.##")
+    utils.log_settings(indicator_version, settings_str)
 
 // These are 1m and 5m moving averages, but to make the lines smooth, I use 1 minute in the request.security call.
 sma_1m_50_title = "1m 50 SMA"
