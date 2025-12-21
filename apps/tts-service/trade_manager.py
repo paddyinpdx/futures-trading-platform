@@ -16,7 +16,7 @@ from uuid import UUID
 import pytz
 
 import asyncpg
-from options_simulator import ZeroDTESimulator, OptionQuote
+from option_types import OptionQuote
 from logger import log_info, log_debug, log_error, log_warning
 from signal_qualifier import SignalQualifier, get_latest_levels_async, get_active_fvg_zones
 from pnl_calculator import calculate_pnl, calculate_pnl_pct
@@ -57,13 +57,6 @@ class TradeManager:
         # Schwab clients for live data and orders (one per account)
         self.schwab_clients = schwab_clients or {}
         self.live_trading = config.get("live_trading", False)
-
-        # Initialize option simulator (fallback)
-        sim_config = config.get("simulation", {})
-        self.simulator = ZeroDTESimulator(
-            base_extrinsic=sim_config.get("base_extrinsic", 4.00),
-            strike_interval=sim_config.get("strike_interval", 5)
-        )
 
         # Parse times
         self.eod_close_time = self._parse_time(config.get("eod_close_time", "12:59"))
@@ -128,20 +121,111 @@ class TradeManager:
         return list(self.modes.keys())
 
     # =========================================================================
-    # Option Quote Helpers (Live or Simulated)
+    # Option Quote Helpers (Live, Historical, or Simulated)
     # =========================================================================
 
-    def _get_option_quote(
+    async def _get_historical_quote(
+        self,
+        underlying: Decimal,
+        strike: Decimal,
+        option_type: str,
+        timestamp: datetime
+    ) -> OptionQuote:
+        """
+        Get historical option quote from option_quotes table.
+
+        Args:
+            underlying: Current SPX price
+            strike: Option strike
+            option_type: "call" or "put"
+            timestamp: Timestamp to query (from replay)
+
+        Returns:
+            OptionQuote from historical data
+
+        Raises:
+            ValueError: If no historical data found
+        """
+        # Query option_quotes table for closest match
+        # Use a small time window (±1 minute) and strike tolerance
+        time_window = timedelta(minutes=1)
+        strike_tolerance = Decimal("2.5")  # Allow ±2.5 strike difference
+
+        quote_data = await self.db.fetchrow("""
+            SELECT
+                strike, option_type, bid, ask, mid, last,
+                delta, gamma, theta, vega, iv, timestamp
+            FROM option_quotes
+            WHERE timestamp >= $1
+            AND timestamp <= $2
+            AND strike >= $3
+            AND strike <= $4
+            AND option_type = $5
+            ORDER BY
+                ABS(EXTRACT(EPOCH FROM (timestamp - $6))) ASC,
+                ABS(strike - $7) ASC
+            LIMIT 1
+        """,
+            timestamp - time_window,
+            timestamp + time_window,
+            strike - strike_tolerance,
+            strike + strike_tolerance,
+            option_type.upper(),
+            timestamp,
+            strike
+        )
+
+        if not quote_data:
+            raise ValueError(
+                f"No historical option data found for {option_type.upper()} {strike} "
+                f"at {timestamp.isoformat()}. ThetaData may be missing for this period."
+            )
+
+        # Use mid price if available, otherwise average bid/ask
+        price = quote_data["mid"]
+        if price is None:
+            if quote_data["bid"] and quote_data["ask"]:
+                price = (Decimal(str(quote_data["bid"])) + Decimal(str(quote_data["ask"]))) / 2
+            elif quote_data["last"]:
+                price = Decimal(str(quote_data["last"]))
+            else:
+                raise ValueError(
+                    f"No valid price data (mid/bid/ask/last) for {option_type.upper()} "
+                    f"{strike} at {timestamp.isoformat()}"
+                )
+
+        price = Decimal(str(price))
+        intrinsic = self._calc_intrinsic(underlying, strike, option_type)
+        extrinsic = price - intrinsic
+
+        log_debug(f"Using HISTORICAL quote: {strike} {option_type} @ ${price:.2f} "
+                 f"(from {quote_data['timestamp'].isoformat()})")
+
+        return OptionQuote(
+            option_type=option_type,
+            strike=Decimal(str(quote_data["strike"])),
+            underlying_price=underlying,
+            price=price,
+            intrinsic=intrinsic,
+            extrinsic=extrinsic,
+            delta=Decimal(str(quote_data["delta"])) if quote_data["delta"] else Decimal("0"),
+            gamma=Decimal(str(quote_data["gamma"])) if quote_data["gamma"] else Decimal("0"),
+            iv=Decimal(str(quote_data["iv"])) if quote_data["iv"] else Decimal("0"),
+            minutes_to_expiry=0  # Not used for historical data
+        )
+
+    async def _get_option_quote(
         self,
         underlying: Decimal,
         strike: Decimal,
         option_type: str,
         current_time: time,
         option_symbol: str = None,
-        schwab_client=None
+        schwab_client=None,
+        replay_timestamp: datetime = None
     ) -> OptionQuote:
         """
-        Get option quote from Schwab client or simulator.
+        Get option quote from Schwab API or historical data.
 
         Args:
             underlying: Current SPX price
@@ -150,7 +234,19 @@ class TradeManager:
             current_time: Current time for expiry calculation
             option_symbol: Schwab option symbol (if available)
             schwab_client: Schwab client to use for live quotes
+            replay_timestamp: Timestamp for historical replay (if in replay mode)
+
+        Returns:
+            OptionQuote from live API or historical data
+
+        Raises:
+            ValueError: If no data available (no simulator fallback)
         """
+        # Mode 1: Replay with historical ThetaData
+        if replay_timestamp:
+            return await self._get_historical_quote(underlying, strike, option_type, replay_timestamp)
+
+        # Mode 2: Live trading with Schwab API
         if schwab_client and option_symbol:
             try:
                 quote = schwab_client.get_option_quote(option_symbol)
@@ -169,29 +265,113 @@ class TradeManager:
                         intrinsic=intrinsic,
                         extrinsic=extrinsic,
                         delta=Decimal(str(quote.delta)) if quote.delta else Decimal("0"),
-                        minutes_to_expiry=self.simulator.minutes_to_expiry(current_time),
+                        gamma=Decimal(str(quote.gamma)) if quote.gamma else Decimal("0"),
+                        iv=Decimal(str(quote.iv)) if quote.iv else Decimal("0"),
+                        minutes_to_expiry=0  # Not used for live quotes
                     )
             except Exception as e:
-                log_warning(f"Live quote failed, falling back to simulator: {e}")
+                log_error(f"Live quote failed: {e}")
+                raise ValueError(f"Failed to get live quote for {option_type.upper()} {strike}: {e}")
 
-        log_debug(f"Using SIMULATED quote: {strike} {option_type}")
-        return self.simulator.price_option(underlying, strike, option_type, current_time)
+        # No fallback - error if no data source available
+        raise ValueError(
+            f"No price data available for {option_type.upper()} {strike}. "
+            f"Provide either replay_timestamp (for historical) or schwab_client + option_symbol (for live)."
+        )
 
-    def _get_atm_quote(
+    async def _get_atm_quote(
         self,
         underlying: Decimal,
         direction: str,
         current_time: time,
-        schwab_client=None
+        schwab_client=None,
+        replay_timestamp: datetime = None
     ) -> tuple:
         """
-        Get ATM quote from Schwab client or simulator.
+        Get ATM quote from Schwab API or historical data.
+
+        Args:
+            underlying: Current underlying price
+            direction: 'bullish' (call) or 'bearish' (put)
+            current_time: Current time
+            schwab_client: Schwab client for live quotes
+            replay_timestamp: Timestamp for historical data
 
         Returns:
             (OptionQuote, option_symbol) tuple
+
+        Raises:
+            ValueError: If no data available
         """
+        option_type = "call" if direction == "bullish" else "put"
         option_symbol = None
 
+        # Mode 1: Historical replay - query ATM from option_quotes
+        if replay_timestamp:
+            # Find strike closest to underlying with delta near 0.50
+            time_window = timedelta(minutes=1)
+
+            quote_data = await self.db.fetchrow("""
+                SELECT
+                    strike, option_type, bid, ask, mid, last,
+                    delta, gamma, theta, vega, iv, timestamp
+                FROM option_quotes
+                WHERE timestamp >= $1
+                AND timestamp <= $2
+                AND option_type = $3
+                AND ABS(delta - 0.5) < 0.15
+                ORDER BY
+                    ABS(EXTRACT(EPOCH FROM (timestamp - $4))) ASC,
+                    ABS(delta - 0.5) ASC,
+                    ABS(strike - $5) ASC
+                LIMIT 1
+            """,
+                replay_timestamp - time_window,
+                replay_timestamp + time_window,
+                option_type.upper(),
+                replay_timestamp,
+                underlying
+            )
+
+            if not quote_data:
+                raise ValueError(
+                    f"No historical ATM {option_type.upper()} found near ${underlying} "
+                    f"at {replay_timestamp.isoformat()}"
+                )
+
+            # Use mid price if available, otherwise average bid/ask
+            price = quote_data["mid"]
+            if price is None:
+                if quote_data["bid"] and quote_data["ask"]:
+                    price = (Decimal(str(quote_data["bid"])) + Decimal(str(quote_data["ask"]))) / 2
+                elif quote_data["last"]:
+                    price = Decimal(str(quote_data["last"]))
+                else:
+                    raise ValueError(f"No valid price data for ATM {option_type.upper()}")
+
+            price = Decimal(str(price))
+            strike = Decimal(str(quote_data["strike"]))
+            intrinsic = self._calc_intrinsic(underlying, strike, option_type)
+            extrinsic = price - intrinsic
+
+            log_debug(f"Using HISTORICAL ATM quote: {strike} {option_type} @ ${price:.2f}")
+
+            opt_quote = OptionQuote(
+                option_type=option_type,
+                strike=strike,
+                underlying_price=underlying,
+                price=price,
+                intrinsic=intrinsic,
+                extrinsic=extrinsic,
+                delta=Decimal(str(quote_data["delta"])) if quote_data["delta"] else Decimal("0.50"),
+                gamma=Decimal(str(quote_data["gamma"])) if quote_data["gamma"] else Decimal("0"),
+                iv=Decimal(str(quote_data["iv"])) if quote_data["iv"] else Decimal("0"),
+                minutes_to_expiry=0
+            )
+
+            return opt_quote, None
+
+        # Mode 2: Live trading with Schwab API
         if schwab_client:
             try:
                 # Get option by delta (0.50 for ATM)
@@ -216,17 +396,22 @@ class TradeManager:
                         intrinsic=intrinsic,
                         extrinsic=extrinsic,
                         delta=Decimal(str(quote.delta)) if quote.delta else Decimal("0.50"),
-                        minutes_to_expiry=self.simulator.minutes_to_expiry(current_time),
+                        gamma=Decimal(str(quote.gamma)) if quote.gamma else Decimal("0"),
+                        iv=Decimal(str(quote.iv)) if quote.iv else Decimal("0"),
+                        minutes_to_expiry=0
                     )
 
                     return opt_quote, symbol
 
             except Exception as e:
-                log_warning(f"Live ATM quote failed, falling back to simulator: {e}")
+                log_error(f"Live ATM quote failed: {e}")
+                raise ValueError(f"Failed to get live ATM {direction} quote: {e}")
 
-        log_debug(f"Using SIMULATED ATM quote: {direction}")
-        sim_quote = self.simulator.get_atm_quote(underlying, direction, current_time)
-        return sim_quote, None
+        # No fallback - error if no data source
+        raise ValueError(
+            f"No ATM quote available for {direction}. "
+            f"Provide either replay_timestamp or schwab_client."
+        )
 
     def _calc_intrinsic(self, underlying, strike, option_type) -> Decimal:
         """Calculate intrinsic value."""
@@ -441,8 +626,14 @@ class TradeManager:
             effective_stop=float(effective_stop) if effective_stop else 0
         )
 
-    async def process_signal(self, alert: dict) -> dict:
-        """Process incoming signal and potentially open trade."""
+    async def process_signal(self, alert: dict, replay_timestamp: datetime = None) -> dict:
+        """
+        Process incoming signal and potentially open trade.
+
+        Args:
+            alert: Alert data dictionary
+            replay_timestamp: Timestamp for historical replay (if in replay mode)
+        """
         alert_id = await self.store_alert(alert)
 
         if not self.is_trading_enabled():
@@ -522,7 +713,7 @@ class TradeManager:
                 "alert_id": str(alert_id)
             }
 
-        trade = await self.open_trade(alert_id, alert, qualified_confidence, qualification_tags)
+        trade = await self.open_trade(alert_id, alert, qualified_confidence, qualification_tags, replay_timestamp=replay_timestamp)
         return {
             "action": "opened",
             "trade_id": str(trade["id"]),
@@ -543,7 +734,8 @@ class TradeManager:
             spx_profit_target: float = None,
             spx_stop_loss: float = None,
             breakeven_mode: str = None,
-            spx_breakeven_price: float = None
+            spx_breakeven_price: float = None,
+            replay_timestamp: datetime = None
     ) -> dict:
         """
         Open a new trade (simulated or live).
@@ -558,6 +750,7 @@ class TradeManager:
             target_mode: "spx_price" or "option_pct" (overrides config default)
             spx_profit_target: SPX profit target price (overrides config calculation)
             spx_stop_loss: SPX stop loss price (overrides config calculation)
+            replay_timestamp: Timestamp for historical replay (if in replay mode)
             breakeven_mode: "spx_price" or "option_pct" (overrides config default)
             spx_breakeven_price: SPX breakeven price (overrides config calculation)
         """
@@ -588,7 +781,7 @@ class TradeManager:
         current_time = self._current_time()
 
         # Get ATM quote (returns tuple now)
-        quote, option_symbol = self._get_atm_quote(entry_price, direction, current_time, schwab_client)
+        quote, option_symbol = await self._get_atm_quote(entry_price, direction, current_time, schwab_client, replay_timestamp)
 
         trade_direction = "long"
         option_type = "call" if direction == "bullish" else "put"
@@ -600,13 +793,14 @@ class TradeManager:
         for trade in open_trades:
             if trade["option_type"] == opposite_type:
                 trade_client = self.schwab_clients.get(trade.get("schwab_account"))
-                exit_quote = self._get_option_quote(
+                exit_quote = await self._get_option_quote(
                     entry_price,
                     trade["strike"],
                     trade["option_type"],
                     current_time,
                     trade.get("option_symbol"),
-                    trade_client
+                    trade_client,
+                    replay_timestamp
                 )
                 await self.close_trade(
                     trade["id"],
@@ -773,9 +967,16 @@ class TradeManager:
 
         return dict(trade)
 
-    async def check_open_trades(self, ticker: str, current_price: float) -> list:
-        """Check open trades against current price for stop/target based on management mode."""
-        log_debug(f"check_open_trades: ticker={ticker}, price={current_price}")
+    async def check_open_trades(self, ticker: str, current_price: float, replay_timestamp: datetime = None) -> list:
+        """
+        Check open trades against current price for stop/target based on management mode.
+
+        Args:
+            ticker: Ticker symbol
+            current_price: Current underlying price
+            replay_timestamp: Timestamp for historical replay (if in replay mode)
+        """
+        log_debug(f"check_open_trades: ticker={ticker}, price={current_price}, replay_timestamp={replay_timestamp}")
 
         open_trades = await self.get_open_trades(ticker)
         log_debug(f"Found {len(open_trades)} open trades for {ticker}")
@@ -807,13 +1008,14 @@ class TradeManager:
 
             # Get current option price
             trade_client = self.schwab_clients.get(trade.get("schwab_account"))
-            quote = self._get_option_quote(
+            quote = await self._get_option_quote(
                 Decimal(str(current_price)),
                 strike,
                 option_type,
                 current_time,
                 trade.get("option_symbol"),
-                trade_client
+                trade_client,
+                replay_timestamp
             )
             current_option_price = float(quote.price)
 
@@ -954,8 +1156,14 @@ class TradeManager:
 
         return dict(updated)
 
-    async def close_all_eod(self, current_price: float) -> list:
-        """Close all open trades at end of day using settlement."""
+    async def close_all_eod(self, current_price: float, replay_timestamp: datetime = None) -> list:
+        """
+        Close all open trades at end of day using settlement.
+
+        Args:
+            current_price: Settlement price
+            replay_timestamp: Timestamp for historical replay (if in replay mode)
+        """
         current_price = Decimal(str(current_price))
         expiry_time = self.market_close
         closed_trades = []
@@ -964,13 +1172,14 @@ class TradeManager:
 
         for trade in open_trades:
             trade_client = self.schwab_clients.get(trade.get("schwab_account"))
-            exit_quote = self._get_option_quote(
+            exit_quote = await self._get_option_quote(
                 underlying=current_price,
                 strike=trade["strike"],
                 option_type=trade["option_type"],
                 current_time=expiry_time,
                 option_symbol=trade.get("option_symbol"),
-                schwab_client=trade_client
+                schwab_client=trade_client,
+                replay_timestamp=replay_timestamp
             )
 
             result = await self.close_trade(
@@ -986,8 +1195,14 @@ class TradeManager:
 
         return closed_trades
 
-    async def close_risky_eod_positions(self, current_price: float) -> list:
-        """Close positions near expiry that aren't sufficiently ITM."""
+    async def close_risky_eod_positions(self, current_price: float, replay_timestamp: datetime = None) -> list:
+        """
+        Close positions near expiry that aren't sufficiently ITM.
+
+        Args:
+            current_price: Current underlying price
+            replay_timestamp: Timestamp for historical replay (if in replay mode)
+        """
         risk_config = self.config.get("eod_risk_close", {})
         if not risk_config.get("enabled", False):
             return []
@@ -1017,13 +1232,14 @@ class TradeManager:
 
             if itm_amount < min_itm:
                 trade_client = self.schwab_clients.get(trade.get("schwab_account"))
-                exit_quote = self._get_option_quote(
+                exit_quote = await self._get_option_quote(
                     current_price_dec,
                     strike,
                     option_type,
                     current,
                     trade.get("option_symbol"),
-                    trade_client
+                    trade_client,
+                    replay_timestamp
                 )
 
                 result = await self.close_trade(

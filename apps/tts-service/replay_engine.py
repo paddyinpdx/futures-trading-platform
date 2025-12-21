@@ -394,13 +394,15 @@ class ReplayEngine:
 
         # Convert to format expected by trading engine
         alert = {
+            'id': alert_data.get('id'),
             'ticker': alert_data.get('ticker'),
             'source': alert_data.get('source'),
             'message': alert_data.get('message'),
             'direction': alert_data.get('direction'),
             'confidence': alert_data.get('confidence'),
             'price': float(alert_data.get('price')) if alert_data.get('price') else None,
-            'alert_type': alert_data.get('alert_type', 'signal')
+            'alert_type': alert_data.get('alert_type', 'signal'),
+            'timestamp': self.replay_clock.isoformat() if self.replay_clock else None  # Use replay clock, not historical
         }
 
         # Broadcast alert event to frontend (for timeline display)
@@ -419,8 +421,8 @@ class ReplayEngine:
             except Exception as e:
                 log_error(f"Failed to generate TTS audio for replay alert: {e}")
 
-        # Process through trading engine
-        result = await self.trading_engine.process_signal(alert)
+        # Process through trading engine with replay timestamp
+        result = await self.trading_engine.process_signal(alert, replay_timestamp=self.replay_clock)
 
         # If trade opened, mark it as replay and broadcast event
         if result.get('trade_id'):
@@ -452,8 +454,8 @@ class ReplayEngine:
         ticker = price_data['ticker']
         price = float(price_data['price'])
 
-        # Check open replay trades for exits
-        closed = await self.trading_engine.check_open_trades(ticker, price)
+        # Check open replay trades for exits with replay timestamp
+        closed = await self.trading_engine.check_open_trades(ticker, price, replay_timestamp=self.replay_clock)
 
         if closed:
             log_info(f"Closed {len(closed)} trades at ${price:.2f}")
