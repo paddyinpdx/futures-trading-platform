@@ -1,4 +1,4 @@
-import type { Position, PositionsPnL, Trade, Alert, Level, SystemStatus, OptionsStatus, DailyReport, ReplayStatus } from './types'
+import type { Position, PositionsPnL, Trade, Alert, Level, SystemStatus, OptionsStatus, DailyReport, SimulationStatus } from './types'
 import { toast } from 'sonner'
 
 class KeryxAPI {
@@ -207,7 +207,7 @@ class KeryxAPI {
 
   // Replay
   async startReplay(params: { start_time: string; end_time: string; speed?: number }): Promise<{ session_id: string }> {
-    const result = await this.request<{ session_id: string }>('/replay/start', {
+    const result = await this.request<{ session_id: string }>('/simulation/start', {
       method: 'POST',
       body: JSON.stringify(params),
     }, true)
@@ -216,30 +216,30 @@ class KeryxAPI {
   }
 
   async pauseReplay(): Promise<void> {
-    await this.request('/replay/pause', { method: 'POST' }, true)
+    await this.request('/simulation/pause', { method: 'POST' }, true)
     toast.success('Replay paused')
   }
 
   async resumeReplay(): Promise<void> {
-    await this.request('/replay/resume', { method: 'POST' }, true)
+    await this.request('/simulation/resume', { method: 'POST' }, true)
     toast.success('Replay resumed')
   }
 
   async stopReplay(): Promise<void> {
-    await this.request('/replay/stop', { method: 'POST' }, true)
+    await this.request('/simulation/stop', { method: 'POST' }, true)
     toast.success('Replay stopped')
   }
 
   async setReplaySpeed(speed: number): Promise<void> {
-    await this.request('/replay/speed', {
+    await this.request('/simulation/speed', {
       method: 'PATCH',
       body: JSON.stringify({ speed }),
     }, true)
     toast.success(`Replay speed: ${speed}x`)
   }
 
-  async getReplayStatus(): Promise<ReplayStatus> {
-    return this.request('/replay/status')
+  async getSimulationStatus(): Promise<SimulationStatus> {
+    return this.request('/simulation/status')
   }
 
   async checkDataGaps(startDate: string, endDate: string, ticker = 'SPX'): Promise<any> {

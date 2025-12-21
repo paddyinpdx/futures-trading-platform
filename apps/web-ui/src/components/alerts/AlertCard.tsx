@@ -179,7 +179,7 @@ export function AlertCard({ alert }: AlertCardProps) {
 
       {/* Price Badge */}
       {alert.price !== null && (
-        <span className="px-2.5 py-1 rounded-full bg-indigo-500/20 text-indigo-700 dark:text-indigo-400 border border-indigo-500/30 text-xs font-mono font-bold whitespace-nowrap">
+        <span className="px-2.5 py-1 rounded-full bg-indigo-500/20 text-white border border-indigo-500/30 text-xs font-mono font-bold whitespace-nowrap">
           ${alert.price.toFixed(2)}
         </span>
       )}

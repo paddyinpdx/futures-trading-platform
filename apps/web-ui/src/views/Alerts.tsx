@@ -1,32 +1,146 @@
 import { useEffect, useState } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
-import { Select } from '@/components/ui/select'
 import { AlertCard } from '@/components/alerts/AlertCard'
 import { useAlertsStore } from '@/stores/useAlertsStore'
+import { api } from '@/api/client'
+import { Info } from 'lucide-react'
 
 export function Alerts() {
-  const { alerts, loading, filter, fetchAlerts, setFilter } = useAlertsStore()
+  const { alerts, loading, dateRange, fetchAlerts } = useAlertsStore()
   const [searchText, setSearchText] = useState('')
+  const [startDate, setStartDate] = useState('')
+  const [endDate, setEndDate] = useState('')
+  const [indicatorVersions, setIndicatorVersions] = useState<Array<{ indicator_version: string; indicator_settings: string; count: number }>>([])
+  const [selectedVersion, setSelectedVersion] = useState<string>('all')
+  const [minConfidence, setMinConfidence] = useState<number>(60)
+  const [selectedDirections, setSelectedDirections] = useState<string[]>(['bullish', 'bearish'])
 
   useEffect(() => {
     fetchAlerts()
   }, [fetchAlerts])
 
+  useEffect(() => {
+    // Fetch indicator versions
+    api.getIndicatorVersions('reversals').then((versions) => {
+      setIndicatorVersions(versions)
+      // Auto-select the latest version (first in the list)
+      if (versions.length > 0 && selectedVersion === 'all') {
+        setSelectedVersion(versions[0].indicator_version)
+      }
+    }).catch((err) => {
+      console.error('Failed to fetch indicator versions:', err)
+    })
+  }, [])
+
+  // Refetch alerts when version changes
+  useEffect(() => {
+    if (selectedVersion && selectedVersion !== 'all') {
+      fetchAlerts(startDate || undefined, endDate || undefined)
+    }
+  }, [selectedVersion])
+
+  // Determine if filters are active
+  const hasActiveFilters = searchText.trim() !== '' || minConfidence > 0 || selectedDirections.length < 2 || selectedVersion !== ''
+  const hasDateRange = dateRange !== null
+
+  const handleLoadDateRange = () => {
+    if (startDate && endDate) {
+      fetchAlerts(startDate, endDate)
+    }
+  }
+
+  const handleClearDateRange = () => {
+    setStartDate('')
+    setEndDate('')
+    fetchAlerts() // Resets to today's alerts
+  }
+
+  const handleDirectionToggle = (direction: string) => {
+    if (selectedDirections.includes(direction)) {
+      setSelectedDirections(selectedDirections.filter((d) => d !== direction))
+    } else {
+      setSelectedDirections([...selectedDirections, direction])
+    }
+  }
+
+  const selectedVersionData = indicatorVersions.find((v) => v.indicator_version === selectedVersion)
+
   const filteredAlerts = alerts.filter((alert) => {
-    if (!searchText) return true
-    const searchLower = searchText.toLowerCase()
-    return (
-      alert.message?.toLowerCase().includes(searchLower) ||
-      alert.ticker?.toLowerCase().includes(searchLower) ||
-      alert.source?.toLowerCase().includes(searchLower)
-    )
+    // Apply search filter
+    if (searchText) {
+      const searchLower = searchText.toLowerCase()
+      const matchesSearch =
+        alert.message?.toLowerCase().includes(searchLower) ||
+        alert.ticker?.toLowerCase().includes(searchLower) ||
+        alert.source?.toLowerCase().includes(searchLower)
+      if (!matchesSearch) return false
+    }
+
+    // Apply indicator version filter
+    if (selectedVersion && selectedVersion !== 'all' && alert.indicator_version !== selectedVersion) {
+      return false
+    }
+
+    // Apply min confidence filter
+    if (minConfidence > 0 && (alert.confidence || 0) < minConfidence) {
+      return false
+    }
+
+    // Apply direction filter
+    if (selectedDirections.length > 0 && alert.direction && !selectedDirections.includes(alert.direction)) {
+      return false
+    }
+
+    return true
   })
 
   return (
     <div className="space-y-4">
+      {/* Header */}
       <div className="flex items-center justify-between">
-        <h2 className="text-2xl font-bold">Alert Stream</h2>
-        <div className="flex gap-2">
+        <h2 className="text-2xl font-bold">{hasDateRange ? 'Historical Alerts' : "Today's Alerts"}</h2>
+
+        {/* Historical Alerts Date Range */}
+        <div className="flex items-center gap-3">
+          <span className="text-sm font-medium text-muted-foreground">Historical Alerts:</span>
+          <input
+            type="date"
+            value={startDate}
+            onChange={(e) => setStartDate(e.target.value)}
+            placeholder="From"
+            className="px-3 py-1.5 text-sm bg-card border border-border rounded cursor-pointer w-40"
+            style={{ colorScheme: 'dark' }}
+          />
+          <span className="text-sm text-muted-foreground">to</span>
+          <input
+            type="date"
+            value={endDate}
+            onChange={(e) => setEndDate(e.target.value)}
+            placeholder="To"
+            className="px-3 py-1.5 text-sm bg-card border border-border rounded cursor-pointer w-40"
+            style={{ colorScheme: 'dark' }}
+          />
+          <button
+            onClick={handleLoadDateRange}
+            disabled={!startDate || !endDate}
+            className="px-3 py-1.5 text-sm bg-primary text-primary-foreground rounded hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+          >
+            Load
+          </button>
+          {(startDate || endDate) && (
+            <button
+              onClick={handleClearDateRange}
+              className="px-3 py-1.5 text-sm bg-card border border-border rounded hover:bg-muted transition-colors"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Filter Row */}
+      <div className="flex items-center gap-4 flex-wrap">
+          {/* Text Filter */}
           <input
             type="text"
             placeholder="Filter by text (e.g., MES)..."
@@ -34,19 +148,101 @@ export function Alerts() {
             onChange={(e) => setSearchText(e.target.value)}
             className="px-3 py-2 bg-card border border-border rounded-md text-sm w-64"
           />
-          <Select
-            value={filter || 'all'}
-            onChange={(e) => setFilter(e.target.value === 'all' ? null : e.target.value)}
-            className="w-40"
-          >
-            <option value="all">All Alerts</option>
-            <option value="signal">Signals Only</option>
-            <option value="level">Levels</option>
-            <option value="zone">Zones</option>
-            <option value="price">Price Updates</option>
-          </Select>
+
+          {/* Direction Filter */}
+          <div className="flex items-center gap-2 px-3 py-2 bg-muted/30 rounded-md">
+            <label
+              className="flex items-center gap-2 cursor-pointer hover:text-primary transition-colors"
+              onClick={() => handleDirectionToggle('bullish')}
+            >
+              <input
+                type="checkbox"
+                checked={selectedDirections.includes('bullish')}
+                onChange={() => {}}
+                className="w-4 h-4 rounded border-border"
+              />
+              <span className="flex items-center gap-1.5">
+                <span className="text-sm">Bull</span>
+                <span className="px-2 py-0.5 rounded-full bg-green-500/20 text-green-600 text-xs font-medium">🐂</span>
+              </span>
+            </label>
+            <label
+              className="flex items-center gap-2 cursor-pointer hover:text-primary transition-colors"
+              onClick={() => handleDirectionToggle('bearish')}
+            >
+              <input
+                type="checkbox"
+                checked={selectedDirections.includes('bearish')}
+                onChange={() => {}}
+                className="w-4 h-4 rounded border-border"
+              />
+              <span className="flex items-center gap-1.5">
+                <span className="text-sm">Bear</span>
+                <span className="px-2 py-0.5 rounded-full bg-red-500/20 text-red-600 text-xs font-medium">🐻</span>
+              </span>
+            </label>
+          </div>
+
+          {/* Min Confidence */}
+          <div className="flex items-center gap-2">
+            <label className="text-sm font-medium text-muted-foreground">Min Confidence:</label>
+            <input
+              type="number"
+              min="0"
+              max="100"
+              step="1"
+              value={minConfidence}
+              onChange={(e) => setMinConfidence(parseInt(e.target.value) || 0)}
+              className="px-3 py-2 bg-card border border-border rounded-md text-sm w-20"
+            />
+            <span className="text-sm text-muted-foreground">%</span>
+            <div className="relative group">
+              <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-blue-500/20 text-blue-600 text-xs cursor-pointer">
+                <Info className="w-3 h-3" />
+              </span>
+              <div className="absolute left-0 bottom-full mb-2 hidden group-hover:block w-64 p-3 bg-blue-600 text-white border-blue-600 rounded shadow-lg text-xs z-50">
+                This is the raw confidence from the indicator, not the final confidence used for trade decisions as modified by the Signal Qualifier.
+              </div>
+            </div>
+          </div>
+
+          {/* Indicator Version */}
+          <div className="flex items-center gap-2">
+            <label className="text-sm font-medium text-muted-foreground">Indicator Version:</label>
+            <select
+              value={selectedVersion}
+              onChange={(e) => setSelectedVersion(e.target.value)}
+              className="px-3 py-2 bg-card border border-border rounded-md text-sm cursor-pointer min-w-[200px]"
+            >
+              <option value="all">All Versions</option>
+              {indicatorVersions.map((v) => (
+                <option key={v.indicator_version} value={v.indicator_version}>
+                  {v.indicator_version} ({v.count} alerts)
+                </option>
+              ))}
+            </select>
+            {selectedVersion !== 'all' && selectedVersionData && selectedVersionData.indicator_settings && (
+              <div className="relative group">
+                <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-blue-500/20 text-blue-600 text-xs cursor-pointer">
+                  <Info className="w-3 h-3" />
+                </span>
+                <div className="absolute right-0 top-full mt-2 hidden group-hover:block w-96 max-h-64 overflow-auto p-3 bg-blue-600 text-white border-blue-600 rounded shadow-lg text-xs z-50">
+                  <div className="font-semibold mb-2">Indicator Settings:</div>
+                  <pre className="font-mono whitespace-pre-wrap">
+                    {(() => {
+                      try {
+                        const parsed = JSON.parse(selectedVersionData.indicator_settings)
+                        return JSON.stringify(parsed, null, 2)
+                      } catch {
+                        return selectedVersionData.indicator_settings
+                      }
+                    })()}
+                  </pre>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
 
       {loading && alerts.length === 0 ? (
         <Card>
@@ -56,10 +252,25 @@ export function Alerts() {
         </Card>
       ) : filteredAlerts.length === 0 ? (
         <Card>
-          <CardContent className="flex items-center justify-center h-32">
-            <p className="text-muted-foreground">
-              {searchText ? `No alerts matching "${searchText}"` : 'No alerts found'}
+          <CardContent className="flex flex-col items-center justify-center h-40 gap-2">
+            <p className="text-lg text-muted-foreground text-center">
+              {(() => {
+                if (hasDateRange && hasActiveFilters) {
+                  return 'No alerts from your selected date range match your filters'
+                } else if (hasDateRange) {
+                  return 'No alerts from your selected date range'
+                } else if (hasActiveFilters) {
+                  return 'No alerts from today match your filters'
+                } else {
+                  return 'There are no alerts (yet) today.'
+                }
+              })()}
             </p>
+            {!hasDateRange && !hasActiveFilters && (
+              <p className="text-sm text-muted-foreground/70 text-center">
+                Alerts from TradingView will appear here when they arrive.
+              </p>
+            )}
           </CardContent>
         </Card>
       ) : (

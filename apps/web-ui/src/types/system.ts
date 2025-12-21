@@ -29,10 +29,10 @@ export interface DailyReport {
   generated_at: string
 }
 
-export interface ReplayStatus {
+export interface SimulationStatus {
   active: boolean
   session_id?: string
-  replay_time?: string
+  simulation_time?: string
   speed?: number
   status?: string
   progress?: {

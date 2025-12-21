@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react'
 import { Play, Pause, Square, Gauge } from 'lucide-react'
 import { api } from '@/api/client'
 import { cn } from '@/lib/utils'
-import type { ReplayStatus } from '@/api/types'
+import type { SimulationStatus } from '@/api/types'
 
-export function ReplayControls() {
-  const [status, setStatus] = useState<ReplayStatus>({ active: false })
+export function SimulationControls() {
+  const [status, setStatus] = useState<SimulationStatus>({ active: false })
   const [showStartDialog, setShowStartDialog] = useState(false)
   const [startTime, setStartTime] = useState('')
   const [endTime, setEndTime] = useState('')
@@ -15,7 +15,7 @@ export function ReplayControls() {
   useEffect(() => {
     const pollStatus = async () => {
       try {
-        const replayStatus = await api.getReplayStatus()
+        const replayStatus = await api.getSimulationStatus()
         setStatus(replayStatus)
       } catch (error) {
         console.error('Failed to fetch replay status:', error)
@@ -179,7 +179,7 @@ export function ReplayControls() {
 
       {/* Time display */}
       <div className="text-xs font-mono text-muted-foreground">
-        {formatReplayTime(status.replay_time)}
+        {formatReplayTime(status.simulation_time)}
       </div>
 
       {/* Progress bar */}

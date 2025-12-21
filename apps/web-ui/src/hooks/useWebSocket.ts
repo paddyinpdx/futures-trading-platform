@@ -112,6 +112,8 @@ export function useWebSocket() {
       replay_started: (data) => {
         console.log('[App] Replay started:', data)
         setStatus('running')
+        // Clear alerts so counter starts at 0 and increases during simulation
+        useAlertsStore.getState().clearAlerts()
       },
 
       replay_paused: (data) => {
@@ -157,6 +159,8 @@ export function useWebSocket() {
           type: 'alert',
           data: data.alert,
         })
+        // Add to alerts store (uses replay timestamp, not historical)
+        addAlert(data.alert)
       },
 
       replay_trade_opened: (data) => {

@@ -2189,7 +2189,7 @@ async def get_positions_pnl():
 # ==============================================================================
 
 # Global replay engine instance
-replay_engine = None
+simulation_engine = None
 
 
 async def broadcast_replay_message(message: dict):
@@ -2253,7 +2253,7 @@ async def check_data_gaps(
         return {"error": f"Failed to check data gaps: {str(e)}"}
 
 
-@app.post("/replay/start")
+@app.post("/simulation/start")
 async def start_replay(request: Request):
     """
     Start a replay session.
@@ -2264,7 +2264,7 @@ async def start_replay(request: Request):
         "speed": 3.0
     }
     """
-    global replay_engine
+    global simulation_engine
 
     await get_db_pool()
 
@@ -2279,9 +2279,9 @@ async def start_replay(request: Request):
         speed = data.get('speed', 1.0)
 
         # Create replay engine if needed
-        if not replay_engine:
-            from replay_engine import ReplayEngine
-            replay_engine = ReplayEngine(
+        if not simulation_engine:
+            from simulation_engine import SimulationEngine
+            simulation_engine = SimulationEngine(
                 db_pool,
                 trading_engine,
                 broadcast_replay_message,
@@ -2289,7 +2289,7 @@ async def start_replay(request: Request):
             )
 
         # Start replay
-        session_id = await replay_engine.start_replay(start_time, end_time, speed)
+        session_id = await simulation_engine.start_replay(start_time, end_time, speed)
 
         log_info(f"Replay started: {session_id}")
 
@@ -2308,14 +2308,14 @@ async def start_replay(request: Request):
         return {"error": f"Failed to start replay: {str(e)}"}
 
 
-@app.post("/replay/pause")
+@app.post("/simulation/pause")
 async def pause_replay():
     """Pause the current replay session."""
-    if not replay_engine:
+    if not simulation_engine:
         return {"error": "No replay session active"}
 
     try:
-        await replay_engine.pause()
+        await simulation_engine.pause()
         return {"status": "paused"}
     except RuntimeError as e:
         return {"error": str(e)}
@@ -2324,14 +2324,14 @@ async def pause_replay():
         return {"error": f"Failed to pause: {str(e)}"}
 
 
-@app.post("/replay/resume")
+@app.post("/simulation/resume")
 async def resume_replay():
     """Resume the current replay session."""
-    if not replay_engine:
+    if not simulation_engine:
         return {"error": "No replay session active"}
 
     try:
-        await replay_engine.resume()
+        await simulation_engine.resume()
         return {"status": "resumed"}
     except RuntimeError as e:
         return {"error": str(e)}
@@ -2340,48 +2340,48 @@ async def resume_replay():
         return {"error": f"Failed to resume: {str(e)}"}
 
 
-@app.post("/replay/stop")
+@app.post("/simulation/stop")
 async def stop_replay():
     """Stop the current replay session."""
-    if not replay_engine:
+    if not simulation_engine:
         return {"error": "No replay session active"}
 
     try:
-        await replay_engine.stop()
+        await simulation_engine.stop()
         return {"status": "stopped"}
     except Exception as e:
         log_error(f"Failed to stop replay: {e}")
         return {"error": f"Failed to stop: {str(e)}"}
 
 
-@app.patch("/replay/speed")
+@app.patch("/simulation/speed")
 async def update_replay_speed(request: Request):
     """
     Update replay playback speed.
 
     Body: {"speed": 3.0}
     """
-    if not replay_engine:
+    if not simulation_engine:
         return {"error": "No replay session active"}
 
     data = await request.json()
     speed = data.get('speed', 1.0)
 
     try:
-        await replay_engine.set_speed(speed)
+        await simulation_engine.set_speed(speed)
         return {"status": "ok", "speed": speed}
     except Exception as e:
         log_error(f"Failed to update speed: {e}")
         return {"error": f"Failed to update speed: {str(e)}"}
 
 
-@app.get("/replay/status")
+@app.get("/simulation/status")
 async def get_replay_status():
     """Get current replay session status."""
-    if not replay_engine:
+    if not simulation_engine:
         return {"active": False}
 
-    return replay_engine.get_status()
+    return simulation_engine.get_status()
 
 
 @app.get("/backtest/available-dates")

@@ -222,7 +222,7 @@ class TradeManager:
         current_time: time,
         option_symbol: str = None,
         schwab_client=None,
-        replay_timestamp: datetime = None
+        simulation_timestamp: datetime = None
     ) -> OptionQuote:
         """
         Get option quote from Schwab API or historical data.
@@ -234,7 +234,7 @@ class TradeManager:
             current_time: Current time for expiry calculation
             option_symbol: Schwab option symbol (if available)
             schwab_client: Schwab client to use for live quotes
-            replay_timestamp: Timestamp for historical replay (if in replay mode)
+            simulation_timestamp: Timestamp for historical simulation (if in simulation mode)
 
         Returns:
             OptionQuote from live API or historical data
@@ -242,9 +242,9 @@ class TradeManager:
         Raises:
             ValueError: If no data available (no simulator fallback)
         """
-        # Mode 1: Replay with historical ThetaData
-        if replay_timestamp:
-            return await self._get_historical_quote(underlying, strike, option_type, replay_timestamp)
+        # Mode 1: Simulation with historical ThetaData
+        if simulation_timestamp:
+            return await self._get_historical_quote(underlying, strike, option_type, simulation_timestamp)
 
         # Mode 2: Live trading with Schwab API
         if schwab_client and option_symbol:
@@ -276,7 +276,7 @@ class TradeManager:
         # No fallback - error if no data source available
         raise ValueError(
             f"No price data available for {option_type.upper()} {strike}. "
-            f"Provide either replay_timestamp (for historical) or schwab_client + option_symbol (for live)."
+            f"Provide either simulation_timestamp (for historical) or schwab_client + option_symbol (for live)."
         )
 
     async def _get_atm_quote(
@@ -285,7 +285,7 @@ class TradeManager:
         direction: str,
         current_time: time,
         schwab_client=None,
-        replay_timestamp: datetime = None
+        simulation_timestamp: datetime = None
     ) -> tuple:
         """
         Get ATM quote from Schwab API or historical data.
@@ -295,7 +295,7 @@ class TradeManager:
             direction: 'bullish' (call) or 'bearish' (put)
             current_time: Current time
             schwab_client: Schwab client for live quotes
-            replay_timestamp: Timestamp for historical data
+            simulation_timestamp: Timestamp for historical data
 
         Returns:
             (OptionQuote, option_symbol) tuple
@@ -306,8 +306,8 @@ class TradeManager:
         option_type = "call" if direction == "bullish" else "put"
         option_symbol = None
 
-        # Mode 1: Historical replay - query ATM from option_quotes
-        if replay_timestamp:
+        # Mode 1: Historical simulation - query ATM from option_quotes
+        if simulation_timestamp:
             # Find strike closest to underlying with delta near 0.50
             time_window = timedelta(minutes=1)
 
@@ -326,17 +326,17 @@ class TradeManager:
                     ABS(strike - $5) ASC
                 LIMIT 1
             """,
-                replay_timestamp - time_window,
-                replay_timestamp + time_window,
+                simulation_timestamp - time_window,
+                simulation_timestamp + time_window,
                 option_type.upper(),
-                replay_timestamp,
+                simulation_timestamp,
                 underlying
             )
 
             if not quote_data:
                 raise ValueError(
                     f"No historical ATM {option_type.upper()} found near ${underlying} "
-                    f"at {replay_timestamp.isoformat()}"
+                    f"at {simulation_timestamp.isoformat()}"
                 )
 
             # Use mid price if available, otherwise average bid/ask
@@ -410,7 +410,7 @@ class TradeManager:
         # No fallback - error if no data source
         raise ValueError(
             f"No ATM quote available for {direction}. "
-            f"Provide either replay_timestamp or schwab_client."
+            f"Provide either simulation_timestamp or schwab_client."
         )
 
     def _calc_intrinsic(self, underlying, strike, option_type) -> Decimal:
@@ -626,13 +626,13 @@ class TradeManager:
             effective_stop=float(effective_stop) if effective_stop else 0
         )
 
-    async def process_signal(self, alert: dict, replay_timestamp: datetime = None) -> dict:
+    async def process_signal(self, alert: dict, simulation_timestamp: datetime = None) -> dict:
         """
         Process incoming signal and potentially open trade.
 
         Args:
             alert: Alert data dictionary
-            replay_timestamp: Timestamp for historical replay (if in replay mode)
+            simulation_timestamp: Timestamp for historical simulation (if in simulation mode)
         """
         alert_id = await self.store_alert(alert)
 
@@ -713,7 +713,7 @@ class TradeManager:
                 "alert_id": str(alert_id)
             }
 
-        trade = await self.open_trade(alert_id, alert, qualified_confidence, qualification_tags, replay_timestamp=replay_timestamp)
+        trade = await self.open_trade(alert_id, alert, qualified_confidence, qualification_tags, simulation_timestamp=simulation_timestamp)
         return {
             "action": "opened",
             "trade_id": str(trade["id"]),
@@ -735,7 +735,7 @@ class TradeManager:
             spx_stop_loss: float = None,
             breakeven_mode: str = None,
             spx_breakeven_price: float = None,
-            replay_timestamp: datetime = None
+            simulation_timestamp: datetime = None
     ) -> dict:
         """
         Open a new trade (simulated or live).
@@ -750,7 +750,7 @@ class TradeManager:
             target_mode: "spx_price" or "option_pct" (overrides config default)
             spx_profit_target: SPX profit target price (overrides config calculation)
             spx_stop_loss: SPX stop loss price (overrides config calculation)
-            replay_timestamp: Timestamp for historical replay (if in replay mode)
+            simulation_timestamp: Timestamp for historical simulation (if in simulation mode)
             breakeven_mode: "spx_price" or "option_pct" (overrides config default)
             spx_breakeven_price: SPX breakeven price (overrides config calculation)
         """
@@ -781,7 +781,7 @@ class TradeManager:
         current_time = self._current_time()
 
         # Get ATM quote (returns tuple now)
-        quote, option_symbol = await self._get_atm_quote(entry_price, direction, current_time, schwab_client, replay_timestamp)
+        quote, option_symbol = await self._get_atm_quote(entry_price, direction, current_time, schwab_client, simulation_timestamp)
 
         trade_direction = "long"
         option_type = "call" if direction == "bullish" else "put"
@@ -800,7 +800,7 @@ class TradeManager:
                     current_time,
                     trade.get("option_symbol"),
                     trade_client,
-                    replay_timestamp
+                    simulation_timestamp
                 )
                 await self.close_trade(
                     trade["id"],
@@ -967,16 +967,16 @@ class TradeManager:
 
         return dict(trade)
 
-    async def check_open_trades(self, ticker: str, current_price: float, replay_timestamp: datetime = None) -> list:
+    async def check_open_trades(self, ticker: str, current_price: float, simulation_timestamp: datetime = None) -> list:
         """
         Check open trades against current price for stop/target based on management mode.
 
         Args:
             ticker: Ticker symbol
             current_price: Current underlying price
-            replay_timestamp: Timestamp for historical replay (if in replay mode)
+            simulation_timestamp: Timestamp for historical simulation (if in simulation mode)
         """
-        log_debug(f"check_open_trades: ticker={ticker}, price={current_price}, replay_timestamp={replay_timestamp}")
+        log_debug(f"check_open_trades: ticker={ticker}, price={current_price}, simulation_timestamp={simulation_timestamp}")
 
         open_trades = await self.get_open_trades(ticker)
         log_debug(f"Found {len(open_trades)} open trades for {ticker}")
@@ -1015,7 +1015,7 @@ class TradeManager:
                 current_time,
                 trade.get("option_symbol"),
                 trade_client,
-                replay_timestamp
+                simulation_timestamp
             )
             current_option_price = float(quote.price)
 
@@ -1156,13 +1156,13 @@ class TradeManager:
 
         return dict(updated)
 
-    async def close_all_eod(self, current_price: float, replay_timestamp: datetime = None) -> list:
+    async def close_all_eod(self, current_price: float, simulation_timestamp: datetime = None) -> list:
         """
         Close all open trades at end of day using settlement.
 
         Args:
             current_price: Settlement price
-            replay_timestamp: Timestamp for historical replay (if in replay mode)
+            simulation_timestamp: Timestamp for historical simulation (if in simulation mode)
         """
         current_price = Decimal(str(current_price))
         expiry_time = self.market_close
@@ -1179,7 +1179,7 @@ class TradeManager:
                 current_time=expiry_time,
                 option_symbol=trade.get("option_symbol"),
                 schwab_client=trade_client,
-                replay_timestamp=replay_timestamp
+                simulation_timestamp=simulation_timestamp
             )
 
             result = await self.close_trade(
@@ -1195,13 +1195,13 @@ class TradeManager:
 
         return closed_trades
 
-    async def close_risky_eod_positions(self, current_price: float, replay_timestamp: datetime = None) -> list:
+    async def close_risky_eod_positions(self, current_price: float, simulation_timestamp: datetime = None) -> list:
         """
         Close positions near expiry that aren't sufficiently ITM.
 
         Args:
             current_price: Current underlying price
-            replay_timestamp: Timestamp for historical replay (if in replay mode)
+            simulation_timestamp: Timestamp for historical simulation (if in simulation mode)
         """
         risk_config = self.config.get("eod_risk_close", {})
         if not risk_config.get("enabled", False):
@@ -1239,7 +1239,7 @@ class TradeManager:
                     current,
                     trade.get("option_symbol"),
                     trade_client,
-                    replay_timestamp
+                    simulation_timestamp
                 )
 
                 result = await self.close_trade(

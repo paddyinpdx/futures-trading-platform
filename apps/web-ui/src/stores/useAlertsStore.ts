@@ -6,37 +6,90 @@ interface AlertsStore {
   alerts: Alert[]
   loading: boolean
   error: string | null
-  filter: string | null
+  dateRange: { start: string; end: string } | null
 
-  fetchAlerts: () => Promise<void>
-  setFilter: (filter: string | null) => void
+  fetchAlerts: (startDate?: string, endDate?: string) => Promise<void>
   addAlert: (alert: Alert) => void
+  clearAlerts: () => void
+  getTodayAlertsCount: () => number
+}
+
+// Helper to check if alert is from today
+const isToday = (timestamp: string) => {
+  const alertDate = new Date(timestamp)
+  const today = new Date()
+  return (
+    alertDate.getDate() === today.getDate() &&
+    alertDate.getMonth() === today.getMonth() &&
+    alertDate.getFullYear() === today.getFullYear()
+  )
+}
+
+// Helper to check if alert is from TradingView
+const isTradingViewAlert = (alert: Alert) => {
+  // Filter out system messages and non-TradingView alerts
+  if (!alert.source || alert.source.toLowerCase() === 'system') return false
+  if (alert.message?.includes('No trades completed today')) return false
+  if (alert.message?.includes('EOD triggered')) return false
+  return true
 }
 
 export const useAlertsStore = create<AlertsStore>((set, get) => ({
   alerts: [],
   loading: false,
   error: null,
-  filter: null,
+  dateRange: null,
 
-  fetchAlerts: async () => {
+  fetchAlerts: async (startDate?: string, endDate?: string) => {
     set({ loading: true, error: null })
     try {
-      const alerts = await api.getAlerts(100, 0, get().filter || undefined)
-      set({ alerts, loading: false })
+      // Set date range if provided, otherwise default to today
+      const dateRange = startDate && endDate ? { start: startDate, end: endDate } : null
+      set({ dateRange })
+
+      // Fetch alerts with increased limit for date ranges
+      const limit = dateRange ? 500 : 100
+      const alerts = await api.getAlerts(limit, 0, undefined)
+
+      // Filter out non-TradingView alerts
+      let tradingViewAlerts = alerts.filter(isTradingViewAlert)
+
+      // Filter by date range if specified, otherwise filter to today only
+      if (dateRange) {
+        const start = new Date(dateRange.start)
+        const end = new Date(dateRange.end)
+        end.setHours(23, 59, 59, 999) // End of day
+
+        tradingViewAlerts = tradingViewAlerts.filter((alert) => {
+          const alertDate = new Date(alert.timestamp)
+          return alertDate >= start && alertDate <= end
+        })
+      } else {
+        // Default: only show today's alerts
+        tradingViewAlerts = tradingViewAlerts.filter((alert) => isToday(alert.timestamp))
+      }
+
+      set({ alerts: tradingViewAlerts, loading: false })
     } catch (error) {
       set({ error: (error as Error).message, loading: false })
     }
   },
 
-  setFilter: (filter) => {
-    set({ filter })
-    get().fetchAlerts()
-  },
-
   addAlert: (alert) => {
+    // Only add TradingView alerts
+    if (!isTradingViewAlert(alert)) return
+
     set((state) => ({
       alerts: [alert, ...state.alerts]
     }))
+  },
+
+  clearAlerts: () => {
+    set({ alerts: [] })
+  },
+
+  getTodayAlertsCount: () => {
+    const { alerts } = get()
+    return alerts.filter((alert) => isToday(alert.timestamp)).length
   },
 }))
