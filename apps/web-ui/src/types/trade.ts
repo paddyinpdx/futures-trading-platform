@@ -13,6 +13,10 @@ export interface Trade {
   exit_option_price: number | null
   entry_delta: number
   entry_time_value: number
+  entry_iv: number | null
+  entry_gamma: number | null
+  exit_iv: number | null
+  exit_gamma: number | null
   management_mode: string
   breakeven_triggered: boolean
   profit_target_pct: number | null

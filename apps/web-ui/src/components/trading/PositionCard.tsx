@@ -439,6 +439,48 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
             </div>
           </div>
 
+          {/* Greeks Section */}
+          <div className="border-t pt-3 space-y-2">
+            <div className="text-xs font-semibold text-muted-foreground">Option Greeks</div>
+            <div className="grid grid-cols-3 gap-3 text-sm">
+              <div>
+                <p className="text-muted-foreground text-xs">Delta</p>
+                <p className="font-medium font-mono">
+                  {position.entry_delta ? position.entry_delta.toFixed(3) : 'N/A'}
+                </p>
+              </div>
+              <div>
+                <p className="text-muted-foreground text-xs">IV {isClosed && position.exit_iv ? '(Entry)' : ''}</p>
+                <p className="font-medium font-mono">
+                  {position.entry_iv ? `${(position.entry_iv * 100).toFixed(1)}%` : 'N/A'}
+                </p>
+              </div>
+              <div>
+                <p className="text-muted-foreground text-xs">Gamma {isClosed && position.exit_gamma ? '(Entry)' : ''}</p>
+                <p className="font-medium font-mono">
+                  {position.entry_gamma ? position.entry_gamma.toFixed(4) : 'N/A'}
+                </p>
+              </div>
+            </div>
+            {isClosed && (position.exit_iv || position.exit_gamma) && (
+              <div className="grid grid-cols-3 gap-3 text-sm pt-1">
+                <div></div>
+                <div>
+                  <p className="text-muted-foreground text-xs">IV (Exit)</p>
+                  <p className="font-medium font-mono">
+                    {position.exit_iv ? `${(position.exit_iv * 100).toFixed(1)}%` : 'N/A'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-muted-foreground text-xs">Gamma (Exit)</p>
+                  <p className="font-medium font-mono">
+                    {position.exit_gamma ? position.exit_gamma.toFixed(4) : 'N/A'}
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* SPX Price Targets Section (for spx_price mode) */}
           {position.target_mode === 'spx_price' && !isClosed && position.current_price && (
             <div className="border-t pt-3 space-y-2">

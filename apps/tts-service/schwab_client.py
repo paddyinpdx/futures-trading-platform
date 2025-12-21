@@ -38,6 +38,7 @@ class OptionQuote:
     gamma: Optional[float] = None
     theta: Optional[float] = None
     vega: Optional[float] = None
+    iv: Optional[float] = None  # Implied volatility (e.g., 0.25 = 25%)
 
     timestamp: datetime = None
 
@@ -261,6 +262,7 @@ class SchwabClient:
                 gamma=quote.get("gamma"),
                 theta=quote.get("theta"),
                 vega=quote.get("vega"),
+                iv=quote.get("volatility"),  # Schwab API returns this as "volatility"
             )
 
         except Exception as e:

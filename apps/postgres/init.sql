@@ -98,6 +98,8 @@ CREATE TABLE IF NOT EXISTS trades (
     entry_option_price DECIMAL(10,2) NOT NULL,
     entry_delta DECIMAL(5,3),
     entry_time_value DECIMAL(10,2),
+    entry_iv DECIMAL(6,3),       -- Implied volatility at entry (e.g., 0.250 = 25%)
+    entry_gamma DECIMAL(8,5),    -- Gamma at entry
 
     -- Live trading (Schwab API)
     option_symbol VARCHAR(50),
@@ -130,6 +132,8 @@ CREATE TABLE IF NOT EXISTS trades (
     closed_at TIMESTAMPTZ,
     exit_price DECIMAL(10,2),
     exit_option_price DECIMAL(10,2),
+    exit_iv DECIMAL(6,3),        -- Implied volatility at exit
+    exit_gamma DECIMAL(8,5),     -- Gamma at exit
     exit_reason VARCHAR(20),
 
     -- Results

@@ -28,6 +28,8 @@ class OptionQuote:
     extrinsic: Decimal
     delta: Decimal
     minutes_to_expiry: int
+    gamma: Decimal = Decimal("0")  # Simulated gamma
+    iv: Decimal = Decimal("0")     # Simulated IV
 
 
 class ZeroDTESimulator:
@@ -193,10 +195,21 @@ class ZeroDTESimulator:
         
         # Total price
         price = intrinsic + extrinsic
-        
+
         # Delta
         delta = self.calc_delta(underlying, strike, option_type, minutes_remaining)
-        
+
+        # Gamma (highest ATM, decreases as option moves ITM/OTM)
+        # For 0DTE, gamma peaks ATM and is roughly 0.1-0.2 per point
+        distance_from_atm = abs(float(underlying - strike))
+        gamma = Decimal(str(0.15 * math.exp(-distance_from_atm / 50.0)))
+
+        # IV (implied volatility) - for 0DTE SPX typically 15-35%
+        # Higher with more time remaining, lower near expiry
+        time_factor = float(minutes_remaining) / self.TOTAL_MINUTES
+        base_iv = 0.20  # 20% base IV
+        iv = Decimal(str(base_iv * (0.5 + 0.5 * time_factor)))
+
         return OptionQuote(
             option_type=option_type,
             strike=strike,
@@ -205,7 +218,9 @@ class ZeroDTESimulator:
             intrinsic=intrinsic,
             extrinsic=extrinsic,
             delta=delta,
-            minutes_to_expiry=minutes_remaining
+            minutes_to_expiry=minutes_remaining,
+            gamma=gamma,
+            iv=iv
         )
     
     def get_atm_quote(

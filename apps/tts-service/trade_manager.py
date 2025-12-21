@@ -715,12 +715,12 @@ class TradeManager:
         trade = await self.db.fetchrow("""
                                        INSERT INTO trades (alert_id, ticker, schwab_account, direction, entry_price, confidence, original_confidence,
                                                            option_type, strike, entry_option_price, entry_delta,
-                                                           entry_time_value,
+                                                           entry_time_value, entry_iv, entry_gamma,
                                                            profit_target_pct, stop_loss_pct, management_mode,
                                                            option_symbol, entry_order_id, is_live, tags, price_source, config_snapshot,
                                                            target_mode, spx_profit_target, spx_stop_loss,
                                                            breakeven_mode, spx_breakeven_price)
-                                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
+                                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)
                                        RETURNING *
                                        """,
                                        alert_id,
@@ -735,6 +735,8 @@ class TradeManager:
                                        quote.price,
                                        quote.delta,
                                        quote.extrinsic,
+                                       quote.iv if hasattr(quote, 'iv') else None,
+                                       quote.gamma if hasattr(quote, 'gamma') else None,
                                        profit_target_pct,
                                        stop_loss_pct,
                                        mode_name,
@@ -919,17 +921,21 @@ class TradeManager:
             SET closed_at = NOW(),
                 exit_price = $1,
                 exit_option_price = $2,
-                exit_reason = $3,
-                underlying_pnl = $4,
-                option_pnl_pct = $5,
-                option_pnl_dollars = $6,
-                exit_order_id = $7,
+                exit_iv = $3,
+                exit_gamma = $4,
+                exit_reason = $5,
+                underlying_pnl = $6,
+                option_pnl_pct = $7,
+                option_pnl_dollars = $8,
+                exit_order_id = $9,
                 status = 'closed'
-            WHERE id = $8
+            WHERE id = $10
             RETURNING *
         """,
             exit_underlying,
             exit_quote.price,
+            exit_quote.iv if hasattr(exit_quote, 'iv') else None,
+            exit_quote.gamma if hasattr(exit_quote, 'gamma') else None,
             reason,
             underlying_pnl,
             option_pnl_pct,

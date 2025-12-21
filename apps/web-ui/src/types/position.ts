@@ -10,9 +10,14 @@ export interface Position {
   entry_price: number
   exit_price?: number
   entry_option_price: number
+  entry_delta: number
+  entry_iv: number | null
+  entry_gamma: number | null
   current_price?: number
   current_option_price?: number
   exit_option_price?: number
+  exit_iv: number | null
+  exit_gamma: number | null
   pnl_pct: number
   pnl_dollars: number
   peak_pnl_pct: number
