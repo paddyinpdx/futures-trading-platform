@@ -19,5 +19,5 @@ class OptionQuote:
     extrinsic: Decimal
     delta: Decimal
     minutes_to_expiry: int
-    gamma: Decimal = Decimal("0")
-    iv: Decimal = Decimal("0")  # Implied volatility
+    gamma: Decimal | None = None  # Gamma (may be None if not available)
+    iv: Decimal | None = None  # Implied volatility (may be None if not available)

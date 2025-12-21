@@ -209,8 +209,8 @@ class TradeManager:
             intrinsic=intrinsic,
             extrinsic=extrinsic,
             delta=Decimal(str(quote_data["delta"])) if quote_data["delta"] else Decimal("0"),
-            gamma=Decimal(str(quote_data["gamma"])) if quote_data["gamma"] else Decimal("0"),
-            iv=Decimal(str(quote_data["iv"])) if quote_data["iv"] else Decimal("0"),
+            gamma=Decimal(str(quote_data["gamma"])) if quote_data["gamma"] else None,
+            iv=Decimal(str(quote_data["iv"])) if quote_data["iv"] else None,
             minutes_to_expiry=0  # Not used for historical data
         )
 
@@ -265,8 +265,8 @@ class TradeManager:
                         intrinsic=intrinsic,
                         extrinsic=extrinsic,
                         delta=Decimal(str(quote.delta)) if quote.delta else Decimal("0"),
-                        gamma=Decimal(str(quote.gamma)) if quote.gamma else Decimal("0"),
-                        iv=Decimal(str(quote.iv)) if quote.iv else Decimal("0"),
+                        gamma=Decimal(str(quote.gamma)) if quote.gamma else None,
+                        iv=Decimal(str(quote.iv)) if quote.iv else None,
                         minutes_to_expiry=0  # Not used for live quotes
                     )
             except Exception as e:
