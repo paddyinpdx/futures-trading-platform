@@ -22,7 +22,7 @@ services:
       - THETADATA_PASSWORD=${THETADATA_PASSWORD}
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost:25510/v2/system/status"]
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:25510/v2/system/mdds-status"]
       interval: 30s
       timeout: 10s
       start_period: 60s

@@ -59,10 +59,17 @@ CREATE TABLE IF NOT EXISTS alerts (
     direction VARCHAR(10),
     confidence INT,
     price DECIMAL(10,2),
-    alert_type VARCHAR(20) NOT NULL DEFAULT 'signal'
+    alert_type VARCHAR(20) NOT NULL DEFAULT 'signal',
+
+    -- CSV ingestion support (added 2024-12-20)
+    indicator_version VARCHAR(50),
+    indicator_settings JSONB
 );
 CREATE INDEX IF NOT EXISTS idx_alerts_time ON alerts (ticker, timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_alerts_type ON alerts (alert_type, timestamp DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_alerts_csv_dedup ON alerts (timestamp, ticker, indicator_version, md5(indicator_settings::text)) WHERE indicator_version IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_alerts_indicator_version ON alerts (indicator_version, timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_alerts_indicator_settings ON alerts USING GIN (indicator_settings) WHERE indicator_settings IS NOT NULL;
 
 -- Theoretical trades
 CREATE TABLE IF NOT EXISTS trades (
