@@ -32,7 +32,8 @@ class ReplayEngine:
         self,
         db_pool: asyncpg.Pool,
         trading_engine,
-        broadcast_func: Callable
+        broadcast_func: Callable,
+        tts_func: Optional[Callable] = None
     ):
         """
         Initialize replay engine.
@@ -41,10 +42,12 @@ class ReplayEngine:
             db_pool: Database connection pool
             trading_engine: TradingEngine instance to control
             broadcast_func: Async function to broadcast WebSocket messages
+            tts_func: Optional function to generate and broadcast TTS audio
         """
         self.db = db_pool
         self.trading_engine = trading_engine
         self.broadcast = broadcast_func
+        self.tts_func = tts_func
 
         # Replay state
         self.session_id: Optional[UUID] = None
@@ -96,6 +99,23 @@ class ReplayEngine:
         # Clear any open replay trades from previous sessions
         await self._clear_replay_trades()
 
+        # Check for data gaps before starting replay
+        log_info(f"Checking data coverage from {start_time} to {end_time}...")
+        gap_report = await self._check_data_gaps(start_time, end_time)
+
+        # Warn about gaps but allow proceeding unless critical
+        if gap_report['status'] == 'blocked':
+            raise RuntimeError(f"Cannot start replay: {gap_report['message']}")
+        elif gap_report['status'] == 'warning':
+            log_warning(f"Data gaps detected: {gap_report['message']}")
+
+        # Broadcast gap report to frontend
+        await self.broadcast({
+            "type": "replay_gaps_detected",
+            "session_id": str(self.session_id),
+            "gap_report": gap_report
+        })
+
         # Load all events for time range
         log_info(f"Loading events from {start_time} to {end_time}...")
         events = await self._load_events(start_time, end_time)
@@ -114,7 +134,16 @@ class ReplayEngine:
         # Start replay loop in background
         self.task = asyncio.create_task(self._replay_loop(events))
 
-        log_info(f"Replay started: session={self.session_id}, speed={speed}x")
+        # Broadcast started event
+        await self.broadcast({
+            'type': 'replay_started',
+            'session_id': str(self.session_id),
+            'start_time': start_time.isoformat(),
+            'end_time': end_time.isoformat(),
+            'speed': speed
+        })
+
+        log_info(f"Simulator started: session={self.session_id}, speed={speed}x")
 
         return self.session_id
 
@@ -148,6 +177,34 @@ class ReplayEngine:
         await self.db.execute("""
             DELETE FROM trades WHERE is_replay = TRUE AND status = 'open'
         """)
+
+    async def _check_data_gaps(
+        self,
+        start_time: datetime,
+        end_time: datetime
+    ) -> Dict[str, Any]:
+        """
+        Check for data gaps in the replay time range.
+
+        Args:
+            start_time: Start of replay period
+            end_time: End of replay period
+
+        Returns:
+            Gap report dictionary with status, message, and detected gaps
+        """
+        from data_gap_detector import DataGapDetector
+
+        detector = DataGapDetector(self.db)
+
+        # Convert datetime to date for gap checking
+        start_date = start_time.date()
+        end_date = end_time.date()
+
+        # Run gap detection
+        report = await detector.generate_gap_report(start_date, end_date, ticker="SPX")
+
+        return report
 
     async def _load_events(
         self,
@@ -346,10 +403,26 @@ class ReplayEngine:
             'alert_type': alert_data.get('alert_type', 'signal')
         }
 
+        # Broadcast alert event to frontend (for timeline display)
+        await self.broadcast({
+            'type': 'replay_alert_processed',
+            'session_id': str(self.session_id),
+            'timestamp': self.replay_clock.isoformat() if self.replay_clock else None,
+            'alert': alert
+        })
+
+        # Play TTS audio if at 1x speed and TTS function is available
+        if self.speed == 1.0 and self.tts_func and alert.get('message'):
+            try:
+                # Generate and broadcast TTS audio
+                await self.tts_func(alert['message'])
+            except Exception as e:
+                log_error(f"Failed to generate TTS audio for replay alert: {e}")
+
         # Process through trading engine
         result = await self.trading_engine.process_signal(alert)
 
-        # If trade opened, mark it as replay
+        # If trade opened, mark it as replay and broadcast event
         if result.get('trade_id'):
             trade_id = UUID(result['trade_id'])
             await self.db.execute("""
@@ -359,6 +432,15 @@ class ReplayEngine:
             """, self.session_id, trade_id)
 
             log_info(f"Replay trade opened: {result['trade_id']}")
+
+            # Broadcast trade opened event
+            trade = await self.db.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
+            await self.broadcast({
+                'type': 'replay_trade_opened',
+                'session_id': str(self.session_id),
+                'timestamp': self.replay_clock.isoformat() if self.replay_clock else None,
+                'trade': dict(trade) if trade else None
+            })
 
     async def _process_price_update(self, price_data: Dict[str, Any]):
         """
@@ -375,6 +457,24 @@ class ReplayEngine:
 
         if closed:
             log_info(f"Closed {len(closed)} trades at ${price:.2f}")
+
+            # Broadcast trade closed events
+            for trade in closed:
+                await self.broadcast({
+                    'type': 'replay_trade_closed',
+                    'session_id': str(self.session_id),
+                    'timestamp': self.replay_clock.isoformat() if self.replay_clock else None,
+                    'trade': {
+                        'id': str(trade['id']),
+                        'option_type': trade.get('option_type'),
+                        'strike': float(trade.get('strike')) if trade.get('strike') else None,
+                        'entry_price': float(trade.get('entry_option_price')) if trade.get('entry_option_price') else None,
+                        'exit_price': float(trade.get('exit_option_price')) if trade.get('exit_option_price') else None,
+                        'exit_reason': trade.get('exit_reason'),
+                        'pnl': float(trade.get('option_pnl_dollars')) if trade.get('option_pnl_dollars') else 0,
+                        'pnl_pct': float(trade.get('option_pnl_pct')) if trade.get('option_pnl_pct') else 0,
+                    }
+                })
 
     async def _process_level_update(self, level_data: Dict[str, Any]):
         """
@@ -428,27 +528,55 @@ class ReplayEngine:
     async def _broadcast_state(self):
         """Broadcast current replay state to frontend via WebSocket."""
         try:
-            # Get open positions
+            # Get open positions and calculate session P&L
             positions = await self.trading_engine.get_open_trades()
 
+            # Calculate session P&L from all replay trades
+            session_pnl = await self.db.fetchval("""
+                SELECT COALESCE(SUM(pnl_dollars), 0)
+                FROM trades
+                WHERE is_replay = TRUE AND status = 'closed'
+                AND created_at >= (
+                    SELECT started_at FROM replay_sessions WHERE id = $1
+                )
+            """, self.session_id) or 0
+
+            # Count trades
+            trades_opened = await self.db.fetchval("""
+                SELECT COUNT(*)
+                FROM trades
+                WHERE is_replay = TRUE
+                AND created_at >= (
+                    SELECT started_at FROM replay_sessions WHERE id = $1
+                )
+            """, self.session_id) or 0
+
+            trades_closed = await self.db.fetchval("""
+                SELECT COUNT(*)
+                FROM trades
+                WHERE is_replay = TRUE AND status = 'closed'
+                AND created_at >= (
+                    SELECT started_at FROM replay_sessions WHERE id = $1
+                )
+            """, self.session_id) or 0
+
             await self.broadcast({
-                'type': 'replay_update',
+                'type': 'replay_progress',
                 'session_id': str(self.session_id),
-                'replay_time': self.replay_clock.isoformat() if self.replay_clock else None,
+                'current_time': self.replay_clock.isoformat() if self.replay_clock else None,
                 'speed': self.speed,
                 'status': self.status,
-                'progress': {
-                    'total': self.total_events,
-                    'processed': self.processed_events,
-                    'percent': round((self.processed_events / self.total_events * 100) if self.total_events > 0 else 0, 1)
-                },
-                'positions': [dict(p) for p in positions]
+                'progress': (self.processed_events / self.total_events) if self.total_events > 0 else 0,
+                'open_trades': len(positions),
+                'session_pnl': float(session_pnl),
+                'trades_opened': trades_opened,
+                'trades_closed': trades_closed,
             })
         except Exception as e:
             log_error(f"Error broadcasting replay state: {e}")
 
     async def _complete_session(self):
-        """Mark session as completed."""
+        """Mark session as completed and send summary."""
         if self.session_id:
             await self.db.execute("""
                 UPDATE replay_sessions
@@ -458,12 +586,16 @@ class ReplayEngine:
 
         self.status = 'stopped'
 
+        # Calculate final summary
+        summary = await self._calculate_summary()
+
         await self.broadcast({
-            'type': 'replay_complete',
-            'session_id': str(self.session_id)
+            'type': 'replay_stopped',
+            'session_id': str(self.session_id),
+            'summary': summary
         })
 
-        log_info(f"Replay session completed: {self.session_id}")
+        log_info(f"Simulator session completed: {self.session_id}")
 
     async def _error_session(self, error_message: str):
         """Mark session as errored."""
@@ -488,10 +620,69 @@ class ReplayEngine:
     # Control Methods
     # =========================================================================
 
+    async def _calculate_summary(self) -> dict:
+        """Calculate summary statistics for completed session."""
+        if not self.session_id:
+            return {}
+
+        # Get all closed trades from this session
+        trades = await self.db.fetch("""
+            SELECT *
+            FROM trades
+            WHERE is_replay = TRUE AND status = 'closed'
+            AND created_at >= (SELECT started_at FROM replay_sessions WHERE id = $1)
+            ORDER BY created_at
+        """, self.session_id)
+
+        if not trades:
+            return {
+                'trades_opened': 0,
+                'trades_closed': 0,
+                'win_rate': 0,
+                'total_pnl': 0,
+                'avg_pnl': 0,
+                'largest_win': 0,
+                'largest_loss': 0,
+                'duration_simulated': '0h 0m',
+            }
+
+        wins = [t for t in trades if t['pnl_dollars'] > 0]
+        losses = [t for t in trades if t['pnl_dollars'] <= 0]
+
+        total_pnl = sum(t['pnl_dollars'] for t in trades)
+        win_rate = len(wins) / len(trades) if trades else 0
+
+        largest_win = max((t['pnl_dollars'] for t in wins), default=0)
+        largest_loss = min((t['pnl_dollars'] for t in losses), default=0)
+
+        # Calculate duration
+        session = await self.db.fetchrow(
+            "SELECT start_time, end_time FROM replay_sessions WHERE id = $1",
+            self.session_id
+        )
+        if session:
+            duration = session['end_time'] - session['start_time']
+            hours = int(duration.total_seconds() // 3600)
+            minutes = int((duration.total_seconds() % 3600) // 60)
+            duration_str = f"{hours}h {minutes}m"
+        else:
+            duration_str = "Unknown"
+
+        return {
+            'trades_opened': len(trades),
+            'trades_closed': len(trades),
+            'win_rate': win_rate,
+            'total_pnl': float(total_pnl),
+            'avg_pnl': float(total_pnl / len(trades)) if trades else 0,
+            'largest_win': float(largest_win),
+            'largest_loss': float(largest_loss),
+            'duration_simulated': duration_str,
+        }
+
     async def pause(self):
         """Pause replay."""
         if self.status != 'running':
-            raise RuntimeError("Cannot pause - replay not running")
+            raise RuntimeError("Cannot pause - simulator not running")
 
         self.status = 'paused'
 
@@ -500,7 +691,12 @@ class ReplayEngine:
                 UPDATE replay_sessions SET status = 'paused' WHERE id = $1
             """, self.session_id)
 
-        log_info("Replay paused")
+        await self.broadcast({
+            'type': 'replay_paused',
+            'session_id': str(self.session_id)
+        })
+
+        log_info("Simulator paused")
 
         await self.broadcast({
             'type': 'replay_paused',
@@ -544,7 +740,9 @@ class ReplayEngine:
         # Restore time methods
         self._unpatch_time_methods()
 
-        # Update session
+        # Calculate summary and update session
+        summary = await self._calculate_summary()
+
         if self.session_id:
             await self.db.execute("""
                 UPDATE replay_sessions
@@ -552,7 +750,13 @@ class ReplayEngine:
                 WHERE id = $1
             """, self.session_id)
 
-        log_info("Replay stopped")
+        await self.broadcast({
+            'type': 'replay_stopped',
+            'session_id': str(self.session_id),
+            'summary': summary
+        })
+
+        log_info("Simulator stopped")
 
         await self.broadcast({
             'type': 'replay_stopped',

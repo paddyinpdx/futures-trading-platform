@@ -11,6 +11,7 @@ import { Alerts } from './Alerts'
 import { Levels } from './Levels'
 import { Report } from './Report'
 import { Backtest } from './Backtest'
+import { Simulator } from './Simulator'
 import { ManualTradeDialog } from '@/components/trading/ManualTradeDialog'
 
 export function MainView() {
@@ -68,7 +69,13 @@ export function MainView() {
             active={activeTab === 'backtest'}
             onClick={() => setActiveTab('backtest')}
           >
-            Backtest
+            Backtester
+          </TabsTrigger>
+          <TabsTrigger
+            active={activeTab === 'simulator'}
+            onClick={() => setActiveTab('simulator')}
+          >
+            Simulator
           </TabsTrigger>
         </TabsList>
       </Tabs>
@@ -88,6 +95,7 @@ export function MainView() {
       {activeTab === 'levels' && <Levels />}
       {activeTab === 'reports' && <Report />}
       {activeTab === 'backtest' && <Backtest />}
+      {activeTab === 'simulator' && <Simulator />}
 
       <ManualTradeDialog
         open={showManualTrade}

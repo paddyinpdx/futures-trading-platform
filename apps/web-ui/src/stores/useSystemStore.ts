@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 
-type TabType = 'dashboard' | 'trades' | 'alerts' | 'levels' | 'reports'
+type TabType = 'dashboard' | 'trades' | 'alerts' | 'levels' | 'reports' | 'backtest' | 'simulator'
 
 interface SystemStore {
   connected: boolean

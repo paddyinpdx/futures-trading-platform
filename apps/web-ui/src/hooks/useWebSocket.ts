@@ -7,12 +7,14 @@ import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useAlertsStore } from '@/stores/useAlertsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { useErrorStore } from '@/stores/useErrorStore'
+import { useSimulatorStore } from '@/stores/useSimulatorStore'
 
 export function useWebSocket() {
   const { updatePosition, fetchAll } = usePositionsStore()
   const { addAlert } = useAlertsStore()
   const { setConnected, updatePrice } = useSystemStore()
   const { addError } = useErrorStore()
+  const { setProgress, setSummary, setGapReport, addEvent, setStatus } = useSimulatorStore()
 
   useEffect(() => {
     // Try to enable audio (may be suspended until user interaction)
@@ -93,6 +95,89 @@ export function useWebSocket() {
           timestamp: data.timestamp || new Date().toISOString(),
         })
       },
+
+      // Replay/Simulator specific messages
+      replay_progress: (data) => {
+        console.log('[App] Replay progress:', data)
+        setProgress({
+          currentTime: data.current_time,
+          progress: data.progress,
+          openTrades: data.open_trades,
+          sessionPnl: data.session_pnl,
+          tradesOpened: data.trades_opened,
+          tradesClosed: data.trades_closed,
+        })
+      },
+
+      replay_started: (data) => {
+        console.log('[App] Replay started:', data)
+        setStatus('running')
+      },
+
+      replay_paused: (data) => {
+        console.log('[App] Replay paused:', data)
+        setStatus('paused')
+      },
+
+      replay_resumed: (data) => {
+        console.log('[App] Replay resumed:', data)
+        setStatus('running')
+      },
+
+      replay_stopped: (data) => {
+        console.log('[App] Replay stopped:', data)
+        setStatus('stopped')
+
+        // Set summary if provided
+        if (data.summary) {
+          setSummary({
+            tradesOpened: data.summary.trades_opened,
+            tradesClosed: data.summary.trades_closed,
+            winRate: data.summary.win_rate,
+            totalPnl: data.summary.total_pnl,
+            avgPnl: data.summary.avg_pnl,
+            largestWin: data.summary.largest_win,
+            largestLoss: data.summary.largest_loss,
+            durationSimulated: data.summary.duration_simulated,
+          })
+        }
+      },
+
+      replay_gaps_detected: (data) => {
+        console.log('[App] Replay gaps detected:', data)
+        if (data.gap_report) {
+          setGapReport(data.gap_report)
+        }
+      },
+
+      replay_alert_processed: (data) => {
+        console.log('[App] Replay alert processed:', data)
+        addEvent({
+          timestamp: data.timestamp,
+          type: 'alert',
+          data: data.alert,
+        })
+      },
+
+      replay_trade_opened: (data) => {
+        console.log('[App] Replay trade opened:', data)
+        addEvent({
+          timestamp: data.timestamp,
+          type: 'trade_opened',
+          data: data.trade,
+        })
+        fetchAll() // Refresh positions
+      },
+
+      replay_trade_closed: (data) => {
+        console.log('[App] Replay trade closed:', data)
+        addEvent({
+          timestamp: data.timestamp,
+          type: 'trade_closed',
+          data: data.trade,
+        })
+        fetchAll() // Refresh positions
+      },
     })
 
     // Cleanup on unmount
@@ -100,7 +185,19 @@ export function useWebSocket() {
       wsService.disconnect()
       schedulerService.stop()
     }
-  }, [updatePosition, fetchAll, setConnected, updatePrice, addAlert, addError])
+  }, [
+    updatePosition,
+    fetchAll,
+    setConnected,
+    updatePrice,
+    addAlert,
+    addError,
+    setProgress,
+    setSummary,
+    setGapReport,
+    addEvent,
+    setStatus,
+  ])
 
   return {
     isConnected: wsService.isConnected(),

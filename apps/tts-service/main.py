@@ -894,7 +894,7 @@ async def startup_event():
 
 @app.get("/status")
 async def status():
-    """Service status."""
+    """Get the current service status and health information."""
     return {
         "status": "running",
         "tts_available": kokoro_tts is not None,
@@ -2140,6 +2140,57 @@ async def broadcast_replay_message(message: dict):
     await asyncio.gather(*[ws.send(payload) for ws in active_websockets], return_exceptions=True)
 
 
+@app.get("/data/gaps")
+async def check_data_gaps(
+    start_date: str,
+    end_date: str,
+    ticker: str = "SPX"
+):
+    """
+    Check for data gaps in the specified date range.
+
+    Query params:
+        start_date: Start date (YYYY-MM-DD)
+        end_date: End date (YYYY-MM-DD)
+        ticker: Symbol to check (default: SPX)
+
+    Returns:
+        {
+            "status": "ok" | "warning" | "blocked",
+            "message": "...",
+            "summary": {"total_gaps": N, "critical": N, "warning": N, "info": N},
+            "gaps": {
+                "alerts": [...],
+                "option_quotes": [...],
+                "price_snapshots": [...],
+                "levels": [...]
+            }
+        }
+    """
+    await get_db_pool()
+
+    try:
+        from datetime import date as dt_date
+        from data_gap_detector import DataGapDetector
+
+        # Parse dates
+        start = dt_date.fromisoformat(start_date)
+        end = dt_date.fromisoformat(end_date)
+
+        # Create detector and run checks
+        detector = DataGapDetector(db_pool)
+        report = await detector.generate_gap_report(start, end, ticker)
+
+        return report
+
+    except ValueError as e:
+        return {"error": f"Invalid date format: {str(e)}"}
+    except Exception as e:
+        log_error(f"Failed to check data gaps: {e}")
+        traceback.print_exc()
+        return {"error": f"Failed to check data gaps: {str(e)}"}
+
+
 @app.post("/replay/start")
 async def start_replay(request: Request):
     """
@@ -2168,7 +2219,12 @@ async def start_replay(request: Request):
         # Create replay engine if needed
         if not replay_engine:
             from replay_engine import ReplayEngine
-            replay_engine = ReplayEngine(db_pool, trading_engine, broadcast_replay_message)
+            replay_engine = ReplayEngine(
+                db_pool,
+                trading_engine,
+                broadcast_replay_message,
+                tts_func=process_and_broadcast_alert
+            )
 
         # Start replay
         session_id = await replay_engine.start_replay(start_time, end_time, speed)

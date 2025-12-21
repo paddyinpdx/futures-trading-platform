@@ -233,6 +233,10 @@ class KeryxAPI {
   async getReplayStatus(): Promise<ReplayStatus> {
     return this.request('/replay/status')
   }
+
+  async checkDataGaps(startDate: string, endDate: string, ticker = 'SPX'): Promise<any> {
+    return this.request(`/data/gaps?start_date=${startDate}&end_date=${endDate}&ticker=${ticker}`)
+  }
 }
 
 export const api = new KeryxAPI()
