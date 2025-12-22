@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
-import { Select } from '@/components/ui/select'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { PnLDisplay } from './PnLDisplay'
 import { DirectionBadge } from './DirectionBadge'
+import { SPXTargetStopEditor } from './SPXTargetStopEditor'
 import { formatPrice } from '@/lib/utils'
 import type { Position } from '@/api/types'
 import { api } from '@/api/client'
@@ -15,8 +15,6 @@ interface PositionCardProps {
   onClose?: () => void
   isClosed?: boolean
 }
-
-const MODES = ['runner', 'scalper', 'trailing', 'aggressive']
 
 function formatDuration(startTime: string, endTime?: string): string {
   const start = new Date(startTime)
@@ -37,53 +35,16 @@ function formatTime(timestamp: string): string {
   return date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })
 }
 
-function calculateProgressPct(
-  currentPrice: number,
-  stopPrice: number,
-  targetPrice: number,
-  optionType: string
-): number {
-  // Calculate where current price is between stop and target
-  // For calls: target > entry > stop
-  // For puts: stop > entry > target
-
-  if (optionType === 'call') {
-    // Call: price rises toward target
-    const range = targetPrice - stopPrice
-    const progress = currentPrice - stopPrice
-    return Math.max(0, Math.min(100, (progress / range) * 100))
-  } else {
-    // Put: price falls toward target
-    const range = stopPrice - targetPrice
-    const progress = stopPrice - currentPrice
-    return Math.max(0, Math.min(100, (progress / range) * 100))
-  }
-}
-
 export function PositionCard({ position, onClose, isClosed = false }: PositionCardProps) {
-  const [changing, setChanging] = useState(false)
-  const [adjustingStop, setAdjustingStop] = useState(false)
-  const [pendingStopLoss, setPendingStopLoss] = useState<number | null>(null)
-  const [adjustingTarget, setAdjustingTarget] = useState(false)
-  const [pendingTarget, setPendingTarget] = useState<number | null | undefined>(undefined)
   const [showCloseConfirm, setShowCloseConfirm] = useState(false)
   const [closing, setClosing] = useState(false)
+  const [showSPXEditor, setShowSPXEditor] = useState(false)
+  const [spxEditorMode, setSPXEditorMode] = useState<'target' | 'stop'>('target')
 
   // Direction should match option type: call = bullish, put = bearish
   const direction = position.option_type.toLowerCase() === 'call' ? 'bullish' : 'bearish'
-  const duration = formatDuration(position.opened_at, position.closed_at)
+  const duration = isClosed ? formatDuration(position.opened_at, position.closed_at) : null
   const entryTime = formatTime(position.opened_at)
-
-  // Current stop loss value (either pending or saved)
-  // When breakeven is triggered, treat it as 0% not the stored value
-  const baseStopLoss = position.breakeven_triggered ? 0 : (position.stop_loss || 0)
-  const currentStopLoss = pendingStopLoss !== null ? pendingStopLoss : baseStopLoss
-  const hasStopChanges = pendingStopLoss !== null && pendingStopLoss !== baseStopLoss
-
-  // Current profit target value (either pending or saved)
-  const baseTarget = position.profit_target || null
-  const currentTarget = pendingTarget !== undefined ? pendingTarget : baseTarget
-  const hasTargetChanges = pendingTarget !== undefined && pendingTarget !== baseTarget
 
   const handleClose = async () => {
     setClosing(true)
@@ -95,95 +56,6 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
     } finally {
       setClosing(false)
     }
-  }
-
-  const handleModeChange = async (event: React.ChangeEvent<HTMLSelectElement>) => {
-    const newMode = event.target.value
-    if (newMode === position.management_mode) return
-
-    setChanging(true)
-    try {
-      await api.updateTradeMode(position.id, newMode)
-      onClose?.() // Trigger refresh
-    } catch (error) {
-      console.error('Failed to change mode:', error)
-    } finally {
-      setChanging(false)
-    }
-  }
-
-  const adjustStopLoss = (delta: number) => {
-    // When breakeven is triggered, treat current stop as 0%, not the stored stop_loss value
-    const baseStop = position.breakeven_triggered ? 0 : (position.stop_loss || 0)
-    const current = pendingStopLoss !== null ? pendingStopLoss : baseStop
-    const newStop = Math.max(5, Math.min(100, current + delta))
-    if (newStop !== current) {
-      setPendingStopLoss(newStop)
-    }
-  }
-
-  const commitStopLoss = async () => {
-    if (pendingStopLoss === null) return
-
-    setAdjustingStop(true)
-    try {
-      const previousStop = baseStopLoss
-      const action = pendingStopLoss < previousStop ? 'raised' : 'lowered'
-      await api.updateStopLoss(position.id, pendingStopLoss, action)
-      setPendingStopLoss(null)
-      onClose?.() // Trigger refresh
-    } catch (error) {
-      console.error('Failed to update stop loss:', error)
-    } finally {
-      setAdjustingStop(false)
-    }
-  }
-
-  const cancelStopLossChange = () => {
-    setPendingStopLoss(null)
-  }
-
-  const adjustTarget = (delta: number) => {
-    const current = currentTarget || 0
-
-    if (current === 0 && delta > 0) {
-      // First up click from None: set to 50%
-      setPendingTarget(50)
-      return
-    }
-
-    const newTarget = current + delta
-
-    // If decreasing below 10%, set to None (null)
-    if (newTarget < 10) {
-      setPendingTarget(null)
-      return
-    }
-
-    // Cap at 500%
-    const cappedTarget = Math.min(500, newTarget)
-    if (cappedTarget !== current) {
-      setPendingTarget(cappedTarget)
-    }
-  }
-
-  const commitTarget = async () => {
-    if (pendingTarget === undefined) return
-
-    setAdjustingTarget(true)
-    try {
-      await api.updateProfitTarget(position.id, pendingTarget)
-      setPendingTarget(undefined)
-      onClose?.() // Trigger refresh
-    } catch (error) {
-      console.error('Failed to update profit target:', error)
-    } finally {
-      setAdjustingTarget(false)
-    }
-  }
-
-  const cancelTargetChange = () => {
-    setPendingTarget(undefined)
   }
 
   // Format tags for tooltip display
@@ -212,7 +84,7 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
             {position.ticker} {position.option_type.toUpperCase()}
           </CardTitle>
           <div className="text-xs text-muted-foreground">
-            {entryTime} • {duration}
+            {isClosed ? `${entryTime} • ${duration}` : entryTime}
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -249,10 +121,10 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
         <div className="space-y-3">
           <div className="flex items-baseline justify-between">
             <span className="text-2xl font-bold">
-              <PnLDisplay value={position.pnl_pct} type="percent" />
+              <PnLDisplay value={position.pnl_dollars} type="currency" />
             </span>
             <span className="text-sm text-muted-foreground">
-              <PnLDisplay value={position.pnl_dollars} type="currency" />
+              <PnLDisplay value={position.pnl_pct} type="percent" />
             </span>
           </div>
 
@@ -273,20 +145,6 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
           </div>
 
           <div className="grid grid-cols-2 gap-2 text-sm">
-            <div>
-              <p className="text-muted-foreground">Strike</p>
-              <p className="font-medium">${formatPrice(position.strike)}</p>
-            </div>
-            <div>
-              <p className="text-muted-foreground">Entry</p>
-              <p className="font-medium">${formatPrice(position.entry_option_price)}</p>
-            </div>
-            <div>
-              <p className="text-muted-foreground">{isClosed ? 'Exit' : 'Current'}</p>
-              <p className="font-medium">
-                ${formatPrice(isClosed ? (position.exit_option_price ?? 0) : (position.current_option_price ?? 0))}
-              </p>
-            </div>
             <div>
               <p className="text-muted-foreground">Confidence</p>
               <div className="font-medium flex items-center gap-1">
@@ -329,111 +187,84 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
               </div>
             </div>
             <div>
+              <p className="text-muted-foreground">Strike</p>
+              <p className="font-medium">${formatPrice(position.strike)}</p>
+            </div>
+            <div>
+              <p className="text-muted-foreground">Entry</p>
+              <p className="font-medium">${formatPrice(position.entry_option_price)}</p>
+            </div>
+            <div>
+              <p className="text-muted-foreground">{isClosed ? 'Exit' : 'Current'}</p>
+              <p className="font-medium">
+                ${formatPrice(isClosed ? (position.exit_option_price ?? 0) : (position.current_option_price ?? 0))}
+              </p>
+            </div>
+            <div>
               <p className="text-muted-foreground">Target</p>
               {!isClosed ? (
-                <div className="flex items-center gap-1">
-                  <button
-                    onClick={() => adjustTarget(-10)}
-                    disabled={adjustingTarget || (currentTarget !== null && currentTarget <= 10)}
-                    className="h-5 w-5 rounded text-xs hover:bg-muted disabled:opacity-30 disabled:cursor-not-allowed"
-                    title="Lower target (easier to hit)"
-                  >
-                    ↓
-                  </button>
-                  <span className={`font-medium ${
-                    hasTargetChanges ? 'text-yellow-500' : 'text-green-500'
-                  }`}>
-                    {currentTarget ? `+${currentTarget}%` : 'None'}
+                <div className="flex items-center gap-2">
+                  <span className="font-medium text-green-500">
+                    {position.spx_profit_target
+                      ? `SPX $${position.spx_profit_target.toFixed(2)}`
+                      : position.profit_target
+                      ? `$${(position.entry_option_price * (1 + position.profit_target / 100)).toFixed(2)}`
+                      : 'None'}
                   </span>
                   <button
-                    onClick={() => adjustTarget(10)}
-                    disabled={adjustingTarget || (currentTarget !== null && currentTarget >= 500)}
-                    className="h-5 w-5 rounded text-xs hover:bg-muted disabled:opacity-30 disabled:cursor-not-allowed"
-                    title="Raise target (higher profit)"
+                    onClick={() => {
+                      setSPXEditorMode('target')
+                      setShowSPXEditor(true)
+                    }}
+                    className="px-2 py-0.5 rounded text-[10px] bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 border border-blue-500/20 font-medium whitespace-nowrap"
+                    title="Set profit target"
                   >
-                    ↑
+                    Edit
                   </button>
-                  {hasTargetChanges && (
-                    <>
-                      <button
-                        onClick={commitTarget}
-                        disabled={adjustingTarget}
-                        className="h-5 w-5 rounded text-xs bg-green-500/20 text-green-500 hover:bg-green-500/30 disabled:opacity-50"
-                        title="Commit change"
-                      >
-                        ✓
-                      </button>
-                      <button
-                        onClick={cancelTargetChange}
-                        disabled={adjustingTarget}
-                        className="h-5 w-5 rounded text-xs bg-red-500/20 text-red-500 hover:bg-red-500/30 disabled:opacity-50"
-                        title="Cancel change"
-                      >
-                        ✕
-                      </button>
-                    </>
-                  )}
                 </div>
               ) : (
                 <p className="font-medium text-green-500">
-                  {position.profit_target ? `+${position.profit_target}%` : 'None'}
+                  {position.spx_profit_target
+                    ? `SPX $${position.spx_profit_target.toFixed(2)}`
+                    : position.profit_target
+                    ? `$${(position.entry_option_price * (1 + position.profit_target / 100)).toFixed(2)}`
+                    : 'None'}
                 </p>
               )}
             </div>
             <div>
               <p className="text-muted-foreground">Stop</p>
               {!isClosed ? (
-                <div className="flex items-center gap-1">
-                  <button
-                    onClick={() => adjustStopLoss(-5)}
-                    disabled={adjustingStop || currentStopLoss <= 5 || (position.breakeven_triggered && !hasChanges)}
-                    className="h-5 w-5 rounded text-xs hover:bg-muted disabled:opacity-30 disabled:cursor-not-allowed"
-                    title="Raise stop (tighter, less loss)"
-                  >
-                    ↑
-                  </button>
-                  <span className={`font-medium ${
-                    hasChanges ? 'text-yellow-500' :
-                    position.breakeven_triggered ? 'text-blue-500' :
-                    'text-red-500'
-                  }`}>
-                    {hasChanges ? `-${currentStopLoss}%` :
-                     position.breakeven_triggered ? 'BE (0%)' :
-                     currentStopLoss ? `-${currentStopLoss}%` : 'None'}
+                <div className="flex items-center gap-2">
+                  <span className={`font-medium ${position.breakeven_triggered ? 'text-blue-500' : 'text-red-500'}`}>
+                    {position.breakeven_triggered
+                      ? 'BE'
+                      : position.spx_stop_loss
+                      ? `SPX $${position.spx_stop_loss.toFixed(2)}`
+                      : position.stop_loss
+                      ? `$${(position.entry_option_price * (1 - position.stop_loss / 100)).toFixed(2)}`
+                      : 'None'}
                   </span>
                   <button
-                    onClick={() => adjustStopLoss(5)}
-                    disabled={adjustingStop || currentStopLoss >= 100}
-                    className="h-5 w-5 rounded text-xs hover:bg-muted disabled:opacity-30 disabled:cursor-not-allowed"
-                    title="Lower stop (wider, more loss)"
+                    onClick={() => {
+                      setSPXEditorMode('stop')
+                      setShowSPXEditor(true)
+                    }}
+                    className="px-2 py-0.5 rounded text-[10px] bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 border border-blue-500/20 font-medium whitespace-nowrap"
+                    title="Set stop loss"
                   >
-                    ↓
+                    Edit
                   </button>
-                  {hasChanges && (
-                    <>
-                      <button
-                        onClick={commitStopLoss}
-                        disabled={adjustingStop}
-                        className="h-5 w-5 rounded text-xs bg-green-500/20 text-green-500 hover:bg-green-500/30 disabled:opacity-50"
-                        title="Commit change"
-                      >
-                        ✓
-                      </button>
-                      <button
-                        onClick={cancelStopLossChange}
-                        disabled={adjustingStop}
-                        className="h-5 w-5 rounded text-xs bg-red-500/20 text-red-500 hover:bg-red-500/30 disabled:opacity-50"
-                        title="Cancel change"
-                      >
-                        ✕
-                      </button>
-                    </>
-                  )}
                 </div>
               ) : (
                 <p className={`font-medium ${position.breakeven_triggered ? 'text-blue-500' : 'text-red-500'}`}>
-                  {position.breakeven_triggered ? 'BE (0%)' :
-                   position.stop_loss ? `-${position.stop_loss}%` : 'None'}
+                  {position.breakeven_triggered
+                    ? 'BE'
+                    : position.spx_stop_loss
+                    ? `SPX $${position.spx_stop_loss.toFixed(2)}`
+                    : position.stop_loss
+                    ? `$${(position.entry_option_price * (1 - position.stop_loss / 100)).toFixed(2)}`
+                    : 'None'}
                 </p>
               )}
             </div>
@@ -441,120 +272,79 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
 
           {/* Greeks Section */}
           <div className="border-t pt-3 space-y-2">
-            <div className="text-xs font-semibold text-muted-foreground">Option Greeks</div>
             <div className="grid grid-cols-3 gap-3 text-sm">
               <div>
                 <p className="text-muted-foreground text-xs">Delta</p>
-                <p className="font-medium font-mono">
-                  {position.entry_delta ? position.entry_delta.toFixed(3) : 'N/A'}
+                <p className="font-medium">
+                  {!isClosed && position.current_delta ? (
+                    <span className="flex items-center gap-1">
+                      {position.current_delta.toFixed(3)}
+                      {position.entry_delta && position.current_delta && (() => {
+                        const changePct = ((position.current_delta - position.entry_delta) / position.entry_delta) * 100
+                        return changePct !== 0 ? (
+                          <span className={`text-xs ${changePct > 0 ? 'text-green-500' : 'text-red-500'}`}>
+                            {changePct > 0 ? '+' : ''}{changePct.toFixed(1)}%
+                          </span>
+                        ) : null
+                      })()}
+                    </span>
+                  ) : position.entry_delta ? (
+                    position.entry_delta.toFixed(3)
+                  ) : (
+                    'N/A'
+                  )}
                 </p>
               </div>
               <div>
-                <p className="text-muted-foreground text-xs">IV {isClosed && position.exit_iv ? '(Entry)' : ''}</p>
-                <p className="font-medium font-mono">
-                  {position.entry_iv ? `${(position.entry_iv * 100).toFixed(1)}%` : 'N/A'}
+                <p className="text-muted-foreground text-xs">IV</p>
+                <p className="font-medium">
+                  {!isClosed && position.current_iv ? (
+                    <span className="flex items-center gap-1">
+                      {(position.current_iv * 100).toFixed(1)}%
+                      {position.entry_iv && position.current_iv && (() => {
+                        const changePct = ((position.current_iv - position.entry_iv) / position.entry_iv) * 100
+                        return changePct !== 0 ? (
+                          <span className={`text-xs ${changePct > 0 ? 'text-green-500' : 'text-red-500'}`}>
+                            {changePct > 0 ? '+' : ''}{changePct.toFixed(1)}%
+                          </span>
+                        ) : null
+                      })()}
+                    </span>
+                  ) : isClosed && position.exit_iv ? (
+                    <span>{(position.exit_iv * 100).toFixed(1)}%</span>
+                  ) : position.entry_iv ? (
+                    `${(position.entry_iv * 100).toFixed(1)}%`
+                  ) : (
+                    'N/A'
+                  )}
                 </p>
               </div>
               <div>
-                <p className="text-muted-foreground text-xs">Gamma {isClosed && position.exit_gamma ? '(Entry)' : ''}</p>
-                <p className="font-medium font-mono">
-                  {position.entry_gamma ? position.entry_gamma.toFixed(4) : 'N/A'}
+                <p className="text-muted-foreground text-xs">Gamma</p>
+                <p className="font-medium">
+                  {!isClosed && position.current_gamma ? (
+                    <span className="flex items-center gap-1">
+                      {position.current_gamma.toFixed(4)}
+                      {position.entry_gamma && position.current_gamma && (() => {
+                        const changePct = ((position.current_gamma - position.entry_gamma) / position.entry_gamma) * 100
+                        return changePct !== 0 ? (
+                          <span className={`text-xs ${changePct > 0 ? 'text-green-500' : 'text-red-500'}`}>
+                            {changePct > 0 ? '+' : ''}{changePct.toFixed(1)}%
+                          </span>
+                        ) : null
+                      })()}
+                    </span>
+                  ) : isClosed && position.exit_gamma ? (
+                    position.exit_gamma.toFixed(4)
+                  ) : position.entry_gamma ? (
+                    position.entry_gamma.toFixed(4)
+                  ) : (
+                    'N/A'
+                  )}
                 </p>
               </div>
             </div>
-            {isClosed && (position.exit_iv || position.exit_gamma) && (
-              <div className="grid grid-cols-3 gap-3 text-sm pt-1">
-                <div></div>
-                <div>
-                  <p className="text-muted-foreground text-xs">IV (Exit)</p>
-                  <p className="font-medium font-mono">
-                    {position.exit_iv ? `${(position.exit_iv * 100).toFixed(1)}%` : 'N/A'}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-muted-foreground text-xs">Gamma (Exit)</p>
-                  <p className="font-medium font-mono">
-                    {position.exit_gamma ? position.exit_gamma.toFixed(4) : 'N/A'}
-                  </p>
-                </div>
-              </div>
-            )}
           </div>
-
-          {/* SPX Price Targets Section (for spx_price mode) */}
-          {position.target_mode === 'spx_price' && !isClosed && position.current_price && (
-            <div className="border-t pt-3 space-y-2">
-              <div className="text-xs font-semibold text-muted-foreground">SPX Price Targets</div>
-
-              {/* Current SPX */}
-              <div className="flex justify-between text-sm">
-                <span className="text-muted-foreground">Current SPX</span>
-                <span className="font-mono font-medium">${position.current_price.toFixed(2)}</span>
-              </div>
-
-              {/* Profit Target */}
-              {position.spx_profit_target && (
-                <div className="flex justify-between text-sm">
-                  <span className="text-muted-foreground">Target</span>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-green-500">
-                      ${position.spx_profit_target.toFixed(2)}
-                    </span>
-                    <span className="text-xs text-muted-foreground">
-                      ({position.option_type === 'call' ? '↑' : '↓'}
-                      {Math.abs(position.spx_profit_target - position.current_price).toFixed(1)} pts)
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {/* Stop Loss */}
-              {position.spx_stop_loss && (
-                <div className="flex justify-between text-sm">
-                  <span className="text-muted-foreground">Stop</span>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-red-500">
-                      ${position.spx_stop_loss.toFixed(2)}
-                    </span>
-                    <span className="text-xs text-muted-foreground">
-                      ({position.option_type === 'call' ? '↓' : '↑'}
-                      {Math.abs(position.spx_stop_loss - position.current_price).toFixed(1)} pts)
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {/* Progress Bar (Stop → Entry → Target) */}
-              {position.spx_stop_loss && position.spx_profit_target && (
-                <div className="mt-2">
-                  <div className="h-2 bg-muted rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-gradient-to-r from-red-500 via-yellow-500 to-green-500"
-                      style={{
-                        width: `${calculateProgressPct(
-                          position.current_price,
-                          position.spx_stop_loss,
-                          position.spx_profit_target,
-                          position.option_type
-                        )}%`
-                      }}
-                    />
-                  </div>
-                  <div className="flex justify-between text-xs text-muted-foreground mt-1">
-                    <span>Stop</span>
-                    <span>Entry</span>
-                    <span>Target</span>
-                  </div>
-                </div>
-              )}
-
-              {position.spx_profit_target === null && (
-                <div className="text-xs text-muted-foreground italic">
-                  Runner mode - no fixed target
-                </div>
-              )}
-            </div>
-          )}
 
           {isClosed ? (
             <div className="text-sm">
@@ -563,20 +353,6 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
             </div>
           ) : (
             <>
-              <div>
-                <label className="text-xs text-muted-foreground mb-1 block">Mode</label>
-                <Select
-                  value={position.management_mode}
-                  onChange={handleModeChange}
-                  disabled={changing}
-                  className="text-sm"
-                >
-                  {MODES.map(mode => (
-                    <option key={mode} value={mode}>{mode}</option>
-                  ))}
-                </Select>
-              </div>
-
               <Button
                 variant="destructive"
                 size="sm"
@@ -596,6 +372,19 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
                 variant="destructive"
                 onConfirm={handleClose}
                 loading={closing}
+              />
+
+              <SPXTargetStopEditor
+                isOpen={showSPXEditor}
+                onClose={() => setShowSPXEditor(false)}
+                tradeId={position.id}
+                currentPrice={position.current_price || position.entry_price}
+                optionType={position.option_type}
+                currentTarget={position.spx_profit_target}
+                currentStop={position.spx_stop_loss}
+                initialMode={spxEditorMode}
+                onUpdate={() => onClose?.()}
+                entryOptionPrice={position.entry_option_price}
               />
             </>
           )}

@@ -13,7 +13,6 @@ CREATE TABLE IF NOT EXISTS levels (
 );
 CREATE INDEX IF NOT EXISTS idx_levels_lookup ON levels (ticker, name, timestamp DESC);
 
-
 -- Zones (FVGs, order blocks, etc.)
 CREATE TABLE IF NOT EXISTS zones (
     id SERIAL PRIMARY KEY,

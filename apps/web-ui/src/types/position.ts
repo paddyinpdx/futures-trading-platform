@@ -15,6 +15,9 @@ export interface Position {
   entry_gamma: number | null
   current_price?: number
   current_option_price?: number
+  current_delta?: number | null
+  current_iv?: number | null
+  current_gamma?: number | null
   exit_option_price?: number
   exit_iv: number | null
   exit_gamma: number | null

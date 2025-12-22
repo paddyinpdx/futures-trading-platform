@@ -12,7 +12,7 @@ import traceback
 from datetime import datetime, timedelta, time as dt_time, date
 from decimal import Decimal
 from typing import Optional
-from uuid import UUID
+from uuid import UUID, uuid4
 import asyncio
 
 from contextlib import asynccontextmanager
@@ -1012,7 +1012,7 @@ async def get_current_zones(ticker: str = "SPX"):
     query = """
         SELECT
             name as zone_type,
-            'neutral' as direction,
+            name as direction,
             top_price as top,
             bottom_price as bottom,
             timestamp,
@@ -1698,7 +1698,7 @@ async def close_trade_manually(trade_id: str):
     current_time = trading_engine._current_time()
 
     # Get exit quote
-    exit_quote = trading_engine._get_option_quote(
+    exit_quote = await trading_engine._get_option_quote(
         current_price,
         trade["strike"],
         trade["option_type"],
@@ -1767,7 +1767,7 @@ async def close_all_trades_manually():
 
     for trade in trades:
         # Get exit quote
-        exit_quote = trading_engine._get_option_quote(
+        exit_quote = await trading_engine._get_option_quote(
             current_price,
             trade["strike"],
             trade["option_type"],
@@ -1901,16 +1901,22 @@ async def get_open_positions():
         # Get Schwab client for this trade's account
         trade_client = trading_engine.schwab_clients.get(trade.get("schwab_account"))
 
-        # Calculate current option price (uses live data if streaming)
-        quote = trading_engine._get_option_quote(
-            Decimal(str(current_price)),
-            strike,
-            option_type,
-            current_time,
-            trade.get("option_symbol"),
-            trade_client
-        )
-        current_option = float(quote.price)
+        # For simulated/demo trades, just use entry option price (shows at entry state)
+        if trade.get("price_source") == "simulated":
+            # Demo/historical trade: show at entry state with P&L = 0
+            current_option = entry_option
+        else:
+            # Live trade: get current option price from live data
+            # Calculate current option price (uses live data if streaming)
+            quote = await trading_engine._get_option_quote(
+                Decimal(str(current_price)),
+                strike,
+                option_type,
+                current_time,
+                trade.get("option_symbol"),
+                trade_client
+            )
+            current_option = float(quote.price)
 
         _, pnl_pct, pnl_dollars = calculate_pnl(entry_option, current_option, use_decimal=False)
 
@@ -1928,6 +1934,17 @@ async def get_open_positions():
         peak_pnl_dollars = (peak_pnl_pct / 100) * entry_option * 100
         max_drawdown_dollars = (max_drawdown_pct / 100) * entry_option * 100
 
+        # Calculate current Greeks for live trades
+        current_delta = None
+        current_iv = None
+        current_gamma = None
+
+        if trade.get("price_source") != "simulated":
+            # Only calculate for live trades
+            current_delta = float(quote.delta) if hasattr(quote, 'delta') and quote.delta else None
+            current_iv = float(quote.iv) if hasattr(quote, 'iv') and quote.iv else None
+            current_gamma = float(quote.gamma) if hasattr(quote, 'gamma') and quote.gamma else None
+
         positions.append({
             "id": str(trade["id"]),
             "opened_at": trade["opened_at"].isoformat(),
@@ -1943,6 +1960,9 @@ async def get_open_positions():
             "entry_gamma": float(trade["entry_gamma"]) if trade.get("entry_gamma") else None,
             "current_price": current_price,
             "current_option_price": round(current_option, 2),
+            "current_delta": current_delta,
+            "current_iv": current_iv,
+            "current_gamma": current_gamma,
             "exit_iv": None,
             "exit_gamma": None,
             "pnl_pct": round(pnl_pct),
@@ -2169,13 +2189,18 @@ async def get_positions_summary():
         if trade.get("breakeven_triggered", False):
             breakeven_count += 1
 
-        quote = trading_engine._get_option_quote(
-            Decimal(str(current_price)),
-            strike,
-            option_type,
-            current_time
-        )
-        current_option = float(quote.price)
+        # For simulated/demo trades, use entry price (P&L = 0)
+        if trade.get("price_source") == "simulated":
+            current_option = entry_option
+        else:
+            quote = await trading_engine._get_option_quote(
+                Decimal(str(current_price)),
+                strike,
+                option_type,
+                current_time
+            )
+            current_option = float(quote.price)
+
         pnl_dollars = (current_option - entry_option) * 100
         total_pnl_dollars += pnl_dollars
 
@@ -2238,13 +2263,18 @@ async def get_positions_pnl():
         if trade.get("breakeven_triggered", False):
             breakeven_count += 1
 
-        quote = trading_engine._get_option_quote(
-            Decimal(str(current_price)),
-            strike,
-            option_type,
-            current_time
-        )
-        current_option = float(quote.price)
+        # For simulated/demo trades, use entry price (P&L = 0)
+        if trade.get("price_source") == "simulated":
+            current_option = entry_option
+        else:
+            quote = await trading_engine._get_option_quote(
+                Decimal(str(current_price)),
+                strike,
+                option_type,
+                current_time
+            )
+            current_option = float(quote.price)
+
         pnl_dollars = (current_option - entry_option) * 100
         total_pnl_dollars += pnl_dollars
 
@@ -2916,8 +2946,8 @@ async def backtest_day(params: dict):
                 break
         return price
 
-    def get_option_price(underlying, strike, option_type, current_time):
-        quote = trading_engine._get_option_quote(
+    async def get_option_price(underlying, strike, option_type, current_time):
+        quote = await trading_engine._get_option_quote(
             Decimal(str(underlying)),
             Decimal(str(strike)),
             option_type,
@@ -3033,7 +3063,7 @@ async def backtest_day(params: dict):
         opposite_type = "put" if option_type == "call" else "call"
         for trade in open_trades[:]:
             if trade["option_type"] == opposite_type:
-                exit_option = get_option_price(price, trade["strike"], trade["option_type"], current_time)
+                exit_option = await get_option_price(price, trade["strike"], trade["option_type"], current_time)
                 _, pnl_pct, pnl_dollars = calculate_pnl(trade["entry_option"], exit_option, use_decimal=False)
 
                 closed_trades.append({
@@ -3051,7 +3081,7 @@ async def backtest_day(params: dict):
 
         # Open new trade with qualified parameters
         strike = trading_engine.simulator.round_to_strike(Decimal(str(price)))
-        entry_option = get_option_price(price, strike, option_type, current_time)
+        entry_option = await get_option_price(price, strike, option_type, current_time)
 
         trade = {
             "entry_time": signal_time.isoformat(),
@@ -3096,7 +3126,7 @@ async def backtest_day(params: dict):
                         itm_amount = strike - price
 
                     if itm_amount < eod_risk_min_itm:
-                        exit_option = get_option_price(price, strike, option_type, current_time)
+                        exit_option = await get_option_price(price, strike, option_type, current_time)
                         _, pnl_pct, pnl_dollars = calculate_pnl(trade["entry_option"], exit_option, use_decimal=False)
 
                         closed_trades.append({
@@ -3115,7 +3145,7 @@ async def backtest_day(params: dict):
         # Settlement
         if current_time >= trading_engine.market_close:
             for trade in open_trades[:]:
-                exit_option = get_option_price(price, trade["strike"], trade["option_type"],
+                exit_option = await get_option_price(price, trade["strike"], trade["option_type"],
                                                trading_engine.market_close)
                 _, pnl_pct, pnl_dollars = calculate_pnl(trade["entry_option"], exit_option, use_decimal=False)
 
@@ -3135,7 +3165,7 @@ async def backtest_day(params: dict):
 
         # Check stops/targets with trade-specific parameters
         for trade in open_trades[:]:
-            current_option = get_option_price(price, trade["strike"], trade["option_type"], current_time)
+            current_option = await get_option_price(price, trade["strike"], trade["option_type"], current_time)
             _, pnl_pct, _ = calculate_pnl(trade["entry_option"], current_option, use_decimal=False)
 
             if pnl_pct < trade["max_drawdown_pct"]:
@@ -3521,7 +3551,7 @@ async def positions_update_scheduler():
                 open_pnl = 0
                 for trade in open_trades:
                     entry = float(trade["entry_option_price"])
-                    quote = trading_engine._get_option_quote(
+                    quote = await trading_engine._get_option_quote(
                         Decimal(str(current_price)),
                         trade["strike"],
                         trade["option_type"],

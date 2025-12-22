@@ -117,6 +117,26 @@ class KeryxAPI {
     }
   }
 
+  async updateSPXProfitTarget(tradeId: string, spxProfitTarget: number | null): Promise<void> {
+    await this.request(`/trades/${tradeId}/spx-profit-target`, {
+      method: 'PATCH',
+      body: JSON.stringify({ spx_profit_target: spxProfitTarget }),
+    }, true)
+    if (spxProfitTarget === null) {
+      toast.success('SPX profit target removed')
+    } else {
+      toast.success(`SPX profit target set to $${spxProfitTarget.toFixed(2)}`)
+    }
+  }
+
+  async updateSPXStopLoss(tradeId: string, spxStopLoss: number): Promise<void> {
+    await this.request(`/trades/${tradeId}/spx-stop-loss`, {
+      method: 'PATCH',
+      body: JSON.stringify({ spx_stop_loss: spxStopLoss }),
+    }, true)
+    toast.success(`SPX stop loss set to $${spxStopLoss.toFixed(2)}`)
+  }
+
   async openTradeFromAlert(alertId: string): Promise<Trade> {
     return this.request(`/trades/from-alert/${alertId}`, { method: 'POST' })
   }

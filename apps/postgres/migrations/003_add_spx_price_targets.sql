@@ -16,9 +16,15 @@ ALTER TABLE trades
   ADD COLUMN IF NOT EXISTS spx_breakeven_price DECIMAL(10,2);  -- e.g., 6040.00 (only used if breakeven_mode = 'spx_price')
 
 -- Add constraints to ensure valid modes
-ALTER TABLE trades
-  ADD CONSTRAINT IF NOT EXISTS check_target_mode CHECK (target_mode IN ('option_pct', 'spx_price')),
-  ADD CONSTRAINT IF NOT EXISTS check_breakeven_mode CHECK (breakeven_mode IN ('option_pct', 'spx_price'));
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'check_target_mode') THEN
+    ALTER TABLE trades ADD CONSTRAINT check_target_mode CHECK (target_mode IN ('option_pct', 'spx_price'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'check_breakeven_mode') THEN
+    ALTER TABLE trades ADD CONSTRAINT check_breakeven_mode CHECK (breakeven_mode IN ('option_pct', 'spx_price'));
+  END IF;
+END $$;
 
 -- Create index for efficient filtering by mode and status
 CREATE INDEX IF NOT EXISTS idx_trades_target_mode ON trades(target_mode, status);

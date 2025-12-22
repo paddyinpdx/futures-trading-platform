@@ -891,6 +891,85 @@ class TradeManager:
         # Determine price source: 'live' if we have schwab_client and option_symbol, else 'simulated'
         price_source = 'live' if (schwab_client and option_symbol) else 'simulated'
 
+        # For simulated trades, calculate IV and Gamma if missing
+        if price_source == 'simulated' and (not hasattr(quote, 'iv') or not hasattr(quote, 'gamma') or quote.iv is None or quote.gamma is None):
+            try:
+                from decimal import Decimal as D
+                import math
+
+                # Calculate IV and Gamma using Black-Scholes
+                S = float(entry_price)
+                K = float(quote.strike)
+                option_price = float(quote.price)
+                # Assume 0DTE with typical 2.5 hours to expiration for intraday entry
+                T = (150 / (365 * 24 * 60))  # 150 minutes to years
+                r = 0.0
+
+                # Helper functions for Black-Scholes
+                def norm_cdf(x):
+                    return (1.0 + math.erf(x / math.sqrt(2.0))) / 2.0
+
+                def black_scholes_call(S, K, T, r, sigma):
+                    if T <= 0 or sigma <= 0:
+                        return max(S - K, 0)
+                    d1 = (math.log(S / K) + (r + 0.5 * sigma ** 2) * T) / (sigma * math.sqrt(T))
+                    d2 = d1 - sigma * math.sqrt(T)
+                    return S * norm_cdf(d1) - K * math.exp(-r * T) * norm_cdf(d2)
+
+                def calculate_iv(option_price, S, K, T, r, option_type):
+                    """Newton-Raphson to find IV."""
+                    def objective(sigma):
+                        if option_type == 'call':
+                            return black_scholes_call(S, K, T, r, sigma) - option_price
+                        else:
+                            return black_scholes_call(S, K, T, r, sigma) - (option_price + K * math.exp(-r * T) - S)
+
+                    def vega_calc(sigma):
+                        if T <= 0 or sigma <= 0:
+                            return 0.0
+                        d1 = (math.log(S / K) + (r + 0.5 * sigma ** 2) * T) / (sigma * math.sqrt(T))
+                        n_prime_d1 = (1 / math.sqrt(2 * math.pi)) * math.exp(-0.5 * d1 ** 2)
+                        return S * math.sqrt(T) * n_prime_d1
+
+                    sigma = 0.3  # Initial guess
+                    for _ in range(100):
+                        price_diff = objective(sigma)
+                        if abs(price_diff) < 1e-6:
+                            return sigma
+                        v = vega_calc(sigma)
+                        if v == 0:
+                            return None
+                        sigma = sigma - price_diff / v
+                        if sigma <= 0:
+                            sigma = 0.01
+                    return sigma if abs(objective(sigma)) < 0.01 else None
+
+                def calculate_gamma(S, K, T, r, sigma):
+                    """Calculate gamma."""
+                    if T <= 0 or sigma <= 0:
+                        return None
+                    sqrt_T = math.sqrt(T)
+                    d1 = (math.log(S / K) + (r + 0.5 * sigma ** 2) * T) / (sigma * sqrt_T)
+                    n_prime_d1 = (1 / math.sqrt(2 * math.pi)) * math.exp(-0.5 * d1 ** 2)
+                    return n_prime_d1 / (S * sigma * sqrt_T)
+
+                # Calculate IV
+                iv = calculate_iv(option_price, S, K, T, r, option_type)
+
+                if iv and iv > 0 and iv <= 3.0:  # Sanity check
+                    # Calculate Gamma
+                    gamma = calculate_gamma(S, K, T, r, iv)
+
+                    if gamma and gamma > 0:
+                        # Add to quote object
+                        quote.iv = D(str(iv))
+                        quote.gamma = D(str(gamma))
+                        log_info(f"Calculated Greeks for simulation: IV={iv:.4f}, Gamma={gamma:.6f}")
+
+            except Exception as e:
+                log_error(f"Failed to calculate Greeks for simulation: {e}")
+                # Continue without Greeks
+
         # Capture config snapshot for audit trail
         config_snapshot = {
             "profit_target_pct": float(profit_target_pct) if profit_target_pct else None,
@@ -1100,6 +1179,83 @@ class TradeManager:
             exit_quote.price,
             use_decimal=True
         )
+
+        # For simulated trades, calculate IV and Gamma if missing
+        price_source = trade.get("price_source", "schwab")
+        if price_source == 'simulated' and (not hasattr(exit_quote, 'iv') or not hasattr(exit_quote, 'gamma') or exit_quote.iv is None or exit_quote.gamma is None):
+            try:
+                from decimal import Decimal as D
+                import math
+
+                # Calculate IV and Gamma using Black-Scholes
+                S = float(exit_underlying)
+                K = float(trade["strike"])
+                option_price = float(exit_quote.price)
+                option_type = trade["option_type"]
+
+                # Estimate time to expiration at exit
+                # For 0DTE, assume minimal time remaining (e.g., 30 minutes)
+                T = (30 / (365 * 24 * 60))  # 30 minutes to years
+                r = 0.0
+
+                # Helper functions for Black-Scholes
+                def norm_cdf(x):
+                    return (1.0 + math.erf(x / math.sqrt(2.0))) / 2.0
+
+                def black_scholes_call(S, K, T, r, sigma):
+                    if T <= 0 or sigma <= 0:
+                        return max(S - K, 0)
+                    d1 = (math.log(S / K) + (r + 0.5 * sigma ** 2) * T) / (sigma * math.sqrt(T))
+                    d2 = d1 - sigma * math.sqrt(T)
+                    return S * norm_cdf(d1) - K * math.exp(-r * T) * norm_cdf(d2)
+
+                def calculate_iv(option_price, S, K, T, r, option_type):
+                    def objective(sigma):
+                        if option_type == 'call':
+                            return black_scholes_call(S, K, T, r, sigma) - option_price
+                        else:
+                            return black_scholes_call(S, K, T, r, sigma) - (option_price + K * math.exp(-r * T) - S)
+
+                    def vega_calc(sigma):
+                        if T <= 0 or sigma <= 0:
+                            return 0.0
+                        d1 = (math.log(S / K) + (r + 0.5 * sigma ** 2) * T) / (sigma * math.sqrt(T))
+                        n_prime_d1 = (1 / math.sqrt(2 * math.pi)) * math.exp(-0.5 * d1 ** 2)
+                        return S * math.sqrt(T) * n_prime_d1
+
+                    sigma = 0.3  # Initial guess
+                    for _ in range(100):
+                        price_diff = objective(sigma)
+                        if abs(price_diff) < 1e-6:
+                            return sigma
+                        v = vega_calc(sigma)
+                        if v == 0:
+                            return None
+                        sigma = sigma - price_diff / v
+                        if sigma <= 0:
+                            sigma = 0.01
+                    return sigma if abs(objective(sigma)) < 0.01 else None
+
+                def calculate_gamma(S, K, T, r, sigma):
+                    if T <= 0 or sigma <= 0:
+                        return None
+                    sqrt_T = math.sqrt(T)
+                    d1 = (math.log(S / K) + (r + 0.5 * sigma ** 2) * T) / (sigma * sqrt_T)
+                    n_prime_d1 = (1 / math.sqrt(2 * math.pi)) * math.exp(-0.5 * d1 ** 2)
+                    return n_prime_d1 / (S * sigma * sqrt_T)
+
+                # Calculate IV
+                iv = calculate_iv(option_price, S, K, T, r, option_type)
+
+                if iv and iv > 0 and iv <= 3.0:  # Sanity check
+                    gamma = calculate_gamma(S, K, T, r, iv)
+                    if gamma and gamma > 0:
+                        exit_quote.iv = D(str(iv))
+                        exit_quote.gamma = D(str(gamma))
+                        log_info(f"Calculated exit Greeks for simulation: IV={iv:.4f}, Gamma={gamma:.6f}")
+
+            except Exception as e:
+                log_error(f"Failed to calculate exit Greeks for simulation: {e}")
 
         # Get Schwab client for this trade's account
         trade_client = self.schwab_clients.get(trade.get("schwab_account"))
