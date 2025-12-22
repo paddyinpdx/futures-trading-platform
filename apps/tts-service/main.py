@@ -740,7 +740,7 @@ async def handle_signal_alert(message: str, payload: dict) -> dict:
         "source": parsed.get("source"),
         "message": message,
         "direction": parsed.get("direction"),
-        "confidence": parsed.get("confidence", 0),
+        "confidence": parsed.get("confidence") or 0,  # Default to 0 if None (informational alerts)
         "price": parsed.get("price"),
         "alert_type": "signal",
         "icons": icons
@@ -750,8 +750,9 @@ async def handle_signal_alert(message: str, payload: dict) -> dict:
     alert_id = None
     if trading_engine:
         try:
-            # If alert has direction and price, process for potential trade
-            if parsed.get("direction") and parsed.get("price"):
+            # Only process as trade signal if it has confidence (i.e., reversal signals)
+            # Informational alerts (Golden Cross, etc.) have no confidence and are just stored
+            if parsed.get("direction") and parsed.get("price") and parsed.get("confidence") is not None:
                 trade_result = await trading_engine.process_signal(alert)
                 alert_id = trade_result.get("alert_id")
             else:
