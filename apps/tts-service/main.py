@@ -973,6 +973,7 @@ async def startup_event():
 
     # Start schedulers
     asyncio.create_task(eod_scheduler())
+    asyncio.create_task(time_decay_warning_scheduler())
     asyncio.create_task(positions_update_scheduler())
     asyncio.create_task(trade_monitor_scheduler())
     asyncio.create_task(announcement_scheduler())
@@ -3622,6 +3623,35 @@ async def eod_scheduler():
                     report = await trading_engine.generate_daily_report()
                     if trading_engine.config.get("announce_report", True):
                         notify(trading_engine.format_report_for_tts(report))
+            await asyncio.sleep(60)  # Don't trigger again this minute
+
+        await asyncio.sleep(30)
+
+
+async def time_decay_warning_scheduler():
+    """Announce time decay warning 30 minutes before market close (only if open positions)."""
+    while True:
+        now = datetime.now(pytz.timezone("America/Los_Angeles"))
+
+        # Skip on weekends
+        if now.weekday() >= 5:  # Saturday = 5, Sunday = 6
+            await asyncio.sleep(60)
+            continue
+
+        # Warning time: 30 minutes before market close (12:30 PM PT)
+        warning_time = dt_time(12, 30)
+
+        if now.time().hour == warning_time.hour and now.time().minute == warning_time.minute:
+            if trading_engine and db_pool:
+                # Check if there are any open positions
+                open_positions = await db_pool.fetch(
+                    "SELECT id FROM trades WHERE status = 'open'"
+                )
+
+                if open_positions:
+                    log_info("⚠️ Announcing time decay warning (30 min before close)")
+                    notify("Market closes in 30 minutes. Time delay can greatly impact your open positions.")
+
             await asyncio.sleep(60)  # Don't trigger again this minute
 
         await asyncio.sleep(30)

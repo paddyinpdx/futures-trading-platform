@@ -10,12 +10,6 @@ trading:
   # Multi-account configuration
   # Each account has its own default ticker and Schwab account hash
   accounts:
-    - name: "Demo"
-      type: "demo"
-      account_hash: null  # No real account = never places real orders (safety-first)
-      default_ticker: "SPX"
-      enabled: true
-
     - name: "Brokerage"
       type: "brokerage"
       account_hash: "${SCHWAB_ACCOUNT_BROKERAGE}"  # From environment variable
@@ -29,7 +23,7 @@ trading:
       enabled: true
 
   # Active account for auto-trading (webhook alerts use this account)
-  active_account: "Demo"
+  active_account: "Brokerage"
 
   # Ticker symbol mapping for Schwab API
   ticker_config:
@@ -81,8 +75,6 @@ trading:
         mode: "option_pct"  # Breakeven mode (option_pct or spx_price)
       trailing:
         enabled: false
-      time_decay:
-        enabled: false
 
     # Let winners run - no fixed target, breakeven protection
     runner:
@@ -106,10 +98,6 @@ trading:
         lock_offset: 0         # Lock at entry price
       trailing:
         enabled: false
-      time_decay:
-        enabled: true
-        start_minutes: 30      # Start tightening 30 min before close
-        final_stop_pct: 10     # Tighten stop to 10% at close
 
     # Trail profits - lock in gains as they grow
     trailing:
@@ -134,10 +122,6 @@ trading:
         enabled: true
         trigger_pct: 30   # Start trailing after 30% profit
         trail_pct: 15     # Always trail 15% behind peak
-      time_decay:
-        enabled: true
-        start_minutes: 30
-        final_stop_pct: 10
 
     # Aggressive - tight stops, trail everything
     aggressive:
@@ -162,10 +146,6 @@ trading:
         enabled: true
         trigger_pct: 25
         trail_pct: 10
-      time_decay:
-        enabled: true
-        start_minutes: 45
-        final_stop_pct: 5
 
   # 0DTE option simulation parameters
   simulation:

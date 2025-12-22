@@ -45,12 +45,24 @@ function formatExitReason(reason: string): string {
     .join(' ')
 }
 
+// Helper function to calculate minutes until market close (4 PM ET)
+function getMinutesToClose(): number {
+  const now = new Date()
+  const et = new Date(now.toLocaleString('en-US', { timeZone: 'America/New_York' }))
+  const marketClose = new Date(et)
+  marketClose.setHours(16, 0, 0, 0) // 4 PM ET
+
+  const diffMs = marketClose.getTime() - et.getTime()
+  return Math.floor(diffMs / (1000 * 60))
+}
+
 export function PositionCard({ position, onClose, isClosed = false }: PositionCardProps) {
   const [showCloseConfirm, setShowCloseConfirm] = useState(false)
   const [closing, setClosing] = useState(false)
   const [showSPXEditor, setShowSPXEditor] = useState(false)
   const [spxEditorMode, setSPXEditorMode] = useState<'target' | 'stop'>('target')
   const [priceAge, setPriceAge] = useState(0)
+  const [minutesToClose, setMinutesToClose] = useState(getMinutesToClose())
 
   // Update price age every second for open positions
   useEffect(() => {
@@ -70,6 +82,20 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
 
     return () => clearInterval(interval)
   }, [isClosed, position.price_updated_at])
+
+  // Update minutes to close every minute for open positions
+  useEffect(() => {
+    if (isClosed) return
+
+    const updateMinutes = () => {
+      setMinutesToClose(getMinutesToClose())
+    }
+
+    // Update every minute
+    const interval = setInterval(updateMinutes, 60000)
+
+    return () => clearInterval(interval)
+  }, [isClosed])
 
   // Format price age as friendly duration
   const formatPriceAge = (seconds: number): string => {
@@ -163,6 +189,25 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
             <span className="text-xs px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-500 border border-blue-500/20">
               BE
             </span>
+          )}
+          {!isClosed && minutesToClose >= 0 && minutesToClose <= 30 && (
+            <TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="text-xs px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/40 font-semibold flex items-center gap-1 cursor-help">
+                    <AlertTriangle size={12} />
+                    TIME DECAY
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent>
+                  <p className="text-xs">
+                    {minutesToClose} minute{minutesToClose !== 1 ? 's' : ''} until market close
+                    <br />
+                    <span className="font-semibold">Options lose value rapidly near expiration</span>
+                  </p>
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
           )}
           <DirectionBadge direction={direction} />
         </div>

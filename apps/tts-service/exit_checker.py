@@ -38,7 +38,7 @@ def check_exit_conditions(
         peak_pnl_pct: Peak P&L percentage achieved
         profit_target: Target profit percentage (None = no fixed target)
         stop_loss: Stop loss percentage
-        mode_config: Mode configuration dict with breakeven, trailing, time_decay settings
+        mode_config: Mode configuration dict with breakeven, trailing settings
         breakeven_triggered: Whether breakeven has already been triggered
         minutes_to_close: Minutes until market close
         num_open_trades: Number of open trades (for scale out logic)
@@ -69,18 +69,6 @@ def check_exit_conditions(
     if trail_enabled and peak_pnl_pct >= trail_trigger:
         trailing_stop = peak_pnl_pct - trail_pct
 
-    # === TIME DECAY GUARD ===
-    time_config = mode_config.get("time_decay", {})
-    time_enabled = time_config.get("enabled", False)
-    time_start = time_config.get("start_minutes", 30)
-    time_final_stop = time_config.get("final_stop_pct", 10)
-
-    time_adjusted_stop = None
-    if time_enabled and minutes_to_close <= time_start:
-        # Linear interpolation from current stop to final stop
-        progress = 1 - (minutes_to_close / time_start)  # 0 at start, 1 at close
-        time_adjusted_stop = stop_loss - (stop_loss - time_final_stop) * progress
-
     # === DETERMINE EFFECTIVE STOP ===
     effective_stop = -stop_loss  # Default
 
@@ -89,11 +77,6 @@ def check_exit_conditions(
 
     if trailing_stop is not None and trailing_stop > effective_stop:
         effective_stop = trailing_stop
-
-    if time_adjusted_stop is not None:
-        time_stop_value = -time_adjusted_stop
-        if time_stop_value > effective_stop:
-            effective_stop = time_stop_value
 
     # === CHECK EXIT CONDITIONS ===
     exit_reason = None
@@ -109,10 +92,6 @@ def check_exit_conditions(
     # Check trailing stop
     elif trailing_stop is not None and pnl_pct <= trailing_stop:
         exit_reason = "trailing_stop"
-
-    # Check time decay stop
-    elif time_adjusted_stop is not None and pnl_pct <= -time_adjusted_stop:
-        exit_reason = "time_decay"
 
     # Check breakeven stop
     elif be_enabled and breakeven_triggered and pnl_pct <= -be_lock:

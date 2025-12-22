@@ -637,17 +637,6 @@ class TradeManager:
                     if pnl_pct <= trailing_stop:
                         exit_reason = "trailing_stop"
 
-        # Time decay stops still use option % (protect against decay)
-        if exit_reason is None:
-            time_decay_config = mode_config.get("time_decay", {})
-            if time_decay_config.get("enabled"):
-                start_minutes = time_decay_config.get("start_minutes", 30)
-                final_stop_pct = time_decay_config.get("final_stop_pct", 10)
-
-                if minutes_to_close <= start_minutes:
-                    if pnl_pct <= final_stop_pct:
-                        exit_reason = "time_decay"
-
         return ExitCheckResult(
             should_exit=exit_reason is not None,
             exit_reason=exit_reason,
@@ -1601,7 +1590,6 @@ class TradeManager:
             "stop_loss": "stop loss",
             "breakeven": "break even stop",
             "trailing_stop": "trailing stop",
-            "time_decay": "time decay stop",
             "eod_close": "end of day",
             "eod_risk": "E O D risk close",
             "settlement": "settlement",

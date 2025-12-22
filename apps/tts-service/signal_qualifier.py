@@ -157,15 +157,15 @@ class SignalQualifier:
             # Signal qualification disabled - pass through with defaults
             return SignalQualificationResult(
                 action="trade",
-                confidence=signal.get("confidence", 50),
-                original_confidence=signal.get("confidence", 50),
+                confidence=signal.get("confidence") or 50,
+                original_confidence=signal.get("confidence") or 50,
                 stop_loss_pct=config.get("stop_loss_pct", 30),
                 profit_target_pct=config.get("profit_target_pct", 50),
                 tags=["qualification_disabled"]
             )
 
         direction = signal.get("direction", "").lower()
-        original_confidence = signal.get("confidence", 50)
+        original_confidence = signal.get("confidence") or 50
         confidence = original_confidence
         tags = []
 
