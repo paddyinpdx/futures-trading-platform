@@ -247,7 +247,17 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
               </div>
             </div>
             <div>
-              <p className="text-muted-foreground">Strike</p>
+              <p className="text-muted-foreground flex items-center gap-1">
+                Strike
+                {!isClosed && position.current_price && (
+                  (position.option_type === 'call' && position.current_price > position.strike) ||
+                  (position.option_type === 'put' && position.current_price < position.strike)
+                ) && (
+                  <span className="px-1.5 py-0.5 text-xs font-semibold bg-green-500/20 text-green-600 dark:text-green-400 border border-green-500/30 rounded">
+                    ITM
+                  </span>
+                )}
+              </p>
               <p className="font-medium">${formatPrice(position.strike)}</p>
             </div>
             <div>
