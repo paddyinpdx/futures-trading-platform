@@ -2303,11 +2303,17 @@ async def get_positions_summary():
         if trade.get("price_source") == "simulated":
             current_option = entry_option
         else:
+            # Get the Schwab client for this trade's account
+            account_name = trade.get("schwab_account", "Demo")
+            trade_client = schwab_clients.get(account_name)
+
             quote = await trading_engine._get_option_quote(
                 Decimal(str(current_price)),
                 strike,
                 option_type,
-                current_time
+                current_time,
+                option_symbol=trade.get("option_symbol"),
+                schwab_client=trade_client
             )
             current_option = float(quote.price)
 
@@ -2377,11 +2383,17 @@ async def get_positions_pnl():
         if trade.get("price_source") == "simulated":
             current_option = entry_option
         else:
+            # Get the Schwab client for this trade's account
+            account_name = trade.get("schwab_account", "Demo")
+            trade_client = schwab_clients.get(account_name)
+
             quote = await trading_engine._get_option_quote(
                 Decimal(str(current_price)),
                 strike,
                 option_type,
-                current_time
+                current_time,
+                option_symbol=trade.get("option_symbol"),
+                schwab_client=trade_client
             )
             current_option = float(quote.price)
 
