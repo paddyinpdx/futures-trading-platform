@@ -557,6 +557,18 @@ export function Trades() {
                     Close Position
                   </Button>
                 )}
+
+                {/* Trade ID in lower right corner */}
+                <div
+                  className="absolute bottom-3 right-4 text-[10px] text-muted-foreground/60 cursor-pointer hover:text-muted-foreground transition-colors"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    navigator.clipboard.writeText(selectedTrade.id)
+                  }}
+                  title="Click to copy full ID"
+                >
+                  ID: {selectedTrade.id.substring(0, 8)}
+                </div>
               </CardContent>
             </Card>
           ) : (
