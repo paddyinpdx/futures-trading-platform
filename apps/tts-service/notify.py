@@ -11,7 +11,7 @@ import time
 
 logger = logging.getLogger("keryx.notify")
 
-WEBHOOK_URL = "http://localhost:8000/webhook/alert"
+WEBHOOK_URL = "http://localhost:8000/tts/announce"  # Use announce endpoint (no database storage)
 
 
 class _NotificationThrottler:

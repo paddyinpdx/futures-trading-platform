@@ -25,10 +25,9 @@ const isToday = (timestamp: string) => {
   )
 }
 
-// Helper to check if alert is from TradingView
-const isTradingViewAlert = (alert: Alert) => {
-  // Filter out system messages and non-TradingView alerts
-  if (!alert.source || alert.source.toLowerCase() === 'system') return false
+// Helper to filter out unwanted system alerts
+const shouldShowAlert = (alert: Alert) => {
+  // Only filter out specific system messages, keep everything else
   if (alert.message?.includes('No trades completed today')) return false
   if (alert.message?.includes('EOD triggered')) return false
   return true
@@ -51,8 +50,8 @@ export const useAlertsStore = create<AlertsStore>((set, get) => ({
       const limit = dateRange ? 500 : 100
       const alerts = await api.getAlerts(limit, 0, undefined)
 
-      // Filter out non-TradingView alerts
-      let tradingViewAlerts = alerts.filter(isTradingViewAlert)
+      // Filter out unwanted system alerts
+      let filteredAlerts = alerts.filter(shouldShowAlert)
 
       // Filter by date range if specified, otherwise filter to today only
       if (dateRange) {
@@ -60,24 +59,24 @@ export const useAlertsStore = create<AlertsStore>((set, get) => ({
         const end = new Date(dateRange.end)
         end.setHours(23, 59, 59, 999) // End of day
 
-        tradingViewAlerts = tradingViewAlerts.filter((alert) => {
+        filteredAlerts = filteredAlerts.filter((alert) => {
           const alertDate = new Date(alert.timestamp)
           return alertDate >= start && alertDate <= end
         })
       } else {
         // Default: only show today's alerts
-        tradingViewAlerts = tradingViewAlerts.filter((alert) => isToday(alert.timestamp))
+        filteredAlerts = filteredAlerts.filter((alert) => isToday(alert.timestamp))
       }
 
-      set({ alerts: tradingViewAlerts, loading: false })
+      set({ alerts: filteredAlerts, loading: false })
     } catch (error) {
       set({ error: (error as Error).message, loading: false })
     }
   },
 
   addAlert: (alert) => {
-    // Only add TradingView alerts
-    if (!isTradingViewAlert(alert)) return
+    // Filter out unwanted system alerts
+    if (!shouldShowAlert(alert)) return
 
     set((state) => ({
       alerts: [alert, ...state.alerts]
@@ -90,6 +89,11 @@ export const useAlertsStore = create<AlertsStore>((set, get) => ({
 
   getTodayAlertsCount: () => {
     const { alerts } = get()
-    return alerts.filter((alert) => isToday(alert.timestamp)).length
+    // Only count tradeable alerts (with confidence > 0)
+    return alerts.filter((alert) =>
+      isToday(alert.timestamp) &&
+      alert.confidence != null &&
+      alert.confidence > 0
+    ).length
   },
 }))

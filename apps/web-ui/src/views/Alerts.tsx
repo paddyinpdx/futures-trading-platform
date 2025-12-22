@@ -7,12 +7,14 @@ import { Info } from 'lucide-react'
 
 export function Alerts() {
   const { alerts, loading, dateRange, fetchAlerts } = useAlertsStore()
-  const [searchText, setSearchText] = useState('')
+  // Separate search states for each section
+  const [tradeableSearchText, setTradeableSearchText] = useState('')
+  const [informationalSearchText, setInformationalSearchText] = useState('')
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [indicatorVersions, setIndicatorVersions] = useState<Array<{ indicator_version: string; indicator_settings: string; count: number }>>([])
   const [selectedVersion, setSelectedVersion] = useState<string>('all')
-  const [minConfidence, setMinConfidence] = useState<number>(60)
+  const [minConfidence, setMinConfidence] = useState<number>(0)
   const [selectedDirections, setSelectedDirections] = useState<string[]>(['bullish', 'bearish'])
 
   useEffect(() => {
@@ -23,10 +25,6 @@ export function Alerts() {
     // Fetch indicator versions
     api.getIndicatorVersions('reversals').then((versions) => {
       setIndicatorVersions(versions)
-      // Auto-select the latest version (first in the list)
-      if (versions.length > 0 && selectedVersion === 'all') {
-        setSelectedVersion(versions[0].indicator_version)
-      }
     }).catch((err) => {
       console.error('Failed to fetch indicator versions:', err)
     })
@@ -39,8 +37,6 @@ export function Alerts() {
     }
   }, [selectedVersion])
 
-  // Determine if filters are active
-  const hasActiveFilters = searchText.trim() !== '' || minConfidence > 0 || selectedDirections.length < 2 || selectedVersion !== ''
   const hasDateRange = dateRange !== null
 
   const handleLoadDateRange = () => {
@@ -65,10 +61,15 @@ export function Alerts() {
 
   const selectedVersionData = indicatorVersions.find((v) => v.indicator_version === selectedVersion)
 
-  const filteredAlerts = alerts.filter((alert) => {
+  // Split alerts into two groups: with confidence > 0 (tradeable) and others (informational)
+  const tradeableAlerts = alerts.filter((alert) => alert.confidence != null && alert.confidence > 0)
+  const informationalAlerts = alerts.filter((alert) => alert.confidence == null || alert.confidence === 0)
+
+  // Filter tradeable alerts (with all filters)
+  const filteredTradeableAlerts = tradeableAlerts.filter((alert) => {
     // Apply search filter
-    if (searchText) {
-      const searchLower = searchText.toLowerCase()
+    if (tradeableSearchText) {
+      const searchLower = tradeableSearchText.toLowerCase()
       const matchesSearch =
         alert.message?.toLowerCase().includes(searchLower) ||
         alert.ticker?.toLowerCase().includes(searchLower) ||
@@ -94,11 +95,29 @@ export function Alerts() {
     return true
   })
 
+  // Filter informational alerts (only search filter)
+  const filteredInformationalAlerts = informationalAlerts.filter((alert) => {
+    // Apply search filter
+    if (informationalSearchText) {
+      const searchLower = informationalSearchText.toLowerCase()
+      const matchesSearch =
+        alert.message?.toLowerCase().includes(searchLower) ||
+        alert.ticker?.toLowerCase().includes(searchLower) ||
+        alert.source?.toLowerCase().includes(searchLower)
+      if (!matchesSearch) return false
+    }
+
+    return true
+  })
+
+  // Determine if filters are active for tradeable alerts
+  const hasActiveFilters = tradeableSearchText.trim() !== '' || minConfidence > 0 || selectedDirections.length < 2 || selectedVersion !== 'all'
+
   return (
-    <div className="space-y-4">
-      {/* Header */}
+    <div className="space-y-6">
+      {/* Header with Date Range Controls */}
       <div className="flex items-center justify-between">
-        <h2 className="text-2xl font-bold">{hasDateRange ? 'Historical Alerts' : "Today's Alerts"}</h2>
+        <h2 className="text-2xl font-bold">Alerts</h2>
 
         {/* Historical Alerts Date Range */}
         <div className="flex items-center gap-3">
@@ -138,14 +157,20 @@ export function Alerts() {
         </div>
       </div>
 
-      {/* Filter Row */}
-      <div className="flex items-center gap-4 flex-wrap">
+      {/* SECTION 1: Trade Trigger Alerts */}
+      <div className="space-y-4">
+        <h3 className="text-xl font-semibold">
+          {hasDateRange ? 'Historical' : "Today's"} Trade Trigger Alerts
+        </h3>
+
+        {/* Filter Row for Trade Trigger Alerts */}
+        <div className="flex items-center gap-4 flex-wrap">
           {/* Text Filter */}
           <input
             type="text"
             placeholder="Filter by text (e.g., MES)..."
-            value={searchText}
-            onChange={(e) => setSearchText(e.target.value)}
+            value={tradeableSearchText}
+            onChange={(e) => setTradeableSearchText(e.target.value)}
             className="px-3 py-2 bg-card border border-border rounded-md text-sm w-64"
           />
 
@@ -244,42 +269,84 @@ export function Alerts() {
           </div>
         </div>
 
-      {loading && alerts.length === 0 ? (
-        <Card>
-          <CardContent className="flex items-center justify-center h-32">
-            <p className="text-muted-foreground">Loading alerts...</p>
-          </CardContent>
-        </Card>
-      ) : filteredAlerts.length === 0 ? (
-        <Card>
-          <CardContent className="flex flex-col items-center justify-center h-40 gap-2">
-            <p className="text-lg text-muted-foreground text-center">
-              {(() => {
-                if (hasDateRange && hasActiveFilters) {
-                  return 'No alerts from your selected date range match your filters'
-                } else if (hasDateRange) {
-                  return 'No alerts from your selected date range'
-                } else if (hasActiveFilters) {
-                  return 'No alerts from today match your filters'
-                } else {
-                  return 'There are no alerts (yet) today.'
-                }
-              })()}
-            </p>
-            {!hasDateRange && !hasActiveFilters && (
-              <p className="text-sm text-muted-foreground/70 text-center">
-                Alerts from TradingView will appear here when they arrive.
+        {/* Trade Trigger Alerts List */}
+        {loading && alerts.length === 0 ? (
+          <Card>
+            <CardContent className="flex items-center justify-center h-32">
+              <p className="text-muted-foreground">Loading alerts...</p>
+            </CardContent>
+          </Card>
+        ) : filteredTradeableAlerts.length === 0 ? (
+          <Card>
+            <CardContent className="flex flex-col items-center justify-center h-32 gap-2">
+              <p className="text-lg text-muted-foreground text-center">
+                {(() => {
+                  if (hasDateRange && hasActiveFilters) {
+                    return 'No trade trigger alerts from your selected date range match your filters'
+                  } else if (hasDateRange) {
+                    return 'No trade trigger alerts from your selected date range'
+                  } else if (hasActiveFilters) {
+                    return 'No trade trigger alerts from today match your filters'
+                  } else {
+                    return 'There are no trade trigger alerts (yet) today.'
+                  }
+                })()}
               </p>
-            )}
-          </CardContent>
-        </Card>
-      ) : (
-        <div className="space-y-2">
-          {filteredAlerts.map((alert) => (
-            <AlertCard key={alert.id} alert={alert} />
-          ))}
+            </CardContent>
+          </Card>
+        ) : (
+          <div className="space-y-2">
+            {filteredTradeableAlerts.map((alert) => (
+              <AlertCard key={alert.id} alert={alert} />
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* SECTION 2: Other Alerts */}
+      <div className="space-y-4 border-t pt-6">
+        <h3 className="text-xl font-semibold">
+          {hasDateRange ? 'Historical' : "Today's"} Other Alerts
+        </h3>
+
+        {/* Filter Row for Other Alerts (just search) */}
+        <div className="flex items-center gap-4">
+          <input
+            type="text"
+            placeholder="Filter by text (e.g., MES)..."
+            value={informationalSearchText}
+            onChange={(e) => setInformationalSearchText(e.target.value)}
+            className="px-3 py-2 bg-card border border-border rounded-md text-sm w-64"
+          />
         </div>
-      )}
+
+        {/* Other Alerts List */}
+        {loading && alerts.length === 0 ? (
+          <Card>
+            <CardContent className="flex items-center justify-center h-32">
+              <p className="text-muted-foreground">Loading alerts...</p>
+            </CardContent>
+          </Card>
+        ) : filteredInformationalAlerts.length === 0 ? (
+          <Card>
+            <CardContent className="flex flex-col items-center justify-center h-32 gap-2">
+              <p className="text-lg text-muted-foreground text-center">
+                {informationalSearchText.trim() !== ''
+                  ? 'No other alerts match your search'
+                  : hasDateRange
+                  ? 'No other alerts from your selected date range'
+                  : 'There are no other alerts (yet) today.'}
+              </p>
+            </CardContent>
+          </Card>
+        ) : (
+          <div className="space-y-2">
+            {filteredInformationalAlerts.map((alert) => (
+              <AlertCard key={alert.id} alert={alert} />
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   )
 }

@@ -600,6 +600,33 @@ async def receive_tradingview_alert(request: Request):
         return await handle_signal_alert(message, payload)
 
 
+# --- Announcement Endpoint (no database storage) ---
+@app.post("/tts/announce")
+async def announce(request: Request):
+    """
+    TTS announcement endpoint for internal notifications.
+    Does NOT store to database - use for scheduled announcements, status updates, etc.
+    """
+    try:
+        payload = await request.json()
+    except json.JSONDecodeError:
+        payload = {"message": (await request.body()).decode("utf-8")}
+
+    message = payload.get("message", "")
+    if not message:
+        return {"status": "error", "message": "No message provided"}
+
+    voice = payload.get("voice", DEFAULT_VOICE)
+    icons = payload.get("icons", ICON_INFO)
+
+    log_info(f"Announcement: {message}", icons)
+
+    # Broadcast TTS without storing to database
+    asyncio.create_task(process_and_broadcast_alert(message, voice, icons))
+
+    return {"status": "ok", "action": "announced"}
+
+
 """
 Updated handle_data_alert() for main.py
 
