@@ -362,6 +362,19 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
                         ) : null
                       })()}
                     </span>
+                  ) : isClosed && position.entry_delta ? (
+                    <span className="flex items-center gap-1">
+                      {position.entry_delta.toFixed(3)}
+                      {position.entry_delta && (() => {
+                        const finalDelta = position.option_type === 'call' ? 1.0 : -1.0
+                        const changePct = ((finalDelta - position.entry_delta) / Math.abs(position.entry_delta)) * 100
+                        return (
+                          <span className={`text-xs ${changePct > 0 ? 'text-green-500' : 'text-red-500'}`}>
+                            {changePct > 0 ? '+' : ''}{changePct.toFixed(1)}%
+                          </span>
+                        )
+                      })()}
+                    </span>
                   ) : position.entry_delta ? (
                     position.entry_delta.toFixed(3)
                   ) : (
@@ -374,7 +387,7 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
                 <p className="font-medium">
                   {!isClosed && position.current_iv ? (
                     <span className="flex items-center gap-1">
-                      {(position.current_iv * 100).toFixed(1)}%
+                      {position.current_iv.toFixed(1)}%
                       {position.entry_iv && position.current_iv && (() => {
                         const changePct = ((position.current_iv - position.entry_iv) / position.entry_iv) * 100
                         return changePct !== 0 ? (
@@ -384,10 +397,22 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
                         ) : null
                       })()}
                     </span>
+                  ) : isClosed && position.exit_iv && position.entry_iv ? (
+                    <span className="flex items-center gap-1">
+                      {position.exit_iv.toFixed(1)}%
+                      {(() => {
+                        const changePct = ((position.exit_iv - position.entry_iv) / position.entry_iv) * 100
+                        return (
+                          <span className={`text-xs ${changePct > 0 ? 'text-green-500' : 'text-red-500'}`}>
+                            {changePct > 0 ? '+' : ''}{changePct.toFixed(1)}%
+                          </span>
+                        )
+                      })()}
+                    </span>
                   ) : isClosed && position.exit_iv ? (
-                    <span>{(position.exit_iv * 100).toFixed(1)}%</span>
+                    <span>{position.exit_iv.toFixed(1)}%</span>
                   ) : position.entry_iv ? (
-                    `${(position.entry_iv * 100).toFixed(1)}%`
+                    `${position.entry_iv.toFixed(1)}%`
                   ) : (
                     'N/A'
                   )}
@@ -406,6 +431,18 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
                             {changePct > 0 ? '+' : ''}{changePct.toFixed(1)}%
                           </span>
                         ) : null
+                      })()}
+                    </span>
+                  ) : isClosed && position.exit_gamma && position.entry_gamma ? (
+                    <span className="flex items-center gap-1">
+                      {position.exit_gamma.toFixed(4)}
+                      {(() => {
+                        const changePct = ((position.exit_gamma - position.entry_gamma) / position.entry_gamma) * 100
+                        return (
+                          <span className={`text-xs ${changePct > 0 ? 'text-green-500' : 'text-red-500'}`}>
+                            {changePct > 0 ? '+' : ''}{changePct.toFixed(1)}%
+                          </span>
+                        )
                       })()}
                     </span>
                   ) : isClosed && position.exit_gamma ? (

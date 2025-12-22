@@ -455,7 +455,7 @@ export function Trades() {
                     <div>
                       <div className="text-muted-foreground">IV</div>
                       <div className="font-medium">
-                        {selectedTrade.entry_iv ? `${(selectedTrade.entry_iv * 100).toFixed(1)}%` : 'N/A'}
+                        {selectedTrade.entry_iv ? `${selectedTrade.entry_iv.toFixed(1)}%` : 'N/A'}
                       </div>
                     </div>
                     <div>
@@ -467,7 +467,22 @@ export function Trades() {
                     <div>
                       <div className="text-muted-foreground">Delta</div>
                       <div className="font-medium">
-                        {selectedTrade.entry_delta ? selectedTrade.entry_delta.toFixed(3) : 'N/A'}
+                        {selectedTrade.entry_delta ? (
+                          <span className="flex items-center gap-1">
+                            {selectedTrade.entry_delta.toFixed(3)}
+                            {selectedTrade.closed_at && (() => {
+                              const finalDelta = selectedTrade.option_type === 'call' ? 1.0 : -1.0
+                              const changePct = ((finalDelta - selectedTrade.entry_delta) / Math.abs(selectedTrade.entry_delta)) * 100
+                              return (
+                                <span className={`text-xs ${changePct > 0 ? 'text-green-500' : 'text-red-500'}`}>
+                                  {changePct > 0 ? '+' : ''}{changePct.toFixed(1)}%
+                                </span>
+                              )
+                            })()}
+                          </span>
+                        ) : (
+                          'N/A'
+                        )}
                       </div>
                     </div>
                   </div>
@@ -481,13 +496,39 @@ export function Trades() {
                       <div>
                         <div className="text-muted-foreground">Option Price</div>
                         <div className="font-medium">
-                          ${formatPrice(selectedTrade.exit_option_price ?? 0)}
+                          {selectedTrade.exit_option_price && selectedTrade.entry_option_price ? (
+                            <span className="flex items-center gap-1">
+                              ${formatPrice(selectedTrade.exit_option_price)}
+                              <span className={`text-xs ${
+                                selectedTrade.exit_option_price > selectedTrade.entry_option_price ? 'text-green-500' : 'text-red-500'
+                              }`}>
+                                {selectedTrade.exit_option_price > selectedTrade.entry_option_price ? '+' : ''}
+                                {(((selectedTrade.exit_option_price - selectedTrade.entry_option_price) / selectedTrade.entry_option_price) * 100).toFixed(1)}%
+                              </span>
+                            </span>
+                          ) : (
+                            `$${formatPrice(selectedTrade.exit_option_price ?? 0)}`
+                          )}
                         </div>
                       </div>
                       <div>
                         <div className="text-muted-foreground">Underlying Price</div>
                         <div className="font-medium">
-                          {selectedTrade.exit_price ? `$${formatPrice(selectedTrade.exit_price)}` : 'N/A'}
+                          {selectedTrade.exit_price && selectedTrade.entry_price ? (
+                            <span className="flex items-center gap-1">
+                              ${formatPrice(selectedTrade.exit_price)}
+                              <span className={`text-xs ${
+                                selectedTrade.exit_price > selectedTrade.entry_price ? 'text-green-500' : 'text-red-500'
+                              }`}>
+                                {selectedTrade.exit_price > selectedTrade.entry_price ? '+' : ''}
+                                {(((selectedTrade.exit_price - selectedTrade.entry_price) / selectedTrade.entry_price) * 100).toFixed(1)}%
+                              </span>
+                            </span>
+                          ) : selectedTrade.exit_price ? (
+                            `$${formatPrice(selectedTrade.exit_price)}`
+                          ) : (
+                            'N/A'
+                          )}
                         </div>
                       </div>
                       <div>
@@ -503,13 +544,41 @@ export function Trades() {
                       <div>
                         <div className="text-muted-foreground">IV</div>
                         <div className="font-medium">
-                          {selectedTrade.exit_iv ? `${(selectedTrade.exit_iv * 100).toFixed(1)}%` : 'N/A'}
+                          {selectedTrade.exit_iv && selectedTrade.entry_iv ? (
+                            <span className="flex items-center gap-1">
+                              {selectedTrade.exit_iv.toFixed(1)}%
+                              <span className={`text-xs ${
+                                selectedTrade.exit_iv > selectedTrade.entry_iv ? 'text-green-500' : 'text-red-500'
+                              }`}>
+                                {selectedTrade.exit_iv > selectedTrade.entry_iv ? '+' : ''}
+                                {(((selectedTrade.exit_iv - selectedTrade.entry_iv) / selectedTrade.entry_iv) * 100).toFixed(1)}%
+                              </span>
+                            </span>
+                          ) : selectedTrade.exit_iv ? (
+                            `${selectedTrade.exit_iv.toFixed(1)}%`
+                          ) : (
+                            'N/A'
+                          )}
                         </div>
                       </div>
                       <div>
                         <div className="text-muted-foreground">Gamma</div>
                         <div className="font-medium">
-                          {selectedTrade.exit_gamma ? selectedTrade.exit_gamma.toFixed(4) : 'N/A'}
+                          {selectedTrade.exit_gamma && selectedTrade.entry_gamma ? (
+                            <span className="flex items-center gap-1">
+                              {selectedTrade.exit_gamma.toFixed(4)}
+                              <span className={`text-xs ${
+                                selectedTrade.exit_gamma > selectedTrade.entry_gamma ? 'text-green-500' : 'text-red-500'
+                              }`}>
+                                {selectedTrade.exit_gamma > selectedTrade.entry_gamma ? '+' : ''}
+                                {(((selectedTrade.exit_gamma - selectedTrade.entry_gamma) / selectedTrade.entry_gamma) * 100).toFixed(1)}%
+                              </span>
+                            </span>
+                          ) : selectedTrade.exit_gamma ? (
+                            selectedTrade.exit_gamma.toFixed(4)
+                          ) : (
+                            'N/A'
+                          )}
                         </div>
                       </div>
                     </div>
