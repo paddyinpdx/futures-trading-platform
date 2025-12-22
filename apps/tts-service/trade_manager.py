@@ -658,7 +658,8 @@ class TradeManager:
             should_exit=exit_reason is not None,
             exit_reason=exit_reason,
             breakeven_just_triggered=breakeven_just_triggered,
-            effective_stop=float(effective_stop) if effective_stop else 0
+            effective_stop=float(effective_stop) if effective_stop else 0,
+            trailing_stop=None  # Not implemented for SPX price mode yet
         )
 
     async def process_signal(self, alert: dict, simulation_timestamp: datetime = None) -> dict:
