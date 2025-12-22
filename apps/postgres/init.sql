@@ -202,17 +202,6 @@ CREATE TABLE IF NOT EXISTS daily_reports (
 );
 
 
--- Price snapshots for outcome tracking
-CREATE TABLE IF NOT EXISTS price_snapshots (
-    id SERIAL PRIMARY KEY,
-    timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    ticker VARCHAR(20) NOT NULL,
-    price DECIMAL(10,2) NOT NULL,
-    source VARCHAR(20) DEFAULT 'indicator'
-);
-CREATE INDEX IF NOT EXISTS idx_price_snapshots ON price_snapshots (ticker, timestamp DESC);
-
-
 -- Confirm initialization
 DO $$
 BEGIN

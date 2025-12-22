@@ -498,12 +498,6 @@ class TradeManager:
             VALUES ($1, $2, $3, $4, $5)
         """, ticker, name, Decimal(str(price)), source, display_name)
 
-    async def store_price_snapshot(self, ticker: str, price: float, source: str = "indicator"):
-        """Store price snapshot for outcome tracking."""
-        await self.db.execute("""
-            INSERT INTO price_snapshots (ticker, price, source)
-            VALUES ($1, $2, $3)
-        """, ticker, Decimal(str(price)), source)
 
     async def store_zone(self, ticker: str, zone_type: str, top: float, bottom: float, source: str = None):
         """Store a new FVG zone if it doesn't already exist."""
@@ -1296,6 +1290,16 @@ class TradeManager:
         # Get Schwab client for this trade's account
         trade_client = self.schwab_clients.get(trade.get("schwab_account"))
 
+        # Update max drawdown if final P&L is worse than previous drawdown
+        current_drawdown = float(trade.get("max_drawdown_pct") or 0)
+        final_pnl_pct = float(option_pnl_pct)
+
+        # If final P&L is negative and worse than current drawdown, update it
+        if final_pnl_pct < current_drawdown:
+            max_drawdown_pct = final_pnl_pct
+        else:
+            max_drawdown_pct = current_drawdown
+
         # Place real exit order if this is a live trade
         exit_order_id = None
         if trade.get("is_live") and trade_client and trade.get("option_symbol"):
@@ -1322,8 +1326,9 @@ class TradeManager:
                 option_pnl_pct = $7,
                 option_pnl_dollars = $8,
                 exit_order_id = $9,
+                max_drawdown_pct = $10,
                 status = 'closed'
-            WHERE id = $10
+            WHERE id = $11
             RETURNING *
         """,
             exit_underlying,
@@ -1335,6 +1340,7 @@ class TradeManager:
             option_pnl_pct,
             option_pnl_dollars,
             exit_order_id,
+            Decimal(str(max_drawdown_pct)),
             trade_id
         )
 

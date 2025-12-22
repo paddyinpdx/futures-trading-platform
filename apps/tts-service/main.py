@@ -697,9 +697,6 @@ async def handle_data_alert(message: str) -> dict:
                 display_name = None
             await trading_engine.store_level(ticker, name, price, source, display_name)
 
-        if parsed.get("current_price"):
-            await trading_engine.store_price_snapshot(ticker, parsed["current_price"])
-
         log_debug(f"Stored {len(parsed.get('levels', {}))} levels for {ticker}")
         return {"status": "ok", "type": "levels", "count": len(parsed.get("levels", {}))}
 
@@ -1752,6 +1749,29 @@ async def update_spx_stop_loss(trade_id: str, request: Request):
         "new_stop": new_stop
     }
 
+async def get_current_spx_price() -> float:
+    """Get current SPX price from Schwab (live) or option_quotes (fallback)."""
+    # Try to get from Schwab first
+    if trading_engine and trading_engine.schwab_clients:
+        schwab_client = next(iter(trading_engine.schwab_clients.values()))
+        try:
+            return schwab_client.get_underlying_price("$SPX")
+        except Exception as e:
+            log_error(f"Failed to get underlying price from Schwab: {e}")
+
+    # Fallback to latest option quote's underlying price
+    latest_quote = await db_pool.fetchrow("""
+        SELECT underlying_price
+        FROM option_quotes
+        WHERE ticker = 'SPX'
+        ORDER BY timestamp DESC
+        LIMIT 1
+    """)
+    if latest_quote:
+        return float(latest_quote["underlying_price"])
+
+    raise ValueError("No SPX price data available")
+
 @app.post("/trades/{trade_id}/close")
 async def close_trade_manually(trade_id: str):
     """
@@ -1779,19 +1799,12 @@ async def close_trade_manually(trade_id: str):
     if trade["status"] != "open":
         return {"error": "Trade is not open", "status": trade["status"]}
 
-    # Get current price
-    latest_price = await db_pool.fetchrow("""
-                                          SELECT price, timestamp
-                                          FROM price_snapshots
-                                          WHERE ticker = 'SPX'
-                                          ORDER BY timestamp DESC
-                                          LIMIT 1
-                                          """)
+    # Get current price from Schwab (not stale price_snapshots)
+    try:
+        current_price = Decimal(str(await get_current_spx_price()))
+    except ValueError as e:
+        return {"error": str(e)}
 
-    if not latest_price:
-        return {"error": "No current price available"}
-
-    current_price = Decimal(str(latest_price["price"]))
     current_time = trading_engine._current_time()
 
     # Get exit quote - handle both simulated and live trades
@@ -1853,19 +1866,12 @@ async def close_all_trades_manually():
     if not trading_engine:
         return {"error": "Trading engine not initialized"}
 
-    # Get current price
-    latest_price = await db_pool.fetchrow("""
-        SELECT price
-        FROM price_snapshots
-        WHERE ticker = 'SPX'
-        ORDER BY timestamp DESC
-        LIMIT 1
-    """)
+    # Get current SPX price from Schwab (live data, not stale price_snapshots)
+    try:
+        current_price = Decimal(str(await get_current_spx_price()))
+    except ValueError as e:
+        return {"error": str(e)}
 
-    if not latest_price:
-        return {"error": "No current price available"}
-
-    current_price = Decimal(str(latest_price["price"]))
     current_time = trading_engine._current_time()
 
     # Get all open trades
@@ -1956,13 +1962,12 @@ async def trigger_eod(request: Request):
         pass
 
     price = data.get("price")
-    if not price and db_pool:
-        row = await db_pool.fetchrow("SELECT price FROM price_snapshots ORDER BY timestamp DESC LIMIT 1")
-        if row:
-            price = float(row["price"])
-
     if not price:
-        return {"error": "No price available"}
+        # Get current SPX price from Schwab (live data, not stale price_snapshots)
+        try:
+            price = await get_current_spx_price()
+        except ValueError:
+            return {"error": "No price available"}
 
     closed = await trading_engine.close_all_eod(price)
     report = await trading_engine.generate_daily_report()
@@ -1983,19 +1988,12 @@ async def get_open_positions():
     if not trading_engine:
         return {"error": "Trading not initialized"}
 
-    # Get latest price
-    latest_price = await db_pool.fetchrow("""
-                                          SELECT price, timestamp
-                                          FROM price_snapshots
-                                          WHERE ticker = 'SPX'
-                                          ORDER BY timestamp DESC
-                                          LIMIT 1
-                                          """)
+    # Get current SPX price from Schwab (live data, not stale price_snapshots)
+    try:
+        current_price = await get_current_spx_price()
+    except ValueError as e:
+        return {"error": str(e)}
 
-    if not latest_price:
-        return {"error": "No price data available"}
-
-    current_price = float(latest_price["price"])
     current_time = datetime.now(trading_engine.tz).time()
 
     trades = await trading_engine.get_open_trades()
@@ -2012,10 +2010,14 @@ async def get_open_positions():
         # Get Schwab client for this trade's account
         trade_client = trading_engine.schwab_clients.get(trade.get("schwab_account"))
 
+        # Track when the price was updated
+        price_updated_at = None
+
         # For simulated/demo trades, just use entry option price (shows at entry state)
         if trade.get("price_source") == "simulated":
             # Demo/historical trade: show at entry state with P&L = 0
             current_option = entry_option
+            price_updated_at = None  # Don't show age for simulated trades
         else:
             # Live trade: get current option price from live data
             # Calculate current option price (uses live data if streaming)
@@ -2028,6 +2030,8 @@ async def get_open_positions():
                 trade_client
             )
             current_option = float(quote.price)
+            # Use current time as the price update timestamp
+            price_updated_at = datetime.now(pytz.UTC)
 
         _, pnl_pct, pnl_dollars = calculate_pnl(entry_option, current_option, use_decimal=False)
 
@@ -2059,6 +2063,7 @@ async def get_open_positions():
         positions.append({
             "id": str(trade["id"]),
             "opened_at": trade["opened_at"].isoformat(),
+            "price_updated_at": price_updated_at.isoformat() if price_updated_at else None,
             "ticker": trade.get("ticker", "SPX"),
             "schwab_account": trade.get("schwab_account", "Demo"),
             "direction": trade.get("direction", "bullish" if trade["option_type"] == "call" else "bearish"),
@@ -2101,7 +2106,7 @@ async def get_open_positions():
 
     return {
         "current_price": current_price,
-        "price_time": latest_price["timestamp"].isoformat(),
+        "price_time": datetime.now(pytz.UTC).isoformat(),
         "open_positions": len(positions),
         "positions": positions,
         "total_pnl_pct": round(total_pnl_pct),
@@ -2127,7 +2132,9 @@ async def get_closed_positions():
             entry_delta, entry_iv, entry_gamma, exit_iv, exit_gamma,
             option_pnl_pct, option_pnl_dollars, exit_reason, management_mode,
             is_live, tags, confidence, original_confidence, breakeven_triggered,
-            peak_pnl_pct, max_drawdown_pct, price_source
+            peak_pnl_pct, max_drawdown_pct, price_source,
+            profit_target_pct, stop_loss_pct,
+            target_mode, spx_profit_target, spx_stop_loss, breakeven_mode, spx_breakeven_price
         FROM trades
         WHERE status = 'closed'
         AND closed_at >= $1
@@ -2158,6 +2165,8 @@ async def get_closed_positions():
             "pnl_dollars": round(float(trade["option_pnl_dollars"]), 2) if trade["option_pnl_dollars"] else 0,
             "peak_pnl_pct": round(float(trade["peak_pnl_pct"])) if trade["peak_pnl_pct"] else 0,
             "max_drawdown_pct": round(float(trade["max_drawdown_pct"])) if trade["max_drawdown_pct"] else 0,
+            "profit_target": float(trade["profit_target_pct"]) if trade["profit_target_pct"] is not None else None,
+            "stop_loss": float(trade["stop_loss_pct"]) if trade["stop_loss_pct"] is not None else None,
             "exit_reason": trade.get("exit_reason", ""),
             "management_mode": trade.get("management_mode"),
             "breakeven_triggered": trade.get("breakeven_triggered", False),
@@ -2165,7 +2174,13 @@ async def get_closed_positions():
             "tags": trade.get("tags", ""),
             "confidence": float(trade.get("confidence", 0)),
             "original_confidence": float(trade.get("original_confidence") or trade.get("confidence", 0)),
-            "price_source": trade.get("price_source", "live")
+            "price_source": trade.get("price_source", "live"),
+            # SPX price management fields
+            "target_mode": trade.get("target_mode", "option_pct"),
+            "spx_profit_target": float(trade["spx_profit_target"]) if trade.get("spx_profit_target") else None,
+            "spx_stop_loss": float(trade["spx_stop_loss"]) if trade.get("spx_stop_loss") else None,
+            "breakeven_mode": trade.get("breakeven_mode", "option_pct"),
+            "spx_breakeven_price": float(trade["spx_breakeven_price"]) if trade.get("spx_breakeven_price") else None
         })
 
     return {"positions": positions, "count": len(positions)}
@@ -2270,19 +2285,12 @@ async def get_positions_summary():
     if not trading_engine:
         return {"error": "Trading not initialized"}
 
-    # Get latest price
-    latest_price = await db_pool.fetchrow("""
-        SELECT price
-        FROM price_snapshots
-        WHERE ticker = 'SPX'
-        ORDER BY timestamp DESC
-        LIMIT 1
-    """)
+    # Get current SPX price from Schwab (live data, not stale price_snapshots)
+    try:
+        current_price = await get_current_spx_price()
+    except ValueError as e:
+        return {"error": str(e)}
 
-    if not latest_price:
-        return {"error": "No price data available"}
-
-    current_price = float(latest_price["price"])
     current_time = datetime.now(trading_engine.tz).time()
 
     # Get open trades
@@ -2338,91 +2346,6 @@ async def get_positions_summary():
     return {
         "open_count": len(trades),
         "closed_count": closed_count,
-        "breakeven_count": breakeven_count,
-        "total_pnl_dollars": round(total_pnl_dollars, 2)
-    }
-
-
-@app.get("/positions/pnl")
-async def get_positions_pnl():
-    """DEPRECATED: Use /positions/summary instead."""
-    await get_db_pool()
-
-    if not trading_engine:
-        return {"error": "Trading not initialized"}
-
-    # Get latest price
-    latest_price = await db_pool.fetchrow("""
-                                          SELECT price
-                                          FROM price_snapshots
-                                          WHERE ticker = 'SPX'
-                                          ORDER BY timestamp DESC
-                                          LIMIT 1
-                                          """)
-
-    if not latest_price:
-        return {"error": "No price data available"}
-
-    current_price = float(latest_price["price"])
-    current_time = datetime.now(trading_engine.tz).time()
-
-    trades = await trading_engine.get_open_trades()
-
-    total_pnl_dollars = 0
-    breakeven_count = 0
-
-    # Calculate P&L for open positions
-    for trade in trades:
-        entry_option = float(trade["entry_option_price"])
-        strike = Decimal(str(trade["strike"]))
-        option_type = trade["option_type"]
-
-        if trade.get("breakeven_triggered", False):
-            breakeven_count += 1
-
-        # For simulated/demo trades, use entry price (P&L = 0)
-        if trade.get("price_source") == "simulated":
-            current_option = entry_option
-        else:
-            # Get the Schwab client for this trade's account
-            account_name = trade.get("schwab_account", "Demo")
-            trade_client = schwab_clients.get(account_name)
-
-            quote = await trading_engine._get_option_quote(
-                Decimal(str(current_price)),
-                strike,
-                option_type,
-                current_time,
-                option_symbol=trade.get("option_symbol"),
-                schwab_client=trade_client
-            )
-            current_option = float(quote.price)
-
-        pnl_dollars = (current_option - entry_option) * 100
-        total_pnl_dollars += pnl_dollars
-
-    max_drawdown = 0
-    for trade in trades:
-        dd = float(trade.get("max_drawdown_pct", 0) or 0)
-        if dd < max_drawdown:
-            max_drawdown = dd
-
-    # Add P&L from closed trades today
-    today_start = datetime.now(trading_engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
-    closed_trades = await db_pool.fetch("""
-        SELECT option_pnl_dollars
-        FROM trades
-        WHERE status = 'closed'
-        AND closed_at >= $1
-    """, today_start)
-
-    for trade in closed_trades:
-        if trade["option_pnl_dollars"] is not None:
-            total_pnl_dollars += float(trade["option_pnl_dollars"])
-
-    return {
-        "open_count": len(trades),
-        "max_drawdown_pct": round(max_drawdown),
         "breakeven_count": breakeven_count,
         "total_pnl_dollars": round(total_pnl_dollars, 2)
     }

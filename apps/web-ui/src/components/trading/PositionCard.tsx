@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
@@ -9,6 +9,7 @@ import { SPXTargetStopEditor } from './SPXTargetStopEditor'
 import { formatPrice } from '@/lib/utils'
 import type { Position } from '@/api/types'
 import { api } from '@/api/client'
+import { AlertTriangle } from 'lucide-react'
 
 interface PositionCardProps {
   position: Position
@@ -35,11 +36,50 @@ function formatTime(timestamp: string): string {
   return date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })
 }
 
+function formatExitReason(reason: string): string {
+  if (!reason) return 'Manual'
+  // Replace underscores with spaces and use title case
+  return reason
+    .split('_')
+    .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    .join(' ')
+}
+
 export function PositionCard({ position, onClose, isClosed = false }: PositionCardProps) {
   const [showCloseConfirm, setShowCloseConfirm] = useState(false)
   const [closing, setClosing] = useState(false)
   const [showSPXEditor, setShowSPXEditor] = useState(false)
   const [spxEditorMode, setSPXEditorMode] = useState<'target' | 'stop'>('target')
+  const [priceAge, setPriceAge] = useState(0)
+
+  // Update price age every second for open positions
+  useEffect(() => {
+    if (isClosed || !position.price_updated_at) return
+
+    const updateAge = () => {
+      const priceUpdateTime = new Date(position.price_updated_at!)
+      const elapsed = Math.floor((new Date().getTime() - priceUpdateTime.getTime()) / 1000)
+      setPriceAge(elapsed)
+    }
+
+    // Initial update
+    updateAge()
+
+    // Update every second
+    const interval = setInterval(updateAge, 1000)
+
+    return () => clearInterval(interval)
+  }, [isClosed, position.price_updated_at])
+
+  // Format price age as friendly duration
+  const formatPriceAge = (seconds: number): string => {
+    if (seconds < 60) return `${seconds}s ago`
+    const minutes = Math.floor(seconds / 60)
+    if (minutes < 60) return `${minutes}m ago`
+    const hours = Math.floor(minutes / 60)
+    const mins = minutes % 60
+    return `${hours}h ${mins}m ago`
+  }
 
   // Direction should match option type: call = bullish, put = bearish
   const direction = position.option_type.toLowerCase() === 'call' ? 'bullish' : 'bearish'
@@ -130,9 +170,19 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
       <CardContent>
         <div className="space-y-3">
           <div className="flex items-baseline justify-between">
-            <span className="text-2xl font-bold">
-              <PnLDisplay value={position.pnl_dollars} type="currency" />
-            </span>
+            <div className="flex flex-col">
+              <span className="text-2xl font-bold">
+                <PnLDisplay value={position.pnl_dollars} type="currency" />
+              </span>
+              {!isClosed && position.price_updated_at && (
+                <span className={`text-xs mt-0.5 flex items-center gap-1 ${
+                  priceAge >= 90 ? 'text-red-500 font-medium' : 'text-muted-foreground/60'
+                }`}>
+                  {priceAge >= 90 && <AlertTriangle className="w-3 h-3" />}
+                  {formatPriceAge(priceAge)}
+                </span>
+              )}
+            </div>
             <span className="text-sm text-muted-foreground">
               <PnLDisplay value={position.pnl_pct} type="percent" />
             </span>
@@ -213,24 +263,31 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
             <div>
               <p className="text-muted-foreground">Target</p>
               {!isClosed ? (
-                <div className="flex items-center gap-2">
-                  <span className="font-medium text-green-500">
-                    {position.spx_profit_target
-                      ? `SPX $${position.spx_profit_target.toFixed(2)}`
-                      : position.profit_target
-                      ? `$${(position.entry_option_price * (1 + position.profit_target / 100)).toFixed(2)}`
-                      : 'None'}
-                  </span>
-                  <button
-                    onClick={() => {
-                      setSPXEditorMode('target')
-                      setShowSPXEditor(true)
-                    }}
-                    className="px-2 py-0.5 rounded text-[10px] bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 border border-blue-500/20 font-medium whitespace-nowrap"
-                    title="Set profit target"
-                  >
-                    Edit
-                  </button>
+                <div className="flex flex-col gap-0.5">
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium text-green-500">
+                      {position.spx_profit_target
+                        ? `SPX $${position.spx_profit_target.toFixed(2)}`
+                        : position.profit_target
+                        ? `$${(position.entry_option_price * (1 + position.profit_target / 100)).toFixed(2)}`
+                        : 'None'}
+                    </span>
+                    <button
+                      onClick={() => {
+                        setSPXEditorMode('target')
+                        setShowSPXEditor(true)
+                      }}
+                      className="px-2 py-0.5 rounded text-[10px] bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 border border-blue-500/20 font-medium whitespace-nowrap"
+                      title="Set profit target"
+                    >
+                      Edit
+                    </button>
+                  </div>
+                  {position.spx_profit_target && position.current_price && (
+                    <span className="text-xs text-muted-foreground">
+                      {Math.abs(position.spx_profit_target - position.current_price).toFixed(1)} pts away
+                    </span>
+                  )}
                 </div>
               ) : (
                 <p className="font-medium text-green-500">
@@ -245,26 +302,33 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
             <div>
               <p className="text-muted-foreground">Stop</p>
               {!isClosed ? (
-                <div className="flex items-center gap-2">
-                  <span className={`font-medium ${position.breakeven_triggered ? 'text-blue-500' : 'text-red-500'}`}>
-                    {position.breakeven_triggered
-                      ? 'BE'
-                      : position.spx_stop_loss
-                      ? `SPX $${position.spx_stop_loss.toFixed(2)}`
-                      : position.stop_loss
-                      ? `$${(position.entry_option_price * (1 - position.stop_loss / 100)).toFixed(2)}`
-                      : 'None'}
-                  </span>
-                  <button
-                    onClick={() => {
-                      setSPXEditorMode('stop')
-                      setShowSPXEditor(true)
-                    }}
-                    className="px-2 py-0.5 rounded text-[10px] bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 border border-blue-500/20 font-medium whitespace-nowrap"
-                    title="Set stop loss"
-                  >
-                    Edit
-                  </button>
+                <div className="flex flex-col gap-0.5">
+                  <div className="flex items-center gap-2">
+                    <span className={`font-medium ${position.breakeven_triggered ? 'text-blue-500' : 'text-red-500'}`}>
+                      {position.breakeven_triggered
+                        ? 'BE'
+                        : position.spx_stop_loss
+                        ? `SPX $${position.spx_stop_loss.toFixed(2)}`
+                        : position.stop_loss
+                        ? `$${(position.entry_option_price * (1 - position.stop_loss / 100)).toFixed(2)}`
+                        : 'None'}
+                    </span>
+                    <button
+                      onClick={() => {
+                        setSPXEditorMode('stop')
+                        setShowSPXEditor(true)
+                      }}
+                      className="px-2 py-0.5 rounded text-[10px] bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 border border-blue-500/20 font-medium whitespace-nowrap"
+                      title="Set stop loss"
+                    >
+                      Edit
+                    </button>
+                  </div>
+                  {position.spx_stop_loss && position.current_price && !position.breakeven_triggered && (
+                    <span className="text-xs text-muted-foreground">
+                      {Math.abs(position.spx_stop_loss - position.current_price).toFixed(1)} pts away
+                    </span>
+                  )}
                 </div>
               ) : (
                 <p className={`font-medium ${position.breakeven_triggered ? 'text-blue-500' : 'text-red-500'}`}>
@@ -359,7 +423,7 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
           {isClosed ? (
             <div className="text-sm">
               <p className="text-muted-foreground">Exit Reason</p>
-              <p className="font-medium">{position.exit_reason || 'Manual'}</p>
+              <p className="font-medium">{formatExitReason(position.exit_reason || '')}</p>
             </div>
           ) : (
             <>

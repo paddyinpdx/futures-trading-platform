@@ -33,9 +33,11 @@ export function SPXTargetStopEditor({
 }: SPXTargetStopEditorProps) {
   const [mode, setMode] = useState<'target' | 'stop'>(initialMode)
   const [priceMode, setPriceMode] = useState<'spx' | 'option'>('spx')
+  const [optionInputMode, setOptionInputMode] = useState<'percentage' | 'price'>('percentage')
   const [selectedValue, setSelectedValue] = useState<number | null>(null)
   const [customPrice, setCustomPrice] = useState('')
   const [optionPrice, setOptionPrice] = useState('')
+  const [optionPercentage, setOptionPercentage] = useState('')
   const [levels, setLevels] = useState<Level[]>([])
   const [zones, setZones] = useState<Zone[]>([])
   const [loading, setLoading] = useState(false)
@@ -47,10 +49,12 @@ export function SPXTargetStopEditor({
     if (isOpen) {
       setMode(initialMode)
       setPriceMode('spx') // Default to SPX mode
+      setOptionInputMode('percentage')
       loadData()
       setSelectedValue(null)
       setCustomPrice('')
       setOptionPrice('')
+      setOptionPercentage('')
     }
   }, [isOpen, initialMode])
 
@@ -60,6 +64,7 @@ export function SPXTargetStopEditor({
       setSelectedValue(null)
       setCustomPrice('')
       setOptionPrice('')
+      setOptionPercentage('')
     }
   }, [mode])
 
@@ -204,14 +209,29 @@ export function SPXTargetStopEditor({
         }
       } else {
         // Option price mode
-        const price = parseFloat(optionPrice)
-        if (isNaN(price) || price <= 0) {
-          alert('Please enter a valid option price')
-          return
-        }
+        let percentage: number
 
-        // Convert option price to percentage
-        const percentage = ((price - entryOptionPrice) / entryOptionPrice) * 100
+        if (optionInputMode === 'percentage') {
+          // User entered percentage directly
+          percentage = parseFloat(optionPercentage)
+          if (isNaN(percentage)) {
+            alert('Please enter a valid percentage')
+            return
+          }
+        } else {
+          // User entered specific price, convert to percentage
+          const price = parseFloat(optionPrice)
+          if (isNaN(price) || price <= 0) {
+            alert('Please enter a valid option price')
+            return
+          }
+
+          if (mode === 'target') {
+            percentage = ((price - entryOptionPrice) / entryOptionPrice) * 100
+          } else {
+            percentage = ((entryOptionPrice - price) / entryOptionPrice) * 100
+          }
+        }
 
         if (mode === 'target') {
           // Clear SPX target and set option % target
@@ -219,9 +239,8 @@ export function SPXTargetStopEditor({
           await api.updateProfitTarget(tradeId, percentage)
         } else {
           // Clear SPX stop and set option % stop
-          const stopPercentage = ((entryOptionPrice - price) / entryOptionPrice) * 100
           await api.updateSPXStopLoss(tradeId, null)
-          await api.updateStopLoss(tradeId, stopPercentage, stopPercentage < 0 ? 'lowered' : 'raised')
+          await api.updateStopLoss(tradeId, percentage, percentage < 0 ? 'lowered' : 'raised')
         }
       }
       onUpdate()
@@ -271,12 +290,12 @@ export function SPXTargetStopEditor({
         </DialogHeader>
 
         {/* Price Mode Toggle */}
-        <div className="flex gap-2 border-b pb-4">
+        <div className="flex gap-2 mb-4">
           <button
             onClick={() => setPriceMode('spx')}
             className={`flex-1 px-4 py-2 rounded-lg border-2 transition-all font-medium ${
               priceMode === 'spx'
-                ? 'border-primary bg-primary/10 text-primary'
+                ? 'border-blue-500 bg-blue-500 text-white'
                 : 'border-border hover:bg-muted/50'
             }`}
           >
@@ -286,7 +305,7 @@ export function SPXTargetStopEditor({
             onClick={() => setPriceMode('option')}
             className={`flex-1 px-4 py-2 rounded-lg border-2 transition-all font-medium ${
               priceMode === 'option'
-                ? 'border-primary bg-primary/10 text-primary'
+                ? 'border-blue-500 bg-blue-500 text-white'
                 : 'border-border hover:bg-muted/50'
             }`}
           >
@@ -298,34 +317,105 @@ export function SPXTargetStopEditor({
 
           {/* Option Price Mode */}
           {priceMode === 'option' && (
-            <div className="border rounded-lg p-4 bg-card">
-              <label className="text-sm font-semibold mb-2 block">
-                Option {mode === 'target' ? 'Target' : 'Stop'} Price
-              </label>
-              <div className="text-xs text-muted-foreground mb-3">
-                Entry price: ${entryOptionPrice.toFixed(2)}
+            <div className="space-y-4">
+              {/* Option Input Mode Toggle */}
+              <div className="flex gap-2">
+                <button
+                  onClick={() => setOptionInputMode('percentage')}
+                  className={`flex-1 px-3 py-2 rounded border-2 transition-all text-sm font-medium ${
+                    optionInputMode === 'percentage'
+                      ? 'border-blue-500 bg-blue-500 text-white'
+                      : 'border-border hover:bg-muted/50'
+                  }`}
+                >
+                  By Percentage
+                </button>
+                <button
+                  onClick={() => setOptionInputMode('price')}
+                  className={`flex-1 px-3 py-2 rounded border-2 transition-all text-sm font-medium ${
+                    optionInputMode === 'price'
+                      ? 'border-blue-500 bg-blue-500 text-white'
+                      : 'border-border hover:bg-muted/50'
+                  }`}
+                >
+                  By Price
+                </button>
               </div>
-              <div className="flex gap-2 items-center">
-                <span className="text-lg">$</span>
-                <input
-                  type="number"
-                  step="0.01"
-                  value={optionPrice}
-                  onChange={(e) => setOptionPrice(e.target.value)}
-                  placeholder={mode === 'target' ? `e.g., ${(entryOptionPrice * 1.5).toFixed(2)}` : `e.g., ${(entryOptionPrice * 0.7).toFixed(2)}`}
-                  className="flex-1 px-3 py-2 border border-border rounded-md bg-background text-lg"
-                  autoFocus
-                />
-              </div>
-              {optionPrice && !isNaN(parseFloat(optionPrice)) && (
-                <div className="mt-3 text-sm">
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Change:</span>
-                    <span className={parseFloat(optionPrice) > entryOptionPrice ? 'text-green-500' : 'text-red-500'}>
-                      {parseFloat(optionPrice) > entryOptionPrice ? '+' : ''}
-                      {(((parseFloat(optionPrice) - entryOptionPrice) / entryOptionPrice) * 100).toFixed(1)}%
-                    </span>
+
+              {/* Percentage Input */}
+              {optionInputMode === 'percentage' && (
+                <div className="border rounded-lg p-4 bg-card">
+                  <label className="text-sm font-semibold mb-2 block">
+                    Option {mode === 'target' ? 'Profit Target' : 'Stop Loss'} (%)
+                  </label>
+                  <div className="text-xs text-muted-foreground mb-3">
+                    Entry price: ${entryOptionPrice.toFixed(2)}
                   </div>
+                  <div className="flex gap-2 items-center">
+                    <input
+                      type="number"
+                      step="1"
+                      value={optionPercentage}
+                      onChange={(e) => setOptionPercentage(e.target.value)}
+                      placeholder={mode === 'target' ? 'e.g., 50' : 'e.g., 30'}
+                      className="flex-1 px-3 py-2 border border-border rounded-md bg-background text-lg"
+                      autoFocus
+                    />
+                    <span className="text-lg">%</span>
+                  </div>
+                  {optionPercentage && !isNaN(parseFloat(optionPercentage)) && (
+                    <div className="mt-3 text-sm space-y-1">
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">
+                          {mode === 'target' ? 'Target price:' : 'Stop price:'}
+                        </span>
+                        <span className="font-medium">
+                          ${mode === 'target'
+                            ? (entryOptionPrice * (1 + parseFloat(optionPercentage) / 100)).toFixed(2)
+                            : (entryOptionPrice * (1 - parseFloat(optionPercentage) / 100)).toFixed(2)
+                          }
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Price Input */}
+              {optionInputMode === 'price' && (
+                <div className="border rounded-lg p-4 bg-card">
+                  <label className="text-sm font-semibold mb-2 block">
+                    Option {mode === 'target' ? 'Target' : 'Stop'} Price
+                  </label>
+                  <div className="text-xs text-muted-foreground mb-3">
+                    Entry price: ${entryOptionPrice.toFixed(2)}
+                  </div>
+                  <div className="flex gap-2 items-center">
+                    <span className="text-lg">$</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={optionPrice}
+                      onChange={(e) => setOptionPrice(e.target.value)}
+                      placeholder={mode === 'target' ? `e.g., ${(entryOptionPrice * 1.5).toFixed(2)}` : `e.g., ${(entryOptionPrice * 0.7).toFixed(2)}`}
+                      className="flex-1 px-3 py-2 border border-border rounded-md bg-background text-lg"
+                      autoFocus
+                    />
+                  </div>
+                  {optionPrice && !isNaN(parseFloat(optionPrice)) && (
+                    <div className="mt-3 text-sm">
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">Change:</span>
+                        <span className={parseFloat(optionPrice) > entryOptionPrice ? 'text-green-500' : 'text-red-500'}>
+                          {parseFloat(optionPrice) > entryOptionPrice ? '+' : ''}
+                          {mode === 'target'
+                            ? (((parseFloat(optionPrice) - entryOptionPrice) / entryOptionPrice) * 100).toFixed(1)
+                            : (((entryOptionPrice - parseFloat(optionPrice)) / entryOptionPrice) * 100).toFixed(1)
+                          }%
+                        </span>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -484,7 +574,7 @@ export function SPXTargetStopEditor({
           </Button>
           <Button
             onClick={handleSave}
-            disabled={saving || (priceMode === 'spx' ? selectedValue === null : !optionPrice)}
+            disabled={saving || (priceMode === 'spx' ? selectedValue === null : (optionInputMode === 'percentage' ? !optionPercentage : !optionPrice))}
           >
             {saving ? 'Saving...' : `Set ${mode === 'target' ? 'Target' : 'Stop'}`}
           </Button>

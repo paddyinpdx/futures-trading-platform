@@ -37,6 +37,7 @@ export interface Position {
   confidence: number
   original_confidence: number
   price_source: string
+  price_updated_at?: string
   // SPX price management fields
   target_mode: 'spx_price' | 'option_pct'
   spx_profit_target?: number | null

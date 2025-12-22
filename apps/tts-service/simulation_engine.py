@@ -157,7 +157,7 @@ class SimulationEngine:
         session_id = uuid4()
 
         await self.db.execute("""
-            INSERT INTO simulation_sessions (
+            INSERT INTO simulator_sessions (
                 id, start_time, end_time, speed, status, current_simulation_time
             )
             VALUES ($1, $2, $3, $4, $5, $6)
@@ -175,7 +175,7 @@ class SimulationEngine:
     async def _clear_replay_trades(self):
         """Clear any open replay trades from previous sessions."""
         await self.db.execute("""
-            DELETE FROM trades WHERE is_simulation = TRUE AND status = 'open'
+            DELETE FROM trades WHERE is_simulator = TRUE AND status = 'open'
         """)
 
     async def _check_data_gaps(
@@ -429,7 +429,7 @@ class SimulationEngine:
             trade_id = UUID(result['trade_id'])
             await self.db.execute("""
                 UPDATE trades
-                SET simulation_session_id = $1, is_simulation = TRUE
+                SET simulator_session_id = $1, is_simulator = TRUE
                 WHERE id = $2
             """, self.session_id, trade_id)
 
@@ -515,7 +515,7 @@ class SimulationEngine:
         """Update session progress in database."""
         if self.session_id:
             await self.db.execute("""
-                UPDATE simulation_sessions
+                UPDATE simulator_sessions
                 SET current_simulation_time = $1,
                     total_events = $2,
                     processed_events = $3
@@ -537,9 +537,9 @@ class SimulationEngine:
             session_pnl = await self.db.fetchval("""
                 SELECT COALESCE(SUM(pnl_dollars), 0)
                 FROM trades
-                WHERE is_simulation = TRUE AND status = 'closed'
+                WHERE is_simulator = TRUE AND status = 'closed'
                 AND created_at >= (
-                    SELECT started_at FROM simulation_sessions WHERE id = $1
+                    SELECT started_at FROM simulator_sessions WHERE id = $1
                 )
             """, self.session_id) or 0
 
@@ -547,18 +547,18 @@ class SimulationEngine:
             trades_opened = await self.db.fetchval("""
                 SELECT COUNT(*)
                 FROM trades
-                WHERE is_simulation = TRUE
+                WHERE is_simulator = TRUE
                 AND created_at >= (
-                    SELECT started_at FROM simulation_sessions WHERE id = $1
+                    SELECT started_at FROM simulator_sessions WHERE id = $1
                 )
             """, self.session_id) or 0
 
             trades_closed = await self.db.fetchval("""
                 SELECT COUNT(*)
                 FROM trades
-                WHERE is_simulation = TRUE AND status = 'closed'
+                WHERE is_simulator = TRUE AND status = 'closed'
                 AND created_at >= (
-                    SELECT started_at FROM simulation_sessions WHERE id = $1
+                    SELECT started_at FROM simulator_sessions WHERE id = $1
                 )
             """, self.session_id) or 0
 
@@ -581,7 +581,7 @@ class SimulationEngine:
         """Mark session as completed and send summary."""
         if self.session_id:
             await self.db.execute("""
-                UPDATE simulation_sessions
+                UPDATE simulator_sessions
                 SET status = 'completed', completed_at = NOW()
                 WHERE id = $1
             """, self.session_id)
@@ -603,7 +603,7 @@ class SimulationEngine:
         """Mark session as errored."""
         if self.session_id:
             await self.db.execute("""
-                UPDATE simulation_sessions
+                UPDATE simulator_sessions
                 SET status = 'error',
                     completed_at = NOW(),
                     error_message = $1
@@ -631,8 +631,8 @@ class SimulationEngine:
         trades = await self.db.fetch("""
             SELECT *
             FROM trades
-            WHERE is_simulation = TRUE AND status = 'closed'
-            AND created_at >= (SELECT started_at FROM simulation_sessions WHERE id = $1)
+            WHERE is_simulator = TRUE AND status = 'closed'
+            AND created_at >= (SELECT started_at FROM simulator_sessions WHERE id = $1)
             ORDER BY created_at
         """, self.session_id)
 
@@ -659,7 +659,7 @@ class SimulationEngine:
 
         # Calculate duration
         session = await self.db.fetchrow(
-            "SELECT start_time, end_time FROM simulation_sessions WHERE id = $1",
+            "SELECT start_time, end_time FROM simulator_sessions WHERE id = $1",
             self.session_id
         )
         if session:
@@ -690,7 +690,7 @@ class SimulationEngine:
 
         if self.session_id:
             await self.db.execute("""
-                UPDATE simulation_sessions SET status = 'paused' WHERE id = $1
+                UPDATE simulator_sessions SET status = 'paused' WHERE id = $1
             """, self.session_id)
 
         await self.broadcast({
@@ -714,7 +714,7 @@ class SimulationEngine:
 
         if self.session_id:
             await self.db.execute("""
-                UPDATE simulation_sessions SET status = 'running' WHERE id = $1
+                UPDATE simulator_sessions SET status = 'running' WHERE id = $1
             """, self.session_id)
 
         log_info("Replay resumed")
@@ -747,7 +747,7 @@ class SimulationEngine:
 
         if self.session_id:
             await self.db.execute("""
-                UPDATE simulation_sessions
+                UPDATE simulator_sessions
                 SET status = 'stopped', completed_at = NOW()
                 WHERE id = $1
             """, self.session_id)
@@ -781,7 +781,7 @@ class SimulationEngine:
 
         if self.session_id:
             await self.db.execute("""
-                UPDATE simulation_sessions SET speed = $1 WHERE id = $2
+                UPDATE simulator_sessions SET speed = $1 WHERE id = $2
             """, Decimal(str(speed)), self.session_id)
 
         log_info(f"Replay speed changed to {speed}x")
