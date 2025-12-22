@@ -90,7 +90,7 @@ _init_lock = asyncio.Lock()
 
 async def get_db_pool():
     """Lazy database connection - connects on first use."""
-    global db_pool, trading_engine, schwab_client
+    global db_pool, trading_engine, schwab_client, schwab_clients
 
     if db_pool is not None:
         return db_pool
@@ -936,11 +936,12 @@ async def schwab_auth_monitor():
 
 app.include_router(schwab_router)
 schwab_client: SchwabClient = None
+schwab_clients: dict = {}  # Dictionary of account_name -> SchwabClient
 
 @app.on_event("startup")
 async def startup_event():
     """Start background tasks on startup."""
-    global kokoro_tts, schwab_monitor_task, ws_server_task
+    global kokoro_tts, schwab_monitor_task, ws_server_task, schwab_client, schwab_clients
 
     log_debug("startup_event starting")
 
