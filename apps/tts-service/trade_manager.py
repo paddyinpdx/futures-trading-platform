@@ -176,9 +176,28 @@ class TradeManager:
         )
 
         if not quote_data:
-            raise ValueError(
+            # No historical data found - return graceful fallback with intrinsic value
+            log_warning(
                 f"No historical option data found for {option_type.upper()} {strike} "
-                f"at {timestamp.isoformat()}. ThetaData may be missing for this period."
+                f"at {timestamp.isoformat()}. Using intrinsic value fallback."
+            )
+
+            # Calculate intrinsic value as fallback
+            intrinsic = self._calc_intrinsic(underlying, strike, option_type)
+            # Use intrinsic as price (no extrinsic when data is missing)
+            price = max(intrinsic, Decimal("0.01"))  # Minimum $0.01
+
+            return OptionQuote(
+                option_type=option_type,
+                strike=strike,
+                underlying_price=underlying,
+                price=price,
+                intrinsic=intrinsic,
+                extrinsic=Decimal("0"),
+                delta=Decimal("0"),
+                gamma=None,
+                iv=None,
+                minutes_to_expiry=0
             )
 
         # Use mid price if available, otherwise average bid/ask
@@ -189,9 +208,25 @@ class TradeManager:
             elif quote_data["last"]:
                 price = Decimal(str(quote_data["last"]))
             else:
-                raise ValueError(
+                # No valid price - use intrinsic as fallback
+                log_warning(
                     f"No valid price data (mid/bid/ask/last) for {option_type.upper()} "
-                    f"{strike} at {timestamp.isoformat()}"
+                    f"{strike} at {timestamp.isoformat()}. Using intrinsic value."
+                )
+                intrinsic = self._calc_intrinsic(underlying, strike, option_type)
+                price = max(intrinsic, Decimal("0.01"))
+
+                return OptionQuote(
+                    option_type=option_type,
+                    strike=strike,
+                    underlying_price=underlying,
+                    price=price,
+                    intrinsic=intrinsic,
+                    extrinsic=Decimal("0"),
+                    delta=Decimal("0"),
+                    gamma=None,
+                    iv=None,
+                    minutes_to_expiry=0
                 )
 
         price = Decimal(str(price))

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -14,13 +14,47 @@ import { Backtest } from './Backtest'
 import { Simulator } from './Simulator'
 import { ManualTradeDialog } from '@/components/trading/ManualTradeDialog'
 
+// Check if market is open (9:30 AM - 4:00 PM ET)
+function isMarketOpen(): boolean {
+  const now = new Date()
+
+  // Convert to ET (UTC-5 or UTC-4 depending on DST)
+  const etOffset = -5 * 60 // ET is UTC-5 (standard time)
+  const localOffset = now.getTimezoneOffset()
+  const etTime = new Date(now.getTime() + (localOffset + etOffset) * 60000)
+
+  const day = etTime.getDay()
+  const hours = etTime.getHours()
+  const minutes = etTime.getMinutes()
+
+  // Weekend check
+  if (day === 0 || day === 6) return false
+
+  // Market hours: 9:30 AM - 4:00 PM ET
+  const currentMinutes = hours * 60 + minutes
+  const marketOpen = 9 * 60 + 30  // 9:30 AM
+  const marketClose = 16 * 60      // 4:00 PM
+
+  return currentMinutes >= marketOpen && currentMinutes < marketClose
+}
+
 export function MainView() {
   const { activeTab, setActiveTab } = useSystemStore()
   const { summary } = usePositionsStore()
   const { getTodayAlertsCount } = useAlertsStore()
   const [showManualTrade, setShowManualTrade] = useState(false)
+  const [marketOpen, setMarketOpen] = useState(isMarketOpen())
 
   const todayAlertsCount = getTodayAlertsCount()
+
+  // Update market status every minute
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setMarketOpen(isMarketOpen())
+    }, 60000) // Check every minute
+
+    return () => clearInterval(interval)
+  }, [])
 
   return (
     <div>
@@ -82,13 +116,21 @@ export function MainView() {
         </TabsList>
       </Tabs>
 
-      <Button
-        onClick={() => setShowManualTrade(true)}
-        className="bg-green-600 hover:bg-green-700 text-white font-semibold shadow-lg whitespace-nowrap"
-        size="lg"
-      >
-        Open Position
-      </Button>
+      <div className="flex flex-col items-center gap-1">
+        <Button
+          onClick={() => setShowManualTrade(true)}
+          disabled={!marketOpen}
+          className="bg-green-600 hover:bg-green-700 text-white font-semibold shadow-lg whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+          size="lg"
+        >
+          Open Position
+        </Button>
+        {!marketOpen && (
+          <div className="text-xs text-red-500 font-medium opacity-50">
+            Market Closed
+          </div>
+        )}
+      </div>
     </div>
 
       {activeTab === 'dashboard' && <Dashboard />}
