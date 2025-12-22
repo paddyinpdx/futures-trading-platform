@@ -164,13 +164,9 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
           </div>
         </div>
         <div className="flex items-center gap-2">
-          {position.price_source === 'simulated' ? (
+          {position.price_source === 'simulated' && (
             <span className="text-xs px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-500 border border-blue-500/20 font-semibold">
               SIM
-            </span>
-          ) : (
-            <span className="text-xs px-2 py-0.5 rounded-full bg-green-500/10 text-green-500 border border-green-500/20 font-semibold">
-              LIVE
             </span>
           )}
           <span className={`text-xs px-2 py-0.5 rounded-full border font-semibold ${
