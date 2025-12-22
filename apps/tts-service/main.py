@@ -3530,7 +3530,7 @@ async def trade_monitor_scheduler():
             closed = await trading_engine.check_open_trades("SPX", current_price)
 
             # Check EOD risk close (12:59 PM PT)
-            if current_time >= time(12, 59):
+            if current_time >= dt_time(12, 59):
                 risk_closed = await trading_engine.close_risky_eod_positions(current_price)
                 closed.extend(risk_closed)
 
