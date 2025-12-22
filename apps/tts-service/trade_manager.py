@@ -59,7 +59,6 @@ class TradeManager:
         self.live_trading = config.get("live_trading", False)
 
         # Parse times
-        self.eod_close_time = self._parse_time(config.get("eod_close_time", "12:59"))
         self.market_open = self._parse_time(config.get("market_open", "06:30"))
         self.market_close = self._parse_time(config.get("market_close", "13:00"))
         self.last_entry_time = self._parse_time(config.get("last_entry_time", "12:30"))
@@ -102,10 +101,6 @@ class TradeManager:
         """Check if within market hours."""
         current = self._current_time()
         return self.market_open <= current < self.market_close
-
-    def is_past_eod_close(self) -> bool:
-        """Check if past EOD close time."""
-        return self._current_time() >= self.eod_close_time
 
     def is_past_last_entry(self) -> bool:
         """Check if past last entry time (no new trades)."""
@@ -670,11 +665,8 @@ class TradeManager:
                 "alert_id": str(alert_id)
             }
 
-        if self.is_past_last_entry():
-            return {"action": "skip", "reason": "past last entry time", "alert_id": str(alert_id)}
-
-        if self.is_past_eod_close():
-            return {"action": "skip", "reason": "past EOD close time", "alert_id": str(alert_id)}
+        # Check if past last entry time - will require user confirmation
+        requires_confirmation = self.is_past_last_entry()
 
         # Run signal qualification if enabled
         qualified_confidence = alert.get("confidence", 0) or 0
@@ -730,6 +722,17 @@ class TradeManager:
                 "action": "skip",
                 "reason": f"max open trades ({max_trades}) reached",
                 "alert_id": str(alert_id)
+            }
+
+        # If past last entry time, require user confirmation instead of auto-opening
+        if requires_confirmation:
+            return {
+                "action": "requires_confirmation",
+                "alert_id": str(alert_id),
+                "alert": alert,
+                "qualified_confidence": qualified_confidence,
+                "qualification_tags": qualification_tags,
+                "reason": "past last entry time"
             }
 
         trade = await self.open_trade(alert_id, alert, qualified_confidence, qualification_tags, simulation_timestamp=simulation_timestamp)

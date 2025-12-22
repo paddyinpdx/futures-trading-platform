@@ -50,8 +50,7 @@ trading:
   timezone: "America/Los_Angeles"
   market_open: "06:30"      # RTH open (PT)
   market_close: "13:00"     # SPX 0DTE expiry (PT)
-  eod_close_time: "12:59"   # Close all positions by this time
-  last_entry_time: "12:50"  # No new trades after this time
+  last_entry_time: "12:50"  # Require confirmation for new trades after this time
 
   # Default management mode (can be overridden per-trade)
   default_mode: "runner"

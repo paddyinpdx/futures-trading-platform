@@ -813,6 +813,19 @@ async def handle_signal_alert(message: str, payload: dict) -> dict:
         msg = trading_engine.format_trade_open_for_tts(trade)
         asyncio.create_task(process_and_broadcast_alert(msg, voice, "🎯"))
 
+    elif trade_result.get("action") == "requires_confirmation":
+        # Broadcast confirmation request to WebSocket clients
+        confirmation_data = {
+            "type": "trade_confirmation_required",
+            "alert_id": trade_result.get("alert_id"),
+            "alert": trade_result.get("alert"),
+            "qualified_confidence": trade_result.get("qualified_confidence"),
+            "qualification_tags": trade_result.get("qualification_tags"),
+            "reason": trade_result.get("reason")
+        }
+        await broadcast_json(confirmation_data)
+        log_info(f"Trade requires confirmation (past last entry time): {trade_result.get('alert_id')}", "⚠️")
+
     if trade_result.get("action") == "opened":
         log_info(f"Trade opened: {trade_result.get('trade_id')}", "🎯")
     elif DEBUG:
@@ -972,7 +985,6 @@ async def startup_event():
     log_info("Schwab auth monitor started", "🔐")
 
     # Start schedulers
-    asyncio.create_task(eod_scheduler())
     asyncio.create_task(time_decay_warning_scheduler())
     asyncio.create_task(positions_update_scheduler())
     asyncio.create_task(trade_monitor_scheduler())
@@ -1442,6 +1454,66 @@ async def open_manual_trade(request: Request):
         "breakeven_mode": breakeven_mode,
         "spx_breakeven_price": spx_breakeven_price
     }
+
+
+@app.post("/trades/confirm")
+async def confirm_trade(request: Request):
+    """
+    Confirm or decline a trade that requires confirmation (e.g., past last entry time).
+
+    Body: {
+        "alert_id": "uuid",
+        "action": "confirm" | "decline",
+        "alert": {...},
+        "qualified_confidence": 75,
+        "qualification_tags": [...]
+    }
+    """
+    data = await request.json()
+    alert_id = data.get("alert_id")
+    action = data.get("action")  # "confirm" or "decline"
+
+    if not alert_id or not action:
+        return {"error": "alert_id and action required"}
+
+    if action not in ["confirm", "decline"]:
+        return {"error": "action must be 'confirm' or 'decline'"}
+
+    if action == "decline":
+        log_info(f"Trade declined by user: {alert_id}", "❌")
+        return {"status": "declined", "alert_id": alert_id}
+
+    # User confirmed - open the trade
+    alert = data.get("alert", {})
+    qualified_confidence = data.get("qualified_confidence")
+    qualification_tags = data.get("qualification_tags", [])
+
+    try:
+        trade = await trading_engine.open_trade(
+            UUID(alert_id),
+            alert,
+            qualified_confidence,
+            qualification_tags
+        )
+
+        # Broadcast trade update to WebSocket clients
+        await broadcast_trade_update(trade)
+
+        # Announce via TTS
+        msg = trading_engine.format_trade_open_for_tts(trade)
+        voice = select_voice(msg)
+        asyncio.create_task(process_and_broadcast_alert(msg, voice, "🎯"))
+
+        log_info(f"Trade confirmed and opened: {trade['id']}", "✅")
+
+        return {
+            "status": "confirmed",
+            "trade_id": str(trade["id"]),
+            "alert_id": alert_id
+        }
+    except Exception as e:
+        log_error(f"Failed to open confirmed trade: {e}")
+        return {"error": str(e)}
 
 
 @app.patch("/trades/{trade_id}/mode")
@@ -3021,9 +3093,6 @@ async def backtest_day(params: dict):
         if current_time < trading_engine.market_open or current_time >= trading_engine.market_close:
             continue
 
-        if current_time >= trading_engine.eod_close_time:
-            continue
-
         # Check if we should skip qualification (use raw confidence)
         skip_qualification = params.get("skip_qualification", False)
 
@@ -3600,32 +3669,6 @@ async def positions_update_scheduler():
 
         except Exception as e:
             log_error(f"Positions update error: {e}")
-
-
-async def eod_scheduler():
-    """Auto-trigger EOD at configured time."""
-    while True:
-        now = datetime.now(pytz.timezone("America/Los_Angeles"))
-
-        # Skip on weekends
-        if now.weekday() >= 5:  # Saturday = 5, Sunday = 6
-            await asyncio.sleep(60)
-            continue
-
-        eod_time = trading_engine.eod_close_time if trading_engine else dt_time(12, 59)
-
-        if now.time().hour == eod_time.hour and now.time().minute == eod_time.minute:
-            if trading_engine:
-                log_info("⏰ Auto-triggering EOD close")
-                row = await db_pool.fetchrow("SELECT price FROM price_snapshots ORDER BY timestamp DESC LIMIT 1")
-                if row:
-                    await trading_engine.close_all_eod(float(row["price"]))
-                    report = await trading_engine.generate_daily_report()
-                    if trading_engine.config.get("announce_report", True):
-                        notify(trading_engine.format_report_for_tts(report))
-            await asyncio.sleep(60)  # Don't trigger again this minute
-
-        await asyncio.sleep(30)
 
 
 async def time_decay_warning_scheduler():
