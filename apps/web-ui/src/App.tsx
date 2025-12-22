@@ -1,5 +1,6 @@
 import { AppShell } from './components/layout/AppShell'
 import { MainView } from './views/MainView'
+import { TradeConfirmationModal } from './components/trading/TradeConfirmationModal'
 import { useWebSocket } from './hooks/useWebSocket'
 
 function App() {
@@ -7,9 +8,12 @@ function App() {
   useWebSocket()
 
   return (
-    <AppShell>
-      <MainView />
-    </AppShell>
+    <>
+      <AppShell>
+        <MainView />
+      </AppShell>
+      <TradeConfirmationModal />
+    </>
   )
 }
 

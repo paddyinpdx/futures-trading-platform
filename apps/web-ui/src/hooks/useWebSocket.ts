@@ -8,6 +8,7 @@ import { useAlertsStore } from '@/stores/useAlertsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { useErrorStore } from '@/stores/useErrorStore'
 import { useSimulatorStore } from '@/stores/useSimulatorStore'
+import { usePendingTradeStore } from '@/stores/usePendingTradeStore'
 
 export function useWebSocket() {
   const { updatePosition, fetchAll } = usePositionsStore()
@@ -15,6 +16,7 @@ export function useWebSocket() {
   const { setConnected, updatePrice } = useSystemStore()
   const { addError } = useErrorStore()
   const { setProgress, setSummary, setGapReport, addEvent, setStatus } = useSimulatorStore()
+  const { setPendingTrade } = usePendingTradeStore()
 
   useEffect(() => {
     // Try to enable audio (may be suspended until user interaction)
@@ -93,6 +95,17 @@ export function useWebSocket() {
         addError({
           message: data.message,
           timestamp: data.timestamp || new Date().toISOString(),
+        })
+      },
+
+      trade_confirmation_required: (data) => {
+        console.log('[App] Trade confirmation required:', data)
+        setPendingTrade({
+          alert_id: data.alert_id,
+          alert: data.alert,
+          qualified_confidence: data.qualified_confidence,
+          qualification_tags: data.qualification_tags,
+          reason: data.reason,
         })
       },
 
@@ -196,6 +209,7 @@ export function useWebSocket() {
     updatePrice,
     addAlert,
     addError,
+    setPendingTrade,
     setProgress,
     setSummary,
     setGapReport,

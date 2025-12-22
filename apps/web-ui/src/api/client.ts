@@ -148,6 +148,19 @@ class KeryxAPI {
     }, true)
   }
 
+  async confirmTrade(params: {
+    alert_id: string
+    action: 'confirm' | 'decline'
+    alert: any
+    qualified_confidence: number
+    qualification_tags: string[]
+  }): Promise<{ status: string; trade_id?: string; alert_id: string }> {
+    return this.request('/trades/confirm', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    })
+  }
+
   async getOptionQuotes(ticker: string, price: number, direction: string): Promise<any> {
     return this.request(`/options/quotes?ticker=${ticker}&price=${price}&direction=${direction}`)
   }
