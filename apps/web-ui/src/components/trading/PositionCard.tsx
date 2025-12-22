@@ -86,6 +86,9 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
           <div className="text-xs text-muted-foreground">
             {isClosed ? `${entryTime} • ${duration}` : entryTime}
           </div>
+          <div className="text-[10px] text-muted-foreground/60">
+            ID: {position.id.substring(0, 8)}
+          </div>
         </div>
         <div className="flex items-center gap-2">
           {position.price_source === 'simulated' ? (
