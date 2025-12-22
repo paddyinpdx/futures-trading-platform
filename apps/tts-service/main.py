@@ -416,6 +416,24 @@ def load_config() -> dict:
 config = load_config()
 
 
+def load_voice_config() -> dict:
+    """Load voice configuration from YAML file."""
+    config_paths = [
+        "/config/voice.yml",
+        "./config/voice.yml",
+    ]
+    for path in config_paths:
+        if os.path.exists(path):
+            with open(path) as f:
+                voice_config = yaml.safe_load(f)
+                log_info(f"Loaded voice config from {path}")
+                return voice_config
+    log_info("No voice config file found", "⚠️")
+    return {}
+
+voice_config = load_voice_config()
+
+
 # --- Global State ---
 app = FastAPI()
 
@@ -925,6 +943,7 @@ async def startup_event():
     asyncio.create_task(eod_scheduler())
     asyncio.create_task(positions_update_scheduler())
     asyncio.create_task(trade_monitor_scheduler())
+    asyncio.create_task(announcement_scheduler())
 
     log_debug("startup_event complete")
 
@@ -3636,6 +3655,112 @@ async def eod_scheduler():
             await asyncio.sleep(60)  # Don't trigger again this minute
 
         await asyncio.sleep(30)
+
+
+async def announcement_scheduler():
+    """Triggers scheduled announcements from voice.yml."""
+    global voice_config
+
+    if not voice_config or not voice_config.get("announcements"):
+        log_info("Announcement scheduler: No announcements configured")
+        return
+
+    announcements = voice_config.get("announcements", [])
+    holidays = set()
+    early_close = set()
+
+    # Parse holidays
+    for d in voice_config.get("holidays", []):
+        if isinstance(d, date):
+            holidays.add(d)
+        else:
+            try:
+                holidays.add(date.fromisoformat(str(d)))
+            except:
+                pass
+
+    # Parse early close days
+    for d in voice_config.get("early_close", []):
+        if isinstance(d, date):
+            early_close.add(d)
+        else:
+            try:
+                early_close.add(date.fromisoformat(str(d)))
+            except:
+                pass
+
+    day_map = {
+        "mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6
+    }
+
+    log_info(f"Announcement scheduler: Loaded {len(announcements)} announcements, "
+             f"{len(holidays)} holidays, {len(early_close)} early close days")
+
+    played_today = set()
+
+    while True:
+        now = datetime.now(pytz.timezone("America/Los_Angeles"))
+        current_time = now.time()
+        today = now.date()
+        weekday = now.weekday()
+
+        # Reset at midnight
+        if current_time.hour == 0 and current_time.minute == 0:
+            played_today = set()
+            log_debug("Announcement scheduler: Reset played_today for new day")
+
+        # Check each scheduled announcement
+        for i, item in enumerate(announcements):
+            try:
+                # Parse time
+                hour, minute = map(int, item["time"].split(":"))
+                announcement_time = dt_time(hour, minute)
+
+                # Check if it's time and not already played
+                if (current_time.hour == announcement_time.hour and
+                        current_time.minute == announcement_time.minute and
+                        i not in played_today):
+
+                    # Parse days
+                    days = [day_map[d.lower()] for d in item.get("days", ["mon", "tue", "wed", "thu", "fri"])]
+
+                    # Check if today is a scheduled day
+                    if weekday not in days:
+                        continue
+
+                    # Check holiday skip
+                    if item.get("skip_holidays", False) and today in holidays:
+                        log_debug(f"Skipping announcement (holiday): {item['message'][:30]}...")
+                        played_today.add(i)
+                        continue
+
+                    # Check early close conditions
+                    is_early = today in early_close
+
+                    if item.get("early_close_only", False) and not is_early:
+                        played_today.add(i)
+                        continue
+
+                    if item.get("skip_early_close", False) and is_early:
+                        log_debug(f"Skipping announcement (early close): {item['message'][:30]}...")
+                        played_today.add(i)
+                        continue
+
+                    # All conditions met - send announcement
+                    message = item["message"]
+                    voice = voice_config.get("voices", {}).get("scheduled", DEFAULT_VOICE)
+
+                    log_info(f"🔔 Triggering scheduled announcement: {message[:50]}...", "📢")
+                    asyncio.create_task(process_and_broadcast_alert(message, voice, "📢"))
+
+                    played_today.add(i)
+
+            except Exception as e:
+                log_error(f"Error processing announcement {i}: {e}")
+                traceback.print_exc()
+
+        await asyncio.sleep(30)
+
 
 if __name__ == "__main__":
     uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
