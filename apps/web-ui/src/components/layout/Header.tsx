@@ -1,13 +1,28 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Settings } from 'lucide-react'
 import { ConnectionStatus } from '@/components/common/ConnectionStatus'
 import { AudioPlayer } from '@/components/common/AudioPlayer'
 import { AnnouncementDisplay } from '@/components/common/AnnouncementDisplay'
 import { SettingsModal } from '@/components/common/SettingsModal'
 import { ErrorIndicator } from '@/components/common/ErrorIndicator'
+import { PnLDisplay } from '@/components/trading/PnLDisplay'
+import { usePositionsStore } from '@/stores/usePositionsStore'
 
 export function Header() {
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const { summary, fetchAll } = usePositionsStore()
+
+  useEffect(() => {
+    // Fetch all positions data immediately (includes summary and position prices)
+    fetchAll()
+
+    // Refresh every 30 seconds for real-time updates across all pages
+    const interval = setInterval(() => {
+      fetchAll()
+    }, 30000)
+
+    return () => clearInterval(interval)
+  }, [fetchAll])
 
   return (
     <header className="border-b bg-card">
@@ -24,6 +39,14 @@ export function Header() {
         </div>
         <div className="ml-auto flex items-center space-x-6">
           <ErrorIndicator />
+          {summary && (
+            <div className="flex flex-col items-end">
+              <span className="text-xs text-muted-foreground">Today's P&L</span>
+              <div className="text-lg font-bold">
+                <PnLDisplay value={summary.total_pnl_dollars} type="currency" />
+              </div>
+            </div>
+          )}
           <ConnectionStatus />
           <AudioPlayer />
           <span className="text-sm text-muted-foreground">

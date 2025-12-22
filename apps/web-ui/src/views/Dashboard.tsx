@@ -13,14 +13,8 @@ export function Dashboard() {
   const [closingAll, setClosingAll] = useState(false)
 
   useEffect(() => {
+    // Fetch data on mount (Header handles global polling)
     fetchAll()
-
-    // Refresh every 30 seconds
-    const interval = setInterval(() => {
-      fetchAll()
-    }, 30000)
-
-    return () => clearInterval(interval)
   }, [fetchAll])
 
   const handleCloseAll = async () => {
