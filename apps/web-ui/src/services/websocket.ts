@@ -23,8 +23,8 @@ export interface MessageHandlers {
 export class WebSocketService {
   private ws: WebSocket | null = null
   private reconnectAttempts = 0
-  private maxReconnectAttempts = 10
   private reconnectDelay = 1000
+  private maxReconnectDelay = 30000 // Cap at 30 seconds
   private handlers: MessageHandlers = {}
   private url: string = ''
 
@@ -119,17 +119,13 @@ export class WebSocketService {
   }
 
   private attemptReconnect() {
-    if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-      console.error('[WS] Max reconnection attempts reached')
-      return
-    }
-
+    // Calculate delay with exponential backoff, capped at maxReconnectDelay
     const delay = Math.min(
       this.reconnectDelay * Math.pow(2, this.reconnectAttempts),
-      30000 // Max 30 seconds
+      this.maxReconnectDelay
     )
 
-    console.log(`[WS] Reconnecting in ${delay}ms...`)
+    console.log(`[WS] Reconnecting in ${delay}ms... (attempt ${this.reconnectAttempts + 1})`)
 
     setTimeout(() => {
       this.reconnectAttempts++

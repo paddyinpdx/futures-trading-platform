@@ -144,7 +144,7 @@ class DataGapDetector:
             SELECT
                 DATE(timestamp) as date,
                 COUNT(*) as quote_count,
-                COUNT(DISTINCT option_symbol) as unique_contracts
+                COUNT(DISTINCT (strike, option_type)) as unique_contracts
             FROM option_quotes
             WHERE underlying = $1
               AND timestamp::date BETWEEN $2 AND $3

@@ -888,9 +888,45 @@ schwab_client: SchwabClient = None
 @app.on_event("startup")
 async def startup_event():
     """Start background tasks on startup."""
-    global schwab_monitor_task
+    global kokoro_tts, schwab_monitor_task, ws_server_task
+
+    log_debug("startup_event starting")
+
+    # Load TTS model
+    log_debug("Loading Kokoro model...")
+    try:
+        session = rt.InferenceSession(MODEL_PATH, providers=['CPUExecutionProvider'])
+        kokoro_tts = Kokoro.from_session(session, VOICES_PATH)
+        log_debug("Kokoro loaded successfully")
+    except Exception as e:
+        log_error(f"Kokoro failed: {e}")
+        traceback.print_exc()
+        kokoro_tts = None
+
+    # Start WebSocket server
+    log_debug(f"Starting WebSocket server on port {WS_PORT}")
+
+    async def run_ws_server():
+        try:
+            async with ws_serve(audio_websocket_handler, WS_HOST, WS_PORT):
+                log_info(f"WebSocket server running on {WS_HOST}:{WS_PORT}")
+                await asyncio.Future()
+        except Exception as e:
+            log_error(f"WebSocket server failed: {e}")
+            traceback.print_exc()
+
+    ws_server_task = asyncio.create_task(run_ws_server())
+
+    # Start Schwab auth monitor
     schwab_monitor_task = asyncio.create_task(schwab_auth_monitor())
     log_info("Schwab auth monitor started", "🔐")
+
+    # Start schedulers
+    asyncio.create_task(eod_scheduler())
+    asyncio.create_task(positions_update_scheduler())
+    asyncio.create_task(trade_monitor_scheduler())
+
+    log_debug("startup_event complete")
 
 @app.get("/status")
 async def status():
@@ -3402,44 +3438,7 @@ async def options_status():
 
 
 # --- Startup Hook for WebSocket Server ---
-@app.on_event("startup")
-async def startup_event():
-    global kokoro_tts
-
-    log_debug("startup_event starting")
-
-    # Load TTS model
-    log_debug("Loading Kokoro model...")
-    try:
-        session = rt.InferenceSession(MODEL_PATH, providers=['CPUExecutionProvider'])
-        kokoro_tts = Kokoro.from_session(session, VOICES_PATH)
-        log_debug("Kokoro loaded successfully")
-    except Exception as e:
-        log_error(f"Kokoro failed: {e}")
-        traceback.print_exc()
-        kokoro_tts = None
-
-    # Start WebSocket server
-    log_debug(f"Starting WebSocket server on port {WS_PORT}")
-
-    async def run_ws_server():
-        try:
-            async with ws_serve(audio_websocket_handler, WS_HOST, WS_PORT):
-                log_debug(f"WebSocket server running on {WS_HOST}:{WS_PORT}")
-                await asyncio.Future()
-        except Exception as e:
-            log_error(f"WebSocket server failed: {e}")
-            traceback.print_exc()
-
-    global ws_server_task
-    ws_server_task = asyncio.create_task(run_ws_server())
-
-    # Start schedulers
-    asyncio.create_task(eod_scheduler())
-    asyncio.create_task(positions_update_scheduler())
-    asyncio.create_task(trade_monitor_scheduler())
-
-    log_debug("startup_event complete")
+# Startup event merged above - removed duplicate
 
 
 async def trade_monitor_scheduler():
