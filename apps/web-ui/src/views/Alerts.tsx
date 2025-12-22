@@ -2,20 +2,32 @@ import { useEffect, useState } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
 import { AlertCard } from '@/components/alerts/AlertCard'
 import { useAlertsStore } from '@/stores/useAlertsStore'
+import { useAlertsFiltersStore } from '@/stores/useAlertsFiltersStore'
 import { api } from '@/api/client'
 import { Info } from 'lucide-react'
 
 export function Alerts() {
   const { alerts, loading, dateRange, fetchAlerts } = useAlertsStore()
-  // Separate search states for each section
-  const [tradeableSearchText, setTradeableSearchText] = useState('')
-  const [informationalSearchText, setInformationalSearchText] = useState('')
+
+  // Persisted filter state
+  const {
+    tradeableSearchText,
+    setTradeableSearchText,
+    informationalSearchText,
+    setInformationalSearchText,
+    selectedVersion,
+    setSelectedVersion,
+    minConfidence,
+    setMinConfidence,
+    selectedDirections,
+    toggleDirection,
+  } = useAlertsFiltersStore()
+
+  // Non-persisted state (date range and version data)
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [indicatorVersions, setIndicatorVersions] = useState<Array<{ indicator_version: string; indicator_settings: string; count: number }>>([])
-  const [selectedVersion, setSelectedVersion] = useState<string>('all')
-  const [minConfidence, setMinConfidence] = useState<number>(0)
-  const [selectedDirections, setSelectedDirections] = useState<string[]>(['bullish', 'bearish'])
+
 
   useEffect(() => {
     fetchAlerts()
@@ -51,13 +63,6 @@ export function Alerts() {
     fetchAlerts() // Resets to today's alerts
   }
 
-  const handleDirectionToggle = (direction: string) => {
-    if (selectedDirections.includes(direction)) {
-      setSelectedDirections(selectedDirections.filter((d) => d !== direction))
-    } else {
-      setSelectedDirections([...selectedDirections, direction])
-    }
-  }
 
   const selectedVersionData = indicatorVersions.find((v) => v.indicator_version === selectedVersion)
 
@@ -178,7 +183,7 @@ export function Alerts() {
           <div className="flex items-center gap-2 px-3 py-2 bg-muted/30 rounded-md">
             <label
               className="flex items-center gap-2 cursor-pointer hover:text-primary transition-colors"
-              onClick={() => handleDirectionToggle('bullish')}
+              onClick={() => toggleDirection('bullish')}
             >
               <input
                 type="checkbox"
@@ -193,7 +198,7 @@ export function Alerts() {
             </label>
             <label
               className="flex items-center gap-2 cursor-pointer hover:text-primary transition-colors"
-              onClick={() => handleDirectionToggle('bearish')}
+              onClick={() => toggleDirection('bearish')}
             >
               <input
                 type="checkbox"

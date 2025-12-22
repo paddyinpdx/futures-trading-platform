@@ -3,6 +3,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { api } from '@/api/client'
 import type { Level, Zone } from '@/api/types'
 import { cn } from '@/lib/utils'
+import { useLevelsFiltersStore } from '@/stores/useLevelsFiltersStore'
 
 // Source acronym mapping
 const SOURCE_NAMES: Record<string, string> = {
@@ -22,16 +23,25 @@ const SOURCE_ORDER = [
 ]
 
 export function Levels() {
+  // Persisted filter state
+  const {
+    searchText,
+    setSearchText,
+    selectedSources,
+    toggleSource,
+    selectedTickers,
+    toggleTicker,
+    showZones,
+    setShowZones,
+  } = useLevelsFiltersStore()
+
+  // Non-persisted state
   const [levels, setLevels] = useState<Level[]>([])
   const [zones, setZones] = useState<Zone[]>([])
   const [loading, setLoading] = useState(true)
-  const [searchText, setSearchText] = useState('')
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [dateRange, setDateRange] = useState<{ start: string; end: string } | null>(null)
-  const [selectedSources, setSelectedSources] = useState<string[]>(['Key Levels', 'Market Profile', 'VWAP', 'Moving Avg'])
-  const [selectedTickers, setSelectedTickers] = useState<string[]>(['MES1'])
-  const [showZones, setShowZones] = useState<boolean>(true)
 
   useEffect(() => {
     const fetchData = async () => {
@@ -78,25 +88,6 @@ export function Levels() {
     setStartDate('')
     setEndDate('')
     setDateRange(null)
-  }
-
-  const handleSourceToggle = (source: string) => {
-    if (selectedSources.includes(source)) {
-      setSelectedSources(selectedSources.filter((s) => s !== source))
-    } else {
-      setSelectedSources([...selectedSources, source])
-    }
-  }
-
-  const handleTickerToggle = (ticker: string) => {
-    if (selectedTickers.includes(ticker)) {
-      // Don't allow unchecking all tickers
-      if (selectedTickers.length > 1) {
-        setSelectedTickers(selectedTickers.filter((t) => t !== ticker))
-      }
-    } else {
-      setSelectedTickers([...selectedTickers, ticker])
-    }
   }
 
   const getLevelStyle = (level: Level) => {
@@ -272,6 +263,9 @@ export function Levels() {
 
   // Filter levels
   const filteredLevels = levels.filter((level) => {
+    // If no sources selected, hide all levels
+    if (selectedSources.length === 0) return false
+
     // Filter by source
     const sourceName = SOURCE_NAMES[level.source] || level.source
     if (!selectedSources.includes(sourceName)) return false
@@ -388,7 +382,7 @@ export function Levels() {
             <label
               key={ticker}
               className="flex items-center gap-2 cursor-pointer hover:text-primary transition-colors"
-              onClick={() => handleTickerToggle(ticker)}
+              onClick={() => toggleTicker(ticker)}
             >
               <input
                 type="checkbox"
@@ -407,7 +401,7 @@ export function Levels() {
             <label
               key={sourceItem.name}
               className="flex items-center gap-2 cursor-pointer hover:text-primary transition-colors pr-2.5"
-              onClick={() => handleSourceToggle(sourceItem.name)}
+              onClick={() => toggleSource(sourceItem.name)}
             >
               <input
                 type="checkbox"
