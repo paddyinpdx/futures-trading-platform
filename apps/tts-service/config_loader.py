@@ -30,15 +30,15 @@ class AccountConfig:
 
     def is_demo(self) -> bool:
         """Check if this is a demo account (no real orders)."""
-        return self.type == "demo" or self.account_hash is None
+        return self.type == "demo"
 
     def can_place_orders(self) -> bool:
         """
         Check if this account can place real Schwab orders.
 
-        Demo accounts can NEVER place orders (safety-first design).
+        Requires: not demo, enabled, AND account_hash set.
         """
-        return not self.is_demo() and self.enabled
+        return not self.is_demo() and self.enabled and self.account_hash is not None
 
     def __repr__(self):
         return f"<AccountConfig name={self.name} type={self.type} demo={self.is_demo()}>"
