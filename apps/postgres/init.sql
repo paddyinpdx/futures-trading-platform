@@ -106,7 +106,7 @@ CREATE TABLE IF NOT EXISTS trades (
     schwab_account VARCHAR(50) NOT NULL DEFAULT 'Demo',
     direction VARCHAR(10) NOT NULL,
     entry_price DECIMAL(10,2) NOT NULL,
-    confidence INT NOT NULL,
+    confidence INT,  -- Deprecated: use confidence_id instead
     original_confidence INT,
     confidence_id UUID REFERENCES confidences(id),
 

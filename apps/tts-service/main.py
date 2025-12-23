@@ -48,6 +48,14 @@ spx_open_price_cache: Optional[float] = None
 spx_open_price_date: Optional[date] = None
 spx_open_price_timestamp: Optional[datetime] = None
 
+# Cache for option quotes (updated every 30s during RTH)
+option_quotes_cache: dict = {
+    "SPX": {
+        "bullish": {"strikes": [], "last_update": None},
+        "bearish": {"strikes": [], "last_update": None}
+    }
+}
+
 # --- Configuration ---
 WS_PORT = 8001
 WS_HOST = "0.0.0.0"
@@ -1042,6 +1050,7 @@ async def startup_event():
     log_info("Schwab auth monitor started", "🔐")
 
     # Start schedulers
+    asyncio.create_task(option_quotes_scheduler())
     asyncio.create_task(time_decay_warning_scheduler())
     asyncio.create_task(positions_update_scheduler())
     asyncio.create_task(trade_monitor_scheduler())
@@ -1345,90 +1354,34 @@ async def get_option_quotes(ticker: str = "SPX", price: float = None, direction:
     """
     Get option quotes for ATM and ±2 strikes.
 
-    Returns quotes for 5 strikes: ATM-2, ATM-1, ATM, ATM+1, ATM+2
+    Returns cached quotes updated every 30s by background scheduler.
     """
-    await get_db_pool()
-
-    if not trading_engine or not trading_engine.schwab_client:
-        return {"error": "Schwab client not initialized"}
-
-    if not price:
-        return {"error": "price parameter required"}
+    global option_quotes_cache
 
     try:
-        # Get option chain for the direction
-        # Note: Schwab API requires $ prefix for indices
-        symbol = f"${ticker}" if not ticker.startswith("$") else ticker
-        contract_type = "CALL" if direction == "bullish" else "PUT"
-        chain = trading_engine.schwab_client.get_option_chain(
-            symbol=symbol,
-            contract_type=contract_type,
-            strike_count=5,  # Get 5 strikes around ATM
-            include_underlying_quote=True
-        )
+        # Return cached data
+        cache_data = option_quotes_cache.get(ticker, {}).get(direction, {})
 
-        if not chain:
-            return {"error": "Failed to fetch option chain"}
-
-        # Extract strikes and quotes
-        map_key = "callExpDateMap" if direction == "bullish" else "putExpDateMap"
-        exp_map = chain.get(map_key, {})
-
-        if not exp_map:
-            return {"error": "No option data available"}
-
-        # Get today's expiration (DTE0)
-        today_key = None
-        for exp_date in exp_map.keys():
-            # Find today's expiration
-            if date.today().strftime("%Y-%m-%d") in exp_date:
-                today_key = exp_date
-                break
-
-        if not today_key:
-            # If no exact match, use first available
-            today_key = list(exp_map.keys())[0]
-
-        strikes_data = exp_map[today_key]
-
-        # Find ATM strike (closest to current price)
-        strikes = sorted([float(s) for s in strikes_data.keys()])
-        atm_strike = min(strikes, key=lambda x: abs(x - price))
-        atm_index = strikes.index(atm_strike)
-
-        # Get ATM ±2 strikes
-        result_strikes = []
-        for offset in range(-2, 3):  # -2, -1, 0, 1, 2
-            idx = atm_index + offset
-            if 0 <= idx < len(strikes):
-                strike = strikes[idx]
-                strike_key = f"{strike:.1f}"
-
-                options = strikes_data.get(strike_key, [])
-                if options:
-                    option = options[0]  # First option at this strike
-                    result_strikes.append({
-                        "strike": strike,
-                        "offset": offset,
-                        "bid": option.get("bid", 0),
-                        "ask": option.get("ask", 0),
-                        "mark": option.get("mark", 0),
-                        "last": option.get("last", 0),
-                        "delta": option.get("delta", 0),
-                        "symbol": option.get("symbol", "")
-                    })
+        if not cache_data or not cache_data.get("strikes"):
+            return {
+                "error": "No cached quotes available",
+                "ticker": ticker,
+                "direction": direction,
+                "strikes": []
+            }
 
         return {
             "ticker": ticker,
-            "underlying_price": price,
+            "underlying_price": cache_data.get("underlying_price"),
             "direction": direction,
-            "contract_type": contract_type,
-            "atm_strike": atm_strike,
-            "strikes": result_strikes
+            "contract_type": "CALL" if direction == "bullish" else "PUT",
+            "atm_strike": cache_data.get("atm_strike"),
+            "strikes": cache_data.get("strikes", []),
+            "last_update": cache_data.get("last_update").isoformat() if cache_data.get("last_update") else None
         }
 
     except Exception as e:
-        log_error(f"Failed to get option quotes: {e}")
+        log_error(f"Failed to get option quotes from cache: {e}")
         return {"error": str(e)}
 
 
@@ -3728,6 +3681,143 @@ async def options_status():
 
 # --- Startup Hook for WebSocket Server ---
 # Startup event merged above - removed duplicate
+
+
+async def option_quotes_scheduler():
+    """
+    Fetch and store option quotes every 30 seconds during RTH.
+    Updates database and in-memory cache for UI consumption.
+    """
+    global option_quotes_cache
+
+    while True:
+        await asyncio.sleep(30)  # Every 30 seconds
+
+        # Only during market hours
+        if not trading_engine or not trading_engine.is_market_hours():
+            continue
+
+        if not schwab_client:
+            continue
+
+        try:
+            # Get current SPX price
+            current_price = schwab_client.get_underlying_price("$SPX")
+            if not current_price:
+                log_debug("Option quotes scheduler: No SPX price available")
+                continue
+
+            log_debug(f"Option quotes scheduler: Fetching quotes for SPX @ ${current_price:.2f}")
+
+            # Fetch quotes for both directions
+            for direction in ["bullish", "bearish"]:
+                contract_type = "CALL" if direction == "bullish" else "PUT"
+
+                try:
+                    # Get option chain
+                    chain = schwab_client.get_option_chain(
+                        symbol="$SPX",
+                        contract_type=contract_type,
+                        strike_count=5,  # ATM ±2
+                        include_underlying_quote=True
+                    )
+
+                    if not chain:
+                        continue
+
+                    # Extract strikes and quotes
+                    map_key = "callExpDateMap" if direction == "bullish" else "putExpDateMap"
+                    exp_map = chain.get(map_key, {})
+
+                    if not exp_map:
+                        continue
+
+                    # Get today's expiration (DTE0)
+                    today_key = None
+                    for exp_date in exp_map.keys():
+                        if date.today().strftime("%Y-%m-%d") in exp_date:
+                            today_key = exp_date
+                            break
+
+                    if not today_key:
+                        today_key = list(exp_map.keys())[0]
+
+                    strikes_data = exp_map[today_key]
+
+                    # Find ATM strike
+                    strikes = sorted([float(s) for s in strikes_data.keys()])
+                    atm_strike = min(strikes, key=lambda x: abs(x - current_price))
+                    atm_index = strikes.index(atm_strike)
+
+                    # Build result strikes
+                    result_strikes = []
+                    for offset in range(-2, 3):  # ATM-2 to ATM+2
+                        idx = atm_index + offset
+                        if 0 <= idx < len(strikes):
+                            strike = strikes[idx]
+                            strike_key = f"{strike:.1f}"
+
+                            options = strikes_data.get(strike_key, [])
+                            if options:
+                                option = options[0]
+                                quote_data = {
+                                    "strike": strike,
+                                    "offset": offset,
+                                    "bid": option.get("bid", 0),
+                                    "ask": option.get("ask", 0),
+                                    "mark": option.get("mark", 0),
+                                    "last": option.get("last", 0),
+                                    "delta": option.get("delta", 0),
+                                    "symbol": option.get("symbol", "")
+                                }
+                                result_strikes.append(quote_data)
+
+                                # Store in database
+                                try:
+                                    await db_pool.execute("""
+                                        INSERT INTO option_quotes (
+                                            timestamp, symbol, option_type, strike, underlying_price,
+                                            bid, ask, mid, last, delta, ticker, source
+                                        )
+                                        VALUES (NOW(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                                        ON CONFLICT (timestamp, symbol) DO UPDATE SET
+                                            bid = EXCLUDED.bid,
+                                            ask = EXCLUDED.ask,
+                                            mid = EXCLUDED.mid,
+                                            last = EXCLUDED.last,
+                                            delta = EXCLUDED.delta
+                                    """,
+                                        quote_data["symbol"],
+                                        "c" if direction == "bullish" else "p",
+                                        strike,
+                                        current_price,
+                                        quote_data["bid"],
+                                        quote_data["ask"],
+                                        quote_data["mark"],
+                                        quote_data["last"],
+                                        quote_data["delta"],
+                                        "SPX",
+                                        "schwab"
+                                    )
+                                except Exception as db_err:
+                                    log_error(f"Failed to store option quote: {db_err}")
+
+                    # Update cache
+                    option_quotes_cache["SPX"][direction] = {
+                        "strikes": result_strikes,
+                        "underlying_price": current_price,
+                        "atm_strike": atm_strike,
+                        "last_update": datetime.now()
+                    }
+
+                except Exception as e:
+                    log_error(f"Error fetching {direction} quotes: {e}")
+
+            log_debug(f"Option quotes updated: {len(option_quotes_cache['SPX']['bullish']['strikes'])} calls, "
+                     f"{len(option_quotes_cache['SPX']['bearish']['strikes'])} puts")
+
+        except Exception as e:
+            log_error(f"Option quotes scheduler error: {e}")
 
 
 async def trade_monitor_scheduler():
