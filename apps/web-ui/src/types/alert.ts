@@ -5,8 +5,12 @@ export interface Alert {
   source: string
   message: string
   direction: 'bullish' | 'bearish' | null
-  confidence: number | null
+  confidence: number | null  // Legacy field, deprecated
   price: number | null
   alert_type: 'signal' | 'level' | 'zone' | 'price'
   icons?: string
+  // New confidence tracking fields
+  raw_score?: number | null
+  qualified_score?: number | null
+  qualification_details?: any | null
 }

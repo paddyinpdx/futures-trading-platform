@@ -1109,7 +1109,7 @@ async def get_trades():
 @app.get("/alerts", tags=["Alerts"])
 async def get_alerts(limit: int = 100, offset: int = 0, alert_type: str = None):
     """
-    Get recent alerts with optional filtering.
+    Get recent alerts with confidence details.
 
     Args:
         limit: Maximum number of alerts to return (default 100)
@@ -1119,10 +1119,23 @@ async def get_alerts(limit: int = 100, offset: int = 0, alert_type: str = None):
     await get_db_pool()
 
     if alert_type:
-        query = "SELECT * FROM alerts WHERE alert_type = $1 ORDER BY timestamp DESC LIMIT $2 OFFSET $3"
+        query = """
+            SELECT a.*, c.raw_score, c.qualified_score, c.qualification_details
+            FROM alerts a
+            LEFT JOIN confidences c ON a.confidence_id = c.id
+            WHERE a.alert_type = $1
+            ORDER BY a.timestamp DESC
+            LIMIT $2 OFFSET $3
+        """
         alerts = await db_pool.fetch(query, alert_type, limit, offset)
     else:
-        query = "SELECT * FROM alerts ORDER BY timestamp DESC LIMIT $1 OFFSET $2"
+        query = """
+            SELECT a.*, c.raw_score, c.qualified_score, c.qualification_details
+            FROM alerts a
+            LEFT JOIN confidences c ON a.confidence_id = c.id
+            ORDER BY a.timestamp DESC
+            LIMIT $1 OFFSET $2
+        """
         alerts = await db_pool.fetch(query, limit, offset)
 
     return [dict(a) for a in alerts]
@@ -1154,6 +1167,52 @@ async def get_indicator_versions(source: str = "reversals"):
 
     versions = await db_pool.fetch(query, source)
     return [dict(v) for v in versions]
+
+
+@app.get("/signals/skipped", tags=["Signals"])
+async def get_skipped_signals(limit: int = 100, offset: int = 0):
+    """
+    Get signals that were skipped by signal qualification.
+
+    Returns alerts with confidence records where action = 'skip',
+    including the full qualification details showing why they were skipped.
+
+    Args:
+        limit: Maximum number of signals to return (default 100)
+        offset: Number of signals to skip (default 0)
+
+    Returns:
+        List of skipped signals with qualification details
+    """
+    await get_db_pool()
+
+    query = """
+        SELECT
+            a.id,
+            a.timestamp,
+            a.ticker,
+            a.source,
+            a.message,
+            a.direction,
+            a.price,
+            a.alert_type,
+            c.raw_score,
+            c.qualified_score,
+            c.qualification_details,
+            c.created_at as qualification_timestamp
+        FROM alerts a
+        INNER JOIN confidences c ON a.confidence_id = c.id
+        WHERE c.qualification_details->>'action' = 'skip'
+        ORDER BY a.timestamp DESC
+        LIMIT $1 OFFSET $2
+    """
+
+    skipped = await db_pool.fetch(query, limit, offset)
+
+    return {
+        "skipped_signals": [dict(s) for s in skipped],
+        "count": len(skipped)
+    }
 
 
 @app.get("/levels/current", tags=["Levels & Zones"])
@@ -1512,6 +1571,37 @@ async def open_manual_trade(request: Request):
         manual_message  # Store same message as raw_message for manual trades
     )
 
+    # Create confidence record for manual trade (no qualification, raw = qualified)
+    import json
+    confidence_row = await db_pool.fetchrow(
+        """
+        INSERT INTO confidences (alert_id, raw_score, qualified_score, qualification_details)
+        VALUES ($1, $2, $3, $4)
+        RETURNING id
+        """,
+        alert_id,
+        confidence,
+        confidence,
+        json.dumps({
+            "action": "manual_trade",
+            "skip_reason": None,
+            "tags": ["manual"],
+            "stop_loss_pct": None,
+            "profit_target_pct": None,
+            "nearest_support": None,
+            "nearest_resistance": None,
+            "confluence_count": 0,
+            "directional_bias": None
+        })
+    )
+    confidence_id = confidence_row["id"]
+
+    # Update alert with confidence_id
+    await db_pool.execute(
+        "UPDATE alerts SET confidence_id = $1 WHERE id = $2",
+        confidence_id, alert_id
+    )
+
     # Open the trade with account, ticker, and SPX parameters
     trade = await trading_engine.open_trade(
         alert_id,
@@ -1521,6 +1611,7 @@ async def open_manual_trade(request: Request):
             "price": float(price),
             "confidence": confidence
         },
+        confidence_id=confidence_id,
         account_name=account_name,
         ticker=ticker,
         target_mode=target_mode,
@@ -1560,7 +1651,7 @@ async def confirm_trade(request: Request):
         "alert_id": "uuid",
         "action": "confirm" | "decline",
         "alert": {...},
-        "qualified_confidence": 75,
+        "confidence_id": "uuid",
         "qualification_tags": [...]
     }
     """
@@ -1580,15 +1671,18 @@ async def confirm_trade(request: Request):
 
     # User confirmed - open the trade
     alert = data.get("alert", {})
-    qualified_confidence = data.get("qualified_confidence")
+    confidence_id_str = data.get("confidence_id")
     qualification_tags = data.get("qualification_tags", [])
+
+    # Convert confidence_id to UUID if provided
+    confidence_id = UUID(confidence_id_str) if confidence_id_str else None
 
     try:
         trade = await trading_engine.open_trade(
             UUID(alert_id),
             alert,
-            qualified_confidence,
-            qualification_tags
+            confidence_id=confidence_id,
+            qualification_tags=qualification_tags
         )
 
         # Broadcast trade update to WebSocket clients
@@ -2290,8 +2384,9 @@ async def get_open_positions():
             "management_mode": trade.get("management_mode"),
             "is_live": trade.get("is_live", False),
             "tags": trade.get("tags", ""),
-            "confidence": float(trade.get("confidence", 0)),
-            "original_confidence": float(trade.get("original_confidence") or trade.get("confidence", 0)),
+            "raw_confidence": int(trade.get("raw_score")) if trade.get("raw_score") is not None else None,
+            "qualified_confidence": int(trade.get("qualified_score")) if trade.get("qualified_score") is not None else None,
+            "qualification_details": trade.get("qualification_details"),
             "price_source": trade.get("price_source", "live"),
             # SPX price management fields
             "target_mode": trade.get("target_mode", "option_pct"),
@@ -2329,18 +2424,20 @@ async def get_closed_positions():
 
     closed_trades = await db_pool.fetch("""
         SELECT
-            id, opened_at, closed_at, ticker, schwab_account, direction, option_type,
-            strike, entry_price, exit_price, entry_option_price, exit_option_price,
-            entry_delta, entry_iv, entry_gamma, exit_iv, exit_gamma,
-            option_pnl_pct, option_pnl_dollars, exit_reason, management_mode,
-            is_live, tags, confidence, original_confidence, breakeven_triggered,
-            peak_pnl_pct, max_drawdown_pct, price_source,
-            profit_target_pct, stop_loss_pct,
-            target_mode, spx_profit_target, spx_stop_loss, breakeven_mode, spx_breakeven_price
-        FROM trades
-        WHERE status = 'closed'
-        AND closed_at >= $1
-        ORDER BY closed_at DESC
+            t.id, t.opened_at, t.closed_at, t.ticker, t.schwab_account, t.direction, t.option_type,
+            t.strike, t.entry_price, t.exit_price, t.entry_option_price, t.exit_option_price,
+            t.entry_delta, t.entry_iv, t.entry_gamma, t.exit_iv, t.exit_gamma,
+            t.option_pnl_pct, t.option_pnl_dollars, t.exit_reason, t.management_mode,
+            t.is_live, t.tags, t.breakeven_triggered,
+            t.peak_pnl_pct, t.max_drawdown_pct, t.price_source,
+            t.profit_target_pct, t.stop_loss_pct,
+            t.target_mode, t.spx_profit_target, t.spx_stop_loss, t.breakeven_mode, t.spx_breakeven_price,
+            c.raw_score, c.qualified_score, c.qualification_details
+        FROM trades t
+        LEFT JOIN confidences c ON t.confidence_id = c.id
+        WHERE t.status = 'closed'
+        AND t.closed_at >= $1
+        ORDER BY t.closed_at DESC
     """, today_start)
 
     positions = []
@@ -2374,8 +2471,9 @@ async def get_closed_positions():
             "breakeven_triggered": trade.get("breakeven_triggered", False),
             "is_live": trade.get("is_live", False),
             "tags": trade.get("tags", ""),
-            "confidence": float(trade.get("confidence", 0)),
-            "original_confidence": float(trade.get("original_confidence") or trade.get("confidence", 0)),
+            "raw_confidence": int(trade.get("raw_score")) if trade.get("raw_score") is not None else None,
+            "qualified_confidence": int(trade.get("qualified_score")) if trade.get("qualified_score") is not None else None,
+            "qualification_details": trade.get("qualification_details"),
             "price_source": trade.get("price_source", "live"),
             # SPX price management fields
             "target_mode": trade.get("target_mode", "option_pct"),
@@ -2419,17 +2517,19 @@ async def get_position_history(date: str = None):
 
     closed_trades = await db_pool.fetch("""
         SELECT
-            id, opened_at, closed_at, ticker, schwab_account, direction, option_type,
-            strike, entry_price, exit_price, entry_option_price, exit_option_price,
-            entry_delta, entry_iv, entry_gamma, exit_iv, exit_gamma,
-            option_pnl_pct, option_pnl_dollars, exit_reason, management_mode,
-            is_live, tags, confidence, original_confidence, breakeven_triggered,
-            peak_pnl_pct, max_drawdown_pct, price_source
-        FROM trades
-        WHERE status = 'closed'
-        AND closed_at >= $1
-        AND closed_at <= $2
-        ORDER BY closed_at DESC
+            t.id, t.opened_at, t.closed_at, t.ticker, t.schwab_account, t.direction, t.option_type,
+            t.strike, t.entry_price, t.exit_price, t.entry_option_price, t.exit_option_price,
+            t.entry_delta, t.entry_iv, t.entry_gamma, t.exit_iv, t.exit_gamma,
+            t.option_pnl_pct, t.option_pnl_dollars, t.exit_reason, t.management_mode,
+            t.is_live, t.tags, t.breakeven_triggered,
+            t.peak_pnl_pct, t.max_drawdown_pct, t.price_source,
+            c.raw_score, c.qualified_score, c.qualification_details
+        FROM trades t
+        LEFT JOIN confidences c ON t.confidence_id = c.id
+        WHERE t.status = 'closed'
+        AND t.closed_at >= $1
+        AND t.closed_at <= $2
+        ORDER BY t.closed_at DESC
     """, date_start, date_end)
 
     positions = []
@@ -2471,8 +2571,9 @@ async def get_position_history(date: str = None):
             "breakeven_triggered": trade.get("breakeven_triggered", False),
             "is_live": trade.get("is_live", False),
             "tags": trade.get("tags", ""),
-            "confidence": float(trade.get("confidence", 0)),
-            "original_confidence": float(trade.get("original_confidence") or trade.get("confidence", 0)),
+            "raw_confidence": int(trade.get("raw_score")) if trade.get("raw_score") is not None else None,
+            "qualified_confidence": int(trade.get("qualified_score")) if trade.get("qualified_score") is not None else None,
+            "qualification_details": trade.get("qualification_details"),
             "price_source": trade.get("price_source", "live"),
         })
 

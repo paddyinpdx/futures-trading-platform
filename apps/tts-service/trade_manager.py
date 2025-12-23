@@ -481,21 +481,90 @@ class TradeManager:
     # =========================================================================
 
     async def store_alert(self, alert: dict) -> UUID:
-        """Store raw alert in database."""
+        """
+        Store raw alert in database with deduplication.
+
+        Checks for duplicate alerts within the last 60 seconds before inserting.
+        A duplicate is defined as having the same ticker, message, and price.
+        """
+        ticker = alert.get("ticker")
+        message = alert.get("message", "")
+        price = Decimal(str(alert["price"])) if alert.get("price") else None
+
+        # Check for recent duplicate (within last 60 seconds)
+        existing = await self.db.fetchrow("""
+            SELECT id
+            FROM alerts
+            WHERE ticker = $1
+            AND message = $2
+            AND price = $3
+            AND timestamp > NOW() - INTERVAL '60 seconds'
+            ORDER BY timestamp DESC
+            LIMIT 1
+        """, ticker, message, price)
+
+        if existing:
+            # Return existing alert ID instead of creating duplicate
+            log_debug(f"Duplicate alert detected, using existing ID: {existing['id']}")
+            return existing["id"]
+
+        # No recent duplicate found, insert new alert
         row = await self.db.fetchrow("""
             INSERT INTO alerts (ticker, source, message, direction, confidence, price, alert_type, raw_message)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             RETURNING id
         """,
-            alert.get("ticker"),
+            ticker,
             alert.get("source"),
-            alert.get("message", ""),
+            message,
             alert.get("direction"),
             alert.get("confidence"),
-            Decimal(str(alert["price"])) if alert.get("price") else None,
+            price,
             alert.get("alert_type", "signal"),
-            alert.get("message", "")  # Store original message as raw_message
+            message  # Store original message as raw_message
         )
+        return row["id"]
+
+    async def store_confidence(
+        self,
+        alert_id: UUID,
+        raw_score: int,
+        qualification_result
+    ) -> UUID:
+        """
+        Store confidence record with raw and qualified scores.
+
+        Args:
+            alert_id: Alert UUID
+            raw_score: Original confidence from indicator
+            qualification_result: SignalQualificationResult object
+
+        Returns:
+            UUID of created confidence record
+        """
+        import json
+
+        qualified_score = qualification_result.confidence
+
+        # Build qualification_details JSONB
+        details = {
+            "action": qualification_result.action,
+            "skip_reason": qualification_result.skip_reason,
+            "tags": qualification_result.tags,
+            "stop_loss_pct": float(qualification_result.stop_loss_pct) if qualification_result.stop_loss_pct else None,
+            "profit_target_pct": float(qualification_result.profit_target_pct) if qualification_result.profit_target_pct else None,
+            "nearest_support": qualification_result.nearest_support,
+            "nearest_resistance": qualification_result.nearest_resistance,
+            "confluence_count": qualification_result.confluence_count,
+            "directional_bias": qualification_result.directional_bias
+        }
+
+        row = await self.db.fetchrow("""
+            INSERT INTO confidences (alert_id, raw_score, qualified_score, qualification_details)
+            VALUES ($1, $2, $3, $4)
+            RETURNING id
+        """, alert_id, raw_score, qualified_score, json.dumps(details))
+
         return row["id"]
 
     async def store_level(self, ticker: str, name: str, price: float, source: str = None, display_name: str = None, raw_message: str = None):
@@ -590,13 +659,21 @@ class TradeManager:
         return [dict(g) for g in filled_gaps]
 
     async def get_open_trades(self, ticker: str = None) -> list:
-        """Get all open trades, optionally filtered by ticker."""
+        """Get all open trades with confidence details, optionally filtered by ticker."""
+        query = """
+            SELECT
+                t.*,
+                c.raw_score,
+                c.qualified_score,
+                c.qualification_details
+            FROM trades t
+            LEFT JOIN confidences c ON t.confidence_id = c.id
+            WHERE t.status = 'open'
+        """
         if ticker:
-            return await self.db.fetch(
-                "SELECT * FROM trades WHERE status = 'open' AND ticker = $1",
-                ticker
-            )
-        return await self.db.fetch("SELECT * FROM trades WHERE status = 'open'")
+            query += " AND t.ticker = $1"
+            return await self.db.fetch(query, ticker)
+        return await self.db.fetch(query)
 
     async def update_trade_mode(self, trade_id: UUID, mode: str) -> bool:
         """Update management mode for a trade."""
@@ -725,52 +802,94 @@ class TradeManager:
         # Check if past last entry time - will require user confirmation
         requires_confirmation = self.is_past_last_entry()
 
-        # Run signal qualification if enabled
-        qualified_confidence = alert.get("confidence", 0) or 0
+        # Process confidence for signals with confidence > 0
+        raw_confidence = alert.get("confidence", 0) or 0
+        confidence_id = None
+        qualified_confidence = raw_confidence
         qualification_tags = []
 
-        if self.qualifier.enabled:
-            # Get levels and zones for signal qualification
-            ticker = alert.get("ticker", "SPX")
-            levels = await get_latest_levels_async(self.db, ticker)
-            fvg_zones = await get_active_fvg_zones(self.db, ticker)
-            current_price = float(alert.get("price", 0))
+        if raw_confidence > 0:
+            if self.qualifier.enabled:
+                # Get levels and zones for signal qualification
+                ticker = alert.get("ticker", "SPX")
+                levels = await get_latest_levels_async(self.db, ticker)
+                fvg_zones = await get_active_fvg_zones(self.db, ticker)
+                current_price = float(alert.get("price", 0))
 
-            # Process through signal qualifier
-            qualification_result = self.qualifier.process(
-                signal={
-                    "direction": alert.get("direction"),
-                    "confidence": alert.get("confidence", 50),
-                    "price": current_price
-                },
-                levels=levels,
-                current_price=current_price,
-                fvg_zones=fvg_zones
-            )
+                # Process through signal qualifier
+                qualification_result = self.qualifier.process(
+                    signal={
+                        "direction": alert.get("direction"),
+                        "confidence": raw_confidence,
+                        "price": current_price
+                    },
+                    levels=levels,
+                    current_price=current_price,
+                    fvg_zones=fvg_zones
+                )
 
-            # Check if qualifier says skip
-            if qualification_result.action == "skip":
-                log_debug(f"Signal skipped by qualifier: {qualification_result.skip_reason}")
-                return {
-                    "action": "skip",
-                    "reason": qualification_result.skip_reason,
-                    "alert_id": str(alert_id),
-                    "qualification": qualification_result.to_dict()
-                }
+                # Store confidence record
+                confidence_id = await self.store_confidence(alert_id, raw_confidence, qualification_result)
 
-            qualified_confidence = qualification_result.confidence
-            qualification_tags = qualification_result.tags
-            log_info(f"Signal qualification: {alert.get('confidence', 0)} → {qualified_confidence}, tags: {qualification_tags}")
-        else:
-            # Signal qualification disabled - check raw confidence
-            min_confidence = self.config.get("min_confidence", 75)
-            if qualified_confidence < min_confidence:
-                log_debug(f"Signal confidence {qualified_confidence} < threshold {min_confidence}")
-                return {
-                    "action": "skip",
-                    "reason": f"confidence {qualified_confidence} < {min_confidence}",
-                    "alert_id": str(alert_id)
-                }
+                # Update alert with confidence_id
+                await self.db.execute(
+                    "UPDATE alerts SET confidence_id = $1 WHERE id = $2",
+                    confidence_id, alert_id
+                )
+
+                # Check if qualifier says skip
+                if qualification_result.action == "skip":
+                    log_debug(f"Signal skipped: {raw_confidence} → {qualification_result.confidence}, reason: {qualification_result.skip_reason}")
+                    return {
+                        "action": "skip",
+                        "reason": qualification_result.skip_reason,
+                        "alert_id": str(alert_id),
+                        "confidence_id": str(confidence_id),
+                        "qualification": qualification_result.to_dict()
+                    }
+
+                qualified_confidence = qualification_result.confidence
+                qualification_tags = qualification_result.tags
+                log_info(f"Signal qualification: {raw_confidence} → {qualified_confidence}, tags: {qualification_tags}")
+            else:
+                # Signal qualification disabled - create simple confidence record
+                from signal_qualifier import SignalQualificationResult
+
+                min_confidence = self.config.get("min_confidence", 75)
+                action = "trade" if raw_confidence >= min_confidence else "skip"
+                skip_reason = f"confidence {raw_confidence} < {min_confidence}" if action == "skip" else None
+
+                qualification_result = SignalQualificationResult(
+                    action=action,
+                    confidence=raw_confidence,
+                    original_confidence=raw_confidence,
+                    stop_loss_pct=self.config.get("modes", {}).get(
+                        self.config.get("default_mode", "runner"), {}
+                    ).get("stop_loss_pct", 30),
+                    profit_target_pct=self.config.get("modes", {}).get(
+                        self.config.get("default_mode", "runner"), {}
+                    ).get("profit_target_pct", 50),
+                    tags=["qualification_disabled"],
+                    skip_reason=skip_reason
+                )
+
+                # Store confidence record
+                confidence_id = await self.store_confidence(alert_id, raw_confidence, qualification_result)
+
+                # Update alert with confidence_id
+                await self.db.execute(
+                    "UPDATE alerts SET confidence_id = $1 WHERE id = $2",
+                    confidence_id, alert_id
+                )
+
+                if action == "skip":
+                    log_debug(f"Signal confidence {raw_confidence} < threshold {min_confidence}")
+                    return {
+                        "action": "skip",
+                        "reason": skip_reason,
+                        "alert_id": str(alert_id),
+                        "confidence_id": str(confidence_id)
+                    }
 
         open_trades = await self.get_open_trades()
         max_trades = self.config.get("max_open_trades", 1)
@@ -789,14 +908,22 @@ class TradeManager:
                 "alert": alert,
                 "qualified_confidence": qualified_confidence,
                 "qualification_tags": qualification_tags,
+                "confidence_id": str(confidence_id) if confidence_id else None,
                 "reason": "past last entry time"
             }
 
-        trade = await self.open_trade(alert_id, alert, qualified_confidence, qualification_tags, simulation_timestamp=simulation_timestamp)
+        trade = await self.open_trade(
+            alert_id,
+            alert,
+            confidence_id=confidence_id,
+            qualification_tags=qualification_tags,
+            simulation_timestamp=simulation_timestamp
+        )
         return {
             "action": "opened",
             "trade_id": str(trade["id"]),
             "alert_id": str(alert_id),
+            "confidence_id": str(confidence_id) if confidence_id else None,
             "trade": trade
         }
 
@@ -804,7 +931,7 @@ class TradeManager:
             self,
             alert_id: UUID,
             alert: dict,
-            qualified_confidence: int = None,
+            confidence_id: UUID = None,
             qualification_tags: list = None,
             account_name: str = None,
             ticker: str = None,
@@ -822,7 +949,7 @@ class TradeManager:
         Args:
             alert_id: Alert UUID
             alert: Alert data dict
-            qualified_confidence: Confidence after signal qualification
+            confidence_id: UUID of confidence record (replaces qualified_confidence)
             qualification_tags: List of qualification tag strings
             account_name: Account to use (uses active account if not specified)
             ticker: Ticker to trade (uses account default or alert ticker if not specified)
@@ -852,10 +979,6 @@ class TradeManager:
 
         direction = alert.get("direction", "bullish")
         entry_price = Decimal(str(alert["price"]))
-        # Store original confidence from alert
-        original_confidence = alert.get("confidence", 0)
-        # Use qualified confidence if provided, otherwise use raw confidence
-        confidence = qualified_confidence if qualified_confidence is not None else original_confidence
         tags = ",".join(qualification_tags) if qualification_tags else ""
         current_time = self._current_time()
 
@@ -1065,14 +1188,14 @@ class TradeManager:
         config_json = json.dumps(config_snapshot)
 
         trade = await self.db.fetchrow("""
-                                       INSERT INTO trades (alert_id, ticker, schwab_account, direction, entry_price, confidence, original_confidence,
+                                       INSERT INTO trades (alert_id, ticker, schwab_account, direction, entry_price, confidence_id,
                                                            option_type, strike, entry_option_price, entry_delta,
                                                            entry_time_value, entry_iv, entry_gamma,
                                                            profit_target_pct, stop_loss_pct, management_mode,
                                                            option_symbol, entry_order_id, is_live, tags, price_source, config_snapshot,
                                                            target_mode, spx_profit_target, spx_stop_loss,
                                                            breakeven_mode, spx_breakeven_price)
-                                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)
+                                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27)
                                        RETURNING *
                                        """,
                                        alert_id,
@@ -1080,8 +1203,7 @@ class TradeManager:
                                        account_name,
                                        trade_direction,
                                        entry_price,
-                                       confidence,
-                                       original_confidence,
+                                       confidence_id,
                                        option_type,
                                        quote.strike,
                                        quote.price,

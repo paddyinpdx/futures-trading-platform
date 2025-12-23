@@ -68,7 +68,10 @@ CREATE TABLE IF NOT EXISTS alerts (
     indicator_settings JSONB,
 
     -- Raw message tracking (added 2025-12-22)
-    raw_message TEXT
+    raw_message TEXT,
+
+    -- Confidence tracking (added 2025-12-23)
+    confidence_id UUID REFERENCES confidences(id)
 );
 CREATE INDEX IF NOT EXISTS idx_alerts_time ON alerts (ticker, timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_alerts_raw_message ON alerts USING gin(to_tsvector('english', raw_message));
@@ -76,6 +79,21 @@ CREATE INDEX IF NOT EXISTS idx_alerts_type ON alerts (alert_type, timestamp DESC
 CREATE UNIQUE INDEX IF NOT EXISTS idx_alerts_csv_dedup ON alerts (timestamp, ticker, indicator_version);
 CREATE INDEX IF NOT EXISTS idx_alerts_indicator_version ON alerts (indicator_version, timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_alerts_indicator_settings ON alerts USING GIN (indicator_settings) WHERE indicator_settings IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_alerts_confidence_id ON alerts(confidence_id);
+
+-- Confidence tracking (raw and qualified scores with qualification details)
+CREATE TABLE IF NOT EXISTS confidences (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    alert_id UUID NOT NULL REFERENCES alerts(id) ON DELETE CASCADE,
+    raw_score INT NOT NULL CHECK (raw_score >= 0 AND raw_score <= 100),
+    qualified_score INT NOT NULL CHECK (qualified_score >= 0 AND qualified_score <= 100),
+    qualification_details JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_confidences_alert_id ON confidences(alert_id);
+CREATE INDEX IF NOT EXISTS idx_confidences_scores ON confidences(raw_score, qualified_score);
+CREATE INDEX IF NOT EXISTS idx_confidences_created_at ON confidences(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_confidences_qualification_action ON confidences((qualification_details->>'action'));
 
 -- Theoretical trades
 CREATE TABLE IF NOT EXISTS trades (
@@ -90,6 +108,7 @@ CREATE TABLE IF NOT EXISTS trades (
     entry_price DECIMAL(10,2) NOT NULL,
     confidence INT NOT NULL,
     original_confidence INT,
+    confidence_id UUID REFERENCES confidences(id),
 
     max_drawdown_pct DECIMAL(10,2) DEFAULT 0,
     tags TEXT DEFAULT '',
@@ -160,6 +179,7 @@ CREATE INDEX IF NOT EXISTS idx_trades_target_mode ON trades (target_mode, status
 CREATE INDEX IF NOT EXISTS idx_trades_config_snapshot ON trades USING GIN (config_snapshot);
 CREATE INDEX IF NOT EXISTS idx_trades_simulation_session ON trades (simulation_session_id);
 CREATE INDEX IF NOT EXISTS idx_trades_real ON trades (is_simulation) WHERE is_simulation = FALSE;
+CREATE INDEX IF NOT EXISTS idx_trades_confidence_id ON trades(confidence_id);
 
 -- Simulation sessions
 CREATE TABLE IF NOT EXISTS simulation_sessions (

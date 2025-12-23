@@ -34,8 +34,9 @@ export interface Position {
   management_mode: string
   is_live: boolean
   tags: string
-  confidence: number
-  original_confidence: number
+  raw_confidence: number | null
+  qualified_confidence: number | null
+  qualification_details: any | null
   price_source: string
   price_updated_at?: string
   // SPX price management fields

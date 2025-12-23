@@ -249,42 +249,86 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
             <div>
               <p className="text-muted-foreground">Confidence</p>
               <div className="font-medium flex items-center gap-1">
-                <span>{position.original_confidence}%</span>
+                <span>{position.raw_confidence ?? 0}%</span>
                 <Tooltip delayDuration={0}>
                   <TooltipTrigger asChild>
                     <span
                       className={`cursor-pointer ${
-                        position.confidence > position.original_confidence
+                        (position.qualified_confidence ?? 0) > (position.raw_confidence ?? 0)
                           ? 'text-green-500'
-                          : position.confidence < position.original_confidence
+                          : (position.qualified_confidence ?? 0) < (position.raw_confidence ?? 0)
                           ? 'text-red-500'
                           : 'text-blue-500'
                       }`}
                     >
-                      {position.confidence > position.original_confidence
+                      {(position.qualified_confidence ?? 0) > (position.raw_confidence ?? 0)
                         ? '↑'
-                        : position.confidence < position.original_confidence
+                        : (position.qualified_confidence ?? 0) < (position.raw_confidence ?? 0)
                         ? '↓'
                         : '•'}
                     </span>
                   </TooltipTrigger>
                   <TooltipContent className="max-w-xs bg-blue-500 text-black border-blue-600">
-                    {typeof qualificationTags === 'string' ? (
-                      <p className="text-sm">{qualificationTags}</p>
-                    ) : (
-                      <div className="space-y-1">
-                        <p className="font-semibold text-xs mb-2">Qualification Tags:</p>
-                        {qualificationTags.map((tag, idx) => (
-                          <div key={idx} className="text-xs">
-                            <span className="font-medium capitalize">{tag.name}</span>
-                            {tag.details && <span className="text-white ml-1">({tag.details})</span>}
-                          </div>
-                        ))}
+                    <div className="space-y-2">
+                      {/* Confidence Score Change */}
+                      <div className="text-xs border-b border-white/20 pb-1">
+                        <span className="font-semibold">Raw: {position.raw_confidence ?? 0}% → Qualified: {position.qualified_confidence ?? 0}%</span>
                       </div>
-                    )}
+
+                      {/* Tags */}
+                      {typeof qualificationTags === 'string' ? (
+                        <p className="text-sm">{qualificationTags}</p>
+                      ) : qualificationTags.length > 0 && (
+                        <div className="space-y-1">
+                          <p className="font-semibold text-xs">Tags:</p>
+                          {qualificationTags.map((tag, idx) => (
+                            <div key={idx} className="text-xs">
+                              <span className="font-medium capitalize">{tag.name}</span>
+                              {tag.details && <span className="text-white ml-1">({tag.details})</span>}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Qualification Details */}
+                      {position.qualification_details && (
+                        <>
+                          {position.qualification_details.nearest_support && (
+                            <div className="text-xs">
+                              <span className="font-semibold">Support: </span>
+                              <span>{position.qualification_details.nearest_support.toFixed(2)}</span>
+                            </div>
+                          )}
+                          {position.qualification_details.nearest_resistance && (
+                            <div className="text-xs">
+                              <span className="font-semibold">Resistance: </span>
+                              <span>{position.qualification_details.nearest_resistance.toFixed(2)}</span>
+                            </div>
+                          )}
+                          {position.qualification_details.confluence_count !== undefined && (
+                            <div className="text-xs">
+                              <span className="font-semibold">Confluence: </span>
+                              <span>{position.qualification_details.confluence_count}</span>
+                            </div>
+                          )}
+                          {position.qualification_details.directional_bias && (
+                            <div className="text-xs">
+                              <span className="font-semibold">Bias: </span>
+                              <span className="capitalize">{position.qualification_details.directional_bias}</span>
+                            </div>
+                          )}
+                          {position.qualification_details.skip_reason && (
+                            <div className="text-xs text-red-200">
+                              <span className="font-semibold">Skip Reason: </span>
+                              <span>{position.qualification_details.skip_reason}</span>
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
                   </TooltipContent>
                 </Tooltip>
-                <span>{position.confidence}%</span>
+                <span>{position.qualified_confidence ?? 0}%</span>
               </div>
             </div>
             <div>

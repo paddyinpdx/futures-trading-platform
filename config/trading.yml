@@ -44,7 +44,7 @@ trading:
     - "SPY"
 
   # Minimum enriched confidence to open a trade
-  min_confidence: 75
+  min_confidence: 70
 
   trades_require_approval:
     always: false # overrides all other sibling settings

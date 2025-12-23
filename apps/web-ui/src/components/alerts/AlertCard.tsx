@@ -1,5 +1,7 @@
 import type { Alert } from '@/api/types'
 import { cn } from '@/lib/utils'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import { Info } from 'lucide-react'
 
 interface AlertCardProps {
   alert: Alert
@@ -19,6 +21,13 @@ export function AlertCard({ alert }: AlertCardProps) {
   const isBullish = alert.direction === 'bullish'
   const isBearish = alert.direction === 'bearish'
   const msg = alert.message.toLowerCase()
+
+  // Parse qualification_details if it's a JSON string
+  const qualificationDetails = alert.qualification_details
+    ? typeof alert.qualification_details === 'string'
+      ? JSON.parse(alert.qualification_details)
+      : alert.qualification_details
+    : null
 
   // Determine alert style based on message content
   const getAlertStyle = (): AlertStyle => {
@@ -163,18 +172,145 @@ export function AlertCard({ alert }: AlertCardProps) {
       {/* Message */}
       <span className="flex-1 min-w-0 font-medium">{alert.message}</span>
 
-      {/* Confidence Badge */}
-      {alert.confidence !== null && alert.confidence > 0 && (
-        <span
-          className={cn(
-            "px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border",
-            alert.confidence >= 75 && "bg-green-500/20 text-green-700 dark:text-green-400 border-green-500/30",
-            alert.confidence >= 50 && alert.confidence < 75 && "bg-yellow-500/20 text-yellow-700 dark:text-yellow-400 border-yellow-500/30",
-            alert.confidence < 50 && "bg-red-500/20 text-red-700 dark:text-red-400 border-red-500/30"
-          )}
-        >
-          {alert.confidence}%
-        </span>
+      {/* Confidence Badge with Qualification Details */}
+      {(alert.raw_score !== null && alert.raw_score !== undefined && alert.raw_score > 0) && (
+        <TooltipProvider>
+          <div className="flex items-center gap-1.5">
+            {/* Raw Confidence */}
+            <span
+              className={cn(
+                "px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border",
+                (alert.raw_score ?? 0) >= 75 && "bg-green-500/20 text-green-700 dark:text-green-400 border-green-500/30",
+                (alert.raw_score ?? 0) >= 50 && (alert.raw_score ?? 0) < 75 && "bg-yellow-500/20 text-yellow-700 dark:text-yellow-400 border-yellow-500/30",
+                (alert.raw_score ?? 0) < 50 && "bg-red-500/20 text-red-700 dark:text-red-400 border-red-500/30"
+              )}
+            >
+              {alert.raw_score}%
+            </span>
+
+            {/* Arrow */}
+            <span
+              className={cn(
+                "text-xs font-bold",
+                (alert.qualified_score ?? 0) > (alert.raw_score ?? 0) && "text-green-500",
+                (alert.qualified_score ?? 0) < (alert.raw_score ?? 0) && "text-red-500",
+                (alert.qualified_score ?? 0) === (alert.raw_score ?? 0) && "text-gray-500"
+              )}
+            >
+              →
+            </span>
+
+            {/* Qualified Confidence */}
+            <span
+              className={cn(
+                "px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border",
+                (alert.qualified_score ?? 0) >= 75 && "bg-green-500/20 text-green-700 dark:text-green-400 border-green-500/30",
+                (alert.qualified_score ?? 0) >= 50 && (alert.qualified_score ?? 0) < 75 && "bg-yellow-500/20 text-yellow-700 dark:text-yellow-400 border-yellow-500/30",
+                (alert.qualified_score ?? 0) < 50 && "bg-red-500/20 text-red-700 dark:text-red-400 border-red-500/30"
+              )}
+            >
+              {alert.qualified_score ?? 0}%
+            </span>
+
+            {/* Info Icon with Tooltip */}
+            {qualificationDetails && (
+              <Tooltip delayDuration={0}>
+                <TooltipTrigger asChild>
+                  <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-blue-500/20 text-blue-600 cursor-pointer">
+                    <Info className="w-3 h-3" />
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent
+                  className="w-80 bg-blue-500 text-white border-blue-600 p-0 max-h-none"
+                  sideOffset={5}
+                  collisionPadding={0}
+                  avoidCollisions={false}
+                >
+                  <div className="p-3 space-y-2">
+                    {/* Confidence Score Change */}
+                    <div className="text-xs border-b border-white/20 pb-1.5">
+                      <span className="font-semibold">Raw: {alert.raw_score}% → Qualified: {alert.qualified_score}%</span>
+                    </div>
+
+                    {/* Tags */}
+                    {qualificationDetails?.tags && Array.isArray(qualificationDetails.tags) && qualificationDetails.tags.length > 0 && (
+                      <div>
+                        <p className="font-semibold text-xs mb-1">Tags:</p>
+                        <div className="flex flex-wrap gap-1">
+                          {qualificationDetails.tags.map((tag: string, idx: number) => (
+                            <span key={idx} className="px-1.5 py-0.5 bg-white/20 rounded text-xs">
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Support/Resistance */}
+                    {(qualificationDetails?.nearest_support || qualificationDetails?.nearest_resistance) && (
+                      <div>
+                        {qualificationDetails.nearest_support && (
+                          <div className="text-xs">
+                            <span className="font-semibold">Support: </span>
+                            {typeof qualificationDetails.nearest_support === 'object' ? (
+                              <span>
+                                {qualificationDetails.nearest_support.price?.toFixed(2)}
+                                <span className="text-white/70 ml-1">
+                                  ({qualificationDetails.nearest_support.name}, {qualificationDetails.nearest_support.distance?.toFixed(1)} pts {qualificationDetails.nearest_support.side})
+                                </span>
+                              </span>
+                            ) : (
+                              <span>{qualificationDetails.nearest_support}</span>
+                            )}
+                          </div>
+                        )}
+                        {qualificationDetails.nearest_resistance && (
+                          <div className="text-xs">
+                            <span className="font-semibold">Resistance: </span>
+                            {typeof qualificationDetails.nearest_resistance === 'object' ? (
+                              <span>
+                                {qualificationDetails.nearest_resistance.price?.toFixed(2)}
+                                <span className="text-white/70 ml-1">
+                                  ({qualificationDetails.nearest_resistance.name}, {qualificationDetails.nearest_resistance.distance?.toFixed(1)} pts {qualificationDetails.nearest_resistance.side})
+                                </span>
+                              </span>
+                            ) : (
+                              <span>{qualificationDetails.nearest_resistance}</span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Confluence - only show if > 0 */}
+                    {qualificationDetails?.confluence_count !== undefined && qualificationDetails.confluence_count > 0 && (
+                      <div className="text-xs">
+                        <span className="font-semibold">Confluence: </span>
+                        <span>{qualificationDetails.confluence_count}</span>
+                      </div>
+                    )}
+
+                    {/* Directional Bias */}
+                    {qualificationDetails?.directional_bias && (
+                      <div className="text-xs">
+                        <span className="font-semibold">Bias: </span>
+                        <span className="capitalize">{qualificationDetails.directional_bias}</span>
+                      </div>
+                    )}
+
+                    {/* Skip Reason */}
+                    {qualificationDetails?.skip_reason && (
+                      <div className="text-xs text-red-200">
+                        <span className="font-semibold">Skip Reason: </span>
+                        <span>{qualificationDetails.skip_reason}</span>
+                      </div>
+                    )}
+                  </div>
+                </TooltipContent>
+              </Tooltip>
+            )}
+          </div>
+        </TooltipProvider>
       )}
 
       {/* Price Badge */}
