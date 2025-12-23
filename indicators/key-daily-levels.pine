@@ -59,6 +59,12 @@ var int devHB_lastAlertBar = 0
 
 var bool staticAlertSent = false
 
+// Gap detection variables
+var float gap_fill_price = na
+var float gap_distance = na
+var bool gap_is_up = false
+var box gap_box = na
+
 group_alert_threshold = "Alert Thresholds"
 var time_zone = "America/Los_Angeles"
 
@@ -207,6 +213,48 @@ if new_rth
     rth.hb_curr := calculate_halfback(high, low)
     // Note: can't initialize rth.close here b/c it will record the close of the previous bar, which is from the ON session.
 
+    // Detect gap at RTH open
+    prev_high = not na(rth[1]) ? (rth[1]).high_final : na
+    prev_low = not na(rth[1]) ? (rth[1]).low_final : na
+
+    // Gap up: open > prev day high
+    if not na(prev_high) and open > prev_high
+        gap_is_up := true
+        gap_fill_price := prev_high
+        gap_distance := open - prev_high
+        // Draw gray box from open to gap fill price, extending right
+        gap_box := box.new(bar_index, open, bar_index + 100, prev_high,
+                          bgcolor = color.new(color.gray, 80),
+                          border_color = color.gray,
+                          border_width = 1,
+                          extend = extend.right,
+                          text = str.format("GAP ({0,number,#.##} pts)", gap_distance),
+                          text_color = color.gray,
+                          text_size = size.small)
+
+    // Gap down: open < prev day low
+    else if not na(prev_low) and open < prev_low
+        gap_is_up := false
+        gap_fill_price := prev_low
+        gap_distance := prev_low - open
+        // Draw gray box from open to gap fill price, extending right
+        gap_box := box.new(bar_index, open, bar_index + 100, prev_low,
+                          bgcolor = color.new(color.gray, 80),
+                          border_color = color.gray,
+                          border_width = 1,
+                          extend = extend.right,
+                          text = str.format("GAP ({0,number,#.##} pts)", gap_distance),
+                          text_color = color.gray,
+                          text_size = size.small)
+    else
+        // No gap
+        gap_fill_price := na
+        gap_distance := na
+        gap_is_up := false
+        if not na(gap_box)
+            box.delete(gap_box)
+            gap_box := na
+
     // Reset all level states
     settlement_state := "away"
     settlement_side := string(na)
@@ -319,6 +367,20 @@ if is_rth and (timeframe.isseconds or timeframe.isminutes)
     rth.high_low_box.set_top(rth.high_curr)
     rth.high_low_box.set_bottom(rth.low_curr)
     rth.high_low_box.set_right(bar_index)
+
+    // Check if gap filled during RTH session
+    if not na(gap_fill_price) and not na(gap_box)
+        gap_filled = false
+        if gap_is_up and low <= gap_fill_price
+            gap_filled := true
+        else if not gap_is_up and high >= gap_fill_price
+            gap_filled := true
+
+        if gap_filled
+            box.delete(gap_box)
+            gap_box := na
+            gap_fill_price := na
+            gap_distance := na
 
     // === LEVEL ALERTS - Realtime only ===
     if barstate.isrealtime and input_alerts_enabled
@@ -678,6 +740,13 @@ if staticCondition and not staticAlertSent
     staticMsg += "|phb:" + str.tostring(nz((rth[1]).hb_final, 0))
     staticMsg += "|onh:" + str.tostring(nz(on.high_curr, 0))
     staticMsg += "|onl:" + str.tostring(nz(on.low_curr, 0))
+
+    // Add gap info if gap exists
+    if not na(gap_distance) and gap_distance > 0
+        staticMsg += "|gap:" + str.tostring(gap_distance, format.mintick)
+        staticMsg += "|gapfill:" + str.tostring(gap_fill_price, format.mintick)
+        staticMsg += "|gapdir:" + (gap_is_up ? "up" : "down")
+
     alert(staticMsg, alert.freq_once_per_bar)
 
 // Debug: verify state persistence
