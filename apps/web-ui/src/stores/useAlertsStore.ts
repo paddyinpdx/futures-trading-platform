@@ -78,9 +78,16 @@ export const useAlertsStore = create<AlertsStore>((set, get) => ({
     // Filter out unwanted system alerts
     if (!shouldShowAlert(alert)) return
 
-    set((state) => ({
-      alerts: [alert, ...state.alerts]
-    }))
+    set((state) => {
+      // Check if alert already exists (deduplication)
+      if (state.alerts.some((a) => a.id === alert.id)) {
+        return state // Don't add duplicate
+      }
+
+      return {
+        alerts: [alert, ...state.alerts]
+      }
+    })
   },
 
   clearAlerts: () => {
