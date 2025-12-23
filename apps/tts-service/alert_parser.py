@@ -135,6 +135,7 @@ def parse_data_alert(message: str, level_names: dict = None) -> Optional[dict]:
     - MA|MES1!|5m8EMA|6048.75             (Moving Average)
     - RVW|MES1!|D|6045.25                 (Rolling VWAP)
     - DVW|MES1!|2D|6042.75                (Daily VWAP)
+    - COND|SPX|Fade Longs|8.5|PRIME|...  (Conditions/Reversal Setup)
 
     Legacy formats (still supported):
     - STATIC|MES1!|sett:6050|ph:6075|...
@@ -201,6 +202,10 @@ def parse_data_alert(message: str, level_names: dict = None) -> Optional[dict]:
     # Price update (for trade management)
     elif alert_type == "PRICE":
         result = _parse_price_alert(ticker, parts[2:])
+
+    # Conditions (reversal setup conditions)
+    elif alert_type == "COND":
+        result = _parse_conditions_alert(ticker, parts[2:])
 
     else:
         log_warning(f"Unknown data alert type: {alert_type}")
@@ -474,6 +479,45 @@ def _parse_price_alert(ticker: str, parts: list) -> Optional[dict]:
         "timeframe": timeframe,
         "price": price,
         "source": "PRICE"
+    }
+
+
+def _parse_conditions_alert(ticker: str, parts: list) -> Optional[dict]:
+    """
+    Parse COND alert (reversal setup conditions).
+
+    Format: COND|SPX|Fade Longs|8.5|PRIME|Bull Decel|ExtremeBull|1|0|65
+    Parts: [setup_direction, score, quality, momentum_state, extension_state, adx_exhausted, is_choppy, atr_percentile]
+    """
+    if len(parts) < 8:
+        log_warning(f"Invalid COND alert: expected 8 parts, got {len(parts)}")
+        return None
+
+    try:
+        setup_direction = parts[0]  # 'Fade Longs' or 'Fade Shorts'
+        score = float(parts[1])
+        quality = parts[2]  # 'PRIME', 'Developing', 'Not Ready'
+        momentum_state = parts[3]  # 'Bull Accel', 'Bull Decel', etc.
+        extension_state = parts[4]  # 'ExtremeBull', 'Bullish', 'Normal', etc.
+        adx_exhausted = bool(int(parts[5]))
+        is_choppy = bool(int(parts[6]))
+        atr_percentile = int(parts[7])
+    except (ValueError, IndexError) as e:
+        log_warning(f"Invalid COND alert values: {e}")
+        return None
+
+    return {
+        "type": "conditions",
+        "ticker": ticker,
+        "setup_direction": setup_direction,
+        "score": score,
+        "quality": quality,
+        "momentum_state": momentum_state,
+        "extension_state": extension_state,
+        "adx_exhausted": adx_exhausted,
+        "is_choppy": is_choppy,
+        "atr_percentile": atr_percentile,
+        "source": "COND"
     }
 
 
