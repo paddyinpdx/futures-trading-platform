@@ -4,7 +4,7 @@ import { AlertCard } from '@/components/alerts/AlertCard'
 import { useAlertsStore } from '@/stores/useAlertsStore'
 import { useAlertsFiltersStore } from '@/stores/useAlertsFiltersStore'
 import { api } from '@/api/client'
-import { Info } from 'lucide-react'
+import { Info, X } from 'lucide-react'
 
 export function Alerts() {
   const { alerts, loading, dateRange, fetchAlerts } = useAlertsStore()
@@ -19,8 +19,6 @@ export function Alerts() {
     setSelectedVersion,
     minConfidence,
     setMinConfidence,
-    selectedDirections,
-    toggleDirection,
   } = useAlertsFiltersStore()
 
   // Non-persisted state (date range and version data)
@@ -92,11 +90,6 @@ export function Alerts() {
       return false
     }
 
-    // Apply direction filter
-    if (selectedDirections.length > 0 && alert.direction && !selectedDirections.includes(alert.direction)) {
-      return false
-    }
-
     return true
   })
 
@@ -116,7 +109,7 @@ export function Alerts() {
   })
 
   // Determine if filters are active for tradeable alerts
-  const hasActiveFilters = tradeableSearchText.trim() !== '' || minConfidence > 0 || selectedDirections.length < 2 || selectedVersion !== 'all'
+  const hasActiveFilters = tradeableSearchText.trim() !== '' || minConfidence > 0 || selectedVersion !== 'all'
 
   return (
     <div className="space-y-6">
@@ -171,46 +164,23 @@ export function Alerts() {
         {/* Filter Row for Trade Trigger Alerts */}
         <div className="flex items-center gap-4 flex-wrap">
           {/* Text Filter */}
-          <input
-            type="text"
-            placeholder="Filter by text (e.g., MES)..."
-            value={tradeableSearchText}
-            onChange={(e) => setTradeableSearchText(e.target.value)}
-            className="px-3 py-2 bg-card border border-border rounded-md text-sm w-64"
-          />
-
-          {/* Direction Filter */}
-          <div className="flex items-center gap-2 px-3 py-2 bg-muted/30 rounded-md">
-            <label
-              className="flex items-center gap-2 cursor-pointer hover:text-primary transition-colors"
-              onClick={() => toggleDirection('bullish')}
-            >
-              <input
-                type="checkbox"
-                checked={selectedDirections.includes('bullish')}
-                onChange={() => {}}
-                className="w-4 h-4 rounded border-border"
-              />
-              <span className="flex items-center gap-1.5">
-                <span className="text-sm">Bull</span>
-                <span className="px-2 py-0.5 rounded-full bg-green-500/20 text-green-600 text-xs font-medium">🐂</span>
-              </span>
-            </label>
-            <label
-              className="flex items-center gap-2 cursor-pointer hover:text-primary transition-colors"
-              onClick={() => toggleDirection('bearish')}
-            >
-              <input
-                type="checkbox"
-                checked={selectedDirections.includes('bearish')}
-                onChange={() => {}}
-                className="w-4 h-4 rounded border-border"
-              />
-              <span className="flex items-center gap-1.5">
-                <span className="text-sm">Bear</span>
-                <span className="px-2 py-0.5 rounded-full bg-red-500/20 text-red-600 text-xs font-medium">🐻</span>
-              </span>
-            </label>
+          <div className="relative w-64">
+            <input
+              type="text"
+              placeholder="Filter by text (e.g., MES)..."
+              value={tradeableSearchText}
+              onChange={(e) => setTradeableSearchText(e.target.value)}
+              className="px-3 py-2 pr-8 bg-card border border-border rounded-md text-sm w-full"
+            />
+            {tradeableSearchText && (
+              <button
+                onClick={() => setTradeableSearchText('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 hover:bg-muted rounded transition-colors"
+                aria-label="Clear search"
+              >
+                <X className="w-4 h-4 text-muted-foreground hover:text-foreground" />
+              </button>
+            )}
           </div>
 
           {/* Min Confidence */}
@@ -316,13 +286,24 @@ export function Alerts() {
 
         {/* Filter Row for Other Alerts (just search) */}
         <div className="flex items-center gap-4">
-          <input
-            type="text"
-            placeholder="Filter by text (e.g., MES)..."
-            value={informationalSearchText}
-            onChange={(e) => setInformationalSearchText(e.target.value)}
-            className="px-3 py-2 bg-card border border-border rounded-md text-sm w-64"
-          />
+          <div className="relative w-64">
+            <input
+              type="text"
+              placeholder="Filter by text (e.g., MES)..."
+              value={informationalSearchText}
+              onChange={(e) => setInformationalSearchText(e.target.value)}
+              className="px-3 py-2 pr-8 bg-card border border-border rounded-md text-sm w-full"
+            />
+            {informationalSearchText && (
+              <button
+                onClick={() => setInformationalSearchText('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 hover:bg-muted rounded transition-colors"
+                aria-label="Clear search"
+              >
+                <X className="w-4 h-4 text-muted-foreground hover:text-foreground" />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Other Alerts List */}
