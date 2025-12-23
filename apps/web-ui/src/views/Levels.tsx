@@ -4,6 +4,7 @@ import { api } from '@/api/client'
 import type { Level } from '@/api/types'
 import { cn } from '@/lib/utils'
 import { useLevelsFiltersStore } from '@/stores/useLevelsFiltersStore'
+import { X } from 'lucide-react'
 
 // Source acronym mapping
 const SOURCE_NAMES: Record<string, string> = {
@@ -27,8 +28,6 @@ export function Levels() {
   const {
     searchText,
     setSearchText,
-    selectedSources,
-    toggleSource,
     selectedTickers,
     toggleTicker,
   } = useLevelsFiltersStore()
@@ -241,13 +240,6 @@ export function Levels() {
     // Filter out gap_fill - it should only show on Zones & Gaps page
     if (level.name === 'gap_fill') return false
 
-    // If no sources selected, hide all levels
-    if (selectedSources.length === 0) return false
-
-    // Filter by source
-    const sourceName = SOURCE_NAMES[level.source] || level.source
-    if (!selectedSources.includes(sourceName)) return false
-
     // Filter by date range
     if (dateRange) {
       const start = new Date(dateRange.start + 'T00:00:00Z')
@@ -320,52 +312,40 @@ export function Levels() {
       {/* Filter Row */}
       <div className="flex items-center gap-4 flex-wrap">
         {/* Text Filter */}
-        <input
-          type="text"
-          placeholder="Filter by text..."
-          value={searchText}
-          onChange={(e) => setSearchText(e.target.value)}
-          className="px-3 py-2 bg-card border border-border rounded-md text-sm w-64"
-        />
-
-        {/* Ticker Filter */}
-        <div className="flex items-center gap-2 px-3 py-2 bg-muted/30 rounded-md">
-          {['MES1', 'MNQ1', 'SPX'].map((ticker) => (
-            <label
-              key={ticker}
-              className="flex items-center gap-2 cursor-pointer hover:text-primary transition-colors"
-              onClick={() => toggleTicker(ticker)}
+        <div className="relative w-64">
+          <input
+            type="text"
+            placeholder="Filter by text..."
+            value={searchText}
+            onChange={(e) => setSearchText(e.target.value)}
+            className="px-3 py-2 pr-8 bg-card border border-border rounded-md text-sm w-full"
+          />
+          {searchText && (
+            <button
+              onClick={() => setSearchText('')}
+              className="absolute right-2 top-1/2 -translate-y-1/2 p-1 hover:bg-muted rounded transition-colors"
+              aria-label="Clear search"
             >
-              <input
-                type="checkbox"
-                checked={selectedTickers.includes(ticker)}
-                onChange={() => {}}
-                className="w-4 h-4 rounded border-border"
-              />
-              <span className="text-sm">{ticker}</span>
-            </label>
-          ))}
+              <X className="w-4 h-4 text-muted-foreground hover:text-foreground" />
+            </button>
+          )}
         </div>
 
-        {/* Source Filter */}
-        <div className="flex items-center gap-2 px-3 py-2 bg-muted/30 rounded-md">
-          {SOURCE_ORDER.map((sourceItem) => (
-            <label
-              key={sourceItem.name}
-              className="flex items-center gap-2 cursor-pointer hover:text-primary transition-colors pr-2.5"
-              onClick={() => toggleSource(sourceItem.name)}
+        {/* Ticker Filter */}
+        <div className="flex items-center gap-2">
+          {['MES1', 'MNQ1', 'SPX'].map((ticker) => (
+            <button
+              key={ticker}
+              onClick={() => toggleTicker(ticker)}
+              className={cn(
+                "px-3 py-1.5 rounded-md border text-xs font-bold whitespace-nowrap transition-all cursor-pointer",
+                selectedTickers.includes(ticker)
+                  ? getTickerStyle(ticker)
+                  : "bg-muted/30 text-muted-foreground border-border hover:bg-muted/50"
+              )}
             >
-              <input
-                type="checkbox"
-                checked={selectedSources.includes(sourceItem.name)}
-                onChange={() => {}}
-                className="w-4 h-4 rounded border-border"
-              />
-              <span className="text-sm flex items-center gap-1">
-                <span>{sourceItem.icon}</span>
-                <span>{sourceItem.name}</span>
-              </span>
-            </label>
+              {ticker}
+            </button>
           ))}
         </div>
 
@@ -396,7 +376,7 @@ export function Levels() {
 
             return (
               <div
-                key={level.name}
+                key={`${level.name}-${level.timestamp}-${level.price}`}
                 className={cn(
                   "flex items-center gap-3 px-3 py-2.5 bg-card border-l-4 border-y border-r rounded-md text-sm hover:bg-accent transition-all",
                   style.borderColor,
