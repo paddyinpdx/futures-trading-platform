@@ -19,8 +19,8 @@ export function ZonesAndGaps() {
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [dateRange, setDateRange] = useState<{ start: string; end: string } | null>(null)
-  const [showGaps, setShowGaps] = useState(true)
-  const [showZones, setShowZones] = useState(true)
+  const [supplyFilter, setSupplyFilter] = useState<'relevant' | 'all'>('relevant')
+  const [demandFilter, setDemandFilter] = useState<'relevant' | 'all'>('relevant')
 
   useEffect(() => {
     const fetchData = async () => {
@@ -106,15 +106,15 @@ export function ZonesAndGaps() {
       return true
     }
 
-    // Show magnet for zones near current price (within 50 points)
+    // Show magnet for zones near current price (within 10 points)
     if (!currentPrice || zone.ticker !== 'SPX') return false
 
     if (zoneType === 'supply') {
-      // For supply (resistance), check if bottom is within 50 points
-      return Math.abs(zone.bottom - currentPrice) <= 50
+      // For supply (resistance), check if bottom is within 10 points
+      return Math.abs(zone.bottom - currentPrice) <= 10
     } else if (zoneType === 'demand') {
-      // For demand (support), check if top is within 50 points
-      return Math.abs(zone.top - currentPrice) <= 50
+      // For demand (support), check if top is within 10 points
+      return Math.abs(zone.top - currentPrice) <= 10
     }
 
     return false
@@ -148,8 +148,6 @@ export function ZonesAndGaps() {
 
   // Filter zones
   const filteredZones = zones.filter((zone) => {
-    if (!showZones) return false
-
     // Filter out zones smaller than 0.75 points
     const zoneSize = zone.top - zone.bottom
     if (zoneSize < 0.75) return false
@@ -168,15 +166,27 @@ export function ZonesAndGaps() {
 
   // Split zones into supply and demand
   const supplyZones = filteredZones
-    .filter(zone => zone.zone_type.toLowerCase() === 'supply')
+    .filter(zone => {
+      if (zone.zone_type.toLowerCase() !== 'supply') return false
+      if (supplyFilter === 'all') return true
+      // Relevant: above current price AND within 30 points
+      if (!currentPrice || zone.ticker !== 'SPX') return true
+      return zone.bottom > currentPrice && (zone.bottom - currentPrice) <= 30
+    })
     .sort((a, b) => b.top - a.top) // Descending by price (highest first)
 
   const demandZones = filteredZones
-    .filter(zone => zone.zone_type.toLowerCase() === 'demand')
+    .filter(zone => {
+      if (zone.zone_type.toLowerCase() !== 'demand') return false
+      if (demandFilter === 'all') return true
+      // Relevant: below current price AND within 30 points
+      if (!currentPrice || zone.ticker !== 'SPX') return true
+      return zone.top < currentPrice && (currentPrice - zone.top) <= 30
+    })
     .sort((a, b) => b.bottom - a.bottom) // Descending by price (highest first)
 
   // Filter gaps (only active ones, all tickers)
-  const activeGaps = showGaps ? gaps : []
+  const activeGaps = gaps
 
   return (
     <div className="space-y-4">
@@ -222,45 +232,7 @@ export function ZonesAndGaps() {
         </div>
       </div>
 
-      {/* Filter Row */}
-      <div className="flex items-center gap-4 flex-wrap">
-        {/* Show/Hide Filters */}
-        <div className="flex items-center gap-2 px-3 py-2 bg-muted/30 rounded-md">
-          <label
-            className="flex items-center gap-2 cursor-pointer hover:text-primary transition-colors pr-2.5"
-            onClick={() => setShowGaps(!showGaps)}
-          >
-            <input
-              type="checkbox"
-              checked={showGaps}
-              onChange={() => {}}
-              className="w-4 h-4 rounded border-border"
-            />
-            <span className="text-sm flex items-center gap-1">
-              <span>⚡</span>
-              <span>Gaps</span>
-            </span>
-          </label>
-          <label
-            className="flex items-center gap-2 cursor-pointer hover:text-primary transition-colors"
-            onClick={() => setShowZones(!showZones)}
-          >
-            <input
-              type="checkbox"
-              checked={showZones}
-              onChange={() => {}}
-              className="w-4 h-4 rounded border-border"
-            />
-            <span className="text-sm flex items-center gap-1">
-              <span>📦</span>
-              <span>Zones</span>
-            </span>
-          </label>
-        </div>
-      </div>
-
       {/* Active Gaps Section */}
-      {showGaps && (
         <Card>
           <CardContent className="pt-6">
             <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
@@ -328,7 +300,6 @@ export function ZonesAndGaps() {
             )}
           </CardContent>
         </Card>
-      )}
 
       {/* Zones Section */}
       {loading && zones.length === 0 ? (
@@ -348,14 +319,40 @@ export function ZonesAndGaps() {
       ) : null}
 
       {/* Supply Zones Section */}
-      {showZones && supplyZones.length > 0 && (
+      {supplyZones.length > 0 && (
         <Card>
           <CardContent className="pt-6">
-            <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
-              <span>📦</span>
-              <span>Supply Zones</span>
-              <span className="text-2xl text-red-500">↓</span>
-            </h3>
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-lg font-semibold flex items-center gap-2">
+                <span>📦</span>
+                <span>Supply Zones</span>
+                <span className="text-2xl text-red-500">↓</span>
+              </h3>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setSupplyFilter('relevant')}
+                  className={cn(
+                    "px-3 py-1.5 rounded-md text-sm font-medium transition-colors",
+                    supplyFilter === 'relevant'
+                      ? "bg-primary text-primary-foreground"
+                      : "bg-muted text-muted-foreground hover:bg-muted/80"
+                  )}
+                >
+                  Relevant
+                </button>
+                <button
+                  onClick={() => setSupplyFilter('all')}
+                  className={cn(
+                    "px-3 py-1.5 rounded-md text-sm font-medium transition-colors",
+                    supplyFilter === 'all'
+                      ? "bg-primary text-primary-foreground"
+                      : "bg-muted text-muted-foreground hover:bg-muted/80"
+                  )}
+                >
+                  All
+                </button>
+              </div>
+            </div>
             <div className="space-y-2">
               {supplyZones.map((zone, idx) => {
                 const style = getZoneStyle(zone)
@@ -434,14 +431,40 @@ export function ZonesAndGaps() {
       )}
 
       {/* Demand Zones Section */}
-      {showZones && demandZones.length > 0 && (
+      {demandZones.length > 0 && (
         <Card>
           <CardContent className="pt-6">
-            <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
-              <span>📦</span>
-              <span>Demand Zones</span>
-              <span className="text-2xl text-green-500">↑</span>
-            </h3>
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-lg font-semibold flex items-center gap-2">
+                <span>📦</span>
+                <span>Demand Zones</span>
+                <span className="text-2xl text-green-500">↑</span>
+              </h3>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setDemandFilter('relevant')}
+                  className={cn(
+                    "px-3 py-1.5 rounded-md text-sm font-medium transition-colors",
+                    demandFilter === 'relevant'
+                      ? "bg-primary text-primary-foreground"
+                      : "bg-muted text-muted-foreground hover:bg-muted/80"
+                  )}
+                >
+                  Relevant
+                </button>
+                <button
+                  onClick={() => setDemandFilter('all')}
+                  className={cn(
+                    "px-3 py-1.5 rounded-md text-sm font-medium transition-colors",
+                    demandFilter === 'all'
+                      ? "bg-primary text-primary-foreground"
+                      : "bg-muted text-muted-foreground hover:bg-muted/80"
+                  )}
+                >
+                  All
+                </button>
+              </div>
+            </div>
             <div className="space-y-2">
               {demandZones.map((zone, idx) => {
                 const style = getZoneStyle(zone)
