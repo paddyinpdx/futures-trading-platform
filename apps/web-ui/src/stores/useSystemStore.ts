@@ -13,6 +13,8 @@ interface Gap {
 interface SystemStore {
   connected: boolean
   currentPrice: number | null
+  openPrice: number | null
+  openPriceTimestamp: Date | null
   priceTimestamp: Date | null
   audioEnabled: boolean
   activeTab: TabType
@@ -21,7 +23,7 @@ interface SystemStore {
   gaps: Gap[]
 
   setConnected: (connected: boolean) => void
-  updatePrice: (ticker: string, price: number) => void
+  updatePrice: (ticker: string, price: number, openPrice?: number, openPriceTimestamp?: string) => void
   setAudioEnabled: (enabled: boolean) => void
   setActiveTab: (tab: TabType) => void
   setMockTime: (enabled: boolean, time: string | null) => void
@@ -31,6 +33,8 @@ interface SystemStore {
 export const useSystemStore = create<SystemStore>((set) => ({
   connected: false,
   currentPrice: null,
+  openPrice: null,
+  openPriceTimestamp: null,
   priceTimestamp: null,
   audioEnabled: true,
   activeTab: 'dashboard',
@@ -42,10 +46,18 @@ export const useSystemStore = create<SystemStore>((set) => ({
     set({ connected })
   },
 
-  updatePrice: (ticker, price) => {
+  updatePrice: (ticker, price, openPrice, openPriceTimestamp) => {
     // Only track SPX price for now
     if (ticker === 'SPX') {
-      set({ currentPrice: price, priceTimestamp: new Date() })
+      set((state) => ({
+        currentPrice: price,
+        priceTimestamp: new Date(),
+        // Only update openPrice if provided (happens once per day)
+        openPrice: openPrice !== undefined ? openPrice : state.openPrice,
+        openPriceTimestamp: openPriceTimestamp !== undefined
+          ? new Date(openPriceTimestamp)
+          : state.openPriceTimestamp
+      }))
     }
   },
 

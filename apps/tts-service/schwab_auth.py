@@ -24,7 +24,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 logger = logging.getLogger("keryx.schwab")
 
-router = APIRouter(prefix="/schwab", tags=["schwab"])
+router = APIRouter(prefix="/schwab", tags=["Schwab"])
 
 # =============================================================================
 # Configuration - Set these in your .env file

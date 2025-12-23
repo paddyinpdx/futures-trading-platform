@@ -166,6 +166,36 @@ class SchwabClient:
             logger.error(f"Error fetching {symbol} price: {e}")
             return self._last_underlying_price or 6000.0
 
+    def get_underlying_open_price(self, symbol: str = "$SPX") -> float:
+        """
+        Get opening price of underlying (SPX) for the current day.
+        This should only be called once per day and cached.
+
+        Args:
+            symbol: Symbol to quote (default $SPX)
+
+        Returns:
+            Opening price as float, or None if unavailable
+        """
+        self._ensure_client()
+
+        try:
+            response = self._client.get_quote(symbol)
+            data = response.json()
+
+            quote = data.get(symbol, {})
+            open_price = quote.get("quote", {}).get("openPrice")
+
+            if open_price:
+                return float(open_price)
+
+            logger.warning(f"Could not get opening price for {symbol}")
+            return None
+
+        except Exception as e:
+            logger.error(f"Error fetching {symbol} opening price: {e}")
+            return None
+
     def get_option_chain(
         self,
         symbol: str = "$SPX",

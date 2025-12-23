@@ -43,6 +43,11 @@ DEBUG = os.getenv("DEBUG", "false").lower() in ("true", "1", "yes")
 db_pool: Optional[asyncpg.Pool] = None
 trading_engine: Optional[TradeManager] = None
 
+# Cache for SPX opening price (fetched once per day)
+spx_open_price_cache: Optional[float] = None
+spx_open_price_date: Optional[date] = None
+spx_open_price_timestamp: Optional[datetime] = None
+
 # --- Configuration ---
 WS_PORT = 8001
 WS_HOST = "0.0.0.0"
@@ -594,7 +599,7 @@ async def broadcast_gap_detected(gap_data: dict):
 
 
 # --- TradingView Webhook Endpoint ---
-@app.post("/webhook/alert")
+@app.post("/webhook/alert", tags=["Webhooks"])
 async def receive_tradingview_alert(request: Request):
     """Receives the HTTP POST request from TradingView."""
     try:
@@ -614,7 +619,7 @@ async def receive_tradingview_alert(request: Request):
 
 
 # --- Announcement Endpoint (no database storage) ---
-@app.post("/tts/announce")
+@app.post("/tts/announce", tags=["Webhooks"])
 async def announce(request: Request):
     """
     TTS announcement endpoint for internal notifications.
@@ -1044,7 +1049,7 @@ async def startup_event():
 
     log_debug("startup_event complete")
 
-@app.get("/status")
+@app.get("/status", tags=["System"])
 async def status():
     """Get the current service status and health information."""
     result = {
@@ -1092,7 +1097,7 @@ async def status():
     return result
 
 
-@app.get("/trades")
+@app.get("/trades", tags=["Trading"])
 async def get_trades():
     """Get open trades."""
     if not trading_engine:
@@ -1101,7 +1106,7 @@ async def get_trades():
     return {"open_trades": [dict(t) for t in trades], "count": len(trades)}
 
 
-@app.get("/alerts")
+@app.get("/alerts", tags=["Alerts"])
 async def get_alerts(limit: int = 100, offset: int = 0, alert_type: str = None):
     """
     Get recent alerts with optional filtering.
@@ -1123,7 +1128,7 @@ async def get_alerts(limit: int = 100, offset: int = 0, alert_type: str = None):
     return [dict(a) for a in alerts]
 
 
-@app.get("/alerts/indicator-versions")
+@app.get("/alerts/indicator-versions", tags=["Alerts"])
 async def get_indicator_versions(source: str = "reversals"):
     """
     Get unique indicator versions for a given source.
@@ -1151,7 +1156,7 @@ async def get_indicator_versions(source: str = "reversals"):
     return [dict(v) for v in versions]
 
 
-@app.get("/levels/current")
+@app.get("/levels/current", tags=["Levels & Zones"])
 async def get_current_levels(ticker: str = "SPX"):
     """
     Get the most recent value for each level for a given ticker.
@@ -1190,7 +1195,7 @@ async def get_current_levels(ticker: str = "SPX"):
     return result
 
 
-@app.get("/zones/current")
+@app.get("/zones/current", tags=["Levels & Zones"])
 async def get_current_zones(ticker: str = "SPX"):
     """
     Get all zones for a given ticker that haven't been invalidated.
@@ -1213,7 +1218,7 @@ async def get_current_zones(ticker: str = "SPX"):
     return [dict(z) for z in zones]
 
 
-@app.post("/trades/from-alert/{alert_id}")
+@app.post("/trades/from-alert/{alert_id}", tags=["Trading"])
 async def open_trade_from_alert(alert_id: str):
     """
     Manually trigger a trade from an existing alert.
@@ -1276,7 +1281,7 @@ async def open_trade_from_alert(alert_id: str):
     }
 
 
-@app.get("/options/quotes")
+@app.get("/options/quotes", tags=["Options"])
 async def get_option_quotes(ticker: str = "SPX", price: float = None, direction: str = "bullish"):
     """
     Get option quotes for ATM and ±2 strikes.
@@ -1368,7 +1373,7 @@ async def get_option_quotes(ticker: str = "SPX", price: float = None, direction:
         return {"error": str(e)}
 
 
-@app.get("/accounts")
+@app.get("/accounts", tags=["Accounts"])
 async def get_accounts():
     """
     Get list of available trading accounts.
@@ -1400,7 +1405,7 @@ async def get_accounts():
     }
 
 
-@app.post("/trades/manual")
+@app.post("/trades/manual", tags=["Trading"])
 async def open_manual_trade(request: Request):
     """
     Manually open a trade without an alert.
@@ -1546,7 +1551,7 @@ async def open_manual_trade(request: Request):
     }
 
 
-@app.post("/trades/confirm")
+@app.post("/trades/confirm", tags=["Trading"])
 async def confirm_trade(request: Request):
     """
     Confirm or decline a trade that requires confirmation (e.g., past last entry time).
@@ -1606,7 +1611,7 @@ async def confirm_trade(request: Request):
         return {"error": str(e)}
 
 
-@app.patch("/trades/{trade_id}/mode")
+@app.patch("/trades/{trade_id}/mode", tags=["Trading"])
 async def update_trade_mode(trade_id: str, request: Request):
     """
     Change management mode of an open trade.
@@ -1661,7 +1666,7 @@ async def update_trade_mode(trade_id: str, request: Request):
         "new_mode": new_mode
     }
 
-@app.patch("/trades/{trade_id}/stop-loss")
+@app.patch("/trades/{trade_id}/stop-loss", tags=["Trading"])
 async def update_trade_stop_loss(trade_id: str, request: Request):
     """
     Update stop loss for an open trade.
@@ -1719,7 +1724,7 @@ async def update_trade_stop_loss(trade_id: str, request: Request):
         "new_stop_loss": new_stop_loss
     }
 
-@app.patch("/trades/{trade_id}/profit-target")
+@app.patch("/trades/{trade_id}/profit-target", tags=["Trading"])
 async def update_trade_profit_target(trade_id: str, request: Request):
     """
     Update profit target for an open trade.
@@ -1776,7 +1781,7 @@ async def update_trade_profit_target(trade_id: str, request: Request):
         "new_target": new_target
     }
 
-@app.patch("/trades/{trade_id}/spx-profit-target")
+@app.patch("/trades/{trade_id}/spx-profit-target", tags=["Trading"])
 async def update_spx_profit_target(trade_id: str, request: Request):
     """
     Update SPX profit target for an open trade.
@@ -1844,7 +1849,7 @@ async def update_spx_profit_target(trade_id: str, request: Request):
         "new_target": new_target
     }
 
-@app.patch("/trades/{trade_id}/spx-stop-loss")
+@app.patch("/trades/{trade_id}/spx-stop-loss", tags=["Trading"])
 async def update_spx_stop_loss(trade_id: str, request: Request):
     """
     Update SPX stop loss for an open trade.
@@ -1935,7 +1940,36 @@ async def get_current_spx_price() -> float:
 
     raise ValueError("No SPX price data available")
 
-@app.post("/trades/{trade_id}/close")
+def get_spx_open_price() -> Optional[float]:
+    """
+    Get SPX opening price for today (cached, fetched only once per day).
+    Returns None if unavailable.
+    """
+    global spx_open_price_cache, spx_open_price_date, spx_open_price_timestamp
+
+    today = datetime.now().date()
+
+    # Return cached value if it's from today
+    if spx_open_price_cache is not None and spx_open_price_date == today:
+        return spx_open_price_cache
+
+    # Fetch new opening price
+    if trading_engine and trading_engine.schwab_clients:
+        schwab_client = next(iter(trading_engine.schwab_clients.values()))
+        try:
+            open_price = schwab_client.get_underlying_open_price("$SPX")
+            if open_price:
+                spx_open_price_cache = open_price
+                spx_open_price_date = today
+                spx_open_price_timestamp = datetime.now(pytz.UTC)
+                log_info(f"Fetched SPX opening price: ${open_price:.2f}")
+                return open_price
+        except Exception as e:
+            log_warning(f"Failed to get SPX opening price: {e}")
+
+    return None
+
+@app.post("/trades/{trade_id}/close", tags=["Trading"])
 async def close_trade_manually(trade_id: str):
     """
     Manually close an open trade.
@@ -2019,7 +2053,7 @@ async def close_trade_manually(trade_id: str):
     }
 
 
-@app.post("/trades/close-all")
+@app.post("/trades/close-all", tags=["Trading"])
 async def close_all_trades_manually():
     """
     Manually close all open trades.
@@ -2088,7 +2122,7 @@ async def close_all_trades_manually():
     }
 
 
-@app.get("/reports")
+@app.get("/reports", tags=["Reports"])
 async def get_available_reports():
     """Get list of available report dates."""
     await get_db_pool()
@@ -2103,7 +2137,7 @@ async def get_available_reports():
     return [dict(r) for r in reports]
 
 
-@app.get("/report")
+@app.get("/report", tags=["Reports"])
 async def get_report(report_date: str = None):
     """Get daily report."""
     if not trading_engine:
@@ -2112,7 +2146,7 @@ async def get_report(report_date: str = None):
     return await trading_engine.generate_daily_report(rd)
 
 
-@app.post("/eod")
+@app.post("/eod", tags=["Reports"])
 async def trigger_eod(request: Request):
     """Trigger end-of-day close."""
     if not trading_engine:
@@ -2143,7 +2177,7 @@ async def trigger_eod(request: Request):
     return {"closed": len(closed), "report": report}
 
 
-@app.get("/positions/open")
+@app.get("/positions/open", tags=["Positions"])
 async def get_open_positions():
     """Get open positions with current P&L."""
     await get_db_pool()
@@ -2267,8 +2301,13 @@ async def get_open_positions():
             "spx_breakeven_price": float(trade["spx_breakeven_price"]) if trade.get("spx_breakeven_price") else None
         })
 
+    # Get opening price (cached, fetched only once per day)
+    open_price = get_spx_open_price()
+
     return {
         "current_price": current_price,
+        "open_price": open_price,
+        "open_price_timestamp": spx_open_price_timestamp.isoformat() if spx_open_price_timestamp else None,
         "price_time": datetime.now(pytz.UTC).isoformat(),
         "open_positions": len(positions),
         "positions": positions,
@@ -2277,7 +2316,7 @@ async def get_open_positions():
     }
 
 
-@app.get("/positions/closed")
+@app.get("/positions/closed", tags=["Positions"])
 async def get_closed_positions():
     """Get closed positions from today."""
     await get_db_pool()
@@ -2349,7 +2388,7 @@ async def get_closed_positions():
     return {"positions": positions, "count": len(positions)}
 
 
-@app.get("/positions/history")
+@app.get("/positions/history", tags=["Positions"])
 async def get_position_history(date: str = None):
     """
     Get historical closed positions by date.
@@ -2440,7 +2479,7 @@ async def get_position_history(date: str = None):
     return {"positions": positions, "count": len(positions)}
 
 
-@app.get("/positions/summary")
+@app.get("/positions/summary", tags=["Positions"])
 async def get_positions_summary():
     """Get position summary stats for dashboard."""
     await get_db_pool()
@@ -2532,7 +2571,7 @@ async def broadcast_replay_message(message: dict):
     await asyncio.gather(*[ws.send(payload) for ws in active_websockets], return_exceptions=True)
 
 
-@app.get("/data/gaps")
+@app.get("/data/gaps", tags=["Data"])
 async def check_data_gaps(
     start_date: str,
     end_date: str,
@@ -2583,7 +2622,7 @@ async def check_data_gaps(
         return {"error": f"Failed to check data gaps: {str(e)}"}
 
 
-@app.post("/simulation/start")
+@app.post("/simulation/start", tags=["Simulation"])
 async def start_replay(request: Request):
     """
     Start a replay session.
@@ -2638,7 +2677,7 @@ async def start_replay(request: Request):
         return {"error": f"Failed to start replay: {str(e)}"}
 
 
-@app.post("/simulation/pause")
+@app.post("/simulation/pause", tags=["Simulation"])
 async def pause_replay():
     """Pause the current replay session."""
     if not simulation_engine:
@@ -2654,7 +2693,7 @@ async def pause_replay():
         return {"error": f"Failed to pause: {str(e)}"}
 
 
-@app.post("/simulation/resume")
+@app.post("/simulation/resume", tags=["Simulation"])
 async def resume_replay():
     """Resume the current replay session."""
     if not simulation_engine:
@@ -2670,7 +2709,7 @@ async def resume_replay():
         return {"error": f"Failed to resume: {str(e)}"}
 
 
-@app.post("/simulation/stop")
+@app.post("/simulation/stop", tags=["Simulation"])
 async def stop_replay():
     """Stop the current replay session."""
     if not simulation_engine:
@@ -2684,7 +2723,7 @@ async def stop_replay():
         return {"error": f"Failed to stop: {str(e)}"}
 
 
-@app.patch("/simulation/speed")
+@app.patch("/simulation/speed", tags=["Simulation"])
 async def update_replay_speed(request: Request):
     """
     Update replay playback speed.
@@ -2705,7 +2744,7 @@ async def update_replay_speed(request: Request):
         return {"error": f"Failed to update speed: {str(e)}"}
 
 
-@app.get("/simulation/status")
+@app.get("/simulation/status", tags=["Simulation"])
 async def get_replay_status():
     """Get current replay session status."""
     if not simulation_engine:
@@ -2714,7 +2753,7 @@ async def get_replay_status():
     return simulation_engine.get_status()
 
 
-@app.get("/backtest/available-dates")
+@app.get("/backtest/available-dates", tags=["Backtesting"])
 async def get_backtest_available_dates(days: int = 60):
     """
     Get dates that have sufficient data for backtesting.
@@ -2862,7 +2901,7 @@ async def backtest_date_range(dates_to_test: list, params: dict):
     }
 
 
-@app.post("/backtest")
+@app.post("/backtest", tags=["Backtesting"])
 async def backtest_day(params: dict):
     """
     Backtest a single day or date range with alternate trading/enrichment parameters.
@@ -3498,7 +3537,7 @@ def deep_merge(base: dict, override: dict) -> dict:
             result[key] = value
     return result
 
-@app.post("/reset")
+@app.post("/reset", tags=["Data Management"])
 async def reset_daily_data(timestamp: int):
     """
     Reset all trading data for today.
@@ -3568,7 +3607,7 @@ async def reset_daily_data(timestamp: int):
     }
 
 
-@app.get("/options/status")
+@app.get("/options/status", tags=["System"])
 async def options_status():
     await get_db_pool()  # Ensure initialized
 

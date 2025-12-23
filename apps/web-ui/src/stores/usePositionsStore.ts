@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { Position, PositionsPnL } from '@/api/types'
 import { api } from '@/api/client'
+import { useSystemStore } from './useSystemStore'
 
 interface PositionsStore {
   openPositions: Position[]
@@ -27,8 +28,17 @@ export const usePositionsStore = create<PositionsStore>((set) => ({
   fetchOpenPositions: async () => {
     set({ loading: true, error: null })
     try {
-      const openPositions = await api.getOpenPositions()
-      set({ openPositions, loading: false })
+      const { positions, current_price, open_price, open_price_timestamp } = await api.getOpenPositions()
+      set({ openPositions: positions, loading: false })
+      // Update system store with current SPX price and opening price
+      if (current_price) {
+        useSystemStore.getState().updatePrice(
+          'SPX',
+          current_price,
+          open_price ?? undefined,
+          open_price_timestamp ?? undefined
+        )
+      }
     } catch (error) {
       set({ error: (error as Error).message, loading: false })
     }
@@ -55,12 +65,26 @@ export const usePositionsStore = create<PositionsStore>((set) => ({
   fetchAll: async () => {
     set({ loading: true, error: null })
     try {
-      const [openPositions, closedPositions, summary] = await Promise.all([
+      const [openPositionsData, closedPositions, summary] = await Promise.all([
         api.getOpenPositions(),
         api.getClosedPositions(),
         api.getPositionsSummary(),
       ])
-      set({ openPositions, closedPositions, summary, loading: false })
+      set({
+        openPositions: openPositionsData.positions,
+        closedPositions,
+        summary,
+        loading: false
+      })
+      // Update system store with current SPX price and opening price
+      if (openPositionsData.current_price) {
+        useSystemStore.getState().updatePrice(
+          'SPX',
+          openPositionsData.current_price,
+          openPositionsData.open_price ?? undefined,
+          openPositionsData.open_price_timestamp ?? undefined
+        )
+      }
     } catch (error) {
       set({ error: (error as Error).message, loading: false })
     }
