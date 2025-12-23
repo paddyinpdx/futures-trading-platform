@@ -1,0 +1,23 @@
+@startuml C4_Context
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Context.puml
+
+LAYOUT_WITH_LEGEND()
+
+title System Context Diagram for Keryx Trading System
+
+Person(trader, "Trader", "User who monitors signals and manages trades")
+
+System(keryx, "Keryx Trading System", "Automated options trading system for 0DTE SPX strategies with signal qualification, risk management, and live execution")
+
+System_Ext(tradingview, "TradingView", "Sends webhooks with price alerts, signals, and market levels from Pine Script indicators")
+System_Ext(schwab, "Schwab API", "Provides live option quotes, underlying prices, account data, and order execution")
+System_Ext(thetadata, "ThetaData API", "Historical options data for backtesting and gap filling")
+System_Ext(tts, "Text-to-Speech Service", "Kokoro TTS for voice announcements")
+
+Rel(trader, keryx, "Monitors positions, opens manual trades, adjusts targets", "HTTPS/WebSocket")
+Rel(tradingview, keryx, "Sends signals and levels", "Webhook/HTTPS")
+Rel(keryx, schwab, "Fetches quotes, places orders", "REST API")
+Rel(keryx, thetadata, "Fetches historical data", "REST API")
+Rel(keryx, tts, "Generates voice alerts", "ONNX model")
+
+@enduml

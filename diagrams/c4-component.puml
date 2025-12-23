@@ -1,0 +1,85 @@
+@startuml C4_Component
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Component.puml
+
+LAYOUT_TOP_DOWN()
+LAYOUT_WITH_LEGEND()
+
+title Component Diagram for TTS Service
+
+Person(trader, "Trader")
+System_Ext(tradingview, "TradingView")
+System_Ext(schwab, "Schwab API")
+System_Ext(thetadata, "ThetaData API")
+ContainerDb(postgres, "Database")
+Container(ws_server, "WebSocket Server")
+
+Container_Boundary(tts_service, "TTS Service") {
+    Component(api, "REST API", "FastAPI", "Exposes endpoints for trades, positions, alerts, signals, and manual operations")
+
+    Component(trade_manager, "Trade Manager", "Python", "Core trading logic: opens/closes trades, manages positions, calculates P&L")
+
+    Component(signal_qualifier, "Signal Qualifier", "Python", "Qualifies incoming signals using market context (support/resistance, bias, confluence)")
+
+    Component(schwab_client, "Schwab Client", "schwab-py", "Wrapper for Schwab API: quotes, chains, orders, account data")
+
+    Component(thetadata_client, "ThetaData Client", "Python/requests", "Fetches historical option quotes and greeks")
+
+    Component(alert_parser, "Alert Parser", "Python", "Parses TradingView webhook messages and extracts signals/levels/prices")
+
+    Component(pnl_calculator, "P&L Calculator", "Python", "Calculates profit/loss percentages and dollar amounts for options")
+
+    Component(exit_checker, "Exit Checker", "Python", "Checks if trades should exit based on targets, stops, breakeven, time decay")
+
+    Component(option_quotes_scheduler, "Option Quotes Scheduler", "asyncio", "Background task: fetches ATM ±2 strikes every 30s during RTH, saves to DB and cache")
+
+    Component(trade_monitor_scheduler, "Trade Monitor Scheduler", "asyncio", "Background task: checks open trades every 60s for exit conditions, EOD risk, auto-settlement")
+
+    Component(positions_scheduler, "Positions Update Scheduler", "asyncio", "Background task: announces position status every 15 minutes during RTH")
+
+    Component(schwab_auth_monitor, "Schwab Auth Monitor", "asyncio", "Background task: monitors token expiration and alerts if auth is missing/expired")
+
+    Component(ws_broadcaster, "WebSocket Broadcaster", "Python/asyncio", "Sends real-time updates to connected clients")
+
+    Component(tts_engine, "TTS Engine", "Kokoro/ONNX", "Text-to-speech processing for voice announcements")
+}
+
+' Trader interactions
+Rel(trader, api, "Opens manual trades, adjusts targets, closes positions", "JSON/HTTPS")
+
+' TradingView interactions
+Rel(tradingview, api, "Sends signal webhooks", "JSON/HTTPS")
+Rel(api, alert_parser, "Parses webhook payload")
+Rel(alert_parser, signal_qualifier, "Sends parsed signal")
+Rel(signal_qualifier, trade_manager, "Qualified signal with context")
+
+' Trade Manager interactions
+Rel(trade_manager, schwab_client, "Gets quotes, places orders")
+Rel(trade_manager, pnl_calculator, "Calculates P&L")
+Rel(trade_manager, exit_checker, "Checks exit conditions")
+Rel(trade_manager, postgres, "Stores trades, alerts, confidences")
+
+' Scheduler interactions
+Rel(option_quotes_scheduler, schwab_client, "Fetches option chains")
+Rel(option_quotes_scheduler, postgres, "Saves quotes to option_quotes table")
+
+Rel(trade_monitor_scheduler, schwab_client, "Gets underlying price")
+Rel(trade_monitor_scheduler, trade_manager, "Checks open trades")
+
+Rel(positions_scheduler, trade_manager, "Gets open positions")
+Rel(positions_scheduler, ws_broadcaster, "Announces position updates")
+
+Rel(schwab_auth_monitor, schwab_client, "Checks token status")
+
+' Signal Qualifier interactions
+Rel(signal_qualifier, postgres, "Reads levels (support/resistance)")
+
+' External API interactions
+Rel(schwab_client, schwab, "REST API calls")
+Rel(thetadata_client, thetadata, "REST API calls")
+
+' TTS and WebSocket
+Rel(api, tts_engine, "Generates voice for alerts")
+Rel(api, ws_broadcaster, "Broadcasts updates")
+Rel(ws_broadcaster, ws_server, "Pushes to clients")
+
+@enduml
