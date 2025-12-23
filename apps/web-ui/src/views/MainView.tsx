@@ -9,6 +9,7 @@ import { Dashboard } from './Dashboard'
 import { Trades } from './Trades'
 import { Alerts } from './Alerts'
 import { Levels } from './Levels'
+import { ZonesAndGaps } from './ZonesAndGaps'
 import { Report } from './Report'
 import { Backtest } from './Backtest'
 import { Simulator } from './Simulator'
@@ -93,7 +94,13 @@ export function MainView() {
             active={activeTab === 'levels'}
             onClick={() => setActiveTab('levels')}
           >
-            Levels & Zones
+            Levels
+          </TabsTrigger>
+          <TabsTrigger
+            active={activeTab === 'zones'}
+            onClick={() => setActiveTab('zones')}
+          >
+            Zones & Gaps
           </TabsTrigger>
           <TabsTrigger
             active={activeTab === 'reports'}
@@ -137,6 +144,7 @@ export function MainView() {
       {activeTab === 'trades' && <Trades />}
       {activeTab === 'alerts' && <Alerts />}
       {activeTab === 'levels' && <Levels />}
+      {activeTab === 'zones' && <ZonesAndGaps />}
       {activeTab === 'reports' && <Report />}
       {activeTab === 'backtest' && <Backtest />}
       {activeTab === 'simulator' && <Simulator />}

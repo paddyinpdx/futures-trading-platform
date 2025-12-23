@@ -1,0 +1,523 @@
+import { useEffect, useState } from 'react'
+import { Card, CardContent } from '@/components/ui/card'
+import { api } from '@/api/client'
+import type { Zone } from '@/api/types'
+import { cn } from '@/lib/utils'
+import { useSystemStore } from '@/stores/useSystemStore'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
+
+export function ZonesAndGaps() {
+  const { gaps, currentPrice } = useSystemStore()
+
+  const [zones, setZones] = useState<Zone[]>([])
+  const [loading, setLoading] = useState(true)
+  const [startDate, setStartDate] = useState('')
+  const [endDate, setEndDate] = useState('')
+  const [dateRange, setDateRange] = useState<{ start: string; end: string } | null>(null)
+  const [showGaps, setShowGaps] = useState(true)
+  const [showZones, setShowZones] = useState(true)
+
+  useEffect(() => {
+    const fetchData = async () => {
+      setLoading(true)
+      try {
+        const allZones: Zone[] = []
+        const tickers = ['SPX', 'MES1', 'MNQ1']
+
+        for (const ticker of tickers) {
+          const tickerVariants = [ticker, `${ticker}!`]
+
+          for (const variant of tickerVariants) {
+            const zonesData = await api.getZones(variant)
+            allZones.push(...zonesData.map(z => ({ ...z, ticker })))
+          }
+        }
+
+        setZones(allZones)
+      } catch (error) {
+        console.error('Failed to fetch zones:', error)
+      } finally {
+        setLoading(false)
+      }
+    }
+
+    fetchData()
+  }, [])
+
+  const handleLoadDateRange = () => {
+    if (startDate && endDate) {
+      setDateRange({ start: startDate, end: endDate })
+    }
+  }
+
+  const handleClearDateRange = () => {
+    setStartDate('')
+    setEndDate('')
+    setDateRange(null)
+  }
+
+  const getZoneStyle = (zone: Zone) => {
+    const type = zone.zone_type.toLowerCase()
+    const isDemand = type === 'demand'
+
+    if (type === 'supply' || type === 'demand') {
+      return {
+        badge: {
+          icon: '📦',
+          label: isDemand ? 'Demand Zone' : 'Supply Zone',
+          color: isDemand ? 'bg-green-500/20 text-green-700 dark:text-green-400 border-green-500/30' : 'bg-red-500/20 text-red-700 dark:text-red-400 border-red-500/30'
+        },
+        borderColor: isDemand ? 'border-l-green-500' : 'border-l-red-500',
+        bgColor: isDemand ? 'bg-green-500/5' : 'bg-red-500/5'
+      }
+    }
+
+    return {
+      badge: { icon: '📦', label: 'Zone', color: 'bg-yellow-500/20 text-yellow-700 dark:text-yellow-400 border-yellow-500/30' },
+      borderColor: 'border-l-yellow-500',
+      bgColor: 'bg-yellow-500/5'
+    }
+  }
+
+  const getTickerStyle = (ticker: string) => {
+    switch (ticker) {
+      case 'MES1':
+        return 'bg-cyan-500/20 text-cyan-300 border-cyan-400/40'
+      case 'MNQ1':
+        return 'bg-violet-500/20 text-violet-300 border-violet-400/40'
+      case 'SPX':
+        return 'bg-amber-500/20 text-amber-300 border-amber-400/40'
+      default:
+        return 'bg-slate-500/20 text-slate-300 border-slate-500/30'
+    }
+  }
+
+  const shouldShowMagnet = (zone: Zone): boolean => {
+    const zoneType = zone.zone_type.toLowerCase()
+    const zoneSize = zone.top - zone.bottom
+
+    // Show magnet for any zone > 3 points
+    if (zoneSize > 3) {
+      return true
+    }
+
+    // Show magnet for zones near current price (within 50 points)
+    if (!currentPrice || zone.ticker !== 'SPX') return false
+
+    if (zoneType === 'supply') {
+      // For supply (resistance), check if bottom is within 50 points
+      return Math.abs(zone.bottom - currentPrice) <= 50
+    } else if (zoneType === 'demand') {
+      // For demand (support), check if top is within 50 points
+      return Math.abs(zone.top - currentPrice) <= 50
+    }
+
+    return false
+  }
+
+  const getDistanceFromPrice = (zone: Zone): number | null => {
+    if (!currentPrice || zone.ticker !== 'SPX') return null
+
+    const zoneType = zone.zone_type.toLowerCase()
+    if (zoneType === 'supply') {
+      // Distance from current price to lower boundary (bottom)
+      return Math.abs(zone.bottom - currentPrice)
+    } else if (zoneType === 'demand') {
+      // Distance from current price to upper boundary (top)
+      return Math.abs(zone.top - currentPrice)
+    }
+    return null
+  }
+
+  const hasDateRange = dateRange !== null
+
+  const isToday = (timestamp: string) => {
+    const itemDate = new Date(timestamp)
+    const today = new Date()
+    return (
+      itemDate.getDate() === today.getDate() &&
+      itemDate.getMonth() === today.getMonth() &&
+      itemDate.getFullYear() === today.getFullYear()
+    )
+  }
+
+  // Filter zones
+  const filteredZones = zones.filter((zone) => {
+    if (!showZones) return false
+
+    // Filter out zones smaller than 0.75 points
+    const zoneSize = zone.top - zone.bottom
+    if (zoneSize < 0.75) return false
+
+    if (dateRange) {
+      const start = new Date(dateRange.start + 'T00:00:00Z')
+      const end = new Date(dateRange.end + 'T23:59:59.999Z')
+      const zoneDate = new Date(zone.timestamp)
+      if (zoneDate < start || zoneDate > end) return false
+    } else {
+      if (!isToday(zone.timestamp)) return false
+    }
+
+    return true
+  })
+
+  // Split zones into supply and demand
+  const supplyZones = filteredZones
+    .filter(zone => zone.zone_type.toLowerCase() === 'supply')
+    .sort((a, b) => b.top - a.top) // Descending by price (highest first)
+
+  const demandZones = filteredZones
+    .filter(zone => zone.zone_type.toLowerCase() === 'demand')
+    .sort((a, b) => b.bottom - a.bottom) // Descending by price (highest first)
+
+  // Filter gaps (only active ones, all tickers)
+  const activeGaps = showGaps ? gaps : []
+
+  return (
+    <div className="space-y-4">
+      {/* Header */}
+      <div className="flex items-center justify-between">
+        <h2 className="text-2xl font-bold">{hasDateRange ? 'Historical Zones & Gaps' : "Today's Zones & Gaps"}</h2>
+
+        {/* Historical Date Range */}
+        <div className="flex items-center gap-3">
+          <span className="text-sm font-medium text-muted-foreground">Historical:</span>
+          <input
+            type="date"
+            value={startDate}
+            onChange={(e) => setStartDate(e.target.value)}
+            placeholder="From"
+            className="px-3 py-1.5 text-sm bg-card border border-border rounded cursor-pointer w-40"
+            style={{ colorScheme: 'dark' }}
+          />
+          <span className="text-sm text-muted-foreground">to</span>
+          <input
+            type="date"
+            value={endDate}
+            onChange={(e) => setEndDate(e.target.value)}
+            placeholder="To"
+            className="px-3 py-1.5 text-sm bg-card border border-border rounded cursor-pointer w-40"
+            style={{ colorScheme: 'dark' }}
+          />
+          <button
+            onClick={handleLoadDateRange}
+            disabled={!startDate || !endDate}
+            className="px-3 py-1.5 text-sm bg-primary text-primary-foreground rounded hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+          >
+            Load
+          </button>
+          {(startDate || endDate) && (
+            <button
+              onClick={handleClearDateRange}
+              className="px-3 py-1.5 text-sm bg-card border border-border rounded hover:bg-muted transition-colors"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Filter Row */}
+      <div className="flex items-center gap-4 flex-wrap">
+        {/* Show/Hide Filters */}
+        <div className="flex items-center gap-2 px-3 py-2 bg-muted/30 rounded-md">
+          <label
+            className="flex items-center gap-2 cursor-pointer hover:text-primary transition-colors pr-2.5"
+            onClick={() => setShowGaps(!showGaps)}
+          >
+            <input
+              type="checkbox"
+              checked={showGaps}
+              onChange={() => {}}
+              className="w-4 h-4 rounded border-border"
+            />
+            <span className="text-sm flex items-center gap-1">
+              <span>⚡</span>
+              <span>Gaps</span>
+            </span>
+          </label>
+          <label
+            className="flex items-center gap-2 cursor-pointer hover:text-primary transition-colors"
+            onClick={() => setShowZones(!showZones)}
+          >
+            <input
+              type="checkbox"
+              checked={showZones}
+              onChange={() => {}}
+              className="w-4 h-4 rounded border-border"
+            />
+            <span className="text-sm flex items-center gap-1">
+              <span>📦</span>
+              <span>Zones</span>
+            </span>
+          </label>
+        </div>
+      </div>
+
+      {/* Active Gaps Section */}
+      {showGaps && (
+        <Card>
+          <CardContent className="pt-6">
+            <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
+              <span>⚡</span>
+              <span>Active Gaps</span>
+            </h3>
+            {activeGaps.length === 0 ? (
+              <div className="flex items-center justify-center h-24">
+                <p className="text-muted-foreground">There are no active gaps today</p>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {activeGaps.map((gap) => {
+                  const isGapUp = gap.direction === 'up'
+                  const borderColor = isGapUp ? 'border-l-green-500' : 'border-l-red-500'
+                  const bgColor = isGapUp ? 'bg-green-500/5' : 'bg-red-500/5'
+                  const badgeColor = isGapUp
+                    ? 'bg-green-500/20 text-green-700 dark:text-green-400 border-green-500/30'
+                    : 'bg-red-500/20 text-red-700 dark:text-red-400 border-red-500/30'
+
+                  return (
+                    <div
+                      key={gap.created_at}
+                      className={cn(
+                        "flex items-center gap-3 px-3 py-2.5 bg-card border-l-4 border-y border-r rounded-md text-sm hover:bg-accent transition-all",
+                        borderColor,
+                        bgColor
+                      )}
+                    >
+                      {/* DateTime */}
+                      <span className="text-xs text-muted-foreground font-mono whitespace-nowrap">
+                        {new Date(gap.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}{' '}
+                        {new Date(gap.created_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+                      </span>
+
+                      {/* Ticker Badge */}
+                      <span className={cn(
+                        "px-2 py-0.5 rounded-md border text-xs font-bold whitespace-nowrap",
+                        getTickerStyle(gap.ticker)
+                      )}>
+                        {gap.ticker}
+                      </span>
+
+                      {/* Type Badge */}
+                      <span className={cn(
+                        "px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border",
+                        badgeColor
+                      )}>
+                        <span className="text-yellow-500">⚡</span> Gap {gap.direction.charAt(0).toUpperCase() + gap.direction.slice(1)}
+                      </span>
+
+                      {/* Distance */}
+                      <span className="flex-1 min-w-0 font-medium">
+                        {gap.distance.toFixed(1)} points
+                      </span>
+
+                      {/* Fill Price */}
+                      <span className="px-2.5 py-1 rounded-full bg-indigo-500/20 border border-indigo-500/30 text-xs font-mono font-bold whitespace-nowrap text-white">
+                        Fill @ ${gap.fill_price.toFixed(2)}
+                      </span>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Zones Section */}
+      {loading && zones.length === 0 ? (
+        <Card>
+          <CardContent className="flex items-center justify-center h-32">
+            <p className="text-muted-foreground">Loading zones...</p>
+          </CardContent>
+        </Card>
+      ) : filteredZones.length === 0 && activeGaps.length === 0 ? (
+        <Card>
+          <CardContent className="flex flex-col items-center justify-center h-40 gap-2">
+            <p className="text-lg text-muted-foreground text-center">
+              No zones or gaps match your filters
+            </p>
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {/* Supply Zones Section */}
+      {showZones && supplyZones.length > 0 && (
+        <Card>
+          <CardContent className="pt-6">
+            <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
+              <span>📦</span>
+              <span>Supply Zones</span>
+              <span className="text-2xl text-red-500">↓</span>
+            </h3>
+            <div className="space-y-2">
+              {supplyZones.map((zone, idx) => {
+                const style = getZoneStyle(zone)
+                const date = new Date(zone.timestamp)
+                const dateStr = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+                const timeStr = date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+                const showMagnet = shouldShowMagnet(zone)
+
+                return (
+                  <div
+                    key={`${zone.zone_type}-${zone.direction}-${idx}`}
+                    className={cn(
+                      "flex items-center gap-3 px-3 py-2.5 bg-card border-l-4 border-y border-r rounded-md text-sm hover:bg-accent transition-all",
+                      style.borderColor,
+                      style.bgColor
+                    )}
+                  >
+                    {/* DateTime */}
+                    <span className="text-xs text-muted-foreground font-mono whitespace-nowrap">
+                      {dateStr} {timeStr}
+                    </span>
+
+                    {/* Ticker Badge */}
+                    <span className={cn(
+                      "px-2 py-0.5 rounded-md border text-xs font-bold whitespace-nowrap",
+                      getTickerStyle(zone.ticker || 'SPX')
+                    )}>
+                      {zone.ticker || 'SPX'}
+                    </span>
+
+                    {/* Type Badge */}
+                    <span className={cn(
+                      "px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border",
+                      style.badge.color
+                    )}>
+                      {style.badge.icon} {style.badge.label}
+                    </span>
+
+                    {/* Magnet Indicator */}
+                    {showMagnet && (
+                      <TooltipProvider>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <span className="text-lg cursor-help">🧲</span>
+                          </TooltipTrigger>
+                          <TooltipContent>
+                            {(() => {
+                              const distance = getDistanceFromPrice(zone)
+                              return distance !== null
+                                ? `Approx ${distance.toFixed(0)} points away from current price`
+                                : 'Large zone (>3 points)'
+                            })()}
+                          </TooltipContent>
+                        </Tooltip>
+                      </TooltipProvider>
+                    )}
+
+                    {/* Spacer */}
+                    <span className="flex-1 min-w-0"></span>
+
+                    {/* Zone Size and Range */}
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-mono font-bold text-blue-500">
+                        +{(zone.top - zone.bottom).toFixed(2)}
+                      </span>
+                      <span className="px-2.5 py-1 rounded-full bg-indigo-500/20 border border-indigo-500/30 text-xs font-mono font-bold whitespace-nowrap text-white">
+                        ${zone.bottom.toFixed(2)} - ${zone.top.toFixed(2)}
+                      </span>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Demand Zones Section */}
+      {showZones && demandZones.length > 0 && (
+        <Card>
+          <CardContent className="pt-6">
+            <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
+              <span>📦</span>
+              <span>Demand Zones</span>
+              <span className="text-2xl text-green-500">↑</span>
+            </h3>
+            <div className="space-y-2">
+              {demandZones.map((zone, idx) => {
+                const style = getZoneStyle(zone)
+                const date = new Date(zone.timestamp)
+                const dateStr = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+                const timeStr = date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+                const showMagnet = shouldShowMagnet(zone)
+
+                return (
+                  <div
+                    key={`${zone.zone_type}-${zone.direction}-${idx}`}
+                    className={cn(
+                      "flex items-center gap-3 px-3 py-2.5 bg-card border-l-4 border-y border-r rounded-md text-sm hover:bg-accent transition-all",
+                      style.borderColor,
+                      style.bgColor
+                    )}
+                  >
+                    {/* DateTime */}
+                    <span className="text-xs text-muted-foreground font-mono whitespace-nowrap">
+                      {dateStr} {timeStr}
+                    </span>
+
+                    {/* Ticker Badge */}
+                    <span className={cn(
+                      "px-2 py-0.5 rounded-md border text-xs font-bold whitespace-nowrap",
+                      getTickerStyle(zone.ticker || 'SPX')
+                    )}>
+                      {zone.ticker || 'SPX'}
+                    </span>
+
+                    {/* Type Badge */}
+                    <span className={cn(
+                      "px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border",
+                      style.badge.color
+                    )}>
+                      {style.badge.icon} {style.badge.label}
+                    </span>
+
+                    {/* Magnet Indicator */}
+                    {showMagnet && (
+                      <TooltipProvider>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <span className="text-lg cursor-help">🧲</span>
+                          </TooltipTrigger>
+                          <TooltipContent>
+                            {(() => {
+                              const distance = getDistanceFromPrice(zone)
+                              return distance !== null
+                                ? `Approx ${distance.toFixed(0)} points away from current price`
+                                : 'Large zone (>3 points)'
+                            })()}
+                          </TooltipContent>
+                        </Tooltip>
+                      </TooltipProvider>
+                    )}
+
+                    {/* Spacer */}
+                    <span className="flex-1 min-w-0"></span>
+
+                    {/* Zone Size and Range */}
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-mono font-bold text-blue-500">
+                        +{(zone.top - zone.bottom).toFixed(2)}
+                      </span>
+                      <span className="px-2.5 py-1 rounded-full bg-indigo-500/20 border border-indigo-500/30 text-xs font-mono font-bold whitespace-nowrap text-white">
+                        ${zone.top.toFixed(2)} - ${zone.bottom.toFixed(2)}
+                      </span>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  )
+}

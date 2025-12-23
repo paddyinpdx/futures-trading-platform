@@ -87,6 +87,26 @@ class TradeManager:
 
     def _now(self) -> datetime:
         """Get current time in configured timezone."""
+        # Check for mock RTH time (for testing outside RTH hours)
+        mock_time_value = self.config.get("mock_rth_start_time")
+        if mock_time_value:
+            # Parse HHMM format (e.g., 1930 = 19:30, 630 = 06:30)
+            mock_time_str = str(mock_time_value).zfill(4)  # Pad to 4 digits: 630 -> 0630
+            mock_hour = int(mock_time_str[:2])
+            mock_minute = int(mock_time_str[2:])
+            mock_time_obj = time(mock_hour, mock_minute)
+
+            # Use today's date with the mocked time
+            base_date = datetime.now(self.tz).date()
+            mock_dt = datetime.combine(base_date, mock_time_obj)
+            mock_dt = self.tz.localize(mock_dt)
+
+            # Adjust to Monday if today is weekend
+            weekday = mock_dt.weekday()
+            if weekday >= 5:  # Saturday or Sunday
+                days_until_monday = (7 - weekday) % 7
+                mock_dt = mock_dt + timedelta(days=days_until_monday)
+            return mock_dt
         return datetime.now(self.tz)
 
     def _current_time(self) -> time:
@@ -463,8 +483,8 @@ class TradeManager:
     async def store_alert(self, alert: dict) -> UUID:
         """Store raw alert in database."""
         row = await self.db.fetchrow("""
-            INSERT INTO alerts (ticker, source, message, direction, confidence, price, alert_type)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            INSERT INTO alerts (ticker, source, message, direction, confidence, price, alert_type, raw_message)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             RETURNING id
         """,
             alert.get("ticker"),
@@ -473,11 +493,12 @@ class TradeManager:
             alert.get("direction"),
             alert.get("confidence"),
             Decimal(str(alert["price"])) if alert.get("price") else None,
-            alert.get("alert_type", "signal")
+            alert.get("alert_type", "signal"),
+            alert.get("message", "")  # Store original message as raw_message
         )
         return row["id"]
 
-    async def store_level(self, ticker: str, name: str, price: float, source: str = None, display_name: str = None):
+    async def store_level(self, ticker: str, name: str, price: float, source: str = None, display_name: str = None, raw_message: str = None):
         """Store a level snapshot only if value changed."""
         last = await self.db.fetchrow("""
             SELECT price FROM levels
@@ -489,12 +510,12 @@ class TradeManager:
             return
 
         await self.db.execute("""
-            INSERT INTO levels (ticker, name, price, source, display_name)
-            VALUES ($1, $2, $3, $4, $5)
-        """, ticker, name, Decimal(str(price)), source, display_name)
+            INSERT INTO levels (ticker, name, price, source, display_name, raw_message)
+            VALUES ($1, $2, $3, $4, $5, $6)
+        """, ticker, name, Decimal(str(price)), source, display_name, raw_message)
 
 
-    async def store_zone(self, ticker: str, zone_type: str, top: float, bottom: float, source: str = None):
+    async def store_zone(self, ticker: str, zone_type: str, top: float, bottom: float, source: str = None, raw_message: str = None):
         """Store a new FVG zone if it doesn't already exist."""
         if "bull" in zone_type:
             zone_name = "demand"
@@ -515,9 +536,9 @@ class TradeManager:
             return
 
         await self.db.execute("""
-            INSERT INTO zones (ticker, name, top_price, bottom_price)
-            VALUES ($1, $2, $3, $4)
-        """, ticker, zone_name, Decimal(str(top)), Decimal(str(bottom)))
+            INSERT INTO zones (ticker, name, top_price, bottom_price, raw_message)
+            VALUES ($1, $2, $3, $4, $5)
+        """, ticker, zone_name, Decimal(str(top)), Decimal(str(bottom)), raw_message)
 
     async def check_zone_fills(self, ticker: str, price: float):
         """Check if price has tapped any open zones and mark them filled."""
@@ -531,6 +552,42 @@ class TradeManager:
         """, ticker, Decimal(str(price)))
 
         return [dict(z) for z in filled_zones]
+
+    async def store_gap(self, ticker: str, distance: float, direction: str, fill_price: float, raw_message: str = None):
+        """Store gap information, clearing any previous unfilled gaps for this ticker."""
+        # Mark any existing unfilled gaps as filled (new RTH day started)
+        await self.db.execute("""
+            UPDATE gaps
+            SET filled_at = NOW()
+            WHERE ticker = $1 AND filled_at IS NULL
+        """, ticker)
+
+        # Insert new gap
+        await self.db.execute("""
+            INSERT INTO gaps (ticker, distance, direction, fill_price, raw_message)
+            VALUES ($1, $2, $3, $4, $5)
+        """, ticker, Decimal(str(distance)), direction, Decimal(str(fill_price)), raw_message)
+
+        log_info(f"Gap detected: {ticker} gap {direction} {distance:.2f} pts, fill @ {fill_price:.2f}")
+
+    async def check_gap_fill(self, ticker: str, price: float):
+        """Check if price has filled any open gaps and mark them filled."""
+        filled_gaps = await self.db.fetch("""
+            UPDATE gaps
+            SET filled_at = NOW()
+            WHERE ticker = $1
+              AND filled_at IS NULL
+              AND (
+                (direction = 'up' AND $2 <= fill_price) OR
+                (direction = 'down' AND $2 >= fill_price)
+              )
+            RETURNING *
+        """, ticker, Decimal(str(price)))
+
+        for gap in filled_gaps:
+            log_info(f"Gap filled: {ticker} {gap['direction']} gap of {gap['distance']:.2f} pts filled @ {price:.2f}")
+
+        return [dict(g) for g in filled_gaps]
 
     async def get_open_trades(self, ticker: str = None) -> list:
         """Get all open trades, optionally filtered by ticker."""

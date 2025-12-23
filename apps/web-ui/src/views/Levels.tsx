@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
 import { api } from '@/api/client'
-import type { Level, Zone } from '@/api/types'
+import type { Level } from '@/api/types'
 import { cn } from '@/lib/utils'
 import { useLevelsFiltersStore } from '@/stores/useLevelsFiltersStore'
 
@@ -31,13 +31,10 @@ export function Levels() {
     toggleSource,
     selectedTickers,
     toggleTicker,
-    showZones,
-    setShowZones,
   } = useLevelsFiltersStore()
 
   // Non-persisted state
   const [levels, setLevels] = useState<Level[]>([])
-  const [zones, setZones] = useState<Zone[]>([])
   const [loading, setLoading] = useState(true)
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
@@ -49,27 +46,21 @@ export function Levels() {
       try {
         // Fetch data for all selected tickers (including ! variants)
         const allLevels: Level[] = []
-        const allZones: Zone[] = []
 
         for (const ticker of selectedTickers) {
           // Fetch both with and without ! suffix
           const tickerVariants = [ticker, `${ticker}!`]
 
           for (const variant of tickerVariants) {
-            const [levelsData, zonesData] = await Promise.all([
-              api.getLevels(variant),
-              api.getZones(variant)
-            ])
+            const levelsData = await api.getLevels(variant)
             // Normalize ticker display (remove ! for display)
             allLevels.push(...levelsData.map(l => ({ ...l, ticker })))
-            allZones.push(...zonesData.map(z => ({ ...z, ticker })))
           }
         }
 
         setLevels(allLevels)
-        setZones(allZones)
       } catch (error) {
-        console.error('Failed to fetch levels/zones:', error)
+        console.error('Failed to fetch levels:', error)
       } finally {
         setLoading(false)
       }
@@ -93,6 +84,15 @@ export function Levels() {
   const getLevelStyle = (level: Level) => {
     const name = level.name.toLowerCase()
     const displayName = (level.display_name || level.name).toLowerCase()
+
+    // Gap Fill - special handling
+    if (name === 'gap_fill' || displayName === 'gap fill') {
+      return {
+        badge: { icon: '⚡', label: 'Gap Fill', color: 'bg-yellow-500/20 text-yellow-700 dark:text-yellow-400 border-yellow-500/30' },
+        borderColor: 'border-l-yellow-500',
+        bgColor: 'bg-yellow-500/5'
+      }
+    }
 
     // VWAP levels
     if (name.includes('vwap') || level.source === 'RVW' || level.source === 'DVW') {
@@ -210,31 +210,6 @@ export function Levels() {
     }
   }
 
-  const getZoneStyle = (zone: Zone) => {
-    const type = zone.zone_type.toLowerCase()
-    const isDemand = type === 'demand'
-
-    // Supply/Demand zones
-    if (type === 'supply' || type === 'demand') {
-      return {
-        badge: {
-          icon: '📦',
-          label: isDemand ? 'Demand Zone' : 'Supply Zone',
-          color: isDemand ? 'bg-green-500/20 text-green-700 dark:text-green-400 border-green-500/30' : 'bg-red-500/20 text-red-700 dark:text-red-400 border-red-500/30'
-        },
-        borderColor: isDemand ? 'border-l-green-500' : 'border-l-red-500',
-        bgColor: isDemand ? 'bg-green-500/5' : 'bg-red-500/5'
-      }
-    }
-
-    // Default zone
-    return {
-      badge: { icon: '📦', label: 'Zone', color: 'bg-yellow-500/20 text-yellow-700 dark:text-yellow-400 border-yellow-500/30' },
-      borderColor: 'border-l-yellow-500',
-      bgColor: 'bg-yellow-500/5'
-    }
-  }
-
   const getTickerStyle = (ticker: string) => {
     switch (ticker) {
       case 'MES1':
@@ -263,6 +238,9 @@ export function Levels() {
 
   // Filter levels
   const filteredLevels = levels.filter((level) => {
+    // Filter out gap_fill - it should only show on Zones & Gaps page
+    if (level.name === 'gap_fill') return false
+
     // If no sources selected, hide all levels
     if (selectedSources.length === 0) return false
 
@@ -294,38 +272,12 @@ export function Levels() {
     return true
   })
 
-  // Filter zones
-  const filteredZones = zones.filter((zone) => {
-    if (!showZones) return false
-
-    // Filter by date range
-    if (dateRange) {
-      const start = new Date(dateRange.start + 'T00:00:00Z')
-      const end = new Date(dateRange.end + 'T23:59:59.999Z')
-      const zoneDate = new Date(zone.timestamp)
-      if (zoneDate < start || zoneDate > end) return false
-    } else {
-      // Default: only show today's zones
-      if (!isToday(zone.timestamp)) return false
-    }
-
-    // Filter by search text
-    if (searchText) {
-      const searchLower = searchText.toLowerCase()
-      const matchesSearch =
-        zone.zone_type?.toLowerCase().includes(searchLower) ||
-        zone.direction?.toLowerCase().includes(searchLower)
-      return matchesSearch
-    }
-
-    return true
-  })
 
   return (
     <div className="space-y-4">
       {/* Header */}
       <div className="flex items-center justify-between">
-        <h2 className="text-2xl font-bold">{hasDateRange ? 'Historical Levels & Zones' : "Today's Levels & Zones"}</h2>
+        <h2 className="text-2xl font-bold">{hasDateRange ? 'Historical Levels' : "Today's Levels"}</h2>
 
         {/* Historical Date Range */}
         <div className="flex items-center gap-3">
@@ -417,37 +369,19 @@ export function Levels() {
           ))}
         </div>
 
-        {/* Zones Toggle */}
-        <div className="flex items-center gap-2 px-3 py-2 bg-muted/30 rounded-md">
-          <label
-            className="flex items-center gap-2 cursor-pointer hover:text-primary transition-colors"
-            onClick={() => setShowZones(!showZones)}
-          >
-            <input
-              type="checkbox"
-              checked={showZones}
-              onChange={() => {}}
-              className="w-4 h-4 rounded border-border"
-            />
-            <span className="flex items-center gap-1.5">
-              <span className="text-sm">Zones</span>
-              <span className="px-2 py-0.5 rounded-full bg-yellow-500/20 text-yellow-600 text-xs font-medium">📦</span>
-            </span>
-          </label>
-        </div>
       </div>
 
-      {loading && (levels.length === 0 && zones.length === 0) ? (
+      {loading && levels.length === 0 ? (
         <Card>
           <CardContent className="flex items-center justify-center h-32">
-            <p className="text-muted-foreground">Loading levels and zones...</p>
+            <p className="text-muted-foreground">Loading levels...</p>
           </CardContent>
         </Card>
-      ) : filteredLevels.length === 0 && filteredZones.length === 0 ? (
+      ) : filteredLevels.length === 0 ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center h-40 gap-2">
             <p className="text-lg text-muted-foreground text-center">
-              No levels or zones match your filters
+              No levels match your filters
             </p>
           </CardContent>
         </Card>
@@ -498,54 +432,6 @@ export function Levels() {
                 {/* Price */}
                 <span className="px-2.5 py-1 rounded-full bg-indigo-500/20 border border-indigo-500/30 text-xs font-mono font-bold whitespace-nowrap text-white">
                   ${level.price.toFixed(2)}
-                </span>
-              </div>
-            )
-          })}
-
-          {/* Zones */}
-          {filteredZones.map((zone, idx) => {
-            const style = getZoneStyle(zone)
-            const date = new Date(zone.timestamp)
-            const dateStr = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-            const timeStr = date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
-
-            return (
-              <div
-                key={`${zone.zone_type}-${zone.direction}-${idx}`}
-                className={cn(
-                  "flex items-center gap-3 px-3 py-2.5 bg-card border-l-4 border-y border-r rounded-md text-sm hover:bg-accent transition-all",
-                  style.borderColor,
-                  style.bgColor
-                )}
-              >
-                {/* DateTime */}
-                <span className="text-xs text-muted-foreground font-mono whitespace-nowrap">
-                  {dateStr} {timeStr}
-                </span>
-
-                {/* Ticker Badge */}
-                <span className={cn(
-                  "px-2 py-0.5 rounded-md border text-xs font-bold whitespace-nowrap",
-                  getTickerStyle(zone.ticker || 'SPX')
-                )}>
-                  {zone.ticker || 'SPX'}
-                </span>
-
-                {/* Type Badge */}
-                <span className={cn(
-                  "px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border",
-                  style.badge.color
-                )}>
-                  {style.badge.icon} {style.badge.label}
-                </span>
-
-                {/* Spacer */}
-                <span className="flex-1"></span>
-
-                {/* Zone Range */}
-                <span className="px-2.5 py-1 rounded-full bg-indigo-500/20 border border-indigo-500/30 text-xs font-mono font-bold whitespace-nowrap text-white">
-                  ${zone.bottom.toFixed(2)} - ${zone.top.toFixed(2)}
                 </span>
               </div>
             )

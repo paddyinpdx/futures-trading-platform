@@ -91,6 +91,7 @@ KDL_DISPLAY_NAMES = {
     "developing_halfback": "Developing Halfback",
     "rth_high": "RTH High",
     "rth_low": "RTH Low",
+    "gap_fill": "Gap Fill",
 }
 
 # Display names for MPL (Market Profile Levels)
@@ -219,6 +220,7 @@ def _parse_level_alert(alert_type: str, ticker: str, data_parts: list, level_nam
     """Parse KDL, MPL, STATIC, or DYNAMIC level alert (batch key:value format)."""
     levels = {}
     current_price = None
+    gap_metadata = {}
 
     for part in data_parts:
         if ":" not in part:
@@ -228,6 +230,11 @@ def _parse_level_alert(alert_type: str, ticker: str, data_parts: list, level_nam
         key = key.strip().lower()
 
         if key == "source":
+            continue
+
+        # Handle gap direction (string value, not a price)
+        if key == "gapdir":
+            gap_metadata["direction"] = value.strip()
             continue
 
         try:
@@ -241,6 +248,13 @@ def _parse_level_alert(alert_type: str, ticker: str, data_parts: list, level_nam
 
         if full_name == "current_price" or key == "price":
             current_price = price
+        elif key == "gap":
+            gap_metadata["distance"] = price
+        elif key == "gapfill":
+            # Store gap fill as a level
+            gap_metadata["fill_price"] = price
+            display_name = KDL_DISPLAY_NAMES.get("gap_fill", "Gap Fill") if source == "KDL" else "Gap Fill"
+            levels["gap_fill"] = {"price": price, "display_name": display_name}
         else:
             # Get display name based on source
             display_name = None
@@ -252,13 +266,19 @@ def _parse_level_alert(alert_type: str, ticker: str, data_parts: list, level_nam
             # Store both price and display_name
             levels[full_name] = {"price": price, "display_name": display_name}
 
-    return {
+    result = {
         "type": "levels",
         "alert_type": alert_type,
         "ticker": ticker,
         "current_price": current_price,
         "levels": levels
     }
+
+    # Add gap metadata if present
+    if gap_metadata:
+        result["gap"] = gap_metadata
+
+    return result
 
 
 def _parse_fvg_alert(ticker: str, parts: list) -> Optional[dict]:

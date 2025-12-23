@@ -9,9 +9,11 @@ CREATE TABLE IF NOT EXISTS levels (
     name VARCHAR(30) NOT NULL,
     price DECIMAL(10,2) NOT NULL,
     source VARCHAR(20),
-    display_name VARCHAR(100)
+    display_name VARCHAR(100),
+    raw_message TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_levels_lookup ON levels (ticker, name, timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_levels_raw_message ON levels USING gin(to_tsvector('english', raw_message));
 
 -- Zones (FVGs, order blocks, etc.)
 CREATE TABLE IF NOT EXISTS zones (
@@ -21,7 +23,8 @@ CREATE TABLE IF NOT EXISTS zones (
     name VARCHAR(30) NOT NULL,
     top_price DECIMAL(10,2) NOT NULL,
     bottom_price DECIMAL(10,2) NOT NULL,
-    invalidated_at TIMESTAMPTZ
+    invalidated_at TIMESTAMPTZ,
+    raw_message TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_zones_lookup ON zones (ticker, name, timestamp DESC);
 
@@ -62,9 +65,13 @@ CREATE TABLE IF NOT EXISTS alerts (
 
     -- CSV ingestion support (added 2024-12-20)
     indicator_version VARCHAR(50),
-    indicator_settings JSONB
+    indicator_settings JSONB,
+
+    -- Raw message tracking (added 2025-12-22)
+    raw_message TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_alerts_time ON alerts (ticker, timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_alerts_raw_message ON alerts USING gin(to_tsvector('english', raw_message));
 CREATE INDEX IF NOT EXISTS idx_alerts_type ON alerts (alert_type, timestamp DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_alerts_csv_dedup ON alerts (timestamp, ticker, indicator_version);
 CREATE INDEX IF NOT EXISTS idx_alerts_indicator_version ON alerts (indicator_version, timestamp DESC);
@@ -201,6 +208,22 @@ CREATE TABLE IF NOT EXISTS daily_reports (
     generated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+
+-- Gaps table - tracks price gaps at market open
+CREATE TABLE IF NOT EXISTS gaps (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    ticker VARCHAR(20) NOT NULL,
+    distance DECIMAL(10,2) NOT NULL,  -- Gap size in points (always positive)
+    direction VARCHAR(10) NOT NULL,    -- 'up' or 'down'
+    fill_price DECIMAL(10,2) NOT NULL, -- Price where gap will be filled
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    filled_at TIMESTAMPTZ,  -- NULL if gap hasn't filled yet
+    raw_message TEXT,
+    CONSTRAINT check_direction CHECK (direction IN ('up', 'down'))
+);
+
+CREATE INDEX idx_gaps_active ON gaps(ticker, filled_at) WHERE filled_at IS NULL;
+CREATE INDEX idx_gaps_ticker_time ON gaps(ticker, created_at DESC);
 
 -- Confirm initialization
 DO $$

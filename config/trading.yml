@@ -46,11 +46,24 @@ trading:
   # Minimum enriched confidence to open a trade
   min_confidence: 75
 
+  trades_require_approval:
+    always: false # overrides all other sibling settings
+    # For these, see https://www.shadowtrader.net/glossary/gap-rules/
+    # "...gaps that don't fill right away" is interpreted as by end of Initial Balance
+    # which is one hour into the RTH session.
+    small_gaps_not_filled_by_initial_balance_period: true
+    large_gaps_not_filled_by_initial_balance_period: true
+    minutes_before_market_close: 45
+
   # Timing
   timezone: "America/Los_Angeles"
   market_open: "06:30"      # RTH open (PT)
   market_close: "13:00"     # SPX 0DTE expiry (PT)
   last_entry_time: "12:50"  # Require confirmation for new trades after this time
+
+  # Testing - set to enable testing outside RTH hours
+  # When set, system treats current time as if RTH just started (06:30 PT weekday)
+  # mock_rth_start_time: 1930
 
   # Default management mode (can be overridden per-trade)
   default_mode: "runner"
@@ -145,11 +158,6 @@ trading:
         enabled: true
         trigger_pct: 25
         trail_pct: 10
-
-  # 0DTE option simulation parameters
-  simulation:
-    base_extrinsic: 13.00
-    strike_interval: 5
 
   # Risk management
   eod_risk_close:

@@ -580,6 +580,19 @@ async def broadcast_error(error_message: str):
     await asyncio.gather(*[ws.send(payload) for ws in active_websockets], return_exceptions=True)
 
 
+async def broadcast_gap_detected(gap_data: dict):
+    """Notify all WebSocket clients of gap detection."""
+    if not active_websockets:
+        return
+
+    message = {
+        "type": "gap_detected",
+        "data": gap_data
+    }
+    payload = json.dumps(message).encode("utf-8")
+    await asyncio.gather(*[ws.send(payload) for ws in active_websockets], return_exceptions=True)
+
+
 # --- TradingView Webhook Endpoint ---
 @app.post("/webhook/alert")
 async def receive_tradingview_alert(request: Request):
@@ -671,7 +684,8 @@ async def handle_data_alert(message: str) -> dict:
                 zone["zone_type"],
                 zone["top_price"],
                 zone["bottom_price"],
-                source
+                source,
+                message
             )
             stored += 1
 
@@ -695,7 +709,25 @@ async def handle_data_alert(message: str) -> dict:
             else:
                 price = level_data
                 display_name = None
-            await trading_engine.store_level(ticker, name, price, source, display_name)
+            await trading_engine.store_level(ticker, name, price, source, display_name, message)
+
+        # Store gap metadata if present
+        gap_metadata = parsed.get("gap")
+        if gap_metadata:
+            distance = gap_metadata.get("distance")
+            direction = gap_metadata.get("direction")
+            fill_price = gap_metadata.get("fill_price")
+            if distance and direction and fill_price:
+                await trading_engine.store_gap(ticker, distance, direction, fill_price, message)
+                # Broadcast gap update to WebSocket clients
+                gap_message = {
+                    "ticker": ticker,
+                    "distance": float(distance),
+                    "direction": direction,
+                    "fill_price": float(fill_price),
+                    "created_at": datetime.now().isoformat()
+                }
+                asyncio.create_task(broadcast_gap_detected(gap_message))
 
         log_debug(f"Stored {len(parsed.get('levels', {}))} levels for {ticker}")
         return {"status": "ok", "type": "levels", "count": len(parsed.get("levels", {}))}
@@ -706,7 +738,7 @@ async def handle_data_alert(message: str) -> dict:
         price = parsed["price"]
         display_name = parsed.get("display_name", name)
 
-        await trading_engine.store_level(ticker, name, price, source, display_name)
+        await trading_engine.store_level(ticker, name, price, source, display_name, message)
 
         log_debug(f"Stored {source} level: {display_name} = {price}")
         return {"status": "ok", "type": "level", "name": name, "price": price}
@@ -723,7 +755,7 @@ async def handle_data_alert(message: str) -> dict:
         top = parsed.get("top_price")
         bottom = parsed.get("bottom_price")
 
-        await trading_engine.store_zone(ticker, zone_type, top, bottom, source)
+        await trading_engine.store_zone(ticker, zone_type, top, bottom, source, message)
 
         log_info(f"Level Received: {ticker} | {zone_type} zone {bottom} - {top}", "📊")
         return {"status": "ok", "type": "zone", "zone_type": zone_type}
@@ -995,13 +1027,49 @@ async def startup_event():
 @app.get("/status")
 async def status():
     """Get the current service status and health information."""
-    return {
+    result = {
         "status": "running",
         "tts_available": kokoro_tts is not None,
         "database_connected": db_pool is not None,
         "trading_enabled": trading_engine.is_trading_enabled() if trading_engine else False,
         "connected_clients": len(active_websockets),
     }
+
+    # Add mock time info if enabled
+    if trading_engine and trading_engine.config.get("mock_rth_start_time"):
+        mock_time = trading_engine._now()
+        result["mock_time_enabled"] = True
+        # Format as "HH:MM PST" (America/Los_Angeles = PST/PDT)
+        result["mock_time"] = mock_time.strftime("%H:%M PST")
+    else:
+        result["mock_time_enabled"] = False
+
+    # Add active gap info if available
+    if db_pool:
+        active_gaps = await db_pool.fetch("""
+            SELECT ticker, distance, direction, fill_price, created_at
+            FROM gaps
+            WHERE filled_at IS NULL
+            ORDER BY created_at DESC
+        """)
+
+        if active_gaps:
+            gaps_list = []
+            for gap in active_gaps:
+                gaps_list.append({
+                    "ticker": gap["ticker"],
+                    "distance": float(gap["distance"]),
+                    "direction": gap["direction"],
+                    "fill_price": float(gap["fill_price"]),
+                    "created_at": gap["created_at"].isoformat()
+                })
+            result["gaps"] = gaps_list
+        else:
+            result["gaps"] = []
+    else:
+        result["gaps"] = []
+
+    return result
 
 
 @app.get("/trades")
@@ -1402,10 +1470,11 @@ async def open_manual_trade(request: Request):
     alert_id = uuid4()
 
     # Store a synthetic alert for tracking
+    manual_message = f"Manual {direction} trade at {price}"
     await db_pool.execute(
         """
-        INSERT INTO alerts (id, timestamp, ticker, alert_type, direction, price, confidence, message)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        INSERT INTO alerts (id, timestamp, ticker, alert_type, direction, price, confidence, message, raw_message)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         """,
         alert_id,
         datetime.utcnow(),
@@ -1414,7 +1483,8 @@ async def open_manual_trade(request: Request):
         direction,
         Decimal(str(price)),
         confidence,
-        f"Manual {direction} trade at {price}"
+        manual_message,
+        manual_message  # Store same message as raw_message for manual trades
     )
 
     # Open the trade with account, ticker, and SPX parameters

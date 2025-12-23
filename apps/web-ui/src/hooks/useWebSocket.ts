@@ -13,7 +13,7 @@ import { usePendingTradeStore } from '@/stores/usePendingTradeStore'
 export function useWebSocket() {
   const { updatePosition, fetchAll } = usePositionsStore()
   const { addAlert } = useAlertsStore()
-  const { setConnected, updatePrice } = useSystemStore()
+  const { setConnected, updatePrice, setMockTime } = useSystemStore()
   const { addError } = useErrorStore()
   const { setProgress, setSummary, setGapReport, addEvent, setStatus } = useSimulatorStore()
   const { setPendingTrade } = usePendingTradeStore()
@@ -23,6 +23,25 @@ export function useWebSocket() {
     audioService.enable().catch((error) => {
       console.error('Failed to enable audio:', error)
     })
+
+    // Check for mock time mode on startup
+    const apiUrl = import.meta.env.DEV
+      ? 'http://localhost:8000'
+      : `http://${window.location.host}`
+
+    fetch(`${apiUrl}/status`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.mock_time_enabled) {
+          setMockTime(true, data.mock_time)
+        }
+        if (data.gaps) {
+          useSystemStore.getState().setGaps(data.gaps)
+        }
+      })
+      .catch((error) => {
+        console.error('Failed to fetch status:', error)
+      })
 
     // Load config first, then start scheduler
     configService
@@ -107,6 +126,14 @@ export function useWebSocket() {
           qualification_tags: data.qualification_tags,
           reason: data.reason,
         })
+      },
+
+      gap_detected: (data) => {
+        console.log('[App] Gap detected:', data)
+        // Add new gap to store
+        const currentGaps = useSystemStore.getState().gaps
+        const newGaps = [data, ...currentGaps.filter(g => g.ticker !== data.ticker)]
+        useSystemStore.getState().setGaps(newGaps)
       },
 
       // Replay/Simulator specific messages
@@ -207,6 +234,7 @@ export function useWebSocket() {
     fetchAll,
     setConnected,
     updatePrice,
+    setMockTime,
     addAlert,
     addError,
     setPendingTrade,

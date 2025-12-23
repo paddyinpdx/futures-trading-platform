@@ -1,6 +1,14 @@
 import { create } from 'zustand'
 
-type TabType = 'dashboard' | 'trades' | 'alerts' | 'levels' | 'reports' | 'backtest' | 'simulator'
+type TabType = 'dashboard' | 'trades' | 'alerts' | 'levels' | 'zones' | 'reports' | 'backtest' | 'simulator'
+
+interface Gap {
+  ticker: string
+  distance: number
+  direction: 'up' | 'down'
+  fill_price: number
+  created_at: string
+}
 
 interface SystemStore {
   connected: boolean
@@ -8,11 +16,16 @@ interface SystemStore {
   priceTimestamp: Date | null
   audioEnabled: boolean
   activeTab: TabType
+  mockTimeEnabled: boolean
+  mockTime: string | null
+  gaps: Gap[]
 
   setConnected: (connected: boolean) => void
   updatePrice: (ticker: string, price: number) => void
   setAudioEnabled: (enabled: boolean) => void
   setActiveTab: (tab: TabType) => void
+  setMockTime: (enabled: boolean, time: string | null) => void
+  setGaps: (gaps: Gap[]) => void
 }
 
 export const useSystemStore = create<SystemStore>((set) => ({
@@ -21,6 +34,9 @@ export const useSystemStore = create<SystemStore>((set) => ({
   priceTimestamp: null,
   audioEnabled: true,
   activeTab: 'dashboard',
+  mockTimeEnabled: false,
+  mockTime: null,
+  gaps: [],
 
   setConnected: (connected) => {
     set({ connected })
@@ -39,5 +55,13 @@ export const useSystemStore = create<SystemStore>((set) => ({
 
   setActiveTab: (tab) => {
     set({ activeTab: tab })
+  },
+
+  setMockTime: (enabled, time) => {
+    set({ mockTimeEnabled: enabled, mockTime: time })
+  },
+
+  setGaps: (gaps) => {
+    set({ gaps })
   },
 }))
