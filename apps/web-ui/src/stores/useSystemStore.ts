@@ -10,12 +10,20 @@ interface Gap {
   created_at: string
 }
 
+interface TickerPrice {
+  current: number | null
+  reference: number | null
+  referenceType: string
+  timestamp: Date | null
+}
+
 interface SystemStore {
   connected: boolean
   currentPrice: number | null
   openPrice: number | null
   openPriceTimestamp: Date | null
   priceTimestamp: Date | null
+  tickerPrices: { [key: string]: TickerPrice }
   audioEnabled: boolean
   activeTab: TabType
   mockTimeEnabled: boolean
@@ -24,6 +32,7 @@ interface SystemStore {
 
   setConnected: (connected: boolean) => void
   updatePrice: (ticker: string, price: number, openPrice?: number, openPriceTimestamp?: string) => void
+  updateTickerPrices: (tickerPrices: { [key: string]: { current: number | null, reference: number | null, reference_type: string } }) => void
   setAudioEnabled: (enabled: boolean) => void
   setActiveTab: (tab: TabType) => void
   setMockTime: (enabled: boolean, time: string | null) => void
@@ -36,6 +45,7 @@ export const useSystemStore = create<SystemStore>((set) => ({
   openPrice: null,
   openPriceTimestamp: null,
   priceTimestamp: null,
+  tickerPrices: {},
   audioEnabled: true,
   activeTab: 'dashboard',
   mockTimeEnabled: false,
@@ -59,6 +69,22 @@ export const useSystemStore = create<SystemStore>((set) => ({
           : state.openPriceTimestamp
       }))
     }
+  },
+
+  updateTickerPrices: (tickerPrices) => {
+    const updatedPrices: { [key: string]: TickerPrice } = {}
+    const now = new Date()
+
+    Object.entries(tickerPrices).forEach(([ticker, data]) => {
+      updatedPrices[ticker] = {
+        current: data.current,
+        reference: data.reference,
+        referenceType: data.reference_type,
+        timestamp: now
+      }
+    })
+
+    set({ tickerPrices: updatedPrices })
   },
 
   setAudioEnabled: (enabled) => {

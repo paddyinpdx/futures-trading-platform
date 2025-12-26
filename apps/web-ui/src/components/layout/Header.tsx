@@ -6,6 +6,7 @@ import { AnnouncementDisplay } from '@/components/common/AnnouncementDisplay'
 import { SettingsModal } from '@/components/common/SettingsModal'
 import { ErrorIndicator } from '@/components/common/ErrorIndicator'
 import { PnLDisplay } from '@/components/trading/PnLDisplay'
+import { TickerDisplay } from '@/components/layout/TickerDisplay'
 import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
@@ -14,7 +15,7 @@ export function Header() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [priceAge, setPriceAge] = useState(0)
   const { summary, fetchAll } = usePositionsStore()
-  const { currentPrice, openPrice, openPriceTimestamp, priceTimestamp } = useSystemStore()
+  const { currentPrice, openPrice, openPriceTimestamp, priceTimestamp, tickerPrices } = useSystemStore()
 
   useEffect(() => {
     // Fetch all positions data immediately (includes summary and position prices)
@@ -66,71 +67,41 @@ export function Header() {
             className="h-20"
           />
         </div>
+
+        {/* Ticker Prices Area */}
+        <div className="ml-6 flex items-center gap-6 border-l pl-6">
+          {tickerPrices['SPX'] && (
+            <TickerDisplay
+              ticker="SPX"
+              current={tickerPrices['SPX'].current}
+              reference={tickerPrices['SPX'].reference}
+              referenceType={tickerPrices['SPX'].referenceType}
+            />
+          )}
+          {tickerPrices['MES1!'] && (
+            <TickerDisplay
+              ticker="MES"
+              current={tickerPrices['MES1!'].current}
+              reference={tickerPrices['MES1!'].reference}
+              referenceType={tickerPrices['MES1!'].referenceType}
+            />
+          )}
+          {tickerPrices['MNQ1!'] && (
+            <TickerDisplay
+              ticker="MNQ"
+              current={tickerPrices['MNQ1!'].current}
+              reference={tickerPrices['MNQ1!'].reference}
+              referenceType={tickerPrices['MNQ1!'].referenceType}
+            />
+          )}
+        </div>
+
         <div className="ml-5">
           <AnnouncementDisplay />
         </div>
         <div className="ml-auto flex items-center space-x-6">
           <ErrorIndicator />
           <div className="flex items-center space-x-6">
-            {currentPrice && (
-              <div className="flex flex-col items-start">
-                <div className="flex items-center justify-between gap-3 w-full">
-                  <TooltipProvider>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <span className="text-xs text-muted-foreground font-bold cursor-pointer">SPX</span>
-                      </TooltipTrigger>
-                      <TooltipContent className="bg-blue-600 text-white border-blue-600">
-                        <div className="text-sm">
-                          <div className="font-semibold">Opening Price</div>
-                          <div className="font-mono">
-                            {openPrice ? `$${openPrice.toFixed(2)}` : 'Not available'}
-                          </div>
-                          {openPriceTimestamp && (
-                            <div className="text-xs opacity-80 mt-1">
-                              Fetched: {openPriceTimestamp.toLocaleString('en-US', {
-                                weekday: 'short',
-                                month: 'short',
-                                day: 'numeric',
-                                year: 'numeric',
-                                hour: 'numeric',
-                                minute: '2-digit',
-                                second: '2-digit',
-                                hour12: true
-                              })}
-                            </div>
-                          )}
-                        </div>
-                      </TooltipContent>
-                    </Tooltip>
-                  </TooltipProvider>
-                  {priceTimestamp && (
-                    <span className={`text-xs flex items-center gap-1 ${
-                      priceAge >= 90 ? 'text-red-500 font-medium' : 'text-muted-foreground/60'
-                    }`}>
-                      {priceAge >= 90 && <AlertTriangle className="w-3 h-3" />}
-                      {formatPriceAge(priceAge)}
-                    </span>
-                  )}
-                </div>
-                <div className="flex items-baseline gap-2">
-                  <span className="text-lg font-bold font-mono">
-                    ${currentPrice.toFixed(2)}
-                  </span>
-                  {openPrice && (
-                    <span className={`text-sm font-medium ${
-                      currentPrice >= openPrice ? 'text-green-500' : 'text-red-500'
-                    }`}>
-                      {currentPrice >= openPrice ? '+' : ''}
-                      {(currentPrice - openPrice).toFixed(2)}
-                      {' '}
-                      ({currentPrice >= openPrice ? '+' : ''}
-                      {(((currentPrice - openPrice) / openPrice) * 100).toFixed(2)}%)
-                    </span>
-                  )}
-                </div>
-              </div>
-            )}
             {summary && (
               <div className="flex flex-col items-end">
                 <span className="text-xs text-muted-foreground">Today's P&L</span>

@@ -28,7 +28,7 @@ export const usePositionsStore = create<PositionsStore>((set) => ({
   fetchOpenPositions: async () => {
     set({ loading: true, error: null })
     try {
-      const { positions, current_price, open_price, open_price_timestamp } = await api.getOpenPositions()
+      const { positions, current_price, open_price, open_price_timestamp, ticker_prices } = await api.getOpenPositions()
       set({ openPositions: positions, loading: false })
       // Update system store with current SPX price and opening price
       if (current_price) {
@@ -38,6 +38,10 @@ export const usePositionsStore = create<PositionsStore>((set) => ({
           open_price ?? undefined,
           open_price_timestamp ?? undefined
         )
+      }
+      // Update ticker prices for all three tickers
+      if (ticker_prices) {
+        useSystemStore.getState().updateTickerPrices(ticker_prices)
       }
     } catch (error) {
       set({ error: (error as Error).message, loading: false })
@@ -84,6 +88,10 @@ export const usePositionsStore = create<PositionsStore>((set) => ({
           openPositionsData.open_price ?? undefined,
           openPositionsData.open_price_timestamp ?? undefined
         )
+      }
+      // Update ticker prices for all three tickers
+      if (openPositionsData.ticker_prices) {
+        useSystemStore.getState().updateTickerPrices(openPositionsData.ticker_prices)
       }
     } catch (error) {
       set({ error: (error as Error).message, loading: false })

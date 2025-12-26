@@ -51,7 +51,19 @@ class KeryxAPI {
   }
 
   // Positions
-  async getOpenPositions(): Promise<{ positions: Position[], current_price: number, open_price: number | null, open_price_timestamp: string | null }> {
+  async getOpenPositions(): Promise<{
+    positions: Position[],
+    current_price: number,
+    open_price: number | null,
+    open_price_timestamp: string | null,
+    ticker_prices?: {
+      [key: string]: {
+        current: number | null,
+        reference: number | null,
+        reference_type: string
+      }
+    }
+  }> {
     const response = await this.request<{
       positions: Position[],
       current_price: number,
@@ -60,13 +72,21 @@ class KeryxAPI {
       price_time: string,
       open_positions: number,
       total_pnl_pct: number,
-      total_pnl_dollars: number
+      total_pnl_dollars: number,
+      ticker_prices?: {
+        [key: string]: {
+          current: number | null,
+          reference: number | null,
+          reference_type: string
+        }
+      }
     }>('/positions/open')
     return {
       positions: response.positions,
       current_price: response.current_price,
       open_price: response.open_price,
-      open_price_timestamp: response.open_price_timestamp
+      open_price_timestamp: response.open_price_timestamp,
+      ticker_prices: response.ticker_prices
     }
   }
 

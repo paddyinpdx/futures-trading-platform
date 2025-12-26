@@ -2257,6 +2257,37 @@ def get_spx_open_price() -> Optional[float]:
 
     return None
 
+async def get_settlement_price(ticker: str) -> Optional[float]:
+    """
+    Get most recent settlement price for a ticker from levels table.
+    Used for MES/MNQ daily % calculation.
+    """
+    result = await db_pool.fetchrow("""
+        SELECT price
+        FROM levels
+        WHERE ticker = $1 AND name = 'settlement'
+        ORDER BY timestamp DESC
+        LIMIT 1
+    """, ticker)
+
+    if result:
+        return float(result["price"])
+    return None
+
+async def get_ticker_price(ticker: str) -> Optional[float]:
+    """Get most recent price for any ticker from underlying_prices."""
+    result = await db_pool.fetchrow("""
+        SELECT price
+        FROM underlying_prices
+        WHERE ticker = $1
+        ORDER BY timestamp DESC
+        LIMIT 1
+    """, ticker)
+
+    if result:
+        return float(result["price"])
+    return None
+
 @app.post("/trades/{trade_id}/close", tags=["Trading"])
 async def close_trade_manually(trade_id: str):
     """
@@ -2593,6 +2624,12 @@ async def get_open_positions():
     # Get opening price (cached, fetched only once per day)
     open_price = get_spx_open_price()
 
+    # Get prices for MES and MNQ
+    mes_current = await get_ticker_price("MES1!")
+    mes_settlement = await get_settlement_price("MES1!")
+    mnq_current = await get_ticker_price("MNQ1!")
+    mnq_settlement = await get_settlement_price("MNQ1!")
+
     return {
         "current_price": current_price,
         "open_price": open_price,
@@ -2601,7 +2638,24 @@ async def get_open_positions():
         "open_positions": len(positions),
         "positions": positions,
         "total_pnl_pct": round(total_pnl_pct),
-        "total_pnl_dollars": round(total_pnl_dollars, 2)
+        "total_pnl_dollars": round(total_pnl_dollars, 2),
+        "ticker_prices": {
+            "SPX": {
+                "current": current_price,
+                "reference": open_price,
+                "reference_type": "close"
+            },
+            "MES1!": {
+                "current": mes_current,
+                "reference": mes_settlement,
+                "reference_type": "settlement"
+            },
+            "MNQ1!": {
+                "current": mnq_current,
+                "reference": mnq_settlement,
+                "reference_type": "settlement"
+            }
+        }
     }
 
 
