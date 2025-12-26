@@ -85,8 +85,8 @@ CREATE INDEX IF NOT EXISTS idx_alerts_confidence_id ON alerts(confidence_id);
 CREATE TABLE IF NOT EXISTS confidences (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     alert_id UUID NOT NULL REFERENCES alerts(id) ON DELETE CASCADE,
-    raw_score INT NOT NULL CHECK (raw_score >= 0 AND raw_score <= 100),
-    qualified_score INT NOT NULL CHECK (qualified_score >= 0 AND qualified_score <= 100),
+    raw_score INT NOT NULL CHECK (raw_score >= 0),
+    qualified_score INT NOT NULL CHECK (qualified_score >= 0),
     qualification_details JSONB,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -170,7 +170,24 @@ CREATE TABLE IF NOT EXISTS trades (
     status VARCHAR(10) DEFAULT 'open',
 
     -- Config snapshot (audit trail)
-    config_snapshot JSONB
+    config_snapshot JSONB,
+
+    -- Outcome tracking (Migration 009)
+    outcome VARCHAR(20),
+    outcome_pnl_pct DECIMAL(10,2),
+    outcome_reason TEXT,
+    max_favorable_pnl_pct DECIMAL(10,2),
+    max_adverse_pnl_pct DECIMAL(10,2),
+
+    -- Entry context for analysis (Migration 009)
+    entry_conditions_score DECIMAL(5,2),
+    entry_time_of_day VARCHAR(20),
+    entry_nearest_level_distance DECIMAL(10,2),
+    entry_gap_context JSONB,
+
+    -- Constraints
+    CONSTRAINT check_outcome CHECK (outcome IN ('hit_target', 'stopped_out', 'expired', 'manual_close', 'breakeven') OR outcome IS NULL),
+    CONSTRAINT check_entry_time_of_day CHECK (entry_time_of_day IN ('opening_hour', 'doldrums', 'power_hour', 'normal', 'pre_post_market') OR entry_time_of_day IS NULL)
 );
 CREATE INDEX IF NOT EXISTS idx_trades_open ON trades (status, ticker) WHERE status = 'open';
 CREATE INDEX IF NOT EXISTS idx_trades_time ON trades (opened_at DESC);
@@ -180,6 +197,12 @@ CREATE INDEX IF NOT EXISTS idx_trades_config_snapshot ON trades USING GIN (confi
 CREATE INDEX IF NOT EXISTS idx_trades_simulation_session ON trades (simulation_session_id);
 CREATE INDEX IF NOT EXISTS idx_trades_real ON trades (is_simulation) WHERE is_simulation = FALSE;
 CREATE INDEX IF NOT EXISTS idx_trades_confidence_id ON trades(confidence_id);
+-- Outcome tracking indexes (Migration 009)
+CREATE INDEX IF NOT EXISTS idx_trades_outcome ON trades(outcome, closed_at DESC) WHERE outcome IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_trades_conditions_score ON trades(entry_conditions_score DESC) WHERE entry_conditions_score IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_trades_time_of_day ON trades(entry_time_of_day, outcome) WHERE entry_time_of_day IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_trades_level_distance ON trades(entry_nearest_level_distance) WHERE entry_nearest_level_distance IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_trades_gap_context ON trades USING GIN(entry_gap_context) WHERE entry_gap_context IS NOT NULL;
 
 -- Simulation sessions
 CREATE TABLE IF NOT EXISTS simulation_sessions (
@@ -269,6 +292,54 @@ CREATE INDEX IF NOT EXISTS idx_conditions_ticker_time ON conditions (ticker, tim
 CREATE INDEX IF NOT EXISTS idx_conditions_quality ON conditions (quality, timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_conditions_score ON conditions (score DESC, timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_conditions_setup ON conditions (setup_direction, quality, timestamp DESC);
+
+-- Market Conditions table (Migration 010)
+CREATE TABLE IF NOT EXISTS market_conditions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    ticker VARCHAR(10) NOT NULL,
+    timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    -- Opinion (indicator's composite assessment)
+    opinion_score DECIMAL(5,2) NOT NULL,
+    CONSTRAINT check_opinion_score CHECK (opinion_score >= 1.0 AND opinion_score <= 10.0),
+
+    -- Raw measurements from indicator
+    overextension DECIMAL(5,2),
+    momentum_state VARCHAR(20),
+    volatility_percentile INTEGER,
+    CONSTRAINT check_volatility_percentile CHECK (volatility_percentile >= 0 AND volatility_percentile <= 100),
+    CONSTRAINT check_momentum_state CHECK (momentum_state IN ('BullAccel', 'BullDecel', 'BearAccel', 'BearDecel') OR momentum_state IS NULL),
+    price_deviation DECIMAL(5,2),
+
+    -- Additional 0DTE metrics
+    volume_surge BOOLEAN DEFAULT false,
+    price_structure VARCHAR(20),
+    time_multiplier DECIMAL(3,2),
+    session_progress INTEGER,
+
+    -- Source tracking
+    source VARCHAR(50) DEFAULT 'conditions-0dte',
+    version VARCHAR(20)
+);
+
+CREATE INDEX IF NOT EXISTS idx_market_conditions_ticker_time ON market_conditions (ticker, timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_market_conditions_opinion ON market_conditions (opinion_score DESC, timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_market_conditions_momentum ON market_conditions (momentum_state, timestamp DESC) WHERE momentum_state IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_market_conditions_ticker_latest ON market_conditions (ticker, id DESC);
+
+-- Underlying Prices table (Migration 011)
+CREATE TABLE IF NOT EXISTS underlying_prices (
+    id SERIAL PRIMARY KEY,
+    timestamp TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    ticker VARCHAR(20) NOT NULL,
+    price NUMERIC(10, 2) NOT NULL,
+    timeframe VARCHAR(10),
+    source VARCHAR(20) NOT NULL,
+    CONSTRAINT underlying_prices_ticker_timestamp_unique UNIQUE (ticker, timestamp, source)
+);
+
+CREATE INDEX IF NOT EXISTS idx_underlying_prices_ticker_time ON underlying_prices (ticker, timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_underlying_prices_latest ON underlying_prices (ticker, source, timestamp DESC);
 
 -- Confirm initialization
 DO $$

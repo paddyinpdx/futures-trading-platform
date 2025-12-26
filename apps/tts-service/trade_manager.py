@@ -18,7 +18,7 @@ import pytz
 import asyncpg
 from option_types import OptionQuote
 from logger import log_info, log_debug, log_error, log_warning
-from signal_qualifier import SignalQualifier, get_latest_levels_async, get_active_fvg_zones
+from signal_qualifier import SignalQualifier, get_latest_levels_async, get_active_fvg_zones, get_latest_market_conditions, map_ticker_for_levels
 from pnl_calculator import calculate_pnl, calculate_pnl_pct
 from exit_checker import check_exit_conditions
 
@@ -810,11 +810,18 @@ class TradeManager:
 
         if raw_confidence > 0:
             if self.qualifier.enabled:
-                # Get levels and zones for signal qualification
+                # Import get_cached_price here to avoid circular dependency
+                from main import get_cached_price
+
+                # Get levels, zones, and market conditions for signal qualification
                 ticker = alert.get("ticker", "SPX")
                 levels = await get_latest_levels_async(self.db, ticker)
                 fvg_zones = await get_active_fvg_zones(self.db, ticker)
+                market_conditions = await get_latest_market_conditions(self.db, ticker)
                 current_price = float(alert.get("price", 0))
+
+                # Determine which ticker the levels are based on
+                level_ticker = map_ticker_for_levels(ticker)
 
                 # Process through signal qualifier
                 qualification_result = self.qualifier.process(
@@ -825,7 +832,10 @@ class TradeManager:
                     },
                     levels=levels,
                     current_price=current_price,
-                    fvg_zones=fvg_zones
+                    fvg_zones=fvg_zones,
+                    market_conditions=market_conditions,
+                    level_ticker=level_ticker,
+                    get_price_func=get_cached_price
                 )
 
                 # Store confidence record
@@ -1187,15 +1197,24 @@ class TradeManager:
         import json
         config_json = json.dumps(config_snapshot)
 
+        # Fetch qualified confidence score from confidence record (for backward compatibility with TTS)
+        qualified_confidence = None
+        if confidence_id:
+            confidence_row = await self.db.fetchrow("""
+                SELECT qualified_score FROM confidences WHERE id = $1
+            """, confidence_id)
+            if confidence_row:
+                qualified_confidence = confidence_row["qualified_score"]
+
         trade = await self.db.fetchrow("""
-                                       INSERT INTO trades (alert_id, ticker, schwab_account, direction, entry_price, confidence_id,
+                                       INSERT INTO trades (alert_id, ticker, schwab_account, direction, entry_price, confidence, confidence_id,
                                                            option_type, strike, entry_option_price, entry_delta,
                                                            entry_time_value, entry_iv, entry_gamma,
                                                            profit_target_pct, stop_loss_pct, management_mode,
                                                            option_symbol, entry_order_id, is_live, tags, price_source, config_snapshot,
                                                            target_mode, spx_profit_target, spx_stop_loss,
                                                            breakeven_mode, spx_breakeven_price)
-                                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27)
+                                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)
                                        RETURNING *
                                        """,
                                        alert_id,
@@ -1203,6 +1222,7 @@ class TradeManager:
                                        account_name,
                                        trade_direction,
                                        entry_price,
+                                       qualified_confidence,
                                        confidence_id,
                                        option_type,
                                        quote.strike,

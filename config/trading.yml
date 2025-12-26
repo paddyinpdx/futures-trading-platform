@@ -37,6 +37,18 @@ trading:
       strike_width: 1
       option_prefix: "SPY"
 
+  # Price polling configuration
+  # DISABLED: Now using TradingView alerts for MES/MNQ price streaming
+  # SPX price comes from option_quotes_scheduler
+  price_polling:
+    enabled: false
+    interval_seconds: 30
+    tickers: []
+    # Previously used for Schwab API polling (replaced by TradingView alerts):
+    # - MES1! → Add price.pine to MES1! 30s chart in TradingView
+    # - MNQ1! → Add price.pine to MNQ1! 30s chart in TradingView
+    # - SPX → Automatically updated from option_quotes_scheduler
+
   allowed_tickers:
     - "MES1!"
     - "ES1!"
@@ -213,12 +225,27 @@ enrichment:
     early_session_stop_modifier: 5 # Wider stop in early session
     lunch_session: -5              # 8:00-9:00 AM PT (low volume)
     late_session: -10              # 12:30-1:00 PM PT (theta decay)
+    unfavorable_stop_modifier: 5  # Optional: widen stops when time_multiplier < 1.0
 
   # Hard rejections (automatic skip)
   hard_rejections:
     bullish_at_resistance_distance: 2  # Skip bullish within 2pts of resistance
     bearish_at_support_distance: 2     # Skip bearish within 2pts of support
 
+  conditions:
+    min_volatility_percentile: 25  # Block if vol < 25%ile
+    block_freight_train: true      # Block momentum accelerating against reversal
+
+    opinion_boost:
+      prime: 20        # Opinion >= 8.0
+      developing: 10   # Opinion >= 6.0
+      weak: -15        # Opinion < 4.0
+
+    overextension_boost:
+      extreme: 15      # Overext >= 2.0 ATR
+      high: 10         # Overext >= 1.5 ATR
+
+    deceleration_boost: 10  # Momentum decelerating (trend fading)
 # Level name mappings
 level_names:
   sett: settlement

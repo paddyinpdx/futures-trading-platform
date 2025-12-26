@@ -56,6 +56,26 @@ option_quotes_cache: dict = {
     }
 }
 
+# Cache for underlying prices (MES, MNQ, SPX)
+# Maps TradingView ticker -> {price, schwab_symbol, last_update}
+# NOTE: Futures symbols include month/year and need to be updated on contract roll
+underlying_prices_cache: dict = {
+    "MES1!": {"price": None, "schwab_symbol": "/MESH25", "last_update": None},  # March 2025
+    "MNQ1!": {"price": None, "schwab_symbol": "/NQH25", "last_update": None},  # March 2025 (NQ not MNQ)
+    "SPX": {"price": None, "schwab_symbol": "$SPX", "last_update": None}
+}
+
+# Ticker mapping: TradingView -> Schwab
+# Used to map level tickers to Schwab API symbols
+TICKER_MAP = {
+    "MES1!": "/MESH25",  # March 2025 - update on contract roll
+    "MES1": "/MESH25",
+    "MNQ1!": "/NQH25",  # March 2025 - update on contract roll (NQ not MNQ)
+    "MNQ1": "/NQH25",
+    "SPX": "$SPX",
+    "$SPX": "$SPX",
+}
+
 # --- Configuration ---
 WS_PORT = 8001
 WS_HOST = "0.0.0.0"
@@ -606,6 +626,100 @@ async def broadcast_gap_detected(gap_data: dict):
     await asyncio.gather(*[ws.send(payload) for ws in active_websockets], return_exceptions=True)
 
 
+async def broadcast_conditions_update(conditions_data: dict):
+    """Notify all WebSocket clients of market conditions update."""
+    if not active_websockets:
+        return
+
+    message = {
+        "type": "conditions_update",
+        "data": conditions_data
+    }
+    payload = json.dumps(message).encode("utf-8")
+    await asyncio.gather(*[ws.send(payload) for ws in active_websockets], return_exceptions=True)
+
+
+def get_cached_price(ticker: str) -> Optional[float]:
+    """
+    Get the cached price for a ticker.
+
+    Handles ticker mapping (e.g., "MES1" -> "MES1!") and returns
+    the most recent polled price from the cache.
+
+    Args:
+        ticker: Ticker symbol (e.g., "MES1!", "MES1", "SPX")
+
+    Returns:
+        Current price or None if not available
+    """
+    # Normalize ticker (handle variations like MES1 vs MES1!)
+    normalized = ticker
+    if ticker in TICKER_MAP:
+        # Map to canonical form used in cache
+        for cache_ticker in underlying_prices_cache.keys():
+            if TICKER_MAP.get(ticker) == TICKER_MAP.get(cache_ticker):
+                normalized = cache_ticker
+                break
+
+    # Get from cache
+    if normalized in underlying_prices_cache:
+        return underlying_prices_cache[normalized]["price"]
+
+    return None
+
+
+async def load_latest_prices_from_db():
+    """
+    Load the latest prices from the database into the in-memory cache.
+    Called on startup and can be called manually to refresh.
+    """
+    global underlying_prices_cache, spx_open_price_cache, spx_open_price_date, spx_open_price_timestamp
+
+    if not db_pool:
+        await get_db_pool()
+
+    if not db_pool:
+        log_warning("Cannot load prices: database not available")
+        return
+
+    try:
+        # Get latest price for each ticker
+        for ticker in underlying_prices_cache.keys():
+            # Get most recent price for this ticker from any source
+            row = await db_pool.fetchrow("""
+                SELECT price, source, timestamp
+                FROM underlying_prices
+                WHERE ticker = $1
+                ORDER BY timestamp DESC
+                LIMIT 1
+            """, ticker)
+
+            if row:
+                underlying_prices_cache[ticker]["price"] = float(row["price"])
+                underlying_prices_cache[ticker]["last_update"] = row["timestamp"]
+                log_info(f"Loaded price from DB: {ticker} = ${row['price']:.2f} (source: {row['source']})")
+
+        # Load SPX opening price separately from TV-OAG source (only if from today)
+        today = datetime.now().date()
+        oag_row = await db_pool.fetchrow("""
+            SELECT price, timestamp
+            FROM underlying_prices
+            WHERE ticker = 'SPX' AND source = 'TV-OAG'
+                AND DATE(timestamp) = $1
+            ORDER BY timestamp DESC
+            LIMIT 1
+        """, today)
+
+        if oag_row:
+            spx_open_price_cache = float(oag_row["price"])
+            spx_open_price_date = oag_row["timestamp"].date()
+            spx_open_price_timestamp = oag_row["timestamp"]
+            log_info(f"Loaded SPX opening price cache: ${spx_open_price_cache:.2f} from TV-OAG")
+
+    except Exception as e:
+        log_error(f"Error loading prices from database: {e}")
+
+
 # --- TradingView Webhook Endpoint ---
 @app.post("/webhook/alert", tags=["Webhooks"])
 async def receive_tradingview_alert(request: Request):
@@ -712,6 +826,43 @@ async def handle_data_alert(message: str) -> dict:
     if not trading_engine:
         return {"status": "ok", "type": "data", "trading": "disabled"}
 
+    # Handle market conditions (from conditions-0dte indicator)
+    if parsed["type"] == "market_conditions":
+        try:
+            await db_pool.execute("""
+                INSERT INTO market_conditions
+                (ticker, opinion_score, overextension, momentum_state, volatility_percentile, price_deviation, source)
+                VALUES ($1, $2, $3, $4, $5, $6, $7)
+            """,
+                ticker,
+                parsed['opinion_score'],
+                parsed['overextension'],
+                parsed['momentum_state'],
+                parsed['volatility_percentile'],
+                parsed['price_deviation'],
+                parsed['source']
+            )
+
+            log_debug(f"Conditions Received: {ticker} | Opinion: {parsed['opinion_score']} | Mom: {parsed['momentum_state']} | Vol: {parsed['volatility_percentile']}%ile", "📊")
+
+            # Broadcast via WebSocket
+            conditions_data = {
+                "ticker": ticker,
+                "opinion_score": parsed['opinion_score'],
+                "overextension": parsed['overextension'],
+                "momentum_state": parsed['momentum_state'],
+                "volatility_percentile": parsed['volatility_percentile'],
+                "price_deviation": parsed['price_deviation'],
+                "timestamp": datetime.now().isoformat()
+            }
+            asyncio.create_task(broadcast_conditions_update(conditions_data))
+
+            return {"status": "ok", "type": "market_conditions", "ticker": ticker, "opinion": parsed['opinion_score']}
+
+        except Exception as e:
+            log_error(f"Error storing market conditions: {e}")
+            return {"status": "error", "type": "market_conditions", "message": str(e)}
+
     # Handle batch level updates (KDL/MPL/STATIC/DYNAMIC)
     if parsed["type"] == "levels":
         for name, level_data in parsed.get("levels", {}).items():
@@ -756,11 +907,56 @@ async def handle_data_alert(message: str) -> dict:
         log_debug(f"Stored {source} level: {display_name} = {price}")
         return {"status": "ok", "type": "level", "name": name, "price": price}
 
-    # REMOVED: PRICE alert handling - now using trade_monitor_scheduler() instead
-    # SPX1.pine indicator is no longer needed - trade monitoring uses Schwab API directly
+    # Handle OAG (Open and Gap) alerts - stores daily opening price
+    if source == "OAG" and "open" in parsed:
+        open_price = parsed.get("open")
+
+        # Store opening price in underlying_prices table
+        await db_pool.execute("""
+            INSERT INTO underlying_prices (timestamp, ticker, price, timeframe, source)
+            VALUES (NOW(), $1, $2, $3, $4)
+        """, ticker, open_price, None, "TV-OAG")
+
+        # Update in-memory caches
+        if ticker == "SPX":
+            global spx_open_price_cache, spx_open_price_date, spx_open_price_timestamp
+            spx_open_price_cache = open_price
+            spx_open_price_date = datetime.now().date()
+            spx_open_price_timestamp = datetime.now(pytz.UTC)
+
+        # Log opening price
+        log_info(f"Price update: {ticker} Open ${open_price:.2f} TV-OAG")
+
+        # Continue processing for gap metadata (levels/gaps are handled above)
+        return {"status": "ok", "type": "open_price", "ticker": ticker, "price": open_price}
+
+    # Handle PRICE alerts from TradingView price.pine indicator
+    # Used for MES1! and MNQ1! streaming (SPX uses options quotes API)
     if parsed["type"] == "price":
-        log_debug(f"PRICE alert received but ignored (using scheduler instead): {ticker} @ {parsed.get('price')}")
-        return {"status": "ok", "type": "price_ignored", "message": "Using trade_monitor_scheduler instead"}
+        price = parsed.get("price")
+        timeframe = parsed.get("timeframe", "")
+
+        # Update price cache if this is a tracked ticker
+        if ticker in underlying_prices_cache:
+            underlying_prices_cache[ticker]["price"] = price
+            underlying_prices_cache[ticker]["last_update"] = datetime.now()
+
+            # Store in database
+            await db_pool.execute("""
+                INSERT INTO underlying_prices (timestamp, ticker, price, timeframe, source)
+                VALUES (NOW(), $1, $2, $3, $4)
+            """, ticker, price, timeframe or None, "TV-PRICE")
+
+            # Broadcast to WebSocket clients
+            await broadcast_price_update(ticker, price)
+
+            # Log price update
+            tf_str = f" {timeframe}" if timeframe else ""
+            log_info(f"Price update: {ticker}{tf_str} ${price:.2f} TV-PRICE")
+            return {"status": "ok", "type": "price", "ticker": ticker, "price": price}
+        else:
+            log_debug(f"PRICE alert for untracked ticker (ignored): {ticker} @ {price}")
+            return {"status": "ok", "type": "price_ignored", "ticker": ticker}
 
     # Handle zone updates (FVG)
     if parsed["type"] == "zone":
@@ -1049,7 +1245,11 @@ async def startup_event():
     schwab_monitor_task = asyncio.create_task(schwab_auth_monitor())
     log_info("Schwab auth monitor started", "🔐")
 
+    # Load latest prices from database into cache
+    asyncio.create_task(load_latest_prices_from_db())
+
     # Start schedulers
+    asyncio.create_task(price_polling_scheduler())
     asyncio.create_task(option_quotes_scheduler())
     asyncio.create_task(time_decay_warning_scheduler())
     asyncio.create_task(positions_update_scheduler())
@@ -3687,8 +3887,9 @@ async def option_quotes_scheduler():
     """
     Fetch and store option quotes every 30 seconds during RTH.
     Updates database and in-memory cache for UI consumption.
+    Also updates SPX price in underlying_prices_cache.
     """
-    global option_quotes_cache
+    global option_quotes_cache, underlying_prices_cache
 
     while True:
         await asyncio.sleep(30)  # Every 30 seconds
@@ -3706,6 +3907,23 @@ async def option_quotes_scheduler():
             if not current_price:
                 log_debug("Option quotes scheduler: No SPX price available")
                 continue
+
+            # Update SPX in underlying prices cache
+            if "SPX" in underlying_prices_cache:
+                underlying_prices_cache["SPX"]["price"] = current_price
+                underlying_prices_cache["SPX"]["last_update"] = datetime.now()
+
+                # Store in database
+                try:
+                    await db_pool.execute("""
+                        INSERT INTO underlying_prices (timestamp, ticker, price, timeframe, source)
+                        VALUES (NOW(), $1, $2, $3, $4)
+                    """, "SPX", current_price, None, "Schwab")
+                except Exception as db_err:
+                    log_error(f"Failed to store SPX price: {db_err}")
+
+                # Log price update
+                log_info(f"Price update: SPX ${current_price:.2f} Schwab")
 
             log_debug(f"Option quotes scheduler: Fetching quotes for SPX @ ${current_price:.2f}")
 
@@ -3818,6 +4036,55 @@ async def option_quotes_scheduler():
 
         except Exception as e:
             log_error(f"Option quotes scheduler error: {e}")
+
+
+async def price_polling_scheduler():
+    """
+    Poll underlying prices (MES, MNQ, SPX) every N seconds.
+    Updates in-memory cache and broadcasts to WebSocket clients.
+    Interval configurable via trading.yml price_polling.interval_seconds
+
+    DISABLED: Now using TradingView alerts for price streaming.
+    """
+    global underlying_prices_cache
+
+    while True:
+        # Get polling interval from config (default 30s)
+        interval = config.get("price_polling", {}).get("interval_seconds", 30)
+        await asyncio.sleep(interval)
+
+        # Check if price polling is enabled
+        if not config.get("price_polling", {}).get("enabled", False):
+            continue
+
+        # Check if any Schwab client is available
+        if not schwab_client:
+            continue
+
+        try:
+            # Poll each configured ticker
+            for ticker, data in underlying_prices_cache.items():
+                schwab_symbol = data["schwab_symbol"]
+
+                try:
+                    # Fetch price from Schwab
+                    price = schwab_client.get_underlying_price(schwab_symbol)
+
+                    if price:
+                        # Update cache
+                        underlying_prices_cache[ticker]["price"] = price
+                        underlying_prices_cache[ticker]["last_update"] = datetime.now()
+
+                        # Broadcast to WebSocket clients
+                        await broadcast_price_update(ticker, price)
+
+                        log_debug(f"Price updated: {ticker} ({schwab_symbol}) = {price:.2f}")
+
+                except Exception as e:
+                    log_error(f"Error fetching price for {ticker} ({schwab_symbol}): {e}")
+
+        except Exception as e:
+            log_error(f"Price polling scheduler error: {e}")
 
 
 async def trade_monitor_scheduler():

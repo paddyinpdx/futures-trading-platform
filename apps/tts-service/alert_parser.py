@@ -116,7 +116,12 @@ MPL_DISPLAY_NAMES = {
 }
 
 # Valid timeframes for PRICE alerts
-VALID_TIMEFRAMES = {"1m", "5m", "15m", "1h", "4h", "D"}
+VALID_TIMEFRAMES = {
+    "1", "5", "15", "30", "60",  # TradingView numeric format (minutes)
+    "1m", "5m", "15m", "30m", "1h", "4h", "D",  # Standard format
+    "1S", "5S", "15S", "30S",  # TradingView seconds format
+    "1s", "5s", "15s", "30s"   # Lowercase seconds
+}
 
 
 def is_data_alert(message: str) -> bool:
@@ -484,35 +489,67 @@ def _parse_price_alert(ticker: str, parts: list) -> Optional[dict]:
 
 def _parse_conditions_alert(ticker: str, parts: list) -> Optional[dict]:
     """
-    Parse COND alert (reversal setup conditions).
+    Parse COND alert (market conditions from conditions-0dte indicator).
 
-    Format: COND|SPX|Fade Longs|8.5|PRIME|Bull Decel|ExtremeBull|1|0|65
-    Parts: [setup_direction, score, quality, momentum_state, extension_state, adx_exhausted, is_choppy, atr_percentile]
+    New format (key:value pairs): COND|ticker|opinion:6.5|overext:1.8|mom:BearDecel|vol:65|price_dev:1.2
+    Legacy format: COND|SPX|Fade Longs|8.5|PRIME|Bull Decel|ExtremeBull|1|0|65
     """
-    if len(parts) < 8:
-        log_warning(f"Invalid COND alert: expected 8 parts, got {len(parts)}")
-        return None
+    # Detect new vs legacy format by checking if first part contains ":"
+    if parts and ":" in parts[0]:
+        # New format: key:value pairs
+        metrics = {}
+        for part in parts:
+            if ":" in part:
+                key, value = part.split(":", 1)
+                metrics[key] = value
 
-    try:
-        setup_direction = parts[0]  # 'Fade Longs' or 'Fade Shorts'
-        score = float(parts[1])
-        quality = parts[2]  # 'PRIME', 'Developing', 'Not Ready'
-        momentum_state = parts[3]  # 'Bull Accel', 'Bull Decel', etc.
-        extension_state = parts[4]  # 'ExtremeBull', 'Bullish', 'Normal', etc.
-        adx_exhausted = bool(int(parts[5]))
-        is_choppy = bool(int(parts[6]))
-        atr_percentile = int(parts[7])
-    except (ValueError, IndexError) as e:
-        log_warning(f"Invalid COND alert values: {e}")
-        return None
+        # Validate required fields
+        required = ["opinion", "overext", "mom", "vol", "price_dev"]
+        if not all(k in metrics for k in required):
+            log_warning(f"Invalid COND alert: missing required fields. Got: {list(metrics.keys())}")
+            return None
 
-    return {
-        "type": "conditions",
-        "ticker": ticker,
-        "setup_direction": setup_direction,
-        "score": score,
-        "quality": quality,
-        "momentum_state": momentum_state,
+        try:
+            return {
+                "type": "market_conditions",
+                "ticker": ticker,
+                "opinion_score": float(metrics['opinion']),
+                "overextension": float(metrics['overext']),
+                "momentum_state": metrics['mom'],
+                "volatility_percentile": int(metrics['vol']),
+                "price_deviation": float(metrics['price_dev']),
+                "source": "conditions-0dte"
+            }
+        except (ValueError, KeyError) as e:
+            log_warning(f"Invalid COND alert values: {e}")
+            return None
+
+    else:
+        # Legacy format (old conditions.pine)
+        if len(parts) < 8:
+            log_warning(f"Invalid legacy COND alert: expected 8 parts, got {len(parts)}")
+            return None
+
+        try:
+            setup_direction = parts[0]  # 'Fade Longs' or 'Fade Shorts'
+            score = float(parts[1])
+            quality = parts[2]  # 'PRIME', 'Developing', 'Not Ready'
+            momentum_state = parts[3]  # 'Bull Accel', 'Bull Decel', etc.
+            extension_state = parts[4]  # 'ExtremeBull', 'Bullish', 'Normal', etc.
+            adx_exhausted = bool(int(parts[5]))
+            is_choppy = bool(int(parts[6]))
+            atr_percentile = int(parts[7])
+        except (ValueError, IndexError) as e:
+            log_warning(f"Invalid legacy COND alert values: {e}")
+            return None
+
+        return {
+            "type": "conditions",
+            "ticker": ticker,
+            "setup_direction": setup_direction,
+            "score": score,
+            "quality": quality,
+            "momentum_state": momentum_state,
         "extension_state": extension_state,
         "adx_exhausted": adx_exhausted,
         "is_choppy": is_choppy,

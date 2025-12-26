@@ -138,10 +138,10 @@ class SchwabClient:
 
     def get_underlying_price(self, symbol: str = "$SPX") -> float:
         """
-        Get current price of underlying (SPX).
+        Get current price of underlying (SPX, futures, etc).
 
         Args:
-            symbol: Symbol to quote (default $SPX)
+            symbol: Symbol to quote (e.g., $SPX, /MES, /MNQ)
 
         Returns:
             Current price as float
@@ -149,8 +149,17 @@ class SchwabClient:
         self._ensure_client()
 
         try:
-            response = self._client.get_quote(symbol)
+            # Use get_quotes (plural) for futures symbols with /
+            # This avoids URL encoding issues with the forward slash
+            if '/' in symbol:
+                response = self._client.get_quotes([symbol])
+            else:
+                response = self._client.get_quote(symbol)
+
             data = response.json()
+
+            # Debug logging to see what we got
+            logger.debug(f"Price response for {symbol}: {data}")
 
             quote = data.get(symbol, {})
             price = quote.get("quote", {}).get("lastPrice")
@@ -159,11 +168,12 @@ class SchwabClient:
                 self._last_underlying_price = float(price)
                 return self._last_underlying_price
 
-            logger.warning(f"Could not get price for {symbol}, using cached: {self._last_underlying_price}")
+            logger.warning(f"Could not get price for {symbol}, response data: {data}")
+            logger.warning(f"Using cached: {self._last_underlying_price}")
             return self._last_underlying_price or 6000.0
 
         except Exception as e:
-            logger.error(f"Error fetching {symbol} price: {e}")
+            logger.error(f"Error fetching {symbol} price: {e}", exc_info=True)
             return self._last_underlying_price or 6000.0
 
     def get_underlying_open_price(self, symbol: str = "$SPX") -> float:
