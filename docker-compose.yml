@@ -59,6 +59,21 @@ services:
     # Remove or comment out if you want to use the built image
     command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 
+  docs-site:
+    build:
+      context: ./docs-site
+      dockerfile: Dockerfile
+    container_name: keryx-docs
+    ports:
+      - "3006:80"  # Expose docs on port 3006
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost/"]
+      interval: 30s
+      timeout: 3s
+      start_period: 10s
+      retries: 3
+
   cloudflared:
     image: cloudflare/cloudflared:latest
     restart: unless-stopped
@@ -67,6 +82,7 @@ services:
       - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}
     depends_on:
       - tts-service
+      - docs-site
 
 networks:
   default:
