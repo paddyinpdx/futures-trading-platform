@@ -699,22 +699,22 @@ async def load_latest_prices_from_db():
                 underlying_prices_cache[ticker]["last_update"] = row["timestamp"]
                 log_info(f"Loaded price from DB: {ticker} = ${row['price']:.2f} (source: {row['source']})")
 
-        # Load SPX opening price separately from TV-OAG source (only if from today)
+        # Load SPX reference price from TV-CAG (prev close) or TV-OAG (legacy) source (only if from today)
         today = datetime.now().date()
-        oag_row = await db_pool.fetchrow("""
-            SELECT price, timestamp
+        ref_row = await db_pool.fetchrow("""
+            SELECT price, timestamp, source
             FROM underlying_prices
-            WHERE ticker = 'SPX' AND source = 'TV-OAG'
+            WHERE ticker = 'SPX' AND source IN ('TV-CAG', 'TV-OAG')
                 AND DATE(timestamp) = $1
             ORDER BY timestamp DESC
             LIMIT 1
         """, today)
 
-        if oag_row:
-            spx_open_price_cache = float(oag_row["price"])
-            spx_open_price_date = oag_row["timestamp"].date()
-            spx_open_price_timestamp = oag_row["timestamp"]
-            log_info(f"Loaded SPX opening price cache: ${spx_open_price_cache:.2f} from TV-OAG")
+        if ref_row:
+            spx_open_price_cache = float(ref_row["price"])
+            spx_open_price_date = ref_row["timestamp"].date()
+            spx_open_price_timestamp = ref_row["timestamp"]
+            log_info(f"Loaded SPX reference price cache: ${spx_open_price_cache:.2f} from {ref_row['source']}")
 
     except Exception as e:
         log_error(f"Error loading prices from database: {e}")
@@ -780,6 +780,8 @@ It adds handlers for:
 
 async def handle_data_alert(message: str) -> dict:
     """Handle data alert (levels, zones, prices) - no TTS."""
+    global spx_open_price_cache, spx_open_price_date, spx_open_price_timestamp
+
     log_debug(f"DEBUG raw message: {message}")
     parsed = parse_data_alert(message, config.get("level_names", {}))
 
@@ -907,7 +909,29 @@ async def handle_data_alert(message: str) -> dict:
         log_debug(f"Stored {source} level: {display_name} = {price}")
         return {"status": "ok", "type": "level", "name": name, "price": price}
 
-    # Handle OAG (Open and Gap) alerts - stores daily opening price
+    # Handle CAG (Close and Gap) alerts - stores previous day's close price
+    if source == "CAG" and "close" in parsed:
+        close_price = parsed.get("close")
+
+        # Store close price in underlying_prices table
+        await db_pool.execute("""
+            INSERT INTO underlying_prices (timestamp, ticker, price, timeframe, source)
+            VALUES (NOW(), $1, $2, $3, $4)
+        """, ticker, close_price, None, "TV-CAG")
+
+        # Update in-memory caches
+        if ticker == "SPX":
+            spx_open_price_cache = close_price
+            spx_open_price_date = datetime.now().date()
+            spx_open_price_timestamp = datetime.now(pytz.UTC)
+
+        # Log close price
+        log_info(f"Price update: {ticker} Prev Close ${close_price:.2f} TV-CAG")
+
+        # Continue processing for gap metadata (levels/gaps are handled above)
+        return {"status": "ok", "type": "close_price", "ticker": ticker, "price": close_price}
+
+    # Handle OAG (Open and Gap) alerts - LEGACY support (deprecated, use CAG)
     if source == "OAG" and "open" in parsed:
         open_price = parsed.get("open")
 
@@ -919,13 +943,12 @@ async def handle_data_alert(message: str) -> dict:
 
         # Update in-memory caches
         if ticker == "SPX":
-            global spx_open_price_cache, spx_open_price_date, spx_open_price_timestamp
             spx_open_price_cache = open_price
             spx_open_price_date = datetime.now().date()
             spx_open_price_timestamp = datetime.now(pytz.UTC)
 
         # Log opening price
-        log_info(f"Price update: {ticker} Open ${open_price:.2f} TV-OAG")
+        log_info(f"Price update: {ticker} Open ${open_price:.2f} TV-OAG (LEGACY)")
 
         # Continue processing for gap metadata (levels/gaps are handled above)
         return {"status": "ok", "type": "open_price", "ticker": ticker, "price": open_price}
@@ -2165,25 +2188,43 @@ async def update_spx_stop_loss(trade_id: str, request: Request):
     }
 
 async def get_current_spx_price() -> float:
-    """Get current SPX price from Schwab (live) or option_quotes (fallback)."""
-    # Try to get from Schwab first
+    """Get most recent SPX price from underlying_prices or option_quotes tables."""
+    # Query both tables and get the most recent price
+    result = await db_pool.fetchrow("""
+        WITH latest_underlying AS (
+            SELECT price, timestamp, 'underlying_prices' as source
+            FROM underlying_prices
+            WHERE ticker = 'SPX'
+            ORDER BY timestamp DESC
+            LIMIT 1
+        ),
+        latest_option AS (
+            SELECT underlying_price as price, timestamp, 'option_quotes' as source
+            FROM option_quotes
+            WHERE symbol LIKE 'SPX%' OR symbol LIKE '$SPX%'
+            ORDER BY timestamp DESC
+            LIMIT 1
+        )
+        SELECT price, timestamp, source
+        FROM (
+            SELECT * FROM latest_underlying
+            UNION ALL
+            SELECT * FROM latest_option
+        ) combined
+        ORDER BY timestamp DESC
+        LIMIT 1
+    """)
+
+    if result:
+        return float(result["price"])
+
+    # Final fallback to Schwab API if no database data
     if trading_engine and trading_engine.schwab_clients:
         schwab_client = next(iter(trading_engine.schwab_clients.values()))
         try:
             return schwab_client.get_underlying_price("$SPX")
         except Exception as e:
             log_error(f"Failed to get underlying price from Schwab: {e}")
-
-    # Fallback to latest option quote's underlying price
-    latest_quote = await db_pool.fetchrow("""
-        SELECT underlying_price
-        FROM option_quotes
-        WHERE ticker = 'SPX'
-        ORDER BY timestamp DESC
-        LIMIT 1
-    """)
-    if latest_quote:
-        return float(latest_quote["underlying_price"])
 
     raise ValueError("No SPX price data available")
 
