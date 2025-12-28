@@ -9,7 +9,8 @@ import { DirectionBadge } from '@/components/trading/DirectionBadge'
 import { usePositionsStore } from '@/stores/usePositionsStore'
 import type { Position } from '@/api/types'
 import { api } from '@/api/client'
-import { formatPrice } from '@/lib/utils'
+import { formatPrice, cn } from '@/lib/utils'
+import { Info } from 'lucide-react'
 
 // Format tags for tooltip display
 const formatTags = (tags: string | null | undefined) => {
@@ -36,13 +37,17 @@ export function Trades() {
   const [loadingHistorical, setLoadingHistorical] = useState(false)
 
   useEffect(() => {
-    // Load most recent historical date
+    // Load most recent date with closed trades
     const loadRecentDate = async () => {
       try {
-        const reports = await api.getReports()
-        if (reports.length > 0) {
-          // Reports are ordered by date desc, so first one is most recent
-          setHistoricalDate(reports[0].report_date)
+        // Get recent closed positions (last 30 days)
+        const positions = await api.getHistoricalPositions()
+        if (positions.length > 0) {
+          // Extract the most recent date from closed_at timestamps
+          const mostRecentDate = positions[0].closed_at?.split('T')[0]
+          if (mostRecentDate) {
+            setHistoricalDate(mostRecentDate)
+          }
         }
       } catch (error) {
         console.error('Failed to load recent date:', error)
@@ -370,45 +375,70 @@ export function Trades() {
                   <div className="grid grid-cols-2 gap-x-4 gap-y-3">
                     <div>
                       <div className="text-muted-foreground">Confidence</div>
-                      <div className="font-medium flex items-center gap-1">
-                        <span>{selectedTrade.original_confidence}%</span>
-                        <Tooltip delayDuration={0}>
-                          <TooltipTrigger asChild>
-                            <span
-                              className={`cursor-pointer ${
-                                selectedTrade.confidence > selectedTrade.original_confidence
-                                  ? 'text-green-500'
-                                  : selectedTrade.confidence < selectedTrade.original_confidence
-                                  ? 'text-red-500'
-                                  : 'text-blue-500'
-                              }`}
-                            >
-                              {selectedTrade.confidence > selectedTrade.original_confidence
-                                ? '↑'
-                                : selectedTrade.confidence < selectedTrade.original_confidence
-                                ? '↓'
-                                : '•'}
-                            </span>
-                          </TooltipTrigger>
-                          <TooltipContent className="max-w-xs bg-blue-500 text-black border-blue-600">
-                            {typeof qualificationTags === 'string' ? (
-                              <p className="text-sm">{qualificationTags}</p>
-                            ) : qualificationTags ? (
-                              <div className="space-y-1">
-                                <p className="font-semibold text-xs mb-2">Qualification Tags:</p>
-                                {qualificationTags.map((tag, idx) => (
-                                  <div key={idx} className="text-xs">
-                                    <span className="font-medium capitalize">{tag.name}</span>
-                                    {tag.details && <span className="text-white ml-1">({tag.details})</span>}
-                                  </div>
-                                ))}
-                              </div>
-                            ) : (
-                              <p className="text-sm">No qualification applied</p>
-                            )}
-                          </TooltipContent>
-                        </Tooltip>
-                        <span>{selectedTrade.confidence}%</span>
+                      <div className="flex items-center gap-1.5">
+                        {/* Raw Confidence */}
+                        <span
+                          className={cn(
+                            "px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border",
+                            (selectedTrade.raw_confidence ?? 0) >= 75 && "bg-green-500/20 text-green-700 dark:text-green-400 border-green-500/30",
+                            (selectedTrade.raw_confidence ?? 0) >= 50 && (selectedTrade.raw_confidence ?? 0) < 75 && "bg-yellow-500/20 text-yellow-700 dark:text-yellow-400 border-yellow-500/30",
+                            (selectedTrade.raw_confidence ?? 0) < 50 && "bg-red-500/20 text-red-700 dark:text-red-400 border-red-500/30"
+                          )}
+                        >
+                          {selectedTrade.raw_confidence}%
+                        </span>
+
+                        {/* Arrow */}
+                        <span
+                          className={cn(
+                            "text-xs font-bold",
+                            (selectedTrade.qualified_confidence ?? 0) > (selectedTrade.raw_confidence ?? 0) && "text-green-500",
+                            (selectedTrade.qualified_confidence ?? 0) < (selectedTrade.raw_confidence ?? 0) && "text-red-500",
+                            (selectedTrade.qualified_confidence ?? 0) === (selectedTrade.raw_confidence ?? 0) && "text-gray-500"
+                          )}
+                        >
+                          →
+                        </span>
+
+                        {/* Qualified Confidence */}
+                        <span
+                          className={cn(
+                            "px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border",
+                            (selectedTrade.qualified_confidence ?? 0) >= 75 && "bg-green-500/20 text-green-700 dark:text-green-400 border-green-500/30",
+                            (selectedTrade.qualified_confidence ?? 0) >= 50 && (selectedTrade.qualified_confidence ?? 0) < 75 && "bg-yellow-500/20 text-yellow-700 dark:text-yellow-400 border-yellow-500/30",
+                            (selectedTrade.qualified_confidence ?? 0) < 50 && "bg-red-500/20 text-red-700 dark:text-red-400 border-red-500/30"
+                          )}
+                        >
+                          {selectedTrade.qualified_confidence ?? 0}%
+                        </span>
+
+                        {/* Info Icon with Tooltip */}
+                        {selectedTrade.qualification_details && (
+                          <Tooltip delayDuration={0}>
+                            <TooltipTrigger asChild>
+                              <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-blue-500/20 text-blue-600 cursor-pointer">
+                                <Info className="w-3 h-3" />
+                              </span>
+                            </TooltipTrigger>
+                            <TooltipContent className="max-w-xs bg-blue-500 text-white border-blue-600">
+                              {typeof qualificationTags === 'string' ? (
+                                <p className="text-sm">{qualificationTags}</p>
+                              ) : qualificationTags ? (
+                                <div className="space-y-1">
+                                  <p className="font-semibold text-xs mb-2">Qualification Tags:</p>
+                                  {qualificationTags.map((tag, idx) => (
+                                    <div key={idx} className="text-xs">
+                                      <span className="font-medium capitalize">{tag.name}</span>
+                                      {tag.details && <span className="ml-1">({tag.details})</span>}
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <p className="text-sm">No qualification applied</p>
+                              )}
+                            </TooltipContent>
+                          </Tooltip>
+                        )}
                       </div>
                     </div>
                     <div>
