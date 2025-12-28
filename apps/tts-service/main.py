@@ -2257,15 +2257,16 @@ def get_spx_open_price() -> Optional[float]:
 
     return None
 
-async def get_settlement_price(ticker: str) -> Optional[float]:
+async def get_reference_close_price(ticker: str) -> Optional[float]:
     """
-    Get most recent settlement price for a ticker from levels table.
+    Get most recent previous RTH close price for a ticker from underlying_prices table.
+    Uses TV-CAG source (Close and Gaps indicator from TradingView).
     Used for MES/MNQ daily % calculation.
     """
     result = await db_pool.fetchrow("""
         SELECT price
-        FROM levels
-        WHERE ticker = $1 AND name = 'settlement'
+        FROM underlying_prices
+        WHERE ticker = $1 AND source = 'TV-CAG'
         ORDER BY timestamp DESC
         LIMIT 1
     """, ticker)
@@ -2624,11 +2625,11 @@ async def get_open_positions():
     # Get opening price (cached, fetched only once per day)
     open_price = get_spx_open_price()
 
-    # Get prices for MES and MNQ
+    # Get prices for MES and MNQ (current and previous RTH close)
     mes_current = await get_ticker_price("MES1!")
-    mes_settlement = await get_settlement_price("MES1!")
+    mes_close = await get_reference_close_price("MES1!")
     mnq_current = await get_ticker_price("MNQ1!")
-    mnq_settlement = await get_settlement_price("MNQ1!")
+    mnq_close = await get_reference_close_price("MNQ1!")
 
     return {
         "current_price": current_price,
@@ -2647,13 +2648,13 @@ async def get_open_positions():
             },
             "MES1!": {
                 "current": mes_current,
-                "reference": mes_settlement,
-                "reference_type": "settlement"
+                "reference": mes_close,
+                "reference_type": "close"
             },
             "MNQ1!": {
                 "current": mnq_current,
-                "reference": mnq_settlement,
-                "reference_type": "settlement"
+                "reference": mnq_close,
+                "reference_type": "close"
             }
         }
     }

@@ -76,6 +76,7 @@ export function Header() {
               current={tickerPrices['SPX'].current}
               reference={tickerPrices['SPX'].reference}
               referenceType={tickerPrices['SPX'].referenceType}
+              timestamp={tickerPrices['SPX'].timestamp}
             />
           )}
           {tickerPrices['MES1!'] && (
@@ -84,6 +85,7 @@ export function Header() {
               current={tickerPrices['MES1!'].current}
               reference={tickerPrices['MES1!'].reference}
               referenceType={tickerPrices['MES1!'].referenceType}
+              timestamp={tickerPrices['MES1!'].timestamp}
             />
           )}
           {tickerPrices['MNQ1!'] && (
@@ -92,6 +94,7 @@ export function Header() {
               current={tickerPrices['MNQ1!'].current}
               reference={tickerPrices['MNQ1!'].reference}
               referenceType={tickerPrices['MNQ1!'].referenceType}
+              timestamp={tickerPrices['MNQ1!'].timestamp}
             />
           )}
         </div>

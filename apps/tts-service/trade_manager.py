@@ -754,6 +754,13 @@ class TradeManager:
             elif effective_stop and current_spx_price >= effective_stop:
                 exit_reason = "spx_breakeven" if breakeven_triggered else "spx_stop"
 
+        # Check option % based breakeven stop (when breakeven_mode is "option_pct")
+        if exit_reason is None and breakeven_triggered and breakeven_mode == "option_pct":
+            be_config = mode_config.get("breakeven", {})
+            lock_pct = be_config.get("lock_pct", 2.0)
+            if pnl_pct <= -lock_pct:
+                exit_reason = "breakeven"
+
         # Trailing stops still use option % (protect against decay)
         if exit_reason is None:
             trailing_config = mode_config.get("trailing", {})
