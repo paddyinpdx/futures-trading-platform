@@ -74,8 +74,8 @@ export function SPXTargetStopEditor({
 
     const fetchLivePrice = async () => {
       try {
-        const positions = await api.getPositions()
-        const currentPosition = positions.find(p => p.id === tradeId)
+        const response = await api.getOpenPositions()
+        const currentPosition = response.positions.find(p => p.id === tradeId)
         if (currentPosition?.current_price) {
           setLivePrice(currentPosition.current_price)
         }
