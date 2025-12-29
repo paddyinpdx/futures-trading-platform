@@ -30,12 +30,8 @@ export function ZonesAndGaps() {
         const tickers = ['SPX', 'MES1', 'MNQ1']
 
         for (const ticker of tickers) {
-          const tickerVariants = [ticker, `${ticker}!`]
-
-          for (const variant of tickerVariants) {
-            const zonesData = await api.getZones(variant)
-            allZones.push(...zonesData.map(z => ({ ...z, ticker })))
-          }
+          const zonesData = await api.getZones(ticker)
+          allZones.push(...zonesData.map(z => ({ ...z, ticker })))
         }
 
         setZones(allZones)

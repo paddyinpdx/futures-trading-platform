@@ -43,18 +43,12 @@ export function Levels() {
     const fetchData = async () => {
       setLoading(true)
       try {
-        // Fetch data for all selected tickers (including ! variants)
+        // Fetch data for all selected tickers
         const allLevels: Level[] = []
 
         for (const ticker of selectedTickers) {
-          // Fetch both with and without ! suffix
-          const tickerVariants = [ticker, `${ticker}!`]
-
-          for (const variant of tickerVariants) {
-            const levelsData = await api.getLevels(variant)
-            // Normalize ticker display (remove ! for display)
-            allLevels.push(...levelsData.map(l => ({ ...l, ticker })))
-          }
+          const levelsData = await api.getLevels(ticker)
+          allLevels.push(...levelsData.map(l => ({ ...l, ticker })))
         }
 
         setLevels(allLevels)
@@ -376,7 +370,7 @@ export function Levels() {
 
             return (
               <div
-                key={`${level.name}-${level.timestamp}-${level.price}`}
+                key={`${level.ticker || 'SPX'}-${level.name}-${level.timestamp}-${level.price}`}
                 className={cn(
                   "flex items-center gap-3 px-3 py-2.5 bg-card border-l-4 border-y border-r rounded-md text-sm hover:bg-accent transition-all",
                   style.borderColor,
