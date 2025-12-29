@@ -2370,13 +2370,13 @@ async def close_trade_manually(trade_id: str):
     # Get exit quote - handle both simulated and live trades
     try:
         if trade.get("price_source") == "simulated":
-            # For simulated trades, use the latest snapshot timestamp
+            # For simulated trades, use current time as simulation timestamp
             exit_quote = await trading_engine._get_option_quote(
                 current_price,
                 trade["strike"],
                 trade["option_type"],
                 current_time,
-                simulation_timestamp=latest_price["timestamp"]
+                simulation_timestamp=datetime.now(trading_engine.tz)
             )
         else:
             # For live trades, get the Schwab client for this trade's account
@@ -2447,13 +2447,29 @@ async def close_all_trades_manually():
     closed_trades = []
 
     for trade in trades:
-        # Get exit quote
-        exit_quote = await trading_engine._get_option_quote(
-            current_price,
-            trade["strike"],
-            trade["option_type"],
-            current_time
-        )
+        # Get Schwab client for this trade's account
+        trade_client = trading_engine.schwab_clients.get(trade.get("schwab_account"))
+
+        # Get exit quote with appropriate parameters based on trade type
+        if trade.get("price_source") == "simulated":
+            # For simulated trades, use current time as simulation timestamp
+            exit_quote = await trading_engine._get_option_quote(
+                current_price,
+                trade["strike"],
+                trade["option_type"],
+                current_time,
+                simulation_timestamp=datetime.now(trading_engine.tz)
+            )
+        else:
+            # For live trades, use schwab client and option symbol
+            exit_quote = await trading_engine._get_option_quote(
+                current_price,
+                trade["strike"],
+                trade["option_type"],
+                current_time,
+                option_symbol=trade.get("option_symbol"),
+                schwab_client=trade_client
+            )
 
         # Close the trade
         closed = await trading_engine.close_trade(
