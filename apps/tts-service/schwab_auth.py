@@ -293,18 +293,77 @@ async def schwab_status():
     expires_at = token_file.get("expires_at")
     saved_at = token_file.get("saved_at")
 
-    is_expired = False
+    # Check if expired by timestamp
+    is_expired_by_timestamp = False
     if expires_at:
-        is_expired = datetime.now() > datetime.fromisoformat(expires_at)
+        is_expired_by_timestamp = datetime.now() > datetime.fromisoformat(expires_at)
+
+    # Actually test the token by trying to use schwab-py client
+    # This will catch cases where the refresh token itself is invalid
+    try:
+        from schwab import auth
+        # Try to create client - this will trigger token refresh if needed
+        test_client = auth.client_from_token_file(
+            TOKEN_FILE,
+            SCHWAB_CLIENT_ID,
+            SCHWAB_CLIENT_SECRET
+        )
+        # Try a simple API call to verify it works
+        try:
+            response = test_client.get_quote("$SPX")
+            if response.status_code != 200:
+                logger.warning(f"Schwab API test call failed: {response.status_code}")
+                return {
+                    "authenticated": False,
+                    "credentials_configured": True,
+                    "expired": True,
+                    "message": "Schwab API test failed. Re-authentication required."
+                }
+        except Exception as api_error:
+            logger.error(f"Schwab API test call error: {api_error}")
+            # Check if it's an OAuth error
+            if "refresh_token_authentication_error" in str(api_error) or "OAuthError" in str(type(api_error).__name__):
+                return {
+                    "authenticated": False,
+                    "credentials_configured": True,
+                    "expired": True,
+                    "message": "Refresh token invalid. Re-authentication required."
+                }
+            # Other API errors might be temporary
+            return {
+                "authenticated": True,
+                "credentials_configured": True,
+                "expired": False,
+                "saved_at": saved_at,
+                "expires_at": expires_at,
+                "has_refresh_token": "refresh_token" in tokens,
+                "message": f"Token exists but API test failed: {str(api_error)}"
+            }
+    except Exception as e:
+        logger.error(f"Token validation failed: {e}")
+        # Check if it's an OAuth error
+        if "refresh_token_authentication_error" in str(e) or "OAuthError" in str(type(e).__name__):
+            return {
+                "authenticated": False,
+                "credentials_configured": True,
+                "expired": True,
+                "message": "Refresh token invalid. Re-authentication required."
+            }
+        return {
+            "authenticated": False,
+            "credentials_configured": True,
+            "expired": True,
+            "message": f"Token validation failed: {str(e)}. Re-authentication required."
+        }
 
     return {
         "authenticated": True,
         "credentials_configured": True,
-        "expired": is_expired,
+        "expired": False,
         "saved_at": saved_at,
         "expires_at": expires_at,
         "has_refresh_token": "refresh_token" in tokens,
-        "message": "Token expired - will auto-refresh on next use" if is_expired else "Token valid"
+        "message": "Token valid and working"
     }
 
 
