@@ -1,4 +1,4 @@
-import type { Position, PositionsPnL, Trade, Alert, Level, SystemStatus, OptionsStatus, DailyReport, SimulationStatus } from './types'
+import type { Position, PositionsPnL, Trade, Alert, Level, Condition, SystemStatus, OptionsStatus, DailyReport, SimulationStatus } from './types'
 import { toast } from 'sonner'
 
 class KeryxAPI {
@@ -246,6 +246,10 @@ class KeryxAPI {
 
   async getZones(ticker = 'SPX'): Promise<Zone[]> {
     return this.request(`/zones/current?ticker=${ticker}`)
+  }
+
+  async getConditions(ticker = 'SPX', limit = 100): Promise<Condition[]> {
+    return this.request(`/conditions/current?ticker=${ticker}&limit=${limit}`)
   }
 
   // Reports

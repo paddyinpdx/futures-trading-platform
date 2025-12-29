@@ -1502,6 +1502,42 @@ async def get_current_zones(ticker: str = "SPX"):
     return [dict(z) for z in zones]
 
 
+@app.get("/conditions/current", tags=["Conditions"])
+async def get_conditions(ticker: str = "SPX", limit: int = 100):
+    """
+    Get market conditions for a given ticker.
+    Returns most recent conditions, ordered by timestamp descending.
+    """
+    await get_db_pool()
+
+    # Strip "!" from ticker for consistent storage
+    ticker = ticker.replace("!", "")
+
+    query = """
+        SELECT
+            id,
+            ticker,
+            timestamp,
+            opinion_score,
+            overextension,
+            momentum_state,
+            volatility_percentile,
+            price_deviation,
+            volume_surge,
+            price_structure,
+            time_multiplier,
+            session_progress,
+            source,
+            version
+        FROM market_conditions
+        WHERE ticker = $1
+        ORDER BY timestamp DESC
+        LIMIT $2
+    """
+    conditions = await db_pool.fetch(query, ticker, limit)
+    return [dict(c) for c in conditions]
+
+
 @app.post("/trades/from-alert/{alert_id}", tags=["Trading"])
 async def open_trade_from_alert(alert_id: str):
     """
