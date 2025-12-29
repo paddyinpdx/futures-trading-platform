@@ -1033,8 +1033,11 @@ async def handle_signal_alert(message: str, payload: dict) -> dict:
 
     # Always store the alert to database, even if it can't trigger a trade
     # Use 'or' to handle None values, not just missing keys
+    # Strip "!" from ticker for consistent storage
+    ticker = (parsed.get("ticker") or "SPX").replace("!", "")
+
     alert = {
-        "ticker": parsed.get("ticker") or "SPX",  # Default to SPX if None or missing
+        "ticker": ticker,
         "source": parsed.get("source"),
         "message": message,
         "direction": parsed.get("direction"),
@@ -1439,6 +1442,9 @@ async def get_current_levels(ticker: str = "SPX"):
     """
     await get_db_pool()
 
+    # Strip "!" from ticker for consistent storage
+    ticker = ticker.replace("!", "")
+
     query = """
         SELECT DISTINCT ON (name)
             name,
@@ -1476,6 +1482,9 @@ async def get_current_zones(ticker: str = "SPX"):
     Get all zones for a given ticker that haven't been invalidated.
     """
     await get_db_pool()
+
+    # Strip "!" from ticker for consistent storage
+    ticker = ticker.replace("!", "")
 
     query = """
         SELECT
@@ -1564,6 +1573,9 @@ async def get_option_quotes(ticker: str = "SPX", price: float = None, direction:
     Returns cached quotes updated every 30s by background scheduler.
     """
     global option_quotes_cache
+
+    # Strip "!" from ticker for consistent storage
+    ticker = ticker.replace("!", "")
 
     try:
         # Return cached data
@@ -2269,13 +2281,16 @@ async def get_reference_close_price(ticker: str) -> Optional[float]:
 
 async def get_ticker_price(ticker: str) -> Optional[float]:
     """Get most recent price for any ticker from underlying_prices."""
+    # Strip "!" from ticker for consistent storage
+    ticker_clean = ticker.replace("!", "")
+
     result = await db_pool.fetchrow("""
         SELECT price
         FROM underlying_prices
         WHERE ticker = $1
         ORDER BY timestamp DESC
         LIMIT 1
-    """, ticker)
+    """, ticker_clean)
 
     if result:
         return float(result["price"])
@@ -2632,10 +2647,10 @@ async def get_open_positions():
 
     # Get previous close prices from levels table for all tickers
     spx_close = await get_reference_close_price("SPX")
-    mes_current = await get_ticker_price("MES1!")
-    mes_close = await get_reference_close_price("MES1!")
-    mnq_current = await get_ticker_price("MNQ1!")
-    mnq_close = await get_reference_close_price("MNQ1!")
+    mes_current = await get_ticker_price("MES1")
+    mes_close = await get_reference_close_price("MES1")
+    mnq_current = await get_ticker_price("MNQ1")
+    mnq_close = await get_reference_close_price("MNQ1")
 
     return {
         "current_price": current_price,
@@ -2652,12 +2667,12 @@ async def get_open_positions():
                 "reference": spx_close,
                 "reference_type": "close"
             },
-            "MES1!": {
+            "MES1": {
                 "current": mes_current,
                 "reference": mes_close,
                 "reference_type": "close"
             },
-            "MNQ1!": {
+            "MNQ1": {
                 "current": mnq_current,
                 "reference": mnq_close,
                 "reference_type": "close"

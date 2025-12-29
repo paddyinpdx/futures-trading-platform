@@ -79,22 +79,22 @@ export function Header() {
               timestamp={tickerPrices['SPX'].timestamp}
             />
           )}
-          {tickerPrices['MES1!'] && (
+          {tickerPrices['MES1'] && (
             <TickerDisplay
               ticker="MES"
-              current={tickerPrices['MES1!'].current}
-              reference={tickerPrices['MES1!'].reference}
-              referenceType={tickerPrices['MES1!'].referenceType}
-              timestamp={tickerPrices['MES1!'].timestamp}
+              current={tickerPrices['MES1'].current}
+              reference={tickerPrices['MES1'].reference}
+              referenceType={tickerPrices['MES1'].referenceType}
+              timestamp={tickerPrices['MES1'].timestamp}
             />
           )}
-          {tickerPrices['MNQ1!'] && (
+          {tickerPrices['MNQ1'] && (
             <TickerDisplay
               ticker="MNQ"
-              current={tickerPrices['MNQ1!'].current}
-              reference={tickerPrices['MNQ1!'].reference}
-              referenceType={tickerPrices['MNQ1!'].referenceType}
-              timestamp={tickerPrices['MNQ1!'].timestamp}
+              current={tickerPrices['MNQ1'].current}
+              reference={tickerPrices['MNQ1'].reference}
+              referenceType={tickerPrices['MNQ1'].referenceType}
+              timestamp={tickerPrices['MNQ1'].timestamp}
             />
           )}
         </div>
