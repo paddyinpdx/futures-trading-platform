@@ -2325,26 +2325,30 @@ async def close_trade_manually(trade_id: str):
     current_time = trading_engine._current_time()
 
     # Get exit quote - handle both simulated and live trades
-    if trade.get("price_source") == "simulated":
-        # For simulated trades, use the latest snapshot timestamp
-        exit_quote = await trading_engine._get_option_quote(
-            current_price,
-            trade["strike"],
-            trade["option_type"],
-            current_time,
-            simulation_timestamp=latest_price["timestamp"]
-        )
-    else:
-        # For live trades, get the Schwab client for this trade's account
-        trade_client = trading_engine.schwab_clients.get(trade.get("schwab_account"))
-        exit_quote = await trading_engine._get_option_quote(
-            current_price,
-            trade["strike"],
-            trade["option_type"],
-            current_time,
-            option_symbol=trade.get("option_symbol"),
-            schwab_client=trade_client
-        )
+    try:
+        if trade.get("price_source") == "simulated":
+            # For simulated trades, use the latest snapshot timestamp
+            exit_quote = await trading_engine._get_option_quote(
+                current_price,
+                trade["strike"],
+                trade["option_type"],
+                current_time,
+                simulation_timestamp=latest_price["timestamp"]
+            )
+        else:
+            # For live trades, get the Schwab client for this trade's account
+            trade_client = trading_engine.schwab_clients.get(trade.get("schwab_account"))
+            exit_quote = await trading_engine._get_option_quote(
+                current_price,
+                trade["strike"],
+                trade["option_type"],
+                current_time,
+                option_symbol=trade.get("option_symbol"),
+                schwab_client=trade_client
+            )
+    except (ValueError, Exception) as e:
+        log_error(f"Failed to get exit quote for manual close: {e}")
+        return {"error": f"Cannot get exit price: {str(e)}. Check Schwab authentication."}
 
     # Close the trade
     closed = await trading_engine.close_trade(
@@ -2530,6 +2534,9 @@ async def get_open_positions():
         # Track when the price was updated
         price_updated_at = None
 
+        # Initialize quote to None
+        quote = None
+
         # For simulated/demo trades, just use entry option price (shows at entry state)
         if trade.get("price_source") == "simulated":
             # Demo/historical trade: show at entry state with P&L = 0
@@ -2538,17 +2545,23 @@ async def get_open_positions():
         else:
             # Live trade: get current option price from live data
             # Calculate current option price (uses live data if streaming)
-            quote = await trading_engine._get_option_quote(
-                Decimal(str(current_price)),
-                strike,
-                option_type,
-                current_time,
-                trade.get("option_symbol"),
-                trade_client
-            )
-            current_option = float(quote.price)
-            # Use current time as the price update timestamp
-            price_updated_at = datetime.now(pytz.UTC)
+            try:
+                quote = await trading_engine._get_option_quote(
+                    Decimal(str(current_price)),
+                    strike,
+                    option_type,
+                    current_time,
+                    trade.get("option_symbol"),
+                    trade_client
+                )
+                current_option = float(quote.price)
+                # Use current time as the price update timestamp
+                price_updated_at = datetime.now(pytz.UTC)
+            except (ValueError, Exception) as e:
+                # If we can't get live price (e.g., Schwab auth error), use entry price
+                log_warning(f"Failed to get live option price for trade {trade['id']}: {e}")
+                current_option = entry_option
+                price_updated_at = None
 
         _, pnl_pct, pnl_dollars = calculate_pnl(entry_option, current_option, use_decimal=False)
 
@@ -2571,8 +2584,8 @@ async def get_open_positions():
         current_iv = None
         current_gamma = None
 
-        if trade.get("price_source") != "simulated":
-            # Only calculate for live trades
+        if trade.get("price_source") != "simulated" and quote is not None:
+            # Only calculate for live trades when quote is available
             current_delta = float(quote.delta) if hasattr(quote, 'delta') and quote.delta else None
             current_iv = float(quote.iv) if hasattr(quote, 'iv') and quote.iv else None
             current_gamma = float(quote.gamma) if hasattr(quote, 'gamma') and quote.gamma else None
@@ -2868,15 +2881,20 @@ async def get_positions_summary():
             account_name = trade.get("schwab_account", "Demo")
             trade_client = schwab_clients.get(account_name)
 
-            quote = await trading_engine._get_option_quote(
-                Decimal(str(current_price)),
-                strike,
-                option_type,
-                current_time,
-                option_symbol=trade.get("option_symbol"),
-                schwab_client=trade_client
-            )
-            current_option = float(quote.price)
+            try:
+                quote = await trading_engine._get_option_quote(
+                    Decimal(str(current_price)),
+                    strike,
+                    option_type,
+                    current_time,
+                    option_symbol=trade.get("option_symbol"),
+                    schwab_client=trade_client
+                )
+                current_option = float(quote.price)
+            except (ValueError, Exception) as e:
+                # If we can't get live price (e.g., Schwab auth error), use entry price
+                log_warning(f"Failed to get live option price for summary: {e}")
+                current_option = entry_option
 
         pnl_dollars = (current_option - entry_option) * 100
         total_pnl_dollars += pnl_dollars
