@@ -1677,13 +1677,13 @@ async def open_manual_trade(request: Request):
     """
     Manually open a trade without an alert.
     Bypasses confidence threshold and max trades check.
+    Does not create alert or confidence entries.
 
     Body: {
         "ticker": "SPX" | "SPY",
         "account": "Demo" | "Brokerage" | "Roth IRA",
         "direction": "bullish" | "bearish",
         "price": 5950.25,
-        "confidence": 75,
         "target_mode": "spx_price" | "option_pct",  # Optional, defaults to "spx_price"
         "spx_profit_target": 6050.0,  # Optional, SPX price for profit target
         "spx_stop_loss": 6020.0,      # Required if target_mode = "spx_price"
@@ -1708,7 +1708,6 @@ async def open_manual_trade(request: Request):
     account_name = data.get("account")  # NEW: optional account selection
     direction = data.get("direction")
     price = data.get("price")
-    confidence = data.get("confidence", 50)
 
     # SPX price management parameters
     target_mode = data.get("target_mode", "spx_price")
@@ -1758,57 +1757,10 @@ async def open_manual_trade(request: Request):
     if ticker not in allowed_tickers:
         return {"error": f"Ticker {ticker} not in allowed list: {allowed_tickers}"}
 
-    # Create a synthetic alert ID for this manual trade
-    alert_id = uuid4()
-
-    # Store a synthetic alert for tracking
-    manual_message = f"Manual {direction} trade at {price}"
-    await db_pool.execute(
-        """
-        INSERT INTO alerts (id, timestamp, ticker, alert_type, direction, price, confidence, message, raw_message)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-        """,
-        alert_id,
-        datetime.utcnow(),
-        ticker,
-        "manual",
-        direction,
-        Decimal(str(price)),
-        confidence,
-        manual_message,
-        manual_message  # Store same message as raw_message for manual trades
-    )
-
-    # Create confidence record for manual trade (no qualification, raw = qualified)
-    import json
-    confidence_row = await db_pool.fetchrow(
-        """
-        INSERT INTO confidences (alert_id, raw_score, qualified_score, qualification_details)
-        VALUES ($1, $2, $3, $4)
-        RETURNING id
-        """,
-        alert_id,
-        confidence,
-        confidence,
-        json.dumps({
-            "action": "manual_trade",
-            "skip_reason": None,
-            "tags": ["manual"],
-            "stop_loss_pct": None,
-            "profit_target_pct": None,
-            "nearest_support": None,
-            "nearest_resistance": None,
-            "confluence_count": 0,
-            "directional_bias": None
-        })
-    )
-    confidence_id = confidence_row["id"]
-
-    # Update alert with confidence_id
-    await db_pool.execute(
-        "UPDATE alerts SET confidence_id = $1 WHERE id = $2",
-        confidence_id, alert_id
-    )
+    # Manual trades don't create alert entries or confidence records
+    # This ensures they don't appear in the Alerts view
+    alert_id = None
+    confidence_id = None
 
     # Open the trade with account, ticker, and SPX parameters
     trade = await trading_engine.open_trade(
@@ -1817,7 +1769,6 @@ async def open_manual_trade(request: Request):
             "ticker": ticker,
             "direction": direction,
             "price": float(price),
-            "confidence": confidence
         },
         confidence_id=confidence_id,
         account_name=account_name,

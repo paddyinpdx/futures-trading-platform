@@ -65,8 +65,16 @@ export function Alerts() {
   const selectedVersionData = indicatorVersions.find((v) => v.indicator_version === selectedVersion)
 
   // Split alerts into two groups: with confidence > 0 (tradeable) and others (informational)
-  const tradeableAlerts = alerts.filter((alert) => alert.confidence != null && alert.confidence > 0)
-  const informationalAlerts = alerts.filter((alert) => alert.confidence == null || alert.confidence === 0)
+  // Exclude manual trades (alert_type === 'manual') from both sections
+  const tradeableAlerts = alerts.filter((alert) =>
+    alert.confidence != null &&
+    alert.confidence > 0 &&
+    alert.alert_type !== 'manual'
+  )
+  const informationalAlerts = alerts.filter((alert) =>
+    (alert.confidence == null || alert.confidence === 0) &&
+    alert.alert_type !== 'manual'
+  )
 
   // Filter tradeable alerts (with all filters)
   const filteredTradeableAlerts = tradeableAlerts.filter((alert) => {

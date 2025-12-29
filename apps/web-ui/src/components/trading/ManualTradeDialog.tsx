@@ -24,7 +24,6 @@ interface ManualTradeDialogProps {
 export function ManualTradeDialog({ open, onOpenChange }: ManualTradeDialogProps) {
   const { currentPrice } = useSystemStore()
   const [direction, setDirection] = useState<'bullish' | 'bearish'>('bullish')
-  const [confidence, setConfidence] = useState(75)
   const [limitPrice, setLimitPrice] = useState<string>('')
   const [submitting, setSubmitting] = useState(false)
   const [showConfirmation, setShowConfirmation] = useState(false)
@@ -78,7 +77,6 @@ export function ManualTradeDialog({ open, onOpenChange }: ManualTradeDialogProps
       account,
       direction,
       price: currentPrice,
-      confidence,
       optionType: direction === 'bullish' ? 'CALL' : 'PUT',
       dte: 0,
     }
@@ -136,7 +134,6 @@ export function ManualTradeDialog({ open, onOpenChange }: ManualTradeDialogProps
         account,
         direction,
         price: currentPrice,
-        confidence,
         target_mode: targetMode,
         spx_profit_target: spxProfitTarget ? parseFloat(spxProfitTarget) : undefined,
         spx_stop_loss: spxStopLoss ? parseFloat(spxStopLoss) : undefined,
@@ -150,7 +147,6 @@ export function ManualTradeDialog({ open, onOpenChange }: ManualTradeDialogProps
       setShowConfirmation(false)
       // Reset form
       setDirection('bullish')
-      setConfidence(75)
       setTicker('SPX')
       setAccount('Demo')
       setTargetMode('spx_price')
@@ -271,10 +267,6 @@ export function ManualTradeDialog({ open, onOpenChange }: ManualTradeDialogProps
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Strike Selection</span>
                   <span className="font-medium">ATM (Auto)</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Confidence</span>
-                  <span className="font-medium">{confidence}%</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Limit Price</span>
@@ -470,27 +462,6 @@ export function ManualTradeDialog({ open, onOpenChange }: ManualTradeDialogProps
             </div>
             <div className="text-xs text-muted-foreground mt-1">
               Default: ATM mark price
-            </div>
-          </div>
-
-          {/* Confidence Slider */}
-          <div>
-            <label className="text-sm font-medium mb-2 block">
-              Confidence: {confidence}%
-            </label>
-            <input
-              type="range"
-              min="0"
-              max="100"
-              step="5"
-              value={confidence}
-              onChange={(e) => setConfidence(Number(e.target.value))}
-              className="w-full h-2 bg-muted rounded-lg appearance-none cursor-pointer accent-primary"
-            />
-            <div className="flex justify-between text-xs text-muted-foreground mt-1">
-              <span>0%</span>
-              <span>50%</span>
-              <span>100%</span>
             </div>
           </div>
 
