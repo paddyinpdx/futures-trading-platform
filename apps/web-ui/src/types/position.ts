@@ -34,6 +34,7 @@ export interface Position {
   management_mode: string
   is_live: boolean
   tags: string
+  manual: boolean
   raw_confidence: number | null
   qualified_confidence: number | null
   qualification_details: any | null

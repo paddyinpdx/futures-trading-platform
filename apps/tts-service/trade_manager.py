@@ -1213,8 +1213,11 @@ class TradeManager:
             if confidence_row:
                 qualified_confidence = confidence_row["qualified_score"]
 
+        # Determine if this is a manual trade (no confidence_id means manually opened)
+        is_manual = confidence_id is None
+
         trade = await self.db.fetchrow("""
-                                       INSERT INTO trades (alert_id, ticker, schwab_account, direction, entry_price, confidence, confidence_id,
+                                       INSERT INTO trades (alert_id, ticker, schwab_account, direction, entry_price, confidence_id, manual,
                                                            option_type, strike, entry_option_price, entry_delta,
                                                            entry_time_value, entry_iv, entry_gamma,
                                                            profit_target_pct, stop_loss_pct, management_mode,
@@ -1229,8 +1232,8 @@ class TradeManager:
                                        account_name,
                                        trade_direction,
                                        entry_price,
-                                       qualified_confidence,
                                        confidence_id,
+                                       is_manual,
                                        option_type,
                                        quote.strike,
                                        quote.price,

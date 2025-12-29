@@ -35,5 +35,5 @@ export interface Trade {
   option_pnl_pct: number | null
   option_pnl_dollars: number | null
   status: 'open' | 'closed'
-  confidence: number
+  manual: boolean
 }
