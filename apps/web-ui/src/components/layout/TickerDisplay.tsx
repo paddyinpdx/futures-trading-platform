@@ -11,8 +11,10 @@ interface TickerDisplayProps {
 export function TickerDisplay({ ticker, current, reference, referenceType, timestamp }: TickerDisplayProps) {
   if (!current) return null
 
-  const change = reference ? current - reference : 0
-  const changePercent = reference ? ((current - reference) / reference) * 100 : 0
+  // Use 1 as fallback if reference is missing to make it obvious data is missing
+  const effectiveReference = reference ?? 1
+  const change = current - effectiveReference
+  const changePercent = ((current - effectiveReference) / effectiveReference) * 100
   const isPositive = change >= 0
 
   const formatTimestamp = (date: Date) => {
@@ -29,7 +31,7 @@ export function TickerDisplay({ ticker, current, reference, referenceType, times
     <TooltipProvider>
       <Tooltip>
         <TooltipTrigger asChild>
-          <div className="flex flex-col items-start cursor-help">
+          <div className="flex flex-col items-start cursor-pointer">
             <div className="flex items-center gap-2">
               <span className="text-xs text-muted-foreground font-bold">{ticker}</span>
             </div>
@@ -37,24 +39,22 @@ export function TickerDisplay({ ticker, current, reference, referenceType, times
               <span className="text-lg font-bold font-mono">
                 ${current.toFixed(2)}
               </span>
-              {reference && (
-                <span className={`text-sm font-medium ${
-                  isPositive ? 'text-green-500' : 'text-red-500'
-                }`}>
-                  {isPositive ? '+' : ''}
-                  {change.toFixed(2)}
-                  {' '}
-                  ({isPositive ? '+' : ''}
-                  {changePercent.toFixed(2)}%)
-                </span>
-              )}
+              <span className={`text-sm font-medium ${
+                isPositive ? 'text-green-500' : 'text-red-500'
+              }`}>
+                {isPositive ? '+' : ''}
+                {change.toFixed(2)}
+                {' '}
+                ({isPositive ? '+' : ''}
+                {changePercent.toFixed(2)}%)
+              </span>
             </div>
           </div>
         </TooltipTrigger>
-        <TooltipContent>
+        <TooltipContent className="bg-blue-600 text-white border-blue-700">
           <div className="text-xs">
-            <div>Previous {referenceType}: ${reference?.toFixed(2) || 'N/A'}</div>
-            {timestamp && <div className="text-muted-foreground">{formatTimestamp(timestamp)}</div>}
+            <div>Previous {referenceType}: ${reference?.toFixed(2) || '1 (missing data!)'}</div>
+            {timestamp && <div className="text-blue-100">{formatTimestamp(timestamp)}</div>}
           </div>
         </TooltipContent>
       </Tooltip>

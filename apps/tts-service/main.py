@@ -790,6 +790,11 @@ async def handle_data_alert(message: str) -> dict:
 
     source = parsed.get("source", "unknown")
     ticker = parsed.get("ticker", "unknown")
+
+    # Strip "!" from ticker symbols (e.g., "MES1!" -> "MES1")
+    # This ensures consistency in database storage
+    ticker = ticker.replace("!", "")
+
     alert_type = parsed["type"]
 
     # Log with relevant data for each type
@@ -909,36 +914,15 @@ async def handle_data_alert(message: str) -> dict:
         log_debug(f"Stored {source} level: {display_name} = {price}")
         return {"status": "ok", "type": "level", "name": name, "price": price}
 
-    # Handle CAG (Close and Gap) alerts - stores previous day's close price
-    if source == "CAG" and "close" in parsed:
-        close_price = parsed.get("close")
-
-        # Store close price in underlying_prices table
-        await db_pool.execute("""
-            INSERT INTO underlying_prices (timestamp, ticker, price, timeframe, source)
-            VALUES (NOW(), $1, $2, $3, $4)
-        """, ticker, close_price, None, "TV-CAG")
-
-        # Update in-memory caches
-        if ticker == "SPX":
-            spx_open_price_cache = close_price
-            spx_open_price_date = datetime.now().date()
-            spx_open_price_timestamp = datetime.now(pytz.UTC)
-
-        # Log close price
-        log_info(f"Price update: {ticker} Prev Close ${close_price:.2f} TV-CAG")
-
-        # Continue processing for gap metadata (levels/gaps are handled above)
-        return {"status": "ok", "type": "close_price", "ticker": ticker, "price": close_price}
-
     # Handle OAG (Open and Gap) alerts - LEGACY support (deprecated, use CAG)
     if source == "OAG" and "open" in parsed:
         open_price = parsed.get("open")
 
-        # Store opening price in underlying_prices table
+        # Store opening price in underlying_prices table (idempotent - ignore duplicates)
         await db_pool.execute("""
             INSERT INTO underlying_prices (timestamp, ticker, price, timeframe, source)
             VALUES (NOW(), $1, $2, $3, $4)
+            ON CONFLICT (ticker, timestamp, source) DO NOTHING
         """, ticker, open_price, None, "TV-OAG")
 
         # Update in-memory caches
@@ -2259,17 +2243,25 @@ def get_spx_open_price() -> Optional[float]:
 
 async def get_reference_close_price(ticker: str) -> Optional[float]:
     """
-    Get most recent previous RTH close price for a ticker from underlying_prices table.
-    Uses TV-CAG source (Close and Gaps indicator from TradingView).
-    Used for MES/MNQ daily % calculation.
+    Get most recent previous RTH close price for a ticker from levels table.
+    Uses CAG/KDL sources (Close and Gaps / Key Daily Levels indicators).
+    - SPX uses 'prior_close' (from CAG indicator)
+    - MES/MNQ use 'prior_rth_close' (from KDL indicator)
+    Used for daily % calculation in header.
     """
+    # Strip "!" from ticker to match database storage
+    ticker_clean = ticker.replace("!", "")
+
+    # Determine level name based on ticker
+    level_name = "prior_close" if ticker_clean == "SPX" else "prior_rth_close"
+
     result = await db_pool.fetchrow("""
         SELECT price
-        FROM underlying_prices
-        WHERE ticker = $1 AND source = 'TV-CAG'
+        FROM levels
+        WHERE ticker = $1 AND name = $2
         ORDER BY timestamp DESC
         LIMIT 1
-    """, ticker)
+    """, ticker_clean, level_name)
 
     if result:
         return float(result["price"])
@@ -2635,10 +2627,11 @@ async def get_open_positions():
             "spx_breakeven_price": float(trade["spx_breakeven_price"]) if trade.get("spx_breakeven_price") else None
         })
 
-    # Get opening price (cached, fetched only once per day)
+    # Get opening price (cached, fetched only once per day) - kept for backward compatibility
     open_price = get_spx_open_price()
 
-    # Get prices for MES and MNQ (current and previous RTH close)
+    # Get previous close prices from levels table for all tickers
+    spx_close = await get_reference_close_price("SPX")
     mes_current = await get_ticker_price("MES1!")
     mes_close = await get_reference_close_price("MES1!")
     mnq_current = await get_ticker_price("MNQ1!")
@@ -2656,7 +2649,7 @@ async def get_open_positions():
         "ticker_prices": {
             "SPX": {
                 "current": current_price,
-                "reference": open_price,
+                "reference": spx_close,
                 "reference_type": "close"
             },
             "MES1!": {

@@ -21,6 +21,7 @@ from logger import log_info, log_debug, log_error, log_warning
 # Field mappings from indicator short names to full names
 DEFAULT_LEVEL_NAMES = {
     # KDL levels (Key Daily Levels)
+    "pc": "prior_rth_close",
     "sett": "settlement",
     "ph": "prior_rth_high",
     "pl": "prior_rth_low",
@@ -81,6 +82,8 @@ DVW_DISPLAY_NAMES = {
 # Display names for KDL (Key Daily Levels)
 KDL_DISPLAY_NAMES = {
     "settlement": "Settlement",
+    "prior_close": "Prior Close",
+    "prior_rth_close": "Prior RTH Close",
     "prior_rth_high": "Prior RTH High",
     "prior_rth_low": "Prior RTH Low",
     "prior_halfback": "Prior Halfback",
@@ -212,6 +215,12 @@ def parse_data_alert(message: str, level_names: dict = None) -> Optional[dict]:
     elif alert_type == "COND":
         result = _parse_conditions_alert(ticker, parts[2:])
 
+    # Close and Gaps (daily close price and gap data)
+    elif alert_type == "CAG":
+        result = _parse_level_alert("static", ticker, parts[2:], level_names, source="CAG")
+        if result:
+            result["source"] = "CAG"
+
     else:
         log_warning(f"Unknown data alert type: {alert_type}")
         return None
@@ -268,7 +277,7 @@ def _parse_level_alert(alert_type: str, ticker: str, data_parts: list, level_nam
         else:
             # Get display name based on source
             display_name = None
-            if source == "KDL":
+            if source in ("KDL", "CAG"):
                 display_name = KDL_DISPLAY_NAMES.get(full_name, full_name.replace("_", " ").title())
             elif source == "MPL":
                 display_name = MPL_DISPLAY_NAMES.get(full_name, full_name.upper())
