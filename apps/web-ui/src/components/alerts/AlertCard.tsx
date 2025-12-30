@@ -313,6 +313,13 @@ export function AlertCard({ alert }: AlertCardProps) {
         </TooltipProvider>
       )}
 
+      {/* Trade Triggered Badge */}
+      {alert.has_trade && (
+        <span className="px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 text-xs font-bold whitespace-nowrap">
+          ✓ Trade Triggered
+        </span>
+      )}
+
       {/* Price Badge */}
       {alert.price !== null && (
         <span className="px-2.5 py-1 rounded-full bg-indigo-500/20 text-white border border-indigo-500/30 text-xs font-mono font-bold whitespace-nowrap">

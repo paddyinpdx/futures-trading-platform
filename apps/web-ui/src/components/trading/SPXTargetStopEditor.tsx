@@ -209,17 +209,25 @@ export function SPXTargetStopEditor({
         }
       } else {
         // Option price mode
-        let percentage: number
-
         if (optionInputMode === 'percentage') {
-          // User entered percentage directly
-          percentage = parseFloat(optionPercentage)
+          // User entered percentage directly - use % API
+          const percentage = parseFloat(optionPercentage)
           if (isNaN(percentage)) {
             alert('Please enter a valid percentage')
             return
           }
+
+          if (mode === 'target') {
+            // Clear SPX target and set option % target
+            await api.updateSPXProfitTarget(tradeId, null)
+            await api.updateProfitTarget(tradeId, percentage)
+          } else {
+            // Clear SPX stop and set option % stop
+            await api.updateSPXStopLoss(tradeId, null)
+            await api.updateStopLoss(tradeId, percentage, percentage < 0 ? 'lowered' : 'raised')
+          }
         } else {
-          // User entered specific price, convert to percentage
+          // User entered specific price - use option price API (NEW!)
           const price = parseFloat(optionPrice)
           if (isNaN(price) || price <= 0) {
             alert('Please enter a valid option price')
@@ -227,20 +235,12 @@ export function SPXTargetStopEditor({
           }
 
           if (mode === 'target') {
-            percentage = ((price - entryOptionPrice) / entryOptionPrice) * 100
+            // Set option price target
+            await api.updateOptionPriceTarget(tradeId, price)
           } else {
-            percentage = ((entryOptionPrice - price) / entryOptionPrice) * 100
+            // Set option price stop
+            await api.updateOptionPriceStop(tradeId, price)
           }
-        }
-
-        if (mode === 'target') {
-          // Clear SPX target and set option % target
-          await api.updateSPXProfitTarget(tradeId, null)
-          await api.updateProfitTarget(tradeId, percentage)
-        } else {
-          // Clear SPX stop and set option % stop
-          await api.updateSPXStopLoss(tradeId, null)
-          await api.updateStopLoss(tradeId, percentage, percentage < 0 ? 'lowered' : 'raised')
         }
       }
       onUpdate()

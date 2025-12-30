@@ -37,6 +37,18 @@ trading:
       strike_width: 1
       option_prefix: "SPY"
 
+  # Simulation configuration
+  # Controls how frequently prices are checked and trades are monitored
+  simulation:
+    # Option quote updates (how often to fetch new quotes)
+    quote_update_interval: 30  # seconds
+
+    # Trade monitoring (how often to check stop/target conditions)
+    # Lower = faster reaction to price moves, but more API calls
+    # For "live simulation": 5-10 seconds
+    # For backtesting: match your bar frequency (60, 300, etc)
+    trade_check_interval: 10  # seconds (was 60, now faster for better stops)
+
   # Price polling configuration
   # DISABLED: Now using TradingView alerts for MES/MNQ price streaming
   # SPX price comes from option_quotes_scheduler
@@ -54,9 +66,6 @@ trading:
     - "ES1!"
     - "SPX"
     - "SPY"
-
-  # Minimum enriched confidence to open a trade
-  min_confidence: 70
 
   trades_require_approval:
     always: false # overrides all other sibling settings
@@ -78,7 +87,7 @@ trading:
   # mock_rth_start_time: 1930
 
   # Default management mode (can be overridden per-trade)
-  default_mode: "runner"
+  default_mode: "trailing"
 
   # Management modes
   modes:
@@ -186,11 +195,8 @@ trading:
   announce_report: true
 
 # Signal qualification rules
-# Note: config key is still 'enrichment' for backwards compatibility
-enrichment:
-  enabled: true
-  min_confidence: 75
-
+# All alerts from the reversals indicator are processed through the signal qualifier
+signal_qualification:
   # Directional bias (based on price vs key levels)
   bias_levels: ["vwap", "poc", "settlement"]
   bias_threshold: 0.6  # 60% of levels must agree

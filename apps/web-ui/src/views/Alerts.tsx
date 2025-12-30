@@ -64,15 +64,15 @@ export function Alerts() {
 
   const selectedVersionData = indicatorVersions.find((v) => v.indicator_version === selectedVersion)
 
-  // Split alerts into two groups: with confidence > 0 (tradeable) and others (informational)
+  // Split alerts into two groups: with raw_score > 0 (tradeable) and others (informational)
   // Exclude manual trades (alert_type === 'manual') from both sections
   const tradeableAlerts = alerts.filter((alert) =>
-    alert.confidence != null &&
-    alert.confidence > 0 &&
+    alert.raw_score != null &&
+    alert.raw_score > 0 &&
     alert.alert_type !== 'manual'
   )
   const informationalAlerts = alerts.filter((alert) =>
-    (alert.confidence == null || alert.confidence === 0) &&
+    (alert.raw_score == null || alert.raw_score === 0) &&
     alert.alert_type !== 'manual'
   )
 
@@ -94,7 +94,7 @@ export function Alerts() {
     }
 
     // Apply min confidence filter
-    if (minConfidence > 0 && (alert.confidence || 0) < minConfidence) {
+    if (minConfidence > 0 && (alert.raw_score || 0) < minConfidence) {
       return false
     }
 

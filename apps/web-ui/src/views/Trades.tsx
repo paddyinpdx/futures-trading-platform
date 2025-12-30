@@ -626,7 +626,13 @@ export function Trades() {
                     <div>
                       <div className="text-muted-foreground">Profit Target</div>
                       <div className="font-medium">
-                        {selectedTrade.profit_target ? `${selectedTrade.profit_target}%` : 'None'}
+                        {selectedTrade.profit_target_option_price
+                          ? `$${selectedTrade.profit_target_option_price.toFixed(2)}`
+                          : selectedTrade.spx_profit_target
+                          ? `$${selectedTrade.spx_profit_target.toFixed(2)} SPX`
+                          : selectedTrade.profit_target
+                          ? `${selectedTrade.profit_target}%`
+                          : 'None'}
                       </div>
                     </div>
                     <div>
@@ -636,8 +642,12 @@ export function Trades() {
                           selectedTrade.breakeven_triggered ? 'text-blue-500' : 'text-red-500'
                         }`}
                       >
-                        {selectedTrade.breakeven_triggered
-                          ? 'BE (0%)'
+                        {selectedTrade.stop_loss_option_price
+                          ? `$${selectedTrade.stop_loss_option_price.toFixed(2)}`
+                          : selectedTrade.spx_stop_loss
+                          ? `$${selectedTrade.spx_stop_loss.toFixed(2)} SPX`
+                          : selectedTrade.breakeven_triggered
+                          ? 'BE'
                           : selectedTrade.stop_loss
                           ? `-${selectedTrade.stop_loss}%`
                           : 'None'}

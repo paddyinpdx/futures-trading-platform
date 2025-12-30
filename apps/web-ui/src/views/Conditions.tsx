@@ -1,16 +1,27 @@
 import { useEffect, useState } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { api } from '@/api/client'
 import type { Condition } from '@/api/types'
 import { cn } from '@/lib/utils'
+import { X } from 'lucide-react'
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts'
 
 export function Conditions() {
   const [conditions, setConditions] = useState<Condition[]>([])
   const [loading, setLoading] = useState(true)
   const [selectedTickers, setSelectedTickers] = useState<string[]>(['SPX'])
+  const [searchText, setSearchText] = useState('')
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [dateRange, setDateRange] = useState<{ start: string; end: string } | null>(null)
+  const [activeView, setActiveView] = useState<'chart' | 'data'>('chart')
+  const [visibleLines, setVisibleLines] = useState({
+    opinion: true,
+    overextension: true,
+    volatility: true,
+    deviation: true
+  })
 
   useEffect(() => {
     const fetchData = async () => {
@@ -112,6 +123,13 @@ export function Conditions() {
     return { dateStr, timeStr }
   }
 
+  const handleLegendClick = (dataKey: string) => {
+    setVisibleLines(prev => ({
+      ...prev,
+      [dataKey]: !prev[dataKey as keyof typeof prev]
+    }))
+  }
+
   const hasDateRange = dateRange !== null
 
   // Filter conditions
@@ -127,8 +145,37 @@ export function Conditions() {
       if (!isToday(condition.timestamp)) return false
     }
 
+    // Filter by search text
+    if (searchText) {
+      const searchLower = searchText.toLowerCase()
+      const matchesSearch =
+        condition.ticker?.toLowerCase().includes(searchLower) ||
+        condition.momentum_state?.toLowerCase().includes(searchLower) ||
+        condition.price_structure?.toLowerCase().includes(searchLower) ||
+        condition.source?.toLowerCase().includes(searchLower)
+      return matchesSearch
+    }
+
     return true
   })
+
+  // Prepare chart data from filtered conditions
+  const chartData = filteredConditions.map(condition => ({
+    timestamp: new Date(condition.timestamp).toLocaleTimeString('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+      month: 'short',
+      day: 'numeric'
+    }),
+    fullTimestamp: condition.timestamp,
+    opinion: condition.opinion_score,
+    overextension: condition.overextension || 0,
+    volatility: condition.volatility_percentile || 0,
+    deviation: condition.price_deviation || 0,
+    ticker: condition.ticker,
+    momentum: condition.momentum_state,
+    structure: condition.price_structure
+  })).reverse() // Reverse so oldest is first (left to right on chart)
 
   return (
     <div className="space-y-4">
@@ -174,24 +221,68 @@ export function Conditions() {
         </div>
       </div>
 
-      {/* Filters */}
-      <div className="flex items-center gap-2">
-        <span className="text-sm text-muted-foreground font-semibold">Tickers:</span>
-        {['MES1', 'MNQ1', 'SPX'].map((ticker) => (
-          <button
-            key={ticker}
-            onClick={() => toggleTicker(ticker)}
-            className={cn(
-              "px-3 py-1.5 rounded-md border text-xs font-bold whitespace-nowrap transition-all cursor-pointer",
-              selectedTickers.includes(ticker)
-                ? getTickerStyle(ticker)
-                : "bg-muted/30 text-muted-foreground border-border hover:bg-muted/50"
-            )}
-          >
-            {ticker}
-          </button>
-        ))}
+      {/* View Tabs */}
+      <div className="flex items-center justify-end">
+        <Tabs>
+          <TabsList>
+            <TabsTrigger
+              active={activeView === 'chart'}
+              onClick={() => setActiveView('chart')}
+            >
+              Chart
+            </TabsTrigger>
+            <TabsTrigger
+              active={activeView === 'data'}
+              onClick={() => setActiveView('data')}
+            >
+              Data
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
       </div>
+
+      {/* Filters - only show in Data view */}
+      {activeView === 'data' && (
+        <div className="flex items-center gap-4 flex-wrap">
+          {/* Text Filter */}
+          <div className="relative w-64">
+            <input
+              type="text"
+              placeholder="Filter by text..."
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              className="px-3 py-2 pr-8 bg-card border border-border rounded-md text-sm w-full"
+            />
+            {searchText && (
+              <button
+                onClick={() => setSearchText('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 hover:bg-muted rounded transition-colors"
+                aria-label="Clear search"
+              >
+                <X className="w-4 h-4 text-muted-foreground hover:text-foreground" />
+              </button>
+            )}
+          </div>
+
+          {/* Ticker Filter */}
+          <div className="flex items-center gap-2">
+            {['MES1', 'MNQ1', 'SPX'].map((ticker) => (
+              <button
+                key={ticker}
+                onClick={() => toggleTicker(ticker)}
+                className={cn(
+                  "px-3 py-1.5 rounded-md border text-xs font-bold whitespace-nowrap transition-all cursor-pointer",
+                  selectedTickers.includes(ticker)
+                    ? getTickerStyle(ticker)
+                    : "bg-muted/30 text-muted-foreground border-border hover:bg-muted/50"
+                )}
+              >
+                {ticker}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {loading && conditions.length === 0 ? (
         <Card>
@@ -205,6 +296,87 @@ export function Conditions() {
             <p className="text-lg text-muted-foreground text-center">
               No conditions match your filters
             </p>
+          </CardContent>
+        </Card>
+      ) : activeView === 'chart' ? (
+        <Card>
+          <CardContent className="pt-6">
+            <ResponsiveContainer width="100%" height={500}>
+              <LineChart data={chartData}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#374151" />
+                <XAxis
+                  dataKey="timestamp"
+                  stroke="#9CA3AF"
+                  style={{ fontSize: '12px' }}
+                />
+                <YAxis stroke="#9CA3AF" style={{ fontSize: '12px' }} />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: '#1F2937',
+                    border: '1px solid #374151',
+                    borderRadius: '6px',
+                    color: '#F3F4F6'
+                  }}
+                  labelStyle={{ color: '#9CA3AF', marginBottom: '8px' }}
+                />
+                <Legend
+                  wrapperStyle={{ paddingTop: '20px' }}
+                  onClick={(e) => {
+                    if (e.dataKey) {
+                      handleLegendClick(e.dataKey)
+                    }
+                  }}
+                  formatter={(value, entry: any) => {
+                    const dataKey = entry.dataKey
+                    const isVisible = visibleLines[dataKey as keyof typeof visibleLines]
+                    return (
+                      <span style={{
+                        opacity: isVisible ? 1 : 0.3,
+                        cursor: 'pointer'
+                      }}>
+                        {value}
+                      </span>
+                    )
+                  }}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="opinion"
+                  stroke="#10B981"
+                  strokeWidth={2}
+                  dot={{ r: 3 }}
+                  name="Opinion Score"
+                  hide={!visibleLines.opinion}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="overextension"
+                  stroke="#A855F7"
+                  strokeWidth={2}
+                  dot={{ r: 3 }}
+                  name="Overextension"
+                  hide={!visibleLines.overextension}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="volatility"
+                  stroke="#F97316"
+                  strokeWidth={2}
+                  dot={{ r: 3 }}
+                  name="Volatility %"
+                  hide={!visibleLines.volatility}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="deviation"
+                  stroke="#06B6D4"
+                  strokeWidth={2}
+                  dot={{ r: 3 }}
+                  name="Price Deviation"
+                  hide={!visibleLines.deviation}
+                />
+              </LineChart>
+            </ResponsiveContainer>
           </CardContent>
         </Card>
       ) : (

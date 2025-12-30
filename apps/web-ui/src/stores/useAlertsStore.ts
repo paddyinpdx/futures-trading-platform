@@ -14,15 +14,16 @@ interface AlertsStore {
   getTodayAlertsCount: () => number
 }
 
-// Helper to check if alert is from today
+// Helper to check if alert is from today (PT timezone)
 const isToday = (timestamp: string) => {
   const alertDate = new Date(timestamp)
   const today = new Date()
-  return (
-    alertDate.getDate() === today.getDate() &&
-    alertDate.getMonth() === today.getMonth() &&
-    alertDate.getFullYear() === today.getFullYear()
-  )
+
+  // Convert both dates to PT (America/Los_Angeles) for comparison
+  const ptDateStr = alertDate.toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles' })
+  const ptTodayStr = today.toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles' })
+
+  return ptDateStr === ptTodayStr
 }
 
 // Helper to filter out unwanted system alerts
@@ -46,25 +47,15 @@ export const useAlertsStore = create<AlertsStore>((set, get) => ({
       const dateRange = startDate && endDate ? { start: startDate, end: endDate } : null
       set({ dateRange })
 
-      // Fetch alerts with increased limit for date ranges
+      // Fetch alerts - backend will filter by date if provided
       const limit = dateRange ? 500 : 100
-      const alerts = await api.getAlerts(limit, 0, undefined)
+      const alerts = await api.getAlerts(limit, 0, undefined, startDate, endDate)
 
       // Filter out unwanted system alerts
       let filteredAlerts = alerts.filter(shouldShowAlert)
 
-      // Filter by date range if specified, otherwise filter to today only
-      if (dateRange) {
-        const start = new Date(dateRange.start)
-        const end = new Date(dateRange.end)
-        end.setHours(23, 59, 59, 999) // End of day
-
-        filteredAlerts = filteredAlerts.filter((alert) => {
-          const alertDate = new Date(alert.timestamp)
-          return alertDate >= start && alertDate <= end
-        })
-      } else {
-        // Default: only show today's alerts
+      // If no date range specified, filter to today only (client-side for backwards compatibility)
+      if (!dateRange) {
         filteredAlerts = filteredAlerts.filter((alert) => isToday(alert.timestamp))
       }
 

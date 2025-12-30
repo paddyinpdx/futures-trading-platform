@@ -153,8 +153,6 @@ class SignalQualifier:
         """
         self.config = config
         self.tz = tz
-        self.enabled = config.get("enabled", False)
-        self.min_confidence = config.get("min_confidence", 75)
         self.level_weights = {
             **self.DEFAULT_LEVEL_WEIGHTS,
             **config.get("level_weights", {})
@@ -163,8 +161,7 @@ class SignalQualifier:
         # Parse time ranges for rules
         self.time_rules = self._parse_time_rules(config.get("time_rules", []))
 
-        log_info(f"SignalQualifier initialized: enabled={self.enabled}, "
-                    f"min_confidence={self.min_confidence}")
+        log_info("SignalQualifier initialized: all alerts will be qualified")
 
     def _parse_time_rules(self, rules: list) -> list:
         """Parse time range strings into time objects."""
@@ -254,17 +251,6 @@ class SignalQualifier:
             SignalQualificationResult with final confidence and parameters
         """
         config = {**self.config, **(override_config or {})}
-
-        if not config.get("enabled", self.enabled):
-            # Signal qualification disabled - pass through with defaults
-            return SignalQualificationResult(
-                action="trade",
-                confidence=signal.get("confidence") or 50,
-                original_confidence=signal.get("confidence") or 50,
-                stop_loss_pct=config.get("stop_loss_pct", 30),
-                profit_target_pct=config.get("profit_target_pct", 50),
-                tags=["qualification_disabled"]
-            )
 
         direction = signal.get("direction", "").lower()
         original_confidence = signal.get("confidence") or 50
@@ -524,8 +510,6 @@ class SignalQualifier:
                     tags.append(rule_result["tag"])
 
         # === Stage 7: Final gating ===
-        min_conf = config.get("min_confidence", self.min_confidence)
-
         # Hard rejection rules
         rejection = self._check_hard_rejections(
             signal, levels, level_price, config
@@ -539,22 +523,6 @@ class SignalQualifier:
                 profit_target_pct=profit_target_pct,
                 tags=tags,
                 skip_reason=rejection,
-                nearest_support=nearest_support,
-                nearest_resistance=nearest_resistance,
-                confluence_count=confluence_count,
-                directional_bias=bias
-            )
-
-        # Confidence gate
-        if confidence < min_conf:
-            return SignalQualificationResult(
-                action="skip",
-                confidence=confidence,
-                original_confidence=original_confidence,
-                stop_loss_pct=stop_loss_pct,
-                profit_target_pct=profit_target_pct,
-                tags=tags,
-                skip_reason=f"confidence {confidence} < {min_conf}",
                 nearest_support=nearest_support,
                 nearest_resistance=nearest_resistance,
                 confluence_count=confluence_count,
@@ -861,8 +829,9 @@ async def get_latest_market_conditions(db_pool, ticker: str) -> Optional[dict]:
         "timestamp": datetime
     }
     """
-    # Map ticker for conditions lookup
-    conditions_ticker = map_ticker_for_levels(ticker)
+    # Use ticker directly - conditions.pine runs on the actual ticker (SPX, MES1!, etc)
+    # Don't map like we do for levels (levels use MES1! for SPX, but conditions use SPX)
+    conditions_ticker = ticker
 
     row = await db_pool.fetchrow("""
         SELECT

@@ -33,7 +33,7 @@ from notify import notify
 from schwab_auth import router as schwab_router
 from schwab_client import SchwabClient
 from trade_manager import TradeManager
-from alert_parser import is_data_alert, parse_data_alert, parse_signal_alert, extract_price_from_message
+from alert_parser import is_data_alert, parse_data_alert, parse_signal_alert, extract_price_from_message, DEFAULT_LEVEL_NAMES
 from signal_qualifier import SignalQualifier
 from pnl_calculator import calculate_pnl
 from exit_checker import check_exit_conditions
@@ -168,7 +168,7 @@ async def get_db_pool():
             schwab_client = next(iter(schwab_clients.values()), None)
 
             # Initialize trade manager with all Schwab clients
-            engine_config = {**config.get("trading", {}), "enrichment": config.get("enrichment", {})}
+            engine_config = {**config.get("trading", {}), "signal_qualification": config.get("signal_qualification", {})}
             trading_engine = TradeManager(db_pool, engine_config, schwab_clients)
 
             log_info("✅ Database connected, trade manager initialized with multi-account support")
@@ -783,7 +783,7 @@ async def handle_data_alert(message: str) -> dict:
     global spx_open_price_cache, spx_open_price_date, spx_open_price_timestamp
 
     log_debug(f"DEBUG raw message: {message}")
-    parsed = parse_data_alert(message, config.get("level_names", {}))
+    parsed = parse_data_alert(message, config.get("level_names", DEFAULT_LEVEL_NAMES))
 
     if not parsed:
         return {"status": "ok", "type": "data", "error": "parse failed"}
@@ -1081,7 +1081,7 @@ async def handle_signal_alert(message: str, payload: dict) -> dict:
         # Broadcast trade update to WebSocket clients
         await broadcast_trade_update(trade)
 
-        msg = trading_engine.format_trade_open_for_tts(trade)
+        msg = await trading_engine.format_trade_open_for_tts(trade)
         asyncio.create_task(process_and_broadcast_alert(msg, voice, "🎯"))
 
     elif trade_result.get("action") == "requires_confirmation":
@@ -1325,8 +1325,35 @@ async def get_trades():
     return {"open_trades": [dict(t) for t in trades], "count": len(trades)}
 
 
+@app.get("/trades/pending", tags=["Trading"])
+async def get_pending_trades():
+    """Get pending limit orders."""
+    if not trading_engine:
+        return {"error": "Trading not initialized"}
+
+    pending = await trading_engine.db.fetch("""
+        SELECT
+            t.*,
+            c.raw_score,
+            c.qualified_score,
+            c.qualification_details
+        FROM trades t
+        LEFT JOIN confidences c ON t.confidence_id = c.id
+        WHERE t.status = 'pending'
+        ORDER BY t.opened_at DESC
+    """)
+
+    return {"pending_trades": [dict(t) for t in pending], "count": len(pending)}
+
+
 @app.get("/alerts", tags=["Alerts"])
-async def get_alerts(limit: int = 100, offset: int = 0, alert_type: str = None):
+async def get_alerts(
+    limit: int = 100,
+    offset: int = 0,
+    alert_type: str = None,
+    start_date: str = None,
+    end_date: str = None
+):
     """
     Get recent alerts with confidence details.
 
@@ -1334,29 +1361,47 @@ async def get_alerts(limit: int = 100, offset: int = 0, alert_type: str = None):
         limit: Maximum number of alerts to return (default 100)
         offset: Number of alerts to skip (default 0)
         alert_type: Filter by alert_type ('signal', 'level', 'zone', 'price')
+        start_date: Filter alerts from this date (YYYY-MM-DD) in PT timezone
+        end_date: Filter alerts to this date (YYYY-MM-DD) in PT timezone
     """
     await get_db_pool()
 
-    if alert_type:
-        query = """
-            SELECT a.*, c.raw_score, c.qualified_score, c.qualification_details
-            FROM alerts a
-            LEFT JOIN confidences c ON a.confidence_id = c.id
-            WHERE a.alert_type = $1
-            ORDER BY a.timestamp DESC
-            LIMIT $2 OFFSET $3
-        """
-        alerts = await db_pool.fetch(query, alert_type, limit, offset)
-    else:
-        query = """
-            SELECT a.*, c.raw_score, c.qualified_score, c.qualification_details
-            FROM alerts a
-            LEFT JOIN confidences c ON a.confidence_id = c.id
-            ORDER BY a.timestamp DESC
-            LIMIT $1 OFFSET $2
-        """
-        alerts = await db_pool.fetch(query, limit, offset)
+    # Build WHERE clause conditions
+    where_conditions = []
+    params = []
+    param_idx = 1
 
+    if alert_type:
+        where_conditions.append(f"a.alert_type = ${param_idx}")
+        params.append(alert_type)
+        param_idx += 1
+
+    if start_date:
+        from datetime import datetime
+        where_conditions.append(f"DATE(a.timestamp AT TIME ZONE 'America/Los_Angeles') >= ${param_idx}")
+        params.append(datetime.strptime(start_date, "%Y-%m-%d").date())
+        param_idx += 1
+
+    if end_date:
+        from datetime import datetime
+        where_conditions.append(f"DATE(a.timestamp AT TIME ZONE 'America/Los_Angeles') <= ${param_idx}")
+        params.append(datetime.strptime(end_date, "%Y-%m-%d").date())
+        param_idx += 1
+
+    where_clause = f"WHERE {' AND '.join(where_conditions)}" if where_conditions else ""
+
+    query = f"""
+        SELECT a.*, c.raw_score, c.qualified_score, c.qualification_details,
+               EXISTS(SELECT 1 FROM trades t WHERE t.alert_id = a.id) as has_trade
+        FROM alerts a
+        LEFT JOIN confidences c ON a.confidence_id = c.id
+        {where_clause}
+        ORDER BY a.timestamp DESC
+        LIMIT ${param_idx} OFFSET ${param_idx + 1}
+    """
+    params.extend([limit, offset])
+
+    alerts = await db_pool.fetch(query, *params)
     return [dict(a) for a in alerts]
 
 
@@ -1587,7 +1632,7 @@ async def open_trade_from_alert(alert_id: str):
     })
 
     # Announce via TTS
-    msg = trading_engine.format_trade_open_for_tts(trade)
+    msg = await trading_engine.format_trade_open_for_tts(trade)
     voice = select_voice(msg)
     asyncio.create_task(process_and_broadcast_alert(msg, voice, "🎯"))
 
@@ -1708,6 +1753,7 @@ async def open_manual_trade(request: Request):
     account_name = data.get("account")  # NEW: optional account selection
     direction = data.get("direction")
     price = data.get("price")
+    entry_price_mode = data.get("entry_price_mode", "option")  # 'option' or 'spx'
 
     # SPX price management parameters
     target_mode = data.get("target_mode", "spx_price")
@@ -1762,7 +1808,56 @@ async def open_manual_trade(request: Request):
     alert_id = None
     confidence_id = None
 
-    # Open the trade with account, ticker, and SPX parameters
+    # Check if this should be a pending limit order
+    # Get current market price to compare with requested price
+    current_spx_price = get_cached_price(ticker)
+
+    # Determine if this is a limit order (price differs from current by more than $0.25)
+    is_limit_order = False
+    if entry_price_mode == "spx" and current_spx_price:
+        price_diff = abs(float(price) - current_spx_price)
+        is_limit_order = price_diff > 0.25  # Tolerance of $0.25
+
+    if is_limit_order:
+        # Create pending order - will be triggered by price monitoring
+        log_info(f"Creating pending {direction} order for {ticker} at SPX ${price} (current: ${current_spx_price:.2f})", "⏳")
+
+        # Create pending trade
+        pending_trade = await trading_engine.create_pending_trade(
+            alert_id,
+            {
+                "ticker": ticker,
+                "direction": direction,
+                "price": float(price),
+            },
+            limit_price=float(price),
+            entry_price_mode="limit_spx",
+            confidence_id=confidence_id,
+            account_name=account_name,
+            ticker=ticker,
+            target_mode=target_mode,
+            spx_profit_target=spx_profit_target,
+            spx_stop_loss=spx_stop_loss,
+            breakeven_mode=breakeven_mode,
+            spx_breakeven_price=spx_breakeven_price
+        )
+
+        # Announce pending order
+        msg = f"Pending {direction} order at {price:.2f}. Current {current_spx_price:.2f}."
+        voice = select_voice(msg)
+        asyncio.create_task(process_and_broadcast_alert(msg, voice, "⏳"))
+
+        return {
+            "status": "pending",
+            "trade_id": str(pending_trade["id"]),
+            "direction": direction,
+            "limit_price": float(price),
+            "current_price": current_spx_price,
+            "ticker": ticker,
+            "message": f"Pending {direction} order created at SPX ${price}"
+        }
+
+    # Open the trade immediately (market order)
     trade = await trading_engine.open_trade(
         alert_id,
         {
@@ -1781,7 +1876,7 @@ async def open_manual_trade(request: Request):
     )
 
     # Announce via TTS
-    msg = trading_engine.format_trade_open_for_tts(trade)
+    msg = await trading_engine.format_trade_open_for_tts(trade)
     voice = select_voice(msg)
     asyncio.create_task(process_and_broadcast_alert(msg, voice, "🎯"))
 
@@ -1792,7 +1887,6 @@ async def open_manual_trade(request: Request):
         "strike": float(trade["strike"]),
         "entry_option_price": float(trade["entry_option_price"]),
         "ticker": ticker,
-        "confidence": confidence,
         "target_mode": target_mode,
         "spx_profit_target": spx_profit_target,
         "spx_stop_loss": spx_stop_loss,
@@ -1848,7 +1942,7 @@ async def confirm_trade(request: Request):
         await broadcast_trade_update(trade)
 
         # Announce via TTS
-        msg = trading_engine.format_trade_open_for_tts(trade)
+        msg = await trading_engine.format_trade_open_for_tts(trade)
         voice = select_voice(msg)
         asyncio.create_task(process_and_broadcast_alert(msg, voice, "🎯"))
 
@@ -2169,6 +2263,134 @@ async def update_spx_stop_loss(trade_id: str, request: Request):
         "previous_stop": float(trade["spx_stop_loss"]) if trade.get("spx_stop_loss") else None,
         "new_stop": new_stop
     }
+
+
+@app.patch("/trades/{trade_id}/option-price-stop", tags=["Trading"])
+async def update_option_price_stop(trade_id: str, request: Request):
+    """
+    Update stop loss to a specific option price.
+
+    Body: {"stop_loss_option_price": 6.20} or {"stop_loss_option_price": null} to clear
+    """
+    await get_db_pool()
+
+    if not trading_engine:
+        return {"error": "Trading engine not initialized"}
+
+    try:
+        trade_uuid = UUID(trade_id)
+    except ValueError:
+        return {"error": "Invalid trade_id format"}
+
+    data = await request.json()
+    new_stop = data.get("stop_loss_option_price")
+
+    # Check trade exists and is open
+    trade = await db_pool.fetchrow(
+        "SELECT * FROM trades WHERE id = $1",
+        trade_uuid
+    )
+
+    if not trade:
+        return {"error": "Trade not found"}
+
+    if trade["status"] != "open":
+        return {"error": "Trade is not open", "status": trade["status"]}
+
+    # Validate stop if not null
+    if new_stop is not None:
+        try:
+            new_stop = float(new_stop)
+            if new_stop <= 0:
+                return {"error": "stop_loss_option_price must be positive"}
+        except (ValueError, TypeError):
+            return {"error": "stop_loss_option_price must be a number"}
+
+    # Update stop loss and clear other stop types and breakeven flag
+    await db_pool.execute("""
+        UPDATE trades SET
+            stop_loss_option_price = $1,
+            stop_loss_pct = NULL,
+            spx_stop_loss = NULL,
+            breakeven_triggered = false
+        WHERE id = $2
+    """, Decimal(str(new_stop)) if new_stop is not None else None, trade_uuid)
+
+    if new_stop is not None:
+        log_info(f"Trade {trade_id} option stop set to ${new_stop:.2f} (BE cleared, other stops cleared)", "⚙️")
+    else:
+        log_info(f"Trade {trade_id} option stop cleared", "⚙️")
+
+    return {
+        "status": "ok",
+        "trade_id": trade_id,
+        "previous_stop": float(trade["stop_loss_option_price"]) if trade.get("stop_loss_option_price") else None,
+        "new_stop": new_stop
+    }
+
+
+@app.patch("/trades/{trade_id}/option-price-target", tags=["Trading"])
+async def update_option_price_target(trade_id: str, request: Request):
+    """
+    Update profit target to a specific option price.
+
+    Body: {"profit_target_option_price": 12.50} or {"profit_target_option_price": null} to clear
+    """
+    await get_db_pool()
+
+    if not trading_engine:
+        return {"error": "Trading engine not initialized"}
+
+    try:
+        trade_uuid = UUID(trade_id)
+    except ValueError:
+        return {"error": "Invalid trade_id format"}
+
+    data = await request.json()
+    new_target = data.get("profit_target_option_price")
+
+    # Check trade exists and is open
+    trade = await db_pool.fetchrow(
+        "SELECT * FROM trades WHERE id = $1",
+        trade_uuid
+    )
+
+    if not trade:
+        return {"error": "Trade not found"}
+
+    if trade["status"] != "open":
+        return {"error": "Trade is not open", "status": trade["status"]}
+
+    # Validate target if not null
+    if new_target is not None:
+        try:
+            new_target = float(new_target)
+            if new_target <= 0:
+                return {"error": "profit_target_option_price must be positive"}
+        except (ValueError, TypeError):
+            return {"error": "profit_target_option_price must be a number"}
+
+    # Update target and clear other target types
+    await db_pool.execute("""
+        UPDATE trades SET
+            profit_target_option_price = $1,
+            profit_target_pct = NULL,
+            spx_profit_target = NULL
+        WHERE id = $2
+    """, Decimal(str(new_target)) if new_target is not None else None, trade_uuid)
+
+    if new_target is not None:
+        log_info(f"Trade {trade_id} option target set to ${new_target:.2f} (other targets cleared)", "⚙️")
+    else:
+        log_info(f"Trade {trade_id} option target cleared", "⚙️")
+
+    return {
+        "status": "ok",
+        "trade_id": trade_id,
+        "previous_target": float(trade["profit_target_option_price"]) if trade.get("profit_target_option_price") else None,
+        "new_target": new_target
+    }
+
 
 async def get_current_spx_price() -> float:
     """Get most recent SPX price from underlying_prices or option_quotes tables."""
@@ -3286,16 +3508,14 @@ async def backtest_date_range(dates_to_test: list, params: dict):
 @app.post("/backtest", tags=["Backtesting"])
 async def backtest_day(params: dict):
     """
-    Backtest a single day or date range with alternate trading/enrichment parameters.
+    Backtest a single day or date range with alternate trading/signal_qualification parameters.
 
     Example (single day):
     curl -X POST http://localhost:8000/backtest \
       -H "Content-Type: application/json" \
       -d '{
         "date": "2025-12-16",
-        "enrichment": {
-          "enabled": true,
-          "min_confidence": 80,
+        "signal_qualification": {
           "proximity": {"near_support": 20, "into_resistance": -25}
         }
       }'
@@ -3305,7 +3525,7 @@ async def backtest_day(params: dict):
       -H "Content-Type": "application/json" \
       -d '{
         "date_range": {"start": "2025-12-01", "end": "2025-12-15"},
-        "enrichment": {"min_confidence": 80}
+        "signal_qualification": {"proximity": {"near_support": 25}}
       }'
     """
     await get_db_pool()
@@ -3344,9 +3564,8 @@ async def backtest_day(params: dict):
             return {"error": f"Invalid date format: {date_str}"}
 
     # Build signal qualifier config with overrides
-    # Note: config key is still 'enrichment' for backwards compatibility
-    base_qualifier_config = config.get("enrichment", {})
-    qualifier_override = params.get("enrichment", {})
+    base_qualifier_config = config.get("signal_qualification", {})
+    qualifier_override = params.get("signal_qualification", {})
     qualifier_config = deep_merge(base_qualifier_config, qualifier_override)
 
     # Select mode (from param or use default)
@@ -3884,7 +4103,7 @@ async def backtest_day(params: dict):
         "date": date_str,
         "params": {
             "mode": mode_name,
-            "enrichment": qualifier_config,
+            "signal_qualification": qualifier_config,
             "profit_target_pct": profit_target,
             "stop_loss_pct": stop_loss,
             "max_open_trades": max_open,
@@ -4013,14 +4232,18 @@ async def options_status():
 
 async def option_quotes_scheduler():
     """
-    Fetch and store option quotes every 30 seconds during RTH.
+    Fetch and store option quotes during RTH.
     Updates database and in-memory cache for UI consumption.
     Also updates SPX price in underlying_prices_cache.
+    Frequency controlled by simulation.quote_update_interval config.
     """
     global option_quotes_cache, underlying_prices_cache
 
+    # Get update interval from config (default 30 seconds)
+    update_interval = config.get("simulation", {}).get("quote_update_interval", 30)
+
     while True:
-        await asyncio.sleep(30)  # Every 30 seconds
+        await asyncio.sleep(update_interval)
 
         # Only during market hours
         if not trading_engine or not trading_engine.is_market_hours():
@@ -4217,11 +4440,14 @@ async def price_polling_scheduler():
 
 async def trade_monitor_scheduler():
     """
-    Check open trades every minute during market hours.
+    Check open trades during market hours.
     Replaces SPX1.pine PRICE alerts for trade management.
     """
+    # Get check interval from config (default 10 seconds for responsive stops)
+    check_interval = config.get("simulation", {}).get("trade_check_interval", 10)
+
     while True:
-        await asyncio.sleep(60)  # Check every minute
+        await asyncio.sleep(check_interval)
 
         # Only during market hours
         if not trading_engine or not trading_engine.is_market_hours():
@@ -4247,8 +4473,21 @@ async def trade_monitor_scheduler():
 
             current_time = datetime.now(trading_engine.tz).time()
 
-            # Check stops/targets
+            # Check pending limit orders (trigger when price reached)
+            triggered = await trading_engine.check_pending_trades("SPX", current_price)
+            if triggered:
+                for trade in triggered:
+                    log_info(f"⚡ Limit order triggered: {trade['option_type'].upper()} {trade['strike']}")
+                    msg = await trading_engine.format_trade_open_for_tts(trade)
+                    voice = select_voice(msg)
+                    asyncio.create_task(process_and_broadcast_alert(msg, voice, "⚡"))
+
+            # Check simulation trades (price-based monitoring)
             closed = await trading_engine.check_open_trades("SPX", current_price)
+
+            # Check live trades (broker order status)
+            live_closed = await trading_engine.check_live_trades("SPX")
+            closed.extend(live_closed)
 
             # Check EOD risk close (12:59 PM PT)
             if current_time >= dt_time(12, 59):

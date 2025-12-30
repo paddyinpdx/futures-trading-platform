@@ -13,4 +13,5 @@ export interface Alert {
   raw_score?: number | null
   qualified_score?: number | null
   qualification_details?: any | null
+  has_trade?: boolean
 }

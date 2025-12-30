@@ -20,20 +20,25 @@ import { ManualTradeDialog } from '@/components/trading/ManualTradeDialog'
 function isMarketOpen(): boolean {
   const now = new Date()
 
-  // Convert to ET (UTC-5 or UTC-4 depending on DST)
-  const etOffset = -5 * 60 // ET is UTC-5 (standard time)
-  const localOffset = now.getTimezoneOffset()
-  const etTime = new Date(now.getTime() + (localOffset + etOffset) * 60000)
+  // Get ET time components using formatToParts
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    hour: 'numeric',
+    minute: 'numeric',
+    weekday: 'short',
+    hour12: false
+  })
 
-  const day = etTime.getDay()
-  const hours = etTime.getHours()
-  const minutes = etTime.getMinutes()
+  const parts = formatter.formatToParts(now)
+  const weekday = parts.find(p => p.type === 'weekday')?.value
+  const hour = parseInt(parts.find(p => p.type === 'hour')?.value || '0')
+  const minute = parseInt(parts.find(p => p.type === 'minute')?.value || '0')
 
   // Weekend check
-  if (day === 0 || day === 6) return false
+  if (weekday === 'Sat' || weekday === 'Sun') return false
 
   // Market hours: 9:30 AM - 4:00 PM ET
-  const currentMinutes = hours * 60 + minutes
+  const currentMinutes = hour * 60 + minute
   const marketOpen = 9 * 60 + 30  // 9:30 AM
   const marketClose = 16 * 60      // 4:00 PM
 

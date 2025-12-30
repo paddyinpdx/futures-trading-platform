@@ -163,12 +163,40 @@ class KeryxAPI {
     }
   }
 
-  async updateSPXStopLoss(tradeId: string, spxStopLoss: number): Promise<void> {
+  async updateSPXStopLoss(tradeId: string, spxStopLoss: number | null): Promise<void> {
     await this.request(`/trades/${tradeId}/spx-stop-loss`, {
       method: 'PATCH',
       body: JSON.stringify({ spx_stop_loss: spxStopLoss }),
     }, true)
-    toast.success(`SPX stop loss set to $${spxStopLoss.toFixed(2)}`)
+    if (spxStopLoss !== null) {
+      toast.success(`SPX stop loss set to $${spxStopLoss.toFixed(2)}`)
+    } else {
+      toast.success(`SPX stop loss cleared`)
+    }
+  }
+
+  async updateOptionPriceStop(tradeId: string, optionPrice: number | null): Promise<void> {
+    await this.request(`/trades/${tradeId}/option-price-stop`, {
+      method: 'PATCH',
+      body: JSON.stringify({ stop_loss_option_price: optionPrice }),
+    }, true)
+    if (optionPrice !== null) {
+      toast.success(`Option stop set to $${optionPrice.toFixed(2)}`)
+    } else {
+      toast.success(`Option stop cleared`)
+    }
+  }
+
+  async updateOptionPriceTarget(tradeId: string, optionPrice: number | null): Promise<void> {
+    await this.request(`/trades/${tradeId}/option-price-target`, {
+      method: 'PATCH',
+      body: JSON.stringify({ profit_target_option_price: optionPrice }),
+    }, true)
+    if (optionPrice !== null) {
+      toast.success(`Option target set to $${optionPrice.toFixed(2)}`)
+    } else {
+      toast.success(`Option target cleared`)
+    }
   }
 
   async openTradeFromAlert(alertId: string): Promise<Trade> {
@@ -227,10 +255,16 @@ class KeryxAPI {
   }
 
   // Alerts
-  async getAlerts(limit = 100, offset = 0, alertType?: string): Promise<Alert[]> {
+  async getAlerts(limit = 100, offset = 0, alertType?: string, startDate?: string, endDate?: string): Promise<Alert[]> {
     let path = `/alerts?limit=${limit}&offset=${offset}`
     if (alertType) {
       path += `&alert_type=${alertType}`
+    }
+    if (startDate) {
+      path += `&start_date=${startDate}`
+    }
+    if (endDate) {
+      path += `&end_date=${endDate}`
     }
     return this.request(path)
   }

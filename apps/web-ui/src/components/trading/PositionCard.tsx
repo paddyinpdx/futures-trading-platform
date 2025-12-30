@@ -406,10 +406,12 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
                 <div className="flex flex-col gap-0.5">
                   <div className="flex items-center gap-2">
                     <span className={`font-medium ${position.breakeven_triggered ? 'text-blue-500' : 'text-red-500'}`}>
-                      {position.breakeven_triggered
-                        ? 'BE'
+                      {position.stop_loss_option_price
+                        ? `$${position.stop_loss_option_price.toFixed(2)}`
                         : position.spx_stop_loss
                         ? `SPX $${position.spx_stop_loss.toFixed(2)}`
+                        : position.breakeven_triggered
+                        ? 'BE'
                         : position.stop_loss
                         ? `$${(position.entry_option_price * (1 - position.stop_loss / 100)).toFixed(2)}`
                         : 'None'}
@@ -433,10 +435,12 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
                 </div>
               ) : (
                 <p className={`font-medium ${position.breakeven_triggered ? 'text-blue-500' : 'text-red-500'}`}>
-                  {position.breakeven_triggered
-                    ? 'BE'
+                  {position.stop_loss_option_price
+                    ? `$${position.stop_loss_option_price.toFixed(2)}`
                     : position.spx_stop_loss
                     ? `SPX $${position.spx_stop_loss.toFixed(2)}`
+                    : position.breakeven_triggered
+                    ? 'BE'
                     : position.stop_loss
                     ? `$${(position.entry_option_price * (1 - position.stop_loss / 100)).toFixed(2)}`
                     : 'None'}
