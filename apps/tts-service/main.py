@@ -1350,17 +1350,17 @@ async def get_pending_trades():
 async def get_alerts(
     limit: int = 100,
     offset: int = 0,
-    alert_type: str = None,
+    alert_type: str = "trade",
     start_date: str = None,
     end_date: str = None
 ):
     """
-    Get recent alerts with confidence details.
+    Get recent alerts with optional filtering.
 
     Args:
         limit: Maximum number of alerts to return (default 100)
         offset: Number of alerts to skip (default 0)
-        alert_type: Filter by alert_type ('signal', 'level', 'zone', 'price')
+        alert_type: Type of alerts to return - "trade" or "level" (default "trade")
         start_date: Filter alerts from this date (YYYY-MM-DD) in PT timezone
         end_date: Filter alerts to this date (YYYY-MM-DD) in PT timezone
     """
@@ -1371,34 +1371,65 @@ async def get_alerts(
     params = []
     param_idx = 1
 
-    if alert_type:
-        where_conditions.append(f"a.alert_type = ${param_idx}")
-        params.append(alert_type)
-        param_idx += 1
-
     if start_date:
         from datetime import datetime
-        where_conditions.append(f"DATE(a.timestamp AT TIME ZONE 'America/Los_Angeles') >= ${param_idx}")
+        where_conditions.append(f"DATE(a.created_at AT TIME ZONE 'America/Los_Angeles') >= ${param_idx}")
         params.append(datetime.strptime(start_date, "%Y-%m-%d").date())
         param_idx += 1
 
     if end_date:
         from datetime import datetime
-        where_conditions.append(f"DATE(a.timestamp AT TIME ZONE 'America/Los_Angeles') <= ${param_idx}")
+        where_conditions.append(f"DATE(a.created_at AT TIME ZONE 'America/Los_Angeles') <= ${param_idx}")
         params.append(datetime.strptime(end_date, "%Y-%m-%d").date())
         param_idx += 1
 
     where_clause = f"WHERE {' AND '.join(where_conditions)}" if where_conditions else ""
 
-    query = f"""
-        SELECT a.*, c.raw_score, c.qualified_score, c.qualification_details,
-               EXISTS(SELECT 1 FROM trades t WHERE t.alert_id = a.id) as has_trade
-        FROM alerts a
-        LEFT JOIN confidences c ON a.confidence_id = c.id
-        {where_clause}
-        ORDER BY a.timestamp DESC
-        LIMIT ${param_idx} OFFSET ${param_idx + 1}
-    """
+    if alert_type == "level":
+        # Query level_alerts (informational proximity alerts)
+        query = f"""
+            SELECT
+                a.id,
+                a.created_at as timestamp,
+                a.ticker,
+                a.source,
+                a.level_name,
+                a.level_price,
+                a.current_price,
+                a.distance,
+                a.proximity_type,
+                a.message,
+                a.icons
+            FROM level_alerts a
+            {where_clause}
+            ORDER BY a.created_at DESC
+            LIMIT ${param_idx} OFFSET ${param_idx + 1}
+        """
+    else:
+        # Query trade_alerts (actionable signals) with confidence details
+        query = f"""
+            SELECT
+                a.id,
+                a.created_at as timestamp,
+                a.ticker,
+                a.source,
+                a.direction,
+                a.confidence as raw_confidence,
+                a.price,
+                a.message,
+                a.icons,
+                a.traded,
+                c.raw_score,
+                c.qualified_score,
+                c.qualification_details,
+                a.confidence_id
+            FROM trade_alerts a
+            LEFT JOIN confidences c ON a.confidence_id = c.id
+            {where_clause}
+            ORDER BY a.created_at DESC
+            LIMIT ${param_idx} OFFSET ${param_idx + 1}
+        """
+
     params.extend([limit, offset])
 
     alerts = await db_pool.fetch(query, *params)

@@ -478,12 +478,108 @@ class TradeManager:
     # Database Operations
     # =========================================================================
 
+    async def store_trade_alert(self, alert: dict) -> UUID:
+        """
+        Store trade alert (actionable signal) with deduplication.
+
+        Args:
+            alert: dict with ticker, source, direction, confidence, price, message, icons
+
+        Returns:
+            UUID of trade_alert record
+        """
+        ticker = alert.get("ticker")
+        message = alert.get("message", "")
+        price = Decimal(str(alert["price"])) if alert.get("price") else None
+        confidence = alert.get("confidence", 0)
+
+        # Check for recent duplicate (within last 60 seconds)
+        existing = await self.db.fetchrow("""
+            SELECT id
+            FROM trade_alerts
+            WHERE ticker = $1
+            AND price = $2
+            AND confidence = $3
+            AND created_at > NOW() - INTERVAL '60 seconds'
+            ORDER BY created_at DESC
+            LIMIT 1
+        """, ticker, price, confidence)
+
+        if existing:
+            log_debug(f"Duplicate trade alert detected, using existing ID: {existing['id']}")
+            return existing["id"]
+
+        # No recent duplicate found, insert new trade alert
+        row = await self.db.fetchrow("""
+            INSERT INTO trade_alerts (ticker, source, direction, confidence, price, message, icons)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            RETURNING id
+        """,
+            ticker,
+            alert.get("source", "PBR"),
+            alert.get("direction"),
+            confidence,
+            price,
+            message,
+            alert.get("icons")
+        )
+        return row["id"]
+
+    async def store_level_alert(
+        self,
+        ticker: str,
+        source: str,
+        level_name: str,
+        level_price: float,
+        current_price: float,
+        distance: float,
+        proximity_type: str,
+        message: str,
+        icons: str = None
+    ) -> UUID:
+        """
+        Store level proximity alert.
+
+        Args:
+            ticker: Ticker symbol (SPX, MES1, etc.)
+            source: Source indicator (levels.pine, price.pine, etc.)
+            level_name: Level name (vwap, poc, settlement, etc.)
+            level_price: Price of the level
+            current_price: Current market price
+            distance: Distance from level in points
+            proximity_type: Type of proximity (near, cross, above, below)
+            message: Alert message for TTS
+            icons: Display icons
+
+        Returns:
+            UUID of level_alert record
+        """
+        row = await self.db.fetchrow("""
+            INSERT INTO level_alerts (
+                ticker, source, level_name, level_price, current_price,
+                distance, proximity_type, message, icons
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            RETURNING id
+        """,
+            ticker,
+            source,
+            level_name,
+            Decimal(str(level_price)),
+            Decimal(str(current_price)),
+            Decimal(str(distance)),
+            proximity_type,
+            message,
+            icons
+        )
+        return row["id"]
+
     async def store_alert(self, alert: dict) -> UUID:
         """
-        Store raw alert in database with deduplication.
+        DEPRECATED: Legacy method for backward compatibility.
+        Use store_trade_alert() or store_level_alert() instead.
 
-        Checks for duplicate alerts within the last 60 seconds before inserting.
-        A duplicate is defined as having the same ticker, message, and price.
+        Store raw alert in database with deduplication.
         """
         ticker = alert.get("ticker")
         message = alert.get("message", "")
@@ -502,7 +598,6 @@ class TradeManager:
         """, ticker, message, price)
 
         if existing:
-            # Return existing alert ID instead of creating duplicate
             log_debug(f"Duplicate alert detected, using existing ID: {existing['id']}")
             return existing["id"]
 
@@ -792,7 +887,7 @@ class TradeManager:
             alert: Alert data dictionary
             simulation_timestamp: Timestamp for historical simulation (if in simulation mode)
         """
-        alert_id = await self.store_alert(alert)
+        alert_id = await self.store_trade_alert(alert)
 
         if not self.is_trading_enabled():
             return {"action": "disabled", "alert_id": str(alert_id)}
@@ -850,9 +945,9 @@ class TradeManager:
             # Store confidence record
             confidence_id = await self.store_confidence(alert_id, raw_confidence, qualification_result)
 
-            # Update alert with confidence_id
+            # Update trade_alert with confidence_id
             await self.db.execute(
-                "UPDATE alerts SET confidence_id = $1 WHERE id = $2",
+                "UPDATE trade_alerts SET confidence_id = $1 WHERE id = $2",
                 confidence_id, alert_id
             )
 
