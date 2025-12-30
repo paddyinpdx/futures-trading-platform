@@ -530,6 +530,15 @@ async def broadcast_trade_update(trade: dict):
             "pnl_pct": float(trade.get("option_pnl_pct", 0)) if trade.get("option_pnl_pct") else 0,
             "pnl_dollars": float(trade.get("option_pnl_dollars", 0)) if trade.get("option_pnl_dollars") else 0,
             "exit_reason": trade.get("exit_reason"),
+            # Stop loss fields
+            "stop_loss_pct": float(trade.get("stop_loss_pct")) if trade.get("stop_loss_pct") else None,
+            "profit_target_pct": float(trade.get("profit_target_pct")) if trade.get("profit_target_pct") else None,
+            "spx_stop_loss": float(trade.get("spx_stop_loss")) if trade.get("spx_stop_loss") else None,
+            "spx_profit_target": float(trade.get("spx_profit_target")) if trade.get("spx_profit_target") else None,
+            "option_price_stop": float(trade.get("option_price_stop")) if trade.get("option_price_stop") else None,
+            "option_price_target": float(trade.get("option_price_target")) if trade.get("option_price_target") else None,
+            "target_mode": trade.get("target_mode"),
+            "breakeven_triggered": trade.get("breakeven_triggered", False),
         }
     }
     payload = json.dumps(message).encode("utf-8")
@@ -2090,6 +2099,13 @@ async def update_trade_mode(trade_id: str, request: Request):
 
     log_info(f"Trade {trade_id} mode changed to {new_mode}", "⚙️")
 
+    # Fetch updated trade and broadcast to WebSocket clients
+    updated_trade = await db_pool.fetchrow(
+        "SELECT * FROM trades WHERE id = $1",
+        trade_uuid
+    )
+    await broadcast_trade_update(dict(updated_trade))
+
     return {
         "status": "ok",
         "trade_id": trade_id,
@@ -2148,6 +2164,13 @@ async def update_trade_stop_loss(trade_id: str, request: Request):
 
     log_info(f"Trade {trade_id} stop loss changed to {new_stop_loss}% (BE cleared)", "⚙️")
 
+    # Fetch updated trade and broadcast to WebSocket clients
+    updated_trade = await db_pool.fetchrow(
+        "SELECT * FROM trades WHERE id = $1",
+        trade_uuid
+    )
+    await broadcast_trade_update(dict(updated_trade))
+
     return {
         "status": "ok",
         "trade_id": trade_id,
@@ -2204,6 +2227,13 @@ async def update_trade_profit_target(trade_id: str, request: Request):
 
     target_str = f"{new_target}%" if new_target is not None else "None"
     log_info(f"Trade {trade_id} profit target changed to {target_str}", "⚙️")
+
+    # Fetch updated trade and broadcast to WebSocket clients
+    updated_trade = await db_pool.fetchrow(
+        "SELECT * FROM trades WHERE id = $1",
+        trade_uuid
+    )
+    await broadcast_trade_update(dict(updated_trade))
 
     return {
         "status": "ok",
@@ -2273,6 +2303,13 @@ async def update_spx_profit_target(trade_id: str, request: Request):
     target_str = f"${new_target:.2f}" if new_target is not None else "runner"
     log_info(f"Trade {trade_id} SPX profit target changed to {target_str}", "⚙️")
 
+    # Fetch updated trade and broadcast to WebSocket clients
+    updated_trade = await db_pool.fetchrow(
+        "SELECT * FROM trades WHERE id = $1",
+        trade_uuid
+    )
+    await broadcast_trade_update(dict(updated_trade))
+
     return {
         "status": "ok",
         "trade_id": trade_id,
@@ -2341,6 +2378,13 @@ async def update_spx_stop_loss(trade_id: str, request: Request):
 
     log_info(f"Trade {trade_id} SPX stop loss changed to ${new_stop:.2f} (BE cleared)", "⚙️")
 
+    # Fetch updated trade and broadcast to WebSocket clients
+    updated_trade = await db_pool.fetchrow(
+        "SELECT * FROM trades WHERE id = $1",
+        trade_uuid
+    )
+    await broadcast_trade_update(dict(updated_trade))
+
     return {
         "status": "ok",
         "trade_id": trade_id,
@@ -2405,6 +2449,13 @@ async def update_option_price_stop(trade_id: str, request: Request):
     else:
         log_info(f"Trade {trade_id} option stop cleared", "⚙️")
 
+    # Fetch updated trade and broadcast to WebSocket clients
+    updated_trade = await db_pool.fetchrow(
+        "SELECT * FROM trades WHERE id = $1",
+        trade_uuid
+    )
+    await broadcast_trade_update(dict(updated_trade))
+
     return {
         "status": "ok",
         "trade_id": trade_id,
@@ -2467,6 +2518,13 @@ async def update_option_price_target(trade_id: str, request: Request):
         log_info(f"Trade {trade_id} option target set to ${new_target:.2f} (other targets cleared)", "⚙️")
     else:
         log_info(f"Trade {trade_id} option target cleared", "⚙️")
+
+    # Fetch updated trade and broadcast to WebSocket clients
+    updated_trade = await db_pool.fetchrow(
+        "SELECT * FROM trades WHERE id = $1",
+        trade_uuid
+    )
+    await broadcast_trade_update(dict(updated_trade))
 
     return {
         "status": "ok",
