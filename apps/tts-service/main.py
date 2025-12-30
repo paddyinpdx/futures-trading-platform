@@ -3900,6 +3900,21 @@ async def backtest_day(params: dict):
                     f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - tag blacklist filter ({', '.join(blacklisted_tags)})")
                 continue
 
+        # Check minimum confidence threshold
+        min_confidence = qualifier_config.get("min_confidence", 0)
+        if qualification_result.confidence < min_confidence:
+            skipped_signals.append({
+                "time": signal_time.isoformat(),
+                "direction": direction,
+                "original_confidence": qualification_result.original_confidence,
+                "qualified_confidence": qualification_result.confidence,
+                "reason": f"qualified_confidence ({qualification_result.confidence}) below minimum ({min_confidence})",
+                "tags": qualification_result.tags
+            })
+            trade_log.append(
+                f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - below min_confidence {min_confidence} (conf: {qualification_result.original_confidence} -> {qualification_result.confidence})")
+            continue
+
         if len(open_trades) >= max_open:
             continue
 

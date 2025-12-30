@@ -54,7 +54,7 @@ trading:
   # SPX price comes from option_quotes_scheduler
   price_polling:
     enabled: false
-    interval_seconds: 30
+    interval_seconds: 15
     tickers: []
     # Previously used for Schwab API polling (replaced by TradingView alerts):
     # - MES1! → Add price.pine to MES1! 30s chart in TradingView
@@ -197,6 +197,11 @@ trading:
 # Signal qualification rules
 # All alerts from the reversals indicator are processed through the signal qualifier
 signal_qualification:
+  # Minimum confidence threshold for opening trades
+  # Trades with qualified_confidence below this value will be skipped
+  # Set to 0 to disable threshold (all non-blocked signals will trade)
+  min_confidence: 50
+
   # Directional bias (based on price vs key levels)
   bias_levels: ["vwap", "poc", "settlement"]
   bias_threshold: 0.6  # 60% of levels must agree

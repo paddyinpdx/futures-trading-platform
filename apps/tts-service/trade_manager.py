@@ -871,6 +871,18 @@ class TradeManager:
             qualification_tags = qualification_result.tags
             log_info(f"Signal qualification: {raw_confidence} → {qualified_confidence}, tags: {qualification_tags}")
 
+            # Check minimum confidence threshold
+            min_confidence = self.config.get("signal_qualification", {}).get("min_confidence", 0)
+            if qualified_confidence < min_confidence:
+                log_debug(f"Signal below minimum confidence: {qualified_confidence} < {min_confidence}")
+                return {
+                    "action": "skip",
+                    "reason": f"qualified_confidence ({qualified_confidence}) below minimum ({min_confidence})",
+                    "alert_id": str(alert_id),
+                    "confidence_id": str(confidence_id),
+                    "qualification": qualification_result.to_dict()
+                }
+
         open_trades = await self.get_open_trades()
         max_trades = self.config.get("max_open_trades", 1)
         if len(open_trades) >= max_trades:
