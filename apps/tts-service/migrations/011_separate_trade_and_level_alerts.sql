@@ -70,6 +70,7 @@ COMMENT ON COLUMN level_alerts.distance IS 'Distance from level in points (posit
 
 
 -- Migrate existing trade signals from alerts table to trade_alerts
+-- Only migrate alerts with actual confidence scores (exclude informational alerts like golden/death cross)
 INSERT INTO trade_alerts (id, created_at, ticker, source, direction, confidence, price, confidence_id, message, traded)
 SELECT
     a.id,
@@ -77,15 +78,16 @@ SELECT
     a.ticker,
     COALESCE(a.source, 'PBR'),
     a.direction,
-    COALESCE(c.raw_score, 0),
+    c.raw_score,
     a.price,
     a.confidence_id,
     a.message,
     EXISTS(SELECT 1 FROM trades t WHERE t.alert_id = a.id) as traded
 FROM alerts a
-LEFT JOIN confidences c ON a.confidence_id = c.id
+INNER JOIN confidences c ON a.confidence_id = c.id  -- INNER JOIN ensures we only get alerts with confidence
 WHERE a.direction IS NOT NULL
-  AND a.price IS NOT NULL;
+  AND a.price IS NOT NULL
+  AND c.raw_score > 0;  -- Only migrate actual trade signals, not informational alerts
 
 -- Note: We don't migrate informational alerts (level proximity) since they were just mixed in
 -- The old alerts table will be kept for historical reference but new alerts go to specialized tables

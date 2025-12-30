@@ -1052,14 +1052,60 @@ async def handle_signal_alert(message: str, payload: dict) -> dict:
     if trading_engine:
         try:
             # Only process as trade signal if it has confidence (i.e., reversal signals)
-            # Informational alerts (Golden Cross, etc.) have no confidence and are just stored
+            # Informational alerts (Golden Cross, etc.) have no confidence and are stored to level_alerts
             if parsed.get("direction") and parsed.get("price") and parsed.get("confidence") is not None:
                 trade_result = await trading_engine.process_signal(alert)
                 alert_id = trade_result.get("alert_id")
             else:
-                # Just store the alert without attempting to trade
-                alert_id = await trading_engine.store_alert(alert)
-                trade_result = {"action": "stored", "reason": "informational alert", "alert_id": str(alert_id)}
+                # Store informational alert to level_alerts
+                # Extract level name from message (e.g., "Golden Cross", "Death Cross", "Settlement", etc.)
+                level_name = "unknown"
+                msg_lower = message.lower()
+
+                if "golden cross" in msg_lower:
+                    level_name = "golden_cross"
+                elif "death cross" in msg_lower:
+                    level_name = "death_cross"
+                elif "settlement" in msg_lower:
+                    level_name = "settlement"
+                elif "vwap" in msg_lower:
+                    level_name = "vwap"
+                elif "halfback" in msg_lower or "hb" in msg_lower:
+                    level_name = "halfback"
+                elif "high" in msg_lower:
+                    level_name = "high"
+                elif "low" in msg_lower:
+                    level_name = "low"
+                else:
+                    # Extract first significant word as level name
+                    words = [w for w in msg_lower.split() if len(w) > 3 and w not in ['the', 'and', 'for', 'with']]
+                    if words:
+                        level_name = words[0]
+
+                # Determine proximity type from message
+                proximity_type = "near"
+                if "cross" in msg_lower:
+                    proximity_type = "cross"
+                elif "broke" in msg_lower or "break" in msg_lower:
+                    proximity_type = "break"
+                elif "approach" in msg_lower:
+                    proximity_type = "near"
+                elif "reclaim" in msg_lower:
+                    proximity_type = "reclaim"
+
+                price = float(parsed.get("price") or 0)
+                alert_id = await trading_engine.store_level_alert(
+                    ticker=ticker,
+                    source=parsed.get("source") or "MA",
+                    level_name=level_name,
+                    level_price=price,
+                    current_price=price,
+                    distance=0.0,
+                    proximity_type=proximity_type,
+                    message=message,
+                    icons=icons
+                )
+                trade_result = {"action": "stored", "reason": "informational alert (level_alerts)", "alert_id": str(alert_id)}
         except Exception as e:
             error_msg = f"Failed to store alert: {e}"
             log_error(error_msg)

@@ -571,10 +571,11 @@ def parse_signal_alert(message: str) -> dict:
     """
     Parse signal alert from plain text message.
 
-    Expected patterns (from PB Reversals, etc.):
-    - "MES1! 5m Bullish pin bar at 6045, confidence 75"
-    - "MES approaching Settlement"
-    - "MES broke above Prior RTH High by 5 points"
+    Supports two formats:
+    1. Pipe-delimited: "PBR|MES1!|Bullish|Engulfment (75%)|6045"
+       - First segment is the source indicator acronym (PBR, MA, RVW, etc.)
+    2. Natural language: "MES1! 5m Bullish pin bar at 6045, confidence 75"
+       - Source inferred from content
 
     Args:
         message: Raw alert message
@@ -594,11 +595,30 @@ def parse_signal_alert(message: str) -> dict:
         "source": None
     }
 
-    # Extract ticker (e.g., MES1!, NQ1!, SPX, ES)
-    ticker_match = re.search(r'\b([A-Z]{2,4}\d?!?)\b', message)
-    if ticker_match:
-        # Normalize: remove exclamation mark for consistency
-        result["ticker"] = ticker_match.group(1).replace('!', '')
+    # Check if message is pipe-delimited format
+    if "|" in message:
+        parts = message.split("|")
+        if len(parts) >= 2:
+            # First segment is the source indicator acronym
+            result["source"] = parts[0].upper()
+
+            # Second segment is typically the ticker
+            ticker_part = parts[1].replace("!", "")
+            if ticker_part:
+                result["ticker"] = ticker_part
+
+            # If we have more parts, try to extract direction/confidence/price from remaining segments
+            if len(parts) > 2:
+                remaining_message = " ".join(parts[2:])
+                # Continue parsing the remaining parts below
+                message = remaining_message
+
+    # Extract ticker (e.g., MES1!, NQ1!, SPX, ES) if not already extracted
+    if not result["ticker"]:
+        ticker_match = re.search(r'\b([A-Z]{2,4}\d?!?)\b', message)
+        if ticker_match:
+            # Normalize: remove exclamation mark for consistency
+            result["ticker"] = ticker_match.group(1).replace('!', '')
 
     # Extract direction
     msg_lower = message.lower()
@@ -660,11 +680,12 @@ def parse_signal_alert(message: str) -> dict:
     if tf_match:
         result["timeframe"] = f"{tf_match.group(1)}{tf_match.group(2)[0]}"
 
-    # Determine source based on content
-    if "pb reversal" in msg_lower or result["signal_type"] in ['pin_bar', 'engulfing', 'reversal']:
-        result["source"] = "PBR"
-    elif result["signal_type"] and result["signal_type"].startswith("level_"):
-        result["source"] = "KDL"
+    # Determine source based on content (only if not already extracted from pipe-delimited format)
+    if not result["source"]:
+        if "pb reversal" in msg_lower or result["signal_type"] in ['pin_bar', 'engulfing', 'reversal']:
+            result["source"] = "PBR"
+        elif result["signal_type"] and result["signal_type"].startswith("level_"):
+            result["source"] = "KDL"
 
     return result
 
