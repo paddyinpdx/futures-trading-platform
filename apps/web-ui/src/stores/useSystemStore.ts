@@ -57,11 +57,13 @@ export const useSystemStore = create<SystemStore>((set) => ({
   },
 
   updatePrice: (ticker, price, openPrice, openPriceTimestamp) => {
-    // Only track SPX price for now
+    const now = new Date()
+
+    // Update legacy SPX tracking (for backward compatibility)
     if (ticker === 'SPX') {
       set((state) => ({
         currentPrice: price,
-        priceTimestamp: new Date(),
+        priceTimestamp: now,
         // Only update openPrice if provided (happens once per day)
         openPrice: openPrice !== undefined ? openPrice : state.openPrice,
         openPriceTimestamp: openPriceTimestamp !== undefined
@@ -69,6 +71,23 @@ export const useSystemStore = create<SystemStore>((set) => ({
           : state.openPriceTimestamp
       }))
     }
+
+    // ALSO update tickerPrices so header reflects real-time WebSocket updates
+    set((state) => {
+      const existingData = state.tickerPrices[ticker] || { current: null, reference: null, referenceType: '', timestamp: null }
+
+      return {
+        tickerPrices: {
+          ...state.tickerPrices,
+          [ticker]: {
+            current: price,
+            reference: openPrice !== undefined ? openPrice : existingData.reference,
+            referenceType: openPrice !== undefined ? 'open' : existingData.referenceType,
+            timestamp: now
+          }
+        }
+      }
+    })
   },
 
   updateTickerPrices: (tickerPrices) => {
