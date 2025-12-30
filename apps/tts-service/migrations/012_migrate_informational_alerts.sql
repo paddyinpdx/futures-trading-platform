@@ -107,6 +107,15 @@ FROM alerts a
 WHERE a.confidence_id IS NULL
   AND NOT EXISTS (
       SELECT 1 FROM level_alerts la WHERE la.id = a.id
+  )
+  -- Exclude alerts with unknown/unidentifiable source (manual TV alerts, etc.)
+  AND (
+      a.source IS NOT NULL AND a.source != '' AND a.source != 'unknown'
+      OR a.message ILIKE '%golden cross%' OR a.message ILIKE '%death cross%'
+      OR a.message ILIKE '%1m%sma%' OR a.message ILIKE '%5m%ema%'
+      OR a.message ILIKE '%daily%ema%' OR a.message ILIKE '%d ema%' OR a.message ILIKE '%d sma%'
+      OR a.message ILIKE '%settlement%' OR a.message ILIKE '%halfback%' OR a.message ILIKE '%prior rth%'
+      OR a.message ILIKE '%vwap%' OR a.message ILIKE '%poc%' OR a.message ILIKE '%vah%' OR a.message ILIKE '%val%'
   );
 
 COMMENT ON COLUMN level_alerts.source IS 'Source indicator: MA (Moving Averages), KDL (Key Daily Levels), MPL (Market Profile Levels), etc.';

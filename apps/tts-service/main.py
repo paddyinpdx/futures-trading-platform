@@ -1057,55 +1057,62 @@ async def handle_signal_alert(message: str, payload: dict) -> dict:
                 trade_result = await trading_engine.process_signal(alert)
                 alert_id = trade_result.get("alert_id")
             else:
-                # Store informational alert to level_alerts
-                # Extract level name from message (e.g., "Golden Cross", "Death Cross", "Settlement", etc.)
-                level_name = "unknown"
-                msg_lower = message.lower()
-
-                if "golden cross" in msg_lower:
-                    level_name = "golden_cross"
-                elif "death cross" in msg_lower:
-                    level_name = "death_cross"
-                elif "settlement" in msg_lower:
-                    level_name = "settlement"
-                elif "vwap" in msg_lower:
-                    level_name = "vwap"
-                elif "halfback" in msg_lower or "hb" in msg_lower:
-                    level_name = "halfback"
-                elif "high" in msg_lower:
-                    level_name = "high"
-                elif "low" in msg_lower:
-                    level_name = "low"
+                # Check if source is identifiable
+                source = parsed.get("source")
+                if not source:
+                    # Log but don't store alerts with unknown source (likely manual TV alerts)
+                    log_info(f"Skipping storage for alert with unknown source: {message}", "ℹ️")
+                    trade_result = {"action": "skipped", "reason": "unknown source (not stored)"}
                 else:
-                    # Extract first significant word as level name
-                    words = [w for w in msg_lower.split() if len(w) > 3 and w not in ['the', 'and', 'for', 'with']]
-                    if words:
-                        level_name = words[0]
+                    # Store informational alert to level_alerts
+                    # Extract level name from message (e.g., "Golden Cross", "Death Cross", "Settlement", etc.)
+                    level_name = "unknown"
+                    msg_lower = message.lower()
 
-                # Determine proximity type from message
-                proximity_type = "near"
-                if "cross" in msg_lower:
-                    proximity_type = "cross"
-                elif "broke" in msg_lower or "break" in msg_lower:
-                    proximity_type = "break"
-                elif "approach" in msg_lower:
+                    if "golden cross" in msg_lower:
+                        level_name = "golden_cross"
+                    elif "death cross" in msg_lower:
+                        level_name = "death_cross"
+                    elif "settlement" in msg_lower:
+                        level_name = "settlement"
+                    elif "vwap" in msg_lower:
+                        level_name = "vwap"
+                    elif "halfback" in msg_lower or "hb" in msg_lower:
+                        level_name = "halfback"
+                    elif "high" in msg_lower:
+                        level_name = "high"
+                    elif "low" in msg_lower:
+                        level_name = "low"
+                    else:
+                        # Extract first significant word as level name
+                        words = [w for w in msg_lower.split() if len(w) > 3 and w not in ['the', 'and', 'for', 'with']]
+                        if words:
+                            level_name = words[0]
+
+                    # Determine proximity type from message
                     proximity_type = "near"
-                elif "reclaim" in msg_lower:
-                    proximity_type = "reclaim"
+                    if "cross" in msg_lower:
+                        proximity_type = "cross"
+                    elif "broke" in msg_lower or "break" in msg_lower:
+                        proximity_type = "break"
+                    elif "approach" in msg_lower:
+                        proximity_type = "near"
+                    elif "reclaim" in msg_lower:
+                        proximity_type = "reclaim"
 
-                price = float(parsed.get("price") or 0)
-                alert_id = await trading_engine.store_level_alert(
-                    ticker=ticker,
-                    source=parsed.get("source") or "MA",
-                    level_name=level_name,
-                    level_price=price,
-                    current_price=price,
-                    distance=0.0,
-                    proximity_type=proximity_type,
-                    message=message,
-                    icons=icons
-                )
-                trade_result = {"action": "stored", "reason": "informational alert (level_alerts)", "alert_id": str(alert_id)}
+                    price = float(parsed.get("price") or 0)
+                    alert_id = await trading_engine.store_level_alert(
+                        ticker=ticker,
+                        source=source,
+                        level_name=level_name,
+                        level_price=price,
+                        current_price=price,
+                        distance=0.0,
+                        proximity_type=proximity_type,
+                        message=message,
+                        icons=icons
+                    )
+                    trade_result = {"action": "stored", "reason": "informational alert (level_alerts)", "alert_id": str(alert_id)}
         except Exception as e:
             error_msg = f"Failed to store alert: {e}"
             log_error(error_msg)
