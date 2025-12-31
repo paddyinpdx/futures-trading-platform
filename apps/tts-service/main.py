@@ -1542,7 +1542,7 @@ async def get_alert_flowchart(alert_id: str, format: str = "json"):
             UPDATE confidences
             SET qualification_trace = $1
             WHERE alert_id = $2
-        """, trace, alert_uuid)
+        """, json.dumps(trace), alert_uuid)
 
         log_info(f"Successfully regenerated and saved trace for alert {alert_id}")
 
@@ -1708,7 +1708,7 @@ async def get_confidence_flowchart(confidence_id: str, format: str = "json"):
             UPDATE confidences
             SET qualification_trace = $1
             WHERE id = $2
-        """, trace, confidence_uuid)
+        """, json.dumps(trace), confidence_uuid)
 
         log_info(f"Successfully regenerated and saved trace for confidence {confidence_id}")
 
