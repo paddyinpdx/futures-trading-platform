@@ -599,7 +599,12 @@ async def broadcast_alert_update(alert: dict):
             "price": float(alert.get("price")) if alert.get("price") else None,
             "alert_type": alert.get("alert_type", "signal"),
             "icons": alert.get("icons", "ℹ️"),
-            "timestamp": alert.get("timestamp", datetime.now()).isoformat()
+            "timestamp": alert.get("timestamp", datetime.now()).isoformat(),
+            # Include confidence scoring fields for trade alerts
+            "raw_score": alert.get("raw_score"),
+            "qualified_score": alert.get("qualified_score"),
+            "qualification_details": alert.get("qualification_details"),
+            "has_trade": alert.get("traded", False)  # Map 'traded' to 'has_trade'
         }
     }
     payload = json.dumps(message).encode("utf-8")
