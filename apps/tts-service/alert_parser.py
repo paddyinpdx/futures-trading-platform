@@ -137,14 +137,23 @@ def is_level_alert(message: str) -> bool:
     if "|" not in message:
         return False
 
-    # Extract alert type (first segment before |)
-    alert_type = message.split("|")[0].strip()
+    parts = message.split("|")
+    alert_type = parts[0].strip()
 
     # Trade alert types should NOT be treated as level alerts
     trade_alert_types = {"PBR"}  # Pattern-Based Reversal signals
 
     if alert_type in trade_alert_types:
         return False
+
+    # Check if this is a directional signal (trade alert) vs level update
+    # Trade alerts have format: SOURCE|TICKER|DIRECTION|SIGNAL|PRICE
+    # Level alerts have format: SOURCE|TICKER|LEVEL_NAME|PRICE
+    if len(parts) >= 3:
+        potential_direction = parts[2].strip().lower()
+        if potential_direction in ["bullish", "bearish", "bull", "bear"]:
+            # This is a trade alert (e.g., Golden Cross, Death Cross)
+            return False
 
     # Everything else with pipe delimiter is a level alert
     return True
