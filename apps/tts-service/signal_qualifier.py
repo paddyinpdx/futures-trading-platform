@@ -1033,12 +1033,16 @@ async def get_latest_market_conditions(db_pool, ticker: str) -> Optional[dict]:
         "momentum_state": "BearDecel",
         "volatility_percentile": 65,
         "price_deviation": 1.2,
+        "volume_surge": True,
+        "price_structure": "TrendingUp",
+        "time_multiplier": 1.2,
+        "session_progress": 45,
         "timestamp": datetime
     }
     """
-    # Use ticker directly - conditions.pine runs on the actual ticker (SPX, MES1!, etc)
-    # Don't map like we do for levels (levels use MES1! for SPX, but conditions use SPX)
-    conditions_ticker = ticker
+    # Map ticker to get real volume data from futures
+    # SPX → MES1, MNQ1 → MNQ1, etc. (use futures for accurate volume metrics)
+    conditions_ticker = map_ticker_for_levels(ticker)
 
     row = await db_pool.fetchrow("""
         SELECT

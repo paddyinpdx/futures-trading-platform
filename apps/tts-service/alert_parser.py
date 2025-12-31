@@ -520,7 +520,7 @@ def _parse_conditions_alert(ticker: str, parts: list, message: str = "") -> Opti
             return None
 
         try:
-            return {
+            result = {
                 "type": "market_conditions",
                 "ticker": ticker,
                 "opinion_score": float(metrics['opinion']),
@@ -530,6 +530,18 @@ def _parse_conditions_alert(ticker: str, parts: list, message: str = "") -> Opti
                 "price_deviation": float(metrics['price_dev']),
                 "source": "conditions-0dte"
             }
+
+            # Optional fields (new in enhanced version)
+            if 'vol_surge' in metrics:
+                result['volume_surge'] = metrics['vol_surge'] == '1'
+            if 'structure' in metrics:
+                result['price_structure'] = metrics['structure']
+            if 'time_mult' in metrics:
+                result['time_multiplier'] = float(metrics['time_mult'])
+            if 'session_pct' in metrics:
+                result['session_progress'] = int(metrics['session_pct'])
+
+            return result
         except (ValueError, KeyError) as e:
             log_warning(f"Skipping invalid COND alert values: {e}. Message: {message}")
             return None

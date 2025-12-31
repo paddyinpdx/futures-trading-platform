@@ -847,8 +847,9 @@ async def handle_data_alert(message: str) -> dict:
         try:
             await db_pool.execute("""
                 INSERT INTO market_conditions
-                (ticker, opinion_score, overextension, momentum_state, volatility_percentile, price_deviation, source)
-                VALUES ($1, $2, $3, $4, $5, $6, $7)
+                (ticker, opinion_score, overextension, momentum_state, volatility_percentile, price_deviation,
+                 volume_surge, price_structure, time_multiplier, session_progress, source)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
             """,
                 ticker,
                 parsed['opinion_score'],
@@ -856,6 +857,10 @@ async def handle_data_alert(message: str) -> dict:
                 parsed['momentum_state'],
                 parsed['volatility_percentile'],
                 parsed['price_deviation'],
+                parsed.get('volume_surge'),
+                parsed.get('price_structure'),
+                parsed.get('time_multiplier'),
+                parsed.get('session_progress'),
                 parsed['source']
             )
 
@@ -869,6 +874,10 @@ async def handle_data_alert(message: str) -> dict:
                 "momentum_state": parsed['momentum_state'],
                 "volatility_percentile": parsed['volatility_percentile'],
                 "price_deviation": parsed['price_deviation'],
+                "volume_surge": parsed.get('volume_surge'),
+                "price_structure": parsed.get('price_structure'),
+                "time_multiplier": parsed.get('time_multiplier'),
+                "session_progress": parsed.get('session_progress'),
                 "timestamp": datetime.now().isoformat()
             }
             asyncio.create_task(broadcast_conditions_update(conditions_data))

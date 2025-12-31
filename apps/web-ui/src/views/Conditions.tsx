@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { api } from '@/api/client'
 import type { Condition } from '@/api/types'
 import { cn } from '@/lib/utils'
-import { X } from 'lucide-react'
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts'
+import { X, Info } from 'lucide-react'
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as ChartTooltip, Legend, ResponsiveContainer } from 'recharts'
 
 export function Conditions() {
   const [conditions, setConditions] = useState<Condition[]>([])
@@ -310,7 +311,7 @@ export function Conditions() {
                   style={{ fontSize: '12px' }}
                 />
                 <YAxis stroke="#9CA3AF" style={{ fontSize: '12px' }} />
-                <Tooltip
+                <ChartTooltip
                   contentStyle={{
                     backgroundColor: '#1F2937',
                     border: '1px solid #374151',
@@ -425,23 +426,53 @@ export function Conditions() {
 
                 {/* Overextension */}
                 {condition.overextension !== null && (
-                  <span className="px-2.5 py-1 rounded-full bg-purple-500/20 border border-purple-500/30 text-xs font-mono font-bold whitespace-nowrap text-purple-300">
-                    OE: {condition.overextension.toFixed(1)}
-                  </span>
+                  <TooltipProvider>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <span className="px-2.5 py-1 rounded-full bg-purple-500/20 border border-purple-500/30 text-xs font-mono font-bold whitespace-nowrap text-purple-300 flex items-center gap-1 cursor-help">
+                          Overextension: {condition.overextension.toFixed(1)}
+                          <Info className="w-3 h-3" />
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipContent>
+                        <p className="max-w-xs">EMA distance in ATR units. Higher values indicate more stretched conditions (rubber band effect). >1.5 is good for reversals.</p>
+                      </TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
                 )}
 
                 {/* Volatility Percentile */}
                 {condition.volatility_percentile !== null && (
-                  <span className="px-2.5 py-1 rounded-full bg-orange-500/20 border border-orange-500/30 text-xs font-mono font-bold whitespace-nowrap text-orange-300">
-                    Vol: {condition.volatility_percentile}%
-                  </span>
+                  <TooltipProvider>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <span className="px-2.5 py-1 rounded-full bg-orange-500/20 border border-orange-500/30 text-xs font-mono font-bold whitespace-nowrap text-orange-300 flex items-center gap-1 cursor-help">
+                          Volatility: {condition.volatility_percentile}%
+                          <Info className="w-3 h-3" />
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipContent>
+                        <p className="max-w-xs">ATR percentile ranking (0-100%). Higher volatility needed for 0DTE to pay. >60% is excellent, <25% blocks trades.</p>
+                      </TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
                 )}
 
                 {/* Price Deviation */}
                 {condition.price_deviation !== null && (
-                  <span className="px-2.5 py-1 rounded-full bg-cyan-500/20 border border-cyan-500/30 text-xs font-mono font-bold whitespace-nowrap text-cyan-300">
-                    Dev: {condition.price_deviation.toFixed(1)}
-                  </span>
+                  <TooltipProvider>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <span className="px-2.5 py-1 rounded-full bg-cyan-500/20 border border-cyan-500/30 text-xs font-mono font-bold whitespace-nowrap text-cyan-300 flex items-center gap-1 cursor-help">
+                          Price Deviation: {condition.price_deviation.toFixed(1)}
+                          <Info className="w-3 h-3" />
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipContent>
+                        <p className="max-w-xs">Price distance from fast EMA in ATR units. Shows how far price has strayed from mean. >1.5 suggests snap-back potential.</p>
+                      </TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
                 )}
 
                 {/* Volume Surge */}
