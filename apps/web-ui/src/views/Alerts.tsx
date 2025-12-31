@@ -64,16 +64,16 @@ export function Alerts() {
 
   const selectedVersionData = indicatorVersions.find((v) => v.indicator_version === selectedVersion)
 
-  // Split alerts into two groups: with raw_score > 0 (tradeable) and others (informational)
-  // Exclude manual trades (alert_type === 'manual') from both sections
+  // Split alerts into trade alerts and level alerts
+  // Trade alerts: actionable signals with confidence scores
+  // Level alerts: informational proximity alerts (approaching levels, etc.)
   const tradeableAlerts = alerts.filter((alert) =>
     alert.raw_score != null &&
     alert.raw_score > 0 &&
     alert.alert_type !== 'manual'
   )
-  const informationalAlerts = alerts.filter((alert) =>
-    (alert.raw_score == null || alert.raw_score === 0) &&
-    alert.alert_type !== 'manual'
+  const levelAlerts = alerts.filter((alert) =>
+    alert.alert_type === 'level'
   )
 
   // Filter tradeable alerts (with all filters)
@@ -101,8 +101,8 @@ export function Alerts() {
     return true
   })
 
-  // Filter informational alerts (only search filter)
-  const filteredInformationalAlerts = informationalAlerts.filter((alert) => {
+  // Filter level alerts (only search filter)
+  const filteredLevelAlerts = levelAlerts.filter((alert) => {
     // Apply search filter
     if (informationalSearchText) {
       const searchLower = informationalSearchText.toLowerCase()
@@ -286,13 +286,13 @@ export function Alerts() {
         )}
       </div>
 
-      {/* SECTION 2: Other Alerts */}
+      {/* SECTION 2: Level Alerts */}
       <div className="space-y-4 border-t pt-6">
         <h3 className="text-xl font-semibold">
-          {hasDateRange ? 'Historical' : "Today's"} Other Alerts
+          {hasDateRange ? 'Historical' : "Today's"} Level Alerts
         </h3>
 
-        {/* Filter Row for Other Alerts (just search) */}
+        {/* Filter Row for Level Alerts (just search) */}
         <div className="flex items-center gap-4">
           <div className="relative w-64">
             <input
@@ -314,28 +314,28 @@ export function Alerts() {
           </div>
         </div>
 
-        {/* Other Alerts List */}
+        {/* Level Alerts List */}
         {loading && alerts.length === 0 ? (
           <Card>
             <CardContent className="flex items-center justify-center h-32">
               <p className="text-muted-foreground">Loading alerts...</p>
             </CardContent>
           </Card>
-        ) : filteredInformationalAlerts.length === 0 ? (
+        ) : filteredLevelAlerts.length === 0 ? (
           <Card>
             <CardContent className="flex flex-col items-center justify-center h-32 gap-2">
               <p className="text-lg text-muted-foreground text-center">
                 {informationalSearchText.trim() !== ''
-                  ? 'No other alerts match your search'
+                  ? 'No level alerts match your search'
                   : hasDateRange
-                  ? 'No other alerts from your selected date range'
-                  : 'There are no other alerts (yet) today.'}
+                  ? 'No level alerts from your selected date range'
+                  : 'There are no level alerts (yet) today.'}
               </p>
             </CardContent>
           </Card>
         ) : (
           <div className="space-y-2">
-            {filteredInformationalAlerts.map((alert) => (
+            {filteredLevelAlerts.map((alert) => (
               <AlertCard key={alert.id} alert={alert} />
             ))}
           </div>

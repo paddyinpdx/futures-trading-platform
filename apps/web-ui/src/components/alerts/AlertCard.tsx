@@ -252,15 +252,15 @@ export function AlertCard({ alert }: AlertCardProps) {
         />
       )}
 
-      {/* Trade Triggered Badge */}
+      {/* Trade Badge */}
       {alert.has_trade && (
         <span className="px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 text-xs font-bold whitespace-nowrap">
-          ✓ Trade Triggered
+          ✓ Trade
         </span>
       )}
 
       {/* Price Badge */}
-      {alert.price !== null && (
+      {alert.price != null && (
         <span className="px-2.5 py-1 rounded-full bg-indigo-500/20 text-white border border-indigo-500/30 text-xs font-mono font-bold whitespace-nowrap">
           ${alert.price.toFixed(2)}
         </span>

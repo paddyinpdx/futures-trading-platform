@@ -43,21 +43,40 @@ export const useAlertsStore = create<AlertsStore>((set, get) => ({
   fetchAlerts: async (startDate?: string, endDate?: string) => {
     set({ loading: true, error: null })
     try {
-      // Set date range if provided, otherwise default to today
+      // If no dates provided, default to today in user's local timezone
+      let actualStartDate = startDate
+      let actualEndDate = endDate
+
+      if (!startDate && !endDate) {
+        // Calculate today's date in user's local timezone
+        const today = new Date()
+        const year = today.getFullYear()
+        const month = String(today.getMonth() + 1).padStart(2, '0')
+        const day = String(today.getDate()).padStart(2, '0')
+        const todayStr = `${year}-${month}-${day}`
+
+        actualStartDate = todayStr
+        actualEndDate = todayStr
+      }
+
+      // Set date range for UI display
       const dateRange = startDate && endDate ? { start: startDate, end: endDate } : null
       set({ dateRange })
 
-      // Fetch alerts - backend will filter by date if provided
+      // Fetch both trade and level alerts with date parameters
       const limit = dateRange ? 500 : 100
-      const alerts = await api.getAlerts(limit, 0, undefined, startDate, endDate)
+      const [tradeAlerts, levelAlerts] = await Promise.all([
+        api.getAlerts(limit, 0, 'trade', actualStartDate, actualEndDate),
+        api.getAlerts(limit, 0, 'level', actualStartDate, actualEndDate),
+      ])
+
+      // Combine and sort by timestamp (newest first)
+      const allAlerts = [...tradeAlerts, ...levelAlerts].sort((a, b) =>
+        new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+      )
 
       // Filter out unwanted system alerts
-      let filteredAlerts = alerts.filter(shouldShowAlert)
-
-      // If no date range specified, filter to today only (client-side for backwards compatibility)
-      if (!dateRange) {
-        filteredAlerts = filteredAlerts.filter((alert) => isToday(alert.timestamp))
-      }
+      const filteredAlerts = allAlerts.filter(shouldShowAlert)
 
       set({ alerts: filteredAlerts, loading: false })
     } catch (error) {

@@ -87,7 +87,7 @@ trading:
   # mock_rth_start_time: 1930
 
   # Default management mode (can be overridden per-trade)
-  default_mode: "trailing"
+  default_mode: "runner"
 
   # Management modes
   modes:
@@ -200,7 +200,7 @@ signal_qualification:
   # Minimum confidence threshold for opening trades
   # Trades with qualified_confidence below this value will be skipped
   # Set to 0 to disable threshold (all non-blocked signals will trade)
-  min_confidence: 50
+  min_confidence: 65
 
   # Directional bias (based on price vs key levels)
   bias_levels: ["vwap", "poc", "settlement"]

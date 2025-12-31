@@ -1565,8 +1565,18 @@ async def get_alert_flowchart(alert_id: str, format: str = "json"):
         # Add node definitions
         for node in nodes:
             node_id = node["id"]
-            # Replace \n with <br/> for line breaks and escape quotes
-            label = node["label"].replace('\\n', '<br/>').replace('"', '\\"')
+            # Replace newlines (both actual and literal \n) with <br/> and escape special Mermaid characters
+            label = (node["label"]
+                .replace('\\n', '<br/>')  # Replace literal \n strings first
+                .replace('\n', '<br/>')   # Replace actual newline characters
+                .replace('"', '\\"')
+                .replace('[', '&#91;')
+                .replace(']', '&#93;')
+                .replace('(', '&#40;')
+                .replace(')', '&#41;')
+                .replace('{', '&#123;')
+                .replace('}', '&#125;')
+            )
 
             # Choose node shape based on type
             if node["type"] == "start" or node["type"] == "end":
@@ -1736,8 +1746,18 @@ async def get_confidence_flowchart(confidence_id: str, format: str = "json"):
         # Add node definitions
         for node in nodes:
             node_id = node["id"]
-            # Replace \n with <br/> for line breaks and escape quotes
-            label = node["label"].replace('\\n', '<br/>').replace('"', '\\"')
+            # Replace newlines (both actual and literal \n) with <br/> and escape special Mermaid characters
+            label = (node["label"]
+                .replace('\\n', '<br/>')  # Replace literal \n strings first
+                .replace('\n', '<br/>')   # Replace actual newline characters
+                .replace('"', '\\"')
+                .replace('[', '&#91;')
+                .replace(']', '&#93;')
+                .replace('(', '&#40;')
+                .replace(')', '&#41;')
+                .replace('{', '&#123;')
+                .replace('}', '&#125;')
+            )
 
             # Choose node shape based on type
             if node["type"] == "start" or node["type"] == "end":
@@ -1881,7 +1901,19 @@ async def get_alerts(
     params.extend([limit, offset])
 
     alerts = await db_pool.fetch(query, *params)
-    return [dict(a) for a in alerts]
+
+    # Format response, mapping database field names to frontend expectations
+    result = []
+    for alert in alerts:
+        alert_dict = dict(alert)
+        # Map 'traded' to 'has_trade' for frontend compatibility
+        if 'traded' in alert_dict:
+            alert_dict['has_trade'] = alert_dict.pop('traded')
+        # Add alert_type field to identify the type of alert
+        alert_dict['alert_type'] = alert_type
+        result.append(alert_dict)
+
+    return result
 
 
 @app.get("/alerts/indicator-versions", tags=["Alerts"])
