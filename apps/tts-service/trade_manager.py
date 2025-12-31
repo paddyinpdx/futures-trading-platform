@@ -651,11 +651,14 @@ class TradeManager:
             "directional_bias": qualification_result.directional_bias
         }
 
+        # Extract flowchart trace if available
+        flowchart_trace = qualification_result.flowchart_trace
+
         row = await self.db.fetchrow("""
-            INSERT INTO confidences (alert_id, raw_score, qualified_score, qualification_details)
-            VALUES ($1, $2, $3, $4)
+            INSERT INTO confidences (alert_id, raw_score, qualified_score, qualification_details, qualification_trace)
+            VALUES ($1, $2, $3, $4, $5)
             RETURNING id
-        """, alert_id, raw_score, qualified_score, json.dumps(details))
+        """, alert_id, raw_score, qualified_score, json.dumps(details), json.dumps(flowchart_trace) if flowchart_trace else None)
 
         return row["id"]
 

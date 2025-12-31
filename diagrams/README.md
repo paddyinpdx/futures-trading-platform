@@ -1,96 +1,66 @@
 # Keryx Architecture Diagrams
 
-This directory contains C4 model architectural diagrams for the Keryx trading system.
+This directory contains architecture and process flow diagrams for the Keryx trading system.
 
-## Diagrams
+## Signal Qualification Sequence Diagram
 
-1. **c4-context.puml** - System Context diagram showing Keryx and external systems
-2. **c4-container.puml** - Container diagram showing major components (web-ui, tts-service, postgres, etc.)
-3. **c4-component.puml** - Component diagram showing internal structure of the TTS Service
+**File:** `signal-qualification-sequence.puml`
 
-## Viewing the Diagrams
+A detailed PlantUML sequence diagram showing the complete signal qualification pipeline from TradingView webhook to trade execution or rejection.
 
-### Online Viewers
+### What it shows:
 
-1. **PlantUML Online Server**
-   - Go to: http://www.plantuml.com/plantuml/uml/
-   - Paste the diagram code
-   - View rendered diagram
+1. **Signal Reception**: Webhook from TradingView → parsing → TradeManager
+2. **Pre-Qualification Data Gathering**: Fetching levels, FVG zones, market conditions from database
+3. **7-Stage Qualification Pipeline**:
+   - Stage 1: Directional Bias (price vs VWAP/POC/Settlement)
+   - Stage 2: Support/Resistance Proximity (distance-based adjustments)
+   - Stage 3: Confluence Scoring (multiple levels nearby = stronger zone)
+   - Stage 3.5: Market Conditions (blockers + boosters)
+   - Stage 4: FVG Zone Check (fair value gap alignment)
+   - Stage 5: Time-Based Adjustments (power hour, doldrums, etc.)
+   - Stage 6: Custom Rules (user-configurable conditions)
+   - Stage 7: Final Gating (hard rejections)
+4. **Flowchart Trace Building**: Every decision tracked in real-time for visualization
+5. **Trade Execution/Storage**: Final result stored with complete audit trail
 
-2. **PlantText**
-   - Go to: https://www.planttext.com/
-   - Paste the diagram code
-   - Click "Refresh"
+### How to view:
 
-### Local Rendering
+#### Option 1: Online PlantUML Editor
+1. Go to https://www.plantuml.com/plantuml/uml/
+2. Copy/paste the contents of `signal-qualification-sequence.puml`
+3. View the rendered diagram
 
-#### VS Code Extension
-1. Install "PlantUML" extension by jebbs
-2. Open any `.puml` file
-3. Press `Alt+D` to preview
+#### Option 2: VS Code Extension
+1. Install the "PlantUML" extension in VS Code
+2. Open `signal-qualification-sequence.puml`
+3. Press `Alt+D` (or `Option+D` on Mac) to preview
 
-#### Command Line (requires PlantUML and Graphviz)
+#### Option 3: Command Line (requires PlantUML)
 ```bash
-# Install PlantUML
-brew install plantuml graphviz  # macOS
-# or
-sudo apt-get install plantuml graphviz  # Linux
+# Install PlantUML (requires Java)
+brew install plantuml
 
 # Generate PNG
-plantuml c4-context.puml
-plantuml c4-container.puml
-plantuml c4-component.puml
+plantuml signal-qualification-sequence.puml
 
-# Generate SVG (scalable)
-plantuml -tsvg c4-context.puml
-plantuml -tsvg c4-container.puml
-plantuml -tsvg c4-component.puml
+# Generate SVG (better for zooming)
+plantuml -tsvg signal-qualification-sequence.puml
 ```
 
-#### Docker
-```bash
-docker run --rm -v $(pwd):/data plantuml/plantuml -tsvg /data/*.puml
-```
+## Comparison: Static vs Dynamic Flowcharts
 
-### IntelliJ IDEA / PyCharm
-1. Install "PlantUML Integration" plugin
-2. Right-click `.puml` file → "Open PlantUML Diagram"
+### Static Sequence Diagram (this file)
+- **Purpose**: Understanding the overall architecture and flow
+- **Audience**: Developers, system designers
+- **Shows**: All possible paths, interactions between components, method calls
+- **Use case**: Learning the system, debugging, architectural changes
 
-## C4 Model Levels
+### Dynamic Flowcharts (per-signal)
+- **Purpose**: Understanding why a specific signal was accepted/rejected
+- **Audience**: Traders, analysts, debugging specific trade decisions
+- **Shows**: The exact path this specific signal took, with actual values
+- **Use case**: "Why didn't this signal trade?", "Why was confidence adjusted from 60 to 45?"
+- **Access**: `/confidences/{id}/flowchart` API endpoint, viewable in web UI
 
-- **Level 1 (Context)**: System in its environment, external actors and systems
-- **Level 2 (Container)**: High-level technology choices and communication patterns
-- **Level 3 (Component)**: Internal structure of the TTS Service container
-- **Level 4 (Code)**: Not included - code-level details visible in source
-
-## Architecture Overview
-
-### Context Level
-Keryx integrates with:
-- TradingView (signal source)
-- Schwab API (quotes and execution)
-- ThetaData API (historical data)
-- Trader (human operator)
-
-### Container Level
-- **Web UI**: React dashboard for monitoring and manual trading
-- **TTS Service**: Python/FastAPI backend with trading engine
-- **PostgreSQL**: Persistent storage for all trading data
-- **WebSocket Server**: Real-time push updates
-
-### Component Level (TTS Service)
-Key components:
-- **Trade Manager**: Core trading logic
-- **Signal Qualifier**: Market context analysis
-- **Schwab Client**: API integration
-- **Schedulers**: Background tasks (quotes, monitoring, positions)
-- **REST API**: HTTP endpoints for UI
-- **WebSocket Broadcaster**: Real-time updates
-
-## Updating Diagrams
-
-When the architecture changes, update the relevant `.puml` files and regenerate the images.
-
-## Documentation
-
-For more about the C4 model: https://c4model.com/
+Both are complementary - the sequence diagram shows the "what can happen", while the per-signal flowcharts show "what actually happened".

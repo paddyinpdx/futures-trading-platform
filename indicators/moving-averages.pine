@@ -9,6 +9,7 @@ indicator_version = input.string("v1.0", "Indicator Version", group="Settings",
     tooltip="Version tag for this indicator configuration")
 
 var input_show_1m_50sma = input.bool(false, "Show 1m 50 SMA")
+var slope_sensitivity = input.float(defval=0.05, title="Slope Sensitivity (for flat)", minval=0.0)
 
 var sma_1m_50_color = color.new(color.aqua, 0)
 var ema_5m_8_color = color.new(color.green, 0)
@@ -57,7 +58,6 @@ sma_1m_200 = request.security(syminfo.tickerid, '1', ta.sma(close, 200), barmerg
 // Otherwise, it's considered flat (or very close to flat)
 
 // Calculate the difference between current SMA and previous SMA
-slope_sensitivity = input.float(defval=0.05, title="Slope Sensitivity (for flat)", minval=0.0)
 sma_1m_200_diff = sma_1m_200 - sma_1m_200[1]
 
 // Determine the color based on the slope
@@ -98,13 +98,13 @@ var bar_index_last_death_cross = 0
 golden_cross = ta.crossover(ema_5m_8, ema_5m_21)
 if golden_cross == true
     bar_index_last_golden_cross := bar_index
-    alert(utils.getAlertText("Bullish", "Golden Cross", close), alert.freq_once_per_bar)
+    alert("MA|" + syminfo.ticker + "|bullish|Golden Cross|" + str.tostring(close), alert.freq_once_per_bar)
 
 // Check for Death Cross (Fast SMA crosses below Slow SMA)
 death_cross = ta.crossunder(ema_5m_8, ema_5m_21)
 if death_cross == true
     bar_index_last_death_cross := bar_index
-    alert(utils.getAlertText("Bearish", "Death Cross", close), alert.freq_once_per_bar)
+    alert("MA|" + syminfo.ticker + "|bearish|Death Cross|" + str.tostring(close), alert.freq_once_per_bar)
 
 crossover_yval = (ema_5m_8 + ema_5m_21) / 2
 
