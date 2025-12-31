@@ -33,7 +33,7 @@ from notify import notify
 from schwab_auth import router as schwab_router
 from schwab_client import SchwabClient
 from trade_manager import TradeManager
-from alert_parser import is_data_alert, parse_data_alert, parse_signal_alert, extract_price_from_message, DEFAULT_LEVEL_NAMES
+from alert_parser import is_level_alert, parse_level_alert, parse_trade_alert, extract_price_from_message, DEFAULT_LEVEL_NAMES
 from signal_qualifier import SignalQualifier
 from pnl_calculator import calculate_pnl
 from exit_checker import check_exit_conditions
@@ -743,10 +743,10 @@ async def receive_tradingview_alert(request: Request):
         return {"status": "error", "message": "No message provided"}
 
     # Route based on message type
-    if is_data_alert(message):
-        return await handle_data_alert(message)
+    if is_level_alert(message):
+        return await handle_level_alert(message)
     else:
-        return await handle_signal_alert(message, payload)
+        return await handle_trade_alert(message, payload)
 
 
 # --- Announcement Endpoint (no database storage) ---
@@ -777,9 +777,9 @@ async def announce(request: Request):
 
 
 """
-Updated handle_data_alert() for main.py
+Updated handle_level_alert() for main.py
 
-Replace the existing handle_data_alert function with this version.
+Replace the existing handle_level_alert function with this version.
 It adds handlers for:
 - "level" type (MA, RVW, DVW single-level updates)
 - "price" type (SPX price updates for trade management)
@@ -787,15 +787,15 @@ It adds handlers for:
 """
 
 
-async def handle_data_alert(message: str) -> dict:
-    """Handle data alert (levels, zones, prices) - no TTS."""
+async def handle_level_alert(message: str) -> dict:
+    """Handle level alert (levels, zones, prices) - no TTS."""
     global spx_open_price_cache, spx_open_price_date, spx_open_price_timestamp
 
     log_debug(f"DEBUG raw message: {message}")
-    parsed = parse_data_alert(message, config.get("level_names", DEFAULT_LEVEL_NAMES))
+    parsed = parse_level_alert(message, config.get("level_names", DEFAULT_LEVEL_NAMES))
 
     if not parsed:
-        return {"status": "ok", "type": "data", "error": "parse failed"}
+        return {"status": "ok", "type": "level", "error": "parse failed"}
 
     source = parsed.get("source", "unknown")
     ticker = parsed.get("ticker", "unknown")
@@ -1052,10 +1052,10 @@ def format_alert_for_voice(parsed: dict) -> str:
     return message
 
 
-async def handle_signal_alert(message: str, payload: dict) -> dict:
-    """Handle signal alert - TTS + potential trade."""
-    # Parse signal
-    parsed = parse_signal_alert(message)
+async def handle_trade_alert(message: str, payload: dict) -> dict:
+    """Handle trade alert - TTS + potential trade."""
+    # Parse trade alert
+    parsed = parse_trade_alert(message)
 
     # Override with payload values if present
     if payload.get("ticker"):
@@ -1940,6 +1940,35 @@ async def get_conditions(ticker: str = "SPX", limit: int = 100):
     """
     conditions = await db_pool.fetch(query, ticker, limit)
     return [dict(c) for c in conditions]
+
+
+@app.get("/conditions/criteria", tags=["Conditions"])
+async def get_conditions_criteria():
+    """
+    Get the "good for trading" criteria from signal_qualification config.
+    Single source of truth for condition thresholds used in qualification logic.
+    """
+    qual_config = config.get("signal_qualification", {})
+    conditions_config = qual_config.get("conditions", {})
+
+    return {
+        "volatility": {
+            "min_percentile": conditions_config.get("min_volatility_percentile", 25),
+            "excellent_threshold": 60  # Hardcoded in comments/docs as "excellent"
+        },
+        "overextension": {
+            "high_threshold": 1.5,    # From overextension_boost.high
+            "extreme_threshold": 2.0   # From overextension_boost.extreme
+        },
+        "opinion_score": {
+            "prime_threshold": 8.0,       # From opinion_boost.prime
+            "developing_threshold": 6.0,  # From opinion_boost.developing
+            "weak_threshold": 4.0         # From opinion_boost.weak
+        },
+        "price_deviation": {
+            "significant_threshold": 1.5  # Referenced in tooltips as "significant"
+        }
+    }
 
 
 @app.post("/trades/from-alert/{alert_id}", tags=["Trading"])

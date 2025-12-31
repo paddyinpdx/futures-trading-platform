@@ -2,8 +2,8 @@
 Alert Parser for Keryx
 
 Parses incoming TradingView webhook alerts:
-- Data alerts (pipe-delimited): KDL|..., MPL|..., MA|..., etc.
-- Signal alerts (plain text): Human-readable trade signals
+- Level alerts (pipe-delimited): KDL|..., MPL|..., MA|..., etc.
+- Trade alerts (plain text): Human-readable trade signals
 
 Alert Prefixes:
 - KDL: Key Daily Levels (prior day OHLC, overnight H/L, etc.)
@@ -127,14 +127,32 @@ VALID_TIMEFRAMES = {
 }
 
 
-def is_data_alert(message: str) -> bool:
-    """Check if message is a pipe-delimited data alert."""
-    return "|" in message
-
-
-def parse_data_alert(message: str, level_names: dict = None) -> Optional[dict]:
+def is_level_alert(message: str) -> bool:
     """
-    Parse pipe-delimited data alert.
+    Check if message is a pipe-delimited level alert (not a trade alert).
+
+    Trade alerts use pipe format too (e.g., PBR|SPX|bearish|pattern|price)
+    but should be routed to parse_trade_alert() instead.
+    """
+    if "|" not in message:
+        return False
+
+    # Extract alert type (first segment before |)
+    alert_type = message.split("|")[0].strip()
+
+    # Trade alert types should NOT be treated as level alerts
+    trade_alert_types = {"PBR"}  # Pattern-Based Reversal signals
+
+    if alert_type in trade_alert_types:
+        return False
+
+    # Everything else with pipe delimiter is a level alert
+    return True
+
+
+def parse_level_alert(message: str, level_names: dict = None) -> Optional[dict]:
+    """
+    Parse pipe-delimited level alert.
 
     Formats:
     - KDL|MES1!|sett:6050|ph:6075|...     (Key Daily Levels)
@@ -162,7 +180,7 @@ def parse_data_alert(message: str, level_names: dict = None) -> Optional[dict]:
     parts = message.split("|")
 
     if len(parts) < 2:
-        log_warning(f"Skipping invalid data alert format. Message: {message}")
+        log_warning(f"Skipping invalid level alert format. Message: {message}")
         return None
 
     alert_type = parts[0].upper()
@@ -223,7 +241,7 @@ def parse_data_alert(message: str, level_names: dict = None) -> Optional[dict]:
             result["source"] = "CAG"
 
     else:
-        log_warning(f"Skipping unknown data alert type: {alert_type}. Message: {message}")
+        log_warning(f"Skipping unknown level alert type: {alert_type}. Message: {message}")
         return None
 
     # Extract source override if present in message
@@ -378,12 +396,23 @@ def _parse_ma_alert(ticker: str, parts: list, message: str = "") -> Optional[dic
     """
     Parse MA (Moving Average) alert.
 
-    Format: MA|MES1!|5m8EMA|6048.75
+    Two formats supported:
+    1. Level update: MA|MES1!|5m8EMA|6048.75
+    2. Approach alert: MA|SPX||approaching 8d EMA|6885
     """
     if len(parts) < 2:
         log_warning(f"Skipping invalid MA alert: missing parts. Message: {message}")
         return None
 
+    # Check if this is an approach alert (format: ||approaching...)
+    # parts[0] will be empty string (direction field) for approach alerts
+    if parts[0] == "" or (parts[0] and "approaching" in parts[0].lower()):
+        # This is an approach alert, not a level update
+        # These are more like signal alerts - skip for now
+        log_debug(f"Skipping MA approach alert (not a level update): {message}")
+        return None
+
+    # Standard level update format
     try:
         ma_name = parts[0]  # e.g., "5m8EMA", "D21EMA"
         price = float(parts[1])
@@ -408,12 +437,23 @@ def _parse_rvw_alert(ticker: str, parts: list, message: str = "") -> Optional[di
     """
     Parse RVW (Rolling VWAP) alert.
 
-    Format: RVW|MES1!|D|6045.25
+    Two formats supported:
+    1. Level update: RVW|MES1!|D|6045.25
+    2. Approach alert: RVW|SPX||approaching Daily VWAP|6045
     """
     if len(parts) < 2:
         log_warning(f"Skipping invalid RVW alert: missing parts. Message: {message}")
         return None
 
+    # Check if this is an approach alert (format: ||approaching...)
+    # parts[0] will be empty string (direction field) for approach alerts
+    if parts[0] == "" or (parts[0] and "approaching" in parts[0].lower()):
+        # This is an approach alert, not a level update
+        # These are more like signal alerts - skip for now
+        log_debug(f"Skipping RVW approach alert (not a level update): {message}")
+        return None
+
+    # Standard level update format
     try:
         period = parts[0]  # e.g., "D", "W", "M", "Q", "Y", "D+1", "D-2"
         price = float(parts[1])
@@ -441,12 +481,23 @@ def _parse_dvw_alert(ticker: str, parts: list, message: str = "") -> Optional[di
     """
     Parse DVW (Daily VWAP 1-3 day) alert.
 
-    Format: DVW|MES1!|2D|6042.75
+    Two formats supported:
+    1. Level update: DVW|MES1!|2D|6042.75
+    2. Approach alert: DVW|SPX||approaching 2d VWAP|6042
     """
     if len(parts) < 2:
         log_warning(f"Skipping invalid DVW alert: missing parts. Message: {message}")
         return None
 
+    # Check if this is an approach alert (format: ||approaching...)
+    # parts[0] will be empty string (direction field) for approach alerts
+    if parts[0] == "" or (parts[0] and "approaching" in parts[0].lower()):
+        # This is an approach alert, not a level update
+        # These are more like signal alerts - skip for now
+        log_debug(f"Skipping DVW approach alert (not a level update): {message}")
+        return None
+
+    # Standard level update format
     try:
         period = parts[0]  # e.g., "1D", "2D", "3D"
         price = float(parts[1])
@@ -580,9 +631,9 @@ def _parse_conditions_alert(ticker: str, parts: list, message: str = "") -> Opti
     }
 
 
-def parse_signal_alert(message: str) -> dict:
+def parse_trade_alert(message: str) -> dict:
     """
-    Parse signal alert from plain text message.
+    Parse trade alert from plain text message.
 
     Supports two formats:
     1. Pipe-delimited: "PBR|MES1!|Bullish|Engulfment (75%)|6045"
@@ -594,7 +645,7 @@ def parse_signal_alert(message: str) -> dict:
         message: Raw alert message
 
     Returns:
-        Parsed signal dict
+        Parsed trade alert dict
     """
     result = {
         "type": "signal",
@@ -743,96 +794,96 @@ if __name__ == "__main__":
     log_info("=== KDL/MPL Tests (batch key:value format) ===")
 
     test_kdl = "KDL|MES1!|sett:6050|ph:6075|pl:5980|phb:6027"
-    result = parse_data_alert(test_kdl)
+    result = parse_level_alert(test_kdl)
     log_info(f"KDL: {result}")
 
     test_mpl = "MPL|MES1!|poc:6045|vah:6060|val:6030"
-    result = parse_data_alert(test_mpl)
+    result = parse_level_alert(test_mpl)
     log_info(f"MPL: {result}")
 
     log_info("\n=== Legacy Format Tests ===")
 
     test_static = "STATIC|MES1!|sett:6050|ph:6075|pl:5980"
-    result = parse_data_alert(test_static)
+    result = parse_level_alert(test_static)
     log_info(f"STATIC: {result}")
 
     test_dynamic = "DYNAMIC|MES1!|price:6045|vwap:6048|dhb:6042"
-    result = parse_data_alert(test_dynamic)
+    result = parse_level_alert(test_dynamic)
     log_info(f"DYNAMIC: {result}")
 
     log_info("\n=== FVG Tests (zone format) ===")
 
     test_fvg_bull = "FVG|MES1!|bull|6050|6045"
-    result = parse_data_alert(test_fvg_bull)
+    result = parse_level_alert(test_fvg_bull)
     log_info(f"FVG Bull: {result}")
 
     test_fvg_bear = "FVG|MES1!|bear|6080|6075"
-    result = parse_data_alert(test_fvg_bear)
+    result = parse_level_alert(test_fvg_bear)
     log_info(f"FVG Bear: {result}")
 
     log_info("\n=== FVGBATCH Tests ===")
 
     test_fvg_batch = "FVGBATCH|MES1!|bull|6045|6040;bear|6080|6075;bear|6090|6085"
-    result = parse_data_alert(test_fvg_batch)
+    result = parse_level_alert(test_fvg_batch)
     log_info(f"FVGBATCH: {result}")
 
     log_info("\n=== MA Tests (single level format) ===")
 
     test_ma = "MA|MES1!|5m8EMA|6048.75"
-    result = parse_data_alert(test_ma)
+    result = parse_level_alert(test_ma)
     log_info(f"MA 5m8EMA: {result}")
 
     test_ma_daily = "MA|MES1!|D21EMA|6100.50"
-    result = parse_data_alert(test_ma_daily)
+    result = parse_level_alert(test_ma_daily)
     log_info(f"MA D21EMA: {result}")
 
     log_info("\n=== RVW Tests (Rolling VWAP) ===")
 
     test_rvw_d = "RVW|MES1!|D|6045.25"
-    result = parse_data_alert(test_rvw_d)
+    result = parse_level_alert(test_rvw_d)
     log_info(f"RVW Daily: {result}")
 
     test_rvw_w = "RVW|MES1!|W|6030.00"
-    result = parse_data_alert(test_rvw_w)
+    result = parse_level_alert(test_rvw_w)
     log_info(f"RVW Weekly: {result}")
 
     test_rvw_dev = "RVW|MES1!|D+2|6075.00"
-    result = parse_data_alert(test_rvw_dev)
+    result = parse_level_alert(test_rvw_dev)
     log_info(f"RVW +2σ: {result}")
 
     test_rvw_dev_neg = "RVW|MES1!|D-1|6020.00"
-    result = parse_data_alert(test_rvw_dev_neg)
+    result = parse_level_alert(test_rvw_dev_neg)
     log_info(f"RVW -1σ: {result}")
 
     log_info("\n=== DVW Tests (Daily VWAP 1-3 day) ===")
 
     test_dvw_1d = "DVW|MES1!|1D|6045.00"
-    result = parse_data_alert(test_dvw_1d)
+    result = parse_level_alert(test_dvw_1d)
     log_info(f"DVW 1-Day: {result}")
 
     test_dvw_2d = "DVW|MES1!|2D|6042.75"
-    result = parse_data_alert(test_dvw_2d)
+    result = parse_level_alert(test_dvw_2d)
     log_info(f"DVW 2-Day: {result}")
 
     log_info("\n=== PRICE Tests (trade management) ===")
 
     test_price_1m = "PRICE|SPX|1m|6045.25"
-    result = parse_data_alert(test_price_1m)
+    result = parse_level_alert(test_price_1m)
     log_info(f"PRICE 1m: {result}")
 
     test_price_5m = "PRICE|SPX|5m|6048.00"
-    result = parse_data_alert(test_price_5m)
+    result = parse_level_alert(test_price_5m)
     log_info(f"PRICE 5m: {result}")
 
-    log_info("\n=== Signal Alert Tests ===")
-    
-    test_signals = [
+    log_info("\n=== Trade Alert Tests ===")
+
+    test_trades = [
         "MES1! 5m Bullish pin bar at 6045, confidence 75",
         "MES1! approaching Settlement",
         "MES1! broke above Prior RTH High by 5 points",
         "NQ1! 15m Bearish engulfing at 21500, confidence 82",
     ]
-    
-    for sig in test_signals:
-        result = parse_signal_alert(sig)
-        log_info(f"Signal: {result}")
+
+    for trade in test_trades:
+        result = parse_trade_alert(trade)
+        log_info(f"Trade: {result}")
