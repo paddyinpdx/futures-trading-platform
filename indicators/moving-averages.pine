@@ -1,6 +1,6 @@
 //@version=6
 indicator("PB Moving Averages", overlay = true)
-import paddyinpdx/PBUtilsLib/19 as utils
+import paddyinpdx/PBUtilsLib/20 as utils
 
 time_zone = "America/Los_Angeles"
 
@@ -187,17 +187,17 @@ if _minute_tz % CLEAR_MAP_EVERY_N_MIN == 0
     map.clear(map_alert_tracker)
 
 if barstate.isconfirmed
-    utils.maybe_trigger_level_alert(low, sma_1m_200, "1m 200 SMA", map_alert_tracker, 1, 5)
-    utils.maybe_trigger_level_alert(high, sma_1m_200, "1m 200 SMA", map_alert_tracker, 1, 5)
+    utils.maybe_trigger_level_alert("MA", low, sma_1m_200, "1m 200 SMA", map_alert_tracker, 1, 5)
+    utils.maybe_trigger_level_alert("MA", high, sma_1m_200, "1m 200 SMA", map_alert_tracker, 1, 5)
 
-    utils.maybe_trigger_level_alert(low, ema_daily_8, "8d EMA", map_alert_tracker, 1, 5)
-    utils.maybe_trigger_level_alert(high, ema_daily_8, "8d EMA", map_alert_tracker, 1, 5)
-    utils.maybe_trigger_level_alert(low, ema_daily_21, "21d EMA", map_alert_tracker, 1, 5)
-    utils.maybe_trigger_level_alert(high, ema_daily_21, "21d EMA", map_alert_tracker, 1, 5)
-    utils.maybe_trigger_level_alert(low, ema_daily_50, "50d SMA", map_alert_tracker, 1, 5)
-    utils.maybe_trigger_level_alert(high, ema_daily_50, "50d SMA", map_alert_tracker, 1, 5)
-    utils.maybe_trigger_level_alert(low, ema_daily_200, "200d SMA", map_alert_tracker, 1, 5)
-    utils.maybe_trigger_level_alert(high, ema_daily_200, "200d SMA", map_alert_tracker, 1, 5)
+    utils.maybe_trigger_level_alert("MA", low, ema_daily_8, "8d EMA", map_alert_tracker, 1, 5)
+    utils.maybe_trigger_level_alert("MA", high, ema_daily_8, "8d EMA", map_alert_tracker, 1, 5)
+    utils.maybe_trigger_level_alert("MA", low, ema_daily_21, "21d EMA", map_alert_tracker, 1, 5)
+    utils.maybe_trigger_level_alert("MA", high, ema_daily_21, "21d EMA", map_alert_tracker, 1, 5)
+    utils.maybe_trigger_level_alert("MA", low, ema_daily_50, "50d SMA", map_alert_tracker, 1, 5)
+    utils.maybe_trigger_level_alert("MA", high, ema_daily_50, "50d SMA", map_alert_tracker, 1, 5)
+    utils.maybe_trigger_level_alert("MA", low, ema_daily_200, "200d SMA", map_alert_tracker, 1, 5)
+    utils.maybe_trigger_level_alert("MA", high, ema_daily_200, "200d SMA", map_alert_tracker, 1, 5)
 
 // ============================================================================
 // KERYX DYNAMIC LEVEL ALERTS (5m timeframe only)

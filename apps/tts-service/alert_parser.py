@@ -162,7 +162,7 @@ def parse_data_alert(message: str, level_names: dict = None) -> Optional[dict]:
     parts = message.split("|")
 
     if len(parts) < 2:
-        log_warning(f"Invalid data alert format: {message}")
+        log_warning(f"Skipping invalid data alert format. Message: {message}")
         return None
 
     alert_type = parts[0].upper()
@@ -191,30 +191,30 @@ def parse_data_alert(message: str, level_names: dict = None) -> Optional[dict]:
 
     # Fair Value Gaps (zone format)
     elif alert_type == "FVG":
-        result = _parse_fvg_alert(ticker, parts[2:])
+        result = _parse_fvg_alert(ticker, parts[2:], message)
 
     elif alert_type == "FVGBATCH":
         result = _parse_fvg_batch_alert(ticker, parts[2:])
 
     # Moving Averages (single level format)
     elif alert_type == "MA":
-        result = _parse_ma_alert(ticker, parts[2:])
+        result = _parse_ma_alert(ticker, parts[2:], message)
 
     # Rolling VWAP (single level format)
     elif alert_type == "RVW":
-        result = _parse_rvw_alert(ticker, parts[2:])
+        result = _parse_rvw_alert(ticker, parts[2:], message)
 
     # Daily VWAP (single level format)
     elif alert_type == "DVW":
-        result = _parse_dvw_alert(ticker, parts[2:])
+        result = _parse_dvw_alert(ticker, parts[2:], message)
 
     # Price update (for trade management)
     elif alert_type == "PRICE":
-        result = _parse_price_alert(ticker, parts[2:])
+        result = _parse_price_alert(ticker, parts[2:], message)
 
     # Conditions (reversal setup conditions)
     elif alert_type == "COND":
-        result = _parse_conditions_alert(ticker, parts[2:])
+        result = _parse_conditions_alert(ticker, parts[2:], message)
 
     # Close and Gaps (daily close price and gap data)
     elif alert_type == "CAG":
@@ -223,7 +223,7 @@ def parse_data_alert(message: str, level_names: dict = None) -> Optional[dict]:
             result["source"] = "CAG"
 
     else:
-        log_warning(f"Unknown data alert type: {alert_type}")
+        log_warning(f"Skipping unknown data alert type: {alert_type}. Message: {message}")
         return None
 
     # Extract source override if present in message
@@ -301,14 +301,14 @@ def _parse_level_alert(alert_type: str, ticker: str, data_parts: list, level_nam
     return result
 
 
-def _parse_fvg_alert(ticker: str, parts: list) -> Optional[dict]:
+def _parse_fvg_alert(ticker: str, parts: list, message: str = "") -> Optional[dict]:
     """
     Parse FVG (Fair Value Gap) alert.
 
     Format: FVG|MES1!|bull|6050|6045
     """
     if len(parts) < 3:
-        log_warning("Invalid FVG alert: missing parts")
+        log_warning(f"Skipping invalid FVG alert: missing parts. Message: {message}")
         return None
 
     try:
@@ -316,7 +316,7 @@ def _parse_fvg_alert(ticker: str, parts: list) -> Optional[dict]:
         top_price = float(parts[1])
         bottom_price = float(parts[2])
     except (ValueError, IndexError) as e:
-        log_warning(f"Invalid FVG alert values: {e}")
+        log_warning(f"Skipping invalid FVG alert values: {e}. Message: {message}")
         return None
 
     return {
@@ -374,21 +374,21 @@ def _parse_fvg_batch_alert(ticker: str, parts: list) -> Optional[dict]:
     }
 
 
-def _parse_ma_alert(ticker: str, parts: list) -> Optional[dict]:
+def _parse_ma_alert(ticker: str, parts: list, message: str = "") -> Optional[dict]:
     """
     Parse MA (Moving Average) alert.
 
     Format: MA|MES1!|5m8EMA|6048.75
     """
     if len(parts) < 2:
-        log_warning("Invalid MA alert: missing parts")
+        log_warning(f"Skipping invalid MA alert: missing parts. Message: {message}")
         return None
 
     try:
         ma_name = parts[0]  # e.g., "5m8EMA", "D21EMA"
         price = float(parts[1])
     except (ValueError, IndexError) as e:
-        log_warning(f"Invalid MA alert values: {e}")
+        log_warning(f"Skipping invalid MA alert values: {e}. Message: {message}")
         return None
 
     display_name = MA_DISPLAY_NAMES.get(ma_name, ma_name)
@@ -404,21 +404,21 @@ def _parse_ma_alert(ticker: str, parts: list) -> Optional[dict]:
     }
 
 
-def _parse_rvw_alert(ticker: str, parts: list) -> Optional[dict]:
+def _parse_rvw_alert(ticker: str, parts: list, message: str = "") -> Optional[dict]:
     """
     Parse RVW (Rolling VWAP) alert.
 
     Format: RVW|MES1!|D|6045.25
     """
     if len(parts) < 2:
-        log_warning("Invalid RVW alert: missing parts")
+        log_warning(f"Skipping invalid RVW alert: missing parts. Message: {message}")
         return None
 
     try:
         period = parts[0]  # e.g., "D", "W", "M", "Q", "Y", "D+1", "D-2"
         price = float(parts[1])
     except (ValueError, IndexError) as e:
-        log_warning(f"Invalid RVW alert values: {e}")
+        log_warning(f"Skipping invalid RVW alert values: {e}. Message: {message}")
         return None
 
     display_name = RVW_DISPLAY_NAMES.get(period, f"{period} VWAP")
@@ -437,21 +437,21 @@ def _parse_rvw_alert(ticker: str, parts: list) -> Optional[dict]:
     }
 
 
-def _parse_dvw_alert(ticker: str, parts: list) -> Optional[dict]:
+def _parse_dvw_alert(ticker: str, parts: list, message: str = "") -> Optional[dict]:
     """
     Parse DVW (Daily VWAP 1-3 day) alert.
 
     Format: DVW|MES1!|2D|6042.75
     """
     if len(parts) < 2:
-        log_warning("Invalid DVW alert: missing parts")
+        log_warning(f"Skipping invalid DVW alert: missing parts. Message: {message}")
         return None
 
     try:
         period = parts[0]  # e.g., "1D", "2D", "3D"
         price = float(parts[1])
     except (ValueError, IndexError) as e:
-        log_warning(f"Invalid DVW alert values: {e}")
+        log_warning(f"Skipping invalid DVW alert values: {e}. Message: {message}")
         return None
 
     display_name = DVW_DISPLAY_NAMES.get(period, f"{period} VWAP")
@@ -467,21 +467,21 @@ def _parse_dvw_alert(ticker: str, parts: list) -> Optional[dict]:
     }
 
 
-def _parse_price_alert(ticker: str, parts: list) -> Optional[dict]:
+def _parse_price_alert(ticker: str, parts: list, message: str = "") -> Optional[dict]:
     """
     Parse PRICE alert (for trade management).
 
     Format: PRICE|SPX|1m|6045.25
     """
     if len(parts) < 2:
-        log_warning("Invalid PRICE alert: missing parts")
+        log_warning(f"Skipping invalid PRICE alert: missing parts. Message: {message}")
         return None
 
     try:
         timeframe = parts[0]  # e.g., "1m", "5m", "15m"
         price = float(parts[1])
     except (ValueError, IndexError) as e:
-        log_warning(f"Invalid PRICE alert values: {e}")
+        log_warning(f"Skipping invalid PRICE alert values: {e}. Message: {message}")
         return None
 
     if timeframe not in VALID_TIMEFRAMES:
@@ -497,7 +497,7 @@ def _parse_price_alert(ticker: str, parts: list) -> Optional[dict]:
     }
 
 
-def _parse_conditions_alert(ticker: str, parts: list) -> Optional[dict]:
+def _parse_conditions_alert(ticker: str, parts: list, message: str = "") -> Optional[dict]:
     """
     Parse COND alert (market conditions from conditions-0dte indicator).
 
@@ -516,7 +516,7 @@ def _parse_conditions_alert(ticker: str, parts: list) -> Optional[dict]:
         # Validate required fields
         required = ["opinion", "overext", "mom", "vol", "price_dev"]
         if not all(k in metrics for k in required):
-            log_warning(f"Invalid COND alert: missing required fields. Got: {list(metrics.keys())}")
+            log_warning(f"Skipping invalid COND alert: missing required fields. Got: {list(metrics.keys())}. Message: {message}")
             return None
 
         try:
@@ -531,13 +531,13 @@ def _parse_conditions_alert(ticker: str, parts: list) -> Optional[dict]:
                 "source": "conditions-0dte"
             }
         except (ValueError, KeyError) as e:
-            log_warning(f"Invalid COND alert values: {e}")
+            log_warning(f"Skipping invalid COND alert values: {e}. Message: {message}")
             return None
 
     else:
         # Legacy format (old conditions.pine)
         if len(parts) < 8:
-            log_warning(f"Invalid legacy COND alert: expected 8 parts, got {len(parts)}")
+            log_warning(f"Skipping invalid legacy COND alert: expected 8 parts, got {len(parts)}. Message: {message}")
             return None
 
         try:
@@ -550,7 +550,7 @@ def _parse_conditions_alert(ticker: str, parts: list) -> Optional[dict]:
             is_choppy = bool(int(parts[6]))
             atr_percentile = int(parts[7])
         except (ValueError, IndexError) as e:
-            log_warning(f"Invalid legacy COND alert values: {e}")
+            log_warning(f"Skipping invalid legacy COND alert values: {e}. Message: {message}")
             return None
 
         return {
