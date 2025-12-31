@@ -5,12 +5,20 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { api } from '@/api/client'
 import type { Condition } from '@/api/types'
 import { cn } from '@/lib/utils'
-import { X, Info } from 'lucide-react'
+import { X, Info, Star } from 'lucide-react'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as ChartTooltip, Legend, ResponsiveContainer } from 'recharts'
+
+interface ConditionsCriteria {
+  volatility: { min_percentile: number; excellent_threshold: number }
+  overextension: { high_threshold: number; extreme_threshold: number }
+  opinion_score: { prime_threshold: number; developing_threshold: number; weak_threshold: number }
+  price_deviation: { significant_threshold: number }
+}
 
 export function Conditions() {
   const [conditions, setConditions] = useState<Condition[]>([])
   const [loading, setLoading] = useState(true)
+  const [criteria, setCriteria] = useState<ConditionsCriteria | null>(null)
   const [selectedTickers, setSelectedTickers] = useState<string[]>(['SPX'])
   const [searchText, setSearchText] = useState('')
   const [startDate, setStartDate] = useState('')
@@ -21,8 +29,22 @@ export function Conditions() {
     opinion: true,
     overextension: true,
     volatility: true,
-    deviation: true
+    deviation: true,
+    timeMultiplier: true
   })
+
+  // Fetch criteria once on mount
+  useEffect(() => {
+    const fetchCriteria = async () => {
+      try {
+        const criteriaData = await api.getConditionsCriteria()
+        setCriteria(criteriaData)
+      } catch (error) {
+        console.error('Failed to fetch criteria:', error)
+      }
+    }
+    fetchCriteria()
+  }, [])
 
   useEffect(() => {
     const fetchData = async () => {
@@ -117,11 +139,116 @@ export function Conditions() {
     return 'bg-red-500/20 text-red-300 border-red-500/30'
   }
 
+  // Check if conditions are "good for trading" based on criteria from signal_qualifier
+  const isVolatilityGoodForTrading = (volatility: number | null): boolean => {
+    if (!criteria || volatility === null) return false
+    return volatility >= criteria.volatility.excellent_threshold
+  }
+
+  const isOverextensionGoodForTrading = (overextension: number | null): boolean => {
+    if (!criteria || overextension === null) return false
+    return overextension >= criteria.overextension.high_threshold
+  }
+
+  const isPriceDeviationGoodForTrading = (deviation: number | null): boolean => {
+    if (!criteria || deviation === null) return false
+    return deviation >= criteria.price_deviation.significant_threshold
+  }
+
+  const getSessionLabel = (progress: number | null): string => {
+    if (progress === null) return 'Pre/Post Market'
+    if (progress < 15) return 'Early Session'
+    if (progress < 70) return 'Mid-Day Session'
+    return 'Late Session'
+  }
+
+  const getSessionTooltip = (progress: number | null): string => {
+    if (progress === null) return 'Outside regular trading hours (9:30 AM - 4:00 PM ET)'
+    if (progress < 15) return `${progress}% through session. Opening period: Initial balance forming, often choppy with higher volatility. Time multiplier: 1.2x boost.`
+    if (progress < 70) return `${progress}% through session. Mid-day period: Lunch doldrums, typically lower volume and activity. Time multiplier: 0.6x penalty during 12:00-1:30 PM ET.`
+    return `${progress}% through session. Power hour approaching/active: Increased activity, institutional flows, theta decay acceleration for 0DTE. Time multiplier: 1.3x boost after 3:00 PM ET.`
+  }
+
+  const getMomentumTooltip = (state: string): string => {
+    switch (state) {
+      case 'BullAccel':
+        return 'Bullish Acceleration: Price trending up with increasing momentum. Strong upward pressure. Blocks bearish reversal signals (freight train pattern).'
+      case 'BullDecel':
+        return 'Bullish Deceleration: Price still up but momentum fading. Trend losing steam, potential reversal setup. Boosts bearish reversal signals.'
+      case 'BearAccel':
+        return 'Bearish Acceleration: Price trending down with increasing momentum. Strong downward pressure. Blocks bullish reversal signals (freight train pattern).'
+      case 'BearDecel':
+        return 'Bearish Deceleration: Price still down but momentum fading. Trend losing steam, potential reversal setup. Boosts bullish reversal signals.'
+      default:
+        return 'Momentum state based on price trend direction and acceleration/deceleration.'
+    }
+  }
+
+  const isReversalSetup = (structure: string | null, momentum: string | null): boolean => {
+    if (!structure || !momentum) return false
+    // TrendingUp + BullDecel = uptrend fading (reversal setup)
+    // TrendingDn + BearDecel = downtrend fading (reversal setup)
+    return (structure === 'TrendingUp' && momentum === 'BullDecel') ||
+           (structure === 'TrendingDn' && momentum === 'BearDecel')
+  }
+
+  const getPriceStructureTooltip = (structure: string, momentum: string | null): string => {
+    const isSetup = isReversalSetup(structure, momentum)
+    const baseText = structure === 'TrendingUp'
+      ? 'Price making higher highs (3+ in last 5 bars).'
+      : structure === 'TrendingDn'
+      ? 'Price making lower lows (3+ in last 5 bars).'
+      : 'Price neither trending up nor down, ranging/choppy.'
+
+    if (isSetup) {
+      return `${baseText} ⭐ REVERSAL SETUP: Trend established but momentum fading - ideal conditions for reversal trade. Opinion score +1.0 boost.`
+    }
+    return baseText
+  }
+
   const formatTimestamp = (timestamp: string) => {
     const date = new Date(timestamp)
     const dateStr = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
     const timeStr = date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
     return { dateStr, timeStr }
+  }
+
+  // Custom dot renderer for chart lines - shows star when condition is "good for trading"
+  const renderCustomDot = (checkFn: (value: number) => boolean, color: string) => {
+    return (props: any) => {
+      const { cx, cy, payload } = props
+      const value = props.value
+      const isGood = checkFn(value)
+
+      if (isGood) {
+        // Render star shape
+        const starSize = 8
+        const points = []
+        for (let i = 0; i < 5; i++) {
+          const angle = (Math.PI * 2 * i) / 5 - Math.PI / 2
+          const outerX = cx + Math.cos(angle) * starSize
+          const outerY = cy + Math.sin(angle) * starSize
+          points.push(`${outerX},${outerY}`)
+
+          const innerAngle = angle + Math.PI / 5
+          const innerX = cx + Math.cos(innerAngle) * (starSize * 0.4)
+          const innerY = cy + Math.sin(innerAngle) * (starSize * 0.4)
+          points.push(`${innerX},${innerY}`)
+        }
+
+        return (
+          <polygon
+            points={points.join(' ')}
+            fill="#FBBF24"
+            stroke="#F59E0B"
+            strokeWidth={1}
+          />
+        )
+      }
+
+      // Regular circle dot
+      return <circle cx={cx} cy={cy} r={3} fill={color} />
+    }
   }
 
   const handleLegendClick = (dataKey: string) => {
@@ -173,6 +300,7 @@ export function Conditions() {
     overextension: condition.overextension || 0,
     volatility: condition.volatility_percentile || 0,
     deviation: condition.price_deviation || 0,
+    timeMultiplier: condition.time_multiplier || 1.0,
     ticker: condition.ticker,
     momentum: condition.momentum_state,
     structure: condition.price_structure
@@ -354,7 +482,7 @@ export function Conditions() {
                   dataKey="overextension"
                   stroke="#A855F7"
                   strokeWidth={2}
-                  dot={{ r: 3 }}
+                  dot={renderCustomDot((val) => criteria ? val >= criteria.overextension.high_threshold : false, '#A855F7')}
                   name="Overextension"
                   hide={!visibleLines.overextension}
                 />
@@ -363,7 +491,7 @@ export function Conditions() {
                   dataKey="volatility"
                   stroke="#F97316"
                   strokeWidth={2}
-                  dot={{ r: 3 }}
+                  dot={renderCustomDot((val) => criteria ? val >= criteria.volatility.excellent_threshold : false, '#F97316')}
                   name="Volatility %"
                   hide={!visibleLines.volatility}
                 />
@@ -372,9 +500,18 @@ export function Conditions() {
                   dataKey="deviation"
                   stroke="#06B6D4"
                   strokeWidth={2}
-                  dot={{ r: 3 }}
+                  dot={renderCustomDot((val) => criteria ? val >= criteria.price_deviation.significant_threshold : false, '#06B6D4')}
                   name="Price Deviation"
                   hide={!visibleLines.deviation}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="timeMultiplier"
+                  stroke="#FBBF24"
+                  strokeWidth={2}
+                  dot={{ r: 3 }}
+                  name="Time Multiplier"
+                  hide={!visibleLines.timeMultiplier}
                 />
               </LineChart>
             </ResponsiveContainer>
@@ -411,17 +548,47 @@ export function Conditions() {
                   "px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border",
                   getOpinionColor(condition.opinion_score)
                 )}>
-                  📊 {condition.opinion_score.toFixed(1)}
+                  Overall Score: {condition.opinion_score.toFixed(1)}
                 </span>
 
                 {/* Momentum State */}
                 {condition.momentum_state && (
-                  <span className={cn(
-                    "px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border",
-                    getMomentumColor(condition.momentum_state)
-                  )}>
-                    {condition.momentum_state}
-                  </span>
+                  <TooltipProvider>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <span className={cn(
+                          "px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border flex items-center gap-1 cursor-pointer",
+                          getMomentumColor(condition.momentum_state)
+                        )}>
+                          {condition.momentum_state}
+                          <Info className="w-3 h-3" />
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipContent className="bg-blue-600 text-white border-blue-700">
+                        <p className="max-w-xs">{getMomentumTooltip(condition.momentum_state)}</p>
+                      </TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
+                )}
+
+                {/* Price Structure - positioned next to momentum */}
+                {condition.price_structure && (
+                  <TooltipProvider>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <span className="px-2.5 py-1 rounded-full bg-blue-500/20 border border-blue-500/30 text-xs font-bold whitespace-nowrap text-blue-300 flex items-center gap-1 cursor-pointer">
+                          {condition.price_structure}
+                          {isReversalSetup(condition.price_structure, condition.momentum_state) && (
+                            <Star className="w-3 h-3 fill-yellow-400 text-yellow-400" />
+                          )}
+                          <Info className="w-3 h-3" />
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipContent className="bg-blue-600 text-white border-blue-700">
+                        <p className="max-w-xs">{getPriceStructureTooltip(condition.price_structure, condition.momentum_state)}</p>
+                      </TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
                 )}
 
                 {/* Overextension */}
@@ -431,11 +598,17 @@ export function Conditions() {
                       <TooltipTrigger asChild>
                         <span className="px-2.5 py-1 rounded-full bg-purple-500/20 border border-purple-500/30 text-xs font-mono font-bold whitespace-nowrap text-purple-300 flex items-center gap-1 cursor-pointer">
                           Overextension: {condition.overextension.toFixed(1)}
+                          {isOverextensionGoodForTrading(condition.overextension) && (
+                            <Star className="w-3 h-3 fill-yellow-400 text-yellow-400" />
+                          )}
                           <Info className="w-3 h-3" />
                         </span>
                       </TooltipTrigger>
                       <TooltipContent className="bg-blue-600 text-white border-blue-700">
-                        <p className="max-w-xs">EMA distance in ATR units. Higher values indicate more stretched conditions (rubber band effect). {'>'}1.5 is good for reversals.</p>
+                        <p className="max-w-xs">
+                          EMA distance in ATR units. Higher values indicate more stretched conditions (rubber band effect).
+                          {criteria && ` ≥${criteria.overextension.high_threshold} is good for reversals.`}
+                        </p>
                       </TooltipContent>
                     </Tooltip>
                   </TooltipProvider>
@@ -448,11 +621,17 @@ export function Conditions() {
                       <TooltipTrigger asChild>
                         <span className="px-2.5 py-1 rounded-full bg-orange-500/20 border border-orange-500/30 text-xs font-mono font-bold whitespace-nowrap text-orange-300 flex items-center gap-1 cursor-pointer">
                           Volatility: {condition.volatility_percentile}%
+                          {isVolatilityGoodForTrading(condition.volatility_percentile) && (
+                            <Star className="w-3 h-3 fill-yellow-400 text-yellow-400" />
+                          )}
                           <Info className="w-3 h-3" />
                         </span>
                       </TooltipTrigger>
                       <TooltipContent className="bg-blue-600 text-white border-blue-700">
-                        <p className="max-w-xs">ATR percentile ranking (0-100%). Higher volatility needed for 0DTE to pay. {'>'}60% is excellent, {'<'}25% blocks trades.</p>
+                        <p className="max-w-xs">
+                          ATR percentile ranking (0-100%). Higher volatility needed for 0DTE to pay.
+                          {criteria && ` ≥${criteria.volatility.excellent_threshold}% is excellent, <${criteria.volatility.min_percentile}% blocks trades.`}
+                        </p>
                       </TooltipContent>
                     </Tooltip>
                   </TooltipProvider>
@@ -465,11 +644,17 @@ export function Conditions() {
                       <TooltipTrigger asChild>
                         <span className="px-2.5 py-1 rounded-full bg-cyan-500/20 border border-cyan-500/30 text-xs font-mono font-bold whitespace-nowrap text-cyan-300 flex items-center gap-1 cursor-pointer">
                           Price Deviation: {condition.price_deviation.toFixed(1)}
+                          {isPriceDeviationGoodForTrading(condition.price_deviation) && (
+                            <Star className="w-3 h-3 fill-yellow-400 text-yellow-400" />
+                          )}
                           <Info className="w-3 h-3" />
                         </span>
                       </TooltipTrigger>
                       <TooltipContent className="bg-blue-600 text-white border-blue-700">
-                        <p className="max-w-xs">Price distance from fast EMA in ATR units. Shows how far price has strayed from mean. {'>'}1.5 suggests snap-back potential.</p>
+                        <p className="max-w-xs">
+                          Price distance from fast EMA in ATR units. Shows how far price has strayed from mean.
+                          {criteria && ` ≥${criteria.price_deviation.significant_threshold} suggests snap-back potential.`}
+                        </p>
                       </TooltipContent>
                     </Tooltip>
                   </TooltipProvider>
@@ -482,18 +667,21 @@ export function Conditions() {
                   </span>
                 )}
 
-                {/* Price Structure */}
-                {condition.price_structure && (
-                  <span className="px-2.5 py-1 rounded-full bg-blue-500/20 border border-blue-500/30 text-xs font-bold whitespace-nowrap text-blue-300">
-                    {condition.price_structure}
-                  </span>
-                )}
-
                 {/* Session Progress */}
                 {condition.session_progress !== null && (
-                  <span className="text-xs text-muted-foreground font-mono ml-auto">
-                    Session: {condition.session_progress}%
-                  </span>
+                  <TooltipProvider>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <span className="text-xs text-muted-foreground font-mono ml-auto flex items-center gap-1 cursor-pointer">
+                          {getSessionLabel(condition.session_progress)}
+                          <Info className="w-3 h-3" />
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipContent className="bg-blue-600 text-white border-blue-700">
+                        <p className="max-w-xs">{getSessionTooltip(condition.session_progress)}</p>
+                      </TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
                 )}
               </div>
             )
