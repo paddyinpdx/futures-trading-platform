@@ -1479,7 +1479,7 @@ async def get_alert_flowchart(alert_id: str, format: str = "json"):
             a.direction,
             a.message,
             a.price,
-            a.timestamp
+            a.created_at as timestamp
         FROM confidences c
         JOIN trade_alerts a ON c.alert_id = a.id
         WHERE a.id = $1
@@ -1645,7 +1645,7 @@ async def get_confidence_flowchart(confidence_id: str, format: str = "json"):
             a.direction,
             a.message,
             a.price,
-            a.timestamp
+            a.created_at as timestamp
         FROM confidences c
         JOIN trade_alerts a ON c.alert_id = a.id
         WHERE c.id = $1
