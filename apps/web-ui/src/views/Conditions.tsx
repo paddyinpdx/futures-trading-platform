@@ -19,16 +19,14 @@ export function Conditions() {
   const [conditions, setConditions] = useState<Condition[]>([])
   const [loading, setLoading] = useState(true)
   const [criteria, setCriteria] = useState<ConditionsCriteria | null>(null)
-  const [selectedTickers, setSelectedTickers] = useState<string[]>(['SPX'])
   const [searchText, setSearchText] = useState('')
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [dateRange, setDateRange] = useState<{ start: string; end: string } | null>(null)
-  const [activeView, setActiveView] = useState<'chart' | 'data'>('chart')
+  const [activeView, setActiveView] = useState<'chart' | 'data'>('data')
   const [visibleLines, setVisibleLines] = useState({
     opinion: true,
     overextension: true,
-    volatility: true,
     deviation: true,
     timeMultiplier: true
   })
@@ -50,19 +48,10 @@ export function Conditions() {
     const fetchData = async () => {
       setLoading(true)
       try {
-        const allConditions: Condition[] = []
-        const tickers = ['SPX', 'MES1', 'MNQ1']
-
-        for (const ticker of tickers) {
-          if (selectedTickers.includes(ticker)) {
-            // Fetch more data when looking at historical range
-            const limit = dateRange ? 1000 : 100
-            const conditionsData = await api.getConditions(ticker, limit)
-            allConditions.push(...conditionsData.map(c => ({ ...c, ticker })))
-          }
-        }
-
-        setConditions(allConditions)
+        // Always fetch MES1 conditions (used for SPX signal qualification)
+        const limit = dateRange ? 1000 : 100
+        const conditionsData = await api.getConditions('MES1', limit)
+        setConditions(conditionsData.map(c => ({ ...c, ticker: 'MES1' })))
       } catch (error) {
         console.error('Failed to fetch conditions:', error)
       } finally {
@@ -71,15 +60,7 @@ export function Conditions() {
     }
 
     fetchData()
-  }, [selectedTickers, dateRange])
-
-  const toggleTicker = (ticker: string) => {
-    setSelectedTickers(prev =>
-      prev.includes(ticker)
-        ? prev.filter(t => t !== ticker)
-        : [...prev, ticker]
-    )
-  }
+  }, [dateRange])
 
   const handleLoadDateRange = () => {
     if (startDate && endDate) {
@@ -310,7 +291,10 @@ export function Conditions() {
     <div className="space-y-4">
       {/* Header */}
       <div className="flex items-center justify-between">
-        <h2 className="text-2xl font-bold">{hasDateRange ? 'Historical Conditions' : "Today's Conditions"}</h2>
+        <div>
+          <h2 className="text-2xl font-bold">{hasDateRange ? 'Historical Conditions' : "Today's Conditions"}</h2>
+          <p className="text-sm text-muted-foreground mt-1">Conditions from the 5m MES1 chart for trading 0DTE SPX options</p>
+        </div>
 
         {/* Historical Date Range */}
         <div className="flex items-center gap-3">
@@ -355,16 +339,16 @@ export function Conditions() {
         <Tabs>
           <TabsList>
             <TabsTrigger
-              active={activeView === 'chart'}
-              onClick={() => setActiveView('chart')}
-            >
-              Chart
-            </TabsTrigger>
-            <TabsTrigger
               active={activeView === 'data'}
               onClick={() => setActiveView('data')}
             >
               Data
+            </TabsTrigger>
+            <TabsTrigger
+              active={activeView === 'chart'}
+              onClick={() => setActiveView('chart')}
+            >
+              Chart
             </TabsTrigger>
           </TabsList>
         </Tabs>
@@ -391,24 +375,6 @@ export function Conditions() {
                 <X className="w-4 h-4 text-muted-foreground hover:text-foreground" />
               </button>
             )}
-          </div>
-
-          {/* Ticker Filter */}
-          <div className="flex items-center gap-2">
-            {['MES1', 'MNQ1', 'SPX'].map((ticker) => (
-              <button
-                key={ticker}
-                onClick={() => toggleTicker(ticker)}
-                className={cn(
-                  "px-3 py-1.5 rounded-md border text-xs font-bold whitespace-nowrap transition-all cursor-pointer",
-                  selectedTickers.includes(ticker)
-                    ? getTickerStyle(ticker)
-                    : "bg-muted/30 text-muted-foreground border-border hover:bg-muted/50"
-                )}
-              >
-                {ticker}
-              </button>
-            ))}
           </div>
         </div>
       )}
@@ -488,15 +454,6 @@ export function Conditions() {
                 />
                 <Line
                   type="monotone"
-                  dataKey="volatility"
-                  stroke="#F97316"
-                  strokeWidth={2}
-                  dot={renderCustomDot((val) => criteria ? val >= criteria.volatility.excellent_threshold : false, '#F97316')}
-                  name="Volatility %"
-                  hide={!visibleLines.volatility}
-                />
-                <Line
-                  type="monotone"
                   dataKey="deviation"
                   stroke="#06B6D4"
                   strokeWidth={2}
@@ -515,6 +472,39 @@ export function Conditions() {
                 />
               </LineChart>
             </ResponsiveContainer>
+
+            {/* Volatility Chart - Separate due to different scale (0-100) */}
+            <div className="mt-6">
+              <h3 className="text-lg font-semibold mb-3">Volatility Percentile</h3>
+              <ResponsiveContainer width="100%" height={300}>
+                <LineChart data={chartData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#374151" />
+                  <XAxis
+                    dataKey="timestamp"
+                    stroke="#9CA3AF"
+                    style={{ fontSize: '12px' }}
+                  />
+                  <YAxis stroke="#9CA3AF" style={{ fontSize: '12px' }} domain={[0, 100]} />
+                  <ChartTooltip
+                    contentStyle={{
+                      backgroundColor: '#1F2937',
+                      border: '1px solid #374151',
+                      borderRadius: '6px',
+                      color: '#F3F4F6'
+                    }}
+                    labelStyle={{ color: '#9CA3AF', marginBottom: '8px' }}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="volatility"
+                    stroke="#F97316"
+                    strokeWidth={2}
+                    dot={renderCustomDot((val) => criteria ? val >= criteria.volatility.excellent_threshold : false, '#F97316')}
+                    name="Volatility %"
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
           </CardContent>
         </Card>
       ) : (
