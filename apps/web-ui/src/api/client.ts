@@ -290,8 +290,15 @@ class KeryxAPI {
     return this.request(`/levels/current?ticker=${ticker}`)
   }
 
-  async getZones(ticker = 'SPX'): Promise<Zone[]> {
-    return this.request(`/zones/current?ticker=${ticker}`)
+  async getZones(ticker = 'SPX', startDate?: string, endDate?: string): Promise<Zone[]> {
+    let path = `/zones/current?ticker=${ticker}`
+    if (startDate) {
+      path += `&start_date=${startDate}`
+    }
+    if (endDate) {
+      path += `&end_date=${endDate}`
+    }
+    return this.request(path)
   }
 
   async getConditions(ticker = 'SPX', limit = 100): Promise<Condition[]> {

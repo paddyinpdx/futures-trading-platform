@@ -26,11 +26,22 @@ export function ZonesAndGaps() {
     const fetchData = async () => {
       setLoading(true)
       try {
+        // Calculate today's date in user's local timezone
+        const today = new Date()
+        const year = today.getFullYear()
+        const month = String(today.getMonth() + 1).padStart(2, '0')
+        const day = String(today.getDate()).padStart(2, '0')
+        const todayStr = `${year}-${month}-${day}`
+
         const allZones: Zone[] = []
         const tickers = ['SPX', 'MES1', 'MNQ1']
 
+        // Fetch zones for today (or date range if specified)
+        const startDateParam = dateRange?.start || todayStr
+        const endDateParam = dateRange?.end || todayStr
+
         for (const ticker of tickers) {
-          const zonesData = await api.getZones(ticker)
+          const zonesData = await api.getZones(ticker, startDateParam, endDateParam)
           allZones.push(...zonesData.map(z => ({ ...z, ticker })))
         }
 
@@ -43,7 +54,7 @@ export function ZonesAndGaps() {
     }
 
     fetchData()
-  }, [])
+  }, [dateRange])
 
   const handleLoadDateRange = () => {
     if (startDate && endDate) {
@@ -142,20 +153,11 @@ export function ZonesAndGaps() {
     )
   }
 
-  // Filter zones
+  // Filter zones (API already handles date filtering)
   const filteredZones = zones.filter((zone) => {
     // Filter out zones smaller than 0.75 points
     const zoneSize = zone.top - zone.bottom
     if (zoneSize < 0.75) return false
-
-    if (dateRange) {
-      const start = new Date(dateRange.start + 'T00:00:00Z')
-      const end = new Date(dateRange.end + 'T23:59:59.999Z')
-      const zoneDate = new Date(zone.timestamp)
-      if (zoneDate < start || zoneDate > end) return false
-    } else {
-      if (!isToday(zone.timestamp)) return false
-    }
 
     return true
   })
@@ -165,8 +167,9 @@ export function ZonesAndGaps() {
     .filter(zone => {
       if (zone.zone_type.toLowerCase() !== 'supply') return false
       if (supplyFilter === 'all') return true
-      // Relevant: above current price AND within 30 points
-      if (!currentPrice || zone.ticker !== 'SPX') return true
+      // Relevant filter: above current price AND within 30 points
+      if (!currentPrice) return true // Show all if no price available
+      if (zone.ticker !== 'SPX') return true // Show all non-SPX zones
       return zone.bottom > currentPrice && (zone.bottom - currentPrice) <= 30
     })
     .sort((a, b) => b.top - a.top) // Descending by price (highest first)
@@ -175,8 +178,9 @@ export function ZonesAndGaps() {
     .filter(zone => {
       if (zone.zone_type.toLowerCase() !== 'demand') return false
       if (demandFilter === 'all') return true
-      // Relevant: below current price AND within 30 points
-      if (!currentPrice || zone.ticker !== 'SPX') return true
+      // Relevant filter: below current price AND within 30 points
+      if (!currentPrice) return true // Show all if no price available
+      if (zone.ticker !== 'SPX') return true // Show all non-SPX zones
       return zone.top < currentPrice && (currentPrice - zone.top) <= 30
     })
     .sort((a, b) => b.bottom - a.bottom) // Descending by price (highest first)

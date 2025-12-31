@@ -2038,16 +2038,40 @@ async def get_current_levels(ticker: str = "SPX"):
 
 
 @app.get("/zones/current", tags=["Levels & Zones"])
-async def get_current_zones(ticker: str = "SPX"):
+async def get_current_zones(
+    ticker: str = "SPX",
+    start_date: str = None,
+    end_date: str = None
+):
     """
-    Get all zones for a given ticker that haven't been invalidated.
+    Get zones for a given ticker that haven't been invalidated.
+    Optionally filter by date range in PT timezone.
     """
     await get_db_pool()
 
     # Strip "!" from ticker for consistent storage
     ticker = ticker.replace("!", "")
 
-    query = """
+    # Build WHERE clause
+    where_conditions = ["ticker = $1", "invalidated_at IS NULL"]
+    params = [ticker]
+    param_idx = 2
+
+    if start_date:
+        from datetime import datetime
+        where_conditions.append(f"DATE(timestamp AT TIME ZONE 'America/Los_Angeles') >= ${param_idx}")
+        params.append(datetime.strptime(start_date, "%Y-%m-%d").date())
+        param_idx += 1
+
+    if end_date:
+        from datetime import datetime
+        where_conditions.append(f"DATE(timestamp AT TIME ZONE 'America/Los_Angeles') <= ${param_idx}")
+        params.append(datetime.strptime(end_date, "%Y-%m-%d").date())
+        param_idx += 1
+
+    where_clause = " AND ".join(where_conditions)
+
+    query = f"""
         SELECT
             name as zone_type,
             name as direction,
@@ -2056,10 +2080,10 @@ async def get_current_zones(ticker: str = "SPX"):
             timestamp,
             'zones' as source
         FROM zones
-        WHERE ticker = $1 AND invalidated_at IS NULL
+        WHERE {where_clause}
         ORDER BY timestamp DESC
     """
-    zones = await db_pool.fetch(query, ticker)
+    zones = await db_pool.fetch(query, *params)
     return [dict(z) for z in zones]
 
 

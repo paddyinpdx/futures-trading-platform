@@ -17,8 +17,6 @@ export function Alerts() {
     setInformationalSearchText,
     selectedVersion,
     setSelectedVersion,
-    minConfidence,
-    setMinConfidence,
   } = useAlertsFiltersStore()
 
   // Non-persisted state (date range and version data)
@@ -93,11 +91,6 @@ export function Alerts() {
       return false
     }
 
-    // Apply min confidence filter
-    if (minConfidence > 0 && (alert.raw_score || 0) < minConfidence) {
-      return false
-    }
-
     return true
   })
 
@@ -117,7 +110,7 @@ export function Alerts() {
   })
 
   // Determine if filters are active for tradeable alerts
-  const hasActiveFilters = tradeableSearchText.trim() !== '' || minConfidence > 0 || selectedVersion !== 'all'
+  const hasActiveFilters = tradeableSearchText.trim() !== '' || selectedVersion !== 'all'
 
   return (
     <div className="space-y-6">
@@ -189,29 +182,6 @@ export function Alerts() {
                 <X className="w-4 h-4 text-muted-foreground hover:text-foreground" />
               </button>
             )}
-          </div>
-
-          {/* Min Confidence */}
-          <div className="flex items-center gap-2">
-            <label className="text-sm font-medium text-muted-foreground">Min Confidence:</label>
-            <input
-              type="number"
-              min="0"
-              max="100"
-              step="1"
-              value={minConfidence}
-              onChange={(e) => setMinConfidence(parseInt(e.target.value) || 0)}
-              className="px-3 py-2 bg-card border border-border rounded-md text-sm w-20"
-            />
-            <span className="text-sm text-muted-foreground">%</span>
-            <div className="relative group">
-              <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-blue-500/20 text-blue-600 text-xs cursor-pointer">
-                <Info className="w-3 h-3" />
-              </span>
-              <div className="absolute left-0 bottom-full mb-2 hidden group-hover:block w-64 p-3 bg-blue-600 text-white border-blue-600 rounded shadow-lg text-xs z-50">
-                This is the raw confidence from the indicator, not the final confidence used for trade decisions as modified by the Signal Qualifier.
-              </div>
-            </div>
           </div>
 
           {/* Indicator Version */}
