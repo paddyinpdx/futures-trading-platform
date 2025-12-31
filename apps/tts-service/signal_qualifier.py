@@ -1066,3 +1066,66 @@ async def get_latest_market_conditions(db_pool, ticker: str) -> Optional[dict]:
         return None
 
     return dict(row)
+
+
+async def get_levels_at_timestamp(db_pool, ticker: str, timestamp) -> dict:
+    """
+    Fetch levels as they existed at a specific timestamp.
+    Returns the most recent level values before or at the timestamp.
+    """
+    level_ticker = map_ticker_for_levels(ticker)
+    rows = await db_pool.fetch("""
+        SELECT DISTINCT ON (name) name, price
+        FROM levels
+        WHERE ticker = $1 AND timestamp <= $2
+        ORDER BY name, timestamp DESC
+    """, level_ticker, timestamp)
+    return {row["name"]: float(row["price"]) for row in rows}
+
+
+async def get_fvg_zones_at_timestamp(db_pool, ticker: str, timestamp) -> list:
+    """
+    Fetch FVG zones that were active at a specific timestamp.
+    Returns zones that existed and were not yet invalidated at that time.
+    """
+    level_ticker = map_ticker_for_levels(ticker)
+    rows = await db_pool.fetch("""
+        SELECT name, top_price as top, bottom_price as bottom, timestamp as created_at
+        FROM zones
+        WHERE ticker = $1
+          AND timestamp <= $2
+          AND (invalidated_at IS NULL OR invalidated_at > $2)
+        ORDER BY timestamp DESC
+    """, level_ticker, timestamp, timestamp)
+    return [dict(row) for row in rows]
+
+
+async def get_market_conditions_at_timestamp(db_pool, ticker: str, timestamp) -> Optional[dict]:
+    """
+    Fetch market conditions as they existed at a specific timestamp.
+    Returns the most recent conditions before or at the timestamp.
+    """
+    conditions_ticker = map_ticker_for_levels(ticker)
+
+    row = await db_pool.fetchrow("""
+        SELECT
+            opinion_score,
+            overextension,
+            momentum_state,
+            volatility_percentile,
+            price_deviation,
+            volume_surge,
+            price_structure,
+            time_multiplier,
+            session_progress,
+            timestamp
+        FROM market_conditions
+        WHERE ticker = $1 AND timestamp <= $2
+        ORDER BY timestamp DESC
+        LIMIT 1
+    """, conditions_ticker, timestamp)
+
+    if not row:
+        return None
+
+    return dict(row)

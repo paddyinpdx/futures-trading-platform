@@ -1471,13 +1471,15 @@ async def get_alert_flowchart(alert_id: str, format: str = "json"):
     except ValueError:
         return {"error": "Invalid alert_id format"}
 
-    # Fetch confidence record by alert_id
+    # Fetch confidence record and alert data by alert_id
     row = await db_pool.fetchrow("""
         SELECT
             c.*,
             a.ticker,
             a.direction,
-            a.message
+            a.message,
+            a.price,
+            a.timestamp
         FROM confidences c
         JOIN trade_alerts a ON c.alert_id = a.id
         WHERE a.id = $1
@@ -1486,10 +1488,63 @@ async def get_alert_flowchart(alert_id: str, format: str = "json"):
     if not row:
         return {"error": "No confidence record found for this alert"}
 
-    if not row["qualification_trace"]:
-        return {"error": "No flowchart trace available for this alert"}
-
     trace = row["qualification_trace"]
+
+    # If trace is missing, regenerate it from historical data
+    if not trace:
+        log_info(f"Regenerating qualification trace for alert {alert_id}")
+
+        from signal_qualifier import (
+            get_levels_at_timestamp,
+            get_fvg_zones_at_timestamp,
+            get_market_conditions_at_timestamp,
+            map_ticker_for_levels
+        )
+
+        # Fetch historical data at the alert's timestamp
+        ticker = row["ticker"]
+        timestamp = row["timestamp"]
+        direction = row["direction"]
+        price = float(row["price"]) if row["price"] else 0
+        raw_confidence = row["raw_score"]
+
+        levels = await get_levels_at_timestamp(db_pool, ticker, timestamp)
+        fvg_zones = await get_fvg_zones_at_timestamp(db_pool, ticker, timestamp)
+        market_conditions = await get_market_conditions_at_timestamp(db_pool, ticker, timestamp)
+        level_ticker = map_ticker_for_levels(ticker)
+
+        # Get signal qualifier instance (should be available globally)
+        if not trading_engine:
+            return {"error": "Cannot regenerate trace: trading engine not initialized"}
+
+        # Re-run qualification
+        qualification_result = trading_engine.qualifier.process(
+            signal={
+                "direction": direction,
+                "confidence": raw_confidence,
+                "price": price
+            },
+            levels=levels,
+            current_price=price,
+            fvg_zones=fvg_zones,
+            market_conditions=market_conditions,
+            level_ticker=level_ticker,
+            get_price_func=lambda t: get_cached_price(t)
+        )
+
+        trace = qualification_result.flowchart_trace
+
+        if not trace:
+            return {"error": "Failed to regenerate flowchart trace"}
+
+        # Optionally save regenerated trace back to database
+        await db_pool.execute("""
+            UPDATE confidences
+            SET qualification_trace = $1
+            WHERE alert_id = $2
+        """, trace, alert_uuid)
+
+        log_info(f"Successfully regenerated and saved trace for alert {alert_id}")
 
     if format == "mermaid":
         # Generate Mermaid flowchart from trace
@@ -1588,7 +1643,9 @@ async def get_confidence_flowchart(confidence_id: str, format: str = "json"):
             c.*,
             a.ticker,
             a.direction,
-            a.message
+            a.message,
+            a.price,
+            a.timestamp
         FROM confidences c
         JOIN trade_alerts a ON c.alert_id = a.id
         WHERE c.id = $1
@@ -1597,10 +1654,63 @@ async def get_confidence_flowchart(confidence_id: str, format: str = "json"):
     if not row:
         return {"error": "Confidence record not found"}
 
-    if not row["qualification_trace"]:
-        return {"error": "No flowchart trace available for this confidence"}
-
     trace = row["qualification_trace"]
+
+    # If trace is missing, regenerate it from historical data
+    if not trace:
+        log_info(f"Regenerating qualification trace for confidence {confidence_id}")
+
+        from signal_qualifier import (
+            get_levels_at_timestamp,
+            get_fvg_zones_at_timestamp,
+            get_market_conditions_at_timestamp,
+            map_ticker_for_levels
+        )
+
+        # Fetch historical data at the alert's timestamp
+        ticker = row["ticker"]
+        timestamp = row["timestamp"]
+        direction = row["direction"]
+        price = float(row["price"]) if row["price"] else 0
+        raw_confidence = row["raw_score"]
+
+        levels = await get_levels_at_timestamp(db_pool, ticker, timestamp)
+        fvg_zones = await get_fvg_zones_at_timestamp(db_pool, ticker, timestamp)
+        market_conditions = await get_market_conditions_at_timestamp(db_pool, ticker, timestamp)
+        level_ticker = map_ticker_for_levels(ticker)
+
+        # Get signal qualifier instance
+        if not trading_engine:
+            return {"error": "Cannot regenerate trace: trading engine not initialized"}
+
+        # Re-run qualification
+        qualification_result = trading_engine.qualifier.process(
+            signal={
+                "direction": direction,
+                "confidence": raw_confidence,
+                "price": price
+            },
+            levels=levels,
+            current_price=price,
+            fvg_zones=fvg_zones,
+            market_conditions=market_conditions,
+            level_ticker=level_ticker,
+            get_price_func=lambda t: get_cached_price(t)
+        )
+
+        trace = qualification_result.flowchart_trace
+
+        if not trace:
+            return {"error": "Failed to regenerate flowchart trace"}
+
+        # Save regenerated trace back to database
+        await db_pool.execute("""
+            UPDATE confidences
+            SET qualification_trace = $1
+            WHERE id = $2
+        """, trace, confidence_uuid)
+
+        log_info(f"Successfully regenerated and saved trace for confidence {confidence_id}")
 
     if format == "mermaid":
         # Generate Mermaid flowchart from trace
