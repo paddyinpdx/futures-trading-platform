@@ -162,28 +162,41 @@ export function ZonesAndGaps() {
     return true
   })
 
-  // Split zones into supply and demand
-  const supplyZones = filteredZones
-    .filter(zone => {
-      if (zone.zone_type.toLowerCase() !== 'supply') return false
-      if (supplyFilter === 'all') return true
-      // Relevant filter: above current price AND within 30 points
-      if (!currentPrice) return true // Show all if no price available
-      if (zone.ticker !== 'SPX') return true // Show all non-SPX zones
-      return zone.bottom > currentPrice && (zone.bottom - currentPrice) <= 30
-    })
+  // Filter supply zones with smart fallback
+  const allSupplyZones = filteredZones
+    .filter(zone => zone.zone_type.toLowerCase() === 'supply')
     .sort((a, b) => b.top - a.top) // Descending by price (highest first)
 
-  const demandZones = filteredZones
-    .filter(zone => {
-      if (zone.zone_type.toLowerCase() !== 'demand') return false
-      if (demandFilter === 'all') return true
-      // Relevant filter: below current price AND within 30 points
-      if (!currentPrice) return true // Show all if no price available
-      if (zone.ticker !== 'SPX') return true // Show all non-SPX zones
-      return zone.top < currentPrice && (currentPrice - zone.top) <= 30
-    })
+  const relevantSupplyZones = allSupplyZones.filter(zone => {
+    if (!currentPrice) return true // Show all if no price available
+    if (zone.ticker !== 'SPX') return true // Show all non-SPX zones
+    return zone.bottom > currentPrice && (zone.bottom - currentPrice) <= 30
+  })
+
+  // Use relevant zones, but fall back to all if relevant is empty
+  const supplyZones = supplyFilter === 'all'
+    ? allSupplyZones
+    : relevantSupplyZones.length > 0
+      ? relevantSupplyZones
+      : allSupplyZones
+
+  // Filter demand zones with smart fallback
+  const allDemandZones = filteredZones
+    .filter(zone => zone.zone_type.toLowerCase() === 'demand')
     .sort((a, b) => b.bottom - a.bottom) // Descending by price (highest first)
+
+  const relevantDemandZones = allDemandZones.filter(zone => {
+    if (!currentPrice) return true // Show all if no price available
+    if (zone.ticker !== 'SPX') return true // Show all non-SPX zones
+    return zone.top < currentPrice && (currentPrice - zone.top) <= 30
+  })
+
+  // Use relevant zones, but fall back to all if relevant is empty
+  const demandZones = demandFilter === 'all'
+    ? allDemandZones
+    : relevantDemandZones.length > 0
+      ? relevantDemandZones
+      : allDemandZones
 
   // Filter gaps (only active ones, all tickers)
   const activeGaps = gaps
@@ -431,40 +444,44 @@ export function ZonesAndGaps() {
       )}
 
       {/* Demand Zones Section */}
-      {demandZones.length > 0 && (
-        <Card>
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-semibold flex items-center gap-2">
-                <span>📦</span>
-                <span>Demand Zones</span>
-                <span className="text-2xl text-green-500">↑</span>
-              </h3>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => setDemandFilter('relevant')}
-                  className={cn(
-                    "px-3 py-1.5 rounded-md text-sm font-medium transition-colors",
-                    demandFilter === 'relevant'
-                      ? "bg-primary text-primary-foreground"
-                      : "bg-muted text-muted-foreground hover:bg-muted/80"
-                  )}
-                >
-                  Relevant
-                </button>
-                <button
-                  onClick={() => setDemandFilter('all')}
-                  className={cn(
-                    "px-3 py-1.5 rounded-md text-sm font-medium transition-colors",
-                    demandFilter === 'all'
-                      ? "bg-primary text-primary-foreground"
-                      : "bg-muted text-muted-foreground hover:bg-muted/80"
-                  )}
-                >
-                  All
-                </button>
-              </div>
+      <Card>
+        <CardContent className="pt-6">
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-lg font-semibold flex items-center gap-2">
+              <span>📦</span>
+              <span>Demand Zones</span>
+              <span className="text-2xl text-green-500">↑</span>
+            </h3>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setDemandFilter('relevant')}
+                className={cn(
+                  "px-3 py-1.5 rounded-md text-sm font-medium transition-colors",
+                  demandFilter === 'relevant'
+                    ? "bg-primary text-primary-foreground"
+                    : "bg-muted text-muted-foreground hover:bg-muted/80"
+                )}
+              >
+                Relevant
+              </button>
+              <button
+                onClick={() => setDemandFilter('all')}
+                className={cn(
+                  "px-3 py-1.5 rounded-md text-sm font-medium transition-colors",
+                  demandFilter === 'all'
+                    ? "bg-primary text-primary-foreground"
+                    : "bg-muted text-muted-foreground hover:bg-muted/80"
+                )}
+              >
+                All
+              </button>
             </div>
+          </div>
+          {demandZones.length === 0 ? (
+            <div className="flex items-center justify-center py-8 text-muted-foreground">
+              <p>No unfilled demand zones {hasDateRange ? 'for selected dates' : 'today'}</p>
+            </div>
+          ) : (
             <div className="space-y-2">
               {demandZones.map((zone, idx) => {
                 const style = getZoneStyle(zone)
@@ -538,9 +555,9 @@ export function ZonesAndGaps() {
                 )
               })}
             </div>
-          </CardContent>
-        </Card>
-      )}
+          )}
+        </CardContent>
+      </Card>
     </div>
   )
 }
