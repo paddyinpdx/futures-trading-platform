@@ -131,31 +131,27 @@ def is_level_alert(message: str) -> bool:
     """
     Check if message is a pipe-delimited level alert (not a trade alert).
 
-    Trade alerts use pipe format too (e.g., PBR|SPX|bearish|pattern|price)
-    but should be routed to parse_trade_alert() instead.
+    Trade alerts come from specific indicators designed to generate trade signals.
+    Everything else is a level/informational alert, regardless of content.
     """
     if "|" not in message:
         return False
 
     parts = message.split("|")
-    alert_type = parts[0].strip()
+    alert_type = parts[0].strip().upper()
 
-    # Trade alert types should NOT be treated as level alerts
-    trade_alert_types = {"PBR"}  # Pattern-Based Reversal signals
+    # Whitelist of indicators that generate trade alerts
+    # All other indicators generate level/informational alerts
+    trade_alert_sources = {
+        "PBR",  # Pattern-Based Reversal signals
+        # Future trade signal indicators will be added here
+    }
 
-    if alert_type in trade_alert_types:
+    # If from a trade alert source, route to trade handler
+    if alert_type in trade_alert_sources:
         return False
 
-    # Check if this is a directional signal (trade alert) vs level update
-    # Trade alerts have format: SOURCE|TICKER|DIRECTION|SIGNAL|PRICE
-    # Level alerts have format: SOURCE|TICKER|LEVEL_NAME|PRICE
-    if len(parts) >= 3:
-        potential_direction = parts[2].strip().lower()
-        if potential_direction in ["bullish", "bearish", "bull", "bear"]:
-            # This is a trade alert (e.g., Golden Cross, Death Cross)
-            return False
-
-    # Everything else with pipe delimiter is a level alert
+    # Everything else is a level alert (MA, RVW, DVW, FVG, KDL, MPL, etc.)
     return True
 
 
