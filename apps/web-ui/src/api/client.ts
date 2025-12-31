@@ -298,6 +298,15 @@ class KeryxAPI {
     return this.request(`/conditions/current?ticker=${ticker}&limit=${limit}`)
   }
 
+  async getConditionsCriteria(): Promise<{
+    volatility: { min_percentile: number; excellent_threshold: number }
+    overextension: { high_threshold: number; extreme_threshold: number }
+    opinion_score: { prime_threshold: number; developing_threshold: number; weak_threshold: number }
+    price_deviation: { significant_threshold: number }
+  }> {
+    return this.request('/conditions/criteria')
+  }
+
   // Reports
   async getReports(): Promise<Array<{ report_date: string; total_trades: number; win_rate: number; total_pnl_dollars: number }>> {
     return this.request('/reports')
