@@ -1490,6 +1490,10 @@ async def get_alert_flowchart(alert_id: str, format: str = "json"):
 
     trace = row["qualification_trace"]
 
+    # Parse JSON string if needed
+    if isinstance(trace, str):
+        trace = json.loads(trace)
+
     # If trace is missing, regenerate it from historical data
     if not trace:
         log_info(f"Regenerating qualification trace for alert {alert_id}")
@@ -1561,7 +1565,8 @@ async def get_alert_flowchart(alert_id: str, format: str = "json"):
         # Add node definitions
         for node in nodes:
             node_id = node["id"]
-            label = node["label"].replace('"', '\\"')  # Escape quotes
+            # Replace \n with <br/> for line breaks and escape quotes
+            label = node["label"].replace('\\n', '<br/>').replace('"', '\\"')
 
             # Choose node shape based on type
             if node["type"] == "start" or node["type"] == "end":
@@ -1583,10 +1588,10 @@ async def get_alert_flowchart(alert_id: str, format: str = "json"):
 
         # Add styling
         mermaid_lines.append("")
-        mermaid_lines.append("    classDef startEnd fill:#e1f5e1,stroke:#4caf50,stroke-width:3px")
-        mermaid_lines.append("    classDef decision fill:#fff3e0,stroke:#ff9800,stroke-width:2px")
-        mermaid_lines.append("    classDef process fill:#e3f2fd,stroke:#2196f3,stroke-width:2px")
-        mermaid_lines.append("    classDef blocker fill:#ffebee,stroke:#f44336,stroke-width:3px")
+        mermaid_lines.append("    classDef startEnd fill:#e1f5e1,stroke:#4caf50,stroke-width:3px,color:#000")
+        mermaid_lines.append("    classDef decision fill:#fff3e0,stroke:#ff9800,stroke-width:2px,color:#000")
+        mermaid_lines.append("    classDef process fill:#e3f2fd,stroke:#2196f3,stroke-width:2px,color:#000")
+        mermaid_lines.append("    classDef blocker fill:#ffebee,stroke:#f44336,stroke-width:3px,color:#000")
 
         # Apply classes
         for node in nodes:
@@ -1655,6 +1660,10 @@ async def get_confidence_flowchart(confidence_id: str, format: str = "json"):
         return {"error": "Confidence record not found"}
 
     trace = row["qualification_trace"]
+
+    # Parse JSON string if needed
+    if isinstance(trace, str):
+        trace = json.loads(trace)
 
     # If trace is missing, regenerate it from historical data
     if not trace:
@@ -1727,7 +1736,8 @@ async def get_confidence_flowchart(confidence_id: str, format: str = "json"):
         # Add node definitions
         for node in nodes:
             node_id = node["id"]
-            label = node["label"].replace('"', '\\"')  # Escape quotes
+            # Replace \n with <br/> for line breaks and escape quotes
+            label = node["label"].replace('\\n', '<br/>').replace('"', '\\"')
 
             # Choose node shape based on type
             if node["type"] == "start" or node["type"] == "end":
@@ -1749,10 +1759,10 @@ async def get_confidence_flowchart(confidence_id: str, format: str = "json"):
 
         # Add styling
         mermaid_lines.append("")
-        mermaid_lines.append("    classDef startEnd fill:#e1f5e1,stroke:#4caf50,stroke-width:3px")
-        mermaid_lines.append("    classDef decision fill:#fff3e0,stroke:#ff9800,stroke-width:2px")
-        mermaid_lines.append("    classDef process fill:#e3f2fd,stroke:#2196f3,stroke-width:2px")
-        mermaid_lines.append("    classDef blocker fill:#ffebee,stroke:#f44336,stroke-width:3px")
+        mermaid_lines.append("    classDef startEnd fill:#e1f5e1,stroke:#4caf50,stroke-width:3px,color:#000")
+        mermaid_lines.append("    classDef decision fill:#fff3e0,stroke:#ff9800,stroke-width:2px,color:#000")
+        mermaid_lines.append("    classDef process fill:#e3f2fd,stroke:#2196f3,stroke-width:2px,color:#000")
+        mermaid_lines.append("    classDef blocker fill:#ffebee,stroke:#f44336,stroke-width:3px,color:#000")
 
         # Apply classes
         for node in nodes:

@@ -176,6 +176,17 @@ export function AlertCard({ alert }: AlertCardProps) {
       {/* Message */}
       <span className="flex-1 min-w-0 font-medium">{alert.message}</span>
 
+      {/* Alert ID Badge */}
+      <button
+        onClick={() => {
+          navigator.clipboard.writeText(alert.id)
+        }}
+        className="px-2 py-0.5 rounded-md bg-slate-700/30 text-slate-400 border border-slate-600/30 text-xs font-mono whitespace-nowrap hover:bg-slate-700/50 hover:text-slate-300 transition-colors cursor-pointer"
+        title={`Click to copy: ${alert.id}`}
+      >
+        ID: {alert.id.split('-')[0]}
+      </button>
+
       {/* Confidence Badge with Qualification Details */}
       {(alert.raw_score !== null && alert.raw_score !== undefined && alert.raw_score > 0) && (
         <TooltipProvider>

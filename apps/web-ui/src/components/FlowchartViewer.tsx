@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import mermaid from 'mermaid'
 
 interface FlowchartViewerProps {
@@ -8,11 +8,13 @@ interface FlowchartViewerProps {
 
 export function FlowchartViewer({ diagram, className = '' }: FlowchartViewerProps) {
   const mermaidRef = useRef<HTMLDivElement>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [renderKey, setRenderKey] = useState(0)
 
   useEffect(() => {
     // Initialize mermaid with dark theme
     mermaid.initialize({
-      startOnLoad: true,
+      startOnLoad: false,
       theme: 'dark',
       securityLevel: 'loose',
       flowchart: {
@@ -24,27 +26,42 @@ export function FlowchartViewer({ diagram, className = '' }: FlowchartViewerProp
   }, [])
 
   useEffect(() => {
-    if (mermaidRef.current && diagram) {
-      // Clear previous content
-      mermaidRef.current.removeAttribute('data-processed')
-      mermaidRef.current.innerHTML = diagram
+    const renderDiagram = async () => {
+      if (!mermaidRef.current || !diagram) return
 
-      // Render new diagram
-      mermaid.run({
-        nodes: [mermaidRef.current],
-      }).catch((error) => {
+      try {
+        setError(null)
+
+        // Generate unique ID for this diagram
+        const id = `mermaid-${Date.now()}-${renderKey}`
+
+        // Render the diagram to SVG
+        const { svg } = await mermaid.render(id, diagram)
+
+        // Set the rendered SVG as content
+        if (mermaidRef.current) {
+          mermaidRef.current.innerHTML = svg
+        }
+      } catch (error) {
         console.error('Mermaid rendering error:', error)
-        // If rendering fails, show the raw diagram for debugging
-        mermaidRef.current!.innerHTML = `<pre>${diagram}</pre>`
-      })
+        setError('Failed to render flowchart')
+        // Show raw diagram for debugging
+        if (mermaidRef.current) {
+          mermaidRef.current.innerHTML = `<pre>${diagram}</pre>`
+        }
+      }
     }
+
+    renderDiagram()
+    setRenderKey(prev => prev + 1)
   }, [diagram])
 
   return (
     <div className={`mermaid-container ${className}`}>
-      <div ref={mermaidRef} className="mermaid">
-        {diagram}
-      </div>
+      {error && (
+        <div className="text-red-500 text-sm mb-2">{error}</div>
+      )}
+      <div ref={mermaidRef} className="mermaid-output" />
     </div>
   )
 }
