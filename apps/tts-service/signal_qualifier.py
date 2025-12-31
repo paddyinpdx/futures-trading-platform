@@ -1096,7 +1096,7 @@ async def get_fvg_zones_at_timestamp(db_pool, ticker: str, timestamp) -> list:
           AND timestamp <= $2
           AND (invalidated_at IS NULL OR invalidated_at > $2)
         ORDER BY timestamp DESC
-    """, level_ticker, timestamp, timestamp)
+    """, level_ticker, timestamp)
     return [dict(row) for row in rows]
 
 
