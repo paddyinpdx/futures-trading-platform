@@ -1,7 +1,9 @@
+import { useState } from 'react'
 import type { Alert } from '@/api/types'
 import { cn } from '@/lib/utils'
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import { Info } from 'lucide-react'
+import { FlowchartDialog } from '@/components/FlowchartDialog'
 
 interface AlertCardProps {
   alert: Alert
@@ -14,6 +16,8 @@ interface AlertStyle {
 }
 
 export function AlertCard({ alert }: AlertCardProps) {
+  const [showFlowchart, setShowFlowchart] = useState(false)
+
   const date = new Date(alert.timestamp)
   const dateStr = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
   const timeStr = date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
@@ -212,105 +216,29 @@ export function AlertCard({ alert }: AlertCardProps) {
               {alert.qualified_score ?? 0}%
             </span>
 
-            {/* Info Icon with Tooltip */}
+            {/* Info Icon - Click to view flowchart */}
             {qualificationDetails && (
-              <Tooltip delayDuration={0}>
-                <TooltipTrigger asChild>
-                  <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-blue-500/20 text-blue-600 cursor-pointer">
-                    <Info className="w-3 h-3" />
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent
-                  className="w-80 bg-blue-500 text-white border-blue-600 p-0 max-h-none"
-                  sideOffset={5}
-                  collisionPadding={0}
-                  avoidCollisions={false}
-                >
-                  <div className="p-3 space-y-2">
-                    {/* Confidence Score Change */}
-                    <div className="text-xs border-b border-white/20 pb-1.5">
-                      <span className="font-semibold">Raw: {alert.raw_score}% → Qualified: {alert.qualified_score}%</span>
-                    </div>
-
-                    {/* Tags */}
-                    {qualificationDetails?.tags && Array.isArray(qualificationDetails.tags) && qualificationDetails.tags.length > 0 && (
-                      <div>
-                        <p className="font-semibold text-xs mb-1">Tags:</p>
-                        <div className="flex flex-wrap gap-1">
-                          {qualificationDetails.tags.map((tag: string, idx: number) => (
-                            <span key={idx} className="px-1.5 py-0.5 bg-white/20 rounded text-xs">
-                              {tag}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Support/Resistance */}
-                    {(qualificationDetails?.nearest_support || qualificationDetails?.nearest_resistance) && (
-                      <div>
-                        {qualificationDetails.nearest_support && (
-                          <div className="text-xs">
-                            <span className="font-semibold">Support: </span>
-                            {typeof qualificationDetails.nearest_support === 'object' ? (
-                              <span>
-                                {qualificationDetails.nearest_support.price?.toFixed(2)}
-                                <span className="text-white/70 ml-1">
-                                  ({qualificationDetails.nearest_support.name}, {qualificationDetails.nearest_support.distance?.toFixed(1)} pts {qualificationDetails.nearest_support.side})
-                                </span>
-                              </span>
-                            ) : (
-                              <span>{qualificationDetails.nearest_support}</span>
-                            )}
-                          </div>
-                        )}
-                        {qualificationDetails.nearest_resistance && (
-                          <div className="text-xs">
-                            <span className="font-semibold">Resistance: </span>
-                            {typeof qualificationDetails.nearest_resistance === 'object' ? (
-                              <span>
-                                {qualificationDetails.nearest_resistance.price?.toFixed(2)}
-                                <span className="text-white/70 ml-1">
-                                  ({qualificationDetails.nearest_resistance.name}, {qualificationDetails.nearest_resistance.distance?.toFixed(1)} pts {qualificationDetails.nearest_resistance.side})
-                                </span>
-                              </span>
-                            ) : (
-                              <span>{qualificationDetails.nearest_resistance}</span>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Confluence - only show if > 0 */}
-                    {qualificationDetails?.confluence_count !== undefined && qualificationDetails.confluence_count > 0 && (
-                      <div className="text-xs">
-                        <span className="font-semibold">Confluence: </span>
-                        <span>{qualificationDetails.confluence_count}</span>
-                      </div>
-                    )}
-
-                    {/* Directional Bias */}
-                    {qualificationDetails?.directional_bias && (
-                      <div className="text-xs">
-                        <span className="font-semibold">Bias: </span>
-                        <span className="capitalize">{qualificationDetails.directional_bias}</span>
-                      </div>
-                    )}
-
-                    {/* Skip Reason */}
-                    {qualificationDetails?.skip_reason && (
-                      <div className="text-xs text-red-200">
-                        <span className="font-semibold">Skip Reason: </span>
-                        <span>{qualificationDetails.skip_reason}</span>
-                      </div>
-                    )}
-                  </div>
-                </TooltipContent>
-              </Tooltip>
+              <button
+                onClick={() => setShowFlowchart(true)}
+                className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-blue-500/20 text-blue-600 cursor-pointer hover:bg-blue-500/30 transition-colors"
+                title="View qualification flowchart"
+              >
+                <Info className="w-3 h-3" />
+              </button>
             )}
           </div>
         </TooltipProvider>
+      )}
+
+      {/* Flowchart Dialog */}
+      {qualificationDetails && (
+        <FlowchartDialog
+          alertId={alert.id}
+          isOpen={showFlowchart}
+          onClose={() => setShowFlowchart(false)}
+          ticker={alert.ticker}
+          direction={alert.direction || undefined}
+        />
       )}
 
       {/* Trade Triggered Badge */}

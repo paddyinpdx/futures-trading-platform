@@ -273,6 +273,18 @@ class KeryxAPI {
     return this.request(`/alerts/indicator-versions?source=${source}`)
   }
 
+  async getAlertFlowchart(alertId: string, format: 'json' | 'mermaid' = 'mermaid'): Promise<{
+    format: string
+    flowchart: string | any
+    metadata?: any
+    ticker?: string
+    direction?: string
+    raw_score?: number
+    qualified_score?: number
+  }> {
+    return this.request(`/alerts/${alertId}/flowchart?format=${format}`)
+  }
+
   // Levels
   async getLevels(ticker = 'SPX'): Promise<Level[]> {
     return this.request(`/levels/current?ticker=${ticker}`)

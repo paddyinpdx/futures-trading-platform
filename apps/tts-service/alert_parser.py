@@ -166,7 +166,8 @@ def parse_data_alert(message: str, level_names: dict = None) -> Optional[dict]:
         return None
 
     alert_type = parts[0].upper()
-    ticker = parts[1]
+    # Normalize ticker: strip trailing ! (TradingView continuous contract format)
+    ticker = parts[1].rstrip("!")
 
     result = None
 

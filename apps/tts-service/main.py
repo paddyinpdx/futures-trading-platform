@@ -59,19 +59,19 @@ option_quotes_cache: dict = {
 # Cache for underlying prices (MES, MNQ, SPX)
 # Maps TradingView ticker -> {price, schwab_symbol, last_update}
 # NOTE: Futures symbols include month/year and need to be updated on contract roll
+# NOTE: Keys must match normalized format (no trailing !) from alert_parser
 underlying_prices_cache: dict = {
-    "MES1!": {"price": None, "schwab_symbol": "/MESH25", "last_update": None},  # March 2025
-    "MNQ1!": {"price": None, "schwab_symbol": "/NQH25", "last_update": None},  # March 2025 (NQ not MNQ)
+    "MES1": {"price": None, "schwab_symbol": "/MESH25", "last_update": None},  # March 2025
+    "MNQ1": {"price": None, "schwab_symbol": "/NQH25", "last_update": None},  # March 2025 (NQ not MNQ)
     "SPX": {"price": None, "schwab_symbol": "$SPX", "last_update": None}
 }
 
 # Ticker mapping: TradingView -> Schwab
 # Used to map level tickers to Schwab API symbols
+# NOTE: Keys must match normalized format (no trailing !) from alert_parser
 TICKER_MAP = {
-    "MES1!": "/MESH25",  # March 2025 - update on contract roll
-    "MES1": "/MESH25",
-    "MNQ1!": "/NQH25",  # March 2025 - update on contract roll (NQ not MNQ)
-    "MNQ1": "/NQH25",
+    "MES1": "/MESH25",  # March 2025 - update on contract roll
+    "MNQ1": "/NQH25",   # March 2025 - update on contract roll (NQ not MNQ)
     "SPX": "$SPX",
     "$SPX": "$SPX",
 }
@@ -1008,6 +1008,41 @@ async def handle_data_alert(message: str) -> dict:
     return {"status": "ok", "type": parsed["type"]}
 
 
+def format_alert_for_voice(parsed: dict) -> str:
+    """
+    Convert parsed pipe-delimited alert to voice-friendly message.
+
+    Example: PBR|SPX|bearish|Consolidation Breakdown (65%)|6888
+    Becomes: "SPX bearish consolidation breakdown at 6888, 65 percent confidence"
+    """
+    ticker = parsed.get("ticker", "")
+    direction = parsed.get("direction", "")
+    signal_msg = parsed.get("signal_type", "").replace("_", " ")
+    confidence = parsed.get("confidence")
+    price = parsed.get("price")
+
+    # Build voice message
+    parts = []
+    if ticker:
+        parts.append(ticker)
+    if direction:
+        parts.append(direction)
+    if signal_msg:
+        parts.append(signal_msg)
+
+    message = " ".join(parts)
+
+    # Add price
+    if price:
+        message += f" at {int(price)}"
+
+    # Add confidence
+    if confidence:
+        message += f", {confidence} percent confidence"
+
+    return message
+
+
 async def handle_signal_alert(message: str, payload: dict) -> dict:
     """Handle signal alert - TTS + potential trade."""
     # Parse signal
@@ -1406,6 +1441,228 @@ async def get_pending_trades():
     """)
 
     return {"pending_trades": [dict(t) for t in pending], "count": len(pending)}
+
+
+@app.get("/alerts/{alert_id}/flowchart", tags=["Alerts"])
+async def get_alert_flowchart(alert_id: str, format: str = "json"):
+    """
+    Get signal qualification flowchart for an alert.
+
+    Args:
+        alert_id: UUID of the alert
+        format: Output format - "json" (default) or "mermaid"
+
+    Returns:
+        Flowchart data in requested format
+    """
+    await get_db_pool()
+
+    try:
+        alert_uuid = UUID(alert_id)
+    except ValueError:
+        return {"error": "Invalid alert_id format"}
+
+    # Fetch confidence record by alert_id
+    row = await db_pool.fetchrow("""
+        SELECT
+            c.*,
+            a.ticker,
+            a.direction,
+            a.message
+        FROM confidences c
+        JOIN trade_alerts a ON c.alert_id = a.id
+        WHERE a.id = $1
+    """, alert_uuid)
+
+    if not row:
+        return {"error": "No confidence record found for this alert"}
+
+    if not row["qualification_trace"]:
+        return {"error": "No flowchart trace available for this alert"}
+
+    trace = row["qualification_trace"]
+
+    if format == "mermaid":
+        # Generate Mermaid flowchart from trace
+        from flowchart_builder import FlowchartBuilder
+
+        # Create builder and reconstruct (we'll use the stored trace to generate Mermaid)
+        # For now, let's generate Mermaid directly from the trace data
+        nodes = trace.get("nodes", [])
+        path = trace.get("path", [])
+        metadata = trace.get("metadata", {})
+
+        mermaid_lines = ["flowchart TD"]
+
+        # Add node definitions
+        for node in nodes:
+            node_id = node["id"]
+            label = node["label"].replace('"', '\\"')  # Escape quotes
+
+            # Choose node shape based on type
+            if node["type"] == "start" or node["type"] == "end":
+                shape = f"([{label}])"
+            elif node["type"] == "decision":
+                shape = f"{{{{{label}}}}}"
+            elif node["type"] == "blocker":
+                shape = f"[/{label}/]"
+            else:  # process
+                shape = f"[{label}]"
+
+            mermaid_lines.append(f"    {node_id}{shape}")
+
+        # Add edges
+        for i in range(len(path) - 1):
+            current_id = path[i]
+            next_id = path[i + 1]
+            mermaid_lines.append(f"    {current_id} --> {next_id}")
+
+        # Add styling
+        mermaid_lines.append("")
+        mermaid_lines.append("    classDef startEnd fill:#e1f5e1,stroke:#4caf50,stroke-width:3px")
+        mermaid_lines.append("    classDef decision fill:#fff3e0,stroke:#ff9800,stroke-width:2px")
+        mermaid_lines.append("    classDef process fill:#e3f2fd,stroke:#2196f3,stroke-width:2px")
+        mermaid_lines.append("    classDef blocker fill:#ffebee,stroke:#f44336,stroke-width:3px")
+
+        # Apply classes
+        for node in nodes:
+            if node["type"] in ["start", "end"]:
+                mermaid_lines.append(f"    class {node['id']} startEnd")
+            elif node["type"] == "decision":
+                mermaid_lines.append(f"    class {node['id']} decision")
+            elif node["type"] == "blocker":
+                mermaid_lines.append(f"    class {node['id']} blocker")
+            else:
+                mermaid_lines.append(f"    class {node['id']} process")
+
+        return {
+            "format": "mermaid",
+            "flowchart": "\n".join(mermaid_lines),
+            "metadata": metadata
+        }
+    else:
+        # Return JSON format
+        return {
+            "format": "json",
+            "alert_id": alert_id,
+            "ticker": row["ticker"],
+            "direction": row["direction"],
+            "raw_score": row["raw_score"],
+            "qualified_score": row["qualified_score"],
+            "flowchart": trace,
+            "created_at": row["created_at"].isoformat() if row.get("created_at") else None
+        }
+
+
+@app.get("/confidences/{confidence_id}/flowchart", tags=["Trading"])
+async def get_confidence_flowchart(confidence_id: str, format: str = "json"):
+    """
+    Get signal qualification flowchart for a confidence record.
+
+    Args:
+        confidence_id: UUID of the confidence record
+        format: Output format - "json" (default) or "mermaid"
+
+    Returns:
+        Flowchart data in requested format
+    """
+    await get_db_pool()
+
+    try:
+        confidence_uuid = UUID(confidence_id)
+    except ValueError:
+        return {"error": "Invalid confidence_id format"}
+
+    # Fetch confidence record with flowchart trace
+    row = await db_pool.fetchrow("""
+        SELECT
+            c.*,
+            a.ticker,
+            a.direction,
+            a.message
+        FROM confidences c
+        JOIN trade_alerts a ON c.alert_id = a.id
+        WHERE c.id = $1
+    """, confidence_uuid)
+
+    if not row:
+        return {"error": "Confidence record not found"}
+
+    if not row["qualification_trace"]:
+        return {"error": "No flowchart trace available for this confidence"}
+
+    trace = row["qualification_trace"]
+
+    if format == "mermaid":
+        # Generate Mermaid flowchart from trace
+        from flowchart_builder import FlowchartBuilder
+
+        # Create builder and reconstruct (we'll use the stored trace to generate Mermaid)
+        # For now, let's generate Mermaid directly from the trace data
+        nodes = trace.get("nodes", [])
+        path = trace.get("path", [])
+        metadata = trace.get("metadata", {})
+
+        mermaid_lines = ["flowchart TD"]
+
+        # Add node definitions
+        for node in nodes:
+            node_id = node["id"]
+            label = node["label"].replace('"', '\\"')  # Escape quotes
+
+            # Choose node shape based on type
+            if node["type"] == "start" or node["type"] == "end":
+                shape = f"([{label}])"
+            elif node["type"] == "decision":
+                shape = f"{{{{{label}}}}}"
+            elif node["type"] == "blocker":
+                shape = f"[/{label}/]"
+            else:  # process
+                shape = f"[{label}]"
+
+            mermaid_lines.append(f"    {node_id}{shape}")
+
+        # Add edges
+        for i in range(len(path) - 1):
+            current_id = path[i]
+            next_id = path[i + 1]
+            mermaid_lines.append(f"    {current_id} --> {next_id}")
+
+        # Add styling
+        mermaid_lines.append("")
+        mermaid_lines.append("    classDef startEnd fill:#e1f5e1,stroke:#4caf50,stroke-width:3px")
+        mermaid_lines.append("    classDef decision fill:#fff3e0,stroke:#ff9800,stroke-width:2px")
+        mermaid_lines.append("    classDef process fill:#e3f2fd,stroke:#2196f3,stroke-width:2px")
+        mermaid_lines.append("    classDef blocker fill:#ffebee,stroke:#f44336,stroke-width:3px")
+
+        # Apply classes
+        for node in nodes:
+            if node["type"] in ["start", "end"]:
+                mermaid_lines.append(f"    class {node['id']} startEnd")
+            elif node["type"] == "decision":
+                mermaid_lines.append(f"    class {node['id']} decision")
+            elif node["type"] == "blocker":
+                mermaid_lines.append(f"    class {node['id']} blocker")
+            else:
+                mermaid_lines.append(f"    class {node['id']} process")
+
+        return {
+            "format": "mermaid",
+            "flowchart": "\n".join(mermaid_lines),
+            "metadata": metadata
+        }
+    else:
+        # Return JSON format
+        return {
+            "format": "json",
+            "confidence_id": confidence_id,
+            "ticker": row["ticker"],
+            "direction": row["direction"],
+            "raw_score": row["raw_score"],
+            "qualified_score": row["qualified_score"],
+            "flowchart": trace,
+            "created_at": row["created_at"].isoformat() if row.get("created_at") else None
+        }
 
 
 @app.get("/alerts", tags=["Alerts"])

@@ -11,6 +11,7 @@ from decimal import Decimal
 from typing import Optional
 from dataclasses import dataclass, field
 from logger import log_info, log_debug, log_error, log_warning
+from flowchart_builder import FlowchartBuilder
 
 import pytz
 
@@ -34,6 +35,9 @@ class SignalQualificationResult:
     confluence_count: int = 0
     directional_bias: Optional[str] = None
 
+    # Flowchart trace for visualization
+    flowchart_trace: Optional[dict] = None
+
     def to_dict(self) -> dict:
         return {
             "action": self.action,
@@ -46,7 +50,8 @@ class SignalQualificationResult:
             "nearest_support": self.nearest_support,
             "nearest_resistance": self.nearest_resistance,
             "confluence_count": self.confluence_count,
-            "directional_bias": self.directional_bias
+            "directional_bias": self.directional_bias,
+            "flowchart_trace": self.flowchart_trace
         }
 
 
@@ -257,6 +262,10 @@ class SignalQualifier:
         confidence = original_confidence
         tags = []
 
+        # Initialize flowchart builder
+        builder = FlowchartBuilder(direction, original_confidence)
+        builder.add_start()
+
         # Base parameters (can be modified by rules)
         stop_loss_pct = config.get("stop_loss_pct", 30)
         profit_target_pct = config.get("profit_target_pct", 50)
@@ -280,10 +289,28 @@ class SignalQualifier:
                 adj = bias_adjustment.get("aligned", 10)
                 confidence += adj
                 tags.append(f"bias_aligned:{bias}:+{adj}")
+                builder.add_decision(
+                    "bias_check",
+                    "Directional Bias Check",
+                    passed=True,
+                    condition=f"Bias: {bias.upper()} == Signal: {direction.upper()}",
+                    value="ALIGNED",
+                    adjustment=adj
+                )
             else:
                 adj = bias_adjustment.get("opposed", -15)
                 confidence += adj
                 tags.append(f"bias_opposed:{bias}:{adj}")
+                builder.add_decision(
+                    "bias_check",
+                    "Directional Bias Check",
+                    passed=False,
+                    condition=f"Bias: {bias.upper()} != Signal: {direction.upper()}",
+                    value="OPPOSED",
+                    adjustment=adj
+                )
+        else:
+            builder.add_process("bias_check", "Directional Bias Check", "No bias detected (neutral)")
 
         # === Stage 2: Support/Resistance proximity ===
         nearest_support = self._find_nearest_level(
@@ -305,6 +332,13 @@ class SignalQualifier:
                     confidence += adj
                     tags.append(f"near_support:{nearest_support['name']}:{nearest_support['distance']:.1f}:+{adj}")
 
+                    builder.add_process(
+                        "support_proximity",
+                        "Near Support",
+                        f"Level: {nearest_support['name']}\\nDistance: {nearest_support['distance']:.1f} pts\\nWeight: {weight:.1f}x",
+                        adjustment=adj
+                    )
+
                     # Tighter stop when near support
                     stop_modifier = proximity_config.get("support_stop_modifier", -10)
                     stop_loss_pct = max(10, stop_loss_pct + stop_modifier)
@@ -318,6 +352,15 @@ class SignalQualifier:
                     tags.append(
                         f"into_resistance:{nearest_resistance['name']}:{nearest_resistance['distance']:.1f}:{adj}")
 
+                    builder.add_decision(
+                        "resistance_proximity",
+                        "Into Resistance",
+                        passed=False,
+                        condition=f"Level: {nearest_resistance['name']}\\nDistance: {nearest_resistance['distance']:.1f} pts\\nWeight: {weight:.1f}x",
+                        value="PENALTY",
+                        adjustment=adj
+                    )
+
         elif direction == "bearish":
             # Bearish near resistance = good
             if nearest_resistance and nearest_resistance["distance"] < max_distance:
@@ -327,6 +370,13 @@ class SignalQualifier:
                     confidence += adj
                     tags.append(
                         f"near_resistance:{nearest_resistance['name']}:{nearest_resistance['distance']:.1f}:+{adj}")
+
+                    builder.add_process(
+                        "resistance_proximity",
+                        "Near Resistance",
+                        f"Level: {nearest_resistance['name']}\\nDistance: {nearest_resistance['distance']:.1f} pts\\nWeight: {weight:.1f}x",
+                        adjustment=adj
+                    )
 
                     stop_modifier = proximity_config.get("resistance_stop_modifier", -10)
                     stop_loss_pct = max(10, stop_loss_pct + stop_modifier)
@@ -339,6 +389,15 @@ class SignalQualifier:
                     confidence += adj
                     tags.append(f"into_support:{nearest_support['name']}:{nearest_support['distance']:.1f}:{adj}")
 
+                    builder.add_decision(
+                        "support_proximity",
+                        "Into Support",
+                        passed=False,
+                        condition=f"Level: {nearest_support['name']}\\nDistance: {nearest_support['distance']:.1f} pts\\nWeight: {weight:.1f}x",
+                        value="PENALTY",
+                        adjustment=adj
+                    )
+
         # === Stage 3: Confluence scoring ===
         confluence_config = config.get("confluence", {})
         confluence_threshold = confluence_config.get("threshold", 5)
@@ -350,6 +409,19 @@ class SignalQualifier:
             confidence += adj
             tags.append(f"confluence:{confluence_count}:+{adj}")
 
+            builder.add_process(
+                "confluence",
+                "Confluence Zone",
+                f"{confluence_count} levels within {confluence_threshold} pts\\nStrong zone detected",
+                adjustment=adj
+            )
+        elif confluence_count > 0:
+            builder.add_process(
+                "confluence",
+                "Confluence Check",
+                f"{confluence_count} levels nearby (< {confluence_config.get('min_for_bonus', 3)} threshold)"
+            )
+
         # === Stage 3.5: Market Conditions (if available) ===
         if market_conditions:
             conditions_config = config.get("conditions", {})
@@ -359,6 +431,12 @@ class SignalQualifier:
             if market_conditions.get("volatility_percentile"):
                 vol_threshold = conditions_config.get("min_volatility_percentile", 25)
                 if market_conditions["volatility_percentile"] < vol_threshold:
+                    builder.add_blocker(
+                        "volatility_blocker",
+                        "Low Volatility",
+                        f"Volatility {market_conditions['volatility_percentile']}%ile < {vol_threshold}%ile threshold"
+                    )
+                    builder.add_end("skip", confidence)
                     return SignalQualificationResult(
                         action="skip",
                         confidence=confidence,
@@ -370,7 +448,16 @@ class SignalQualifier:
                         nearest_support=nearest_support,
                         nearest_resistance=nearest_resistance,
                         confluence_count=confluence_count,
-                        directional_bias=bias
+                        directional_bias=bias,
+                        flowchart_trace=builder.build()
+                    )
+                else:
+                    builder.add_decision(
+                        "volatility_check",
+                        "Volatility Check",
+                        passed=True,
+                        condition=f"{market_conditions['volatility_percentile']}%ile >= {vol_threshold}%ile",
+                        value="PASS"
                     )
 
             # 2. Freight train momentum (accelerating against reversal direction)
@@ -378,6 +465,12 @@ class SignalQualifier:
             if mom_state and conditions_config.get("block_freight_train", True):
                 # Bullish reversal into strong bear acceleration = bad
                 if direction == "bullish" and mom_state == "BearAccel":
+                    builder.add_blocker(
+                        "freight_train_blocker",
+                        "Freight Train Momentum",
+                        f"Bullish signal into {mom_state}"
+                    )
+                    builder.add_end("skip", confidence)
                     return SignalQualificationResult(
                         action="skip",
                         confidence=confidence,
@@ -389,10 +482,17 @@ class SignalQualifier:
                         nearest_support=nearest_support,
                         nearest_resistance=nearest_resistance,
                         confluence_count=confluence_count,
-                        directional_bias=bias
+                        directional_bias=bias,
+                        flowchart_trace=builder.build()
                     )
                 # Bearish reversal into strong bull acceleration = bad
                 elif direction == "bearish" and mom_state == "BullAccel":
+                    builder.add_blocker(
+                        "freight_train_blocker",
+                        "Freight Train Momentum",
+                        f"Bearish signal into {mom_state}"
+                    )
+                    builder.add_end("skip", confidence)
                     return SignalQualificationResult(
                         action="skip",
                         confidence=confidence,
@@ -404,7 +504,16 @@ class SignalQualifier:
                         nearest_support=nearest_support,
                         nearest_resistance=nearest_resistance,
                         confluence_count=confluence_count,
-                        directional_bias=bias
+                        directional_bias=bias,
+                        flowchart_trace=builder.build()
+                    )
+                else:
+                    builder.add_decision(
+                        "freight_train_check",
+                        "Freight Train Check",
+                        passed=True,
+                        condition=f"Momentum {mom_state} not blocking",
+                        value="PASS"
                     )
 
             # BOOSTERS (enhance confidence)
@@ -417,14 +526,34 @@ class SignalQualifier:
                     adj = opinion_config.get("prime", 20)  # Prime conditions
                     confidence += adj
                     tags.append(f"conditions:prime:{opinion}:+{adj}")
+                    builder.add_process(
+                        "opinion_boost",
+                        "Prime Market Conditions",
+                        f"Opinion Score: {opinion:.1f}/10\\nExcellent setup quality",
+                        adjustment=adj
+                    )
                 elif opinion >= 6.0:
                     adj = opinion_config.get("developing", 10)  # Developing
                     confidence += adj
                     tags.append(f"conditions:developing:{opinion}:+{adj}")
+                    builder.add_process(
+                        "opinion_boost",
+                        "Developing Conditions",
+                        f"Opinion Score: {opinion:.1f}/10\\nGood setup quality",
+                        adjustment=adj
+                    )
                 elif opinion < 4.0:
                     adj = opinion_config.get("weak", -15)  # Weak conditions
                     confidence += adj
                     tags.append(f"conditions:weak:{opinion}:{adj}")
+                    builder.add_decision(
+                        "opinion_penalty",
+                        "Weak Market Conditions",
+                        passed=False,
+                        condition=f"Opinion Score: {opinion:.1f}/10",
+                        value="PENALTY",
+                        adjustment=adj
+                    )
 
             # 2. Overextension boost (rubber band effect)
             if market_conditions.get("overextension"):
@@ -435,10 +564,22 @@ class SignalQualifier:
                     adj = overext_config.get("extreme", 15)
                     confidence += adj
                     tags.append(f"overext:extreme:{overext:.1f}:+{adj}")
+                    builder.add_process(
+                        "overextension_boost",
+                        "Extreme Overextension",
+                        f"Overext: {overext:.1f}σ\\nRubber band snap likely",
+                        adjustment=adj
+                    )
                 elif overext >= 1.5:
                     adj = overext_config.get("high", 10)
                     confidence += adj
                     tags.append(f"overext:high:{overext:.1f}:+{adj}")
+                    builder.add_process(
+                        "overextension_boost",
+                        "High Overextension",
+                        f"Overext: {overext:.1f}σ\\nMean reversion setup",
+                        adjustment=adj
+                    )
 
             # 3. Deceleration boost (trend fading)
             if mom_state:
@@ -447,6 +588,12 @@ class SignalQualifier:
                    (direction == "bearish" and mom_state == "BullDecel"):
                     confidence += decel_boost
                     tags.append(f"momentum:decel:{mom_state}:+{decel_boost}")
+                    builder.add_process(
+                        "deceleration_boost",
+                        "Trend Deceleration",
+                        f"Momentum: {mom_state}\\nTrend losing steam",
+                        adjustment=decel_boost
+                    )
 
         # === Stage 4: FVG zone check ===
         if fvg_zones:
@@ -456,6 +603,15 @@ class SignalQualifier:
                 adj = fvg_config.get("in_zone_bonus", 10)
                 confidence += adj
                 tags.append(f"in_fvg:{fvg_result['direction']}:{adj}")
+
+                builder.add_process(
+                    "fvg_zone",
+                    "In FVG Zone",
+                    f"Direction: {fvg_result['direction'].upper()}\\nZone: {fvg_result.get('bottom', 0):.1f} - {fvg_result.get('top', 0):.1f}",
+                    adjustment=adj
+                )
+            else:
+                builder.add_process("fvg_check", "FVG Check", "Not in favorable FVG zone")
 
         # === Stage 5: Time-based adjustments ===
         current_datetime = datetime.now(self.tz)
@@ -476,15 +632,49 @@ class SignalQualifier:
             # Calculate effective adjustment for logging
             time_adj = confidence - pre_time_confidence
 
-            # Tag the time period
+            # Tag the time period and add flowchart node
             if time_multiplier == 0.5:
                 tags.append(f"time:pre_post_market:{time_multiplier}x:{time_adj:+d}")
+                builder.add_decision(
+                    "time_adjustment",
+                    "Pre/Post Market",
+                    passed=False,
+                    condition=f"Time: {current_time.strftime('%H:%M')} ET",
+                    value=f"{time_multiplier}x multiplier",
+                    adjustment=time_adj
+                )
             elif time_multiplier == 0.6:
                 tags.append(f"time:doldrums:{time_multiplier}x:{time_adj:+d}")
+                builder.add_decision(
+                    "time_adjustment",
+                    "Lunch Doldrums",
+                    passed=False,
+                    condition=f"Time: {current_time.strftime('%H:%M')} ET\\n12:00-13:30 low activity",
+                    value=f"{time_multiplier}x multiplier",
+                    adjustment=time_adj
+                )
             elif time_multiplier == 1.2:
                 tags.append(f"time:opening_hour:{time_multiplier}x:{time_adj:+d}")
+                builder.add_process(
+                    "time_adjustment",
+                    "Opening Hour Boost",
+                    f"Time: {current_time.strftime('%H:%M')} ET\\n9:30-10:00 high volatility",
+                    adjustment=time_adj
+                )
             elif time_multiplier == 1.3:
                 tags.append(f"time:power_hour:{time_multiplier}x:{time_adj:+d}")
+                builder.add_process(
+                    "time_adjustment",
+                    "Power Hour Boost",
+                    f"Time: {current_time.strftime('%H:%M')} ET\\n15:00-16:00 high activity",
+                    adjustment=time_adj
+                )
+        else:
+            builder.add_process(
+                "time_check",
+                "Time Check",
+                f"Time: {current_time.strftime('%H:%M')} ET\\nNormal trading hours (1.0x)"
+            )
 
         # Legacy time config for backwards compatibility (optional)
         # Keep stop loss modifiers if configured
@@ -501,7 +691,8 @@ class SignalQualifier:
                 rule, signal, levels, level_price, current_time
             )
             if rule_result:
-                confidence += rule_result.get("adjustment", 0)
+                adj = rule_result.get("adjustment", 0)
+                confidence += adj
                 if rule_result.get("stop_modifier"):
                     stop_loss_pct += rule_result["stop_modifier"]
                 if rule_result.get("target_modifier"):
@@ -509,12 +700,24 @@ class SignalQualifier:
                 if rule_result.get("tag"):
                     tags.append(rule_result["tag"])
 
+                # Add flowchart node for custom rule
+                rule_name = rule.get("name", "custom")
+                if adj != 0:
+                    builder.add_process(
+                        "custom_rule",
+                        f"Custom Rule: {rule_name}",
+                        f"Rule conditions met",
+                        adjustment=adj
+                    )
+
         # === Stage 7: Final gating ===
         # Hard rejection rules
         rejection = self._check_hard_rejections(
             signal, levels, level_price, config
         )
         if rejection:
+            builder.add_blocker("hard_rejection", "Hard Rejection Rule", rejection)
+            builder.add_end("skip", confidence)
             return SignalQualificationResult(
                 action="skip",
                 confidence=confidence,
@@ -526,13 +729,16 @@ class SignalQualifier:
                 nearest_support=nearest_support,
                 nearest_resistance=nearest_resistance,
                 confluence_count=confluence_count,
-                directional_bias=bias
+                directional_bias=bias,
+                flowchart_trace=builder.build()
             )
 
         # Clamp values (no upper cap on confidence)
         confidence = max(0, confidence)
         stop_loss_pct = max(10, min(50, stop_loss_pct))
         profit_target_pct = max(20, min(100, profit_target_pct))
+
+        builder.add_end("trade", confidence)
 
         return SignalQualificationResult(
             action="trade",
@@ -544,7 +750,8 @@ class SignalQualifier:
             nearest_support=nearest_support,
             nearest_resistance=nearest_resistance,
             confluence_count=confluence_count,
-            directional_bias=bias
+            directional_bias=bias,
+            flowchart_trace=builder.build()
         )
 
     def _calculate_directional_bias(
@@ -754,15 +961,15 @@ def map_ticker_for_levels(signal_ticker: str) -> str:
     """
     Map signal ticker to the ticker used for levels/zones.
 
-    SPX uses MES1! levels (volume-based analysis on futures)
-    MNQ1!/MES1! use their own levels
+    SPX uses MES1 levels (volume-based analysis on futures)
+    MNQ1/MES1 use their own levels
     """
     ticker_map = {
-        "SPX": "MES1!",     # SPX options use MES levels
-        "MES1!": "MES1!",   # MES uses own levels
-        "MNQ1!": "MNQ1!",   # MNQ uses own levels
-        "ES": "MES1!",      # ES maps to MES
-        "NQ": "MNQ1!",      # NQ maps to MNQ
+        "SPX": "MES1",     # SPX options use MES levels
+        "MES1": "MES1",    # MES uses own levels
+        "MNQ1": "MNQ1",    # MNQ uses own levels
+        "ES": "MES1",      # ES maps to MES
+        "NQ": "MNQ1",      # NQ maps to MNQ
     }
     return ticker_map.get(signal_ticker, signal_ticker)
 

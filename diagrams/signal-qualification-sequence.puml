@@ -1,0 +1,368 @@
+@startuml Signal Qualification Process
+title Signal Qualification Pipeline - Detailed Sequence Diagram
+
+actor "TradingView" as TV
+participant "main.py" as Main
+participant "TradeManager" as TM
+participant "SignalQualifier" as SQ
+participant "FlowchartBuilder" as FB
+database "PostgreSQL" as DB
+
+== Signal Reception ==
+
+TV -> Main: POST /webhook/signal
+activate Main
+Main -> Main: parse_signal_alert()
+note right: Extract ticker, direction,\nconfidence, price
+
+Main -> TM: handle_signal_alert()
+activate TM
+
+== Pre-Qualification Data Gathering ==
+
+TM -> DB: get_latest_levels_async(ticker)
+activate DB
+DB --> TM: levels dict\n{vwap: 6800, poc: 6795, ...}
+deactivate DB
+
+TM -> DB: get_active_fvg_zones(ticker)
+activate DB
+DB --> TM: FVG zones list\n[{direction, top, bottom}, ...]
+deactivate DB
+
+TM -> DB: get_latest_market_conditions(ticker)
+activate DB
+DB --> TM: conditions dict\n{opinion_score, volatility, momentum, ...}
+deactivate DB
+
+== Signal Qualification Pipeline ==
+
+TM -> SQ: process(signal, levels, price,\nfvg_zones, market_conditions)
+activate SQ
+
+SQ -> FB: new FlowchartBuilder(direction, confidence)
+activate FB
+FB --> SQ: builder instance
+deactivate FB
+
+SQ -> FB: add_start()
+activate FB
+FB -> FB: create start node\nwith signal info
+FB --> SQ: node_id
+deactivate FB
+
+note over SQ: Initialize parameters:\nstop_loss_pct = 30%\nprofit_target_pct = 50%
+
+== Stage 1: Directional Bias ==
+
+SQ -> SQ: _calculate_directional_bias(price, levels)
+activate SQ
+note right: Check price vs:\n- VWAP\n- POC\n- Settlement
+
+alt Bias = Signal Direction (Aligned)
+    SQ --> SQ: +10 confidence adjustment
+    SQ -> FB: add_decision("bias_check", "ALIGNED", +10)
+    activate FB
+    FB -> FB: create decision node
+    FB --> SQ: node_id
+    deactivate FB
+else Bias ≠ Signal Direction (Opposed)
+    SQ --> SQ: -15 confidence adjustment
+    SQ -> FB: add_decision("bias_check", "OPPOSED", -15)
+    activate FB
+    FB -> FB: create decision node
+    FB --> SQ: node_id
+    deactivate FB
+else No Bias (Neutral)
+    SQ -> FB: add_process("bias_check", "No bias detected")
+    activate FB
+    FB -> FB: create process node
+    FB --> SQ: node_id
+    deactivate FB
+end
+deactivate SQ
+
+== Stage 2: Support/Resistance Proximity ==
+
+SQ -> SQ: _find_nearest_level(price, levels, "support")
+activate SQ
+SQ --> SQ: nearest_support
+deactivate SQ
+
+SQ -> SQ: _find_nearest_level(price, levels, "resistance")
+activate SQ
+SQ --> SQ: nearest_resistance
+deactivate SQ
+
+alt Bullish Signal
+    alt Near Support (< 5 pts, above)
+        SQ --> SQ: +15 * level_weight adjustment
+        note right: Level weight multiplier:\nsettlement: 1.5x\nprior_rth_low: 1.4x\nvwap: 1.2x, etc.
+        SQ --> SQ: Tighter stop (-10%)
+    else Into Resistance (< 5 pts, below)
+        SQ --> SQ: -20 * level_weight adjustment
+    end
+else Bearish Signal
+    alt Near Resistance (< 5 pts, below)
+        SQ --> SQ: +15 * level_weight adjustment
+        SQ --> SQ: Tighter stop (-10%)
+    else Into Support (< 5 pts, above)
+        SQ --> SQ: -20 * level_weight adjustment
+    end
+end
+
+== Stage 3: Confluence Scoring ==
+
+SQ -> SQ: _count_nearby_levels(price, levels, threshold=5)
+activate SQ
+loop For each level in levels dict
+    SQ -> SQ: if abs(price - level) <= 5pts
+    SQ -> SQ: count++
+end
+SQ --> SQ: confluence_count
+deactivate SQ
+
+alt confluence_count >= 3
+    SQ --> SQ: +5 per level (max +20)
+    note right: Multiple levels nearby\nindicates strong zone
+end
+
+== Stage 3.5: Market Conditions ==
+
+note over SQ: BLOCKERS (immediate rejection)
+
+alt volatility_percentile exists
+    alt volatility < 25%ile threshold
+        SQ -> FB: add_blocker("Low Volatility", details)
+        activate FB
+        FB -> FB: create blocker node
+        FB --> SQ: node_id
+        deactivate FB
+        SQ -> FB: add_end("skip", confidence)
+        activate FB
+        FB -> FB: create end node
+        FB --> SQ: node_id
+        deactivate FB
+        SQ -> FB: build()
+        activate FB
+        FB --> SQ: flowchart_trace dict
+        deactivate FB
+        SQ --> TM: SignalQualificationResult\n(action="skip", reason="low_volatility")
+        deactivate SQ
+        TM -> DB: store_confidence(skip, trace)
+        TM --> Main: confidence stored, skipped
+        Main --> TV: 200 OK
+        deactivate TM
+        deactivate Main
+        stop
+    else volatility >= threshold
+        SQ -> FB: add_decision("volatility_check", "PASS")
+        activate FB
+        FB -> FB: create decision node
+        FB --> SQ: node_id
+        deactivate FB
+    end
+end
+
+alt Freight Train Check (momentum_state exists)
+    alt Bullish signal into BearAccel OR\nBearish signal into BullAccel
+        SQ -> FB: add_blocker("Freight Train", details)
+        activate FB
+        FB -> FB: create blocker node
+        FB --> SQ: node_id
+        deactivate FB
+        SQ -> FB: add_end("skip", confidence)
+        activate FB
+        FB -> FB: create end node
+        FB --> SQ: node_id
+        deactivate FB
+        SQ -> FB: build()
+        activate FB
+        FB --> SQ: flowchart_trace dict
+        deactivate FB
+        SQ --> TM: SignalQualificationResult\n(action="skip", reason="freight_train")
+        deactivate SQ
+        TM -> DB: store_confidence(skip, trace)
+        TM --> Main: confidence stored, skipped
+        Main --> TV: 200 OK
+        deactivate TM
+        deactivate Main
+        stop
+    else Momentum not blocking
+        SQ -> FB: add_decision("freight_train_check", "PASS")
+        activate FB
+        FB -> FB: create decision node
+        FB --> SQ: node_id
+        deactivate FB
+    end
+end
+
+note over SQ: BOOSTERS (enhance confidence)
+
+alt opinion_score exists
+    alt opinion >= 8.0 (Prime)
+        SQ --> SQ: +20 adjustment
+    else opinion >= 6.0 (Developing)
+        SQ --> SQ: +10 adjustment
+    else opinion < 4.0 (Weak)
+        SQ --> SQ: -15 adjustment
+    end
+end
+
+alt overextension exists
+    alt overextension >= 2.0 (Extreme)
+        SQ --> SQ: +15 adjustment
+        note right: Rubber band effect:\nlikely to snap back
+    else overextension >= 1.5 (High)
+        SQ --> SQ: +10 adjustment
+    end
+end
+
+alt Deceleration (trend fading)
+    alt Bullish into BearDecel OR\nBearish into BullDecel
+        SQ --> SQ: +10 adjustment
+        note right: Momentum fading =\ngood for reversal
+    end
+end
+
+== Stage 4: FVG Zone Check ==
+
+alt fvg_zones provided
+    SQ -> SQ: _check_fvg_zones(price, direction, fvg_zones)
+    activate SQ
+    loop For each unfilled FVG zone
+        alt Price in zone AND\nzone direction = signal direction
+            SQ --> SQ: zone found
+        end
+    end
+    deactivate SQ
+
+    alt In favorable FVG zone
+        SQ --> SQ: +10 in_zone_bonus
+    end
+end
+
+== Stage 5: Time-Based Adjustments ==
+
+SQ -> SQ: get_time_multiplier(current_datetime)
+activate SQ
+note right: Convert to ET timezone
+
+alt Pre/Post Market\n(< 9:30 AM or >= 4:00 PM ET)
+    SQ --> SQ: 0.5x multiplier
+else Doldrums\n(12:00 PM - 1:30 PM ET)
+    SQ --> SQ: 0.6x multiplier
+else Power Hour\n(3:00 PM - 4:00 PM ET)
+    SQ --> SQ: 1.3x multiplier
+else Opening Hour\n(9:30 AM - 10:00 AM ET)
+    SQ --> SQ: 1.2x multiplier
+else Normal Hours
+    SQ --> SQ: 1.0x multiplier
+end
+deactivate SQ
+
+SQ -> SQ: confidence *= time_multiplier
+note right: Apply multiplier to\naccumulated confidence
+
+alt time_multiplier < 1.0 (unfavorable)
+    SQ --> SQ: Widen stop (+5%)
+end
+
+== Stage 6: Custom Rules ==
+
+loop For each custom_rule in config
+    SQ -> SQ: _apply_custom_rule(rule, signal, levels, price, time)
+    activate SQ
+
+    alt All conditions met:\n- direction matches\n- price above/below specified levels\n- within time range
+        SQ --> SQ: rule_result\n{adjustment, stop_modifier, target_modifier}
+        deactivate SQ
+        SQ --> SQ: Apply adjustments
+    else Conditions not met
+        deactivate SQ
+    end
+end
+
+== Stage 7: Final Gating (Hard Rejections) ==
+
+SQ -> SQ: _check_hard_rejections(signal, levels, price)
+activate SQ
+
+alt Bullish very close to resistance\n(< 2 pts away)
+    SQ --> SQ: rejection = "bullish_at_resistance"
+else Bearish very close to support\n(< 2 pts away)
+    SQ --> SQ: rejection = "bearish_at_support"
+else No hard rejection
+    SQ --> SQ: rejection = None
+end
+deactivate SQ
+
+alt Hard rejection triggered
+    SQ -> FB: add_blocker("hard_rejection", reason)
+    activate FB
+    FB -> FB: create blocker node
+    FB --> SQ: node_id
+    deactivate FB
+    SQ -> FB: add_end("skip", confidence)
+    activate FB
+    FB -> FB: create end node
+    FB --> SQ: node_id
+    deactivate FB
+    SQ -> FB: build()
+    activate FB
+    FB --> SQ: flowchart_trace dict
+    deactivate FB
+    SQ --> TM: SignalQualificationResult\n(action="skip", reason=rejection)
+    deactivate SQ
+    TM -> DB: store_confidence(skip, trace)
+    TM --> Main: confidence stored, skipped
+    Main --> TV: 200 OK
+    deactivate TM
+    deactivate Main
+    stop
+end
+
+== Finalization ==
+
+SQ -> SQ: Clamp values:\nconfidence = max(0, confidence)\nstop = max(10, min(50, stop))\ntarget = max(20, min(100, target))
+
+SQ -> FB: add_end("trade", confidence)
+activate FB
+FB -> FB: create end node with\nfinal confidence
+FB --> SQ: node_id
+deactivate FB
+
+SQ -> FB: build()
+activate FB
+FB -> FB: Compile all nodes,\npath, and metadata
+FB --> SQ: flowchart_trace dict\n{nodes, path, metadata}
+deactivate FB
+
+SQ --> TM: SignalQualificationResult\n(action="trade", confidence, stop, target,\ntags, trace, context)
+deactivate SQ
+
+== Trade Execution / Storage ==
+
+TM -> DB: store_confidence(\nalert_id, raw_score, qualified_score,\ndetails, flowchart_trace)
+activate DB
+DB --> TM: confidence_id
+deactivate DB
+
+alt action = "trade" AND\nconfidence >= threshold
+    TM -> TM: create_trade(signal, qualified_params)
+    TM -> DB: INSERT INTO trades
+    activate DB
+    DB --> TM: trade_id
+    deactivate DB
+    TM -> Main: broadcast_trade_created(trade)
+else action = "skip" OR\nconfidence too low
+    TM -> Main: log_skip(reason)
+end
+
+TM --> Main: Processing complete
+deactivate TM
+
+Main --> TV: 200 OK
+deactivate Main
+
+@enduml
