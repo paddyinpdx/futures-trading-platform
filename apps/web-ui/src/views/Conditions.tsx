@@ -435,7 +435,7 @@ export function Conditions() {
                         </span>
                       </TooltipTrigger>
                       <TooltipContent>
-                        <p className="max-w-xs">EMA distance in ATR units. Higher values indicate more stretched conditions (rubber band effect). >1.5 is good for reversals.</p>
+                        <p className="max-w-xs">EMA distance in ATR units. Higher values indicate more stretched conditions (rubber band effect). {'>'}1.5 is good for reversals.</p>
                       </TooltipContent>
                     </Tooltip>
                   </TooltipProvider>
@@ -452,7 +452,7 @@ export function Conditions() {
                         </span>
                       </TooltipTrigger>
                       <TooltipContent>
-                        <p className="max-w-xs">ATR percentile ranking (0-100%). Higher volatility needed for 0DTE to pay. >60% is excellent, <25% blocks trades.</p>
+                        <p className="max-w-xs">ATR percentile ranking (0-100%). Higher volatility needed for 0DTE to pay. {'>'}60% is excellent, {'<'}25% blocks trades.</p>
                       </TooltipContent>
                     </Tooltip>
                   </TooltipProvider>
@@ -469,7 +469,7 @@ export function Conditions() {
                         </span>
                       </TooltipTrigger>
                       <TooltipContent>
-                        <p className="max-w-xs">Price distance from fast EMA in ATR units. Shows how far price has strayed from mean. >1.5 suggests snap-back potential.</p>
+                        <p className="max-w-xs">Price distance from fast EMA in ATR units. Shows how far price has strayed from mean. {'>'}1.5 suggests snap-back potential.</p>
                       </TooltipContent>
                     </Tooltip>
                   </TooltipProvider>
