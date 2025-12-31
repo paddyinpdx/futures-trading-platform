@@ -429,12 +429,12 @@ export function Conditions() {
                   <TooltipProvider>
                     <Tooltip>
                       <TooltipTrigger asChild>
-                        <span className="px-2.5 py-1 rounded-full bg-purple-500/20 border border-purple-500/30 text-xs font-mono font-bold whitespace-nowrap text-purple-300 flex items-center gap-1 cursor-help">
+                        <span className="px-2.5 py-1 rounded-full bg-purple-500/20 border border-purple-500/30 text-xs font-mono font-bold whitespace-nowrap text-purple-300 flex items-center gap-1 cursor-pointer">
                           Overextension: {condition.overextension.toFixed(1)}
                           <Info className="w-3 h-3" />
                         </span>
                       </TooltipTrigger>
-                      <TooltipContent>
+                      <TooltipContent className="bg-blue-600 text-white border-blue-700">
                         <p className="max-w-xs">EMA distance in ATR units. Higher values indicate more stretched conditions (rubber band effect). {'>'}1.5 is good for reversals.</p>
                       </TooltipContent>
                     </Tooltip>
@@ -446,12 +446,12 @@ export function Conditions() {
                   <TooltipProvider>
                     <Tooltip>
                       <TooltipTrigger asChild>
-                        <span className="px-2.5 py-1 rounded-full bg-orange-500/20 border border-orange-500/30 text-xs font-mono font-bold whitespace-nowrap text-orange-300 flex items-center gap-1 cursor-help">
+                        <span className="px-2.5 py-1 rounded-full bg-orange-500/20 border border-orange-500/30 text-xs font-mono font-bold whitespace-nowrap text-orange-300 flex items-center gap-1 cursor-pointer">
                           Volatility: {condition.volatility_percentile}%
                           <Info className="w-3 h-3" />
                         </span>
                       </TooltipTrigger>
-                      <TooltipContent>
+                      <TooltipContent className="bg-blue-600 text-white border-blue-700">
                         <p className="max-w-xs">ATR percentile ranking (0-100%). Higher volatility needed for 0DTE to pay. {'>'}60% is excellent, {'<'}25% blocks trades.</p>
                       </TooltipContent>
                     </Tooltip>
@@ -463,12 +463,12 @@ export function Conditions() {
                   <TooltipProvider>
                     <Tooltip>
                       <TooltipTrigger asChild>
-                        <span className="px-2.5 py-1 rounded-full bg-cyan-500/20 border border-cyan-500/30 text-xs font-mono font-bold whitespace-nowrap text-cyan-300 flex items-center gap-1 cursor-help">
+                        <span className="px-2.5 py-1 rounded-full bg-cyan-500/20 border border-cyan-500/30 text-xs font-mono font-bold whitespace-nowrap text-cyan-300 flex items-center gap-1 cursor-pointer">
                           Price Deviation: {condition.price_deviation.toFixed(1)}
                           <Info className="w-3 h-3" />
                         </span>
                       </TooltipTrigger>
-                      <TooltipContent>
+                      <TooltipContent className="bg-blue-600 text-white border-blue-700">
                         <p className="max-w-xs">Price distance from fast EMA in ATR units. Shows how far price has strayed from mean. {'>'}1.5 suggests snap-back potential.</p>
                       </TooltipContent>
                     </Tooltip>
