@@ -217,7 +217,7 @@ export function AlertCard({ alert }: AlertCardProps) {
             </span>
 
             {/* Info Icon - Click to view flowchart */}
-            {qualificationDetails && (
+            {(alert.raw_score != null || alert.qualified_score != null) && (
               <button
                 onClick={() => setShowFlowchart(true)}
                 className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-blue-500/20 text-blue-600 cursor-pointer hover:bg-blue-500/30 transition-colors"
@@ -231,7 +231,7 @@ export function AlertCard({ alert }: AlertCardProps) {
       )}
 
       {/* Flowchart Dialog */}
-      {qualificationDetails && (
+      {(alert.raw_score != null || alert.qualified_score != null) && (
         <FlowchartDialog
           alertId={alert.id}
           isOpen={showFlowchart}
