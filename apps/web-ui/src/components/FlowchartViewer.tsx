@@ -25,12 +25,17 @@ export function FlowchartViewer({ diagram, className = '' }: FlowchartViewerProp
 
   useEffect(() => {
     if (mermaidRef.current && diagram) {
-      // Clear previous diagram
+      // Clear previous content
+      mermaidRef.current.removeAttribute('data-processed')
       mermaidRef.current.innerHTML = diagram
 
       // Render new diagram
       mermaid.run({
         nodes: [mermaidRef.current],
+      }).catch((error) => {
+        console.error('Mermaid rendering error:', error)
+        // If rendering fails, show the raw diagram for debugging
+        mermaidRef.current!.innerHTML = `<pre>${diagram}</pre>`
       })
     }
   }, [diagram])
