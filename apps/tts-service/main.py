@@ -582,6 +582,226 @@ async def broadcast_price_update(ticker: str, price: float):
     await asyncio.gather(*[ws.send(payload) for ws in active_websockets], return_exceptions=True)
 
 
+async def broadcast_positions_snapshot():
+    """Broadcast complete positions snapshot to all WebSocket clients.
+
+    This is called after trades open/close to push full position data
+    to the frontend, eliminating the need for polling.
+    """
+    if not active_websockets or not trading_engine:
+        return
+
+    try:
+        # Get current SPX price
+        try:
+            current_price = await get_current_spx_price()
+        except ValueError:
+            # If we can't get current price, skip this broadcast
+            return
+
+        current_time = datetime.now(trading_engine.tz).time()
+
+        # Get open positions
+        trades = await trading_engine.get_open_trades()
+        open_positions = []
+
+        for trade in trades:
+            entry_option = float(trade["entry_option_price"])
+            strike = Decimal(str(trade["strike"]))
+            option_type = trade["option_type"]
+
+            trade_client = trading_engine.schwab_clients.get(trade.get("schwab_account"))
+            price_updated_at = None
+            quote = None
+
+            # Get current option price
+            if trade.get("price_source") == "simulated":
+                current_option = entry_option
+            else:
+                try:
+                    quote = await trading_engine._get_option_quote(
+                        Decimal(str(current_price)),
+                        strike,
+                        option_type,
+                        current_time,
+                        trade.get("option_symbol"),
+                        trade_client
+                    )
+                    current_option = float(quote.price)
+                    price_updated_at = datetime.now(pytz.UTC)
+                except Exception:
+                    current_option = entry_option
+
+            _, pnl_pct, pnl_dollars = calculate_pnl(entry_option, current_option, use_decimal=False)
+
+            peak_pnl_pct = float(trade.get("peak_pnl_pct", 0) or 0)
+            max_drawdown_pct = float(trade.get("max_drawdown_pct", 0) or 0)
+
+            if pnl_pct > peak_pnl_pct:
+                peak_pnl_pct = pnl_pct
+
+            peak_pnl_dollars = (peak_pnl_pct / 100) * entry_option * 100
+            max_drawdown_dollars = (max_drawdown_pct / 100) * entry_option * 100
+
+            # Greeks
+            current_delta = None
+            current_iv = None
+            current_gamma = None
+
+            if trade.get("price_source") != "simulated" and quote is not None:
+                current_delta = float(quote.delta) if hasattr(quote, 'delta') and quote.delta else None
+                current_iv = float(quote.iv) if hasattr(quote, 'iv') and quote.iv else None
+                current_gamma = float(quote.gamma) if hasattr(quote, 'gamma') and quote.gamma else None
+
+            open_positions.append({
+                "id": str(trade["id"]),
+                "opened_at": trade["opened_at"].isoformat(),
+                "price_updated_at": price_updated_at.isoformat() if price_updated_at else None,
+                "ticker": trade.get("ticker", "SPX"),
+                "schwab_account": trade.get("schwab_account", "Demo"),
+                "direction": trade.get("direction", "bullish" if trade["option_type"] == "call" else "bearish"),
+                "option_type": trade["option_type"],
+                "strike": float(trade["strike"]),
+                "entry_price": float(trade["entry_price"]),
+                "entry_option_price": entry_option,
+                "entry_delta": float(trade["entry_delta"]) if trade.get("entry_delta") else None,
+                "entry_iv": float(trade["entry_iv"]) if trade.get("entry_iv") else None,
+                "entry_gamma": float(trade["entry_gamma"]) if trade.get("entry_gamma") else None,
+                "current_price": current_price,
+                "current_option_price": round(current_option, 2),
+                "current_delta": current_delta,
+                "current_iv": current_iv,
+                "current_gamma": current_gamma,
+                "pnl_pct": round(pnl_pct),
+                "pnl_dollars": round(pnl_dollars, 2),
+                "peak_pnl_pct": round(peak_pnl_pct),
+                "peak_pnl_dollars": round(peak_pnl_dollars, 2),
+                "max_drawdown_pct": round(max_drawdown_pct),
+                "max_drawdown_dollars": round(max_drawdown_dollars, 2),
+                "profit_target": float(trade["profit_target_pct"]) if trade["profit_target_pct"] is not None else None,
+                "stop_loss": float(trade["stop_loss_pct"]) if trade["stop_loss_pct"] is not None else None,
+                "breakeven_triggered": trade.get("breakeven_triggered", False),
+                "management_mode": trade.get("management_mode"),
+                "is_live": trade.get("is_live", False),
+                "tags": trade.get("tags", ""),
+                "manual": trade.get("manual", False),
+                "raw_confidence": int(trade.get("raw_score")) if trade.get("raw_score") is not None else None,
+                "qualified_confidence": int(trade.get("qualified_score")) if trade.get("qualified_score") is not None else None,
+                "qualification_details": trade.get("qualification_details"),
+                "price_source": trade.get("price_source", "live"),
+                "target_mode": trade.get("target_mode", "option_pct"),
+                "spx_profit_target": float(trade["spx_profit_target"]) if trade.get("spx_profit_target") else None,
+                "spx_stop_loss": float(trade["spx_stop_loss"]) if trade.get("spx_stop_loss") else None,
+                "breakeven_mode": trade.get("breakeven_mode", "option_pct"),
+                "spx_breakeven_price": float(trade["spx_breakeven_price"]) if trade.get("spx_breakeven_price") else None
+            })
+
+        # Get closed positions (today)
+        pool = await get_db_pool()
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        now_pt = datetime.now(pt_tz)
+        today_start_pt = now_pt.replace(hour=0, minute=0, second=0, microsecond=0)
+        today_start_utc = today_start_pt.astimezone(pytz.UTC)
+
+        closed_today = await pool.fetch(
+            """
+            SELECT * FROM positions
+            WHERE status = 'closed'
+            AND closed_at >= $1
+            ORDER BY closed_at DESC
+            """,
+            today_start_utc
+        )
+
+        closed_positions = []
+        for pos in closed_today:
+            closed_positions.append({
+                "id": str(pos["id"]),
+                "opened_at": pos["opened_at"].isoformat(),
+                "closed_at": pos["closed_at"].isoformat() if pos["closed_at"] else None,
+                "ticker": pos.get("ticker", "SPX"),
+                "schwab_account": pos.get("schwab_account", "Demo"),
+                "direction": pos.get("direction", "bullish" if pos["option_type"] == "call" else "bearish"),
+                "option_type": pos["option_type"],
+                "strike": float(pos["strike"]),
+                "entry_price": float(pos["entry_price"]),
+                "exit_price": float(pos["exit_price"]) if pos["exit_price"] else None,
+                "entry_option_price": float(pos["entry_option_price"]),
+                "exit_option_price": float(pos["exit_option_price"]) if pos["exit_option_price"] else None,
+                "pnl_pct": round(float(pos["pnl_pct"])) if pos["pnl_pct"] else 0,
+                "pnl_dollars": round(float(pos["pnl_dollars"]), 2) if pos["pnl_dollars"] else 0,
+                "peak_pnl_pct": round(float(pos.get("peak_pnl_pct", 0) or 0)),
+                "peak_pnl_dollars": round(float(pos.get("peak_pnl_dollars", 0) or 0), 2),
+                "max_drawdown_pct": round(float(pos.get("max_drawdown_pct", 0) or 0)),
+                "max_drawdown_dollars": round(float(pos.get("max_drawdown_dollars", 0) or 0), 2),
+                "exit_reason": pos.get("exit_reason"),
+                "tags": pos.get("tags", ""),
+                "manual": pos.get("manual", False),
+                "is_live": pos.get("is_live", False),
+                "raw_confidence": int(pos.get("raw_score")) if pos.get("raw_score") is not None else None,
+                "qualified_confidence": int(pos.get("qualified_score")) if pos.get("qualified_score") is not None else None,
+            })
+
+        # Get summary
+        total_pnl_pct = sum(p["pnl_pct"] for p in open_positions)
+        total_pnl_dollars = sum(p["pnl_dollars"] for p in open_positions)
+        total_pnl_dollars += sum(p["pnl_dollars"] for p in closed_positions)
+
+        breakeven_count = sum(1 for p in open_positions if abs(p["pnl_pct"]) < 5)
+
+        summary = {
+            "open_count": len(open_positions),
+            "closed_count": len(closed_positions),
+            "total_pnl_pct": round(total_pnl_pct),
+            "total_pnl_dollars": round(total_pnl_dollars, 2),
+            "breakeven_count": breakeven_count
+        }
+
+        # Get ticker prices
+        spx_close = await get_reference_close_price("SPX")
+        mes_current = await get_ticker_price("MES1")
+        mes_close = await get_reference_close_price("MES1")
+        mnq_current = await get_ticker_price("MNQ1")
+        mnq_close = await get_reference_close_price("MNQ1")
+
+        ticker_prices = {
+            "SPX": {
+                "current": current_price,
+                "reference": spx_close,
+                "reference_type": "previous_close"
+            },
+            "MES1": {
+                "current": mes_current,
+                "reference": mes_close,
+                "reference_type": "previous_close"
+            },
+            "MNQ1": {
+                "current": mnq_current,
+                "reference": mnq_close,
+                "reference_type": "previous_close"
+            }
+        }
+
+        # Broadcast the complete snapshot
+        message = {
+            "type": "positions_snapshot",
+            "data": {
+                "open_positions": open_positions,
+                "closed_positions": closed_positions,
+                "summary": summary,
+                "current_price": current_price,
+                "ticker_prices": ticker_prices,
+                "timestamp": datetime.now(pytz.UTC).isoformat()
+            }
+        }
+
+        payload = json.dumps(message).encode("utf-8")
+        await asyncio.gather(*[ws.send(payload) for ws in active_websockets], return_exceptions=True)
+
+    except Exception as e:
+        log_error(f"Failed to broadcast positions snapshot: {e}")
+
+
 async def broadcast_alert_update(alert: dict):
     """Notify all WebSocket clients of new alert."""
     if not active_websockets:
@@ -1191,6 +1411,9 @@ async def handle_trade_alert(message: str, payload: dict) -> dict:
 
         # Broadcast trade update to WebSocket clients
         await broadcast_trade_update(trade)
+
+        # Broadcast complete positions snapshot
+        await broadcast_positions_snapshot()
 
         msg = await trading_engine.format_trade_open_for_tts(trade)
         asyncio.create_task(process_and_broadcast_alert(msg, voice, "🎯"))
@@ -2510,6 +2733,9 @@ async def confirm_trade(request: Request):
         # Broadcast trade update to WebSocket clients
         await broadcast_trade_update(trade)
 
+        # Broadcast complete positions snapshot
+        await broadcast_positions_snapshot()
+
         # Announce via TTS
         msg = await trading_engine.format_trade_open_for_tts(trade)
         voice = select_voice(msg)
@@ -3195,6 +3421,9 @@ async def close_trade_manually(trade_id: str):
     # Broadcast trade update to WebSocket clients
     await broadcast_trade_update(closed)
 
+    # Broadcast complete positions snapshot
+    await broadcast_positions_snapshot()
+
     # Announce via TTS
     msg = trading_engine.format_trade_close_for_tts(closed)
     voice = select_voice(msg)
@@ -3285,6 +3514,9 @@ async def close_all_trades_manually():
         msg = trading_engine.format_trade_close_for_tts(closed)
         voice = select_voice(msg)
         asyncio.create_task(process_and_broadcast_alert(msg, voice, select_icons(msg)))
+
+    # Broadcast complete positions snapshot after all trades closed
+    await broadcast_positions_snapshot()
 
     total_pnl = sum(t["pnl_dollars"] for t in closed_trades)
 

@@ -18,15 +18,9 @@ export function Header() {
   const { currentPrice, openPrice, openPriceTimestamp, priceTimestamp, tickerPrices } = useSystemStore()
 
   useEffect(() => {
-    // Fetch all positions data immediately (includes summary and position prices)
+    // Fetch all positions data immediately on mount
+    // Real-time updates are now handled by WebSocket positions_snapshot messages
     fetchAll()
-
-    // Refresh every 30 seconds for real-time updates across all pages
-    const interval = setInterval(() => {
-      fetchAll()
-    }, 30000)
-
-    return () => clearInterval(interval)
   }, [fetchAll])
 
   // Update price age every second

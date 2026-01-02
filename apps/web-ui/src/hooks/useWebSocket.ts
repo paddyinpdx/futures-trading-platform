@@ -81,10 +81,26 @@ export function useWebSocket() {
         await audioService.play(message.audio, message.text)
       },
 
+      positions_snapshot: (data) => {
+        console.log('[App] Positions snapshot received')
+        // Update all position data from snapshot
+        const positionsStore = usePositionsStore.getState()
+        positionsStore.setOpenPositions(data.open_positions)
+        positionsStore.setClosedPositions(data.closed_positions)
+        positionsStore.setSummary(data.summary)
+
+        // Update system store with prices
+        if (data.current_price) {
+          updatePrice('SPX', data.current_price)
+        }
+        if (data.ticker_prices) {
+          useSystemStore.getState().updateTickerPrices(data.ticker_prices)
+        }
+      },
+
       trade_update: (data) => {
         console.log('[App] Trade update:', data)
-        // Refresh all positions when trade opens/closes
-        fetchAll()
+        // Trade updates now include full snapshot, no need to fetch
       },
 
       position_update: (data) => {

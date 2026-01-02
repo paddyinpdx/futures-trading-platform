@@ -16,6 +16,8 @@ interface PositionsStore {
   fetchAll: () => Promise<void>
   updatePosition: (id: string, updates: Partial<Position>) => void
   setOpenPositions: (positions: Position[]) => void
+  setClosedPositions: (positions: Position[]) => void
+  setSummary: (summary: PositionsPnL) => void
 }
 
 export const usePositionsStore = create<PositionsStore>((set) => ({
@@ -108,5 +110,13 @@ export const usePositionsStore = create<PositionsStore>((set) => ({
 
   setOpenPositions: (positions) => {
     set({ openPositions: positions })
+  },
+
+  setClosedPositions: (positions) => {
+    set({ closedPositions: positions })
+  },
+
+  setSummary: (summary) => {
+    set({ summary })
   },
 }))
