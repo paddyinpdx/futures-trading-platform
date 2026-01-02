@@ -725,7 +725,7 @@ async def broadcast_positions_snapshot():
                 "spx_breakeven_price": float(order["spx_breakeven_price"]) if order.get("spx_breakeven_price") else None,
             })
 
-        # Get closed positions (today)
+        # Get closed positions (today) with confidence data
         pt_tz = pytz.timezone("America/Los_Angeles")
         now_pt = datetime.now(pt_tz)
         today_start_pt = now_pt.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -733,10 +733,22 @@ async def broadcast_positions_snapshot():
 
         closed_today = await pool.fetch(
             """
-            SELECT * FROM trades
-            WHERE status = 'closed'
-            AND closed_at >= $1
-            ORDER BY closed_at DESC
+            SELECT
+                t.id, t.opened_at, t.closed_at, t.ticker, t.schwab_account, t.direction, t.option_type,
+                t.strike, t.entry_price, t.exit_price, t.entry_option_price, t.exit_option_price,
+                t.entry_delta, t.entry_iv, t.entry_gamma, t.exit_iv, t.exit_gamma,
+                t.option_pnl_pct, t.option_pnl_dollars, t.exit_reason, t.management_mode,
+                t.is_live, t.tags, t.manual, t.breakeven_triggered,
+                t.peak_pnl_pct, t.max_drawdown_pct, t.price_source,
+                t.profit_target_pct, t.stop_loss_pct,
+                t.stop_loss_option_price, t.profit_target_option_price,
+                t.target_mode, t.spx_profit_target, t.spx_stop_loss, t.breakeven_mode, t.spx_breakeven_price,
+                c.raw_score, c.qualified_score
+            FROM trades t
+            LEFT JOIN confidences c ON t.confidence_id = c.id
+            WHERE t.status = 'closed'
+            AND t.closed_at >= $1
+            ORDER BY t.closed_at DESC
             """,
             today_start_utc
         )
@@ -755,19 +767,36 @@ async def broadcast_positions_snapshot():
                 "entry_price": float(pos["entry_price"]),
                 "exit_price": float(pos["exit_price"]) if pos["exit_price"] else None,
                 "entry_option_price": float(pos["entry_option_price"]),
+                "entry_delta": float(pos["entry_delta"]) if pos.get("entry_delta") else None,
+                "entry_iv": float(pos["entry_iv"]) if pos.get("entry_iv") else None,
+                "entry_gamma": float(pos["entry_gamma"]) if pos.get("entry_gamma") else None,
                 "exit_option_price": float(pos["exit_option_price"]) if pos["exit_option_price"] else None,
+                "exit_iv": float(pos["exit_iv"]) if pos.get("exit_iv") else None,
+                "exit_gamma": float(pos["exit_gamma"]) if pos.get("exit_gamma") else None,
                 "pnl_pct": round(float(pos["option_pnl_pct"])) if pos.get("option_pnl_pct") else 0,
                 "pnl_dollars": round(float(pos["option_pnl_dollars"]), 2) if pos.get("option_pnl_dollars") else 0,
                 "peak_pnl_pct": round(float(pos.get("peak_pnl_pct", 0) or 0)),
                 "peak_pnl_dollars": round(float(pos.get("peak_pnl_dollars", 0) or 0), 2),
                 "max_drawdown_pct": round(float(pos.get("max_drawdown_pct", 0) or 0)),
                 "max_drawdown_dollars": round(float(pos.get("max_drawdown_dollars", 0) or 0), 2),
+                "profit_target": float(pos["profit_target_pct"]) if pos.get("profit_target_pct") is not None else None,
+                "stop_loss": float(pos["stop_loss_pct"]) if pos.get("stop_loss_pct") is not None else None,
+                "stop_loss_option_price": float(pos["stop_loss_option_price"]) if pos.get("stop_loss_option_price") else None,
+                "profit_target_option_price": float(pos["profit_target_option_price"]) if pos.get("profit_target_option_price") else None,
                 "exit_reason": pos.get("exit_reason"),
+                "management_mode": pos.get("management_mode"),
+                "breakeven_triggered": pos.get("breakeven_triggered", False),
                 "tags": pos.get("tags", ""),
                 "manual": pos.get("manual", False),
                 "is_live": pos.get("is_live", False),
                 "raw_confidence": int(pos.get("raw_score")) if pos.get("raw_score") is not None else None,
                 "qualified_confidence": int(pos.get("qualified_score")) if pos.get("qualified_score") is not None else None,
+                "price_source": pos.get("price_source", "live"),
+                "target_mode": pos.get("target_mode", "option_pct"),
+                "spx_profit_target": float(pos["spx_profit_target"]) if pos.get("spx_profit_target") else None,
+                "spx_stop_loss": float(pos["spx_stop_loss"]) if pos.get("spx_stop_loss") else None,
+                "breakeven_mode": pos.get("breakeven_mode", "option_pct"),
+                "spx_breakeven_price": float(pos["spx_breakeven_price"]) if pos.get("spx_breakeven_price") else None,
             })
 
         # Get summary
@@ -3867,6 +3896,7 @@ async def get_closed_positions():
             t.is_live, t.tags, t.manual, t.breakeven_triggered,
             t.peak_pnl_pct, t.max_drawdown_pct, t.price_source,
             t.profit_target_pct, t.stop_loss_pct,
+            t.stop_loss_option_price, t.profit_target_option_price,
             t.target_mode, t.spx_profit_target, t.spx_stop_loss, t.breakeven_mode, t.spx_breakeven_price,
             c.raw_score, c.qualified_score, c.qualification_details
         FROM trades t
@@ -3902,6 +3932,8 @@ async def get_closed_positions():
             "max_drawdown_pct": round(float(trade["max_drawdown_pct"])) if trade["max_drawdown_pct"] else 0,
             "profit_target": float(trade["profit_target_pct"]) if trade["profit_target_pct"] is not None else None,
             "stop_loss": float(trade["stop_loss_pct"]) if trade["stop_loss_pct"] is not None else None,
+            "stop_loss_option_price": float(trade["stop_loss_option_price"]) if trade.get("stop_loss_option_price") else None,
+            "profit_target_option_price": float(trade["profit_target_option_price"]) if trade.get("profit_target_option_price") else None,
             "exit_reason": trade.get("exit_reason", ""),
             "management_mode": trade.get("management_mode"),
             "breakeven_triggered": trade.get("breakeven_triggered", False),

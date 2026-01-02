@@ -87,7 +87,7 @@ export function Dashboard() {
         {pendingOrders.length === 0 ? (
           <Card>
             <CardContent className="flex items-center justify-center h-32">
-              <p className="text-muted-foreground">You have no pending orders</p>
+              <p className="text-muted-foreground">No pending orders</p>
             </CardContent>
           </Card>
         ) : (

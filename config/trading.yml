@@ -122,9 +122,9 @@ trading:
       spx_stop_offset: -30     # -30 pts stop loss
 
       breakeven:
-        enabled: false
+        enabled: true
         mode: "option_pct"     # Breakeven mode (option_pct or spx_price)
-        trigger_pct: 25        # For option % mode
+        trigger_pct: 35        # For option % mode
         lock_pct: 5            # For option % mode
         # For SPX price mode (if mode = "spx_price"):
         trigger_offset: 20     # Move to BE after SPX moves +20 pts
@@ -142,12 +142,12 @@ trading:
 
       # SPX price offsets (used when target_mode = "spx_price")
       spx_profit_offset: null  # No fixed target for trailing mode
-      spx_stop_offset: -30     # -30 pts stop loss
+      spx_stop_offset: -15     # SPX price stop loss
 
       breakeven:
         enabled: true
         mode: "option_pct"     # Breakeven mode (option_pct or spx_price)
-        trigger_pct: 20        # For option % mode
+        trigger_pct: 35        # For option % mode
         lock_pct: 2            # For option % mode
         trigger_offset: 15     # For SPX price mode
         lock_offset: 0         # For SPX price mode
@@ -171,7 +171,7 @@ trading:
       breakeven:
         enabled: true
         mode: "option_pct"     # Breakeven mode (option_pct or spx_price)
-        trigger_pct: 15        # For option % mode
+        trigger_pct: 35        # For option % mode
         lock_pct: 5            # For option % mode
         trigger_offset: 10     # For SPX price mode
         lock_offset: 0         # For SPX price mode

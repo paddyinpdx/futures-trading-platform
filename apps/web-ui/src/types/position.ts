@@ -29,6 +29,8 @@ export interface Position {
   max_drawdown_dollars: number
   profit_target?: number | null
   stop_loss?: number
+  stop_loss_option_price?: number | null
+  profit_target_option_price?: number | null
   exit_reason?: string
   breakeven_triggered: boolean
   management_mode: string
