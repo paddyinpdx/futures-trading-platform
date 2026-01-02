@@ -143,7 +143,7 @@ def is_level_alert(message: str) -> bool:
     # Whitelist of indicators that generate trade alerts
     # All other indicators generate level/informational alerts
     trade_alert_sources = {
-        "PBR",  # Pattern-Based Reversal signals
+        "REV",  # Reversal signals
         # Future trade signal indicators will be added here
     }
 
@@ -675,8 +675,8 @@ def parse_trade_alert(message: str) -> dict:
     Parse trade alert from plain text message.
 
     Supports two formats:
-    1. Pipe-delimited: "PBR|MES1!|Bullish|Engulfment (75%)|6045"
-       - First segment is the source indicator acronym (PBR, MA, RVW, etc.)
+    1. Pipe-delimited: "REV|MES1!|Bullish|Engulfment (75%)|6045"
+       - First segment is the source indicator acronym (REV, MA, RVW, etc.)
     2. Natural language: "MES1! 5m Bullish pin bar at 6045, confidence 75"
        - Source inferred from content
 
@@ -786,7 +786,7 @@ def parse_trade_alert(message: str) -> dict:
     # Determine source based on content (only if not already extracted from pipe-delimited format)
     if not result["source"]:
         if "pb reversal" in msg_lower or result["signal_type"] in ['pin_bar', 'engulfing', 'reversal']:
-            result["source"] = "PBR"
+            result["source"] = "REV"
         elif result["signal_type"] and result["signal_type"].startswith("level_"):
             result["source"] = "KDL"
 

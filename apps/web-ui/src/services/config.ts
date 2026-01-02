@@ -231,9 +231,9 @@ class ConfigService {
       return false
     }
 
-    // Always allow PBR reversals
+    // Always allow REV reversals
     if (
-      alertText.toLowerCase().includes('pbr') ||
+      alertText.toLowerCase().includes('rev') ||
       alertText.toLowerCase().includes('reversal')
     ) {
       return false

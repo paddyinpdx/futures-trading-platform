@@ -516,7 +516,7 @@ class TradeManager:
             RETURNING id
         """,
             ticker,
-            alert.get("source", "PBR"),
+            alert.get("source", "REV"),
             alert.get("direction"),
             confidence,
             price,

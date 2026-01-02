@@ -1325,7 +1325,7 @@ def format_alert_for_voice(parsed: dict) -> str:
     """
     Convert parsed pipe-delimited alert to voice-friendly message.
 
-    Example: PBR|SPX|bearish|Consolidation Breakdown (65%)|6888
+    Example: REV|SPX|bearish|Consolidation Breakdown (65%)|6888
     Becomes: "SPX bearish consolidation breakdown at 6888, 65 percent confidence"
     """
     ticker = parsed.get("ticker", "")

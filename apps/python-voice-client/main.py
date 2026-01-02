@@ -170,8 +170,8 @@ class Config:
         if "opened" in alert_lower or "closed" in alert_lower or "trade" in alert_lower:
             return False
 
-        # Always allow PBR reversals
-        if "pbr" in alert_lower or "reversal" in alert_lower:
+        # Always allow REV reversals
+        if "rev" in alert_lower or "reversal" in alert_lower:
             return False
 
         # Suppress everything else before alerts start time
