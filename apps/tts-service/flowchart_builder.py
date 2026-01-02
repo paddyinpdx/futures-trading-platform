@@ -260,22 +260,45 @@ class FlowchartBuilder:
             next_id = self.path[i + 1]
             lines.append(f"    {current_id} --> {next_id}")
 
-        # Add styling
+        # Add styling based on adjustment (upgrade/downgrade/neutral)
         lines.append("")
-        lines.append("    classDef startEnd fill:#e1f5e1,stroke:#4caf50,stroke-width:3px")
-        lines.append("    classDef decision fill:#fff3e0,stroke:#ff9800,stroke-width:2px")
-        lines.append("    classDef process fill:#e3f2fd,stroke:#2196f3,stroke-width:2px")
-        lines.append("    classDef blocker fill:#ffebee,stroke:#f44336,stroke-width:3px")
+        lines.append("    classDef startBullish fill:#fff,stroke:#4caf50,stroke-width:3px,color:#4caf50")
+        lines.append("    classDef startBearish fill:#fff,stroke:#e53935,stroke-width:3px,color:#e53935")
+        lines.append("    classDef endUpgrade fill:#c8e6c9,stroke:#4caf50,stroke-width:3px,color:#000")
+        lines.append("    classDef endDowngrade fill:#ffcdd2,stroke:#e53935,stroke-width:3px,color:#000")
+        lines.append("    classDef endNeutral fill:#fff,stroke:#666,stroke-width:3px,color:#000")
+        lines.append("    classDef upgrade fill:#c8e6c9,stroke:#4caf50,stroke-width:2px,color:#000")
+        lines.append("    classDef downgrade fill:#ffcdd2,stroke:#e53935,stroke-width:2px,color:#000")
+        lines.append("    classDef neutral fill:#bbdefb,stroke:#1976d2,stroke-width:2px,color:#000")
+        lines.append("    classDef blocker fill:#ffebee,stroke:#f44336,stroke-width:3px,color:#000")
 
-        # Apply classes
+        # Apply classes based on node type and adjustment
         for node in self.nodes:
-            if node.type in ["start", "end"]:
-                lines.append(f"    class {node.id} startEnd")
-            elif node.type == "decision":
-                lines.append(f"    class {node.id} decision")
+            if node.type == "start":
+                # Color start node based on signal direction
+                if self.signal_direction.lower() == "bullish":
+                    lines.append(f"    class {node.id} startBullish")
+                else:
+                    lines.append(f"    class {node.id} startBearish")
+            elif node.type == "end":
+                # Color end node based on total adjustment
+                total_adj = self.current_confidence - self.original_confidence
+                if total_adj > 0:
+                    lines.append(f"    class {node.id} endUpgrade")
+                elif total_adj < 0:
+                    lines.append(f"    class {node.id} endDowngrade")
+                else:
+                    lines.append(f"    class {node.id} endNeutral")
             elif node.type == "blocker":
                 lines.append(f"    class {node.id} blocker")
             else:
-                lines.append(f"    class {node.id} process")
+                # Color by adjustment: green for upgrade, red for downgrade, blue for neutral
+                adjustment = node.metadata.get("adjustment", 0)
+                if adjustment > 0:
+                    lines.append(f"    class {node.id} upgrade")
+                elif adjustment < 0:
+                    lines.append(f"    class {node.id} downgrade")
+                else:
+                    lines.append(f"    class {node.id} neutral")
 
         return "\n".join(lines)

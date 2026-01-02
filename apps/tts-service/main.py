@@ -1943,23 +1943,47 @@ async def get_alert_flowchart(alert_id: str, format: str = "json"):
             next_id = path[i + 1]
             mermaid_lines.append(f"    {current_id} --> {next_id}")
 
-        # Add styling
+        # Add styling based on adjustment (upgrade/downgrade/neutral)
         mermaid_lines.append("")
-        mermaid_lines.append("    classDef startEnd fill:#e1f5e1,stroke:#4caf50,stroke-width:3px,color:#000")
-        mermaid_lines.append("    classDef decision fill:#fff3e0,stroke:#ff9800,stroke-width:2px,color:#000")
-        mermaid_lines.append("    classDef process fill:#e3f2fd,stroke:#2196f3,stroke-width:2px,color:#000")
+        mermaid_lines.append("    classDef startBullish fill:#fff,stroke:#4caf50,stroke-width:3px,color:#4caf50")
+        mermaid_lines.append("    classDef startBearish fill:#fff,stroke:#e53935,stroke-width:3px,color:#e53935")
+        mermaid_lines.append("    classDef endUpgrade fill:#c8e6c9,stroke:#4caf50,stroke-width:3px,color:#000")
+        mermaid_lines.append("    classDef endDowngrade fill:#ffcdd2,stroke:#e53935,stroke-width:3px,color:#000")
+        mermaid_lines.append("    classDef endNeutral fill:#fff,stroke:#666,stroke-width:3px,color:#000")
+        mermaid_lines.append("    classDef upgrade fill:#c8e6c9,stroke:#4caf50,stroke-width:2px,color:#000")
+        mermaid_lines.append("    classDef downgrade fill:#ffcdd2,stroke:#e53935,stroke-width:2px,color:#000")
+        mermaid_lines.append("    classDef neutral fill:#bbdefb,stroke:#1976d2,stroke-width:2px,color:#000")
         mermaid_lines.append("    classDef blocker fill:#ffebee,stroke:#f44336,stroke-width:3px,color:#000")
 
-        # Apply classes
+        # Apply classes based on node type and adjustment
         for node in nodes:
-            if node["type"] in ["start", "end"]:
-                mermaid_lines.append(f"    class {node['id']} startEnd")
-            elif node["type"] == "decision":
-                mermaid_lines.append(f"    class {node['id']} decision")
+            if node["type"] == "start":
+                # Color start node based on signal direction
+                direction = metadata.get("signal_direction", "").lower()
+                if direction == "bullish":
+                    mermaid_lines.append(f"    class {node['id']} startBullish")
+                else:
+                    mermaid_lines.append(f"    class {node['id']} startBearish")
+            elif node["type"] == "end":
+                # Color end node based on total adjustment
+                total_adj = metadata.get("total_adjustment", 0)
+                if total_adj > 0:
+                    mermaid_lines.append(f"    class {node['id']} endUpgrade")
+                elif total_adj < 0:
+                    mermaid_lines.append(f"    class {node['id']} endDowngrade")
+                else:
+                    mermaid_lines.append(f"    class {node['id']} endNeutral")
             elif node["type"] == "blocker":
                 mermaid_lines.append(f"    class {node['id']} blocker")
             else:
-                mermaid_lines.append(f"    class {node['id']} process")
+                # Color by adjustment: green for upgrade, red for downgrade, blue for neutral
+                adjustment = node.get("metadata", {}).get("adjustment", 0)
+                if adjustment > 0:
+                    mermaid_lines.append(f"    class {node['id']} upgrade")
+                elif adjustment < 0:
+                    mermaid_lines.append(f"    class {node['id']} downgrade")
+                else:
+                    mermaid_lines.append(f"    class {node['id']} neutral")
 
         return {
             "format": "mermaid",
@@ -2124,23 +2148,47 @@ async def get_confidence_flowchart(confidence_id: str, format: str = "json"):
             next_id = path[i + 1]
             mermaid_lines.append(f"    {current_id} --> {next_id}")
 
-        # Add styling
+        # Add styling based on adjustment (upgrade/downgrade/neutral)
         mermaid_lines.append("")
-        mermaid_lines.append("    classDef startEnd fill:#e1f5e1,stroke:#4caf50,stroke-width:3px,color:#000")
-        mermaid_lines.append("    classDef decision fill:#fff3e0,stroke:#ff9800,stroke-width:2px,color:#000")
-        mermaid_lines.append("    classDef process fill:#e3f2fd,stroke:#2196f3,stroke-width:2px,color:#000")
+        mermaid_lines.append("    classDef startBullish fill:#fff,stroke:#4caf50,stroke-width:3px,color:#4caf50")
+        mermaid_lines.append("    classDef startBearish fill:#fff,stroke:#e53935,stroke-width:3px,color:#e53935")
+        mermaid_lines.append("    classDef endUpgrade fill:#c8e6c9,stroke:#4caf50,stroke-width:3px,color:#000")
+        mermaid_lines.append("    classDef endDowngrade fill:#ffcdd2,stroke:#e53935,stroke-width:3px,color:#000")
+        mermaid_lines.append("    classDef endNeutral fill:#fff,stroke:#666,stroke-width:3px,color:#000")
+        mermaid_lines.append("    classDef upgrade fill:#c8e6c9,stroke:#4caf50,stroke-width:2px,color:#000")
+        mermaid_lines.append("    classDef downgrade fill:#ffcdd2,stroke:#e53935,stroke-width:2px,color:#000")
+        mermaid_lines.append("    classDef neutral fill:#bbdefb,stroke:#1976d2,stroke-width:2px,color:#000")
         mermaid_lines.append("    classDef blocker fill:#ffebee,stroke:#f44336,stroke-width:3px,color:#000")
 
-        # Apply classes
+        # Apply classes based on node type and adjustment
         for node in nodes:
-            if node["type"] in ["start", "end"]:
-                mermaid_lines.append(f"    class {node['id']} startEnd")
-            elif node["type"] == "decision":
-                mermaid_lines.append(f"    class {node['id']} decision")
+            if node["type"] == "start":
+                # Color start node based on signal direction
+                direction = metadata.get("signal_direction", "").lower()
+                if direction == "bullish":
+                    mermaid_lines.append(f"    class {node['id']} startBullish")
+                else:
+                    mermaid_lines.append(f"    class {node['id']} startBearish")
+            elif node["type"] == "end":
+                # Color end node based on total adjustment
+                total_adj = metadata.get("total_adjustment", 0)
+                if total_adj > 0:
+                    mermaid_lines.append(f"    class {node['id']} endUpgrade")
+                elif total_adj < 0:
+                    mermaid_lines.append(f"    class {node['id']} endDowngrade")
+                else:
+                    mermaid_lines.append(f"    class {node['id']} endNeutral")
             elif node["type"] == "blocker":
                 mermaid_lines.append(f"    class {node['id']} blocker")
             else:
-                mermaid_lines.append(f"    class {node['id']} process")
+                # Color by adjustment: green for upgrade, red for downgrade, blue for neutral
+                adjustment = node.get("metadata", {}).get("adjustment", 0)
+                if adjustment > 0:
+                    mermaid_lines.append(f"    class {node['id']} upgrade")
+                elif adjustment < 0:
+                    mermaid_lines.append(f"    class {node['id']} downgrade")
+                else:
+                    mermaid_lines.append(f"    class {node['id']} neutral")
 
         return {
             "format": "mermaid",
