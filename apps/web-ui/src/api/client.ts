@@ -432,6 +432,17 @@ class KeryxAPI {
       body: JSON.stringify({ message }),
     }, true)
   }
+
+  async getRequireApproval(): Promise<{ require_approval: boolean }> {
+    return this.request('/settings/require-approval')
+  }
+
+  async setRequireApproval(enabled: boolean): Promise<{ require_approval: boolean }> {
+    return this.request('/settings/require-approval', {
+      method: 'PATCH',
+      body: JSON.stringify({ enabled }),
+    })
+  }
 }
 
 export const api = new KeryxAPI()

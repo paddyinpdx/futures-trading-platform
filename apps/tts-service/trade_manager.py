@@ -894,13 +894,14 @@ class TradeManager:
             trailing_stop=None  # Not implemented for SPX price mode yet
         )
 
-    async def process_signal(self, alert: dict, simulation_timestamp: datetime = None) -> dict:
+    async def process_signal(self, alert: dict, simulation_timestamp: datetime = None, require_approval: bool = False) -> dict:
         """
         Process incoming signal and potentially open trade.
 
         Args:
             alert: Alert data dictionary
             simulation_timestamp: Timestamp for historical simulation (if in simulation mode)
+            require_approval: If True, create pending order instead of opening immediately
         """
         alert_id = await self.store_trade_alert(alert)
 
@@ -1012,6 +1013,25 @@ class TradeManager:
                 "qualification_tags": qualification_tags,
                 "confidence_id": str(confidence_id) if confidence_id else None,
                 "reason": "past last entry time"
+            }
+
+        # If require_approval is enabled, create pending order instead of opening immediately
+        if require_approval:
+            current_price = float(alert.get("price", 0))
+            trade = await self.create_pending_trade(
+                alert_id,
+                alert,
+                limit_price=current_price,
+                entry_price_mode="limit_spx",
+                confidence_id=confidence_id
+            )
+            return {
+                "action": "pending",
+                "trade_id": str(trade["id"]),
+                "alert_id": str(alert_id),
+                "confidence_id": str(confidence_id) if confidence_id else None,
+                "trade": trade,
+                "reason": "require_approval enabled"
             }
 
         trade = await self.open_trade(

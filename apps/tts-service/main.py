@@ -43,6 +43,9 @@ DEBUG = os.getenv("DEBUG", "false").lower() in ("true", "1", "yes")
 db_pool: Optional[asyncpg.Pool] = None
 trading_engine: Optional[TradeManager] = None
 
+# Runtime setting: require approval for all trades (creates pending orders instead)
+require_approval_enabled: bool = False
+
 # Cache for SPX opening price (fetched once per day)
 spx_open_price_cache: Optional[float] = None
 spx_open_price_date: Optional[date] = None
@@ -1411,7 +1414,7 @@ async def handle_trade_alert(message: str, payload: dict) -> dict:
             # Only process as trade signal if it has confidence (i.e., reversal signals)
             # Informational alerts (Golden Cross, etc.) have no confidence and are stored to level_alerts
             if parsed.get("direction") and parsed.get("price") and parsed.get("confidence") is not None:
-                trade_result = await trading_engine.process_signal(alert)
+                trade_result = await trading_engine.process_signal(alert, require_approval=require_approval_enabled)
                 alert_id = trade_result.get("alert_id")
             else:
                 # Check if source is identifiable
@@ -1509,6 +1512,21 @@ async def handle_trade_alert(message: str, payload: dict) -> dict:
         }
         await broadcast_json(confirmation_data)
         log_info(f"Trade requires confirmation (past last entry time): {trade_result.get('alert_id')}", "⚠️")
+
+    elif trade_result.get("action") == "pending":
+        trade = trade_result.get("trade", {})
+
+        # Broadcast positions snapshot (includes pending orders)
+        await broadcast_positions_snapshot()
+
+        # Announce pending order via TTS
+        direction = trade.get("direction", "bullish")
+        ticker = trade.get("ticker", "SPX")
+        limit_price = float(trade.get("limit_price", 0))
+        option_type = "call" if direction == "bullish" else "put"
+        msg = f"Pending {ticker} {option_type} order at {limit_price:.2f}. Requires approval."
+        asyncio.create_task(process_and_broadcast_alert(msg, voice, "⏳"))
+        log_info(f"Pending order created (require approval): {trade_result.get('trade_id')}", "⏳")
 
     if trade_result.get("action") == "opened":
         log_info(f"Trade opened: {trade_result.get('trade_id')}", "🎯")
@@ -1727,6 +1745,23 @@ async def status():
         result["gaps"] = []
 
     return result
+
+
+@app.get("/settings/require-approval", tags=["Settings"])
+async def get_require_approval():
+    """Get the current state of the require approval setting."""
+    global require_approval_enabled
+    return {"require_approval": require_approval_enabled}
+
+
+@app.patch("/settings/require-approval", tags=["Settings"])
+async def set_require_approval(request: Request):
+    """Toggle the require approval setting."""
+    global require_approval_enabled
+    data = await request.json()
+    require_approval_enabled = data.get("enabled", False)
+    log_info(f"Require approval setting changed to: {require_approval_enabled}", "⚙️")
+    return {"require_approval": require_approval_enabled}
 
 
 @app.get("/trades", tags=["Trading"])

@@ -29,6 +29,7 @@ interface SystemStore {
   mockTimeEnabled: boolean
   mockTime: string | null
   gaps: Gap[]
+  requireApproval: boolean
 
   setConnected: (connected: boolean) => void
   updatePrice: (ticker: string, price: number, openPrice?: number, openPriceTimestamp?: string) => void
@@ -37,6 +38,7 @@ interface SystemStore {
   setActiveTab: (tab: TabType) => void
   setMockTime: (enabled: boolean, time: string | null) => void
   setGaps: (gaps: Gap[]) => void
+  setRequireApproval: (enabled: boolean) => void
 }
 
 export const useSystemStore = create<SystemStore>((set) => ({
@@ -51,6 +53,7 @@ export const useSystemStore = create<SystemStore>((set) => ({
   mockTimeEnabled: false,
   mockTime: null,
   gaps: [],
+  requireApproval: false,
 
   setConnected: (connected) => {
     set({ connected })
@@ -120,5 +123,9 @@ export const useSystemStore = create<SystemStore>((set) => ({
 
   setGaps: (gaps) => {
     set({ gaps })
+  },
+
+  setRequireApproval: (enabled) => {
+    set({ requireApproval: enabled })
   },
 }))

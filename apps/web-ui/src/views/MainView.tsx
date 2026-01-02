@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useAlertsStore } from '@/stores/useAlertsStore'
+import { api } from '@/api/client'
 import { Dashboard } from './Dashboard'
 import { Trades } from './Trades'
 import { Alerts } from './Alerts'
@@ -46,7 +47,7 @@ function isMarketOpen(): boolean {
 }
 
 export function MainView() {
-  const { activeTab, setActiveTab } = useSystemStore()
+  const { activeTab, setActiveTab, requireApproval, setRequireApproval } = useSystemStore()
   const { summary } = usePositionsStore()
   const { getTodayAlertsCount } = useAlertsStore()
   const [showManualTrade, setShowManualTrade] = useState(false)
@@ -54,6 +55,15 @@ export function MainView() {
   const [marketOpen, setMarketOpen] = useState(isMarketOpen())
 
   const todayAlertsCount = getTodayAlertsCount()
+
+  // Fetch initial require approval state
+  useEffect(() => {
+    api.getRequireApproval().then((data) => {
+      setRequireApproval(data.require_approval)
+    }).catch((err) => {
+      console.error('Failed to fetch require approval setting:', err)
+    })
+  }, [setRequireApproval])
 
   // Update market status every minute
   useEffect(() => {
@@ -63,6 +73,15 @@ export function MainView() {
 
     return () => clearInterval(interval)
   }, [])
+
+  const handleRequireApprovalChange = async (checked: boolean) => {
+    try {
+      const result = await api.setRequireApproval(checked)
+      setRequireApproval(result.require_approval)
+    } catch (err) {
+      console.error('Failed to update require approval setting:', err)
+    }
+  }
 
   const handleEditPendingOrder = (order: any) => {
     setEditingOrder({
@@ -157,20 +176,37 @@ export function MainView() {
         </TabsList>
       </Tabs>
 
-      <div className="flex flex-col items-center gap-1">
+      <div className="flex items-center gap-3">
+        {/* Require Approval Button */}
         <Button
-          onClick={() => setShowManualTrade(true)}
-          disabled={!marketOpen}
-          className="bg-green-600 hover:bg-green-700 text-white font-semibold shadow-lg whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+          onClick={() => handleRequireApprovalChange(!requireApproval)}
           size="lg"
+          className={`
+            font-semibold shadow-lg whitespace-nowrap transition-all
+            ${requireApproval
+              ? 'bg-amber-500 hover:bg-amber-600 text-white animate-pulse'
+              : 'bg-muted hover:bg-muted/80 text-muted-foreground border border-border'
+            }
+          `}
         >
-          Open Position
+          Orders Require Approval
         </Button>
-        {!marketOpen && (
-          <div className="text-xs text-red-500 font-medium opacity-50">
-            Market Closed
-          </div>
-        )}
+
+        <div className="flex flex-col items-center gap-1">
+          <Button
+            onClick={() => setShowManualTrade(true)}
+            disabled={!marketOpen}
+            className="bg-green-600 hover:bg-green-700 text-white font-semibold shadow-lg whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+            size="lg"
+          >
+            Open Position
+          </Button>
+          {!marketOpen && (
+            <div className="text-xs text-red-500 font-medium opacity-50">
+              Market Closed
+            </div>
+          )}
+        </div>
       </div>
     </div>
 
