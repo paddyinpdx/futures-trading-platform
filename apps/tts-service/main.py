@@ -2892,7 +2892,8 @@ async def open_manual_trade(request: Request):
         )
 
         # Announce pending order
-        msg = f"Pending {direction} order at {price:.2f}. Current {current_spx_price:.2f}."
+        option_type = "call" if direction == "bullish" else "put"
+        msg = f"Pending {ticker} {option_type} order at {price:.2f}. Current {current_spx_price:.2f}."
         voice = select_voice(msg)
         asyncio.create_task(process_and_broadcast_alert(msg, voice, "⏳"))
 
@@ -2903,7 +2904,7 @@ async def open_manual_trade(request: Request):
             "limit_price": float(price),
             "current_price": current_spx_price,
             "ticker": ticker,
-            "message": f"Pending {direction} order created at SPX ${price}"
+            "message": f"Pending {ticker} {option_type} order created at SPX ${price}"
         }
 
     # Open the trade immediately (market order)
