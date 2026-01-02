@@ -216,8 +216,11 @@ def parse_level_alert(message: str, level_names: dict = None) -> Optional[dict]:
     elif alert_type == "FVG":
         result = _parse_fvg_alert(ticker, parts[2:], message)
 
-    elif alert_type == "FVGBATCH":
-        result = _parse_fvg_batch_alert(ticker, parts[2:])
+    elif alert_type == "FVGACTIVE":
+        result = _parse_fvg_active_alert(ticker, parts[2:])
+
+    elif alert_type == "FVGFILL":
+        result = _parse_fvg_fill_alert(ticker, parts[2:], message)
 
     # Moving Averages (single level format)
     elif alert_type == "MA":
@@ -352,11 +355,11 @@ def _parse_fvg_alert(ticker: str, parts: list, message: str = "") -> Optional[di
     }
 
 
-def _parse_fvg_batch_alert(ticker: str, parts: list) -> Optional[dict]:
+def _parse_fvg_active_alert(ticker: str, parts: list) -> Optional[dict]:
     """
-    Parse FVGBATCH (multiple FVG zones in one message).
+    Parse FVGACTIVE (all currently active/unfilled FVG zones).
 
-    Format: FVGBATCH|MES1!|bull|6045|6040;bear|6080|6075;bear|6090|6085
+    Format: FVGACTIVE|MES1!|bull|6045|6040;bear|6080|6075;bear|6090|6085
     """
     if len(parts) < 1 or not parts[0]:
         return None
@@ -395,6 +398,37 @@ def _parse_fvg_batch_alert(ticker: str, parts: list) -> Optional[dict]:
         "zones": zones,
         "source": "FVG"
     }
+
+
+def _parse_fvg_fill_alert(ticker: str, parts: list, message: str = "") -> Optional[dict]:
+    """
+    Parse FVGFILL (notification that an FVG zone was filled/mitigated).
+
+    Format: FVGFILL|MES1!|bull|6050|6045
+    """
+    if len(parts) < 3:
+        log_warning(f"Skipping invalid FVGFILL alert: missing parts. Message: {message}")
+        return None
+
+    try:
+        direction = parts[0].lower()  # bull or bear
+        top_price = float(parts[1])
+        bottom_price = float(parts[2])
+
+        zone_type = "demand" if direction == "bull" else "supply"
+
+        return {
+            "type": "zone_fill",
+            "ticker": ticker,
+            "zone_type": zone_type,
+            "direction": direction,
+            "top_price": top_price,
+            "bottom_price": bottom_price,
+            "source": "FVG"
+        }
+    except (ValueError, IndexError) as e:
+        log_warning(f"Skipping invalid FVGFILL alert values: {e}. Message: {message}")
+        return None
 
 
 def _parse_ma_alert(ticker: str, parts: list, message: str = "") -> Optional[dict]:
@@ -826,11 +860,17 @@ if __name__ == "__main__":
     result = parse_level_alert(test_fvg_bear)
     log_info(f"FVG Bear: {result}")
 
-    log_info("\n=== FVGBATCH Tests ===")
+    log_info("\n=== FVGACTIVE Tests ===")
 
-    test_fvg_batch = "FVGBATCH|MES1!|bull|6045|6040;bear|6080|6075;bear|6090|6085"
-    result = parse_level_alert(test_fvg_batch)
-    log_info(f"FVGBATCH: {result}")
+    test_fvg_active = "FVGACTIVE|MES1!|bull|6045|6040;bear|6080|6075;bear|6090|6085"
+    result = parse_level_alert(test_fvg_active)
+    log_info(f"FVGACTIVE: {result}")
+
+    log_info("\n=== FVGFILL Tests ===")
+
+    test_fvg_fill = "FVGFILL|MES1!|bull|6050|6045"
+    result = parse_level_alert(test_fvg_fill)
+    log_info(f"FVGFILL: {result}")
 
     log_info("\n=== MA Tests (single level format) ===")
 

@@ -11,34 +11,54 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 
+const ZONE_DAYS_OPTIONS = [7, 14, 30, 60, 90]
+const GAP_DAYS_OPTIONS = [30, 60, 90, 180, 365]
+
+const getStoredValue = (key: string, defaultValue: number): number => {
+  const stored = localStorage.getItem(key)
+  return stored ? parseInt(stored, 10) : defaultValue
+}
+
 export function ZonesAndGaps() {
   const { gaps, currentPrice } = useSystemStore()
 
   const [zones, setZones] = useState<Zone[]>([])
   const [loading, setLoading] = useState(true)
-  const [startDate, setStartDate] = useState('')
-  const [endDate, setEndDate] = useState('')
-  const [dateRange, setDateRange] = useState<{ start: string; end: string } | null>(null)
+  const [zoneDaysBack, setZoneDaysBack] = useState(() => getStoredValue('zones-days-back', 30))
+  const [gapDaysBack, setGapDaysBack] = useState(() => getStoredValue('gaps-days-back', 90))
   const [supplyFilter, setSupplyFilter] = useState<'relevant' | 'all'>('relevant')
   const [demandFilter, setDemandFilter] = useState<'relevant' | 'all'>('relevant')
+
+  // Persist settings to localStorage
+  useEffect(() => {
+    localStorage.setItem('zones-days-back', zoneDaysBack.toString())
+  }, [zoneDaysBack])
+
+  useEffect(() => {
+    localStorage.setItem('gaps-days-back', gapDaysBack.toString())
+  }, [gapDaysBack])
 
   useEffect(() => {
     const fetchData = async () => {
       setLoading(true)
       try {
-        // Calculate today's date in user's local timezone
+        // Calculate date range based on days back
         const today = new Date()
-        const year = today.getFullYear()
-        const month = String(today.getMonth() + 1).padStart(2, '0')
-        const day = String(today.getDate()).padStart(2, '0')
-        const todayStr = `${year}-${month}-${day}`
+        const startDate = new Date(today)
+        startDate.setDate(startDate.getDate() - zoneDaysBack)
+
+        const formatDate = (d: Date) => {
+          const year = d.getFullYear()
+          const month = String(d.getMonth() + 1).padStart(2, '0')
+          const day = String(d.getDate()).padStart(2, '0')
+          return `${year}-${month}-${day}`
+        }
 
         const allZones: Zone[] = []
         const tickers = ['SPX', 'MES1', 'MNQ1']
 
-        // Fetch zones for today (or date range if specified)
-        const startDateParam = dateRange?.start || todayStr
-        const endDateParam = dateRange?.end || todayStr
+        const startDateParam = formatDate(startDate)
+        const endDateParam = formatDate(today)
 
         for (const ticker of tickers) {
           const zonesData = await api.getZones(ticker, startDateParam, endDateParam)
@@ -54,25 +74,15 @@ export function ZonesAndGaps() {
     }
 
     fetchData()
-  }, [dateRange])
-
-  const handleLoadDateRange = () => {
-    if (startDate && endDate) {
-      setDateRange({ start: startDate, end: endDate })
-    }
-  }
-
-  const handleClearDateRange = () => {
-    setStartDate('')
-    setEndDate('')
-    setDateRange(null)
-  }
+  }, [zoneDaysBack])
 
   const getZoneStyle = (zone: Zone) => {
     const type = zone.zone_type.toLowerCase()
-    const isDemand = type === 'demand'
+    // bull/bull_fvg = demand (support), bear/bear_fvg = supply (resistance)
+    const isDemand = type === 'demand' || type.includes('bull') || type.includes('demand')
+    const isSupply = type === 'supply' || type.includes('bear') || type.includes('supply')
 
-    if (type === 'supply' || type === 'demand') {
+    if (isSupply || isDemand) {
       return {
         badge: {
           icon: '📦',
@@ -107,50 +117,26 @@ export function ZonesAndGaps() {
   const shouldShowMagnet = (zone: Zone): boolean => {
     const zoneType = zone.zone_type.toLowerCase()
     const zoneSize = zone.top - zone.bottom
+    const isSupply = zoneType === 'supply' || zoneType.includes('bear') || zoneType.includes('supply')
+    const isDemand = zoneType === 'demand' || zoneType.includes('bull') || zoneType.includes('demand')
 
-    // Show magnet for any zone > 3 points
-    if (zoneSize > 3) {
+    // Show magnet for any zone > 4 points
+    if (zoneSize > 4) {
       return true
     }
 
-    // Show magnet for zones near current price (within 10 points)
+    // Show magnet for zones near current price (within 20 points)
     if (!currentPrice || zone.ticker !== 'SPX') return false
 
-    if (zoneType === 'supply') {
-      // For supply (resistance), check if bottom is within 10 points
-      return Math.abs(zone.bottom - currentPrice) <= 10
-    } else if (zoneType === 'demand') {
-      // For demand (support), check if top is within 10 points
-      return Math.abs(zone.top - currentPrice) <= 10
+    if (isSupply) {
+      // For supply (resistance), check if bottom is within 20 points
+      return Math.abs(zone.bottom - currentPrice) <= 20
+    } else if (isDemand) {
+      // For demand (support), check if top is within 20 points
+      return Math.abs(zone.top - currentPrice) <= 20
     }
 
     return false
-  }
-
-  const getDistanceFromPrice = (zone: Zone): number | null => {
-    if (!currentPrice || zone.ticker !== 'SPX') return null
-
-    const zoneType = zone.zone_type.toLowerCase()
-    if (zoneType === 'supply') {
-      // Distance from current price to lower boundary (bottom)
-      return Math.abs(zone.bottom - currentPrice)
-    } else if (zoneType === 'demand') {
-      // Distance from current price to upper boundary (top)
-      return Math.abs(zone.top - currentPrice)
-    }
-    return null
-  }
-
-  const hasDateRange = dateRange !== null
-
-  const isToday = (timestamp: string) => {
-    const itemDate = new Date(timestamp)
-    const today = new Date()
-    return (
-      itemDate.getDate() === today.getDate() &&
-      itemDate.getMonth() === today.getMonth() &&
-      itemDate.getFullYear() === today.getFullYear()
-    )
   }
 
   // Filter zones (API already handles date filtering)
@@ -162,15 +148,33 @@ export function ZonesAndGaps() {
     return true
   })
 
+  // Filter gaps by age (client-side)
+  const cutoffDate = new Date()
+  cutoffDate.setDate(cutoffDate.getDate() - gapDaysBack)
+  const filteredGaps = gaps.filter((gap) => {
+    const gapDate = new Date(gap.created_at)
+    return gapDate >= cutoffDate
+  })
+
+  // Helper to classify zone type (handles bull_fvg, bear_fvg, supply, demand, etc.)
+  const isSupplyZone = (zone: Zone) => {
+    const type = zone.zone_type.toLowerCase()
+    return type === 'supply' || type.includes('bear') || type.includes('supply')
+  }
+  const isDemandZone = (zone: Zone) => {
+    const type = zone.zone_type.toLowerCase()
+    return type === 'demand' || type.includes('bull') || type.includes('demand')
+  }
+
   // Filter supply zones with smart fallback
   const allSupplyZones = filteredZones
-    .filter(zone => zone.zone_type.toLowerCase() === 'supply')
+    .filter(isSupplyZone)
     .sort((a, b) => b.top - a.top) // Descending by price (highest first)
 
   const relevantSupplyZones = allSupplyZones.filter(zone => {
     if (!currentPrice) return true // Show all if no price available
     if (zone.ticker !== 'SPX') return true // Show all non-SPX zones
-    return zone.bottom > currentPrice && (zone.bottom - currentPrice) <= 30
+    return zone.bottom > currentPrice && (zone.bottom - currentPrice) <= 50
   })
 
   // Use relevant zones, but fall back to all if relevant is empty
@@ -182,13 +186,13 @@ export function ZonesAndGaps() {
 
   // Filter demand zones with smart fallback
   const allDemandZones = filteredZones
-    .filter(zone => zone.zone_type.toLowerCase() === 'demand')
+    .filter(isDemandZone)
     .sort((a, b) => b.bottom - a.bottom) // Descending by price (highest first)
 
   const relevantDemandZones = allDemandZones.filter(zone => {
     if (!currentPrice) return true // Show all if no price available
     if (zone.ticker !== 'SPX') return true // Show all non-SPX zones
-    return zone.top < currentPrice && (currentPrice - zone.top) <= 30
+    return zone.top < currentPrice && (currentPrice - zone.top) <= 50
   })
 
   // Use relevant zones, but fall back to all if relevant is empty
@@ -198,50 +202,47 @@ export function ZonesAndGaps() {
       ? relevantDemandZones
       : allDemandZones
 
-  // Filter gaps (only active ones, all tickers)
-  const activeGaps = gaps
+  // Active gaps (filtered by age)
+  const activeGaps = filteredGaps
 
   return (
     <div className="space-y-4">
       {/* Header */}
       <div className="flex items-center justify-between">
-        <h2 className="text-2xl font-bold">{hasDateRange ? 'Historical Zones & Gaps' : "Today's Zones & Gaps"}</h2>
+        <h2 className="text-2xl font-bold">Zones & Gaps</h2>
 
-        {/* Historical Date Range */}
-        <div className="flex items-center gap-3">
-          <span className="text-sm font-medium text-muted-foreground">Historical:</span>
-          <input
-            type="date"
-            value={startDate}
-            onChange={(e) => setStartDate(e.target.value)}
-            placeholder="From"
-            className="px-3 py-1.5 text-sm bg-card border border-border rounded cursor-pointer w-40"
-            style={{ colorScheme: 'dark' }}
-          />
-          <span className="text-sm text-muted-foreground">to</span>
-          <input
-            type="date"
-            value={endDate}
-            onChange={(e) => setEndDate(e.target.value)}
-            placeholder="To"
-            className="px-3 py-1.5 text-sm bg-card border border-border rounded cursor-pointer w-40"
-            style={{ colorScheme: 'dark' }}
-          />
-          <button
-            onClick={handleLoadDateRange}
-            disabled={!startDate || !endDate}
-            className="px-3 py-1.5 text-sm bg-primary text-primary-foreground rounded hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-          >
-            Load
-          </button>
-          {(startDate || endDate) && (
-            <button
-              onClick={handleClearDateRange}
-              className="px-3 py-1.5 text-sm bg-card border border-border rounded hover:bg-muted transition-colors"
+        {/* Lookback Controls */}
+        <div className="flex items-center gap-4">
+          <div className="flex items-center gap-2">
+            <span className="text-sm font-medium text-muted-foreground">Zones:</span>
+            <select
+              value={zoneDaysBack}
+              onChange={(e) => setZoneDaysBack(parseInt(e.target.value, 10))}
+              className="px-3 py-1.5 text-sm bg-card border border-border rounded cursor-pointer"
+              style={{ colorScheme: 'dark' }}
             >
-              Clear
-            </button>
-          )}
+              {ZONE_DAYS_OPTIONS.map((days) => (
+                <option key={days} value={days}>
+                  {days} days
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-sm font-medium text-muted-foreground">Gaps:</span>
+            <select
+              value={gapDaysBack}
+              onChange={(e) => setGapDaysBack(parseInt(e.target.value, 10))}
+              className="px-3 py-1.5 text-sm bg-card border border-border rounded cursor-pointer"
+              style={{ colorScheme: 'dark' }}
+            >
+              {GAP_DAYS_OPTIONS.map((days) => (
+                <option key={days} value={days}>
+                  {days} days
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
       </div>
 
@@ -254,7 +255,7 @@ export function ZonesAndGaps() {
             </h3>
             {activeGaps.length === 0 ? (
               <div className="flex items-center justify-center h-24">
-                <p className="text-muted-foreground">There are no active gaps today</p>
+                <p className="text-muted-foreground">No unfilled gaps in the last {gapDaysBack} days</p>
               </div>
             ) : (
               <div className="space-y-2">
@@ -332,40 +333,53 @@ export function ZonesAndGaps() {
       ) : null}
 
       {/* Supply Zones Section */}
-      {supplyZones.length > 0 && (
-        <Card>
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-semibold flex items-center gap-2">
-                <span>📦</span>
-                <span>Supply Zones</span>
-                <span className="text-2xl text-red-500">↓</span>
-              </h3>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => setSupplyFilter('relevant')}
-                  className={cn(
-                    "px-3 py-1.5 rounded-md text-sm font-medium transition-colors",
-                    supplyFilter === 'relevant'
-                      ? "bg-primary text-primary-foreground"
-                      : "bg-muted text-muted-foreground hover:bg-muted/80"
-                  )}
-                >
-                  Relevant
-                </button>
-                <button
-                  onClick={() => setSupplyFilter('all')}
-                  className={cn(
-                    "px-3 py-1.5 rounded-md text-sm font-medium transition-colors",
-                    supplyFilter === 'all'
-                      ? "bg-primary text-primary-foreground"
-                      : "bg-muted text-muted-foreground hover:bg-muted/80"
-                  )}
-                >
-                  All
-                </button>
-              </div>
+      <Card>
+        <CardContent className="pt-6">
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-lg font-semibold flex items-center gap-2">
+              <span>📦</span>
+              <span>Supply Zones</span>
+              <span className="text-2xl text-red-500">↓</span>
+            </h3>
+            <div className="flex items-center gap-2">
+              <TooltipProvider>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      onClick={() => setSupplyFilter('relevant')}
+                      className={cn(
+                        "px-3 py-1.5 rounded-md text-sm font-medium transition-colors",
+                        supplyFilter === 'relevant'
+                          ? "bg-primary text-primary-foreground"
+                          : "bg-muted text-muted-foreground hover:bg-muted/80"
+                      )}
+                    >
+                      Relevant
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent className="bg-blue-600 text-white border-blue-600">
+                    Zones within 50 points of current SPX price.
+                  </TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+              <button
+                onClick={() => setSupplyFilter('all')}
+                className={cn(
+                  "px-3 py-1.5 rounded-md text-sm font-medium transition-colors",
+                  supplyFilter === 'all'
+                    ? "bg-primary text-primary-foreground"
+                    : "bg-muted text-muted-foreground hover:bg-muted/80"
+                )}
+              >
+                All
+              </button>
             </div>
+          </div>
+          {supplyZones.length === 0 ? (
+            <div className="flex items-center justify-center py-8 text-muted-foreground">
+              <p>No unfilled supply zones in the last {zoneDaysBack} days</p>
+            </div>
+          ) : (
             <div className="space-y-2">
               {supplyZones.map((zone, idx) => {
                 const style = getZoneStyle(zone)
@@ -409,15 +423,10 @@ export function ZonesAndGaps() {
                       <TooltipProvider>
                         <Tooltip>
                           <TooltipTrigger asChild>
-                            <span className="text-lg cursor-help">🧲</span>
+                            <span className="text-lg cursor-pointer">🧲</span>
                           </TooltipTrigger>
-                          <TooltipContent>
-                            {(() => {
-                              const distance = getDistanceFromPrice(zone)
-                              return distance !== null
-                                ? `Approx ${distance.toFixed(0)} points away from current price`
-                                : 'Large zone (>3 points)'
-                            })()}
+                          <TooltipContent className="bg-blue-600 text-white border-blue-600">
+                            All zones can act as a price magnet, but this one is noteworthy because it is at least 4 points tall or within 20 points of current price.
                           </TooltipContent>
                         </Tooltip>
                       </TooltipProvider>
@@ -439,9 +448,9 @@ export function ZonesAndGaps() {
                 )
               })}
             </div>
-          </CardContent>
-        </Card>
-      )}
+          )}
+        </CardContent>
+      </Card>
 
       {/* Demand Zones Section */}
       <Card>
@@ -453,17 +462,26 @@ export function ZonesAndGaps() {
               <span className="text-2xl text-green-500">↑</span>
             </h3>
             <div className="flex items-center gap-2">
-              <button
-                onClick={() => setDemandFilter('relevant')}
-                className={cn(
-                  "px-3 py-1.5 rounded-md text-sm font-medium transition-colors",
-                  demandFilter === 'relevant'
-                    ? "bg-primary text-primary-foreground"
-                    : "bg-muted text-muted-foreground hover:bg-muted/80"
-                )}
-              >
-                Relevant
-              </button>
+              <TooltipProvider>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      onClick={() => setDemandFilter('relevant')}
+                      className={cn(
+                        "px-3 py-1.5 rounded-md text-sm font-medium transition-colors",
+                        demandFilter === 'relevant'
+                          ? "bg-primary text-primary-foreground"
+                          : "bg-muted text-muted-foreground hover:bg-muted/80"
+                      )}
+                    >
+                      Relevant
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent className="bg-blue-600 text-white border-blue-600">
+                    Zones within 50 points of current SPX price.
+                  </TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
               <button
                 onClick={() => setDemandFilter('all')}
                 className={cn(
@@ -479,7 +497,7 @@ export function ZonesAndGaps() {
           </div>
           {demandZones.length === 0 ? (
             <div className="flex items-center justify-center py-8 text-muted-foreground">
-              <p>No unfilled demand zones {hasDateRange ? 'for selected dates' : 'today'}</p>
+              <p>No unfilled demand zones in the last {zoneDaysBack} days</p>
             </div>
           ) : (
             <div className="space-y-2">
@@ -525,15 +543,10 @@ export function ZonesAndGaps() {
                       <TooltipProvider>
                         <Tooltip>
                           <TooltipTrigger asChild>
-                            <span className="text-lg cursor-help">🧲</span>
+                            <span className="text-lg cursor-pointer">🧲</span>
                           </TooltipTrigger>
-                          <TooltipContent>
-                            {(() => {
-                              const distance = getDistanceFromPrice(zone)
-                              return distance !== null
-                                ? `Approx ${distance.toFixed(0)} points away from current price`
-                                : 'Large zone (>3 points)'
-                            })()}
+                          <TooltipContent className="bg-blue-600 text-white border-blue-600">
+                            All zones can act as a price magnet, but this one is noteworthy because it is at least 4 points tall or within 20 points of current price.
                           </TooltipContent>
                         </Tooltip>
                       </TooltipProvider>

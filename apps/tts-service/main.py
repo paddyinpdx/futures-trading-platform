@@ -1042,7 +1042,7 @@ async def handle_level_alert(message: str) -> dict:
     elif alert_type == "zone":
         zone_type = parsed.get('zone_type', 'unknown')
         log_debug(f"Level Received: {ticker} | {zone_type} {parsed.get('bottom_price')} - {parsed.get('top_price')}", "📊")
-    # Handle batch zone updates (FVGBATCH)
+    # Handle active zone updates (FVGACTIVE)
     if parsed["type"] == "zones":
         zones = parsed.get("zones", [])
         stored = 0
@@ -1059,6 +1059,27 @@ async def handle_level_alert(message: str) -> dict:
 
         log_info(f"Level Received: {ticker} | {stored} zones from {source}", "📊")
         return {"status": "ok", "type": "zones", "count": stored}
+
+    # Handle zone fill notifications (FVGFILL)
+    if parsed["type"] == "zone_fill":
+        zone_type = parsed.get("zone_type")
+        top_price = parsed.get("top_price")
+        bottom_price = parsed.get("bottom_price")
+
+        # Invalidate the zone in the database
+        await db_pool.execute("""
+            UPDATE zones
+            SET invalidated_at = NOW()
+            WHERE ticker = $1
+              AND name = $2
+              AND top_price = $3
+              AND bottom_price = $4
+              AND invalidated_at IS NULL
+        """, ticker, zone_type, top_price, bottom_price)
+
+        log_info(f"Zone Filled: {ticker} | {zone_type} {bottom_price} - {top_price}", "✓")
+        return {"status": "ok", "type": "zone_fill", "zone_type": zone_type}
+
     else:
         log_debug(f"Level Received: {alert_type.upper()} from {source} | {ticker}", "📊")
 
