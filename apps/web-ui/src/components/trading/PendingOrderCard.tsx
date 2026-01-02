@@ -6,10 +6,12 @@ import { DirectionBadge } from './DirectionBadge'
 import { formatPrice } from '@/lib/utils'
 import type { PendingOrder } from '@/stores/usePositionsStore'
 import { api } from '@/api/client'
+import { Pencil } from 'lucide-react'
 
 interface PendingOrderCardProps {
   order: PendingOrder
   onCancel?: () => void
+  onEdit?: (order: PendingOrder) => void
 }
 
 function formatTime(timestamp: string): string {
@@ -17,7 +19,7 @@ function formatTime(timestamp: string): string {
   return date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })
 }
 
-export function PendingOrderCard({ order, onCancel }: PendingOrderCardProps) {
+export function PendingOrderCard({ order, onCancel, onEdit }: PendingOrderCardProps) {
   const [showCancelConfirm, setShowCancelConfirm] = useState(false)
   const [cancelling, setCancelling] = useState(false)
 
@@ -72,53 +74,29 @@ export function PendingOrderCard({ order, onCancel }: PendingOrderCardProps) {
         </div>
       </CardHeader>
       <CardContent className="space-y-3">
-        {/* Trigger Price */}
+        {/* SPX Limit Order - combined line */}
         <div className="flex justify-between items-center">
-          <span className="text-sm text-muted-foreground">Trigger at SPX</span>
+          <span className="text-sm text-muted-foreground">SPX Limit Order</span>
           <span className="text-lg font-bold text-yellow-500">
             {formatPrice(order.limit_price)}
           </span>
         </div>
 
-        {/* Entry Mode */}
+        {/* SPX Stop Loss */}
         <div className="flex justify-between items-center text-sm">
-          <span className="text-muted-foreground">Entry Mode</span>
-          <span className="font-medium">
-            {order.entry_price_mode === 'limit_spx' ? 'SPX Price' :
-             order.entry_price_mode === 'limit_option' ? 'Option Price' :
-             order.entry_price_mode || 'SPX Price'}
+          <span className="text-muted-foreground">Stop Loss</span>
+          <span className="font-mono font-medium text-red-500">
+            {order.spx_stop_loss ? formatPrice(order.spx_stop_loss) : 'None'}
           </span>
         </div>
 
-        {/* Target Mode */}
-        {order.target_mode && (
-          <div className="flex justify-between items-center text-sm">
-            <span className="text-muted-foreground">Management</span>
-            <span className="font-medium">
-              {order.target_mode === 'spx_price' ? 'SPX Price Levels' : 'Option % Gains'}
-            </span>
-          </div>
-        )}
-
-        {/* SPX Stop Loss */}
-        {order.spx_stop_loss && (
-          <div className="flex justify-between items-center text-sm">
-            <span className="text-muted-foreground">Stop Loss</span>
-            <span className="font-mono font-medium text-red-500">
-              {formatPrice(order.spx_stop_loss)}
-            </span>
-          </div>
-        )}
-
         {/* SPX Profit Target */}
-        {order.spx_profit_target && (
-          <div className="flex justify-between items-center text-sm">
-            <span className="text-muted-foreground">Profit Target</span>
-            <span className="font-mono font-medium text-green-500">
-              {formatPrice(order.spx_profit_target)}
-            </span>
-          </div>
-        )}
+        <div className="flex justify-between items-center text-sm">
+          <span className="text-muted-foreground">Take Profit</span>
+          <span className="font-mono font-medium text-green-500">
+            {order.spx_profit_target ? formatPrice(order.spx_profit_target) : 'None'}
+          </span>
+        </div>
 
         {/* Breakeven */}
         {order.spx_breakeven_price && (
@@ -130,15 +108,24 @@ export function PendingOrderCard({ order, onCancel }: PendingOrderCardProps) {
           </div>
         )}
 
-        {/* Cancel Button */}
-        <div className="pt-2">
+        {/* Action Buttons */}
+        <div className="pt-2 flex gap-2">
           <Button
             variant="outline"
             size="sm"
-            className="w-full text-red-500 border-red-500/30 hover:bg-red-500/10"
+            className="flex-1"
+            onClick={() => onEdit?.(order)}
+          >
+            <Pencil className="w-3 h-3 mr-1" />
+            Edit
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="flex-1 text-red-500 border-red-500/30 hover:bg-red-500/10"
             onClick={() => setShowCancelConfirm(true)}
           >
-            Cancel Order
+            Cancel
           </Button>
         </div>
       </CardContent>

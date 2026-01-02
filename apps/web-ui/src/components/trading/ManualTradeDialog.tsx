@@ -16,12 +16,24 @@ interface OptionQuote {
   symbol: string
 }
 
+interface PendingOrderValues {
+  id: string
+  ticker: string
+  direction: 'bullish' | 'bearish'
+  limit_price: number
+  spx_stop_loss?: number | null
+  spx_profit_target?: number | null
+  spx_breakeven_price?: number | null
+  schwab_account?: string
+}
+
 interface ManualTradeDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  editingOrder?: PendingOrderValues | null
 }
 
-export function ManualTradeDialog({ open, onOpenChange }: ManualTradeDialogProps) {
+export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTradeDialogProps) {
   const { currentPrice } = useSystemStore()
   const [direction, setDirection] = useState<'bullish' | 'bearish'>('bullish')
   const [limitPrice, setLimitPrice] = useState<string>('')
@@ -75,6 +87,23 @@ export function ManualTradeDialog({ open, onOpenChange }: ManualTradeDialogProps
 
     fetchAccounts()
   }, [open])
+
+  // Pre-populate form when editing a pending order
+  useEffect(() => {
+    if (editingOrder && open) {
+      setDirection(editingOrder.direction)
+      setTicker(editingOrder.ticker as 'SPX' | 'SPY')
+      setEntryPriceMode('spx')
+      setCustomSpxPrice(editingOrder.limit_price.toString())
+      setTargetMode('spx_price')
+      setSpxStopLoss(editingOrder.spx_stop_loss?.toString() || '')
+      setSpxProfitTarget(editingOrder.spx_profit_target?.toString() || '')
+      setSpxBreakevenPrice(editingOrder.spx_breakeven_price?.toString() || '')
+      if (editingOrder.schwab_account) {
+        setAccount(editingOrder.schwab_account)
+      }
+    }
+  }, [editingOrder, open])
 
   const handleInitialSubmit = () => {
     if (!effectivePrice) {
@@ -149,21 +178,34 @@ export function ManualTradeDialog({ open, onOpenChange }: ManualTradeDialogProps
 
     setSubmitting(true)
     try {
-      await api.openManualTrade({
-        ticker,
-        account,
-        direction,
-        price: effectivePrice,
-        entry_price_mode: entryPriceMode,
-        target_mode: targetMode,
-        spx_profit_target: spxProfitTarget ? parseFloat(spxProfitTarget) : undefined,
-        spx_stop_loss: spxStopLoss ? parseFloat(spxStopLoss) : undefined,
-        breakeven_mode: breakevenMode,
-        spx_breakeven_price: spxBreakevenPrice ? parseFloat(spxBreakevenPrice) : undefined,
-      })
-      toast.success(
-        `${direction === 'bullish' ? 'Call' : 'Put'} trade opened on ${ticker} via ${account} at SPX $${effectivePrice.toFixed(2)}${entryPriceMode === 'spx' ? ' (custom)' : ''}`
-      )
+      if (editingOrder) {
+        // Update existing pending order
+        await api.updatePendingOrder(editingOrder.id, {
+          direction,
+          limit_price: effectivePrice,
+          spx_profit_target: spxProfitTarget ? parseFloat(spxProfitTarget) : null,
+          spx_stop_loss: spxStopLoss ? parseFloat(spxStopLoss) : null,
+          spx_breakeven_price: spxBreakevenPrice ? parseFloat(spxBreakevenPrice) : null,
+        })
+        toast.success(`Pending order updated`)
+      } else {
+        // Create new trade
+        await api.openManualTrade({
+          ticker,
+          account,
+          direction,
+          price: effectivePrice,
+          entry_price_mode: entryPriceMode,
+          target_mode: targetMode,
+          spx_profit_target: spxProfitTarget ? parseFloat(spxProfitTarget) : undefined,
+          spx_stop_loss: spxStopLoss ? parseFloat(spxStopLoss) : undefined,
+          breakeven_mode: breakevenMode,
+          spx_breakeven_price: spxBreakevenPrice ? parseFloat(spxBreakevenPrice) : undefined,
+        })
+        toast.success(
+          `${direction === 'bullish' ? 'Call' : 'Put'} trade opened on ${ticker} via ${account} at SPX $${effectivePrice.toFixed(2)}${entryPriceMode === 'spx' ? ' (custom)' : ''}`
+        )
+      }
       onOpenChange(false)
       setShowConfirmation(false)
       // Reset form
@@ -179,8 +221,8 @@ export function ManualTradeDialog({ open, onOpenChange }: ManualTradeDialogProps
       setCustomSpxPrice('')
       setLimitPrice('')
     } catch (error) {
-      console.error('Failed to open manual trade:', error)
-      toast.error('Failed to open trade')
+      console.error(editingOrder ? 'Failed to update pending order:' : 'Failed to open manual trade:', error)
+      toast.error(editingOrder ? 'Failed to update order' : 'Failed to open trade')
     } finally {
       setSubmitting(false)
     }
@@ -283,9 +325,9 @@ export function ManualTradeDialog({ open, onOpenChange }: ManualTradeDialogProps
       <Dialog open={open} onOpenChange={handleDialogClose}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Confirm Trade</DialogTitle>
+            <DialogTitle>{editingOrder ? 'Confirm Changes' : 'Confirm Trade'}</DialogTitle>
             <DialogDescription>
-              Review your order before submitting to Schwab
+              {editingOrder ? 'Review your changes before saving' : 'Review your order before submitting to Schwab'}
             </DialogDescription>
           </DialogHeader>
 
@@ -392,7 +434,7 @@ export function ManualTradeDialog({ open, onOpenChange }: ManualTradeDialogProps
     <Dialog open={open} onOpenChange={handleDialogClose}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Open Manual Trade</DialogTitle>
+          <DialogTitle>{editingOrder ? 'Edit Pending Order' : 'Open Manual Trade'}</DialogTitle>
           <div className="flex items-center gap-2 mt-1">
             <span className={`text-xs px-2 py-0.5 rounded-full border ${
               entryPriceMode === 'spx' ? 'bg-blue-500/10 border-blue-500/30 text-blue-600' : 'bg-muted'

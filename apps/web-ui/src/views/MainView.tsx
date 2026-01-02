@@ -50,6 +50,7 @@ export function MainView() {
   const { summary } = usePositionsStore()
   const { getTodayAlertsCount } = useAlertsStore()
   const [showManualTrade, setShowManualTrade] = useState(false)
+  const [editingOrder, setEditingOrder] = useState<any>(null)
   const [marketOpen, setMarketOpen] = useState(isMarketOpen())
 
   const todayAlertsCount = getTodayAlertsCount()
@@ -62,6 +63,27 @@ export function MainView() {
 
     return () => clearInterval(interval)
   }, [])
+
+  const handleEditPendingOrder = (order: any) => {
+    setEditingOrder({
+      id: order.id,
+      ticker: order.ticker,
+      direction: order.direction || (order.option_type?.toLowerCase() === 'call' ? 'bullish' : 'bearish'),
+      limit_price: order.limit_price,
+      spx_stop_loss: order.spx_stop_loss,
+      spx_profit_target: order.spx_profit_target,
+      spx_breakeven_price: order.spx_breakeven_price,
+      schwab_account: order.schwab_account,
+    })
+    setShowManualTrade(true)
+  }
+
+  const handleDialogClose = (open: boolean) => {
+    setShowManualTrade(open)
+    if (!open) {
+      setEditingOrder(null)
+    }
+  }
 
   return (
     <div>
@@ -152,7 +174,7 @@ export function MainView() {
       </div>
     </div>
 
-      {activeTab === 'dashboard' && <Dashboard />}
+      {activeTab === 'dashboard' && <Dashboard onEditPendingOrder={handleEditPendingOrder} />}
       {activeTab === 'trades' && <Trades />}
       {activeTab === 'alerts' && <Alerts />}
       {activeTab === 'levels' && <Levels />}
@@ -164,7 +186,8 @@ export function MainView() {
 
       <ManualTradeDialog
         open={showManualTrade}
-        onOpenChange={setShowManualTrade}
+        onOpenChange={handleDialogClose}
+        editingOrder={editingOrder}
       />
     </div>
   )

@@ -1799,6 +1799,96 @@ async def cancel_pending_trade(trade_id: str):
     return {"status": "ok", "message": "Pending order cancelled"}
 
 
+@app.patch("/trades/{trade_id}/pending", tags=["Trading"])
+async def update_pending_trade(trade_id: str, request: Request):
+    """Update a pending limit order."""
+    await get_db_pool()
+
+    if not trading_engine:
+        return {"error": "Trading engine not initialized"}
+
+    try:
+        trade_uuid = UUID(trade_id)
+    except ValueError:
+        return {"error": "Invalid tradeId format"}
+
+    # Fetch the trade
+    trade = await db_pool.fetchrow(
+        "SELECT * FROM trades WHERE id = $1",
+        trade_uuid
+    )
+
+    if not trade:
+        return {"error": "Trade not found"}
+
+    if trade["status"] != "pending":
+        return {"error": "Trade is not pending", "status": trade["status"]}
+
+    # Parse request body
+    data = await request.json()
+
+    # Build update query dynamically
+    updates = []
+    params = []
+    param_idx = 1
+
+    if "direction" in data:
+        updates.append(f"direction = ${param_idx}")
+        params.append(data["direction"])
+        param_idx += 1
+        # Also update option_type based on direction
+        option_type = "call" if data["direction"] == "bullish" else "put"
+        updates.append(f"option_type = ${param_idx}")
+        params.append(option_type)
+        param_idx += 1
+
+    if "limit_price" in data:
+        updates.append(f"limit_price = ${param_idx}")
+        params.append(Decimal(str(data["limit_price"])))
+        param_idx += 1
+        # Also update entry_price for pending orders
+        updates.append(f"entry_price = ${param_idx}")
+        params.append(Decimal(str(data["limit_price"])))
+        param_idx += 1
+
+    if "spx_stop_loss" in data:
+        updates.append(f"spx_stop_loss = ${param_idx}")
+        params.append(Decimal(str(data["spx_stop_loss"])) if data["spx_stop_loss"] else None)
+        param_idx += 1
+
+    if "spx_profit_target" in data:
+        updates.append(f"spx_profit_target = ${param_idx}")
+        params.append(Decimal(str(data["spx_profit_target"])) if data["spx_profit_target"] else None)
+        param_idx += 1
+
+    if "spx_breakeven_price" in data:
+        updates.append(f"spx_breakeven_price = ${param_idx}")
+        params.append(Decimal(str(data["spx_breakeven_price"])) if data["spx_breakeven_price"] else None)
+        param_idx += 1
+
+    if not updates:
+        return {"error": "No updates provided"}
+
+    # Add trade_id as final param
+    params.append(trade_uuid)
+
+    query = f"""
+        UPDATE trades
+        SET {', '.join(updates)}
+        WHERE id = ${param_idx}
+        RETURNING *
+    """
+
+    updated_trade = await db_pool.fetchrow(query, *params)
+
+    log_info(f"✏️ Updated pending order: limit=${float(updated_trade['limit_price']):.2f}")
+
+    # Broadcast positions update
+    await broadcast_positions_snapshot()
+
+    return {"status": "ok", "trade": dict(updated_trade)}
+
+
 @app.get("/alerts/{alert_id}/flowchart", tags=["Alerts"])
 async def get_alert_flowchart(alert_id: str, format: str = "json"):
     """

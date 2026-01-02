@@ -8,7 +8,11 @@ import { PnLDisplay } from '@/components/trading/PnLDisplay'
 import { usePositionsStore } from '@/stores/usePositionsStore'
 import { api } from '@/api/client'
 
-export function Dashboard() {
+interface DashboardProps {
+  onEditPendingOrder?: (order: any) => void
+}
+
+export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   const { openPositions, closedPositions, pendingOrders, summary, loading, fetchAll } = usePositionsStore()
   const [showCloseAllConfirm, setShowCloseAllConfirm] = useState(false)
   const [closingAll, setClosingAll] = useState(false)
@@ -97,6 +101,7 @@ export function Dashboard() {
                 key={order.id}
                 order={order}
                 onCancel={fetchAll}
+                onEdit={onEditPendingOrder}
               />
             ))}
           </div>

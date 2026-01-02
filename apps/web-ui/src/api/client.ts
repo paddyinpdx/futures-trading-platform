@@ -131,6 +131,19 @@ class KeryxAPI {
     toast.success('Pending order cancelled')
   }
 
+  async updatePendingOrder(tradeId: string, updates: {
+    direction?: string
+    limit_price?: number
+    spx_profit_target?: number | null
+    spx_stop_loss?: number | null
+    spx_breakeven_price?: number | null
+  }): Promise<void> {
+    await this.request(`/trades/${tradeId}/pending`, {
+      method: 'PATCH',
+      body: JSON.stringify(updates)
+    }, true)
+  }
+
   async updateTradeMode(tradeId: string, mode: string): Promise<void> {
     await this.request(`/trades/${tradeId}/mode`, {
       method: 'PATCH',
