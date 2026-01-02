@@ -87,6 +87,9 @@ export function useWebSocket() {
         const positionsStore = usePositionsStore.getState()
         positionsStore.setOpenPositions(data.open_positions)
         positionsStore.setClosedPositions(data.closed_positions)
+        if (data.pending_orders) {
+          positionsStore.setPendingOrders(data.pending_orders)
+        }
         positionsStore.setSummary(data.summary)
 
         // Update system store with prices

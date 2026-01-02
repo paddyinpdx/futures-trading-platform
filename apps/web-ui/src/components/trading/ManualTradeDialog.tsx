@@ -154,6 +154,7 @@ export function ManualTradeDialog({ open, onOpenChange }: ManualTradeDialogProps
         account,
         direction,
         price: effectivePrice,
+        entry_price_mode: entryPriceMode,
         target_mode: targetMode,
         spx_profit_target: spxProfitTarget ? parseFloat(spxProfitTarget) : undefined,
         spx_stop_loss: spxStopLoss ? parseFloat(spxStopLoss) : undefined,

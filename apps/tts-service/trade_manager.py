@@ -753,11 +753,16 @@ class TradeManager:
 
         return [dict(g) for g in filled_gaps]
 
-    async def get_open_trades(self, ticker: str = None) -> list:
+    async def get_open_trades(self, ticker: str = None, include_live: bool = True) -> list:
         """
-        Get all open SIMULATION trades (excludes live trades).
+        Get open trades.
 
-        For live trades, use check_live_trades() which monitors broker order status.
+        Args:
+            ticker: Optional ticker filter
+            include_live: If True (default), returns all open trades.
+                          If False, excludes live trades (for price-based monitoring).
+
+        For live trade order status monitoring, use check_live_trades().
         """
         query = """
             SELECT
@@ -768,10 +773,11 @@ class TradeManager:
             FROM trades t
             LEFT JOIN confidences c ON t.confidence_id = c.id
             WHERE t.status = 'open'
-            AND (t.is_live = FALSE OR t.is_live IS NULL)
         """
+        if not include_live:
+            query += " AND (t.is_live = FALSE OR t.is_live IS NULL)"
         if ticker:
-            query += " AND t.ticker = $1"
+            query += f" AND t.ticker = ${2 if not include_live else 1}"
             return await self.db.fetch(query, ticker)
         return await self.db.fetch(query)
 
@@ -816,6 +822,8 @@ class TradeManager:
         breakeven_mode = trade.get("breakeven_mode", "option_pct")
         spx_breakeven_price = float(trade["spx_breakeven_price"]) if trade.get("spx_breakeven_price") else None
 
+        log_debug(f"SPX exit check: {option_type.upper()} @ SPX {current_spx_price:.2f}, stop={spx_stop_loss}, target={spx_profit_target}, BE={breakeven_triggered}")
+
         # Check breakeven trigger (can be % or SPX price)
         breakeven_just_triggered = False
         if not breakeven_triggered:
@@ -845,14 +853,18 @@ class TradeManager:
             # CALL: profit on SPX rise, stop on SPX fall
             if spx_profit_target and current_spx_price >= spx_profit_target:
                 exit_reason = "spx_target"
+                log_info(f"🎯 SPX target hit: CALL target {spx_profit_target} reached at SPX {current_spx_price:.2f}")
             elif effective_stop and current_spx_price <= effective_stop:
                 exit_reason = "spx_breakeven" if breakeven_triggered else "spx_stop"
+                log_info(f"🛑 SPX stop hit: CALL stop {effective_stop} triggered at SPX {current_spx_price:.2f}")
         else:
             # PUT: profit on SPX fall, stop on SPX rise
             if spx_profit_target and current_spx_price <= spx_profit_target:
                 exit_reason = "spx_target"
+                log_info(f"🎯 SPX target hit: PUT target {spx_profit_target} reached at SPX {current_spx_price:.2f}")
             elif effective_stop and current_spx_price >= effective_stop:
                 exit_reason = "spx_breakeven" if breakeven_triggered else "spx_stop"
+                log_info(f"🛑 SPX stop hit: PUT stop {effective_stop} triggered at SPX {current_spx_price:.2f}")
 
         # Check option % based breakeven stop (when breakeven_mode is "option_pct")
         if exit_reason is None and breakeven_triggered and breakeven_mode == "option_pct":
@@ -1450,7 +1462,9 @@ class TradeManager:
         """
         log_debug(f"check_open_trades: ticker={ticker}, price={current_price}, simulation_timestamp={simulation_timestamp}")
 
-        open_trades = await self.get_open_trades(ticker)
+        # Get ALL open trades - both simulation and live need SPX price monitoring
+        # (live trades with SPX-based stops can't rely solely on broker orders)
+        open_trades = await self.get_open_trades(ticker, include_live=True)
         log_debug(f"Found {len(open_trades)} open trades for {ticker}")
 
         closed = []
@@ -1538,6 +1552,7 @@ class TradeManager:
 
             # Check exit conditions - branch by target_mode
             trade_target_mode = trade.get("target_mode", "option_pct")
+            log_debug(f"Trade {trade['id']}: target_mode={trade_target_mode}, spx_stop={trade.get('spx_stop_loss')}, spx_target={trade.get('spx_profit_target')}")
 
             if trade_target_mode == "spx_price":
                 # Use SPX price-based exit logic
@@ -2162,7 +2177,12 @@ class TradeManager:
             "eod_risk": "E O D risk close",
             "settlement": "settlement",
             "direction_change": "direction change",
-            "manual": "manually closed"
+            "manual": "manually closed",
+            "spx_target": "S P X target hit",
+            "spx_stop": "S P X stop loss",
+            "spx_breakeven": "S P X break even stop",
+            "option_price_target": "option price target",
+            "option_price_stop": "option price stop"
         }
         reason_text = reason_map.get(trade["exit_reason"], trade["exit_reason"])
 

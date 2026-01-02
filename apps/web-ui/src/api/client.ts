@@ -122,6 +122,15 @@ class KeryxAPI {
     return result
   }
 
+  async getPendingOrders(): Promise<{ pending_trades: any[]; count: number }> {
+    return this.request('/trades/pending')
+  }
+
+  async cancelPendingOrder(tradeId: string): Promise<void> {
+    await this.request(`/trades/${tradeId}/cancel`, { method: 'POST' }, true)
+    toast.success('Pending order cancelled')
+  }
+
   async updateTradeMode(tradeId: string, mode: string): Promise<void> {
     await this.request(`/trades/${tradeId}/mode`, {
       method: 'PATCH',
@@ -203,7 +212,18 @@ class KeryxAPI {
     return this.request(`/trades/from-alert/${alertId}`, { method: 'POST' })
   }
 
-  async openManualTrade(params: { ticker: string; account: string; direction: string; price: number; confidence: number }): Promise<Trade> {
+  async openManualTrade(params: {
+    ticker: string
+    account: string
+    direction: string
+    price: number
+    entry_price_mode?: string
+    target_mode?: string
+    spx_profit_target?: number
+    spx_stop_loss?: number
+    breakeven_mode?: string
+    spx_breakeven_price?: number
+  }): Promise<Trade> {
     return this.request('/trades/manual', {
       method: 'POST',
       body: JSON.stringify(params),

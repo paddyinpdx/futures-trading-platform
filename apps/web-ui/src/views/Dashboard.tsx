@@ -3,12 +3,13 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { PositionCard } from '@/components/trading/PositionCard'
+import { PendingOrderCard } from '@/components/trading/PendingOrderCard'
 import { PnLDisplay } from '@/components/trading/PnLDisplay'
 import { usePositionsStore } from '@/stores/usePositionsStore'
 import { api } from '@/api/client'
 
 export function Dashboard() {
-  const { openPositions, closedPositions, summary, loading, fetchAll } = usePositionsStore()
+  const { openPositions, closedPositions, pendingOrders, summary, loading, fetchAll } = usePositionsStore()
   const [showCloseAllConfirm, setShowCloseAllConfirm] = useState(false)
   const [closingAll, setClosingAll] = useState(false)
 
@@ -78,6 +79,28 @@ export function Dashboard() {
             <div className="text-2xl font-bold">{summary?.breakeven_count ?? 0}</div>
           </CardContent>
         </Card>
+      </div>
+
+      {/* Pending Orders Grid */}
+      <div>
+        <h2 className="text-2xl font-bold mb-4">Pending Orders</h2>
+        {pendingOrders.length === 0 ? (
+          <Card>
+            <CardContent className="flex items-center justify-center h-32">
+              <p className="text-muted-foreground">You have no pending orders</p>
+            </CardContent>
+          </Card>
+        ) : (
+          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {pendingOrders.map((order) => (
+              <PendingOrderCard
+                key={order.id}
+                order={order}
+                onCancel={fetchAll}
+              />
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Open Positions Grid */}

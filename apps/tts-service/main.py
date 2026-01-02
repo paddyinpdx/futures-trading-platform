@@ -696,8 +696,36 @@ async def broadcast_positions_snapshot():
                 "spx_breakeven_price": float(trade["spx_breakeven_price"]) if trade.get("spx_breakeven_price") else None
             })
 
-        # Get closed positions (today)
+        # Get pending orders
         pool = await get_db_pool()
+        pending_orders_raw = await pool.fetch(
+            """
+            SELECT * FROM trades
+            WHERE status = 'pending'
+            ORDER BY opened_at DESC
+            """
+        )
+
+        pending_orders = []
+        for order in pending_orders_raw:
+            pending_orders.append({
+                "id": str(order["id"]),
+                "opened_at": order["opened_at"].isoformat(),
+                "ticker": order.get("ticker", "SPX"),
+                "direction": order.get("direction", "bullish"),
+                "option_type": order.get("option_type", "call"),
+                "strike": float(order["strike"]) if order.get("strike") else 0,
+                "limit_price": float(order["limit_price"]) if order.get("limit_price") else 0,
+                "entry_price_mode": order.get("entry_price_mode", "limit_spx"),
+                "schwab_account": order.get("schwab_account", "Demo"),
+                "target_mode": order.get("target_mode"),
+                "spx_profit_target": float(order["spx_profit_target"]) if order.get("spx_profit_target") else None,
+                "spx_stop_loss": float(order["spx_stop_loss"]) if order.get("spx_stop_loss") else None,
+                "breakeven_mode": order.get("breakeven_mode"),
+                "spx_breakeven_price": float(order["spx_breakeven_price"]) if order.get("spx_breakeven_price") else None,
+            })
+
+        # Get closed positions (today)
         pt_tz = pytz.timezone("America/Los_Angeles")
         now_pt = datetime.now(pt_tz)
         today_start_pt = now_pt.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -705,7 +733,7 @@ async def broadcast_positions_snapshot():
 
         closed_today = await pool.fetch(
             """
-            SELECT * FROM positions
+            SELECT * FROM trades
             WHERE status = 'closed'
             AND closed_at >= $1
             ORDER BY closed_at DESC
@@ -728,8 +756,8 @@ async def broadcast_positions_snapshot():
                 "exit_price": float(pos["exit_price"]) if pos["exit_price"] else None,
                 "entry_option_price": float(pos["entry_option_price"]),
                 "exit_option_price": float(pos["exit_option_price"]) if pos["exit_option_price"] else None,
-                "pnl_pct": round(float(pos["pnl_pct"])) if pos["pnl_pct"] else 0,
-                "pnl_dollars": round(float(pos["pnl_dollars"]), 2) if pos["pnl_dollars"] else 0,
+                "pnl_pct": round(float(pos["option_pnl_pct"])) if pos.get("option_pnl_pct") else 0,
+                "pnl_dollars": round(float(pos["option_pnl_dollars"]), 2) if pos.get("option_pnl_dollars") else 0,
                 "peak_pnl_pct": round(float(pos.get("peak_pnl_pct", 0) or 0)),
                 "peak_pnl_dollars": round(float(pos.get("peak_pnl_dollars", 0) or 0), 2),
                 "max_drawdown_pct": round(float(pos.get("max_drawdown_pct", 0) or 0)),
@@ -788,6 +816,7 @@ async def broadcast_positions_snapshot():
             "data": {
                 "open_positions": open_positions,
                 "closed_positions": closed_positions,
+                "pending_orders": pending_orders,
                 "summary": summary,
                 "current_price": current_price,
                 "ticker_prices": ticker_prices,
@@ -1699,6 +1728,46 @@ async def get_pending_trades():
     """)
 
     return {"pending_trades": [dict(t) for t in pending], "count": len(pending)}
+
+
+@app.post("/trades/{trade_id}/cancel", tags=["Trading"])
+async def cancel_pending_trade(trade_id: str):
+    """Cancel a pending limit order."""
+    await get_db_pool()
+
+    if not trading_engine:
+        return {"error": "Trading engine not initialized"}
+
+    try:
+        trade_uuid = UUID(trade_id)
+    except ValueError:
+        return {"error": "Invalid tradeId format"}
+
+    # Fetch the trade
+    trade = await db_pool.fetchrow(
+        "SELECT * FROM trades WHERE id = $1",
+        trade_uuid
+    )
+
+    if not trade:
+        return {"error": "Trade not found"}
+
+    if trade["status"] != "pending":
+        return {"error": "Trade is not pending", "status": trade["status"]}
+
+    # Update status to cancelled
+    await db_pool.execute(
+        """
+        UPDATE trades
+        SET status = 'cancelled', closed_at = NOW()
+        WHERE id = $1
+        """,
+        trade_uuid
+    )
+
+    log_info(f"🚫 Cancelled pending {trade['direction']} order at ${float(trade['limit_price']):.2f}")
+
+    return {"status": "ok", "message": "Pending order cancelled"}
 
 
 @app.get("/alerts/{alert_id}/flowchart", tags=["Alerts"])
@@ -5349,6 +5418,9 @@ async def trade_monitor_scheduler():
 
                     # Broadcast price to WebSocket clients for ManualTradeDialog
                     await broadcast_price_update("SPX", current_price)
+
+                    # Broadcast position updates to keep Dashboard in sync
+                    await broadcast_positions_snapshot()
                 except Exception as e:
                     log_warning(f"Failed to get SPX price from Schwab: {e}")
 
@@ -5391,6 +5463,7 @@ async def trade_monitor_scheduler():
                 # Announce closed trades
                 for trade in closed:
                     msg = trading_engine.format_trade_close_for_tts(trade)
+                    log_info(f"🔊 TTS: {msg}")
                     icons = select_icons(msg)
                     voice = select_voice(msg)
                     asyncio.create_task(process_and_broadcast_alert(msg, voice, icons))

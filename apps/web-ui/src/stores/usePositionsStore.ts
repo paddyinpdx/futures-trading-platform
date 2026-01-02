@@ -3,26 +3,47 @@ import type { Position, PositionsPnL } from '@/api/types'
 import { api } from '@/api/client'
 import { useSystemStore } from './useSystemStore'
 
+export interface PendingOrder {
+  id: string
+  opened_at: string
+  ticker: string
+  direction: string
+  option_type: string
+  strike: number
+  limit_price: number
+  entry_price_mode: string
+  schwab_account?: string
+  target_mode?: string
+  spx_profit_target?: number
+  spx_stop_loss?: number
+  breakeven_mode?: string
+  spx_breakeven_price?: number
+}
+
 interface PositionsStore {
   openPositions: Position[]
   closedPositions: Position[]
+  pendingOrders: PendingOrder[]
   summary: PositionsPnL | null
   loading: boolean
   error: string | null
 
   fetchOpenPositions: () => Promise<void>
   fetchClosedPositions: () => Promise<void>
+  fetchPendingOrders: () => Promise<void>
   fetchSummary: () => Promise<void>
   fetchAll: () => Promise<void>
   updatePosition: (id: string, updates: Partial<Position>) => void
   setOpenPositions: (positions: Position[]) => void
   setClosedPositions: (positions: Position[]) => void
+  setPendingOrders: (orders: PendingOrder[]) => void
   setSummary: (summary: PositionsPnL) => void
 }
 
 export const usePositionsStore = create<PositionsStore>((set) => ({
   openPositions: [],
   closedPositions: [],
+  pendingOrders: [],
   summary: null,
   loading: false,
   error: null,
@@ -59,6 +80,15 @@ export const usePositionsStore = create<PositionsStore>((set) => ({
     }
   },
 
+  fetchPendingOrders: async () => {
+    try {
+      const { pending_trades } = await api.getPendingOrders()
+      set({ pendingOrders: pending_trades })
+    } catch (error) {
+      set({ error: (error as Error).message })
+    }
+  },
+
   fetchSummary: async () => {
     try {
       const summary = await api.getPositionsSummary()
@@ -71,14 +101,16 @@ export const usePositionsStore = create<PositionsStore>((set) => ({
   fetchAll: async () => {
     set({ loading: true, error: null })
     try {
-      const [openPositionsData, closedPositions, summary] = await Promise.all([
+      const [openPositionsData, closedPositions, pendingOrdersData, summary] = await Promise.all([
         api.getOpenPositions(),
         api.getClosedPositions(),
+        api.getPendingOrders(),
         api.getPositionsSummary(),
       ])
       set({
         openPositions: openPositionsData.positions,
         closedPositions,
+        pendingOrders: pendingOrdersData.pending_trades,
         summary,
         loading: false
       })
@@ -114,6 +146,10 @@ export const usePositionsStore = create<PositionsStore>((set) => ({
 
   setClosedPositions: (positions) => {
     set({ closedPositions: positions })
+  },
+
+  setPendingOrders: (orders) => {
+    set({ pendingOrders: orders })
   },
 
   setSummary: (summary) => {
