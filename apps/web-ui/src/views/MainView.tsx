@@ -201,11 +201,6 @@ export function MainView() {
           >
             Open Position
           </Button>
-          {!marketOpen && (
-            <div className="text-xs text-red-500 font-medium opacity-50">
-              Market Closed
-            </div>
-          )}
         </div>
       </div>
     </div>

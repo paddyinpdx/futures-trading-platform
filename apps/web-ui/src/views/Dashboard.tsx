@@ -144,7 +144,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
       {/* Closed Positions Grid */}
       {closedPositions.length > 0 && (
         <div>
-          <h2 className="text-2xl font-bold mb-4">Closed Positions Today</h2>
+          <h2 className="text-2xl font-bold mb-4">Closed Positions</h2>
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
             {closedPositions.map((position) => (
               <PositionCard
