@@ -1436,7 +1436,21 @@ async def handle_trade_alert(message: str, payload: dict) -> dict:
                     elif "settlement" in msg_lower:
                         level_name = "settlement"
                     elif "vwap" in msg_lower:
-                        level_name = "vwap"
+                        # Extract specific VWAP type
+                        if "2d vwap" in msg_lower or "2-day vwap" in msg_lower:
+                            level_name = "vwap_2d"
+                        elif "weekly vwap" in msg_lower:
+                            level_name = "vwap_weekly"
+                        elif "monthly vwap" in msg_lower:
+                            level_name = "vwap_monthly"
+                        elif "quarterly vwap" in msg_lower:
+                            level_name = "vwap_quarterly"
+                        elif "yearly vwap" in msg_lower:
+                            level_name = "vwap_yearly"
+                        elif "alt vwap" in msg_lower or "alternate vwap" in msg_lower:
+                            level_name = "vwap_alt"
+                        else:
+                            level_name = "vwap_daily"
                     elif "halfback" in msg_lower or "hb" in msg_lower:
                         level_name = "halfback"
                     elif "high" in msg_lower:
