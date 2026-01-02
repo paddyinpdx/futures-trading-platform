@@ -1,13 +1,17 @@
 import { useEffect, useState } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
 import { AlertCard } from '@/components/alerts/AlertCard'
 import { useAlertsStore } from '@/stores/useAlertsStore'
 import { useAlertsFiltersStore } from '@/stores/useAlertsFiltersStore'
+import { useSystemStore } from '@/stores/useSystemStore'
 import { api } from '@/api/client'
-import { Info, X } from 'lucide-react'
+import { Info, X, Send } from 'lucide-react'
+import { toast } from 'sonner'
 
 export function Alerts() {
   const { alerts, loading, dateRange, fetchAlerts } = useAlertsStore()
+  const { currentPrice } = useSystemStore()
 
   // Persisted filter state
   const {
@@ -23,6 +27,14 @@ export function Alerts() {
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [indicatorVersions, setIndicatorVersions] = useState<Array<{ indicator_version: string; indicator_settings: string; count: number }>>([])
+
+  // Manual alert form state
+  const [manualTicker, setManualTicker] = useState('SPX')
+  const [manualDirection, setManualDirection] = useState<'bullish' | 'bearish'>('bullish')
+  const [manualPattern, setManualPattern] = useState('')
+  const [manualConfidence, setManualConfidence] = useState(70)
+  const [manualPrice, setManualPrice] = useState('')
+  const [submittingManual, setSubmittingManual] = useState(false)
 
 
   useEffect(() => {
@@ -59,6 +71,36 @@ export function Alerts() {
     fetchAlerts() // Resets to today's alerts
   }
 
+  const handleSubmitManualAlert = async () => {
+    if (!manualPattern.trim()) {
+      toast.error('Please enter a pattern description')
+      return
+    }
+    const price = manualPrice ? parseFloat(manualPrice) : currentPrice
+    if (!price || isNaN(price)) {
+      toast.error('Please enter a valid price')
+      return
+    }
+
+    setSubmittingManual(true)
+    try {
+      await api.submitManualAlert({
+        ticker: manualTicker,
+        direction: manualDirection,
+        pattern: manualPattern.trim(),
+        confidence: manualConfidence,
+        price,
+      })
+      toast.success('Manual alert submitted')
+      setManualPattern('')
+      setManualPrice('')
+      fetchAlerts()
+    } catch (error) {
+      console.error('Failed to submit manual alert:', error)
+    } finally {
+      setSubmittingManual(false)
+    }
+  }
 
   const selectedVersionData = indicatorVersions.find((v) => v.indicator_version === selectedVersion)
 
@@ -67,8 +109,7 @@ export function Alerts() {
   // Level alerts: informational proximity alerts (approaching levels, etc.)
   const tradeableAlerts = alerts.filter((alert) =>
     alert.raw_score != null &&
-    alert.raw_score > 0 &&
-    alert.alert_type !== 'manual'
+    alert.raw_score > 0
   )
   const levelAlerts = alerts.filter((alert) =>
     alert.alert_type === 'level'
@@ -161,6 +202,93 @@ export function Alerts() {
         <h3 className="text-xl font-semibold">
           {hasDateRange ? 'Historical' : "Today's"} Trade Alerts
         </h3>
+
+        {/* Manual Alert Submission */}
+        <Card className="bg-card/50">
+          <CardContent className="py-3">
+            <div className="flex items-center gap-3 flex-wrap">
+              <span className="text-sm font-medium text-muted-foreground whitespace-nowrap">Submit Manual Alert:</span>
+
+              {/* Ticker */}
+              <select
+                value={manualTicker}
+                onChange={(e) => setManualTicker(e.target.value)}
+                className="px-2 py-1.5 text-sm bg-background border border-border rounded cursor-pointer w-20"
+              >
+                <option value="SPX">SPX</option>
+                <option value="MES1!">MES</option>
+                <option value="MNQ1!">MNQ</option>
+              </select>
+
+              {/* Direction */}
+              <div className="flex rounded-md overflow-hidden border border-border">
+                <button
+                  onClick={() => setManualDirection('bullish')}
+                  className={`px-3 py-1.5 text-sm font-medium transition-colors ${
+                    manualDirection === 'bullish'
+                      ? 'bg-green-600 text-white'
+                      : 'bg-background text-muted-foreground hover:bg-muted'
+                  }`}
+                >
+                  Bullish
+                </button>
+                <button
+                  onClick={() => setManualDirection('bearish')}
+                  className={`px-3 py-1.5 text-sm font-medium transition-colors ${
+                    manualDirection === 'bearish'
+                      ? 'bg-red-600 text-white'
+                      : 'bg-background text-muted-foreground hover:bg-muted'
+                  }`}
+                >
+                  Bearish
+                </button>
+              </div>
+
+              {/* Pattern */}
+              <input
+                type="text"
+                placeholder="Pattern (e.g., Pin Bar)"
+                value={manualPattern}
+                onChange={(e) => setManualPattern(e.target.value)}
+                className="px-3 py-1.5 text-sm bg-background border border-border rounded w-40"
+              />
+
+              {/* Confidence */}
+              <div className="flex items-center gap-1">
+                <input
+                  type="number"
+                  min="1"
+                  max="100"
+                  value={manualConfidence}
+                  onChange={(e) => setManualConfidence(parseInt(e.target.value) || 70)}
+                  className="px-2 py-1.5 text-sm bg-background border border-border rounded w-16 text-center"
+                />
+                <span className="text-sm text-muted-foreground">%</span>
+              </div>
+
+              {/* Price */}
+              <input
+                type="number"
+                step="0.01"
+                placeholder={currentPrice ? currentPrice.toFixed(2) : 'Price'}
+                value={manualPrice}
+                onChange={(e) => setManualPrice(e.target.value)}
+                className="px-3 py-1.5 text-sm bg-background border border-border rounded w-24"
+              />
+
+              {/* Submit */}
+              <Button
+                onClick={handleSubmitManualAlert}
+                disabled={submittingManual || !manualPattern.trim()}
+                size="sm"
+                className="bg-blue-600 hover:bg-blue-700"
+              >
+                <Send className="w-3 h-3 mr-1" />
+                Submit
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
 
         {/* Filter Row for Trade Alerts */}
         <div className="flex items-center gap-4 flex-wrap">

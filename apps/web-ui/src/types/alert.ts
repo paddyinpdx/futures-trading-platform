@@ -14,4 +14,5 @@ export interface Alert {
   qualified_score?: number | null
   qualification_details?: any | null
   has_trade?: boolean
+  indicator_version?: string | null
 }

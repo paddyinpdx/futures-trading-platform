@@ -417,6 +417,21 @@ class KeryxAPI {
   async checkDataGaps(startDate: string, endDate: string, ticker = 'SPX'): Promise<any> {
     return this.request(`/data/gaps?start_date=${startDate}&end_date=${endDate}&ticker=${ticker}`)
   }
+
+  async submitManualAlert(params: {
+    ticker: string
+    direction: 'bullish' | 'bearish'
+    pattern: string
+    confidence: number
+    price: number
+  }): Promise<any> {
+    const { ticker, direction, pattern, confidence, price } = params
+    const message = `REVM|${ticker}|${direction}|${pattern} (${confidence}%)|${price}`
+    return this.request('/webhook/alert', {
+      method: 'POST',
+      body: JSON.stringify({ message }),
+    }, true)
+  }
 }
 
 export const api = new KeryxAPI()

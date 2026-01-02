@@ -143,7 +143,8 @@ def is_level_alert(message: str) -> bool:
     # Whitelist of indicators that generate trade alerts
     # All other indicators generate level/informational alerts
     trade_alert_sources = {
-        "REV",  # Reversal signals
+        "REV",   # Reversal signals from indicator
+        "REVM",  # Manual reversal signals from UI
         # Future trade signal indicators will be added here
     }
 
