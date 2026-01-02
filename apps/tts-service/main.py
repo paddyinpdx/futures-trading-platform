@@ -2688,8 +2688,8 @@ async def open_manual_trade(request: Request):
         "account": "Demo" | "Brokerage" | "Roth IRA",
         "direction": "bullish" | "bearish",
         "price": 5950.25,
-        "target_mode": "spx_price" | "option_pct",  # Optional, defaults to "spx_price"
-        "spx_profit_target": 6050.0,  # Optional, SPX price for profit target
+        "target_mode": "spx_price" | "option_pct",  # Optional, defaults to "option_pct"
+        "spx_profit_target": 6050.0,  # Optional, SPX price for profit target (requires target_mode = "spx_price")
         "spx_stop_loss": 6020.0,      # Required if target_mode = "spx_price"
         "breakeven_mode": "option_pct" | "spx_price",  # Optional, defaults to "option_pct"
         "spx_breakeven_price": 6040.0  # Optional, SPX price for breakeven
@@ -2715,7 +2715,7 @@ async def open_manual_trade(request: Request):
     entry_price_mode = data.get("entry_price_mode", "option")  # 'option' or 'spx'
 
     # SPX price management parameters
-    target_mode = data.get("target_mode", "spx_price")
+    target_mode = data.get("target_mode", "option_pct")
     spx_profit_target = data.get("spx_profit_target")
     spx_stop_loss = data.get("spx_stop_loss")
     breakeven_mode = data.get("breakeven_mode", "option_pct")
