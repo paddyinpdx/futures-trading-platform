@@ -181,7 +181,7 @@ export function AlertCard({ alert }: AlertCardProps) {
         onClick={() => {
           navigator.clipboard.writeText(alert.id)
         }}
-        className="px-2 py-0.5 rounded-md bg-slate-700/30 text-slate-400 border border-slate-600/30 text-xs font-mono whitespace-nowrap hover:bg-slate-700/50 hover:text-slate-300 transition-colors cursor-pointer"
+        className="px-1.5 py-0.5 rounded text-[10px] font-mono text-muted-foreground/50 whitespace-nowrap hover:text-muted-foreground transition-colors cursor-pointer"
         title={`Click to copy: ${alert.id}`}
       >
         ID: {alert.id.split('-')[0]}

@@ -156,13 +156,13 @@ export function Alerts() {
         </div>
       </div>
 
-      {/* SECTION 1: Trade Trigger Alerts */}
+      {/* SECTION 1: Trade Alerts */}
       <div className="space-y-4">
         <h3 className="text-xl font-semibold">
-          {hasDateRange ? 'Historical' : "Today's"} Trade Trigger Alerts
+          {hasDateRange ? 'Historical' : "Today's"} Trade Alerts
         </h3>
 
-        {/* Filter Row for Trade Trigger Alerts */}
+        {/* Filter Row for Trade Alerts */}
         <div className="flex items-center gap-4 flex-wrap">
           {/* Text Filter */}
           <div className="relative w-64">
@@ -222,7 +222,7 @@ export function Alerts() {
           </div>
         </div>
 
-        {/* Trade Trigger Alerts List */}
+        {/* Trade Alerts List */}
         {loading && alerts.length === 0 ? (
           <Card>
             <CardContent className="flex items-center justify-center h-32">
@@ -235,13 +235,13 @@ export function Alerts() {
               <p className="text-lg text-muted-foreground text-center">
                 {(() => {
                   if (hasDateRange && hasActiveFilters) {
-                    return 'No trade trigger alerts from your selected date range match your filters'
+                    return 'No trade alerts from your selected date range match your filters'
                   } else if (hasDateRange) {
-                    return 'No trade trigger alerts from your selected date range'
+                    return 'No trade alerts from your selected date range'
                   } else if (hasActiveFilters) {
-                    return 'No trade trigger alerts from today match your filters'
+                    return 'No trade alerts from today match your filters'
                   } else {
-                    return 'There are no trade trigger alerts (yet) today.'
+                    return 'There are no trade alerts (yet) today.'
                   }
                 })()}
               </p>

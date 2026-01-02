@@ -1431,6 +1431,12 @@ class TradeManager:
                                        Decimal(str(spx_breakeven_price)) if spx_breakeven_price is not None else None
                                        )
 
+        # Mark the alert as having triggered a trade
+        await self.db.execute(
+            "UPDATE trade_alerts SET traded = TRUE WHERE id = $1",
+            alert_id
+        )
+
         data_source = "LIVE" if schwab_client else "SIM"
         trading_mode = "🔴 REAL" if is_live else "SIM"
 
