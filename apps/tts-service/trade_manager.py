@@ -1446,7 +1446,7 @@ class TradeManager:
         else:
             log_info(
                 f"[{data_source}/{trading_mode}] Opened trade: {option_type.upper()} {quote.strike} @ ${quote.price:.2f} "
-                f"(underlying: {entry_price}, confidence: {confidence}, mode: {mode_name})"
+                f"(underlying: {entry_price}, confidence: {qualified_confidence}, mode: {mode_name})"
             )
 
         return dict(trade)
