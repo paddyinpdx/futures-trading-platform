@@ -5,7 +5,7 @@ import paddyinpdx/PBUtilsLib/19 as utils
 import paddyinpdx/PBLevelAlertsLib/5 as LA
 
 // Version tracking
-indicator_version = input.string("v1.1", "Indicator Version",
+indicator_version = input.string("v1.2", "Indicator Version",
     tooltip="Version tag for this indicator configuration")
 
 // Display options
@@ -666,13 +666,13 @@ if _minute_tz % CLEAR_MAP_EVERY_N_MIN == 0
 if timeframe.period == "5" and barstate.isconfirmed and is_rth and not staticAlertSent
     staticAlertSent := true
     staticMsg = "KDL|" + syminfo.ticker
-    staticMsg += "|pc:" + str.tostring(nz((rth[1]).close_final, 0))
-    staticMsg += "|sett:" + str.tostring(nz((rth[1]).settlement, 0))
-    staticMsg += "|ph:" + str.tostring(nz((rth[1]).high_final, 0))
-    staticMsg += "|pl:" + str.tostring(nz((rth[1]).low_final, 0))
-    staticMsg += "|phb:" + str.tostring(nz((rth[1]).hb_final, 0))
-    staticMsg += "|onh:" + str.tostring(nz(on.high_curr, 0))
-    staticMsg += "|onl:" + str.tostring(nz(on.low_curr, 0))
+    staticMsg += "|prior_rth_close:" + str.tostring(nz((rth[1]).close_final, 0))
+    staticMsg += "|settlement:" + str.tostring(nz((rth[1]).settlement, 0))
+    staticMsg += "|prior_rth_high:" + str.tostring(nz((rth[1]).high_final, 0))
+    staticMsg += "|prior_rth_low:" + str.tostring(nz((rth[1]).low_final, 0))
+    staticMsg += "|prior_halfback:" + str.tostring(nz((rth[1]).hb_final, 0))
+    staticMsg += "|on_high:" + str.tostring(nz(on.high_curr, 0))
+    staticMsg += "|on_low:" + str.tostring(nz(on.low_curr, 0))
 
     alert(staticMsg, alert.freq_once_per_bar)
 

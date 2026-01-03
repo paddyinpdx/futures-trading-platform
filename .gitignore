@@ -17,6 +17,6 @@ docker-compose.local.yml
 
 data/
 tts_models/
-apps/tts-service/models/
-apps/tts-service/data/
+apps/api/models/
+apps/api/data/
 venv-client/

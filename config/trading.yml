@@ -160,29 +160,52 @@ signal_qualification:
   # Set to 0 to disable threshold (all non-blocked signals will trade)
   min_confidence: 65
 
-  # Directional bias (based on price vs key levels)
-  bias_levels: ["vwap", "poc", "settlement"]
-  bias_threshold: 0.6  # 60% of levels must agree
-  bias_adjustment:
-    aligned: 10    # Bullish signal when price above bias levels
-    opposed: -15   # Bullish signal when price below bias levels
-
-  # Support/Resistance proximity
-  proximity:
-    max_distance: 5.0              # Points from level
-    near_support: 15               # Bullish near support bonus
-    near_resistance: 15            # Bearish near resistance bonus
-    into_resistance: -20           # Bullish into resistance penalty
-    into_support: -20              # Bearish into support penalty
-    support_stop_modifier: -10     # Tighten stop when near support
-    resistance_stop_modifier: -10  # Tighten stop when near resistance
-
-  # Confluence (multiple levels nearby)
-  confluence:
+  # Level Context scoring (replaces directional bias + confluence)
+  # Direction-aware: support below for bullish = good, resistance above = bad
+  level_context:
     threshold: 5          # Points to consider "nearby"
-    min_for_bonus: 3      # Minimum levels to trigger bonus
-    bonus_per_level: 5    # Bonus per confluent level
-    max_bonus: 20         # Cap on confluence bonus
+    resistance_penalty: 0.5   # Multiplier when level is on wrong side
+    max_bonus: 25
+    max_penalty: -25
+
+    # Level weights by importance
+    weights:
+      # Tier 1 - Most important (weight: 10)
+      prior_rth_high: 10
+      prior_rth_low: 10
+
+      # Tier 2 - Very important (weight: 8)
+      settlement: 8
+      top_sp1: 8
+      top_sp2: 8
+      top_sp3: 8
+      bottom_sp1: 8
+      bottom_sp2: 8
+      bottom_sp3: 8
+
+      # Tier 3 - Important (weight: 6)
+      poc: 6
+      vwap: 6
+      vpoc1: 6
+      vpoc2: 6
+      vpoc3: 6
+      vpoc4: 6
+      on_halfback: 6
+      prior_halfback: 6
+      dvw_2d: 6
+
+      # Tier 4 - Moderate (weight: 4)
+      vah: 4
+      val: 4
+      D8EMA: 4
+      D21EMA: 4
+      D50EMA: 4
+      D200EMA: 4
+      rvw_y: 4
+      rvw_d: 4
+      rvw_w: 4
+      5m200SMA: 4
+      1m200SMA: 4
 
   # FVG zones
   fvg:
@@ -215,30 +238,6 @@ signal_qualification:
       high: 10         # Overext >= 1.5 ATR
 
     deceleration_boost: 10  # Momentum decelerating (trend fading)
-# Level name mappings
-level_names:
-  sett: settlement
-  ph: prior_rth_high
-  pl: prior_rth_low
-  phb: prior_halfback
-  po: prior_rth_open
-  onh: on_high
-  onl: on_low
-  onhb: on_halfback
-  vwap: vwap
-  dhb: developing_halfback
-  rthh: rth_high
-  rthl: rth_low
-  vah: vah
-  poc: poc
-  val: val
-  vpoc1: vpoc_1121
-  vpoc2: vpoc_1125
-  vpoc3: vpoc_1029
-  vpoc4: vpoc_1103
-  misc1: single_prints_top
-  misc2: single_prints_bottom
-  misc3: single_prints_top_2
 
 # Logging
 logging:

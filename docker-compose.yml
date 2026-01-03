@@ -1,18 +1,22 @@
 services:
   postgres:
     build:
-      context: ./apps/postgres
-      dockerfile: Dockerfile
+      context: ./infrastructure/postgres
     container_name: keryx-postgres
     ports:
       - "5440:5432"
     volumes:
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
       - postgres_data:/var/lib/postgresql/data
     restart: unless-stopped
+    environment:
+      POSTGRES_USER: keryx
+      POSTGRES_PASSWORD: keryx_dev
+      POSTGRES_DB: keryx
 
-  theta-terminal:
+  theta-data-terminal:
     build:
-      context: ./apps/theta-terminal
+      context: apps/theta-data-terminal
       dockerfile: Dockerfile
     container_name: keryx-theta
     ports:
@@ -28,9 +32,9 @@ services:
       start_period: 60s
       retries: 3
 
-  tts-service:
+  api:
     build:
-      context: ./apps/tts-service
+      context: ./apps/api
       dockerfile: Dockerfile
     container_name: keryx-tts
     ports:
@@ -47,14 +51,14 @@ services:
       - SCHWAB_CALLBACK_URL=${SCHWAB_CALLBACK_URL}
     volumes:
       - ./tts_models:/app/models # To store the Kokoro-82M model files
-      - ./apps/tts-service:/app
+      - ./apps/api:/app
       - ./data/csv_imports:/app/csv_imports # For TradingView CSV file imports
       - ./config:/config
       - ./data:/app/data
     depends_on:
       postgres:
         condition: service_healthy
-#      theta-terminal:
+#      theta-data-terminal:
 #        condition: service_healthy
     # Remove or comment out if you want to use the built image
     command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
@@ -81,7 +85,7 @@ services:
     environment:
       - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}
     depends_on:
-      - tts-service
+      - api
       - docs-site
 
 networks:

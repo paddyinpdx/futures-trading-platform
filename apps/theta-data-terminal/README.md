@@ -32,8 +32,8 @@ THETADATA_PASSWORD=your_password_here
 ### 3. Start Theta Terminal
 
 ```bash
-# Start just the theta-terminal service
-docker-compose up theta-terminal
+# Start just the theta-data-terminal service
+docker-compose up theta-data-terminal
 
 # Or start all services
 docker-compose up
