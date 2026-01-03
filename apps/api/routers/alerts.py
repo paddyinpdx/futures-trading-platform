@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends
 
 from repositories import Repositories
 from utils.dependencies import get_repositories
+from utils.exceptions import ValidationError
 
 router = APIRouter(prefix="/alerts", tags=["Alerts"])
 
@@ -57,13 +58,21 @@ async def get_alerts(
         try:
             parsed_start = datetime.strptime(start_date, "%Y-%m-%d").date()
         except ValueError:
-            return {"error": f"Invalid start_date format: {start_date}. Expected YYYY-MM-DD."}
+            raise ValidationError(
+                f"Invalid start_date format: {start_date}. Expected YYYY-MM-DD.",
+                code="INVALID_DATE_FORMAT",
+                details={"field": "start_date", "value": start_date}
+            )
 
     if end_date:
         try:
             parsed_end = datetime.strptime(end_date, "%Y-%m-%d").date()
         except ValueError:
-            return {"error": f"Invalid end_date format: {end_date}. Expected YYYY-MM-DD."}
+            raise ValidationError(
+                f"Invalid end_date format: {end_date}. Expected YYYY-MM-DD.",
+                code="INVALID_DATE_FORMAT",
+                details={"field": "end_date", "value": end_date}
+            )
 
     if alert_type == "level":
         alerts = await repos.alerts.get_level_alerts(

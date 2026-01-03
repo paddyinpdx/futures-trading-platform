@@ -62,7 +62,9 @@ class TestZonesAPI:
             params={"start_date": "invalid-date"}
         )
 
-        # Returns 200 with error in body
-        assert response.status_code == 200
+        # Returns 400 with structured validation error
+        assert response.status_code == 400
         data = response.json()
-        assert "error" in data
+        assert data["error"] == "validation_error"
+        assert data["code"] == "INVALID_DATE_FORMAT"
+        assert data["details"]["field"] == "start_date"

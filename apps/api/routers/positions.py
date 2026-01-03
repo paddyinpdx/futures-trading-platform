@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends
 from core.pnl_calculator import calculate_pnl
 from repositories import Repositories
 from utils.dependencies import get_db, get_trading_engine, get_schwab_clients, get_repositories
+from utils.exceptions import ValidationError, QuoteNotAvailableError
 from utils.logger import log_warning
 from utils.prices import (
     get_current_spx_price,
@@ -36,7 +37,7 @@ async def get_open_positions(
     try:
         current_price = await get_current_spx_price(db, engine)
     except ValueError as e:
-        return {"error": str(e)}
+        raise QuoteNotAvailableError(symbol="SPX", reason=str(e))
 
     current_time = datetime.now(engine.tz).time()
 
@@ -275,7 +276,11 @@ async def get_position_history(
             date_start = target_date.replace(hour=0, minute=0, second=0, microsecond=0)
             date_end = target_date.replace(hour=23, minute=59, second=59, microsecond=999999)
         except ValueError:
-            return {"error": "Invalid date format. Use YYYY-MM-DD"}
+            raise ValidationError(
+                "Invalid date format. Use YYYY-MM-DD",
+                code="INVALID_DATE_FORMAT",
+                details={"field": "date", "value": date}
+            )
     else:
         # Last 30 days
         date_end = datetime.now(engine.tz)
@@ -344,7 +349,7 @@ async def get_positions_summary(
     try:
         current_price = await get_current_spx_price(db, engine)
     except ValueError as e:
-        return {"error": str(e)}
+        raise QuoteNotAvailableError(symbol="SPX", reason=str(e))
 
     current_time = datetime.now(engine.tz).time()
 

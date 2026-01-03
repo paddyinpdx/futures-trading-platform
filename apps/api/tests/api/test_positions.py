@@ -88,15 +88,17 @@ class TestPositionsAPI:
 
     @pytest.mark.asyncio
     async def test_get_position_history_invalid_date(self, client):
-        """GET positions/history?date=invalid"""
+        """GET positions/history?date=invalid - returns 400 with structured error"""
         response = await client.get(
             "positions/history",
             params={"date": "not-a-date"}
         )
 
-        assert response.status_code == 200
+        assert response.status_code == 400
         data = response.json()
-        assert "error" in data
+        assert data["error"] == "validation_error"
+        assert data["code"] == "INVALID_DATE_FORMAT"
+        assert "date" in data["details"]["field"]
 
     @pytest.mark.asyncio
     async def test_get_positions_summary(self, client):

@@ -123,10 +123,14 @@ class TestOptionsAPI:
             }
         )
 
-        assert response.status_code == 200
+        # Returns 200 with quotes, or 503 if no cached quotes available
+        assert response.status_code in [200, 503]
         data = response.json()
-        # Returns either quotes or error message
-        assert "ticker" in data or "error" in data
+        if response.status_code == 200:
+            assert "ticker" in data
+        else:
+            assert data["error"] == "quote_error"
+            assert data["code"] == "QUOTE_NOT_AVAILABLE"
 
 
 class TestSimulationAPI:
