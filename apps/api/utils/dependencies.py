@@ -16,9 +16,10 @@ Usage in routers:
         return await repos.levels.get_current_levels("SPX")
 """
 
-from fastapi import Request, HTTPException
+from fastapi import Request
 
 from repositories import Repositories
+from utils.exceptions import ServiceUnavailableError
 
 
 # --- Required Dependencies (raise 503 if not available) ---
@@ -27,7 +28,10 @@ async def get_trading_engine(request: Request):
     """Dependency that provides the trading engine."""
     engine = getattr(request.app.state, 'trading_engine', None)
     if not engine:
-        raise HTTPException(status_code=503, detail="Trading engine not initialized")
+        raise ServiceUnavailableError(
+            "Trading engine not initialized",
+            code="TRADING_ENGINE_UNAVAILABLE"
+        )
     return engine
 
 
@@ -35,7 +39,10 @@ async def get_db(request: Request):
     """Dependency that provides the database pool."""
     pool = getattr(request.app.state, 'db_pool', None)
     if not pool:
-        raise HTTPException(status_code=503, detail="Database not connected")
+        raise ServiceUnavailableError(
+            "Database not connected",
+            code="DATABASE_UNAVAILABLE"
+        )
     return pool
 
 
@@ -85,5 +92,8 @@ async def get_repositories(request: Request) -> Repositories:
     """
     pool = getattr(request.app.state, 'db_pool', None)
     if not pool:
-        raise HTTPException(status_code=503, detail="Database not connected")
+        raise ServiceUnavailableError(
+            "Database not connected",
+            code="DATABASE_UNAVAILABLE"
+        )
     return Repositories.create(pool)
