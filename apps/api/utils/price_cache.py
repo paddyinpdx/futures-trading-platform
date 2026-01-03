@@ -117,33 +117,33 @@ async def load_latest_prices_from_db(
         for ticker in underlying_prices_cache.keys():
             # Get most recent price for this ticker from any source
             row = await db_pool.fetchrow("""
-                SELECT price, source, timestamp
+                SELECT price, source, created_at
                 FROM underlying_prices
                 WHERE ticker = $1
-                ORDER BY timestamp DESC
+                ORDER BY created_at DESC
                 LIMIT 1
             """, ticker)
 
             if row:
                 underlying_prices_cache[ticker]["price"] = float(row["price"])
-                underlying_prices_cache[ticker]["last_update"] = row["timestamp"]
+                underlying_prices_cache[ticker]["last_update"] = row["created_at"]
                 log_info(f"Loaded price from DB: {ticker} = ${row['price']:.2f} (source: {row['source']})")
 
         # Load SPX reference price from TV-CAG (prev close) or TV-OAG (legacy) source (only if from today)
         today = datetime.now().date()
         ref_row = await db_pool.fetchrow("""
-            SELECT price, timestamp, source
+            SELECT price, created_at, source
             FROM underlying_prices
             WHERE ticker = 'SPX' AND source IN ('TV-CAG', 'TV-OAG')
-                AND DATE(timestamp) = $1
-            ORDER BY timestamp DESC
+                AND DATE(created_at) = $1
+            ORDER BY created_at DESC
             LIMIT 1
         """, today)
 
         if ref_row:
             spx_price_cache['price'] = float(ref_row["price"])
-            spx_price_cache['date'] = ref_row["timestamp"].date()
-            spx_price_cache['timestamp'] = ref_row["timestamp"]
+            spx_price_cache['date'] = ref_row["created_at"].date()
+            spx_price_cache['timestamp'] = ref_row["created_at"]
             log_info(f"Loaded SPX reference price cache: ${spx_price_cache['price']:.2f} from {ref_row['source']}")
 
     except Exception as e:

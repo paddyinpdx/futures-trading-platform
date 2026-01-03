@@ -1080,7 +1080,7 @@ def get_latest_levels(db_pool, ticker: str) -> dict:
                                    SELECT DISTINCT ON (name) name, price
                                    FROM levels
                                    WHERE ticker = $1
-                                   ORDER BY name, timestamp DESC
+                                   ORDER BY name, created_at DESC
                                    """, level_ticker)
         return {row["name"]: float(row["price"]) for row in rows}
 
@@ -1095,7 +1095,7 @@ async def get_latest_levels_async(db_pool, ticker: str) -> dict:
                                SELECT DISTINCT ON (name) name, price
                                FROM levels
                                WHERE ticker = $1
-                               ORDER BY name, timestamp DESC
+                               ORDER BY name, created_at DESC
                                """, level_ticker)
     return {row["name"]: float(row["price"]) for row in rows}
 
@@ -1105,11 +1105,11 @@ async def get_active_fvg_zones(db_pool, ticker: str) -> list:
     # Map ticker for zone lookup (e.g., SPX -> MES1)
     level_ticker = map_ticker_for_levels(ticker)
     rows = await db_pool.fetch("""
-        SELECT name, top_price as top, bottom_price as bottom, timestamp as created_at
+        SELECT name, top_price as top, bottom_price as bottom, created_at
         FROM zones
         WHERE ticker = $1
           AND invalidated_at IS NULL
-        ORDER BY timestamp DESC
+        ORDER BY created_at DESC
     """, level_ticker)
     return [dict(row) for row in rows]
 
@@ -1128,7 +1128,7 @@ async def get_latest_market_conditions(db_pool, ticker: str) -> Optional[dict]:
         "price_structure": "TrendingUp",
         "time_multiplier": 1.2,
         "session_progress": 45,
-        "timestamp": datetime
+        "created_at": datetime
     }
     """
     # Map ticker to get real volume data from futures
@@ -1146,10 +1146,10 @@ async def get_latest_market_conditions(db_pool, ticker: str) -> Optional[dict]:
             price_structure,
             time_multiplier,
             session_progress,
-            timestamp
+            created_at
         FROM market_conditions
         WHERE ticker = $1
-        ORDER BY timestamp DESC
+        ORDER BY created_at DESC
         LIMIT 1
     """, conditions_ticker)
 
@@ -1168,8 +1168,8 @@ async def get_levels_at_timestamp(db_pool, ticker: str, timestamp) -> dict:
     rows = await db_pool.fetch("""
         SELECT DISTINCT ON (name) name, price
         FROM levels
-        WHERE ticker = $1 AND timestamp <= $2
-        ORDER BY name, timestamp DESC
+        WHERE ticker = $1 AND created_at <= $2
+        ORDER BY name, created_at DESC
     """, level_ticker, timestamp)
     return {row["name"]: float(row["price"]) for row in rows}
 
@@ -1181,12 +1181,12 @@ async def get_fvg_zones_at_timestamp(db_pool, ticker: str, timestamp) -> list:
     """
     level_ticker = map_ticker_for_levels(ticker)
     rows = await db_pool.fetch("""
-        SELECT name, top_price as top, bottom_price as bottom, timestamp as created_at
+        SELECT name, top_price as top, bottom_price as bottom, created_at
         FROM zones
         WHERE ticker = $1
-          AND timestamp <= $2
+          AND created_at <= $2
           AND (invalidated_at IS NULL OR invalidated_at > $2)
-        ORDER BY timestamp DESC
+        ORDER BY created_at DESC
     """, level_ticker, timestamp)
     return [dict(row) for row in rows]
 
@@ -1209,10 +1209,10 @@ async def get_market_conditions_at_timestamp(db_pool, ticker: str, timestamp) ->
             price_structure,
             time_multiplier,
             session_progress,
-            timestamp
+            created_at
         FROM market_conditions
-        WHERE ticker = $1 AND timestamp <= $2
-        ORDER BY timestamp DESC
+        WHERE ticker = $1 AND created_at <= $2
+        ORDER BY created_at DESC
         LIMIT 1
     """, conditions_ticker, timestamp)
 

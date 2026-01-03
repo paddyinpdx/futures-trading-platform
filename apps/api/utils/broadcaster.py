@@ -275,7 +275,7 @@ async def broadcast_positions_snapshot(db_pool, trading_engine) -> None:
                 "stop_loss": float(trade["stop_loss_pct"]) if trade["stop_loss_pct"] is not None else None,
                 "breakeven_triggered": trade.get("breakeven_triggered", False),
                 "management_mode": trade.get("management_mode"),
-                "is_live": trade.get("is_live", False),
+                "live": trade.get("live", False),
                 "tags": trade.get("tags", ""),
                 "manual": trade.get("manual", False),
                 "raw_confidence": int(trade.get("raw_score")) if trade.get("raw_score") is not None else None,

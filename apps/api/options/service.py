@@ -435,7 +435,7 @@ QUOTES_TABLE_SQL = """
                        created_at       TIMESTAMPTZ DEFAULT NOW()
                    );
 
-                   CREATE INDEX IF NOT EXISTS idx_quotes_timestamp ON option_quotes (timestamp);
+                   CREATE INDEX IF NOT EXISTS idx_quotes_quote_time ON option_quotes (quote_time);
                    CREATE INDEX IF NOT EXISTS idx_quotes_strike_type ON option_quotes (strike, option_type);
                    CREATE INDEX IF NOT EXISTS idx_quotes_symbol ON option_quotes (symbol); \
                    """

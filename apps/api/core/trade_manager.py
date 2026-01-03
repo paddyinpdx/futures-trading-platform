@@ -655,7 +655,7 @@ class TradeManager:
         last = await self.db.fetchrow("""
             SELECT price FROM levels
             WHERE ticker = $1 AND name = $2
-            ORDER BY timestamp DESC LIMIT 1
+            ORDER BY created_at DESC LIMIT 1
         """, ticker, name)
 
         if last and float(last["price"]) == price:
@@ -763,7 +763,7 @@ class TradeManager:
             WHERE t.status = 'open'
         """
         if not include_live:
-            query += " AND (t.is_live = FALSE OR t.is_live IS NULL)"
+            query += " AND (t.live = FALSE OR t.live IS NULL)"
         if ticker:
             query += f" AND t.ticker = ${2 if not include_live else 1}"
             return await self.db.fetch(query, ticker)
@@ -1280,7 +1280,7 @@ class TradeManager:
 
         # Place real order if live trading is enabled
         entry_order_id = None
-        is_live = False
+        live = False
 
         # CRITICAL SAFETY CHECK: Demo accounts NEVER place real orders
         if account.is_demo():
@@ -1298,7 +1298,7 @@ class TradeManager:
                     quantity=1
                 )
                 entry_order_id = order_result.order_id
-                is_live = True
+                live = True
                 log_info(f"🔴 LIVE ORDER PLACED: {option_symbol} on {account_name}, Order ID: {entry_order_id}")
             except Exception as e:
                 log_error(f"Failed to place live order: {e}")
@@ -1418,7 +1418,7 @@ class TradeManager:
                                                            option_type, strike, entry_option_price, entry_delta,
                                                            entry_time_value, entry_iv, entry_gamma,
                                                            profit_target_pct, stop_loss_pct, management_mode,
-                                                           option_symbol, entry_order_id, is_live, tags, price_source, config_snapshot,
+                                                           option_symbol, entry_order_id, live, tags, price_source, config_snapshot,
                                                            target_mode, spx_profit_target, spx_stop_loss,
                                                            breakeven_mode, spx_breakeven_price)
                                        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)
@@ -1443,7 +1443,7 @@ class TradeManager:
                                        mode_name,
                                        option_symbol,
                                        entry_order_id,
-                                       is_live,
+                                       live,
                                        tags,
                                        price_source,
                                        config_json,
@@ -1461,7 +1461,7 @@ class TradeManager:
         )
 
         data_source = "LIVE" if schwab_client else "SIM"
-        trading_mode = "🔴 REAL" if is_live else "SIM"
+        trading_mode = "🔴 REAL" if live else "SIM"
 
         # Build log message with SPX targets if in spx_price mode
         if target_mode == "spx_price":
@@ -1713,7 +1713,7 @@ class TradeManager:
             SELECT * FROM trades
             WHERE ticker = $1
             AND status = 'open'
-            AND is_live = TRUE
+            AND live = TRUE
             ORDER BY opened_at DESC
         """, ticker)
 
@@ -1893,7 +1893,7 @@ class TradeManager:
 
         # Place real exit order if this is a live trade
         exit_order_id = None
-        if trade.get("is_live") and trade_client and trade.get("option_symbol"):
+        if trade.get("live") and trade_client and trade.get("option_symbol"):
             try:
                 order_result = trade_client.place_option_order(
                     option_symbol=trade["option_symbol"],
@@ -1936,7 +1936,7 @@ class TradeManager:
         )
 
         data_source = "LIVE" if trade_client else "SIM"
-        trading_mode = "🔴 REAL" if trade.get("is_live") else "SIM"
+        trading_mode = "🔴 REAL" if trade.get("live") else "SIM"
         log_info(
             f"[{data_source}/{trading_mode}] Closed trade ({reason}): {trade['option_type'].upper()} {trade['strike']} "
             f"@ ${exit_quote.price:.2f} (P&L: {option_pnl_pct:+.1f}%, ${option_pnl_dollars:+.2f})",
@@ -2074,8 +2074,8 @@ class TradeManager:
         losses = [t for t in trades if t["option_pnl_pct"] <= 0 and t["exit_reason"] != "breakeven"]
 
         # Count live vs demo trades
-        live_trades = [t for t in trades if t.get("is_live", False)]
-        demo_trades = [t for t in trades if not t.get("is_live", False)]
+        live_trades = [t for t in trades if t.get("live", False)]
+        demo_trades = [t for t in trades if not t.get("live", False)]
 
         total_pnl_pct = sum(t["option_pnl_pct"] for t in trades)
         total_pnl_dollars = sum(t["option_pnl_dollars"] for t in trades)

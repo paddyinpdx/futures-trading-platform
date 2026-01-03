@@ -569,83 +569,50 @@ def _parse_conditions_alert(ticker: str, parts: list, message: str = "") -> Opti
     """
     Parse COND alert (market conditions from conditions-0dte indicator).
 
-    New format (key:value pairs): COND|ticker|opinion:6.5|overext:1.8|mom:BearDecel|vol:65|price_dev:1.2
-    Legacy format: COND|SPX|Fade Longs|8.5|PRIME|Bull Decel|ExtremeBull|1|0|65
+    Format: COND|ticker|opinion:6.5|overext:1.8|mom:BearDecel|vol:65|price_dev:1.2
     """
-    # Detect new vs legacy format by checking if first part contains ":"
-    if parts and ":" in parts[0]:
-        # New format: key:value pairs
-        metrics = {}
-        for part in parts:
-            if ":" in part:
-                key, value = part.split(":", 1)
-                metrics[key] = value
+    if not parts or ":" not in parts[0]:
+        log_warning(f"Skipping invalid COND alert: expected key:value format. Message: {message}")
+        return None
 
-        # Validate required fields
-        required = ["opinion", "overext", "mom", "vol", "price_dev"]
-        if not all(k in metrics for k in required):
-            log_warning(f"Skipping invalid COND alert: missing required fields. Got: {list(metrics.keys())}. Message: {message}")
-            return None
+    metrics = {}
+    for part in parts:
+        if ":" in part:
+            key, value = part.split(":", 1)
+            metrics[key] = value
 
-        try:
-            result = {
-                "type": "market_conditions",
-                "ticker": ticker,
-                "opinion_score": float(metrics['opinion']),
-                "overextension": float(metrics['overext']),
-                "momentum_state": metrics['mom'],
-                "volatility_percentile": int(metrics['vol']),
-                "price_deviation": float(metrics['price_dev']),
-                "source": "conditions-0dte"
-            }
+    # Validate required fields
+    required = ["opinion", "overext", "mom", "vol", "price_dev"]
+    if not all(k in metrics for k in required):
+        log_warning(f"Skipping invalid COND alert: missing required fields. Got: {list(metrics.keys())}. Message: {message}")
+        return None
 
-            # Optional fields (new in enhanced version)
-            if 'vol_surge' in metrics:
-                result['volume_surge'] = metrics['vol_surge'] == '1'
-            if 'structure' in metrics:
-                result['price_structure'] = metrics['structure']
-            if 'time_mult' in metrics:
-                result['time_multiplier'] = float(metrics['time_mult'])
-            if 'session_pct' in metrics:
-                result['session_progress'] = int(metrics['session_pct'])
-
-            return result
-        except (ValueError, KeyError) as e:
-            log_warning(f"Skipping invalid COND alert values: {e}. Message: {message}")
-            return None
-
-    else:
-        # Legacy format (old conditions.pine)
-        if len(parts) < 8:
-            log_warning(f"Skipping invalid legacy COND alert: expected 8 parts, got {len(parts)}. Message: {message}")
-            return None
-
-        try:
-            setup_direction = parts[0]  # 'Fade Longs' or 'Fade Shorts'
-            score = float(parts[1])
-            quality = parts[2]  # 'PRIME', 'Developing', 'Not Ready'
-            momentum_state = parts[3]  # 'Bull Accel', 'Bull Decel', etc.
-            extension_state = parts[4]  # 'ExtremeBull', 'Bullish', 'Normal', etc.
-            adx_exhausted = bool(int(parts[5]))
-            is_choppy = bool(int(parts[6]))
-            atr_percentile = int(parts[7])
-        except (ValueError, IndexError) as e:
-            log_warning(f"Skipping invalid legacy COND alert values: {e}. Message: {message}")
-            return None
-
-        return {
-            "type": "conditions",
+    try:
+        result = {
+            "type": "market_conditions",
             "ticker": ticker,
-            "setup_direction": setup_direction,
-            "score": score,
-            "quality": quality,
-            "momentum_state": momentum_state,
-        "extension_state": extension_state,
-        "adx_exhausted": adx_exhausted,
-        "is_choppy": is_choppy,
-        "atr_percentile": atr_percentile,
-        "source": "COND"
-    }
+            "opinion_score": float(metrics['opinion']),
+            "overextension": float(metrics['overext']),
+            "momentum_state": metrics['mom'],
+            "volatility_percentile": int(metrics['vol']),
+            "price_deviation": float(metrics['price_dev']),
+            "source": "conditions-0dte"
+        }
+
+        # Optional fields (new in enhanced version)
+        if 'vol_surge' in metrics:
+            result['volume_surge'] = metrics['vol_surge'] == '1'
+        if 'structure' in metrics:
+            result['price_structure'] = metrics['structure']
+        if 'time_mult' in metrics:
+            result['time_multiplier'] = float(metrics['time_mult'])
+        if 'session_pct' in metrics:
+            result['session_progress'] = int(metrics['session_pct'])
+
+        return result
+    except (ValueError, KeyError) as e:
+        log_warning(f"Skipping invalid COND alert values: {e}. Message: {message}")
+        return None
 
 
 def parse_trade_alert(message: str) -> dict:

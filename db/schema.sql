@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict 0ofzMkRR8Psnv5R9vQ1FdR15efugBmphJhTvnICsD3hVMUHspw9h6k9hoV4zgrW
+\restrict pHFzmQ84EprINmBlBqMrK8ZnZ9PGN7dfRJzoQ1BWWgy3tYZF8Exi3q5L8Ht5f7x
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -21,31 +21,6 @@ SET row_security = off;
 SET default_tablespace = '';
 
 SET default_table_access_method = heap;
-
---
--- Name: conditions; Type: TABLE; Schema: public; Owner: keryx
---
-
-CREATE TABLE public.conditions (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    "timestamp" timestamp with time zone DEFAULT now() NOT NULL,
-    ticker character varying(20) NOT NULL,
-    setup_direction character varying(20) NOT NULL,
-    score numeric(4,1) NOT NULL,
-    quality character varying(20) NOT NULL,
-    momentum_state character varying(20),
-    extension_state character varying(20),
-    adx_exhausted boolean DEFAULT false,
-    is_choppy boolean DEFAULT false,
-    atr_percentile integer,
-    raw_message text,
-    CONSTRAINT check_quality CHECK (((quality)::text = ANY ((ARRAY['PRIME'::character varying, 'Developing'::character varying, 'Not Ready'::character varying])::text[]))),
-    CONSTRAINT check_score CHECK (((score >= 1.0) AND (score <= 10.0))),
-    CONSTRAINT check_setup_direction CHECK (((setup_direction)::text = ANY ((ARRAY['Fade Longs'::character varying, 'Fade Shorts'::character varying, 'Neutral'::character varying])::text[])))
-);
-
-
-ALTER TABLE public.conditions OWNER TO keryx;
 
 --
 -- Name: daily_reports; Type: TABLE; Schema: public; Owner: keryx
@@ -168,7 +143,7 @@ COMMENT ON COLUMN public.level_alerts.proximity_type IS 'Type of proximity: near
 
 CREATE TABLE public.levels (
     id integer NOT NULL,
-    "timestamp" timestamp with time zone DEFAULT now() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
     ticker character varying(20) NOT NULL,
     name character varying(30) NOT NULL,
     price numeric(10,2) NOT NULL,
@@ -209,7 +184,7 @@ ALTER SEQUENCE public.levels_id_seq OWNED BY public.levels.id;
 CREATE TABLE public.market_conditions (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     ticker character varying(10) NOT NULL,
-    "timestamp" timestamp with time zone DEFAULT now() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
     opinion_score numeric(5,2) NOT NULL,
     overextension numeric(5,2),
     momentum_state character varying(20),
@@ -235,7 +210,7 @@ ALTER TABLE public.market_conditions OWNER TO keryx;
 
 CREATE TABLE public.option_quotes (
     id integer NOT NULL,
-    "timestamp" timestamp with time zone NOT NULL,
+    quote_time timestamp with time zone NOT NULL,
     symbol character varying(50),
     option_type character varying(4) NOT NULL,
     strike numeric(10,2) NOT NULL,
@@ -474,7 +449,7 @@ CREATE TABLE public.trades (
     option_symbol character varying(50),
     entry_order_id character varying(50),
     exit_order_id character varying(50),
-    is_live boolean DEFAULT false,
+    live boolean DEFAULT false,
     price_source character varying(20) DEFAULT 'live'::character varying,
     schwab_account character varying(50) NOT NULL,
     config_snapshot jsonb,
@@ -700,7 +675,7 @@ COMMENT ON COLUMN public.trades.profit_target_option_price IS 'Profit target at 
 
 CREATE TABLE public.underlying_prices (
     id integer NOT NULL,
-    "timestamp" timestamp with time zone DEFAULT now() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
     ticker character varying(20) NOT NULL,
     price numeric(10,2) NOT NULL,
     timeframe character varying(10),
@@ -766,7 +741,7 @@ ALTER SEQUENCE public.underlying_prices_id_seq OWNED BY public.underlying_prices
 
 CREATE TABLE public.zones (
     id integer NOT NULL,
-    "timestamp" timestamp with time zone DEFAULT now() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
     ticker character varying(20) NOT NULL,
     name character varying(30) NOT NULL,
     top_price numeric(10,2) NOT NULL,
@@ -833,14 +808,6 @@ ALTER TABLE ONLY public.underlying_prices ALTER COLUMN id SET DEFAULT nextval('p
 --
 
 ALTER TABLE ONLY public.zones ALTER COLUMN id SET DEFAULT nextval('public.zones_id_seq'::regclass);
-
-
---
--- Name: conditions conditions_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
---
-
-ALTER TABLE ONLY public.conditions
-    ADD CONSTRAINT conditions_pkey PRIMARY KEY (id);
 
 
 --
@@ -940,11 +907,11 @@ ALTER TABLE ONLY public.underlying_prices
 
 
 --
--- Name: underlying_prices underlying_prices_ticker_timestamp_unique; Type: CONSTRAINT; Schema: public; Owner: keryx
+-- Name: underlying_prices underlying_prices_ticker_created_at_unique; Type: CONSTRAINT; Schema: public; Owner: keryx
 --
 
 ALTER TABLE ONLY public.underlying_prices
-    ADD CONSTRAINT underlying_prices_ticker_timestamp_unique UNIQUE (ticker, "timestamp", source);
+    ADD CONSTRAINT underlying_prices_ticker_created_at_unique UNIQUE (ticker, created_at, source);
 
 
 --
@@ -953,34 +920,6 @@ ALTER TABLE ONLY public.underlying_prices
 
 ALTER TABLE ONLY public.zones
     ADD CONSTRAINT zones_pkey PRIMARY KEY (id);
-
-
---
--- Name: idx_conditions_quality; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_conditions_quality ON public.conditions USING btree (quality, "timestamp" DESC);
-
-
---
--- Name: idx_conditions_score; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_conditions_score ON public.conditions USING btree (score DESC, "timestamp" DESC);
-
-
---
--- Name: idx_conditions_setup; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_conditions_setup ON public.conditions USING btree (setup_direction, quality, "timestamp" DESC);
-
-
---
--- Name: idx_conditions_ticker_time; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_conditions_ticker_time ON public.conditions USING btree (ticker, "timestamp" DESC);
 
 
 --
@@ -1022,7 +961,7 @@ CREATE INDEX idx_level_alerts_timestamp ON public.level_alerts USING btree (crea
 -- Name: idx_levels_lookup; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE INDEX idx_levels_lookup ON public.levels USING btree (ticker, name, "timestamp" DESC);
+CREATE INDEX idx_levels_lookup ON public.levels USING btree (ticker, name, created_at DESC);
 
 
 --
@@ -1036,14 +975,14 @@ CREATE INDEX idx_levels_raw_message ON public.levels USING gin (to_tsvector('eng
 -- Name: idx_market_conditions_momentum; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE INDEX idx_market_conditions_momentum ON public.market_conditions USING btree (momentum_state, "timestamp" DESC) WHERE (momentum_state IS NOT NULL);
+CREATE INDEX idx_market_conditions_momentum ON public.market_conditions USING btree (momentum_state, created_at DESC) WHERE (momentum_state IS NOT NULL);
 
 
 --
 -- Name: idx_market_conditions_opinion; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE INDEX idx_market_conditions_opinion ON public.market_conditions USING btree (opinion_score DESC, "timestamp" DESC);
+CREATE INDEX idx_market_conditions_opinion ON public.market_conditions USING btree (opinion_score DESC, created_at DESC);
 
 
 --
@@ -1057,21 +996,21 @@ CREATE INDEX idx_market_conditions_ticker_latest ON public.market_conditions USI
 -- Name: idx_market_conditions_ticker_time; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE INDEX idx_market_conditions_ticker_time ON public.market_conditions USING btree (ticker, "timestamp" DESC);
+CREATE INDEX idx_market_conditions_ticker_time ON public.market_conditions USING btree (ticker, created_at DESC);
 
 
 --
 -- Name: idx_option_quotes_unique; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE UNIQUE INDEX idx_option_quotes_unique ON public.option_quotes USING btree ("timestamp", symbol);
+CREATE UNIQUE INDEX idx_option_quotes_unique ON public.option_quotes USING btree (quote_time, symbol);
 
 
 --
--- Name: INDEX idx_option_quotes_unique; Type: COMMENT; Schema: public; Owner: keryx
+-- Name: idx_quotes_quote_time; Type: INDEX; Schema: public; Owner: keryx
 --
 
-COMMENT ON INDEX public.idx_option_quotes_unique IS 'Unique constraint for idempotent bulk downloads';
+CREATE INDEX idx_quotes_quote_time ON public.option_quotes USING btree (quote_time);
 
 
 --
@@ -1086,13 +1025,6 @@ CREATE INDEX idx_quotes_strike_type ON public.option_quotes USING btree (strike,
 --
 
 CREATE INDEX idx_quotes_symbol ON public.option_quotes USING btree (symbol);
-
-
---
--- Name: idx_quotes_timestamp; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_quotes_timestamp ON public.option_quotes USING btree ("timestamp");
 
 
 --
@@ -1253,21 +1185,21 @@ CREATE INDEX idx_trades_time_of_day ON public.trades USING btree (entry_time_of_
 -- Name: idx_underlying_prices_latest; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE INDEX idx_underlying_prices_latest ON public.underlying_prices USING btree (ticker, source, "timestamp" DESC);
+CREATE INDEX idx_underlying_prices_latest ON public.underlying_prices USING btree (ticker, source, created_at DESC);
 
 
 --
 -- Name: idx_underlying_prices_ticker_time; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE INDEX idx_underlying_prices_ticker_time ON public.underlying_prices USING btree (ticker, "timestamp" DESC);
+CREATE INDEX idx_underlying_prices_ticker_time ON public.underlying_prices USING btree (ticker, created_at DESC);
 
 
 --
 -- Name: idx_zones_lookup; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE INDEX idx_zones_lookup ON public.zones USING btree (ticker, name, "timestamp" DESC);
+CREATE INDEX idx_zones_lookup ON public.zones USING btree (ticker, name, created_at DESC);
 
 
 --
@@ -1306,5 +1238,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict 0ofzMkRR8Psnv5R9vQ1FdR15efugBmphJhTvnICsD3hVMUHspw9h6k9hoV4zgrW
+\unrestrict pHFzmQ84EprINmBlBqMrK8ZnZ9PGN7dfRJzoQ1BWWgy3tYZF8Exi3q5L8Ht5f7x
 

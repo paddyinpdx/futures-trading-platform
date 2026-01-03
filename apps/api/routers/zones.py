@@ -36,12 +36,12 @@ async def get_current_zones(
     param_idx = 2
 
     if start_date:
-        where_conditions.append(f"DATE(timestamp AT TIME ZONE 'America/Los_Angeles') >= ${param_idx}")
+        where_conditions.append(f"DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= ${param_idx}")
         params.append(datetime.strptime(start_date, "%Y-%m-%d").date())
         param_idx += 1
 
     if end_date:
-        where_conditions.append(f"DATE(timestamp AT TIME ZONE 'America/Los_Angeles') <= ${param_idx}")
+        where_conditions.append(f"DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= ${param_idx}")
         params.append(datetime.strptime(end_date, "%Y-%m-%d").date())
         param_idx += 1
 
@@ -53,11 +53,11 @@ async def get_current_zones(
             name as direction,
             top_price as top,
             bottom_price as bottom,
-            timestamp,
+            created_at,
             'zones' as source
         FROM zones
         WHERE {where_clause}
-        ORDER BY timestamp DESC
+        ORDER BY created_at DESC
     """
     zones = await db.fetch(query, *params)
     return [dict(z) for z in zones]

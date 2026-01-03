@@ -30,10 +30,10 @@ async def get_current_levels(ticker: str = "SPX", db=Depends(get_db)):
             display_name,
             price,
             source,
-            timestamp
+            created_at
         FROM levels
         WHERE ticker = $1
-        ORDER BY name, timestamp DESC
+        ORDER BY name, created_at DESC
     """
     levels = await db.fetch(query, ticker)
 

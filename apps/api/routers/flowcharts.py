@@ -121,7 +121,7 @@ async def _regenerate_trace(
         db: Database pool
         engine: Trading engine
         price_cache: Price cache for get_price_func
-        row: Database row with ticker, timestamp, direction, price, raw_score
+        row: Database row with ticker, created_at, direction, price, raw_score
 
     Returns:
         The regenerated flowchart trace
@@ -134,14 +134,14 @@ async def _regenerate_trace(
     )
 
     ticker = row["ticker"]
-    timestamp = row["timestamp"]
+    created_at = row["created_at"]
     direction = row["direction"]
     price = float(row["price"]) if row["price"] else 0
     raw_confidence = row["raw_score"]
 
-    levels = await get_levels_at_timestamp(db, ticker, timestamp)
-    fvg_zones = await get_fvg_zones_at_timestamp(db, ticker, timestamp)
-    market_conditions = await get_market_conditions_at_timestamp(db, ticker, timestamp)
+    levels = await get_levels_at_timestamp(db, ticker, created_at)
+    fvg_zones = await get_fvg_zones_at_timestamp(db, ticker, created_at)
+    market_conditions = await get_market_conditions_at_timestamp(db, ticker, created_at)
     level_ticker = map_ticker_for_levels(ticker)
 
     # Helper to get cached price
@@ -197,7 +197,7 @@ async def get_alert_flowchart(
             a.direction,
             a.message,
             a.price,
-            a.created_at as timestamp
+            a.created_at
         FROM trade_alert_confidences c
         JOIN trade_alerts a ON c.alert_id = a.id
         WHERE a.id = $1
@@ -277,7 +277,7 @@ async def get_confidence_flowchart(
             a.direction,
             a.message,
             a.price,
-            a.created_at as timestamp
+            a.created_at
         FROM trade_alert_confidences c
         JOIN trade_alerts a ON c.alert_id = a.id
         WHERE c.id = $1

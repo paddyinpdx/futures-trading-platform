@@ -298,25 +298,6 @@ async def handle_level_alert(
         log_info(f"Level Received: {ticker} | {zone_type} zone {bottom} - {top}", "📊")
         return {"status": "ok", "type": "zone", "zone_type": zone_type}
 
-    # Handle conditions updates (reversal setups)
-    if parsed["type"] == "conditions":
-        setup_direction = parsed.get("setup_direction")
-        score = parsed.get("score")
-        quality = parsed.get("quality")
-        momentum_state = parsed.get("momentum_state")
-        extension_state = parsed.get("extension_state")
-        adx_exhausted = parsed.get("adx_exhausted", False)
-        is_choppy = parsed.get("is_choppy", False)
-        atr_percentile = parsed.get("atr_percentile")
-
-        await db_pool.execute("""
-            INSERT INTO conditions (ticker, setup_direction, score, quality, momentum_state, extension_state, adx_exhausted, is_choppy, atr_percentile, raw_message)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-        """, ticker, setup_direction, Decimal(str(score)), quality, momentum_state, extension_state, adx_exhausted, is_choppy, atr_percentile, message)
-
-        log_info(f"Conditions: {ticker} | {setup_direction} {quality} (score: {score})", "🎯")
-        return {"status": "ok", "type": "conditions", "setup": setup_direction, "quality": quality}
-
     return {"status": "ok", "type": parsed["type"]}
 
 
