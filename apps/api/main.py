@@ -28,6 +28,7 @@ from kokoro_onnx import Kokoro
 import onnxruntime as rt
 
 from utils.logger import log_info, log_debug, log_error, log_warning
+from utils.exceptions import KeryxError
 from utils.notify import notify
 from brokers.schwab.auth import router as schwab_router
 from brokers.schwab.client import SchwabClient
@@ -211,6 +212,17 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+@app.exception_handler(KeryxError)
+async def keryx_exception_handler(request: Request, exc: KeryxError):
+    """Handle custom Keryx exceptions with structured responses."""
+    log_error(f"KeryxError on {request.url.path}: [{exc.code}] {exc.message}")
+
+    return JSONResponse(
+        status_code=exc.status_code,
+        content=exc.to_dict()
+    )
+
+
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
     """Catch unhandled exceptions and notify."""
@@ -224,7 +236,12 @@ async def global_exception_handler(request: Request, exc: Exception):
 
     return JSONResponse(
         status_code=500,
-        content={"error": error_msg, "path": request.url.path}
+        content={
+            "error": "internal_error",
+            "code": "INTERNAL_ERROR",
+            "message": error_msg,
+            "path": request.url.path
+        }
     )
 
 kokoro_tts: Kokoro = None

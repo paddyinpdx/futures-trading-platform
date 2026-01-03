@@ -1,0 +1,238 @@
+"""
+Custom Exception Classes
+
+Provides a hierarchy of exceptions for consistent error handling across the API.
+Each exception type maps to a specific HTTP status code and error category.
+"""
+
+from typing import Optional, Dict, Any
+
+
+class KeryxError(Exception):
+    """
+    Base exception for all Keryx errors.
+
+    Attributes:
+        message: Human-readable error message
+        code: Machine-readable error code (e.g., "TRADE_NOT_FOUND")
+        details: Additional context about the error
+        status_code: HTTP status code to return
+    """
+
+    status_code: int = 500
+    error_type: str = "internal_error"
+
+    def __init__(
+        self,
+        message: str,
+        code: Optional[str] = None,
+        details: Optional[Dict[str, Any]] = None
+    ):
+        self.message = message
+        self.code = code or self.error_type.upper()
+        self.details = details or {}
+        super().__init__(message)
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert exception to API response format."""
+        result = {
+            "error": self.error_type,
+            "code": self.code,
+            "message": self.message,
+        }
+        if self.details:
+            result["details"] = self.details
+        return result
+
+
+# =============================================================================
+# Client Errors (4xx)
+# =============================================================================
+
+
+class ValidationError(KeryxError):
+    """
+    Invalid input data.
+
+    Used when request parameters fail validation.
+    Maps to HTTP 400 Bad Request.
+    """
+
+    status_code = 400
+    error_type = "validation_error"
+
+
+class NotFoundError(KeryxError):
+    """
+    Resource not found.
+
+    Used when a requested resource doesn't exist.
+    Maps to HTTP 404 Not Found.
+    """
+
+    status_code = 404
+    error_type = "not_found"
+
+
+class ConflictError(KeryxError):
+    """
+    Resource conflict.
+
+    Used when an operation conflicts with current state.
+    Maps to HTTP 409 Conflict.
+    """
+
+    status_code = 409
+    error_type = "conflict"
+
+
+class RateLimitError(KeryxError):
+    """
+    Rate limit exceeded.
+
+    Used when too many requests are made.
+    Maps to HTTP 429 Too Many Requests.
+    """
+
+    status_code = 429
+    error_type = "rate_limit"
+
+
+# =============================================================================
+# Server Errors (5xx)
+# =============================================================================
+
+
+class ServiceUnavailableError(KeryxError):
+    """
+    Service temporarily unavailable.
+
+    Used when a required service (database, Schwab API, etc.) is down.
+    Maps to HTTP 503 Service Unavailable.
+    """
+
+    status_code = 503
+    error_type = "service_unavailable"
+
+
+class ExternalServiceError(KeryxError):
+    """
+    External service error.
+
+    Used when an external service (Schwab, TradingView) returns an error.
+    Maps to HTTP 502 Bad Gateway.
+    """
+
+    status_code = 502
+    error_type = "external_service_error"
+
+
+# =============================================================================
+# Domain-Specific Errors
+# =============================================================================
+
+
+class TradeError(KeryxError):
+    """Base class for trade-related errors."""
+
+    error_type = "trade_error"
+
+
+class TradeNotFoundError(TradeError, NotFoundError):
+    """Trade not found."""
+
+    def __init__(self, trade_id: str, **kwargs):
+        super().__init__(
+            message=f"Trade not found: {trade_id}",
+            code="TRADE_NOT_FOUND",
+            details={"trade_id": str(trade_id)},
+            **kwargs
+        )
+
+
+class TradeAlreadyClosedError(TradeError, ConflictError):
+    """Trade already closed."""
+
+    def __init__(self, trade_id: str, **kwargs):
+        super().__init__(
+            message=f"Trade already closed: {trade_id}",
+            code="TRADE_ALREADY_CLOSED",
+            details={"trade_id": str(trade_id)},
+            **kwargs
+        )
+
+
+class InvalidTradeOperationError(TradeError, ValidationError):
+    """Invalid trade operation."""
+
+    def __init__(self, message: str, operation: str = None, **kwargs):
+        details = {"operation": operation} if operation else {}
+        super().__init__(
+            message=message,
+            code="INVALID_TRADE_OPERATION",
+            details=details,
+            **kwargs
+        )
+
+
+class AlertError(KeryxError):
+    """Base class for alert-related errors."""
+
+    error_type = "alert_error"
+
+
+class AlertNotFoundError(AlertError, NotFoundError):
+    """Alert not found."""
+
+    def __init__(self, alert_id: str, **kwargs):
+        super().__init__(
+            message=f"Alert not found: {alert_id}",
+            code="ALERT_NOT_FOUND",
+            details={"alert_id": str(alert_id)},
+            **kwargs
+        )
+
+
+class QuoteError(KeryxError):
+    """Base class for quote-related errors."""
+
+    error_type = "quote_error"
+
+
+class QuoteNotAvailableError(QuoteError, ServiceUnavailableError):
+    """Quote not available."""
+
+    def __init__(self, symbol: str = None, reason: str = None, **kwargs):
+        details = {}
+        if symbol:
+            details["symbol"] = symbol
+        if reason:
+            details["reason"] = reason
+        super().__init__(
+            message=f"Quote not available{': ' + symbol if symbol else ''}",
+            code="QUOTE_NOT_AVAILABLE",
+            details=details,
+            **kwargs
+        )
+
+
+class ConfigurationError(KeryxError):
+    """
+    Configuration error.
+
+    Used when configuration is missing or invalid.
+    """
+
+    status_code = 500
+    error_type = "configuration_error"
+
+
+class DatabaseError(KeryxError):
+    """
+    Database error.
+
+    Used when database operations fail.
+    """
+
+    status_code = 503
+    error_type = "database_error"

@@ -19,6 +19,7 @@ from utils.broadcaster import broadcast_trade_update, broadcast_positions_snapsh
 from utils.speech import select_voice, select_icons, process_and_broadcast_alert
 from utils.prices import get_current_spx_price
 from utils.validation import parse_uuid, parse_decimal, parse_float, safe_float
+from utils.exceptions import TradeNotFoundError, InvalidTradeOperationError
 
 router = APIRouter(prefix="/trades", tags=["Trading"])
 
@@ -28,18 +29,18 @@ router = APIRouter(prefix="/trades", tags=["Trading"])
 async def get_trade(db, trade_uuid: UUID, required_status: Optional[str] = None) -> dict:
     """
     Fetch a trade by UUID with optional status validation.
-    Raises HTTPException if not found or status doesn't match.
+    Raises TradeNotFoundError if not found.
+    Raises InvalidTradeOperationError if status doesn't match.
     """
     trade = await db.fetchrow("SELECT * FROM trades WHERE id = $1", trade_uuid)
 
     if not trade:
-        raise HTTPException(status_code=404, detail="Trade not found")
+        raise TradeNotFoundError(str(trade_uuid))
 
     if required_status and trade["status"] != required_status:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Trade is not {required_status}",
-            headers={"X-Trade-Status": trade["status"]}
+        raise InvalidTradeOperationError(
+            message=f"Trade is {trade['status']}, expected {required_status}",
+            operation=f"require_{required_status}"
         )
 
     return dict(trade)
