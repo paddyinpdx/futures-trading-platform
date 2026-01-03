@@ -241,3 +241,361 @@ class TestMarkAlertTraded:
         result = await repo.mark_alert_traded(uuid4())
 
         assert result is False
+
+
+# =========================================================================
+# Storage Method Tests (for methods moved from TradeManager)
+# =========================================================================
+
+
+class TestStoreTradeAlert:
+    """Tests for store_trade_alert method."""
+
+    @pytest.mark.asyncio
+    async def test_stores_new_alert(self, db):
+        """Should store a new trade alert and return its ID."""
+        repo = AlertRepository(db)
+
+        alert = {
+            "ticker": "SPX",
+            "source": "REV",
+            "direction": "bullish",
+            "confidence": 75,
+            "price": 6000.00,
+            "message": "Bullish signal",
+            "icons": "🔥"
+        }
+
+        alert_id = await repo.store_trade_alert(alert)
+
+        assert alert_id is not None
+
+        # Verify alert was stored
+        row = await db.fetchrow("SELECT * FROM trade_alerts WHERE id = $1", alert_id)
+        assert row["ticker"] == "SPX"
+        assert row["confidence"] == 75
+
+    @pytest.mark.asyncio
+    async def test_deduplicates_recent_alerts(self, db):
+        """Should return existing ID for duplicate alert within 60 seconds."""
+        repo = AlertRepository(db)
+
+        alert = {
+            "ticker": "SPX",
+            "source": "REV",
+            "direction": "bullish",
+            "confidence": 75,
+            "price": 6000.00,
+            "message": "Bullish signal"
+        }
+
+        first_id = await repo.store_trade_alert(alert)
+        second_id = await repo.store_trade_alert(alert)
+
+        assert first_id == second_id
+
+    @pytest.mark.asyncio
+    async def test_stores_alert_with_custom_timestamp(self, db):
+        """Should store alert with custom timestamp."""
+        repo = AlertRepository(db)
+
+        alert = {
+            "ticker": "SPX",
+            "source": "REV",
+            "direction": "bullish",
+            "confidence": 75,
+            "price": 6000.00,
+            "message": "Bullish signal",
+            "timestamp": "2025-01-02T10:30:00-08:00"
+        }
+
+        alert_id = await repo.store_trade_alert(alert)
+
+        row = await db.fetchrow("SELECT * FROM trade_alerts WHERE id = $1", alert_id)
+        assert row is not None
+
+
+class TestStoreLevelAlert:
+    """Tests for store_level_alert method."""
+
+    @pytest.mark.asyncio
+    async def test_stores_level_alert(self, db):
+        """Should store a level proximity alert."""
+        repo = AlertRepository(db)
+
+        alert_id = await repo.store_level_alert(
+            ticker="SPX",
+            source="KDL",
+            level_name="PrevHigh",
+            level_price=6050.00,
+            current_price=6045.00,
+            distance=5.0,
+            proximity_type="near",
+            message="Approaching PrevHigh",
+            icons="⚠️"
+        )
+
+        assert alert_id is not None
+
+        row = await db.fetchrow("SELECT * FROM level_alerts WHERE id = $1", alert_id)
+        assert row["level_name"] == "PrevHigh"
+        assert float(row["level_price"]) == 6050.00
+
+
+class TestStoreConfidence:
+    """Tests for store_confidence method."""
+
+    @pytest.mark.asyncio
+    async def test_stores_confidence_record(self, db):
+        """Should store a confidence record with qualification details."""
+        repo = AlertRepository(db)
+
+        # First create an alert
+        alert_id = await repo.store_trade_alert({
+            "ticker": "SPX",
+            "source": "REV",
+            "direction": "bullish",
+            "confidence": 75,
+            "price": 6000.00
+        })
+
+        # Create a mock qualification result
+        class MockQualificationResult:
+            confidence = 80
+            action = "trade"
+            skip_reason = None
+            tags = ["level_support"]
+            stop_loss_pct = 30.0
+            profit_target_pct = 50.0
+            nearest_support = 5990.0
+            nearest_resistance = 6010.0
+            confluence_count = 2
+            directional_bias = "bullish"
+            flowchart_trace = [{"step": "start", "result": "proceed"}]
+
+        result = MockQualificationResult()
+
+        conf_id = await repo.store_confidence(alert_id, 75, result)
+
+        assert conf_id is not None
+
+        row = await db.fetchrow("SELECT * FROM trade_alert_confidences WHERE id = $1", conf_id)
+        assert row["raw_score"] == 75
+        assert row["qualified_score"] == 80
+
+
+class TestLinkAlertToConfidence:
+    """Tests for link_alert_to_confidence method."""
+
+    @pytest.mark.asyncio
+    async def test_links_alert_to_confidence(self, db):
+        """Should update alert with confidence ID."""
+        repo = AlertRepository(db)
+
+        # Create alert
+        alert_id = await repo.store_trade_alert({
+            "ticker": "SPX",
+            "source": "REV",
+            "direction": "bullish",
+            "confidence": 75,
+            "price": 6000.00
+        })
+
+        # Create confidence record directly
+        conf_id = uuid4()
+        await db.execute("""
+            INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score, created_at)
+            VALUES ($1, $2, 75, 80, NOW())
+        """, conf_id, alert_id)
+
+        await repo.link_alert_to_confidence(alert_id, conf_id)
+
+        row = await db.fetchrow("SELECT confidence_id FROM trade_alerts WHERE id = $1", alert_id)
+        assert row["confidence_id"] == conf_id
+
+
+class TestStoreLevel:
+    """Tests for store_level method."""
+
+    @pytest.mark.asyncio
+    async def test_stores_new_level(self, db):
+        """Should store a new level."""
+        repo = AlertRepository(db)
+
+        await repo.store_level(
+            ticker="SPX",
+            name="vwap",
+            price=6000.00,
+            source="MA",
+            display_name="VWAP"
+        )
+
+        row = await db.fetchrow("SELECT * FROM levels WHERE ticker = 'SPX' AND name = 'vwap'")
+        assert row is not None
+        assert float(row["price"]) == 6000.00
+
+    @pytest.mark.asyncio
+    async def test_skips_duplicate_price(self, db):
+        """Should not store duplicate level with same price."""
+        repo = AlertRepository(db)
+
+        await repo.store_level(ticker="SPX", name="vwap", price=6000.00)
+        await repo.store_level(ticker="SPX", name="vwap", price=6000.00)
+
+        rows = await db.fetch("SELECT * FROM levels WHERE ticker = 'SPX' AND name = 'vwap'")
+        assert len(rows) == 1
+
+    @pytest.mark.asyncio
+    async def test_stores_new_price(self, db):
+        """Should store level when price changes."""
+        repo = AlertRepository(db)
+
+        await repo.store_level(ticker="SPX", name="vwap", price=6000.00)
+        await repo.store_level(ticker="SPX", name="vwap", price=6005.00)
+
+        rows = await db.fetch("SELECT * FROM levels WHERE ticker = 'SPX' AND name = 'vwap' ORDER BY created_at")
+        assert len(rows) == 2
+
+
+class TestStoreZone:
+    """Tests for store_zone method."""
+
+    @pytest.mark.asyncio
+    async def test_stores_bull_fvg_as_demand(self, db):
+        """Should convert bull_fvg to demand zone."""
+        repo = AlertRepository(db)
+
+        await repo.store_zone(
+            ticker="SPX",
+            zone_type="bull_fvg",
+            top=6010.00,
+            bottom=6000.00
+        )
+
+        row = await db.fetchrow("SELECT * FROM zones WHERE ticker = 'SPX'")
+        assert row["name"] == "demand"
+
+    @pytest.mark.asyncio
+    async def test_stores_bear_fvg_as_supply(self, db):
+        """Should convert bear_fvg to supply zone."""
+        repo = AlertRepository(db)
+
+        await repo.store_zone(
+            ticker="SPX",
+            zone_type="bear_fvg",
+            top=6010.00,
+            bottom=6000.00
+        )
+
+        row = await db.fetchrow("SELECT * FROM zones WHERE ticker = 'SPX'")
+        assert row["name"] == "supply"
+
+    @pytest.mark.asyncio
+    async def test_skips_duplicate_zone(self, db):
+        """Should not store duplicate zone within price tolerance."""
+        repo = AlertRepository(db)
+
+        await repo.store_zone(ticker="SPX", zone_type="demand", top=6010.00, bottom=6000.00)
+        await repo.store_zone(ticker="SPX", zone_type="demand", top=6010.10, bottom=6000.10)
+
+        rows = await db.fetch("SELECT * FROM zones WHERE ticker = 'SPX'")
+        assert len(rows) == 1
+
+
+class TestCheckZoneFills:
+    """Tests for check_zone_fills method."""
+
+    @pytest.mark.asyncio
+    async def test_fills_zone_when_price_in_range(self, db):
+        """Should mark zone as filled when price enters zone."""
+        repo = AlertRepository(db)
+
+        await repo.store_zone(ticker="SPX", zone_type="demand", top=6010.00, bottom=6000.00)
+
+        filled = await repo.check_zone_fills("SPX", 6005.00)
+
+        assert len(filled) == 1
+        assert filled[0]["name"] == "demand"
+
+    @pytest.mark.asyncio
+    async def test_no_fill_when_price_outside(self, db):
+        """Should not fill zone when price is outside."""
+        repo = AlertRepository(db)
+
+        await repo.store_zone(ticker="SPX", zone_type="demand", top=6010.00, bottom=6000.00)
+
+        filled = await repo.check_zone_fills("SPX", 6020.00)
+
+        assert len(filled) == 0
+
+
+class TestStoreGap:
+    """Tests for store_gap method."""
+
+    @pytest.mark.asyncio
+    async def test_stores_gap(self, db):
+        """Should store gap information."""
+        repo = AlertRepository(db)
+
+        await repo.store_gap(
+            ticker="SPX",
+            distance=15.0,
+            direction="up",
+            fill_price=5990.00
+        )
+
+        row = await db.fetchrow("SELECT * FROM gaps WHERE ticker = 'SPX'")
+        assert row is not None
+        assert float(row["distance"]) == 15.0
+
+    @pytest.mark.asyncio
+    async def test_closes_previous_gaps(self, db):
+        """Should mark previous unfilled gaps as filled."""
+        repo = AlertRepository(db)
+
+        await repo.store_gap(ticker="SPX", distance=10.0, direction="up", fill_price=5990.00)
+        await repo.store_gap(ticker="SPX", distance=15.0, direction="down", fill_price=6010.00)
+
+        # First gap should be filled
+        rows = await db.fetch("SELECT * FROM gaps WHERE ticker = 'SPX' ORDER BY created_at")
+        assert rows[0]["filled_at"] is not None
+        assert rows[1]["filled_at"] is None
+
+
+class TestCheckGapFill:
+    """Tests for check_gap_fill method."""
+
+    @pytest.mark.asyncio
+    async def test_fills_up_gap(self, db):
+        """Should fill up gap when price drops to fill level."""
+        repo = AlertRepository(db)
+
+        await repo.store_gap(ticker="SPX", distance=10.0, direction="up", fill_price=5990.00)
+
+        filled = await repo.check_gap_fill("SPX", 5985.00)
+
+        assert len(filled) == 1
+        assert filled[0]["direction"] == "up"
+
+    @pytest.mark.asyncio
+    async def test_fills_down_gap(self, db):
+        """Should fill down gap when price rises to fill level."""
+        repo = AlertRepository(db)
+
+        await repo.store_gap(ticker="SPX", distance=10.0, direction="down", fill_price=6010.00)
+
+        filled = await repo.check_gap_fill("SPX", 6015.00)
+
+        assert len(filled) == 1
+        assert filled[0]["direction"] == "down"
+
+    @pytest.mark.asyncio
+    async def test_no_fill_when_price_not_reached(self, db):
+        """Should not fill gap when price doesn't reach fill level."""
+        repo = AlertRepository(db)
+
+        await repo.store_gap(ticker="SPX", distance=10.0, direction="up", fill_price=5990.00)
+
+        filled = await repo.check_gap_fill("SPX", 6000.00)
+
+        assert len(filled) == 0
