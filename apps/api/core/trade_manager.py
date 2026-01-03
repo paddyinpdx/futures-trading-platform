@@ -605,49 +605,6 @@ class TradeManager:
         )
         return row["id"]
 
-    async def store_alert(self, alert: dict) -> UUID:
-        """
-        DEPRECATED: Legacy method for backward compatibility.
-        Use store_trade_alert() or store_level_alert() instead.
-
-        Store raw alert in database with deduplication.
-        """
-        ticker = alert.get("ticker")
-        message = alert.get("message", "")
-        price = Decimal(str(alert["price"])) if alert.get("price") else None
-
-        # Check for recent duplicate (within last 60 seconds)
-        existing = await self.db.fetchrow("""
-            SELECT id
-            FROM alerts
-            WHERE ticker = $1
-            AND message = $2
-            AND price = $3
-            AND timestamp > NOW() - INTERVAL '60 seconds'
-            ORDER BY timestamp DESC
-            LIMIT 1
-        """, ticker, message, price)
-
-        if existing:
-            log_debug(f"Duplicate alert detected, using existing ID: {existing['id']}")
-            return existing["id"]
-
-        # No recent duplicate found, insert new alert
-        row = await self.db.fetchrow("""
-            INSERT INTO alerts (ticker, source, message, direction, price, alert_type, raw_message)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
-            RETURNING id
-        """,
-            ticker,
-            alert.get("source"),
-            message,
-            alert.get("direction"),
-            price,
-            alert.get("alert_type", "signal"),
-            message  # Store original message as raw_message
-        )
-        return row["id"]
-
     async def store_confidence(
         self,
         alert_id: UUID,

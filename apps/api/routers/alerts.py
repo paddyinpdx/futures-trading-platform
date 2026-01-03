@@ -112,25 +112,23 @@ async def get_alerts(
 
 
 @router.get("/indicator-versions")
-async def get_indicator_versions(source: str = "reversals", db=Depends(get_db)):
+async def get_indicator_versions(source: str = "REV", db=Depends(get_db)):
     """
-    Get unique indicator versions for a given source.
+    Get alert counts by source.
 
     Args:
-        source: Alert source to filter by (default 'reversals')
+        source: Alert source to filter by (default 'REV')
 
     Returns:
-        List of objects with version, settings, and count
+        List with source and count
     """
     query = """
         SELECT
-            indicator_version,
-            indicator_settings,
+            source,
             COUNT(*) as count
-        FROM alerts
-        WHERE source = $1 AND indicator_version IS NOT NULL
-        GROUP BY indicator_version, indicator_settings
-        ORDER BY indicator_version DESC
+        FROM trade_alerts
+        WHERE source = $1
+        GROUP BY source
     """
 
     versions = await db.fetch(query, source)
@@ -159,21 +157,20 @@ async def get_skipped_signals(limit: int = 100, offset: int = 0, db=Depends(get_
     query = """
         SELECT
             a.id,
-            a.timestamp,
+            a.created_at as timestamp,
             a.ticker,
             a.source,
             a.message,
             a.direction,
             a.price,
-            a.alert_type,
             c.raw_score,
             c.qualified_score,
             c.qualification_details,
             c.created_at as qualification_timestamp
-        FROM alerts a
+        FROM trade_alerts a
         INNER JOIN confidences c ON a.confidence_id = c.id
         WHERE c.qualification_details->>'action' = 'skip'
-        ORDER BY a.timestamp DESC
+        ORDER BY a.created_at DESC
         LIMIT $1 OFFSET $2
     """
 

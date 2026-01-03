@@ -325,17 +325,11 @@ async def open_trade_from_alert(
     """
     alert_uuid = parse_uuid(alert_id, "alert_id")
 
-    # Fetch the alert
-    alert = await db.fetchrow("SELECT * FROM alerts WHERE id = $1", alert_uuid)
+    # Fetch the alert from trade_alerts
+    alert = await db.fetchrow("SELECT * FROM trade_alerts WHERE id = $1", alert_uuid)
 
     if not alert:
         return {"error": "Alert not found"}
-
-    if not alert["direction"]:
-        return {"error": "Alert has no direction (not a signal alert)"}
-
-    if not alert["price"]:
-        return {"error": "Alert has no price"}
 
     # Check if trade already exists for this alert
     existing = await db.fetchrow("SELECT id FROM trades WHERE alert_id = $1", alert_uuid)
@@ -348,7 +342,7 @@ async def open_trade_from_alert(
         "ticker": alert["ticker"],
         "direction": alert["direction"],
         "price": float(alert["price"]),
-        "confidence": alert["confidence"] or 0
+        "confidence": alert["confidence"]
     })
 
     # Announce via TTS

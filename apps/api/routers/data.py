@@ -90,9 +90,14 @@ async def reset_daily_data(timestamp: int, db=Depends(get_db), engine=Depends(ge
         WHERE DATE(opened_at AT TIME ZONE $1) = $2
     """, str(tz), today)
 
-    alerts_deleted = await db.execute("""
-        DELETE FROM alerts
-        WHERE DATE(timestamp AT TIME ZONE $1) = $2
+    trade_alerts_deleted = await db.execute("""
+        DELETE FROM trade_alerts
+        WHERE DATE(created_at AT TIME ZONE $1) = $2
+    """, str(tz), today)
+
+    level_alerts_deleted = await db.execute("""
+        DELETE FROM level_alerts
+        WHERE DATE(created_at AT TIME ZONE $1) = $2
     """, str(tz), today)
 
     prices_deleted = await db.execute("""
@@ -115,7 +120,8 @@ async def reset_daily_data(timestamp: int, db=Depends(get_db), engine=Depends(ge
         "date": today.isoformat(),
         "deleted": {
             "trades": trades_deleted,
-            "alerts": alerts_deleted,
+            "trade_alerts": trade_alerts_deleted,
+            "level_alerts": level_alerts_deleted,
             "prices": prices_deleted,
             "levels": levels_deleted,
             "reports": reports_deleted

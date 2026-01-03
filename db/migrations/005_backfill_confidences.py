@@ -3,9 +3,9 @@
 Backfill migration script for confidence tracking.
 
 This script:
-1. Finds all existing alerts and trades with confidence values but no confidence_id
+1. Finds all existing trade_alerts and trades with confidence values but no confidence_id
 2. Creates confidence records for them
-3. Links the confidence records back to alerts and trades
+3. Links the confidence records back to trade_alerts and trades
 
 Usage:
     python3 005_backfill_confidences.py
@@ -31,13 +31,13 @@ async def backfill_confidences():
     conn = await asyncpg.connect(db_url)
 
     try:
-        # Step 1: Backfill alerts
-        print("\n=== Backfilling Alerts ===")
+        # Step 1: Backfill trade alerts
+        print("\n=== Backfilling Trade Alerts ===")
 
-        # Find alerts with confidence but no confidence_id
+        # Find trade_alerts with confidence but no confidence_id
         alerts_to_backfill = await conn.fetch("""
             SELECT id, confidence
-            FROM alerts
+            FROM trade_alerts
             WHERE confidence IS NOT NULL
             AND confidence_id IS NULL
         """)
@@ -71,9 +71,9 @@ async def backfill_confidences():
                 RETURNING id
             """, alert_id, int(original_confidence), int(confidence), qualification_details)
 
-            # Update alert with confidence_id
+            # Update trade_alert with confidence_id
             await conn.execute("""
-                UPDATE alerts
+                UPDATE trade_alerts
                 SET confidence_id = $1
                 WHERE id = $2
             """, confidence_id, alert_id)
@@ -104,9 +104,9 @@ async def backfill_confidences():
             confidence = trade['confidence']
             original_confidence = trade.get('original_confidence') or confidence
 
-            # First, check if the alert already has a confidence_id
+            # First, check if the trade_alert already has a confidence_id
             alert_confidence_id = await conn.fetchval("""
-                SELECT confidence_id FROM alerts WHERE id = $1
+                SELECT confidence_id FROM trade_alerts WHERE id = $1
             """, alert_id)
 
             if alert_confidence_id:
@@ -150,7 +150,7 @@ async def backfill_confidences():
         print("\n=== Summary ===")
         total_confidences = await conn.fetchval("SELECT COUNT(*) FROM confidences")
         total_alerts_with_confidence = await conn.fetchval(
-            "SELECT COUNT(*) FROM alerts WHERE confidence_id IS NOT NULL"
+            "SELECT COUNT(*) FROM trade_alerts WHERE confidence_id IS NOT NULL"
         )
         total_trades_with_confidence = await conn.fetchval(
             "SELECT COUNT(*) FROM trades WHERE confidence_id IS NOT NULL"

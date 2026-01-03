@@ -65,15 +65,15 @@ class DataGapDetector:
         """
         gaps = []
 
-        # Get daily alert counts
+        # Get daily alert counts from trade_alerts
         query = """
             SELECT
-                DATE(timestamp) as date,
+                DATE(created_at) as date,
                 COUNT(*) as alert_count
-            FROM alerts
+            FROM trade_alerts
             WHERE ticker = $1
-              AND timestamp::date BETWEEN $2 AND $3
-            GROUP BY DATE(timestamp)
+              AND created_at::date BETWEEN $2 AND $3
+            GROUP BY DATE(created_at)
             ORDER BY date
         """
 

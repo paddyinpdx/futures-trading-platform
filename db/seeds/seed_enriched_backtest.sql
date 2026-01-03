@@ -12,7 +12,7 @@
 
 -- Clear existing data for Dec 10
 DELETE FROM trades WHERE opened_at::date = '2025-12-10';
-DELETE FROM alerts WHERE timestamp::date = '2025-12-10';
+DELETE FROM trade_alerts WHERE created_at::date = '2025-12-10';
 DELETE FROM price_snapshots WHERE timestamp::date = '2025-12-10';
 DELETE FROM levels WHERE timestamp::date = '2025-12-10';
 DELETE FROM zones WHERE timestamp::date = '2025-12-10';
@@ -98,32 +98,32 @@ INSERT INTO zones (ticker, name, top_price, bottom_price, timestamp) VALUES
 -- ============================================================================
 
 -- Signal 1: Bullish near support (6827) + bias_aligned + in FVG
-INSERT INTO alerts (ticker, source, message, direction, confidence, price, alert_type, timestamp) VALUES
-  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 80, 6827.00, 'signal', '2025-12-10 06:45:00-08');
+INSERT INTO trade_alerts (ticker, source, message, direction, confidence, price, created_at) VALUES
+  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 80, 6827.00, '2025-12-10 06:45:00-08');
 
 -- Signal 2: Bullish with confluence (near 6833, multiple levels nearby)
-INSERT INTO alerts (ticker, source, message, direction, confidence, price, alert_type, timestamp) VALUES
-  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 78, 6833.00, 'signal', '2025-12-10 07:30:00-08');
+INSERT INTO trade_alerts (ticker, source, message, direction, confidence, price, created_at) VALUES
+  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 78, 6833.00, '2025-12-10 07:30:00-08');
 
 -- Signal 3: Bullish near resistance (should get into_resistance penalty)
-INSERT INTO alerts (ticker, source, message, direction, confidence, price, alert_type, timestamp) VALUES
-  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 75, 6844.00, 'signal', '2025-12-10 09:15:00-08');
+INSERT INTO trade_alerts (ticker, source, message, direction, confidence, price, created_at) VALUES
+  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 75, 6844.00, '2025-12-10 09:15:00-08');
 
 -- Signal 4: Bearish at resistance (near_resistance bonus)
-INSERT INTO alerts (ticker, source, message, direction, confidence, price, alert_type, timestamp) VALUES
-  ('SPX', 'tradingview', '1m bearish signal', 'bearish', 82, 6845.00, 'signal', '2025-12-10 09:00:00-08');
+INSERT INTO trade_alerts (ticker, source, message, direction, confidence, price, created_at) VALUES
+  ('SPX', 'tradingview', '1m bearish signal', 'bearish', 82, 6845.00, '2025-12-10 09:00:00-08');
 
 -- Signal 5: Bearish opposed to bias (price > key levels = bearish opposed)
-INSERT INTO alerts (ticker, source, message, direction, confidence, price, alert_type, timestamp) VALUES
-  ('SPX', 'tradingview', '1m bearish signal', 'bearish', 70, 6843.00, 'signal', '2025-12-10 09:30:00-08');
+INSERT INTO trade_alerts (ticker, source, message, direction, confidence, price, created_at) VALUES
+  ('SPX', 'tradingview', '1m bearish signal', 'bearish', 70, 6843.00, '2025-12-10 09:30:00-08');
 
 -- Signal 6: Bullish with strong confluence (6845 - multiple levels clustered)
-INSERT INTO alerts (ticker, source, message, direction, confidence, price, alert_type, timestamp) VALUES
-  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 85, 6845.00, 'signal', '2025-12-10 10:00:00-08');
+INSERT INTO trade_alerts (ticker, source, message, direction, confidence, price, created_at) VALUES
+  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 85, 6845.00, '2025-12-10 10:00:00-08');
 
 -- Signal 7: Low confidence, should be skipped
-INSERT INTO alerts (ticker, source, message, direction, confidence, price, alert_type, timestamp) VALUES
-  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 60, 6840.00, 'signal', '2025-12-10 10:30:00-08');
+INSERT INTO trade_alerts (ticker, source, message, direction, confidence, price, created_at) VALUES
+  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 60, 6840.00, '2025-12-10 10:30:00-08');
 
 -- ============================================================================
 -- SUMMARY

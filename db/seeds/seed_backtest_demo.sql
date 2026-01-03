@@ -12,7 +12,7 @@
 
 -- Clear existing demo data for these dates (delete trades first to avoid FK constraint)
 DELETE FROM trades WHERE opened_at::date IN ('2025-12-18', '2025-12-17', '2025-12-16');
-DELETE FROM alerts WHERE timestamp::date IN ('2025-12-18', '2025-12-17', '2025-12-16');
+DELETE FROM trade_alerts WHERE created_at::date IN ('2025-12-18', '2025-12-17', '2025-12-16');
 DELETE FROM price_snapshots WHERE timestamp::date IN ('2025-12-18', '2025-12-17', '2025-12-16');
 DELETE FROM levels WHERE timestamp::date IN ('2025-12-18', '2025-12-17', '2025-12-16');
 DELETE FROM zones WHERE timestamp::date IN ('2025-12-18', '2025-12-17', '2025-12-16');
@@ -55,17 +55,17 @@ INSERT INTO price_snapshots (ticker, price, source, timestamp) VALUES
   ('SPX', 6843.50, 'indicator', '2025-12-18 12:58:00-08');
 
 -- Signal alerts (10 signals, mostly bullish on uptrend)
-INSERT INTO alerts (ticker, source, message, direction, confidence, price, alert_type, timestamp) VALUES
-  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 85, 6833.00, 'signal', '2025-12-18 06:40:00-08'),
-  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 82, 6837.50, 'signal', '2025-12-18 07:15:00-08'),
-  ('SPX', 'tradingview', '1m bearish signal', 'bearish', 72, 6840.00, 'signal', '2025-12-18 07:45:00-08'),
-  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 88, 6842.50, 'signal', '2025-12-18 08:15:00-08'),
-  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 90, 6844.50, 'signal', '2025-12-18 08:45:00-08'),
-  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 78, 6846.00, 'signal', '2025-12-18 09:30:00-08'),
-  ('SPX', 'tradingview', '1m bearish signal', 'bearish', 75, 6847.00, 'signal', '2025-12-18 10:15:00-08'),
-  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 83, 6845.50, 'signal', '2025-12-18 10:45:00-08'),
-  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 86, 6845.00, 'signal', '2025-12-18 11:15:00-08'),
-  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 80, 6846.00, 'signal', '2025-12-18 11:45:00-08');
+INSERT INTO trade_alerts (ticker, source, message, direction, confidence, price, created_at) VALUES
+  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 85, 6833.00, '2025-12-18 06:40:00-08'),
+  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 82, 6837.50, '2025-12-18 07:15:00-08'),
+  ('SPX', 'tradingview', '1m bearish signal', 'bearish', 72, 6840.00, '2025-12-18 07:45:00-08'),
+  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 88, 6842.50, '2025-12-18 08:15:00-08'),
+  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 90, 6844.50, '2025-12-18 08:45:00-08'),
+  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 78, 6846.00, '2025-12-18 09:30:00-08'),
+  ('SPX', 'tradingview', '1m bearish signal', 'bearish', 75, 6847.00, '2025-12-18 10:15:00-08'),
+  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 83, 6845.50, '2025-12-18 10:45:00-08'),
+  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 86, 6845.00, '2025-12-18 11:15:00-08'),
+  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 80, 6846.00, '2025-12-18 11:45:00-08');
 
 -- Levels (VWAP trending up with price)
 INSERT INTO levels (ticker, name, price, source, display_name, timestamp) VALUES
@@ -117,19 +117,19 @@ INSERT INTO price_snapshots (ticker, price, source, timestamp) VALUES
   ('SPX', 6835.00, 'indicator', '2025-12-17 12:58:00-08');
 
 -- Signal alerts (12 signals, mixed directions - choppy)
-INSERT INTO alerts (ticker, source, message, direction, confidence, price, alert_type, timestamp) VALUES
-  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 80, 6835.00, 'signal', '2025-12-17 06:30:00-08'),
-  ('SPX', 'tradingview', '1m bearish signal', 'bearish', 76, 6837.00, 'signal', '2025-12-17 06:45:00-08'),
-  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 78, 6834.50, 'signal', '2025-12-17 07:00:00-08'),
-  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 82, 6838.50, 'signal', '2025-12-17 07:30:00-08'),
-  ('SPX', 'tradingview', '1m bearish signal', 'bearish', 85, 6840.00, 'signal', '2025-12-17 07:45:00-08'),
-  ('SPX', 'tradingview', '1m bearish signal', 'bearish', 79, 6838.00, 'signal', '2025-12-17 08:00:00-08'),
-  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 74, 6839.00, 'signal', '2025-12-17 08:30:00-08'),
-  ('SPX', 'tradingview', '1m bearish signal', 'bearish', 81, 6841.00, 'signal', '2025-12-17 08:45:00-08'),
-  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 77, 6837.00, 'signal', '2025-12-17 09:15:00-08'),
-  ('SPX', 'tradingview', '1m bearish signal', 'bearish', 73, 6840.00, 'signal', '2025-12-17 09:45:00-08'),
-  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 79, 6836.00, 'signal', '2025-12-17 10:15:00-08'),
-  ('SPX', 'tradingview', '1m bearish signal', 'bearish', 75, 6839.00, 'signal', '2025-12-17 10:45:00-08');
+INSERT INTO trade_alerts (ticker, source, message, direction, confidence, price, created_at) VALUES
+  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 80, 6835.00, '2025-12-17 06:30:00-08'),
+  ('SPX', 'tradingview', '1m bearish signal', 'bearish', 76, 6837.00, '2025-12-17 06:45:00-08'),
+  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 78, 6834.50, '2025-12-17 07:00:00-08'),
+  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 82, 6838.50, '2025-12-17 07:30:00-08'),
+  ('SPX', 'tradingview', '1m bearish signal', 'bearish', 85, 6840.00, '2025-12-17 07:45:00-08'),
+  ('SPX', 'tradingview', '1m bearish signal', 'bearish', 79, 6838.00, '2025-12-17 08:00:00-08'),
+  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 74, 6839.00, '2025-12-17 08:30:00-08'),
+  ('SPX', 'tradingview', '1m bearish signal', 'bearish', 81, 6841.00, '2025-12-17 08:45:00-08'),
+  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 77, 6837.00, '2025-12-17 09:15:00-08'),
+  ('SPX', 'tradingview', '1m bearish signal', 'bearish', 73, 6840.00, '2025-12-17 09:45:00-08'),
+  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 79, 6836.00, '2025-12-17 10:15:00-08'),
+  ('SPX', 'tradingview', '1m bearish signal', 'bearish', 75, 6839.00, '2025-12-17 10:45:00-08');
 
 -- Levels (flat range, VWAP in middle)
 INSERT INTO levels (ticker, name, price, source, display_name, timestamp) VALUES
@@ -182,12 +182,12 @@ INSERT INTO price_snapshots (ticker, price, source, timestamp) VALUES
   ('SPX', 6847.50, 'indicator', '2025-12-16 12:58:00-08');
 
 -- Signal alerts (5 signals, early bullish signal = big winner)
-INSERT INTO alerts (ticker, source, message, direction, confidence, price, alert_type, timestamp) VALUES
-  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 92, 6828.00, 'signal', '2025-12-16 06:50:00-08'),
-  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 88, 6835.00, 'signal', '2025-12-16 07:20:00-08'),
-  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 85, 6842.50, 'signal', '2025-12-16 08:00:00-08'),
-  ('SPX', 'tradingview', '1m bearish signal', 'bearish', 70, 6850.00, 'signal', '2025-12-16 09:15:00-08'),
-  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 76, 6849.00, 'signal', '2025-12-16 10:30:00-08');
+INSERT INTO trade_alerts (ticker, source, message, direction, confidence, price, created_at) VALUES
+  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 92, 6828.00, '2025-12-16 06:50:00-08'),
+  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 88, 6835.00, '2025-12-16 07:20:00-08'),
+  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 85, 6842.50, '2025-12-16 08:00:00-08'),
+  ('SPX', 'tradingview', '1m bearish signal', 'bearish', 70, 6850.00, '2025-12-16 09:15:00-08'),
+  ('SPX', 'tradingview', '1m bullish signal', 'bullish', 76, 6849.00, '2025-12-16 10:30:00-08');
 
 -- Levels (strong uptrend, VWAP trailing)
 INSERT INTO levels (ticker, name, price, source, display_name, timestamp) VALUES

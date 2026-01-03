@@ -35,22 +35,22 @@ def deep_merge(base: dict, override: dict) -> dict:
 async def get_available_dates(db_pool, tz, days: int = 60) -> dict:
     """
     Get dates that have sufficient data for backtesting.
-    Returns dates with both price snapshots and signal alerts.
+    Returns dates with both price snapshots and trade alerts.
     """
     dates = await db_pool.fetch("""
         SELECT
             DATE(p.timestamp AT TIME ZONE $1) as date,
-            COUNT(DISTINCT CASE WHEN a.alert_type = 'signal' THEN a.id END) as signal_count,
+            COUNT(DISTINCT a.id) as signal_count,
             COUNT(DISTINCT p.timestamp) as price_count
         FROM underlying_prices p
-        LEFT JOIN alerts a
-            ON DATE(p.timestamp AT TIME ZONE $1) = DATE(a.timestamp AT TIME ZONE $1)
+        LEFT JOIN trade_alerts a
+            ON DATE(p.timestamp AT TIME ZONE $1) = DATE(a.created_at AT TIME ZONE $1)
             AND a.ticker = 'SPX'
         WHERE p.ticker = 'SPX'
             AND p.timestamp >= NOW() - INTERVAL '1 day' * $2
         GROUP BY DATE(p.timestamp AT TIME ZONE $1)
         HAVING COUNT(DISTINCT p.timestamp) >= 10
-            AND COUNT(DISTINCT CASE WHEN a.alert_type = 'signal' THEN a.id END) >= 1
+            AND COUNT(DISTINCT a.id) >= 1
         ORDER BY date DESC
     """, str(tz), days)
 

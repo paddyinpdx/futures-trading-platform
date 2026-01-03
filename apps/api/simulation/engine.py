@@ -219,10 +219,10 @@ class SimulationEngine:
         """
         events = []
 
-        # Load alerts
+        # Load trade alerts
         alerts = await self.db.fetch("""
             SELECT
-                timestamp,
+                created_at as timestamp,
                 'alert' as event_type,
                 id,
                 ticker,
@@ -230,11 +230,10 @@ class SimulationEngine:
                 message,
                 direction,
                 confidence,
-                price,
-                alert_type
-            FROM alerts
-            WHERE timestamp BETWEEN $1 AND $2
-            ORDER BY timestamp
+                price
+            FROM trade_alerts
+            WHERE created_at BETWEEN $1 AND $2
+            ORDER BY created_at
         """, start_time, end_time)
 
         for alert in alerts:
@@ -244,7 +243,7 @@ class SimulationEngine:
                 'data': dict(alert)
             })
 
-        log_debug(f"Loaded {len(alerts)} alerts")
+        log_debug(f"Loaded {len(alerts)} trade alerts")
 
         # Load price snapshots
         prices = await self.db.fetch("""
