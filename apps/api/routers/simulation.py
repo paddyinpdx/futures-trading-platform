@@ -162,6 +162,6 @@ async def update_replay_speed(request: Request):
 async def get_replay_status():
     """Get current replay session status."""
     if not _simulation_engine:
-        return {"active": False}
+        return {"active": False, "replay_mode": False}
 
     return _simulation_engine.get_status()

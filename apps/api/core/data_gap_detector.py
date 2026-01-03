@@ -142,13 +142,13 @@ class DataGapDetector:
         # Get daily option quote counts
         query = """
             SELECT
-                DATE(timestamp) as date,
+                DATE(quote_time) as date,
                 COUNT(*) as quote_count,
                 COUNT(DISTINCT (strike, option_type)) as unique_contracts
             FROM option_quotes
-            WHERE underlying = $1
-              AND timestamp::date BETWEEN $2 AND $3
-            GROUP BY DATE(timestamp)
+            WHERE ticker = $1
+              AND quote_time::date BETWEEN $2 AND $3
+            GROUP BY DATE(quote_time)
             ORDER BY date
         """
 
@@ -219,15 +219,15 @@ class DataGapDetector:
         """
         gaps = []
 
-        # Get daily price snapshot counts
+        # Get daily price snapshot counts (from underlying_prices table)
         query = """
             SELECT
-                DATE(timestamp) as date,
+                DATE(created_at) as date,
                 COUNT(*) as snapshot_count
-            FROM price_snapshots
+            FROM underlying_prices
             WHERE ticker = $1
-              AND timestamp::date BETWEEN $2 AND $3
-            GROUP BY DATE(timestamp)
+              AND created_at::date BETWEEN $2 AND $3
+            GROUP BY DATE(created_at)
             ORDER BY date
         """
 
@@ -295,13 +295,13 @@ class DataGapDetector:
         # Get daily levels counts
         query = """
             SELECT
-                DATE(timestamp) as date,
+                DATE(created_at) as date,
                 COUNT(*) as level_count,
-                COUNT(DISTINCT level_type) as level_types
+                COUNT(DISTINCT name) as level_types
             FROM levels
             WHERE ticker = $1
-              AND timestamp::date BETWEEN $2 AND $3
-            GROUP BY DATE(timestamp)
+              AND created_at::date BETWEEN $2 AND $3
+            GROUP BY DATE(created_at)
             ORDER BY date
         """
 

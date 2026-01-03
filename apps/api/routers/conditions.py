@@ -28,7 +28,7 @@ async def get_conditions(ticker: str = "SPX", limit: int = 100, db=Depends(get_d
         SELECT
             id,
             ticker,
-            timestamp,
+            created_at,
             opinion_score,
             overextension,
             momentum_state,
@@ -42,7 +42,7 @@ async def get_conditions(ticker: str = "SPX", limit: int = 100, db=Depends(get_d
             version
         FROM market_conditions
         WHERE ticker = $1
-        ORDER BY timestamp DESC
+        ORDER BY created_at DESC
         LIMIT $2
     """
     conditions = await db.fetch(query, ticker, limit)

@@ -170,6 +170,16 @@ async def broadcast_replay_message(message: dict) -> None:
     await _broadcast(message)
 
 
+async def broadcast_json(data: dict) -> None:
+    """
+    Broadcast arbitrary JSON data to all WebSocket clients.
+
+    Use this for custom messages that don't fit the standard broadcast types.
+    The data dict should include a 'type' field for client-side routing.
+    """
+    await _broadcast(data)
+
+
 async def broadcast_positions_snapshot(db_pool, trading_engine) -> None:
     """
     Broadcast complete positions snapshot to all WebSocket clients.

@@ -102,12 +102,12 @@ async def reset_daily_data(timestamp: int, db=Depends(get_db), engine=Depends(ge
 
     prices_deleted = await db.execute("""
         DELETE FROM underlying_prices
-        WHERE DATE(timestamp AT TIME ZONE $1) = $2
+        WHERE DATE(created_at AT TIME ZONE $1) = $2
     """, str(tz), today)
 
     levels_deleted = await db.execute("""
         DELETE FROM levels
-        WHERE DATE(timestamp AT TIME ZONE $1) = $2
+        WHERE DATE(created_at AT TIME ZONE $1) = $2
     """, str(tz), today)
 
     reports_deleted = await db.execute("""

@@ -41,26 +41,26 @@ async def get_current_spx_price(db_pool, trading_engine) -> float:
     # Query both tables and get the most recent price
     result = await db_pool.fetchrow("""
         WITH latest_underlying AS (
-            SELECT price, timestamp, 'underlying_prices' as source
+            SELECT price, created_at as ts, 'underlying_prices' as source
             FROM underlying_prices
             WHERE ticker = 'SPX'
-            ORDER BY timestamp DESC
+            ORDER BY created_at DESC
             LIMIT 1
         ),
         latest_option AS (
-            SELECT underlying_price as price, timestamp, 'option_quotes' as source
+            SELECT underlying_price as price, quote_time as ts, 'option_quotes' as source
             FROM option_quotes
             WHERE symbol LIKE 'SPX%' OR symbol LIKE '$SPX%'
-            ORDER BY timestamp DESC
+            ORDER BY quote_time DESC
             LIMIT 1
         )
-        SELECT price, timestamp, source
+        SELECT price, ts, source
         FROM (
             SELECT * FROM latest_underlying
             UNION ALL
             SELECT * FROM latest_option
         ) combined
-        ORDER BY timestamp DESC
+        ORDER BY ts DESC
         LIMIT 1
     """)
 
@@ -140,7 +140,7 @@ async def get_reference_close_price(db_pool, ticker: str) -> Optional[float]:
         SELECT price
         FROM levels
         WHERE ticker = $1 AND name = $2
-        ORDER BY timestamp DESC
+        ORDER BY created_at DESC
         LIMIT 1
     """, ticker_clean, level_name)
 
@@ -167,7 +167,7 @@ async def get_ticker_price(db_pool, ticker: str) -> Optional[float]:
         SELECT price
         FROM underlying_prices
         WHERE ticker = $1
-        ORDER BY timestamp DESC
+        ORDER BY created_at DESC
         LIMIT 1
     """, ticker_clean)
 

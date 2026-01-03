@@ -39,17 +39,17 @@ async def get_available_dates(db_pool, tz, days: int = 60) -> dict:
     """
     dates = await db_pool.fetch("""
         SELECT
-            DATE(p.timestamp AT TIME ZONE $1) as date,
+            DATE(p.created_at AT TIME ZONE $1) as date,
             COUNT(DISTINCT a.id) as signal_count,
-            COUNT(DISTINCT p.timestamp) as price_count
+            COUNT(DISTINCT p.created_at) as price_count
         FROM underlying_prices p
         LEFT JOIN trade_alerts a
-            ON DATE(p.timestamp AT TIME ZONE $1) = DATE(a.created_at AT TIME ZONE $1)
+            ON DATE(p.created_at AT TIME ZONE $1) = DATE(a.created_at AT TIME ZONE $1)
             AND a.ticker = 'SPX'
         WHERE p.ticker = 'SPX'
-            AND p.timestamp >= NOW() - INTERVAL '1 day' * $2
-        GROUP BY DATE(p.timestamp AT TIME ZONE $1)
-        HAVING COUNT(DISTINCT p.timestamp) >= 10
+            AND p.created_at >= NOW() - INTERVAL '1 day' * $2
+        GROUP BY DATE(p.created_at AT TIME ZONE $1)
+        HAVING COUNT(DISTINCT p.created_at) >= 10
             AND COUNT(DISTINCT a.id) >= 1
         ORDER BY date DESC
     """, str(tz), days)
@@ -263,11 +263,11 @@ async def run_single_day(
 
     # Load price snapshots
     prices = await db_pool.fetch("""
-        SELECT price, timestamp
+        SELECT price, created_at as timestamp
         FROM underlying_prices
         WHERE ticker = 'SPX'
-          AND DATE(timestamp AT TIME ZONE $1) = $2
-        ORDER BY timestamp
+          AND DATE(created_at AT TIME ZONE $1) = $2
+        ORDER BY created_at
     """, str(tz), backtest_date)
 
     if not prices:
@@ -277,11 +277,11 @@ async def run_single_day(
     level_ticker = map_ticker_for_levels('SPX')
 
     all_levels = await db_pool.fetch("""
-        SELECT name, price, timestamp
+        SELECT name, price, created_at as timestamp
         FROM levels
         WHERE ticker = $1
-          AND DATE(timestamp AT TIME ZONE $2) = $3
-        ORDER BY timestamp
+          AND DATE(created_at AT TIME ZONE $2) = $3
+        ORDER BY created_at
     """, level_ticker, str(tz), backtest_date)
 
     # Load FVG zones
@@ -294,12 +294,12 @@ async def run_single_day(
             END as direction,
             top_price as top,
             bottom_price as bottom,
-            timestamp as created_at,
+            created_at,
             invalidated_at
         FROM zones
         WHERE ticker = $1
-          AND DATE(timestamp AT TIME ZONE $2) = $3
-        ORDER BY timestamp
+          AND DATE(created_at AT TIME ZONE $2) = $3
+        ORDER BY created_at
     """, level_ticker, str(tz), backtest_date)
 
     price_timeline = [(p["timestamp"], float(p["price"])) for p in prices]

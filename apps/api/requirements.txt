@@ -23,4 +23,8 @@ psycopg2-binary>=2.9.9
 
 # Testing
 pytest>=7.4.0
-pytest-asyncio>=0.21.0yfinance>=0.2.33
+pytest-asyncio>=0.21.0
+httpx>=0.25.0
+
+# Market data
+yfinance>=0.2.33

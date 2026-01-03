@@ -18,7 +18,7 @@ services:
     build:
       context: apps/theta-data-terminal
       dockerfile: Dockerfile
-    container_name: keryx-theta
+    container_name: theta-data-terminal
     ports:
       - "25510:25510"  # HTTP API
     environment:
@@ -36,7 +36,7 @@ services:
     build:
       context: ./apps/api
       dockerfile: Dockerfile
-    container_name: keryx-tts
+    container_name: keryx-api
     ports:
       - "8000:8000" # Webhook (TradingView) and Internal API
       - "8001:8001" # WebSocket for audio streaming
@@ -58,8 +58,6 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-#      theta-data-terminal:
-#        condition: service_healthy
     # Remove or comment out if you want to use the built image
     command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 

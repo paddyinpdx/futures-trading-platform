@@ -65,7 +65,7 @@ async def option_quotes_scheduler(
                 # Store in database
                 try:
                     await db_pool.execute("""
-                        INSERT INTO underlying_prices (timestamp, ticker, price, timeframe, source)
+                        INSERT INTO underlying_prices (created_at, ticker, price, timeframe, source)
                         VALUES (NOW(), $1, $2, $3, $4)
                     """, "SPX", current_price, None, "Schwab")
                 except Exception as db_err:
@@ -143,11 +143,11 @@ async def option_quotes_scheduler(
                                 try:
                                     await db_pool.execute("""
                                         INSERT INTO option_quotes (
-                                            timestamp, symbol, option_type, strike, underlying_price,
+                                            quote_time, symbol, option_type, strike, underlying_price,
                                             bid, ask, mid, last, delta, ticker, source
                                         )
                                         VALUES (NOW(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-                                        ON CONFLICT (timestamp, symbol) DO UPDATE SET
+                                        ON CONFLICT (quote_time, symbol) DO UPDATE SET
                                             bid = EXCLUDED.bid,
                                             ask = EXCLUDED.ask,
                                             mid = EXCLUDED.mid,

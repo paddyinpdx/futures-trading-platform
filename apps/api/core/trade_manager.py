@@ -51,7 +51,7 @@ class TradeManager:
         self.tz = pytz.timezone(config.get("timezone", "America/Los_Angeles"))
 
         # Multi-account configuration
-        from config_loader import TradingConfig
+        from utils.config import TradingConfig
         self.trading_config = TradingConfig(config)
 
         # Schwab clients for live data and orders (one per account)

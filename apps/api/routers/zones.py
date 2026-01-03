@@ -36,14 +36,22 @@ async def get_current_zones(
     param_idx = 2
 
     if start_date:
-        where_conditions.append(f"DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= ${param_idx}")
-        params.append(datetime.strptime(start_date, "%Y-%m-%d").date())
-        param_idx += 1
+        try:
+            parsed_start = datetime.strptime(start_date, "%Y-%m-%d").date()
+            where_conditions.append(f"DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= ${param_idx}")
+            params.append(parsed_start)
+            param_idx += 1
+        except ValueError:
+            return {"error": f"Invalid start_date format: {start_date}. Expected YYYY-MM-DD."}
 
     if end_date:
-        where_conditions.append(f"DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= ${param_idx}")
-        params.append(datetime.strptime(end_date, "%Y-%m-%d").date())
-        param_idx += 1
+        try:
+            parsed_end = datetime.strptime(end_date, "%Y-%m-%d").date()
+            where_conditions.append(f"DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= ${param_idx}")
+            params.append(parsed_end)
+            param_idx += 1
+        except ValueError:
+            return {"error": f"Invalid end_date format: {end_date}. Expected YYYY-MM-DD."}
 
     where_clause = " AND ".join(where_conditions)
 

@@ -242,9 +242,9 @@ async def handle_level_alert(
 
         # Store opening price in underlying_prices table (idempotent - ignore duplicates)
         await db_pool.execute("""
-            INSERT INTO underlying_prices (timestamp, ticker, price, timeframe, source)
+            INSERT INTO underlying_prices (created_at, ticker, price, timeframe, source)
             VALUES (NOW(), $1, $2, $3, $4)
-            ON CONFLICT (ticker, timestamp, source) DO NOTHING
+            ON CONFLICT (ticker, created_at, source) DO NOTHING
         """, ticker, open_price, None, "TV-OAG")
 
         # Update in-memory caches
@@ -272,7 +272,7 @@ async def handle_level_alert(
 
             # Store in database
             await db_pool.execute("""
-                INSERT INTO underlying_prices (timestamp, ticker, price, timeframe, source)
+                INSERT INTO underlying_prices (created_at, ticker, price, timeframe, source)
                 VALUES (NOW(), $1, $2, $3, $4)
             """, ticker, price, timeframe or None, "TV-PRICE")
 
