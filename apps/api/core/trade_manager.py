@@ -21,6 +21,8 @@ from utils.logger import log_info, log_debug, log_error, log_warning
 from core.signal_qualifier import SignalQualifier, get_latest_levels_async, get_active_fvg_zones, get_latest_market_conditions, map_ticker_for_levels
 from core.pnl_calculator import calculate_pnl, calculate_pnl_pct
 from core.exit_checker import check_exit_conditions
+from services.option_pricing import OptionPricingService
+from services.reporting import ReportingService
 
 
 class TradeManager:
@@ -70,6 +72,13 @@ class TradeManager:
         # Initialize signal qualifier (always enabled)
         qualifier_config = config.get("signal_qualification", {})
         self.qualifier = SignalQualifier(qualifier_config, self.tz)
+
+        # Initialize option pricing service
+        self.pricing_service = OptionPricingService(db_pool, schwab_clients)
+
+        # Initialize reporting service
+        timezone = config.get("timezone", "America/Los_Angeles")
+        self.reporting_service = ReportingService(db_pool, timezone, self.default_mode)
 
         data_source = "LIVE" if self.schwab_clients else "SIM"
         trading_mode = "REAL ORDERS" if self.live_trading else "SIMULATED"
@@ -138,7 +147,7 @@ class TradeManager:
         return list(self.modes.keys())
 
     # =========================================================================
-    # Option Quote Helpers (Live, Historical, or Simulated)
+    # Option Quote Helpers (delegated to OptionPricingService)
     # =========================================================================
 
     async def _get_historical_quote(
@@ -148,122 +157,9 @@ class TradeManager:
         option_type: str,
         timestamp: datetime
     ) -> OptionQuote:
-        """
-        Get historical option quote from option_quotes table.
-
-        Args:
-            underlying: Current SPX price
-            strike: Option strike
-            option_type: "call" or "put"
-            timestamp: Timestamp to query (from replay)
-
-        Returns:
-            OptionQuote from historical data
-
-        Raises:
-            ValueError: If no historical data found
-        """
-        # Query option_quotes table for closest match
-        # Use a small time window (±1 minute) and strike tolerance
-        time_window = timedelta(minutes=1)
-        strike_tolerance = Decimal("2.5")  # Allow ±2.5 strike difference
-
-        quote_data = await self.db.fetchrow("""
-            SELECT
-                strike, option_type, bid, ask, mid, last,
-                delta, gamma, theta, vega, iv, timestamp
-            FROM option_quotes
-            WHERE timestamp >= $1
-            AND timestamp <= $2
-            AND strike >= $3
-            AND strike <= $4
-            AND option_type = $5
-            ORDER BY
-                ABS(EXTRACT(EPOCH FROM (timestamp - $6))) ASC,
-                ABS(strike - $7) ASC
-            LIMIT 1
-        """,
-            timestamp - time_window,
-            timestamp + time_window,
-            strike - strike_tolerance,
-            strike + strike_tolerance,
-            option_type.upper(),
-            timestamp,
-            strike
-        )
-
-        if not quote_data:
-            # No historical data found - return graceful fallback with intrinsic value
-            log_warning(
-                f"No historical option data found for {option_type.upper()} {strike} "
-                f"at {timestamp.isoformat()}. Using intrinsic value fallback."
-            )
-
-            # Calculate intrinsic value as fallback
-            intrinsic = self._calc_intrinsic(underlying, strike, option_type)
-            # Use intrinsic as price (no extrinsic when data is missing)
-            price = max(intrinsic, Decimal("0.01"))  # Minimum $0.01
-
-            return OptionQuote(
-                option_type=option_type,
-                strike=strike,
-                underlying_price=underlying,
-                price=price,
-                intrinsic=intrinsic,
-                extrinsic=Decimal("0"),
-                delta=Decimal("0"),
-                gamma=None,
-                iv=None,
-                minutes_to_expiry=0
-            )
-
-        # Use mid price if available, otherwise average bid/ask
-        price = quote_data["mid"]
-        if price is None:
-            if quote_data["bid"] and quote_data["ask"]:
-                price = (Decimal(str(quote_data["bid"])) + Decimal(str(quote_data["ask"]))) / 2
-            elif quote_data["last"]:
-                price = Decimal(str(quote_data["last"]))
-            else:
-                # No valid price - use intrinsic as fallback
-                log_warning(
-                    f"No valid price data (mid/bid/ask/last) for {option_type.upper()} "
-                    f"{strike} at {timestamp.isoformat()}. Using intrinsic value."
-                )
-                intrinsic = self._calc_intrinsic(underlying, strike, option_type)
-                price = max(intrinsic, Decimal("0.01"))
-
-                return OptionQuote(
-                    option_type=option_type,
-                    strike=strike,
-                    underlying_price=underlying,
-                    price=price,
-                    intrinsic=intrinsic,
-                    extrinsic=Decimal("0"),
-                    delta=Decimal("0"),
-                    gamma=None,
-                    iv=None,
-                    minutes_to_expiry=0
-                )
-
-        price = Decimal(str(price))
-        intrinsic = self._calc_intrinsic(underlying, strike, option_type)
-        extrinsic = price - intrinsic
-
-        log_debug(f"Using HISTORICAL quote: {strike} {option_type} @ ${price:.2f} "
-                 f"(from {quote_data['timestamp'].isoformat()})")
-
-        return OptionQuote(
-            option_type=option_type,
-            strike=Decimal(str(quote_data["strike"])),
-            underlying_price=underlying,
-            price=price,
-            intrinsic=intrinsic,
-            extrinsic=extrinsic,
-            delta=Decimal(str(quote_data["delta"])) if quote_data["delta"] else Decimal("0"),
-            gamma=Decimal(str(quote_data["gamma"])) if quote_data["gamma"] else None,
-            iv=Decimal(str(quote_data["iv"])) if quote_data["iv"] else None,
-            minutes_to_expiry=0  # Not used for historical data
+        """Delegate to pricing service."""
+        return await self.pricing_service.get_historical_quote(
+            underlying, strike, option_type, timestamp
         )
 
     async def _get_option_quote(
@@ -276,59 +172,10 @@ class TradeManager:
         schwab_client=None,
         simulation_timestamp: datetime = None
     ) -> OptionQuote:
-        """
-        Get option quote from Schwab API or historical data.
-
-        Args:
-            underlying: Current SPX price
-            strike: Option strike
-            option_type: "call" or "put"
-            current_time: Current time for expiry calculation
-            option_symbol: Schwab option symbol (if available)
-            schwab_client: Schwab client to use for live quotes
-            simulation_timestamp: Timestamp for historical simulation (if in simulation mode)
-
-        Returns:
-            OptionQuote from live API or historical data
-
-        Raises:
-            ValueError: If no data available (no simulator fallback)
-        """
-        # Mode 1: Simulation with historical ThetaData
-        if simulation_timestamp:
-            return await self._get_historical_quote(underlying, strike, option_type, simulation_timestamp)
-
-        # Mode 2: Live trading with Schwab API
-        if schwab_client and option_symbol:
-            try:
-                quote = schwab_client.get_option_quote(option_symbol)
-
-                if quote and quote.mid:
-                    log_debug(f"Using LIVE quote: {strike} {option_type} @ ${quote.mid:.2f}")
-
-                    intrinsic = self._calc_intrinsic(underlying, strike, option_type)
-                    extrinsic = Decimal(str(quote.mid)) - intrinsic
-
-                    return OptionQuote(
-                        option_type=option_type,
-                        strike=strike,
-                        underlying_price=underlying,
-                        price=Decimal(str(quote.mid)),
-                        intrinsic=intrinsic,
-                        extrinsic=extrinsic,
-                        delta=Decimal(str(quote.delta)) if quote.delta else Decimal("0"),
-                        gamma=Decimal(str(quote.gamma)) if quote.gamma else None,
-                        iv=Decimal(str(quote.iv)) if quote.iv else None,
-                        minutes_to_expiry=0  # Not used for live quotes
-                    )
-            except Exception as e:
-                log_error(f"Live quote failed: {e}")
-                raise ValueError(f"Failed to get live quote for {option_type.upper()} {strike}: {e}")
-
-        # No fallback - error if no data source available
-        raise ValueError(
-            f"No price data available for {option_type.upper()} {strike}. "
-            f"Provide either simulation_timestamp (for historical) or schwab_client + option_symbol (for live)."
+        """Delegate to pricing service."""
+        return await self.pricing_service.get_option_quote(
+            underlying, strike, option_type, current_time,
+            option_symbol, schwab_client, simulation_timestamp
         )
 
     async def _get_atm_quote(
@@ -339,144 +186,19 @@ class TradeManager:
         schwab_client=None,
         simulation_timestamp: datetime = None
     ) -> tuple:
-        """
-        Get ATM quote from Schwab API or historical data.
-
-        Args:
-            underlying: Current underlying price
-            direction: 'bullish' (call) or 'bearish' (put)
-            current_time: Current time
-            schwab_client: Schwab client for live quotes
-            simulation_timestamp: Timestamp for historical data
-
-        Returns:
-            (OptionQuote, option_symbol) tuple
-
-        Raises:
-            ValueError: If no data available
-        """
-        option_type = "call" if direction == "bullish" else "put"
-        option_symbol = None
-
-        # Mode 1: Historical simulation - query ATM from option_quotes
-        if simulation_timestamp:
-            # Find strike closest to underlying with delta near 0.50
-            time_window = timedelta(minutes=1)
-
-            quote_data = await self.db.fetchrow("""
-                SELECT
-                    strike, option_type, bid, ask, mid, last,
-                    delta, gamma, theta, vega, iv, timestamp
-                FROM option_quotes
-                WHERE timestamp >= $1
-                AND timestamp <= $2
-                AND option_type = $3
-                AND ABS(delta - 0.5) < 0.15
-                ORDER BY
-                    ABS(EXTRACT(EPOCH FROM (timestamp - $4))) ASC,
-                    ABS(delta - 0.5) ASC,
-                    ABS(strike - $5) ASC
-                LIMIT 1
-            """,
-                simulation_timestamp - time_window,
-                simulation_timestamp + time_window,
-                option_type.upper(),
-                simulation_timestamp,
-                underlying
-            )
-
-            if not quote_data:
-                raise ValueError(
-                    f"No historical ATM {option_type.upper()} found near ${underlying} "
-                    f"at {simulation_timestamp.isoformat()}"
-                )
-
-            # Use mid price if available, otherwise average bid/ask
-            price = quote_data["mid"]
-            if price is None:
-                if quote_data["bid"] and quote_data["ask"]:
-                    price = (Decimal(str(quote_data["bid"])) + Decimal(str(quote_data["ask"]))) / 2
-                elif quote_data["last"]:
-                    price = Decimal(str(quote_data["last"]))
-                else:
-                    raise ValueError(f"No valid price data for ATM {option_type.upper()}")
-
-            price = Decimal(str(price))
-            strike = Decimal(str(quote_data["strike"]))
-            intrinsic = self._calc_intrinsic(underlying, strike, option_type)
-            extrinsic = price - intrinsic
-
-            log_debug(f"Using HISTORICAL ATM quote: {strike} {option_type} @ ${price:.2f}")
-
-            opt_quote = OptionQuote(
-                option_type=option_type,
-                strike=strike,
-                underlying_price=underlying,
-                price=price,
-                intrinsic=intrinsic,
-                extrinsic=extrinsic,
-                delta=Decimal(str(quote_data["delta"])) if quote_data["delta"] else Decimal("0.50"),
-                gamma=Decimal(str(quote_data["gamma"])) if quote_data["gamma"] else Decimal("0"),
-                iv=Decimal(str(quote_data["iv"])) if quote_data["iv"] else Decimal("0"),
-                minutes_to_expiry=0
-            )
-
-            return opt_quote, None
-
-        # Mode 2: Live trading with Schwab API
-        if schwab_client:
-            try:
-                # Get option by delta (0.50 for ATM)
-                symbol, quote = schwab_client.get_option_by_delta(
-                    direction=direction,
-                    target_delta=0.50,
-                    underlying_price=float(underlying)
-                )
-
-                if symbol and quote and quote.mid:
-                    log_debug(f"Using LIVE ATM quote: {quote.strike} {direction} @ ${quote.mid:.2f}")
-
-                    strike = Decimal(str(quote.strike))
-                    intrinsic = self._calc_intrinsic(underlying, strike, quote.option_type.lower())
-                    extrinsic = Decimal(str(quote.mid)) - intrinsic
-
-                    opt_quote = OptionQuote(
-                        option_type=quote.option_type.lower(),
-                        strike=strike,
-                        underlying_price=underlying,
-                        price=Decimal(str(quote.mid)),
-                        intrinsic=intrinsic,
-                        extrinsic=extrinsic,
-                        delta=Decimal(str(quote.delta)) if quote.delta else Decimal("0.50"),
-                        gamma=Decimal(str(quote.gamma)) if quote.gamma else Decimal("0"),
-                        iv=Decimal(str(quote.iv)) if quote.iv else Decimal("0"),
-                        minutes_to_expiry=0
-                    )
-
-                    return opt_quote, symbol
-
-            except Exception as e:
-                log_error(f"Live ATM quote failed: {e}")
-                raise ValueError(f"Failed to get live ATM {direction} quote: {e}")
-
-        # No fallback - error if no data source
-        raise ValueError(
-            f"No ATM quote available for {direction}. "
-            f"Provide either simulation_timestamp or schwab_client."
+        """Delegate to pricing service."""
+        return await self.pricing_service.get_atm_quote(
+            underlying, direction, current_time,
+            schwab_client, simulation_timestamp
         )
 
     def _calc_intrinsic(self, underlying, strike, option_type) -> Decimal:
-        """Calculate intrinsic value."""
-        underlying = Decimal(str(underlying))
-        strike = Decimal(str(strike))
-        if option_type == "call":
-            return max(Decimal("0"), underlying - strike)
-        else:
-            return max(Decimal("0"), strike - underlying)
+        """Delegate to pricing service."""
+        return self.pricing_service.calc_intrinsic(underlying, strike, option_type)
 
     def is_using_live_data(self) -> bool:
-        """Check if currently using live data."""
-        return len(self.schwab_clients) > 0
+        """Delegate to pricing service."""
+        return self.pricing_service.is_using_live_data()
 
     # =========================================================================
     # Database Operations
@@ -2046,178 +1768,25 @@ class TradeManager:
         return closed
 
     # =========================================================================
-    # Reporting
+    # Reporting (delegated to ReportingService)
     # =========================================================================
 
     async def generate_daily_report(self, report_date: date = None) -> dict:
-        """Generate daily trading report."""
-        if report_date is None:
-            report_date = date.today()
-
-        trades = await self.db.fetch("""
-                                     SELECT *
-                                     FROM trades
-                                     WHERE DATE(opened_at AT TIME ZONE $1) = $2
-                                       AND status = 'closed'
-                                     """, str(self.tz), report_date)
-
-        if not trades:
-            return {
-                "date": report_date.isoformat(),
-                "total_trades": 0,
-                "message": "No trades today"
-            }
-
-        # Categorize trades
-        wins = [t for t in trades if t["option_pnl_pct"] > 0]
-        breakevens = [t for t in trades if t["exit_reason"] == "breakeven"]
-        losses = [t for t in trades if t["option_pnl_pct"] <= 0 and t["exit_reason"] != "breakeven"]
-
-        # Count live vs demo trades
-        live_trades = [t for t in trades if t.get("live", False)]
-        demo_trades = [t for t in trades if not t.get("live", False)]
-
-        total_pnl_pct = sum(t["option_pnl_pct"] for t in trades)
-        total_pnl_dollars = sum(t["option_pnl_dollars"] for t in trades)
-
-        # Avg win/loss excludes breakevens
-        avg_win = sum(t["option_pnl_pct"] for t in wins) / len(wins) if wins else Decimal("0")
-        avg_loss = sum(t["option_pnl_pct"] for t in losses) / len(losses) if losses else Decimal("0")
-
-        # Profit factor based on wins vs actual losses
-        gross_wins = sum(t["option_pnl_pct"] for t in wins)
-        gross_losses = abs(sum(t["option_pnl_pct"] for t in losses))
-        profit_factor = round(float(gross_wins / gross_losses), 2) if gross_losses > 0 else 999.99
-
-        # Win rate excludes breakevens (wins / decisions that weren't scratched)
-        decisions = len(wins) + len(losses)
-        win_rate = round(100 * len(wins) / decisions) if decisions > 0 else 0
-
-        report = {
-            "date": report_date.isoformat(),
-            "total_trades": len(trades),
-            "live_trades": len(live_trades),
-            "demo_trades": len(demo_trades),
-            "wins": len(wins),
-            "losses": len(losses),
-            "breakevens": len(breakevens),
-            "total_pnl_pct": round(float(total_pnl_pct)),
-            "total_pnl_dollars": round(float(total_pnl_dollars)),
-            "win_rate": win_rate,
-            "avg_win_pct": round(float(avg_win)),
-            "avg_loss_pct": round(float(avg_loss)),
-            "profit_factor": profit_factor,
-            "largest_win_pct": round(float(max(t["option_pnl_pct"] for t in trades))),
-            "largest_loss_pct": round(float(min(t["option_pnl_pct"] for t in trades))),
-        }
-
-        await self.db.execute("""
-                              INSERT INTO daily_reports (report_date, total_trades, wins, losses, breakevens, win_rate,
-                                                         total_pnl_pct, total_pnl_dollars, avg_win_pct, avg_loss_pct,
-                                                         profit_factor, largest_win_pct, largest_loss_pct)
-                              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-                              ON CONFLICT (report_date) DO UPDATE SET total_trades      = $2,
-                                                                      wins              = $3,
-                                                                      losses            = $4,
-                                                                      breakevens        = $5,
-                                                                      win_rate          = $6,
-                                                                      total_pnl_pct     = $7,
-                                                                      total_pnl_dollars = $8,
-                                                                      avg_win_pct       = $9,
-                                                                      avg_loss_pct      = $10,
-                                                                      profit_factor     = $11,
-                                                                      largest_win_pct   = $12,
-                                                                      largest_loss_pct  = $13,
-                                                                      generated_at      = NOW()
-                              """,
-                              report_date,
-                              report["total_trades"],
-                              report["wins"],
-                              report["losses"],
-                              report["breakevens"],
-                              Decimal(str(report["win_rate"])),
-                              Decimal(str(report["total_pnl_pct"])),
-                              Decimal(str(report["total_pnl_dollars"])),
-                              Decimal(str(report["avg_win_pct"])),
-                              Decimal(str(report["avg_loss_pct"])),
-                              Decimal(str(report["profit_factor"])),
-                              Decimal(str(report["largest_win_pct"])),
-                              Decimal(str(report["largest_loss_pct"]))
-                              )
-
-        log_info(
-            f"Daily report: {report['total_trades']} trades, "
-            f"{report['win_rate']}% win rate, "
-            f"{report['breakevens']} break evens, "
-            f"${report['total_pnl_dollars']:+.2f} P&L"
-        )
-
-        return report
+        """Delegate to reporting service."""
+        return await self.reporting_service.generate_daily_report(report_date)
 
     # =========================================================================
-    # TTS Formatting
+    # TTS Formatting (delegated to ReportingService)
     # =========================================================================
 
     def format_report_for_tts(self, report: dict) -> str:
-        """Format daily report for TTS announcement."""
-        if report.get("total_trades", 0) == 0:
-            return "No trades completed today."
-
-        pnl_word = "profit" if report["total_pnl_dollars"] >= 0 else "loss"
-
-        be_text = f"{report['breakevens']} break even, " if report.get('breakevens', 0) > 0 else ""
-
-        return (
-            f"Daily summary. {report['total_trades']} trades. "
-            f"{report['wins']} wins, {report['losses']} losses, {be_text}"
-            f"{report['win_rate']:.0f} percent win rate. "
-            f"Total {pnl_word}: {abs(report['total_pnl_dollars']):.0f} dollars. "
-            f"Profit factor: {report['profit_factor']:.1f}."
-        )
+        """Delegate to reporting service."""
+        return self.reporting_service.format_report_for_tts(report)
 
     async def format_trade_open_for_tts(self, trade: dict) -> str:
-        """Format trade open for TTS announcement."""
-        mode = trade.get("management_mode", self.default_mode)
-
-        # Fetch confidence if this trade has a confidence_id
-        confidence_text = ""
-        if trade.get("confidence_id"):
-            confidence_row = await self.db.fetchrow("""
-                SELECT qualified_score FROM trade_alert_confidences WHERE id = $1
-            """, trade["confidence_id"])
-            if confidence_row:
-                confidence_text = f"Confidence {confidence_row['qualified_score']}. "
-
-        return (
-            f"Opened {trade['option_type']} at {trade['strike']:.0f} strike "
-            f"for {trade['entry_option_price']:.2f} dollars. "
-            f"{confidence_text}Mode {mode}."
-        )
+        """Delegate to reporting service."""
+        return await self.reporting_service.format_trade_open_for_tts(trade)
 
     def format_trade_close_for_tts(self, trade: dict) -> str:
-        """Format trade close for TTS announcement."""
-        pnl_word = "profit" if trade["option_pnl_dollars"] >= 0 else "loss"
-        reason_map = {
-            "target": "target hit",
-            "stop_loss": "stop loss",
-            "breakeven": "break even stop",
-            "trailing_stop": "trailing stop",
-            "eod_close": "end of day",
-            "eod_risk": "E O D risk close",
-            "settlement": "settlement",
-            "direction_change": "direction change",
-            "manual": "manually closed",
-            "spx_target": "S P X target hit",
-            "spx_stop": "S P X stop loss",
-            "spx_breakeven": "S P X break even stop",
-            "option_price_target": "option price target",
-            "option_price_stop": "option price stop"
-        }
-        reason_text = reason_map.get(trade["exit_reason"], trade["exit_reason"])
-
-        return (
-            f"Closed {trade['option_type']} at {trade['strike']:.0f}. "
-            f"{reason_text}. "
-            f"{abs(trade['option_pnl_pct']):.0f} percent {pnl_word}. "
-            f"{abs(trade['option_pnl_dollars']):.0f} dollars."
-        )
+        """Delegate to reporting service."""
+        return self.reporting_service.format_trade_close_for_tts(trade)

@@ -177,6 +177,25 @@ CREATE TABLE IF NOT EXISTS option_quotes (
     volume INTEGER,
     source VARCHAR(20) DEFAULT 'schwab'
 );
+
+-- Daily reports table
+CREATE TABLE IF NOT EXISTS daily_reports (
+    id SERIAL PRIMARY KEY,
+    report_date DATE NOT NULL UNIQUE,
+    total_trades INTEGER,
+    wins INTEGER,
+    losses INTEGER,
+    breakevens INTEGER DEFAULT 0,
+    win_rate NUMERIC(5,2),
+    total_pnl_pct NUMERIC(10,2),
+    total_pnl_dollars NUMERIC(10,2),
+    avg_win_pct NUMERIC(10,2),
+    avg_loss_pct NUMERIC(10,2),
+    profit_factor NUMERIC(10,2),
+    largest_win_pct NUMERIC(10,2),
+    largest_loss_pct NUMERIC(10,2),
+    generated_at TIMESTAMPTZ DEFAULT NOW()
+);
 """
 
 
