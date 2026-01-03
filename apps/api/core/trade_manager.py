@@ -23,6 +23,7 @@ from core.pnl_calculator import calculate_pnl, calculate_pnl_pct
 from core.exit_checker import check_exit_conditions, check_spx_price_exit, check_option_price_exit
 from services.option_pricing import OptionPricingService
 from services.reporting import ReportingService
+from repositories.alerts import AlertRepository
 
 
 class TradeManager:
@@ -79,6 +80,9 @@ class TradeManager:
         # Initialize reporting service
         timezone = config.get("timezone", "America/Los_Angeles")
         self.reporting_service = ReportingService(db_pool, timezone, self.default_mode)
+
+        # Initialize alert repository
+        self.alert_repo = AlertRepository(db_pool)
 
         data_source = "LIVE" if self.schwab_clients else "SIM"
         trading_mode = "REAL ORDERS" if self.live_trading else "SIMULATED"
@@ -201,82 +205,13 @@ class TradeManager:
         return self.pricing_service.is_using_live_data()
 
     # =========================================================================
-    # Database Operations
+    # Database Operations (delegated to AlertRepository)
     # =========================================================================
 
     async def store_trade_alert(self, alert: dict) -> UUID:
-        """
-        Store trade alert (actionable signal) with deduplication.
-
-        Args:
-            alert: dict with ticker, source, direction, confidence, price, message, icons, timestamp
-
-        Returns:
-            UUID of trade_alert record
-        """
-        ticker = alert.get("ticker")
-        message = alert.get("message", "")
-        price = Decimal(str(alert["price"])) if alert.get("price") else None
-        confidence = alert.get("confidence", 0)
-
-        # Parse custom timestamp if provided (ISO format string)
-        custom_timestamp = None
-        if alert.get("timestamp"):
-            from dateutil import parser as dt_parser
-            try:
-                custom_timestamp = dt_parser.parse(alert["timestamp"])
-                if custom_timestamp.tzinfo is None:
-                    custom_timestamp = self.tz.localize(custom_timestamp)
-            except Exception as e:
-                log_debug(f"Failed to parse custom timestamp: {e}")
-
-        # Check for recent duplicate (within last 60 seconds)
-        existing = await self.db.fetchrow("""
-            SELECT id
-            FROM trade_alerts
-            WHERE ticker = $1
-            AND price = $2
-            AND confidence = $3
-            AND created_at > NOW() - INTERVAL '60 seconds'
-            ORDER BY created_at DESC
-            LIMIT 1
-        """, ticker, price, confidence)
-
-        if existing:
-            log_debug(f"Duplicate trade alert detected, using existing ID: {existing['id']}")
-            return existing["id"]
-
-        # No recent duplicate found, insert new trade alert
-        if custom_timestamp:
-            row = await self.db.fetchrow("""
-                INSERT INTO trade_alerts (created_at, ticker, source, direction, confidence, price, message, icons)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-                RETURNING id
-            """,
-                custom_timestamp,
-                ticker,
-                alert.get("source", "REV"),
-                alert.get("direction"),
-                confidence,
-                price,
-                message,
-                alert.get("icons")
-            )
-        else:
-            row = await self.db.fetchrow("""
-                INSERT INTO trade_alerts (ticker, source, direction, confidence, price, message, icons)
-                VALUES ($1, $2, $3, $4, $5, $6, $7)
-                RETURNING id
-            """,
-                ticker,
-                alert.get("source", "REV"),
-                alert.get("direction"),
-                confidence,
-                price,
-                message,
-                alert.get("icons")
-            )
-        return row["id"]
+        """Delegate to alert repository."""
+        timezone = self.config.get("timezone", "America/Los_Angeles")
+        return await self.alert_repo.store_trade_alert(alert, timezone)
 
     async def store_level_alert(
         self,
@@ -290,42 +225,11 @@ class TradeManager:
         message: str,
         icons: str = None
     ) -> UUID:
-        """
-        Store level proximity alert.
-
-        Args:
-            ticker: Ticker symbol (SPX, MES1, etc.)
-            source: Source indicator (levels.pine, price.pine, etc.)
-            level_name: Level name (vwap, poc, settlement, etc.)
-            level_price: Price of the level
-            current_price: Current market price
-            distance: Distance from level in points
-            proximity_type: Type of proximity (near, cross, above, below)
-            message: Alert message for TTS
-            icons: Display icons
-
-        Returns:
-            UUID of level_alert record
-        """
-        row = await self.db.fetchrow("""
-            INSERT INTO level_alerts (
-                ticker, source, level_name, level_price, current_price,
-                distance, proximity_type, message, icons
-            )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-            RETURNING id
-        """,
-            ticker,
-            source,
-            level_name,
-            Decimal(str(level_price)),
-            Decimal(str(current_price)),
-            Decimal(str(distance)),
-            proximity_type,
-            message,
-            icons
+        """Delegate to alert repository."""
+        return await self.alert_repo.store_level_alert(
+            ticker, source, level_name, level_price, current_price,
+            distance, proximity_type, message, icons
         )
-        return row["id"]
 
     async def store_confidence(
         self,
@@ -333,135 +237,28 @@ class TradeManager:
         raw_score: int,
         qualification_result
     ) -> UUID:
-        """
-        Store confidence record with raw and qualified scores.
-
-        Args:
-            alert_id: Alert UUID
-            raw_score: Original confidence from indicator
-            qualification_result: SignalQualificationResult object
-
-        Returns:
-            UUID of created confidence record
-        """
-        import json
-
-        qualified_score = qualification_result.confidence
-
-        # Build qualification_details JSONB
-        details = {
-            "action": qualification_result.action,
-            "skip_reason": qualification_result.skip_reason,
-            "tags": qualification_result.tags,
-            "stop_loss_pct": float(qualification_result.stop_loss_pct) if qualification_result.stop_loss_pct else None,
-            "profit_target_pct": float(qualification_result.profit_target_pct) if qualification_result.profit_target_pct else None,
-            "nearest_support": qualification_result.nearest_support,
-            "nearest_resistance": qualification_result.nearest_resistance,
-            "confluence_count": qualification_result.confluence_count,
-            "directional_bias": qualification_result.directional_bias
-        }
-
-        # Extract flowchart trace if available
-        flowchart_trace = qualification_result.flowchart_trace
-
-        row = await self.db.fetchrow("""
-            INSERT INTO trade_alert_confidences (alert_id, raw_score, qualified_score, qualification_details, qualification_trace)
-            VALUES ($1, $2, $3, $4, $5)
-            RETURNING id
-        """, alert_id, raw_score, qualified_score, json.dumps(details), json.dumps(flowchart_trace) if flowchart_trace else None)
-
-        return row["id"]
+        """Delegate to alert repository."""
+        return await self.alert_repo.store_confidence(alert_id, raw_score, qualification_result)
 
     async def store_level(self, ticker: str, name: str, price: float, source: str = None, display_name: str = None, raw_message: str = None):
-        """Store a level snapshot only if value changed."""
-        last = await self.db.fetchrow("""
-            SELECT price FROM levels
-            WHERE ticker = $1 AND name = $2
-            ORDER BY created_at DESC LIMIT 1
-        """, ticker, name)
-
-        if last and float(last["price"]) == price:
-            return
-
-        await self.db.execute("""
-            INSERT INTO levels (ticker, name, price, source, display_name, raw_message)
-            VALUES ($1, $2, $3, $4, $5, $6)
-        """, ticker, name, Decimal(str(price)), source, display_name, raw_message)
-
+        """Delegate to alert repository."""
+        return await self.alert_repo.store_level(ticker, name, price, source, display_name, raw_message)
 
     async def store_zone(self, ticker: str, zone_type: str, top: float, bottom: float, source: str = None, raw_message: str = None):
-        """Store a new FVG zone if it doesn't already exist."""
-        if "bull" in zone_type:
-            zone_name = "demand"
-        elif "bear" in zone_type:
-            zone_name = "supply"
-        else:
-            zone_name = zone_type
-
-        existing = await self.db.fetchrow("""
-            SELECT id FROM zones
-            WHERE ticker = $1 AND name = $2
-              AND ABS(top_price - $3) < 0.25
-              AND ABS(bottom_price - $4) < 0.25
-              AND invalidated_at IS NULL
-        """, ticker, zone_name, top, bottom)
-
-        if existing:
-            return
-
-        await self.db.execute("""
-            INSERT INTO zones (ticker, name, top_price, bottom_price, raw_message)
-            VALUES ($1, $2, $3, $4, $5)
-        """, ticker, zone_name, Decimal(str(top)), Decimal(str(bottom)), raw_message)
+        """Delegate to alert repository."""
+        return await self.alert_repo.store_zone(ticker, zone_type, top, bottom, source, raw_message)
 
     async def check_zone_fills(self, ticker: str, price: float):
-        """Check if price has tapped any open zones and mark them filled."""
-        filled_zones = await self.db.fetch("""
-            UPDATE zones
-            SET invalidated_at = NOW()
-            WHERE ticker = $1
-              AND invalidated_at IS NULL
-              AND $2 BETWEEN bottom_price AND top_price
-            RETURNING *
-        """, ticker, Decimal(str(price)))
-
-        return [dict(z) for z in filled_zones]
+        """Delegate to alert repository."""
+        return await self.alert_repo.check_zone_fills(ticker, price)
 
     async def store_gap(self, ticker: str, distance: float, direction: str, fill_price: float, raw_message: str = None):
-        """Store gap information, clearing any previous unfilled gaps for this ticker."""
-        # Mark any existing unfilled gaps as filled (new RTH day started)
-        await self.db.execute("""
-            UPDATE gaps
-            SET filled_at = NOW()
-            WHERE ticker = $1 AND filled_at IS NULL
-        """, ticker)
-
-        # Insert new gap
-        await self.db.execute("""
-            INSERT INTO gaps (ticker, distance, direction, fill_price, raw_message)
-            VALUES ($1, $2, $3, $4, $5)
-        """, ticker, Decimal(str(distance)), direction, Decimal(str(fill_price)), raw_message)
-
-        log_info(f"Gap detected: {ticker} gap {direction} {distance:.2f} pts, fill @ {fill_price:.2f}")
+        """Delegate to alert repository."""
+        return await self.alert_repo.store_gap(ticker, distance, direction, fill_price, raw_message)
 
     async def check_gap_fill(self, ticker: str, price: float):
-        """Check if price has filled any open gaps and mark them filled."""
-        filled_gaps = await self.db.fetch("""
-            UPDATE gaps
-            SET filled_at = NOW()
-            WHERE ticker = $1
-              AND filled_at IS NULL
-              AND (
-                (direction = 'up' AND $2 <= fill_price) OR
-                (direction = 'down' AND $2 >= fill_price)
-              )
-            RETURNING *
-        """, ticker, Decimal(str(price)))
-
-        for gap in filled_gaps:
-            log_info(f"Gap filled: {ticker} {gap['direction']} gap of {gap['distance']:.2f} pts filled @ {price:.2f}")
-
-        return [dict(g) for g in filled_gaps]
+        """Delegate to alert repository."""
+        return await self.alert_repo.check_gap_fill(ticker, price)
 
     async def get_open_trades(self, ticker: str = None, include_live: bool = True) -> list:
         """
@@ -631,11 +428,8 @@ class TradeManager:
             # Store confidence record
             confidence_id = await self.store_confidence(alert_id, raw_confidence, qualification_result)
 
-            # Update trade_alert with confidence_id
-            await self.db.execute(
-                "UPDATE trade_alerts SET confidence_id = $1 WHERE id = $2",
-                confidence_id, alert_id
-            )
+            # Link trade_alert to confidence_id
+            await self.alert_repo.link_alert_to_confidence(alert_id, confidence_id)
 
             # Check if qualifier says skip
             if qualification_result.action == "skip":
