@@ -11,7 +11,8 @@ import pytz
 from fastapi import APIRouter, Depends
 
 from core.pnl_calculator import calculate_pnl
-from utils.dependencies import get_db, get_trading_engine, get_schwab_clients
+from repositories import Repositories
+from utils.dependencies import get_db, get_trading_engine, get_schwab_clients, get_repositories
 from utils.logger import log_warning
 from utils.prices import (
     get_current_spx_price,
@@ -195,31 +196,14 @@ async def get_open_positions(
 
 @router.get("/closed")
 async def get_closed_positions(
-    db=Depends(get_db),
     engine=Depends(get_trading_engine),
+    repos: Repositories = Depends(get_repositories),
 ):
     """Get closed positions from today."""
     # Get today's closed trades
     today_start = datetime.now(engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
 
-    closed_trades = await db.fetch("""
-        SELECT
-            t.id, t.opened_at, t.closed_at, t.ticker, t.schwab_account, t.direction, t.option_type,
-            t.strike, t.entry_price, t.exit_price, t.entry_option_price, t.exit_option_price,
-            t.entry_delta, t.entry_iv, t.entry_gamma, t.exit_iv, t.exit_gamma,
-            t.option_pnl_pct, t.option_pnl_dollars, t.exit_reason, t.management_mode,
-            t.live, t.tags, t.manual, t.breakeven_triggered,
-            t.peak_pnl_pct, t.max_drawdown_pct, t.price_source,
-            t.profit_target_pct, t.stop_loss_pct,
-            t.stop_loss_option_price, t.profit_target_option_price,
-            t.target_mode, t.spx_profit_target, t.spx_stop_loss, t.breakeven_mode, t.spx_breakeven_price,
-            c.raw_score, c.qualified_score, c.qualification_details
-        FROM trades t
-        LEFT JOIN trade_alert_confidences c ON t.confidence_id = c.id
-        WHERE t.status = 'closed'
-        AND t.closed_at >= $1
-        ORDER BY t.closed_at DESC
-    """, today_start)
+    closed_trades = await repos.trades.get_closed_trades_today(today_start)
 
     positions = []
     for trade in closed_trades:
@@ -272,8 +256,8 @@ async def get_closed_positions(
 @router.get("/history")
 async def get_position_history(
     date: str = None,
-    db=Depends(get_db),
     engine=Depends(get_trading_engine),
+    repos: Repositories = Depends(get_repositories),
 ):
     """
     Get historical closed positions by date.
@@ -297,22 +281,7 @@ async def get_position_history(
         date_end = datetime.now(engine.tz)
         date_start = date_end - timedelta(days=30)
 
-    closed_trades = await db.fetch("""
-        SELECT
-            t.id, t.opened_at, t.closed_at, t.ticker, t.schwab_account, t.direction, t.option_type,
-            t.strike, t.entry_price, t.exit_price, t.entry_option_price, t.exit_option_price,
-            t.entry_delta, t.entry_iv, t.entry_gamma, t.exit_iv, t.exit_gamma,
-            t.option_pnl_pct, t.option_pnl_dollars, t.exit_reason, t.management_mode,
-            t.live, t.tags, t.manual, t.breakeven_triggered,
-            t.peak_pnl_pct, t.max_drawdown_pct, t.price_source,
-            c.raw_score, c.qualified_score, c.qualification_details
-        FROM trades t
-        LEFT JOIN trade_alert_confidences c ON t.confidence_id = c.id
-        WHERE t.status = 'closed'
-        AND t.closed_at >= $1
-        AND t.closed_at <= $2
-        ORDER BY t.closed_at DESC
-    """, date_start, date_end)
+    closed_trades = await repos.trades.get_closed_trades_by_date_range(date_start, date_end)
 
     positions = []
     for trade in closed_trades:
@@ -368,6 +337,7 @@ async def get_positions_summary(
     db=Depends(get_db),
     engine=Depends(get_trading_engine),
     schwab_clients=Depends(get_schwab_clients),
+    repos: Repositories = Depends(get_repositories),
 ):
     """Get position summary stats for dashboard."""
     # Get current SPX price from Schwab (live data, not stale price_snapshots)
@@ -421,12 +391,7 @@ async def get_positions_summary(
 
     # Add P&L from closed trades today
     today_start = datetime.now(engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
-    closed_trades = await db.fetch("""
-        SELECT option_pnl_dollars
-        FROM trades
-        WHERE status = 'closed'
-        AND closed_at >= $1
-    """, today_start)
+    closed_trades = await repos.trades.get_today_closed_pnl(today_start)
 
     closed_count = len(closed_trades)
     for trade in closed_trades:

@@ -12,7 +12,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, HTTPException
 
-from utils.dependencies import get_trading_engine, get_db, get_tts, get_config, get_price_cache
+from repositories import Repositories
+from utils.dependencies import get_trading_engine, get_db, get_tts, get_config, get_price_cache, get_repositories
 from utils.logger import log_info, log_error
 from utils.broadcaster import broadcast_trade_update, broadcast_positions_snapshot
 from utils.speech import select_voice, select_icons, process_and_broadcast_alert
@@ -62,35 +63,35 @@ async def get_trades(engine=Depends(get_trading_engine)):
 
 
 @router.get("/pending")
-async def get_pending_trades(engine=Depends(get_trading_engine)):
+async def get_pending_trades(repos: Repositories = Depends(get_repositories)):
     """Get pending limit orders."""
-    pending = await engine.db.fetch("""
-        SELECT t.*, c.raw_score, c.qualified_score, c.qualification_details
-        FROM trades t
-        LEFT JOIN trade_alert_confidences c ON t.confidence_id = c.id
-        WHERE t.status = 'pending'
-        ORDER BY t.opened_at DESC
-    """)
-    return {"pending_trades": [dict(t) for t in pending], "count": len(pending)}
+    pending = await repos.trades.get_pending_trades()
+    return {"pending_trades": pending, "count": len(pending)}
 
 
 @router.post("/{trade_id}/cancel")
-async def cancel_pending_trade(trade_id: str, db=Depends(get_db)):
+async def cancel_pending_trade(
+    trade_id: str,
+    db=Depends(get_db),
+    repos: Repositories = Depends(get_repositories)
+):
     """Cancel a pending limit order."""
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade(db, trade_uuid, required_status="pending")
 
-    await db.execute(
-        "UPDATE trades SET status = 'cancelled', closed_at = NOW() WHERE id = $1",
-        trade_uuid
-    )
+    await repos.trades.cancel_trade(trade_uuid)
 
     log_info(f"Cancelled pending {trade['direction']} order at ${float(trade['limit_price']):.2f}")
     return {"status": "ok", "message": "Pending order cancelled"}
 
 
 @router.patch("/{trade_id}/stop-loss")
-async def update_trade_stop_loss(trade_id: str, request: Request, db=Depends(get_db)):
+async def update_trade_stop_loss(
+    trade_id: str,
+    request: Request,
+    db=Depends(get_db),
+    repos: Repositories = Depends(get_repositories)
+):
     """Update stop loss percentage. Body: {"stop_loss_pct": 35}"""
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade(db, trade_uuid, required_status="open")
@@ -98,11 +99,8 @@ async def update_trade_stop_loss(trade_id: str, request: Request, db=Depends(get
     data = await request.json()
     new_value = parse_float(data.get("stop_loss_pct"), "stop_loss_pct", min_val=5, max_val=100)
 
-    await update_trade_and_broadcast(
-        db, trade_uuid,
-        "UPDATE trades SET stop_loss_pct = $1, breakeven_triggered = false WHERE id = $2",
-        new_value
-    )
+    updated = await repos.trades.update_trade_stop_loss(trade_uuid, new_value)
+    await broadcast_trade_update(updated)
 
     log_info(f"Trade {trade_id} stop loss changed to {new_value}%")
     return {
@@ -114,7 +112,12 @@ async def update_trade_stop_loss(trade_id: str, request: Request, db=Depends(get
 
 
 @router.patch("/{trade_id}/profit-target")
-async def update_trade_profit_target(trade_id: str, request: Request, db=Depends(get_db)):
+async def update_trade_profit_target(
+    trade_id: str,
+    request: Request,
+    db=Depends(get_db),
+    repos: Repositories = Depends(get_repositories)
+):
     """Update profit target percentage. Body: {"profit_target_pct": 50}"""
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade(db, trade_uuid, required_status="open")
@@ -122,11 +125,8 @@ async def update_trade_profit_target(trade_id: str, request: Request, db=Depends
     data = await request.json()
     new_value = parse_float(data.get("profit_target_pct"), "profit_target_pct", min_val=10, max_val=500)
 
-    await update_trade_and_broadcast(
-        db, trade_uuid,
-        "UPDATE trades SET profit_target_pct = $1 WHERE id = $2",
-        new_value
-    )
+    updated = await repos.trades.update_trade_profit_target(trade_uuid, new_value)
+    await broadcast_trade_update(updated)
 
     log_info(f"Trade {trade_id} profit target changed to {new_value}%")
     return {
@@ -138,7 +138,12 @@ async def update_trade_profit_target(trade_id: str, request: Request, db=Depends
 
 
 @router.patch("/{trade_id}/spx-profit-target")
-async def update_trade_spx_profit_target(trade_id: str, request: Request, db=Depends(get_db)):
+async def update_trade_spx_profit_target(
+    trade_id: str,
+    request: Request,
+    db=Depends(get_db),
+    repos: Repositories = Depends(get_repositories)
+):
     """Update SPX price profit target. Body: {"spx_profit_target": 6050.00}"""
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade(db, trade_uuid, required_status="open")
@@ -146,11 +151,8 @@ async def update_trade_spx_profit_target(trade_id: str, request: Request, db=Dep
     data = await request.json()
     new_value = parse_decimal(data.get("spx_profit_target"), "spx_profit_target")
 
-    await update_trade_and_broadcast(
-        db, trade_uuid,
-        "UPDATE trades SET spx_profit_target = $1, target_mode = 'spx_level' WHERE id = $2",
-        new_value
-    )
+    updated = await repos.trades.update_trade_spx_profit_target(trade_uuid, new_value)
+    await broadcast_trade_update(updated)
 
     log_info(f"Trade {trade_id} SPX profit target set to {new_value}")
     return {
@@ -163,7 +165,12 @@ async def update_trade_spx_profit_target(trade_id: str, request: Request, db=Dep
 
 
 @router.patch("/{trade_id}/spx-stop-loss")
-async def update_trade_spx_stop_loss(trade_id: str, request: Request, db=Depends(get_db)):
+async def update_trade_spx_stop_loss(
+    trade_id: str,
+    request: Request,
+    db=Depends(get_db),
+    repos: Repositories = Depends(get_repositories)
+):
     """Update SPX price stop loss. Body: {"spx_stop_loss": 6000.00}"""
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade(db, trade_uuid, required_status="open")
@@ -171,11 +178,8 @@ async def update_trade_spx_stop_loss(trade_id: str, request: Request, db=Depends
     data = await request.json()
     new_value = parse_decimal(data.get("spx_stop_loss"), "spx_stop_loss")
 
-    await update_trade_and_broadcast(
-        db, trade_uuid,
-        "UPDATE trades SET spx_stop_loss = $1, breakeven_triggered = false WHERE id = $2",
-        new_value
-    )
+    updated = await repos.trades.update_trade_spx_stop_loss(trade_uuid, new_value)
+    await broadcast_trade_update(updated)
 
     log_info(f"Trade {trade_id} SPX stop loss set to {new_value}")
     return {
@@ -187,7 +191,12 @@ async def update_trade_spx_stop_loss(trade_id: str, request: Request, db=Depends
 
 
 @router.patch("/{trade_id}/option-price-stop")
-async def update_trade_option_price_stop(trade_id: str, request: Request, db=Depends(get_db)):
+async def update_trade_option_price_stop(
+    trade_id: str,
+    request: Request,
+    db=Depends(get_db),
+    repos: Repositories = Depends(get_repositories)
+):
     """Update option price stop. Body: {"option_price_stop": 1.50}"""
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade(db, trade_uuid, required_status="open")
@@ -195,11 +204,8 @@ async def update_trade_option_price_stop(trade_id: str, request: Request, db=Dep
     data = await request.json()
     new_value = parse_decimal(data.get("option_price_stop"), "option_price_stop", min_val=0.01)
 
-    await update_trade_and_broadcast(
-        db, trade_uuid,
-        "UPDATE trades SET option_price_stop = $1, breakeven_triggered = false WHERE id = $2",
-        new_value
-    )
+    updated = await repos.trades.update_trade_option_price_stop(trade_uuid, new_value)
+    await broadcast_trade_update(updated)
 
     log_info(f"Trade {trade_id} option price stop set to ${new_value}")
     return {
@@ -211,7 +217,12 @@ async def update_trade_option_price_stop(trade_id: str, request: Request, db=Dep
 
 
 @router.patch("/{trade_id}/option-price-target")
-async def update_trade_option_price_target(trade_id: str, request: Request, db=Depends(get_db)):
+async def update_trade_option_price_target(
+    trade_id: str,
+    request: Request,
+    db=Depends(get_db),
+    repos: Repositories = Depends(get_repositories)
+):
     """Update option price target. Body: {"option_price_target": 5.00}"""
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade(db, trade_uuid, required_status="open")
@@ -219,11 +230,8 @@ async def update_trade_option_price_target(trade_id: str, request: Request, db=D
     data = await request.json()
     new_value = parse_decimal(data.get("option_price_target"), "option_price_target", min_val=0.01)
 
-    await update_trade_and_broadcast(
-        db, trade_uuid,
-        "UPDATE trades SET option_price_target = $1, target_mode = 'option_price' WHERE id = $2",
-        new_value
-    )
+    updated = await repos.trades.update_trade_option_price_target(trade_uuid, new_value)
+    await broadcast_trade_update(updated)
 
     log_info(f"Trade {trade_id} option price target set to ${new_value}")
     return {
@@ -606,8 +614,8 @@ async def update_trade_mode(
     trade_id: str,
     request: Request,
     db=Depends(get_db),
-    engine=Depends(get_trading_engine),
-    config=Depends(get_config)
+    config=Depends(get_config),
+    repos: Repositories = Depends(get_repositories)
 ):
     """
     Change management mode of an open trade.
@@ -630,16 +638,10 @@ async def update_trade_mode(
     trade = await get_trade(db, trade_uuid, required_status="open")
 
     # Update mode
-    await db.execute(
-        "UPDATE trades SET management_mode = $1 WHERE id = $2",
-        new_mode, trade_uuid
-    )
+    updated = await repos.trades.update_trade_mode(trade_uuid, new_mode)
+    await broadcast_trade_update(updated)
 
     log_info(f"Trade {trade_id} mode changed to {new_mode}")
-
-    # Fetch updated trade and broadcast
-    updated_trade = await db.fetchrow("SELECT * FROM trades WHERE id = $1", trade_uuid)
-    await broadcast_trade_update(dict(updated_trade))
 
     return {
         "status": "ok",

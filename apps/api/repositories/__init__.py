@@ -16,6 +16,8 @@ from .base import BaseRepository
 from .levels import LevelRepository
 from .zones import ZoneRepository
 from .gaps import GapRepository
+from .alerts import AlertRepository
+from .trades import TradeRepository
 
 
 class Repositories:
@@ -26,6 +28,8 @@ class Repositories:
         self._levels = None
         self._zones = None
         self._gaps = None
+        self._alerts = None
+        self._trades = None
 
     @property
     def levels(self) -> LevelRepository:
@@ -44,6 +48,18 @@ class Repositories:
         if self._gaps is None:
             self._gaps = GapRepository(self.db)
         return self._gaps
+
+    @property
+    def alerts(self) -> AlertRepository:
+        if self._alerts is None:
+            self._alerts = AlertRepository(self.db)
+        return self._alerts
+
+    @property
+    def trades(self) -> TradeRepository:
+        if self._trades is None:
+            self._trades = TradeRepository(self.db)
+        return self._trades
 
     @classmethod
     def create(cls, db) -> "Repositories":

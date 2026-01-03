@@ -67,8 +67,8 @@ CREATE TABLE IF NOT EXISTS trade_alerts (
     traded BOOLEAN DEFAULT FALSE
 );
 
--- Confidences table
-CREATE TABLE IF NOT EXISTS confidences (
+-- Trade alert confidences table
+CREATE TABLE IF NOT EXISTS trade_alert_confidences (
     id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
     alert_id UUID NOT NULL,
     raw_score INTEGER NOT NULL,
@@ -76,6 +76,21 @@ CREATE TABLE IF NOT EXISTS confidences (
     qualification_details JSONB,
     created_at TIMESTAMPTZ DEFAULT NOW() NOT NULL,
     qualification_trace JSONB
+);
+
+-- Level alerts table
+CREATE TABLE IF NOT EXISTS level_alerts (
+    id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+    created_at TIMESTAMPTZ DEFAULT NOW() NOT NULL,
+    ticker VARCHAR(10) NOT NULL,
+    source VARCHAR(50) NOT NULL,
+    level_name VARCHAR(50) NOT NULL,
+    level_price NUMERIC(10,2) NOT NULL,
+    current_price NUMERIC(10,2) NOT NULL,
+    distance NUMERIC(10,2) NOT NULL,
+    proximity_type VARCHAR(20) NOT NULL,
+    message TEXT NOT NULL,
+    icons VARCHAR(10)
 );
 
 -- Trades table
@@ -109,11 +124,25 @@ CREATE TABLE IF NOT EXISTS trades (
     option_symbol VARCHAR(50),
     entry_order_id VARCHAR(50),
     exit_order_id VARCHAR(50),
-    is_live BOOLEAN DEFAULT FALSE,
+    live BOOLEAN DEFAULT FALSE,
     price_source VARCHAR(20) DEFAULT 'live',
     schwab_account VARCHAR(50) NOT NULL,
     config_snapshot JSONB,
-    confidence_id UUID
+    confidence_id UUID,
+    entry_iv NUMERIC(6,3),
+    entry_gamma NUMERIC(8,5),
+    exit_iv NUMERIC(6,3),
+    exit_gamma NUMERIC(8,5),
+    target_mode VARCHAR(20) DEFAULT 'option_pct',
+    spx_profit_target NUMERIC(10,2),
+    spx_stop_loss NUMERIC(10,2),
+    breakeven_mode VARCHAR(20) DEFAULT 'option_pct',
+    spx_breakeven_price NUMERIC(10,2),
+    manual BOOLEAN DEFAULT FALSE,
+    entry_price_mode VARCHAR(20) DEFAULT 'market',
+    limit_price NUMERIC(10,2),
+    stop_loss_option_price NUMERIC(10,2),
+    profit_target_option_price NUMERIC(10,2)
 );
 
 -- Underlying prices table

@@ -7,9 +7,27 @@ Handles alert queries, indicator versions, and skipped signals.
 from datetime import datetime
 from fastapi import APIRouter, Depends
 
-from utils.dependencies import get_db
+from repositories import Repositories
+from utils.dependencies import get_repositories
 
 router = APIRouter(prefix="/alerts", tags=["Alerts"])
+
+
+def _format_trade_alert(alert: dict) -> dict:
+    """Format a trade alert for frontend compatibility."""
+    alert_dict = dict(alert)
+    # Map 'traded' to 'has_trade' for frontend compatibility
+    if 'traded' in alert_dict:
+        alert_dict['has_trade'] = alert_dict.pop('traded')
+    alert_dict['alert_type'] = 'trade'
+    return alert_dict
+
+
+def _format_level_alert(alert: dict) -> dict:
+    """Format a level alert for frontend compatibility."""
+    alert_dict = dict(alert)
+    alert_dict['alert_type'] = 'level'
+    return alert_dict
 
 
 @router.get("")
@@ -19,7 +37,7 @@ async def get_alerts(
     alert_type: str = "trade",
     start_date: str = None,
     end_date: str = None,
-    db=Depends(get_db)
+    repos: Repositories = Depends(get_repositories)
 ):
     """
     Get recent alerts with optional filtering.
@@ -31,88 +49,45 @@ async def get_alerts(
         start_date: Filter alerts from this date (YYYY-MM-DD) in PT timezone
         end_date: Filter alerts to this date (YYYY-MM-DD) in PT timezone
     """
-    # Build WHERE clause conditions
-    where_conditions = []
-    params = []
-    param_idx = 1
+    # Parse dates if provided
+    parsed_start = None
+    parsed_end = None
 
     if start_date:
-        where_conditions.append(f"DATE(a.created_at AT TIME ZONE 'America/Los_Angeles') >= ${param_idx}")
-        params.append(datetime.strptime(start_date, "%Y-%m-%d").date())
-        param_idx += 1
+        try:
+            parsed_start = datetime.strptime(start_date, "%Y-%m-%d").date()
+        except ValueError:
+            return {"error": f"Invalid start_date format: {start_date}. Expected YYYY-MM-DD."}
 
     if end_date:
-        where_conditions.append(f"DATE(a.created_at AT TIME ZONE 'America/Los_Angeles') <= ${param_idx}")
-        params.append(datetime.strptime(end_date, "%Y-%m-%d").date())
-        param_idx += 1
-
-    where_clause = f"WHERE {' AND '.join(where_conditions)}" if where_conditions else ""
+        try:
+            parsed_end = datetime.strptime(end_date, "%Y-%m-%d").date()
+        except ValueError:
+            return {"error": f"Invalid end_date format: {end_date}. Expected YYYY-MM-DD."}
 
     if alert_type == "level":
-        # Query level_alerts (informational proximity alerts)
-        query = f"""
-            SELECT
-                a.id,
-                a.created_at as timestamp,
-                a.ticker,
-                a.source,
-                a.level_name,
-                a.level_price,
-                a.current_price,
-                a.distance,
-                a.proximity_type,
-                a.message,
-                a.icons
-            FROM level_alerts a
-            {where_clause}
-            ORDER BY a.created_at DESC
-            LIMIT ${param_idx} OFFSET ${param_idx + 1}
-        """
+        alerts = await repos.alerts.get_level_alerts(
+            start_date=parsed_start,
+            end_date=parsed_end,
+            limit=limit,
+            offset=offset
+        )
+        return [_format_level_alert(a) for a in alerts]
     else:
-        # Query trade_alerts (actionable signals) with confidence details
-        query = f"""
-            SELECT
-                a.id,
-                a.created_at as timestamp,
-                a.ticker,
-                a.source,
-                a.direction,
-                a.confidence as raw_confidence,
-                a.price,
-                a.message,
-                a.icons,
-                a.traded,
-                c.raw_score,
-                c.qualified_score,
-                c.qualification_details,
-                a.confidence_id
-            FROM trade_alerts a
-            LEFT JOIN trade_alert_confidences c ON a.confidence_id = c.id
-            {where_clause}
-            ORDER BY a.created_at DESC
-            LIMIT ${param_idx} OFFSET ${param_idx + 1}
-        """
-
-    params.extend([limit, offset])
-
-    alerts = await db.fetch(query, *params)
-
-    # Format response, mapping database field names to frontend expectations
-    result = []
-    for alert in alerts:
-        alert_dict = dict(alert)
-        # Map 'traded' to 'has_trade' for frontend compatibility
-        if 'traded' in alert_dict:
-            alert_dict['has_trade'] = alert_dict.pop('traded')
-        # Add alert_type field to identify the type of alert
-        alert_dict['alert_type'] = alert_type
-        result.append(alert_dict)
-
-    return result
+        alerts = await repos.alerts.get_trade_alerts(
+            start_date=parsed_start,
+            end_date=parsed_end,
+            limit=limit,
+            offset=offset
+        )
+        return [_format_trade_alert(a) for a in alerts]
 
 
 @router.get("/indicator-versions")
-async def get_indicator_versions(source: str = "REV", db=Depends(get_db)):
+async def get_indicator_versions(
+    source: str = "REV",
+    repos: Repositories = Depends(get_repositories)
+):
     """
     Get alert counts by source.
 
@@ -122,17 +97,7 @@ async def get_indicator_versions(source: str = "REV", db=Depends(get_db)):
     Returns:
         List with source and count
     """
-    query = """
-        SELECT
-            source,
-            COUNT(*) as count
-        FROM trade_alerts
-        WHERE source = $1
-        GROUP BY source
-    """
-
-    versions = await db.fetch(query, source)
-    return [dict(v) for v in versions]
+    return await repos.alerts.get_indicator_versions(source)
 
 
 # Signals endpoints - closely related to alerts
@@ -140,7 +105,11 @@ signals_router = APIRouter(prefix="/signals", tags=["Signals"])
 
 
 @signals_router.get("/skipped")
-async def get_skipped_signals(limit: int = 100, offset: int = 0, db=Depends(get_db)):
+async def get_skipped_signals(
+    limit: int = 100,
+    offset: int = 0,
+    repos: Repositories = Depends(get_repositories)
+):
     """
     Get signals that were skipped by signal qualification.
 
@@ -154,29 +123,8 @@ async def get_skipped_signals(limit: int = 100, offset: int = 0, db=Depends(get_
     Returns:
         List of skipped signals with qualification details
     """
-    query = """
-        SELECT
-            a.id,
-            a.created_at as timestamp,
-            a.ticker,
-            a.source,
-            a.message,
-            a.direction,
-            a.price,
-            c.raw_score,
-            c.qualified_score,
-            c.qualification_details,
-            c.created_at as qualification_timestamp
-        FROM trade_alerts a
-        INNER JOIN trade_alert_confidences c ON a.confidence_id = c.id
-        WHERE c.qualification_details->>'action' = 'skip'
-        ORDER BY a.created_at DESC
-        LIMIT $1 OFFSET $2
-    """
-
-    skipped = await db.fetch(query, limit, offset)
-
+    skipped = await repos.alerts.get_skipped_signals(limit, offset)
     return {
-        "skipped_signals": [dict(s) for s in skipped],
+        "skipped_signals": skipped,
         "count": len(skipped)
     }
