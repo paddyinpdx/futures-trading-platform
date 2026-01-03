@@ -1,15 +1,14 @@
 """
 Levels Router
 
-Handles key levels and zones queries.
+Handles key levels queries (static and dynamic price levels).
 """
 
-from datetime import datetime
 from fastapi import APIRouter, Depends
 
 from utils.dependencies import get_db
 
-router = APIRouter(tags=["Levels"])
+router = APIRouter(prefix="/levels", tags=["Levels"])
 
 
 def normalize_ticker(ticker: str) -> str:
@@ -17,7 +16,7 @@ def normalize_ticker(ticker: str) -> str:
     return ticker.replace("!", "")
 
 
-@router.get("/levels/current")
+@router.get("/current")
 async def get_current_levels(ticker: str = "SPX", db=Depends(get_db)):
     """
     Get the most recent value for each level for a given ticker.
@@ -54,49 +53,3 @@ async def get_current_levels(ticker: str = "SPX", db=Depends(get_db)):
         result.append(level_dict)
 
     return result
-
-
-@router.get("/zones/current")
-async def get_current_zones(
-    ticker: str = "SPX",
-    start_date: str = None,
-    end_date: str = None,
-    db=Depends(get_db)
-):
-    """
-    Get zones for a given ticker that haven't been invalidated.
-    Optionally filter by date range in PT timezone.
-    """
-    ticker = normalize_ticker(ticker)
-
-    # Build WHERE clause
-    where_conditions = ["ticker = $1", "invalidated_at IS NULL"]
-    params = [ticker]
-    param_idx = 2
-
-    if start_date:
-        where_conditions.append(f"DATE(timestamp AT TIME ZONE 'America/Los_Angeles') >= ${param_idx}")
-        params.append(datetime.strptime(start_date, "%Y-%m-%d").date())
-        param_idx += 1
-
-    if end_date:
-        where_conditions.append(f"DATE(timestamp AT TIME ZONE 'America/Los_Angeles') <= ${param_idx}")
-        params.append(datetime.strptime(end_date, "%Y-%m-%d").date())
-        param_idx += 1
-
-    where_clause = " AND ".join(where_conditions)
-
-    query = f"""
-        SELECT
-            name as zone_type,
-            name as direction,
-            top_price as top,
-            bottom_price as bottom,
-            timestamp,
-            'zones' as source
-        FROM zones
-        WHERE {where_clause}
-        ORDER BY timestamp DESC
-    """
-    zones = await db.fetch(query, *params)
-    return [dict(z) for z in zones]

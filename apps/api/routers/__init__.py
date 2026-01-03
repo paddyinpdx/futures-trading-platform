@@ -8,7 +8,9 @@ Current routers:
 - trading: Trade CRUD operations, manual trades, close operations
 - alerts: Alert queries and indicator versions
 - signals: Skipped signals
-- levels: Key levels and zones
+- levels: Key levels (static and dynamic price levels)
+- zones: FVG zones
+- gaps: Open and Gap data
 - conditions: Market conditions
 - options: Option quotes
 - accounts: Trading accounts
@@ -25,6 +27,8 @@ from .settings import router as settings_router
 from .trading import router as trading_router
 from .alerts import router as alerts_router, signals_router
 from .levels import router as levels_router
+from .zones import router as zones_router
+from .gaps import router as gaps_router
 from .conditions import router as conditions_router
 from .options import router as options_router
 from .accounts import router as accounts_router
@@ -42,6 +46,8 @@ __all__ = [
     'alerts_router',
     'signals_router',
     'levels_router',
+    'zones_router',
+    'gaps_router',
     'conditions_router',
     'options_router',
     'accounts_router',
