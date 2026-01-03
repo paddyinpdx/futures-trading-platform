@@ -20,7 +20,7 @@ from options.types import OptionQuote
 from utils.logger import log_info, log_debug, log_error, log_warning
 from core.signal_qualifier import SignalQualifier, get_latest_levels_async, get_active_fvg_zones, get_latest_market_conditions, map_ticker_for_levels
 from core.pnl_calculator import calculate_pnl, calculate_pnl_pct
-from core.exit_checker import check_exit_conditions
+from core.exit_checker import check_exit_conditions, check_spx_price_exit, check_option_price_exit
 from services.option_pricing import OptionPricingService
 from services.reporting import ReportingService
 
@@ -502,7 +502,7 @@ class TradeManager:
         return True
 
     # =========================================================================
-    # Trade Management
+    # Trade Management (exit checking delegated to core.exit_checker)
     # =========================================================================
 
     def _check_spx_price_exit(
@@ -513,18 +513,8 @@ class TradeManager:
         peak_pnl_pct: float,
         minutes_to_close: float,
         mode_config: dict
-    ) -> dict:
-        """
-        Check exit using SPX price levels (direction-aware).
-
-        Call (bullish): profit when SPX >= target, stop when SPX <= stop
-        Put (bearish): profit when SPX <= target, stop when SPX >= stop
-
-        Returns:
-            dict with keys: should_exit, exit_reason, breakeven_just_triggered, effective_stop
-        """
-        from exit_checker import ExitCheckResult
-
+    ):
+        """Delegate to exit_checker.check_spx_price_exit."""
         option_type = trade["option_type"]
         spx_profit_target = float(trade["spx_profit_target"]) if trade.get("spx_profit_target") else None
         spx_stop_loss = float(trade["spx_stop_loss"]) if trade.get("spx_stop_loss") else None
@@ -532,77 +522,32 @@ class TradeManager:
         breakeven_mode = trade.get("breakeven_mode", "option_pct")
         spx_breakeven_price = float(trade["spx_breakeven_price"]) if trade.get("spx_breakeven_price") else None
 
-        log_debug(f"SPX exit check: {option_type.upper()} @ SPX {current_spx_price:.2f}, stop={spx_stop_loss}, target={spx_profit_target}, BE={breakeven_triggered}")
+        log_debug(f"SPX exit check: {option_type.upper()} @ SPX {current_spx_price:.2f}, "
+                 f"stop={spx_stop_loss}, target={spx_profit_target}, BE={breakeven_triggered}")
 
-        # Check breakeven trigger (can be % or SPX price)
-        breakeven_just_triggered = False
-        if not breakeven_triggered:
-            be_config = mode_config.get("breakeven", {})
-            if be_config.get("enabled"):
-                if breakeven_mode == "spx_price" and spx_breakeven_price:
-                    # SPX price-based breakeven
-                    if option_type == "call":
-                        breakeven_just_triggered = current_spx_price >= spx_breakeven_price
-                    else:
-                        breakeven_just_triggered = current_spx_price <= spx_breakeven_price
-                else:
-                    # % based breakeven (default)
-                    trigger_pct = be_config.get("trigger_pct", 25)
-                    breakeven_just_triggered = pnl_pct >= trigger_pct
-
-        # Effective stop (considering breakeven)
-        if breakeven_triggered and breakeven_mode == "spx_price" and spx_breakeven_price:
-            effective_stop = spx_breakeven_price
-        else:
-            effective_stop = spx_stop_loss
-
-        # Direction-specific exit checks
-        exit_reason = None
-
-        if option_type == "call":
-            # CALL: profit on SPX rise, stop on SPX fall
-            if spx_profit_target and current_spx_price >= spx_profit_target:
-                exit_reason = "spx_target"
-                log_info(f"🎯 SPX target hit: CALL target {spx_profit_target} reached at SPX {current_spx_price:.2f}")
-            elif effective_stop and current_spx_price <= effective_stop:
-                exit_reason = "spx_breakeven" if breakeven_triggered else "spx_stop"
-                log_info(f"🛑 SPX stop hit: CALL stop {effective_stop} triggered at SPX {current_spx_price:.2f}")
-        else:
-            # PUT: profit on SPX fall, stop on SPX rise
-            if spx_profit_target and current_spx_price <= spx_profit_target:
-                exit_reason = "spx_target"
-                log_info(f"🎯 SPX target hit: PUT target {spx_profit_target} reached at SPX {current_spx_price:.2f}")
-            elif effective_stop and current_spx_price >= effective_stop:
-                exit_reason = "spx_breakeven" if breakeven_triggered else "spx_stop"
-                log_info(f"🛑 SPX stop hit: PUT stop {effective_stop} triggered at SPX {current_spx_price:.2f}")
-
-        # Check option % based breakeven stop (when breakeven_mode is "option_pct")
-        if exit_reason is None and breakeven_triggered and breakeven_mode == "option_pct":
-            be_config = mode_config.get("breakeven", {})
-            lock_pct = be_config.get("lock_pct", 2.0)
-            # Exit when P&L drops to lock_pct (e.g., lock in +2% profit)
-            if pnl_pct <= lock_pct:
-                exit_reason = "breakeven"
-
-        # Trailing stops still use option % (protect against decay)
-        if exit_reason is None:
-            trailing_config = mode_config.get("trailing", {})
-            if trailing_config.get("enabled"):
-                trigger_pct = trailing_config.get("trigger_pct", 30)
-                trail_pct = trailing_config.get("trail_pct", 15)
-
-                if peak_pnl_pct >= trigger_pct:
-                    trailing_stop = peak_pnl_pct - trail_pct
-                    if pnl_pct <= trailing_stop:
-                        exit_reason = "trailing_stop"
-
-        return ExitCheckResult(
-            should_exit=exit_reason is not None,
-            exit_reason=exit_reason,
-            breakeven_just_triggered=breakeven_just_triggered,
-            effective_stop=float(effective_stop) if effective_stop else 0,
-            trailing_stop=None  # Not implemented for SPX price mode yet
+        result = check_spx_price_exit(
+            option_type=option_type,
+            current_spx_price=current_spx_price,
+            spx_profit_target=spx_profit_target,
+            spx_stop_loss=spx_stop_loss,
+            pnl_pct=pnl_pct,
+            peak_pnl_pct=peak_pnl_pct,
+            breakeven_triggered=breakeven_triggered,
+            breakeven_mode=breakeven_mode,
+            spx_breakeven_price=spx_breakeven_price,
+            mode_config=mode_config
         )
+
+        # Log exit events
+        if result.should_exit:
+            if result.exit_reason == "spx_target":
+                log_info(f"🎯 SPX target hit: {option_type.upper()} target {spx_profit_target} "
+                        f"reached at SPX {current_spx_price:.2f}")
+            elif result.exit_reason in ("spx_stop", "spx_breakeven"):
+                log_info(f"🛑 SPX stop hit: {option_type.upper()} stop {result.effective_stop} "
+                        f"triggered at SPX {current_spx_price:.2f}")
+
+        return result
 
     async def process_signal(self, alert: dict, simulation_timestamp: datetime = None, require_approval: bool = False) -> dict:
         """
@@ -1276,19 +1221,14 @@ class TradeManager:
                 )
 
             # Check option price stops/targets FIRST (highest priority)
-            exit_reason = None
-            stop_loss_option_price = trade.get("stop_loss_option_price")
-            profit_target_option_price = trade.get("profit_target_option_price")
+            stop_loss_option_price = float(trade["stop_loss_option_price"]) if trade.get("stop_loss_option_price") else None
+            profit_target_option_price = float(trade["profit_target_option_price"]) if trade.get("profit_target_option_price") else None
 
-            if profit_target_option_price is not None:
-                profit_target_option_price = float(profit_target_option_price)
-                if current_option_price >= profit_target_option_price:
-                    exit_reason = "option_price_target"
-
-            if stop_loss_option_price is not None and exit_reason is None:
-                stop_loss_option_price = float(stop_loss_option_price)
-                if current_option_price <= stop_loss_option_price:
-                    exit_reason = "option_price_stop"
+            exit_reason = check_option_price_exit(
+                current_option_price=current_option_price,
+                stop_loss_option_price=stop_loss_option_price,
+                profit_target_option_price=profit_target_option_price
+            )
 
             # If option price stop/target hit, close immediately
             if exit_reason:
