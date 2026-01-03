@@ -1,0 +1,70 @@
+"""
+FastAPI Dependencies
+
+Provides dependency injection for routers to access shared state
+like db_pool and trading_engine without circular imports.
+
+Usage in routers:
+    from utils.dependencies import get_trading_engine, get_db
+
+    @router.get("/trades")
+    async def get_trades(engine = Depends(get_trading_engine)):
+        return await engine.get_open_trades()
+"""
+
+from fastapi import Request, HTTPException
+
+
+# --- Required Dependencies (raise 503 if not available) ---
+
+async def get_trading_engine(request: Request):
+    """Dependency that provides the trading engine."""
+    engine = getattr(request.app.state, 'trading_engine', None)
+    if not engine:
+        raise HTTPException(status_code=503, detail="Trading engine not initialized")
+    return engine
+
+
+async def get_db(request: Request):
+    """Dependency that provides the database pool."""
+    pool = getattr(request.app.state, 'db_pool', None)
+    if not pool:
+        raise HTTPException(status_code=503, detail="Database not connected")
+    return pool
+
+
+# --- Optional Dependencies (return None if not available) ---
+
+async def get_trading_engine_optional(request: Request):
+    """Dependency that provides the trading engine, or None if not initialized."""
+    return getattr(request.app.state, 'trading_engine', None)
+
+
+async def get_db_optional(request: Request):
+    """Dependency that provides the database pool, or None if not connected."""
+    return getattr(request.app.state, 'db_pool', None)
+
+
+def get_config(request: Request) -> dict:
+    """Dependency that provides the config dict."""
+    return getattr(request.app.state, 'config', {})
+
+
+def get_tts(request: Request):
+    """Dependency that provides the Kokoro TTS instance (may be None)."""
+    return getattr(request.app.state, 'kokoro_tts', None)
+
+
+def get_schwab_clients(request: Request) -> dict:
+    """Dependency that provides the Schwab clients dict."""
+    return getattr(request.app.state, 'schwab_clients', {})
+
+
+def get_option_quotes_cache(request: Request) -> dict:
+    """Dependency that provides the option quotes cache."""
+    return getattr(request.app.state, 'option_quotes_cache', {})
+
+
+def get_price_cache(request: Request) -> dict:
+    """Dependency that provides the price cache."""
+    return getattr(request.app.state, 'price_cache', {})

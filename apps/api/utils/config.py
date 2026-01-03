@@ -1,0 +1,187 @@
+"""
+Configuration loader for multi-account trading.
+
+Parses trading.yml and provides helpers for account management.
+"""
+import os
+import re
+import logging
+from typing import Dict, Optional, List
+
+logger = logging.getLogger(__name__)
+
+
+class AccountConfig:
+    """Configuration for a single trading account."""
+
+    def __init__(
+        self,
+        name: str,
+        account_type: str,
+        account_hash: Optional[str],
+        default_ticker: str,
+        enabled: bool = True
+    ):
+        self.name = name
+        self.type = account_type  # demo, brokerage, rothira
+        self.account_hash = account_hash
+        self.default_ticker = default_ticker
+        self.enabled = enabled
+
+    def is_demo(self) -> bool:
+        """Check if this is a demo account (no real orders)."""
+        return self.type == "demo"
+
+    def can_place_orders(self) -> bool:
+        """
+        Check if this account can place real Schwab orders.
+
+        Requires: not demo, enabled, AND account_hash set.
+        """
+        return not self.is_demo() and self.enabled and self.account_hash is not None
+
+    def __repr__(self):
+        return f"<AccountConfig name={self.name} type={self.type} demo={self.is_demo()}>"
+
+
+class TradingConfig:
+    """Multi-account trading configuration parser."""
+
+    def __init__(self, config_dict: dict):
+        """
+        Initialize trading configuration.
+
+        Args:
+            config_dict: Trading configuration from trading.yml
+        """
+        self.accounts: Dict[str, AccountConfig] = {}
+        self.active_account_name: str = config_dict.get("active_account", "Demo")
+        self.ticker_config: dict = config_dict.get("ticker_config", {})
+        self.allowed_tickers: List[str] = config_dict.get("allowed_tickers", ["SPX"])
+
+        # Parse accounts section
+        accounts_list = config_dict.get("accounts", [])
+        if not accounts_list:
+            # Backward compatibility: create default Demo account if no accounts defined
+            logger.warning("No accounts configured, creating default Demo account")
+            accounts_list = [
+                {
+                    "name": "Demo",
+                    "type": "demo",
+                    "account_hash": None,
+                    "default_ticker": "SPX",
+                    "enabled": True
+                }
+            ]
+
+        for acc in accounts_list:
+            account = AccountConfig(
+                name=acc["name"],
+                account_type=acc.get("type", "demo"),
+                account_hash=self._resolve_env(acc.get("account_hash")),
+                default_ticker=acc.get("default_ticker", "SPX"),
+                enabled=acc.get("enabled", True)
+            )
+            self.accounts[account.name] = account
+            logger.info(f"Loaded account: {account}")
+
+        # Validate active account exists
+        if self.active_account_name not in self.accounts:
+            logger.warning(
+                f"Active account '{self.active_account_name}' not found in accounts list. "
+                f"Using first available account."
+            )
+            self.active_account_name = list(self.accounts.keys())[0]
+
+    def get_account(self, name: str) -> Optional[AccountConfig]:
+        """Get account configuration by name."""
+        return self.accounts.get(name)
+
+    def get_active_account(self) -> AccountConfig:
+        """Get the currently active account (for auto-trading)."""
+        return self.accounts[self.active_account_name]
+
+    def get_ticker_symbol(self, ticker: str) -> str:
+        """
+        Map ticker to Schwab API symbol.
+
+        Args:
+            ticker: Ticker name (SPX, SPY, ES1!, etc.)
+
+        Returns:
+            Schwab API symbol ($SPX, SPY, etc.)
+        """
+        symbol = self.ticker_config.get(ticker, {}).get("symbol", ticker)
+        return symbol
+
+    def get_ticker_strike_width(self, ticker: str) -> int:
+        """
+        Get strike interval/width for ticker.
+
+        Args:
+            ticker: Ticker name (SPX, SPY, etc.)
+
+        Returns:
+            Strike width in points (5 for SPX, 1 for SPY)
+        """
+        return self.ticker_config.get(ticker, {}).get("strike_width", 5)
+
+    def get_ticker_option_prefix(self, ticker: str) -> str:
+        """
+        Get option symbol prefix for ticker.
+
+        Args:
+            ticker: Ticker name (SPX, SPY, etc.)
+
+        Returns:
+            Option prefix (SPXW, SPY, etc.)
+        """
+        return self.ticker_config.get(ticker, {}).get("option_prefix", ticker)
+
+    @staticmethod
+    def _resolve_env(value: Optional[str]) -> Optional[str]:
+        """
+        Resolve ${VAR} to environment variable value.
+
+        Args:
+            value: String that may contain ${ENV_VAR} placeholder
+
+        Returns:
+            Resolved value or None
+        """
+        if not value:
+            return None
+
+        # Match ${VARIABLE_NAME} pattern
+        match = re.match(r'\$\{(\w+)\}', value)
+        if match:
+            env_var = match.group(1)
+            result = os.getenv(env_var)
+            if result is None:
+                logger.warning(
+                    f"⚠️ Environment variable '{env_var}' not set for account hash! "
+                    f"This account will not be able to place orders."
+                )
+            return result
+
+        # Return value as-is if not a placeholder
+        return value
+
+    def list_accounts(self) -> List[dict]:
+        """
+        Get list of all accounts for API responses.
+
+        Returns:
+            List of account dictionaries with name, type, enabled, etc.
+        """
+        return [
+            {
+                "name": account.name,
+                "type": account.type,
+                "default_ticker": account.default_ticker,
+                "enabled": account.enabled,
+                "is_demo": account.is_demo(),
+                "can_place_orders": account.can_place_orders()
+            }
+            for account in self.accounts.values()
+        ]
