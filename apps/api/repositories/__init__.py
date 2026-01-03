@@ -15,6 +15,7 @@ Usage:
 from .base import BaseRepository
 from .levels import LevelRepository
 from .zones import ZoneRepository
+from .gaps import GapRepository
 
 
 class Repositories:
@@ -24,6 +25,7 @@ class Repositories:
         self.db = db
         self._levels = None
         self._zones = None
+        self._gaps = None
 
     @property
     def levels(self) -> LevelRepository:
@@ -36,6 +38,12 @@ class Repositories:
         if self._zones is None:
             self._zones = ZoneRepository(self.db)
         return self._zones
+
+    @property
+    def gaps(self) -> GapRepository:
+        if self._gaps is None:
+            self._gaps = GapRepository(self.db)
+        return self._gaps
 
     @classmethod
     def create(cls, db) -> "Repositories":
