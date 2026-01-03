@@ -802,7 +802,7 @@ def _parse_custom_signals(custom_signals_csv: str, backtest_date: date, tz) -> l
 
 
 async def _persist_confidences(db_pool, qualification_results: list) -> int:
-    """Persist qualification results to confidences table."""
+    """Persist qualification results to trade_alert_confidences table."""
     count = 0
     for qr in qualification_results:
         if not qr["signal_id"]:
@@ -816,21 +816,21 @@ async def _persist_confidences(db_pool, qualification_results: list) -> int:
         flowchart_trace = qr["flowchart_trace"]
 
         existing = await db_pool.fetchrow("""
-            SELECT c.id FROM confidences c
+            SELECT c.id FROM trade_alert_confidences c
             JOIN trade_alerts a ON a.confidence_id = c.id
             WHERE a.id = $1
         """, qr["signal_id"])
 
         if existing:
             await db_pool.execute("""
-                UPDATE confidences
+                UPDATE trade_alert_confidences
                 SET raw_score = $1, qualified_score = $2, qualification_details = $3, qualification_trace = $4
                 WHERE id = $5
             """, qr["raw_confidence"], qr["qualified_confidence"], json.dumps(details),
                json.dumps(flowchart_trace) if flowchart_trace else None, existing["id"])
         else:
             row = await db_pool.fetchrow("""
-                INSERT INTO confidences (alert_id, raw_score, qualified_score, qualification_details, qualification_trace)
+                INSERT INTO trade_alert_confidences (alert_id, raw_score, qualified_score, qualification_details, qualification_trace)
                 VALUES ($1, $2, $3, $4, $5)
                 RETURNING id
             """, qr["signal_id"], qr["raw_confidence"], qr["qualified_confidence"], json.dumps(details),

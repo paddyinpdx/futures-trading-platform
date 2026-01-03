@@ -67,7 +67,7 @@ async def get_pending_trades(engine=Depends(get_trading_engine)):
     pending = await engine.db.fetch("""
         SELECT t.*, c.raw_score, c.qualified_score, c.qualification_details
         FROM trades t
-        LEFT JOIN confidences c ON t.confidence_id = c.id
+        LEFT JOIN trade_alert_confidences c ON t.confidence_id = c.id
         WHERE t.status = 'pending'
         ORDER BY t.opened_at DESC
     """)

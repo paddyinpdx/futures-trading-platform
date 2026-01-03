@@ -643,7 +643,7 @@ class TradeManager:
         flowchart_trace = qualification_result.flowchart_trace
 
         row = await self.db.fetchrow("""
-            INSERT INTO confidences (alert_id, raw_score, qualified_score, qualification_details, qualification_trace)
+            INSERT INTO trade_alert_confidences (alert_id, raw_score, qualified_score, qualification_details, qualification_trace)
             VALUES ($1, $2, $3, $4, $5)
             RETURNING id
         """, alert_id, raw_score, qualified_score, json.dumps(details), json.dumps(flowchart_trace) if flowchart_trace else None)
@@ -759,7 +759,7 @@ class TradeManager:
                 c.qualified_score,
                 c.qualification_details
             FROM trades t
-            LEFT JOIN confidences c ON t.confidence_id = c.id
+            LEFT JOIN trade_alert_confidences c ON t.confidence_id = c.id
             WHERE t.status = 'open'
         """
         if not include_live:
@@ -1405,7 +1405,7 @@ class TradeManager:
         qualified_confidence = None
         if confidence_id:
             confidence_row = await self.db.fetchrow("""
-                SELECT qualified_score FROM confidences WHERE id = $1
+                SELECT qualified_score FROM trade_alert_confidences WHERE id = $1
             """, confidence_id)
             if confidence_row:
                 qualified_confidence = confidence_row["qualified_score"]
@@ -2183,7 +2183,7 @@ class TradeManager:
         confidence_text = ""
         if trade.get("confidence_id"):
             confidence_row = await self.db.fetchrow("""
-                SELECT qualified_score FROM confidences WHERE id = $1
+                SELECT qualified_score FROM trade_alert_confidences WHERE id = $1
             """, trade["confidence_id"])
             if confidence_row:
                 confidence_text = f"Confidence {confidence_row['qualified_score']}. "

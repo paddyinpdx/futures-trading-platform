@@ -87,7 +87,7 @@ async def get_alerts(
                 c.qualification_details,
                 a.confidence_id
             FROM trade_alerts a
-            LEFT JOIN confidences c ON a.confidence_id = c.id
+            LEFT JOIN trade_alert_confidences c ON a.confidence_id = c.id
             {where_clause}
             ORDER BY a.created_at DESC
             LIMIT ${param_idx} OFFSET ${param_idx + 1}
@@ -168,7 +168,7 @@ async def get_skipped_signals(limit: int = 100, offset: int = 0, db=Depends(get_
             c.qualification_details,
             c.created_at as qualification_timestamp
         FROM trade_alerts a
-        INNER JOIN confidences c ON a.confidence_id = c.id
+        INNER JOIN trade_alert_confidences c ON a.confidence_id = c.id
         WHERE c.qualification_details->>'action' = 'skip'
         ORDER BY a.created_at DESC
         LIMIT $1 OFFSET $2

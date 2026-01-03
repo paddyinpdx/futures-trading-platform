@@ -215,7 +215,7 @@ async def get_closed_positions(
             t.target_mode, t.spx_profit_target, t.spx_stop_loss, t.breakeven_mode, t.spx_breakeven_price,
             c.raw_score, c.qualified_score, c.qualification_details
         FROM trades t
-        LEFT JOIN confidences c ON t.confidence_id = c.id
+        LEFT JOIN trade_alert_confidences c ON t.confidence_id = c.id
         WHERE t.status = 'closed'
         AND t.closed_at >= $1
         ORDER BY t.closed_at DESC
@@ -307,7 +307,7 @@ async def get_position_history(
             t.peak_pnl_pct, t.max_drawdown_pct, t.price_source,
             c.raw_score, c.qualified_score, c.qualification_details
         FROM trades t
-        LEFT JOIN confidences c ON t.confidence_id = c.id
+        LEFT JOIN trade_alert_confidences c ON t.confidence_id = c.id
         WHERE t.status = 'closed'
         AND t.closed_at >= $1
         AND t.closed_at <= $2

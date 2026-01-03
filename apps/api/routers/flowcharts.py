@@ -198,7 +198,7 @@ async def get_alert_flowchart(
             a.message,
             a.price,
             a.created_at as timestamp
-        FROM confidences c
+        FROM trade_alert_confidences c
         JOIN trade_alerts a ON c.alert_id = a.id
         WHERE a.id = $1
     """, alert_uuid)
@@ -223,7 +223,7 @@ async def get_alert_flowchart(
 
         # Save regenerated trace back to database
         await db.execute("""
-            UPDATE confidences
+            UPDATE trade_alert_confidences
             SET qualification_trace = $1
             WHERE alert_id = $2
         """, json.dumps(trace), alert_uuid)
@@ -278,7 +278,7 @@ async def get_confidence_flowchart(
             a.message,
             a.price,
             a.created_at as timestamp
-        FROM confidences c
+        FROM trade_alert_confidences c
         JOIN trade_alerts a ON c.alert_id = a.id
         WHERE c.id = $1
     """, confidence_uuid)
@@ -303,7 +303,7 @@ async def get_confidence_flowchart(
 
         # Save regenerated trace back to database
         await db.execute("""
-            UPDATE confidences
+            UPDATE trade_alert_confidences
             SET qualification_trace = $1
             WHERE id = $2
         """, json.dumps(trace), confidence_uuid)

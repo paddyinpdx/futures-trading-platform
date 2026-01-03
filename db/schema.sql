@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict qxkQfhuhYuFdBFvgrRJq4wFXLUdR6AuqOefgJw8VKtbotP4oaImRxNmzJWGnIrl
+\restrict 0ofzMkRR8Psnv5R9vQ1FdR15efugBmphJhTvnICsD3hVMUHspw9h6k9hoV4zgrW
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -46,67 +46,6 @@ CREATE TABLE public.conditions (
 
 
 ALTER TABLE public.conditions OWNER TO keryx;
-
---
--- Name: confidences; Type: TABLE; Schema: public; Owner: keryx
---
-
-CREATE TABLE public.confidences (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    alert_id uuid NOT NULL,
-    raw_score integer NOT NULL,
-    qualified_score integer NOT NULL,
-    qualification_details jsonb,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    qualification_trace jsonb,
-    CONSTRAINT confidences_qualified_score_check CHECK ((qualified_score >= 0)),
-    CONSTRAINT confidences_raw_score_check CHECK ((raw_score >= 0))
-);
-
-
-ALTER TABLE public.confidences OWNER TO keryx;
-
---
--- Name: TABLE confidences; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON TABLE public.confidences IS 'Stores raw and qualified confidence scores with full signal qualification details';
-
-
---
--- Name: COLUMN confidences.alert_id; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.confidences.alert_id IS 'References trade_alerts table (source signal for this qualification)';
-
-
---
--- Name: COLUMN confidences.raw_score; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.confidences.raw_score IS 'Original confidence score from indicator (0-100)';
-
-
---
--- Name: COLUMN confidences.qualified_score; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.confidences.qualified_score IS 'Confidence after signal qualification/enrichment (0-100)';
-
-
---
--- Name: COLUMN confidences.qualification_details; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.confidences.qualification_details IS 'Full qualification result including tags, support/resistance, skip reasons, etc.';
-
-
---
--- Name: COLUMN confidences.qualification_trace; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.confidences.qualification_trace IS 'Flowchart trace showing step-by-step qualification process (nodes, path, metadata)';
-
 
 --
 -- Name: daily_reports; Type: TABLE; Schema: public; Owner: keryx
@@ -389,6 +328,67 @@ ALTER TABLE public.simulator_sessions OWNER TO keryx;
 --
 
 COMMENT ON TABLE public.simulator_sessions IS 'Historical simulator sessions for backtesting';
+
+
+--
+-- Name: trade_alert_confidences; Type: TABLE; Schema: public; Owner: keryx
+--
+
+CREATE TABLE public.trade_alert_confidences (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    alert_id uuid NOT NULL,
+    raw_score integer NOT NULL,
+    qualified_score integer NOT NULL,
+    qualification_details jsonb,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    qualification_trace jsonb,
+    CONSTRAINT trade_alert_confidences_qualified_score_check CHECK ((qualified_score >= 0)),
+    CONSTRAINT trade_alert_confidences_raw_score_check CHECK ((raw_score >= 0))
+);
+
+
+ALTER TABLE public.trade_alert_confidences OWNER TO keryx;
+
+--
+-- Name: TABLE trade_alert_confidences; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON TABLE public.trade_alert_confidences IS 'Stores raw and qualified confidence scores for trade alerts with full signal qualification details';
+
+
+--
+-- Name: COLUMN trade_alert_confidences.alert_id; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trade_alert_confidences.alert_id IS 'References trade_alerts table (source signal for this qualification)';
+
+
+--
+-- Name: COLUMN trade_alert_confidences.raw_score; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trade_alert_confidences.raw_score IS 'Original confidence score from indicator (0-100)';
+
+
+--
+-- Name: COLUMN trade_alert_confidences.qualified_score; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trade_alert_confidences.qualified_score IS 'Confidence after signal qualification/enrichment (0-100)';
+
+
+--
+-- Name: COLUMN trade_alert_confidences.qualification_details; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trade_alert_confidences.qualification_details IS 'Full qualification result including tags, support/resistance, skip reasons, etc.';
+
+
+--
+-- Name: COLUMN trade_alert_confidences.qualification_trace; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trade_alert_confidences.qualification_trace IS 'Flowchart trace showing step-by-step qualification process (nodes, path, metadata)';
 
 
 --
@@ -844,14 +844,6 @@ ALTER TABLE ONLY public.conditions
 
 
 --
--- Name: confidences confidences_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
---
-
-ALTER TABLE ONLY public.confidences
-    ADD CONSTRAINT confidences_pkey PRIMARY KEY (id);
-
-
---
 -- Name: daily_reports daily_reports_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -913,6 +905,14 @@ ALTER TABLE ONLY public.option_quotes
 
 ALTER TABLE ONLY public.simulator_sessions
     ADD CONSTRAINT simulator_sessions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: trade_alert_confidences trade_alert_confidences_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.trade_alert_confidences
+    ADD CONSTRAINT trade_alert_confidences_pkey PRIMARY KEY (id);
 
 
 --
@@ -981,41 +981,6 @@ CREATE INDEX idx_conditions_setup ON public.conditions USING btree (setup_direct
 --
 
 CREATE INDEX idx_conditions_ticker_time ON public.conditions USING btree (ticker, "timestamp" DESC);
-
-
---
--- Name: idx_confidences_alert_id; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_confidences_alert_id ON public.confidences USING btree (alert_id);
-
-
---
--- Name: idx_confidences_created_at; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_confidences_created_at ON public.confidences USING btree (created_at DESC);
-
-
---
--- Name: idx_confidences_qualification_action; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_confidences_qualification_action ON public.confidences USING btree (((qualification_details ->> 'action'::text)));
-
-
---
--- Name: idx_confidences_scores; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_confidences_scores ON public.confidences USING btree (raw_score, qualified_score);
-
-
---
--- Name: idx_confidences_trace; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_confidences_trace ON public.confidences USING gin (qualification_trace);
 
 
 --
@@ -1145,6 +1110,41 @@ CREATE INDEX idx_simulator_sessions_status ON public.simulator_sessions USING bt
 
 
 --
+-- Name: idx_trade_alert_confidences_alert_id; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trade_alert_confidences_alert_id ON public.trade_alert_confidences USING btree (alert_id);
+
+
+--
+-- Name: idx_trade_alert_confidences_created_at; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trade_alert_confidences_created_at ON public.trade_alert_confidences USING btree (created_at DESC);
+
+
+--
+-- Name: idx_trade_alert_confidences_qualification_action; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trade_alert_confidences_qualification_action ON public.trade_alert_confidences USING btree (((qualification_details ->> 'action'::text)));
+
+
+--
+-- Name: idx_trade_alert_confidences_scores; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trade_alert_confidences_scores ON public.trade_alert_confidences USING btree (raw_score, qualified_score);
+
+
+--
+-- Name: idx_trade_alert_confidences_trace; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trade_alert_confidences_trace ON public.trade_alert_confidences USING gin (qualification_trace);
+
+
+--
 -- Name: idx_trade_alerts_confidence; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1271,11 +1271,11 @@ CREATE INDEX idx_zones_lookup ON public.zones USING btree (ticker, name, "timest
 
 
 --
--- Name: confidences confidences_alert_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
+-- Name: trade_alert_confidences trade_alert_confidences_alert_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
 --
 
-ALTER TABLE ONLY public.confidences
-    ADD CONSTRAINT confidences_alert_id_fkey FOREIGN KEY (alert_id) REFERENCES public.trade_alerts(id) ON DELETE CASCADE;
+ALTER TABLE ONLY public.trade_alert_confidences
+    ADD CONSTRAINT trade_alert_confidences_alert_id_fkey FOREIGN KEY (alert_id) REFERENCES public.trade_alerts(id) ON DELETE CASCADE;
 
 
 --
@@ -1283,7 +1283,7 @@ ALTER TABLE ONLY public.confidences
 --
 
 ALTER TABLE ONLY public.trade_alerts
-    ADD CONSTRAINT trade_alerts_confidence_id_fkey FOREIGN KEY (confidence_id) REFERENCES public.confidences(id);
+    ADD CONSTRAINT trade_alerts_confidence_id_fkey FOREIGN KEY (confidence_id) REFERENCES public.trade_alert_confidences(id);
 
 
 --
@@ -1299,12 +1299,12 @@ ALTER TABLE ONLY public.trades
 --
 
 ALTER TABLE ONLY public.trades
-    ADD CONSTRAINT trades_confidence_id_fkey FOREIGN KEY (confidence_id) REFERENCES public.confidences(id);
+    ADD CONSTRAINT trades_confidence_id_fkey FOREIGN KEY (confidence_id) REFERENCES public.trade_alert_confidences(id);
 
 
 --
 -- PostgreSQL database dump complete
 --
 
-\unrestrict qxkQfhuhYuFdBFvgrRJq4wFXLUdR6AuqOefgJw8VKtbotP4oaImRxNmzJWGnIrl
+\unrestrict 0ofzMkRR8Psnv5R9vQ1FdR15efugBmphJhTvnICsD3hVMUHspw9h6k9hoV4zgrW
 
