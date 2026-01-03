@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict 20ej4FUIBoNroh9IzrA4x7SOtwveRXQtcRYVcLgldYgS4SagwKNh2fRTqwb1cfd
+\restrict qxkQfhuhYuFdBFvgrRJq4wFXLUdR6AuqOefgJw8VKtbotP4oaImRxNmzJWGnIrl
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -21,58 +21,6 @@ SET row_security = off;
 SET default_tablespace = '';
 
 SET default_table_access_method = heap;
-
---
--- Name: alerts; Type: TABLE; Schema: public; Owner: keryx
---
-
-CREATE TABLE public.alerts (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    "timestamp" timestamp with time zone DEFAULT now() NOT NULL,
-    ticker character varying(20) NOT NULL,
-    source character varying(20),
-    message text NOT NULL,
-    direction character varying(10),
-    price numeric(10,2),
-    alert_type character varying(20) DEFAULT 'signal'::character varying NOT NULL,
-    action character varying(20),
-    action_reason text,
-    indicator_version character varying(50),
-    indicator_settings jsonb,
-    raw_message text,
-    confidence_id uuid
-);
-
-
-ALTER TABLE public.alerts OWNER TO keryx;
-
---
--- Name: TABLE alerts; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON TABLE public.alerts IS 'DEPRECATED: Legacy alerts table. New alerts go to trade_alerts or level_alerts.';
-
-
---
--- Name: COLUMN alerts.indicator_version; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.alerts.indicator_version IS 'Version of indicator that generated this signal (e.g., reversals_v1.2)';
-
-
---
--- Name: COLUMN alerts.indicator_settings; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.alerts.indicator_settings IS 'JSON object containing all indicator input parameters at time of signal generation';
-
-
---
--- Name: COLUMN alerts.confidence_id; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.alerts.confidence_id IS 'Reference to confidence record (replaces direct confidence storage)';
-
 
 --
 -- Name: conditions; Type: TABLE; Schema: public; Owner: keryx
@@ -888,14 +836,6 @@ ALTER TABLE ONLY public.zones ALTER COLUMN id SET DEFAULT nextval('public.zones_
 
 
 --
--- Name: alerts alerts_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
---
-
-ALTER TABLE ONLY public.alerts
-    ADD CONSTRAINT alerts_pkey PRIMARY KEY (id);
-
-
---
 -- Name: conditions conditions_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -1013,55 +953,6 @@ ALTER TABLE ONLY public.underlying_prices
 
 ALTER TABLE ONLY public.zones
     ADD CONSTRAINT zones_pkey PRIMARY KEY (id);
-
-
---
--- Name: idx_alerts_confidence_id; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_alerts_confidence_id ON public.alerts USING btree (confidence_id);
-
-
---
--- Name: idx_alerts_csv_dedup; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE UNIQUE INDEX idx_alerts_csv_dedup ON public.alerts USING btree ("timestamp", ticker, indicator_version);
-
-
---
--- Name: idx_alerts_indicator_settings; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_alerts_indicator_settings ON public.alerts USING gin (indicator_settings) WHERE (indicator_settings IS NOT NULL);
-
-
---
--- Name: idx_alerts_indicator_version; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_alerts_indicator_version ON public.alerts USING btree (indicator_version, "timestamp" DESC);
-
-
---
--- Name: idx_alerts_raw_message; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_alerts_raw_message ON public.alerts USING gin (to_tsvector('english'::regconfig, raw_message));
-
-
---
--- Name: idx_alerts_time; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_alerts_time ON public.alerts USING btree (ticker, "timestamp" DESC);
-
-
---
--- Name: idx_alerts_type; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_alerts_type ON public.alerts USING btree (alert_type, "timestamp" DESC);
 
 
 --
@@ -1415,5 +1306,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict 20ej4FUIBoNroh9IzrA4x7SOtwveRXQtcRYVcLgldYgS4SagwKNh2fRTqwb1cfd
+\unrestrict qxkQfhuhYuFdBFvgrRJq4wFXLUdR6AuqOefgJw8VKtbotP4oaImRxNmzJWGnIrl
 
