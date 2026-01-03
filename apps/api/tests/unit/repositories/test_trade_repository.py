@@ -368,3 +368,186 @@ class TestCheckTradeExistsForAlert:
         result = await repo.check_trade_exists_for_alert(uuid4())
 
         assert result is None
+
+
+# =========================================================================
+# Trade Monitoring Method Tests
+# =========================================================================
+
+
+class TestGetOpenTradesByTicker:
+    """Tests for get_open_trades_by_ticker method."""
+
+    @pytest.mark.asyncio
+    async def test_returns_all_open_trades(self, db_with_trades):
+        """Should return all open trades when no ticker specified."""
+        repo = TradeRepository(db_with_trades)
+
+        trades = await repo.get_open_trades_by_ticker()
+
+        assert len(trades) >= 1
+        for trade in trades:
+            assert trade["status"] == "open"
+
+    @pytest.mark.asyncio
+    async def test_filters_by_ticker(self, db_with_trades):
+        """Should filter by ticker when specified."""
+        repo = TradeRepository(db_with_trades)
+
+        trades = await repo.get_open_trades_by_ticker(ticker="SPX")
+
+        for trade in trades:
+            assert trade["ticker"] == "SPX"
+
+    @pytest.mark.asyncio
+    async def test_excludes_live_when_requested(self, db):
+        """Should exclude live trades when include_live=False."""
+        repo = TradeRepository(db)
+
+        # Insert one live and one simulated trade
+        await db.execute("""
+            INSERT INTO trades (ticker, schwab_account, direction, option_type, strike,
+                entry_price, entry_option_price, status, live, opened_at)
+            VALUES
+                ('SPX', 'Demo', 'bullish', 'call', 6000.00, 5995.00, 3.50, 'open', TRUE, NOW()),
+                ('SPX', 'Demo', 'bullish', 'call', 6000.00, 5995.00, 3.50, 'open', FALSE, NOW())
+        """)
+
+        trades = await repo.get_open_trades_by_ticker(include_live=False)
+
+        for trade in trades:
+            assert trade["live"] is False
+
+
+class TestGetPendingTradesByTicker:
+    """Tests for get_pending_trades_by_ticker method."""
+
+    @pytest.mark.asyncio
+    async def test_returns_pending_trades(self, db):
+        """Should return pending trades for ticker."""
+        repo = TradeRepository(db)
+
+        await db.execute("""
+            INSERT INTO trades (ticker, schwab_account, direction, option_type, strike,
+                entry_price, entry_option_price, status, opened_at)
+            VALUES ('SPX', 'Demo', 'bullish', 'call', 6000.00, 5995.00, 3.50, 'pending', NOW())
+        """)
+
+        trades = await repo.get_pending_trades_by_ticker("SPX")
+
+        assert len(trades) == 1
+        assert trades[0]["status"] == "pending"
+
+    @pytest.mark.asyncio
+    async def test_returns_empty_for_no_pending(self, db):
+        """Should return empty list when no pending trades."""
+        repo = TradeRepository(db)
+
+        trades = await repo.get_pending_trades_by_ticker("UNKNOWN")
+
+        assert trades == []
+
+
+class TestGetLiveTradesByTicker:
+    """Tests for get_live_trades_by_ticker method."""
+
+    @pytest.mark.asyncio
+    async def test_returns_live_trades(self, db):
+        """Should return live trades for ticker."""
+        repo = TradeRepository(db)
+
+        await db.execute("""
+            INSERT INTO trades (ticker, schwab_account, direction, option_type, strike,
+                entry_price, entry_option_price, status, live, opened_at)
+            VALUES ('SPX', 'Demo', 'bullish', 'call', 6000.00, 5995.00, 3.50, 'open', TRUE, NOW())
+        """)
+
+        trades = await repo.get_live_trades_by_ticker("SPX")
+
+        assert len(trades) == 1
+        assert trades[0]["live"] is True
+
+
+class TestUpdatePeakPnl:
+    """Tests for update_peak_pnl method."""
+
+    @pytest.mark.asyncio
+    async def test_updates_peak_pnl(self, db_with_trades):
+        """Should update peak P&L percentage."""
+        repo = TradeRepository(db_with_trades)
+
+        row = await db_with_trades.fetchrow("SELECT id FROM trades WHERE status = 'open' LIMIT 1")
+
+        await repo.update_peak_pnl(row["id"], Decimal("45.5"))
+
+        updated = await db_with_trades.fetchrow("SELECT peak_pnl_pct FROM trades WHERE id = $1", row["id"])
+        assert float(updated["peak_pnl_pct"]) == 45.5
+
+
+class TestUpdateMaxDrawdown:
+    """Tests for update_max_drawdown method."""
+
+    @pytest.mark.asyncio
+    async def test_updates_max_drawdown(self, db_with_trades):
+        """Should update max drawdown percentage."""
+        repo = TradeRepository(db_with_trades)
+
+        row = await db_with_trades.fetchrow("SELECT id FROM trades WHERE status = 'open' LIMIT 1")
+
+        await repo.update_max_drawdown(row["id"], Decimal("-25.0"))
+
+        updated = await db_with_trades.fetchrow("SELECT max_drawdown_pct FROM trades WHERE id = $1", row["id"])
+        assert float(updated["max_drawdown_pct"]) == -25.0
+
+
+class TestUpdateBreakevenTriggered:
+    """Tests for update_breakeven_triggered method."""
+
+    @pytest.mark.asyncio
+    async def test_sets_breakeven_triggered(self, db_with_trades):
+        """Should set breakeven_triggered to TRUE."""
+        repo = TradeRepository(db_with_trades)
+
+        row = await db_with_trades.fetchrow("SELECT id FROM trades WHERE status = 'open' LIMIT 1")
+
+        await repo.update_breakeven_triggered(row["id"])
+
+        updated = await db_with_trades.fetchrow("SELECT breakeven_triggered FROM trades WHERE id = $1", row["id"])
+        assert updated["breakeven_triggered"] is True
+
+
+class TestDeletePendingTrade:
+    """Tests for delete_pending_trade method."""
+
+    @pytest.mark.asyncio
+    async def test_deletes_pending_trade(self, db):
+        """Should delete a pending trade."""
+        repo = TradeRepository(db)
+
+        # Insert a pending trade
+        row = await db.fetchrow("""
+            INSERT INTO trades (ticker, schwab_account, direction, option_type, strike,
+                entry_price, entry_option_price, status, opened_at)
+            VALUES ('SPX', 'Demo', 'bullish', 'call', 6000.00, 5995.00, 3.50, 'pending', NOW())
+            RETURNING id
+        """)
+
+        await repo.delete_pending_trade(row["id"])
+
+        result = await db.fetchrow("SELECT id FROM trades WHERE id = $1", row["id"])
+        assert result is None
+
+
+class TestGetAllOpenTrades:
+    """Tests for get_all_open_trades method."""
+
+    @pytest.mark.asyncio
+    async def test_returns_all_open_trades(self, db_with_trades):
+        """Should return all open trades for EOD closing."""
+        repo = TradeRepository(db_with_trades)
+
+        trades = await repo.get_all_open_trades()
+
+        assert len(trades) >= 1
+        for trade in trades:
+            assert trade["status"] == "open"

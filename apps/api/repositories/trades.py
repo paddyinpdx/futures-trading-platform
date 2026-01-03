@@ -339,3 +339,135 @@ class TradeRepository(BaseRepository):
         """
         query = "SELECT id FROM trades WHERE alert_id = $1"
         return await self.fetchrow(query, alert_id)
+
+    # =========================================================================
+    # Trade Monitoring Updates (moved from TradeManager)
+    # =========================================================================
+
+    async def get_open_trades_by_ticker(
+        self,
+        ticker: str = None,
+        include_live: bool = True
+    ) -> List[dict]:
+        """
+        Get open trades with optional ticker filter.
+
+        Args:
+            ticker: Optional ticker filter
+            include_live: If True (default), returns all open trades.
+                          If False, excludes live trades (for price-based monitoring).
+
+        Returns:
+            List of open trade dicts with confidence info
+        """
+        base_query = """
+            SELECT
+                t.*,
+                c.raw_score,
+                c.qualified_score,
+                c.qualification_details
+            FROM trades t
+            LEFT JOIN trade_alert_confidences c ON t.confidence_id = c.id
+            WHERE t.status = 'open'
+        """
+
+        if not include_live:
+            base_query += " AND t.live = FALSE"
+
+        if ticker:
+            base_query += " AND t.ticker = $1"
+            base_query += " ORDER BY t.opened_at DESC"
+            return await self.fetch(base_query, ticker)
+
+        base_query += " ORDER BY t.opened_at DESC"
+        return await self.fetch(base_query)
+
+    async def get_pending_trades_by_ticker(self, ticker: str) -> List[dict]:
+        """
+        Get pending limit orders for a specific ticker.
+
+        Args:
+            ticker: Ticker symbol
+
+        Returns:
+            List of pending trade dicts
+        """
+        query = """
+            SELECT * FROM trades
+            WHERE status = 'pending' AND ticker = $1
+            ORDER BY opened_at DESC
+        """
+        return await self.fetch(query, ticker)
+
+    async def get_live_trades_by_ticker(self, ticker: str) -> List[dict]:
+        """
+        Get live trades for a specific ticker.
+
+        Args:
+            ticker: Ticker symbol
+
+        Returns:
+            List of live trade dicts with order info
+        """
+        query = """
+            SELECT * FROM trades
+            WHERE live = TRUE AND status = 'open' AND ticker = $1
+            ORDER BY opened_at DESC
+        """
+        return await self.fetch(query, ticker)
+
+    async def update_peak_pnl(self, trade_id: UUID, peak_pnl_pct: Decimal) -> None:
+        """
+        Update trade's peak P&L percentage.
+
+        Args:
+            trade_id: The trade UUID
+            peak_pnl_pct: New peak P&L percentage
+        """
+        await self.execute(
+            "UPDATE trades SET peak_pnl_pct = $1 WHERE id = $2",
+            peak_pnl_pct, trade_id
+        )
+
+    async def update_max_drawdown(self, trade_id: UUID, max_drawdown_pct: Decimal) -> None:
+        """
+        Update trade's maximum drawdown percentage.
+
+        Args:
+            trade_id: The trade UUID
+            max_drawdown_pct: New max drawdown percentage
+        """
+        await self.execute(
+            "UPDATE trades SET max_drawdown_pct = $1 WHERE id = $2",
+            max_drawdown_pct, trade_id
+        )
+
+    async def update_breakeven_triggered(self, trade_id: UUID) -> None:
+        """
+        Mark trade's breakeven as triggered.
+
+        Args:
+            trade_id: The trade UUID
+        """
+        await self.execute(
+            "UPDATE trades SET breakeven_triggered = TRUE WHERE id = $1",
+            trade_id
+        )
+
+    async def delete_pending_trade(self, trade_id: UUID) -> None:
+        """
+        Delete a pending trade (when limit order is cancelled or expired).
+
+        Args:
+            trade_id: The trade UUID
+        """
+        await self.execute("DELETE FROM trades WHERE id = $1", trade_id)
+
+    async def get_all_open_trades(self) -> List[dict]:
+        """
+        Get all open trades (for EOD closing).
+
+        Returns:
+            List of open trade dicts
+        """
+        return await self.fetch("SELECT * FROM trades WHERE status = 'open'")

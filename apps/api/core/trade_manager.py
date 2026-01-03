@@ -24,6 +24,7 @@ from core.exit_checker import check_exit_conditions, check_spx_price_exit, check
 from services.option_pricing import OptionPricingService
 from services.reporting import ReportingService
 from repositories.alerts import AlertRepository
+from repositories.trades import TradeRepository
 
 
 class TradeManager:
@@ -81,8 +82,9 @@ class TradeManager:
         timezone = config.get("timezone", "America/Los_Angeles")
         self.reporting_service = ReportingService(db_pool, timezone, self.default_mode)
 
-        # Initialize alert repository
+        # Initialize repositories
         self.alert_repo = AlertRepository(db_pool)
+        self.trade_repo = TradeRepository(db_pool)
 
         data_source = "LIVE" if self.schwab_clients else "SIM"
         trading_mode = "REAL ORDERS" if self.live_trading else "SIMULATED"
@@ -261,32 +263,8 @@ class TradeManager:
         return await self.alert_repo.check_gap_fill(ticker, price)
 
     async def get_open_trades(self, ticker: str = None, include_live: bool = True) -> list:
-        """
-        Get open trades.
-
-        Args:
-            ticker: Optional ticker filter
-            include_live: If True (default), returns all open trades.
-                          If False, excludes live trades (for price-based monitoring).
-
-        For live trade order status monitoring, use check_live_trades().
-        """
-        query = """
-            SELECT
-                t.*,
-                c.raw_score,
-                c.qualified_score,
-                c.qualification_details
-            FROM trades t
-            LEFT JOIN trade_alert_confidences c ON t.confidence_id = c.id
-            WHERE t.status = 'open'
-        """
-        if not include_live:
-            query += " AND (t.live = FALSE OR t.live IS NULL)"
-        if ticker:
-            query += f" AND t.ticker = ${2 if not include_live else 1}"
-            return await self.db.fetch(query, ticker)
-        return await self.db.fetch(query)
+        """Delegate to trade repository."""
+        return await self.trade_repo.get_open_trades_by_ticker(ticker, include_live)
 
     async def update_trade_mode(self, trade_id: UUID, mode: str) -> bool:
         """Update management mode for a trade."""
@@ -936,18 +914,12 @@ class TradeManager:
             # Track peak P&L
             if pnl_pct > peak_pnl:
                 peak_pnl = pnl_pct
-                await self.db.execute(
-                    "UPDATE trades SET peak_pnl_pct = $1 WHERE id = $2",
-                    Decimal(str(peak_pnl)), trade["id"]
-                )
+                await self.trade_repo.update_peak_pnl(trade["id"], Decimal(str(peak_pnl)))
 
             # Track max drawdown
             current_drawdown = float(trade.get("max_drawdown_pct", 0) or 0)
             if pnl_pct < current_drawdown:
-                await self.db.execute(
-                    "UPDATE trades SET max_drawdown_pct = $1 WHERE id = $2",
-                    Decimal(str(pnl_pct)), trade["id"]
-                )
+                await self.trade_repo.update_max_drawdown(trade["id"], Decimal(str(pnl_pct)))
 
             # Check option price stops/targets FIRST (highest priority)
             stop_loss_option_price = float(trade["stop_loss_option_price"]) if trade.get("stop_loss_option_price") else None
@@ -1000,10 +972,7 @@ class TradeManager:
 
             # Update breakeven status if just triggered
             if exit_result.breakeven_just_triggered:
-                await self.db.execute(
-                    "UPDATE trades SET breakeven_triggered = TRUE WHERE id = $1",
-                    trade["id"]
-                )
+                await self.trade_repo.update_breakeven_triggered(trade["id"])
                 log_info(f"🔒 Break even triggered for {option_type.upper()} {strike} at {pnl_pct:.1f}%")
 
             if exit_result.should_exit:
@@ -1028,13 +997,8 @@ class TradeManager:
         Returns:
             List of trades that were triggered and opened
         """
-        # Query for pending trades
-        pending_trades = await self.db.fetch("""
-            SELECT * FROM trades
-            WHERE ticker = $1
-            AND status = 'pending'
-            ORDER BY opened_at DESC
-        """, ticker)
+        # Get pending trades from repository
+        pending_trades = await self.trade_repo.get_pending_trades_by_ticker(ticker)
 
         if not pending_trades:
             return []
@@ -1062,7 +1026,7 @@ class TradeManager:
                 log_info(f"⚡ Triggering pending {direction} order at SPX ${current_price:.2f} (limit: ${limit_price:.2f})")
 
                 # Delete pending trade
-                await self.db.execute("DELETE FROM trades WHERE id = $1", pending["id"])
+                await self.trade_repo.delete_pending_trade(pending["id"])
 
                 # Open the actual trade with current price
                 trade = await self.open_trade(
@@ -1099,14 +1063,8 @@ class TradeManager:
         Returns:
             List of closed trades (if any stop/target orders filled)
         """
-        # Query for live trades only
-        live_trades = await self.db.fetch("""
-            SELECT * FROM trades
-            WHERE ticker = $1
-            AND status = 'open'
-            AND live = TRUE
-            ORDER BY opened_at DESC
-        """, ticker)
+        # Get live trades from repository
+        live_trades = await self.trade_repo.get_live_trades_by_ticker(ticker)
 
         if not live_trades:
             return []
@@ -1286,7 +1244,7 @@ class TradeManager:
         expiry_time = self.market_close
         closed_trades = []
 
-        open_trades = await self.db.fetch("SELECT * FROM trades WHERE status = 'open'")
+        open_trades = await self.trade_repo.get_all_open_trades()
 
         for trade in open_trades:
             trade_client = self.schwab_clients.get(trade.get("schwab_account"))
