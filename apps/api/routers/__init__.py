@@ -5,7 +5,7 @@ This package contains FastAPI routers extracted from main.py for better organiza
 
 Current routers:
 - settings: Runtime settings (require-approval toggle)
-- trading: Trade CRUD operations
+- trading: Trade CRUD operations, manual trades, close operations
 - alerts: Alert queries and indicator versions
 - signals: Skipped signals
 - levels: Key levels and zones
@@ -14,11 +14,11 @@ Current routers:
 - accounts: Trading accounts
 - system: Status and health checks
 - positions: Open/closed positions and P&L
-
-Remaining endpoints to extract (see plans/api-refactor-phase2.md):
-- 8 trading endpoints with TTS/broadcast_positions_snapshot dependencies
-- Simulation endpoints (~3)
-- Flowchart endpoints (2)
+- reports: Daily reports and EOD operations
+- data: Data gaps and reset operations
+- backtest: Backtesting operations
+- simulation: Replay mode operations
+- flowcharts: Signal qualification flowcharts
 """
 
 from .settings import router as settings_router
@@ -30,6 +30,11 @@ from .options import router as options_router
 from .accounts import router as accounts_router
 from .system import router as system_router
 from .positions import router as positions_router
+from .reports import router as reports_router
+from .data import router as data_router
+from .backtest import router as backtest_router
+from .simulation import router as simulation_router
+from .flowcharts import router as flowcharts_router
 
 __all__ = [
     'settings_router',
@@ -42,4 +47,9 @@ __all__ = [
     'accounts_router',
     'system_router',
     'positions_router',
+    'reports_router',
+    'data_router',
+    'backtest_router',
+    'simulation_router',
+    'flowcharts_router',
 ]
