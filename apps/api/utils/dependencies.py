@@ -5,14 +5,20 @@ Provides dependency injection for routers to access shared state
 like db_pool and trading_engine without circular imports.
 
 Usage in routers:
-    from utils.dependencies import get_trading_engine, get_db
+    from utils.dependencies import get_trading_engine, get_db, get_repositories
 
     @router.get("/trades")
     async def get_trades(engine = Depends(get_trading_engine)):
         return await engine.get_open_trades()
+
+    @router.get("/levels")
+    async def get_levels(repos = Depends(get_repositories)):
+        return await repos.levels.get_current_levels("SPX")
 """
 
 from fastapi import Request, HTTPException
+
+from repositories import Repositories
 
 
 # --- Required Dependencies (raise 503 if not available) ---
@@ -68,3 +74,16 @@ def get_option_quotes_cache(request: Request) -> dict:
 def get_price_cache(request: Request) -> dict:
     """Dependency that provides the price cache."""
     return getattr(request.app.state, 'price_cache', {})
+
+
+# --- Repository Dependencies ---
+
+async def get_repositories(request: Request) -> Repositories:
+    """
+    Dependency that provides the Repositories container.
+    Creates repositories with the database pool.
+    """
+    pool = getattr(request.app.state, 'db_pool', None)
+    if not pool:
+        raise HTTPException(status_code=503, detail="Database not connected")
+    return Repositories.create(pool)
