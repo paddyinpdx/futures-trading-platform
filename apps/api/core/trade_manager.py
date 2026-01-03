@@ -270,10 +270,7 @@ class TradeManager:
         """Update management mode for a trade."""
         if mode not in self.modes:
             return False
-        await self.db.execute(
-            "UPDATE trades SET management_mode = $1 WHERE id = $2",
-            mode, trade_id
-        )
+        await self.trade_repo.update_trade_mode(trade_id, mode)
         return True
 
     # =========================================================================
@@ -1141,7 +1138,7 @@ class TradeManager:
         reason: str
     ) -> dict:
         """Close an open trade (simulated or live)."""
-        trade = await self.db.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
+        trade = await self.trade_repo.get_trade_by_id(trade_id)
 
         underlying_pnl = exit_underlying - trade["entry_price"]
         option_pnl, option_pnl_pct, option_pnl_dollars = calculate_pnl(
