@@ -5,7 +5,7 @@ Pydantic models for trading endpoints.
 from decimal import Decimal
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class StopLossUpdate(BaseModel):
@@ -67,6 +67,28 @@ class ManualTradeRequest(BaseModel):
     spx_stop_loss: Optional[float] = None
     breakeven_mode: Literal["option_pct", "spx_price"] = "option_pct"
     spx_breakeven_price: Optional[float] = None
+
+    @model_validator(mode="after")
+    def validate_spx_levels(self):
+        """Validate SPX stop/profit levels based on direction."""
+        if self.target_mode != "spx_price":
+            return self
+
+        if not self.spx_stop_loss:
+            raise ValueError("spx_stop_loss required when target_mode = 'spx_price'")
+
+        if self.direction == "bullish":
+            if self.spx_stop_loss >= self.price:
+                raise ValueError("For calls, spx_stop_loss must be below current price")
+            if self.spx_profit_target and self.spx_profit_target <= self.price:
+                raise ValueError("For calls, spx_profit_target must be above current price")
+        else:
+            if self.spx_stop_loss <= self.price:
+                raise ValueError("For puts, spx_stop_loss must be above current price")
+            if self.spx_profit_target and self.spx_profit_target >= self.price:
+                raise ValueError("For puts, spx_profit_target must be below current price")
+
+        return self
 
 
 class ConfirmTradeRequest(BaseModel):

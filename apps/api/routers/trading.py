@@ -346,22 +346,7 @@ async def open_manual_trade(
             "message": "Cannot open trades outside market hours (9:30 AM - 4:00 PM ET)",
         }
 
-    # Validate SPX price mode
-    if body.target_mode == "spx_price":
-        if not body.spx_stop_loss:
-            return {"error": "spx_stop_loss required when target_mode = 'spx_price'"}
-
-        # Direction-specific validation
-        if body.direction == "bullish":
-            if body.spx_stop_loss >= body.price:
-                return {"error": "For calls, spx_stop_loss must be below current price"}
-            if body.spx_profit_target and body.spx_profit_target <= body.price:
-                return {"error": "For calls, spx_profit_target must be above current price"}
-        else:
-            if body.spx_stop_loss <= body.price:
-                return {"error": "For puts, spx_stop_loss must be above current price"}
-            if body.spx_profit_target and body.spx_profit_target >= body.price:
-                return {"error": "For puts, spx_profit_target must be below current price"}
+    # SPX level validation is handled by Pydantic model validator
 
     # Validate account if specified
     if body.account:
