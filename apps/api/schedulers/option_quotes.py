@@ -17,7 +17,7 @@ async def option_quotes_scheduler(
     get_schwab_client,
     get_db_pool,
     option_quotes_cache: dict,
-    underlying_prices_cache: dict
+    underlying_prices_cache: dict,
 ):
     """
     Fetch and store option quotes during RTH.
@@ -64,10 +64,16 @@ async def option_quotes_scheduler(
 
                 # Store in database
                 try:
-                    await db_pool.execute("""
+                    await db_pool.execute(
+                        """
                         INSERT INTO underlying_prices (created_at, ticker, price, timeframe, source)
                         VALUES (NOW(), $1, $2, $3, $4)
-                    """, "SPX", current_price, None, "Schwab")
+                    """,
+                        "SPX",
+                        current_price,
+                        None,
+                        "Schwab",
+                    )
                 except Exception as db_err:
                     log_error(f"Failed to store SPX price: {db_err}")
 
@@ -86,7 +92,7 @@ async def option_quotes_scheduler(
                         symbol="$SPX",
                         contract_type=contract_type,
                         strike_count=5,  # ATM +/- 2
-                        include_underlying_quote=True
+                        include_underlying_quote=True,
                     )
 
                     if not chain:
@@ -135,13 +141,14 @@ async def option_quotes_scheduler(
                                     "mark": option.get("mark", 0),
                                     "last": option.get("last", 0),
                                     "delta": option.get("delta", 0),
-                                    "symbol": option.get("symbol", "")
+                                    "symbol": option.get("symbol", ""),
                                 }
                                 result_strikes.append(quote_data)
 
                                 # Store in database
                                 try:
-                                    await db_pool.execute("""
+                                    await db_pool.execute(
+                                        """
                                         INSERT INTO option_quotes (
                                             quote_time, symbol, option_type, strike, underlying_price,
                                             bid, ask, mid, last, delta, ticker, source
@@ -164,7 +171,7 @@ async def option_quotes_scheduler(
                                         quote_data["last"],
                                         quote_data["delta"],
                                         "SPX",
-                                        "schwab"
+                                        "schwab",
                                     )
                                 except Exception as db_err:
                                     log_error(f"Failed to store option quote: {db_err}")
@@ -174,14 +181,16 @@ async def option_quotes_scheduler(
                         "strikes": result_strikes,
                         "underlying_price": current_price,
                         "atm_strike": atm_strike,
-                        "last_update": datetime.now()
+                        "last_update": datetime.now(),
                     }
 
                 except Exception as e:
                     log_error(f"Error fetching {direction} quotes: {e}")
 
-            log_debug(f"Option quotes updated: {len(option_quotes_cache['SPX']['bullish']['strikes'])} calls, "
-                     f"{len(option_quotes_cache['SPX']['bearish']['strikes'])} puts")
+            log_debug(
+                f"Option quotes updated: {len(option_quotes_cache['SPX']['bullish']['strikes'])} calls, "
+                f"{len(option_quotes_cache['SPX']['bearish']['strikes'])} puts"
+            )
 
         except Exception as e:
             log_error(f"Option quotes scheduler error: {e}")

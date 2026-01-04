@@ -9,7 +9,7 @@ Unified interface for option pricing that:
 
 import asyncio
 import logging
-from datetime import datetime, time, date
+from datetime import datetime, time
 from decimal import Decimal
 from typing import Optional, Dict, Callable, List
 from dataclasses import dataclass, field
@@ -38,6 +38,7 @@ class OptionPrice:
     """
     Unified option price - works with both live and simulated data.
     """
+
     symbol: Optional[str]
     option_type: str  # 'call' or 'put'
     strike: Decimal
@@ -73,7 +74,7 @@ class OptionPrice:
         return Decimal("0")
 
     @classmethod
-    def from_schwab(cls, quote: SchwabQuote, underlying: float) -> 'OptionPrice':
+    def from_schwab(cls, quote: SchwabQuote, underlying: float) -> "OptionPrice":
         """Convert Schwab quote to unified OptionPrice."""
         mid = None
         if quote.bid is not None and quote.ask is not None:
@@ -98,7 +99,7 @@ class OptionPrice:
         )
 
     @classmethod
-    def from_simulator(cls, quote: SimQuote) -> 'OptionPrice':
+    def from_simulator(cls, quote: SimQuote) -> "OptionPrice":
         """Convert simulator quote to unified OptionPrice."""
         return cls(
             symbol=None,
@@ -131,10 +132,10 @@ class OptionsService:
     MARKET_CLOSE = time(13, 0)  # 1:00 PM PT (0DTE expiry)
 
     def __init__(
-            self,
-            token_file: str = "/app/data/schwab_tokens.json",
-            db_pool=None,
-            base_extrinsic: float = 4.0,
+        self,
+        token_file: str = "/app/data/schwab_tokens.json",
+        db_pool=None,
+        base_extrinsic: float = 4.0,
     ):
         self.token_file = token_file
         self.db_pool = db_pool
@@ -169,11 +170,7 @@ class OptionsService:
     @property
     def is_streaming(self) -> bool:
         """Check if live streaming is active."""
-        return (
-                self._provider is not None
-                and self._provider.is_connected
-                and len(self._quotes) > 0
-        )
+        return self._provider is not None and self._provider.is_connected and len(self._quotes) > 0
 
     @property
     def underlying_price(self) -> float:
@@ -237,35 +234,33 @@ class OptionsService:
             if not self.db_pool:
                 return
             async with self.db_pool.acquire() as conn:
-                await conn.execute("""
+                await conn.execute(
+                    """
                                    INSERT INTO option_quotes
                                    (timestamp, symbol, option_type, strike, underlying_price,
                                     bid, ask, mid, last, delta, gamma, theta, vega, iv)
                                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
                                    """,
-                                   price.timestamp,
-                                   price.symbol,
-                                   price.option_type,
-                                   float(price.strike),
-                                   float(price.underlying_price),
-                                   float(price.bid) if price.bid else None,
-                                   float(price.ask) if price.ask else None,
-                                   float(price.mid) if price.mid else None,
-                                   float(price.last) if price.last else None,
-                                   float(price.delta) if price.delta else None,
-                                   float(price.gamma) if price.gamma else None,
-                                   float(price.theta) if price.theta else None,
-                                   float(price.vega) if price.vega else None,
-                                   float(price.iv) if price.iv else None,
-                                   )
+                    price.timestamp,
+                    price.symbol,
+                    price.option_type,
+                    float(price.strike),
+                    float(price.underlying_price),
+                    float(price.bid) if price.bid else None,
+                    float(price.ask) if price.ask else None,
+                    float(price.mid) if price.mid else None,
+                    float(price.last) if price.last else None,
+                    float(price.delta) if price.delta else None,
+                    float(price.gamma) if price.gamma else None,
+                    float(price.theta) if price.theta else None,
+                    float(price.vega) if price.vega else None,
+                    float(price.iv) if price.iv else None,
+                )
         except Exception as e:
             logger.error(f"Failed to store quote: {e}")
 
     def get_atm_option(
-            self,
-            underlying: float,
-            direction: str,
-            current_time: Optional[time] = None
+        self, underlying: float, direction: str, current_time: Optional[time] = None
     ) -> OptionPrice:
         """
         Get ATM option for a direction.
@@ -301,11 +296,11 @@ class OptionsService:
         return OptionPrice.from_simulator(sim_quote)
 
     def get_option(
-            self,
-            strike: float,
-            option_type: str,
-            underlying: Optional[float] = None,
-            current_time: Optional[time] = None,
+        self,
+        strike: float,
+        option_type: str,
+        underlying: Optional[float] = None,
+        current_time: Optional[time] = None,
     ) -> OptionPrice:
         """
         Get option at specific strike.
@@ -335,12 +330,12 @@ class OptionsService:
         return OptionPrice.from_simulator(sim_quote)
 
     def calculate_pnl(
-            self,
-            entry_price: Decimal,
-            strike: float,
-            option_type: str,
-            current_underlying: float,
-            current_time: Optional[time] = None,
+        self,
+        entry_price: Decimal,
+        strike: float,
+        option_type: str,
+        current_underlying: float,
+        current_time: Optional[time] = None,
     ) -> dict:
         """
         Calculate P&L for an open position.

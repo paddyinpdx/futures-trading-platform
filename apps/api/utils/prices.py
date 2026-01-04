@@ -136,13 +136,17 @@ async def get_reference_close_price(db_pool, ticker: str) -> Optional[float]:
     # Determine level name based on ticker
     level_name = "prior_close" if ticker_clean == "SPX" else "prior_rth_close"
 
-    result = await db_pool.fetchrow("""
+    result = await db_pool.fetchrow(
+        """
         SELECT price
         FROM levels
         WHERE ticker = $1 AND name = $2
         ORDER BY created_at DESC
         LIMIT 1
-    """, ticker_clean, level_name)
+    """,
+        ticker_clean,
+        level_name,
+    )
 
     if result:
         return float(result["price"])
@@ -163,13 +167,16 @@ async def get_ticker_price(db_pool, ticker: str) -> Optional[float]:
     # Strip "!" from ticker for consistent storage
     ticker_clean = ticker.replace("!", "")
 
-    result = await db_pool.fetchrow("""
+    result = await db_pool.fetchrow(
+        """
         SELECT price
         FROM underlying_prices
         WHERE ticker = $1
         ORDER BY created_at DESC
         LIMIT 1
-    """, ticker_clean)
+    """,
+        ticker_clean,
+    )
 
     if result:
         return float(result["price"])

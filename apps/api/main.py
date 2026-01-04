@@ -1,33 +1,22 @@
 import uvicorn
 import asyncio
 import json
-import io
-import numpy as np
-import pytz
-import struct
-import time
 import os
-import re
 import traceback
-from datetime import datetime, timedelta, time as dt_time, date
-from decimal import Decimal
 from typing import Optional
-from uuid import UUID, uuid4
 
-from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from websockets.server import serve as ws_serve
 from websockets import WebSocketServerProtocol
-import soundfile as sf
 import asyncpg
 import yaml
 from kokoro_onnx import Kokoro
 import onnxruntime as rt
 
-from utils.logger import log_info, log_debug, log_error, log_warning
+from utils.logger import log_info, log_debug, log_error
 from utils.exceptions import KeryxError
 from utils.notify import notify
 from brokers.schwab.auth import router as schwab_router
@@ -50,27 +39,25 @@ from routers.simulation import router as simulation_router
 from routers.flowcharts import router as flowcharts_router
 from core.trade_manager import TradeManager
 from core.alert_parser import is_level_alert
-from utils.speech import (
-    normalize_for_speech, select_icons, select_voice, process_and_broadcast_alert,
-    DEFAULT_VOICE, VOICE_BULLISH, VOICE_BEARISH, ICON_INFO
-)
-from utils.broadcaster import (
-    add_websocket, remove_websocket, get_websockets, websocket_count,
-    broadcast_trade_update, broadcast_position_update, broadcast_price_update,
-    broadcast_alert_update, broadcast_error, broadcast_gap_detected,
-    broadcast_conditions_update, broadcast_replay_message, broadcast_positions_snapshot
-)
-from utils.prices import get_current_spx_price, get_spx_open_price
+from utils.speech import process_and_broadcast_alert, DEFAULT_VOICE, ICON_INFO
+from utils.broadcaster import add_websocket, remove_websocket
 from utils.price_cache import (
-    TICKER_MAP, create_underlying_prices_cache, create_option_quotes_cache,
-    create_spx_price_cache, load_latest_prices_from_db
+    TICKER_MAP,
+    create_underlying_prices_cache,
+    create_option_quotes_cache,
+    create_spx_price_cache,
+    load_latest_prices_from_db,
 )
 from utils.price_provider import CachePriceProvider
 from handlers.alerts import handle_level_alert, handle_trade_alert
 from schedulers import (
-    option_quotes_scheduler, price_polling_scheduler, trade_monitor_scheduler,
-    positions_update_scheduler, announcement_scheduler, time_decay_warning_scheduler,
-    schwab_auth_monitor
+    option_quotes_scheduler,
+    price_polling_scheduler,
+    trade_monitor_scheduler,
+    positions_update_scheduler,
+    announcement_scheduler,
+    time_decay_warning_scheduler,
+    schwab_auth_monitor,
 )
 
 DEBUG = os.getenv("DEBUG", "false").lower() in ("true", "1", "yes")
@@ -110,6 +97,7 @@ def load_config() -> dict:
     log_info("No config file found, using defaults", "⚠️")
     return {"trading": {"enabled": False}}
 
+
 config = load_config()
 
 
@@ -127,6 +115,7 @@ def load_voice_config() -> dict:
                 return voice_config
     log_info("No voice config file found", "⚠️")
     return {}
+
 
 voice_config = load_voice_config()
 
@@ -158,6 +147,7 @@ async def get_db_pool():
 
             # Initialize Schwab clients for multi-account trading
             from utils.config import TradingConfig
+
             trading_config = TradingConfig(config.get("trading", {}))
 
             schwab_clients = {}
@@ -171,12 +161,16 @@ async def get_db_pool():
                     # Initialize Schwab client for pricing (and optionally trading if account_hash set)
                     schwab_clients[account.name] = SchwabClient(
                         token_path="/app/data/schwab_tokens.json",
-                        account_hash=account.account_hash  # None = pricing only, set = can place orders
+                        account_hash=account.account_hash,  # None = pricing only, set = can place orders
                     )
                     if account.account_hash:
-                        log_info(f"Initialized Schwab client for account: {account.name} (pricing + trading)")
+                        log_info(
+                            f"Initialized Schwab client for account: {account.name} (pricing + trading)"
+                        )
                     else:
-                        log_info(f"Initialized Schwab client for account: {account.name} (pricing only)")
+                        log_info(
+                            f"Initialized Schwab client for account: {account.name} (pricing only)"
+                        )
                 except Exception as e:
                     log_error(f"Failed to initialize Schwab client for {account.name}: {e}")
 
@@ -187,7 +181,10 @@ async def get_db_pool():
             price_provider = CachePriceProvider(underlying_prices_cache, TICKER_MAP)
 
             # Initialize trade manager with all Schwab clients
-            engine_config = {**config.get("trading", {}), "signal_qualification": config.get("signal_qualification", {})}
+            engine_config = {
+                **config.get("trading", {}),
+                "signal_qualification": config.get("signal_qualification", {}),
+            }
             trading_engine = TradeManager(db_pool, engine_config, schwab_clients, price_provider)
 
             # Store in app.state for dependency injection in routers
@@ -216,15 +213,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
 @app.exception_handler(KeryxError)
 async def keryx_exception_handler(request: Request, exc: KeryxError):
     """Handle custom Keryx exceptions with structured responses."""
     log_error(f"KeryxError on {request.url.path}: [{exc.code}] {exc.message}")
 
-    return JSONResponse(
-        status_code=exc.status_code,
-        content=exc.to_dict()
-    )
+    return JSONResponse(status_code=exc.status_code, content=exc.to_dict())
 
 
 @app.exception_handler(Exception)
@@ -244,9 +239,10 @@ async def global_exception_handler(request: Request, exc: Exception):
             "error": "internal_error",
             "code": "INTERNAL_ERROR",
             "message": error_msg,
-            "path": request.url.path
-        }
+            "path": request.url.path,
+        },
     )
+
 
 kokoro_tts: Kokoro = None
 
@@ -285,7 +281,7 @@ async def receive_tradingview_alert(request: Request):
             db_pool=db_pool,
             trading_engine=trading_engine,
             underlying_prices_cache=underlying_prices_cache,
-            spx_price_cache=spx_price_cache
+            spx_price_cache=spx_price_cache,
         )
     else:
         return await handle_trade_alert(
@@ -295,7 +291,7 @@ async def receive_tradingview_alert(request: Request):
             trading_engine=trading_engine,
             kokoro_tts=kokoro_tts,
             is_approval_required_func=is_approval_required,
-            icon_info=ICON_INFO
+            icon_info=ICON_INFO,
         )
 
 
@@ -354,11 +350,14 @@ schwab_clients: dict = {}  # Dictionary of account_name -> SchwabClient
 def _get_trading_engine():
     return trading_engine
 
+
 def _get_schwab_client():
     return schwab_client
 
+
 def _get_db_pool():
     return db_pool
+
 
 def _get_kokoro_tts():
     return kokoro_tts
@@ -374,7 +373,7 @@ async def startup_event():
     # Load TTS model
     log_debug("Loading Kokoro model...")
     try:
-        session = rt.InferenceSession(MODEL_PATH, providers=['CPUExecutionProvider'])
+        session = rt.InferenceSession(MODEL_PATH, providers=["CPUExecutionProvider"])
         kokoro_tts = Kokoro.from_session(session, VOICES_PATH)
         log_debug("Kokoro loaded successfully")
     except Exception as e:
@@ -408,21 +407,33 @@ async def startup_event():
 
     # Load latest prices from database into cache
     await get_db_pool()
-    asyncio.create_task(load_latest_prices_from_db(db_pool, underlying_prices_cache, spx_price_cache))
+    asyncio.create_task(
+        load_latest_prices_from_db(db_pool, underlying_prices_cache, spx_price_cache)
+    )
 
     # Start schedulers
-    asyncio.create_task(price_polling_scheduler(
-        config, _get_schwab_client, underlying_prices_cache
-    ))
-    asyncio.create_task(option_quotes_scheduler(
-        config, _get_trading_engine, _get_schwab_client, _get_db_pool,
-        option_quotes_cache, underlying_prices_cache
-    ))
+    asyncio.create_task(
+        price_polling_scheduler(config, _get_schwab_client, underlying_prices_cache)
+    )
+    asyncio.create_task(
+        option_quotes_scheduler(
+            config,
+            _get_trading_engine,
+            _get_schwab_client,
+            _get_db_pool,
+            option_quotes_cache,
+            underlying_prices_cache,
+        )
+    )
     asyncio.create_task(time_decay_warning_scheduler(_get_trading_engine, _get_db_pool))
-    asyncio.create_task(positions_update_scheduler(_get_trading_engine, _get_schwab_client, _get_db_pool))
-    asyncio.create_task(trade_monitor_scheduler(
-        config, _get_trading_engine, _get_schwab_client, _get_db_pool, _get_kokoro_tts
-    ))
+    asyncio.create_task(
+        positions_update_scheduler(_get_trading_engine, _get_schwab_client, _get_db_pool)
+    )
+    asyncio.create_task(
+        trade_monitor_scheduler(
+            config, _get_trading_engine, _get_schwab_client, _get_db_pool, _get_kokoro_tts
+        )
+    )
     asyncio.create_task(announcement_scheduler(voice_config, _get_kokoro_tts))
 
     log_debug("startup_event complete")

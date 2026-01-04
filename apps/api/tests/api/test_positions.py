@@ -74,10 +74,7 @@ class TestPositionsAPI:
         """GET positions/history?date=YYYY-MM-DD"""
         yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
 
-        response = await client.get(
-            "positions/history",
-            params={"date": yesterday}
-        )
+        response = await client.get("positions/history", params={"date": yesterday})
 
         assert response.status_code == 200
         data = response.json()
@@ -89,10 +86,7 @@ class TestPositionsAPI:
     @pytest.mark.asyncio
     async def test_get_position_history_invalid_date(self, client):
         """GET positions/history?date=invalid - returns 400 with structured error"""
-        response = await client.get(
-            "positions/history",
-            params={"date": "not-a-date"}
-        )
+        response = await client.get("positions/history", params={"date": "not-a-date"})
 
         assert response.status_code == 400
         data = response.json()

@@ -7,7 +7,7 @@ Handles signal qualification flowchart generation for alerts and confidence reco
 import json
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends
 
 from utils.dependencies import get_db, get_trading_engine, get_price_cache
 from utils.logger import log_info
@@ -35,10 +35,11 @@ def _generate_mermaid_flowchart(trace: dict) -> dict:
     for node in nodes:
         node_id = node["id"]
         # Replace newlines with <br/> and escape quotes for Mermaid
-        label = (node["label"]
-            .replace('\\n', '<br/>')  # Replace literal \n strings first
-            .replace('\n', '<br/>')   # Replace actual newline characters
-            .replace('"', '#quot;')   # Escape quotes for Mermaid
+        label = (
+            node["label"]
+            .replace("\\n", "<br/>")  # Replace literal \n strings first
+            .replace("\n", "<br/>")  # Replace actual newline characters
+            .replace('"', "#quot;")  # Escape quotes for Mermaid
         )
 
         # Choose node shape based on type - wrap labels in quotes for proper escaping
@@ -61,15 +62,33 @@ def _generate_mermaid_flowchart(trace: dict) -> dict:
 
     # Add styling based on adjustment (upgrade/downgrade/neutral)
     mermaid_lines.append("")
-    mermaid_lines.append("    classDef startBullish fill:#fff,stroke:#4caf50,stroke-width:3px,color:#4caf50")
-    mermaid_lines.append("    classDef startBearish fill:#fff,stroke:#e53935,stroke-width:3px,color:#e53935")
-    mermaid_lines.append("    classDef endUpgrade fill:#c8e6c9,stroke:#4caf50,stroke-width:3px,color:#000")
-    mermaid_lines.append("    classDef endDowngrade fill:#ffcdd2,stroke:#e53935,stroke-width:3px,color:#000")
-    mermaid_lines.append("    classDef endNeutral fill:#fff,stroke:#666,stroke-width:3px,color:#000")
-    mermaid_lines.append("    classDef upgrade fill:#c8e6c9,stroke:#4caf50,stroke-width:2px,color:#000")
-    mermaid_lines.append("    classDef downgrade fill:#ffcdd2,stroke:#e53935,stroke-width:2px,color:#000")
-    mermaid_lines.append("    classDef neutral fill:#bbdefb,stroke:#1976d2,stroke-width:2px,color:#000")
-    mermaid_lines.append("    classDef blocker fill:#ffebee,stroke:#f44336,stroke-width:3px,color:#000")
+    mermaid_lines.append(
+        "    classDef startBullish fill:#fff,stroke:#4caf50,stroke-width:3px,color:#4caf50"
+    )
+    mermaid_lines.append(
+        "    classDef startBearish fill:#fff,stroke:#e53935,stroke-width:3px,color:#e53935"
+    )
+    mermaid_lines.append(
+        "    classDef endUpgrade fill:#c8e6c9,stroke:#4caf50,stroke-width:3px,color:#000"
+    )
+    mermaid_lines.append(
+        "    classDef endDowngrade fill:#ffcdd2,stroke:#e53935,stroke-width:3px,color:#000"
+    )
+    mermaid_lines.append(
+        "    classDef endNeutral fill:#fff,stroke:#666,stroke-width:3px,color:#000"
+    )
+    mermaid_lines.append(
+        "    classDef upgrade fill:#c8e6c9,stroke:#4caf50,stroke-width:2px,color:#000"
+    )
+    mermaid_lines.append(
+        "    classDef downgrade fill:#ffcdd2,stroke:#e53935,stroke-width:2px,color:#000"
+    )
+    mermaid_lines.append(
+        "    classDef neutral fill:#bbdefb,stroke:#1976d2,stroke-width:2px,color:#000"
+    )
+    mermaid_lines.append(
+        "    classDef blocker fill:#ffebee,stroke:#f44336,stroke-width:3px,color:#000"
+    )
 
     # Apply classes based on node type and adjustment
     for node in nodes:
@@ -101,19 +120,10 @@ def _generate_mermaid_flowchart(trace: dict) -> dict:
             else:
                 mermaid_lines.append(f"    class {node['id']} neutral")
 
-    return {
-        "format": "mermaid",
-        "flowchart": "\n".join(mermaid_lines),
-        "metadata": metadata
-    }
+    return {"format": "mermaid", "flowchart": "\n".join(mermaid_lines), "metadata": metadata}
 
 
-async def _regenerate_trace(
-    db,
-    engine,
-    price_cache: dict,
-    row: dict
-) -> dict:
+async def _regenerate_trace(db, engine, price_cache: dict, row: dict) -> dict:
     """
     Regenerate qualification trace from historical data.
 
@@ -130,7 +140,7 @@ async def _regenerate_trace(
         get_levels_at_timestamp,
         get_fvg_zones_at_timestamp,
         get_market_conditions_at_timestamp,
-        map_ticker_for_levels
+        map_ticker_for_levels,
     )
 
     ticker = row["ticker"]
@@ -150,17 +160,13 @@ async def _regenerate_trace(
 
     # Re-run qualification
     qualification_result = engine.qualifier.process(
-        signal={
-            "direction": direction,
-            "confidence": raw_confidence,
-            "price": price
-        },
+        signal={"direction": direction, "confidence": raw_confidence, "price": price},
         levels=levels,
         current_price=price,
         fvg_zones=fvg_zones,
         market_conditions=market_conditions,
         level_ticker=level_ticker,
-        get_price_func=get_cached_price
+        get_price_func=get_cached_price,
     )
 
     return qualification_result.flowchart_trace
@@ -172,7 +178,7 @@ async def get_alert_flowchart(
     format: str = "json",
     db=Depends(get_db),
     engine=Depends(get_trading_engine),
-    price_cache=Depends(get_price_cache)
+    price_cache=Depends(get_price_cache),
 ):
     """
     Get signal qualification flowchart for an alert.
@@ -190,7 +196,8 @@ async def get_alert_flowchart(
         return {"error": "Invalid alert_id format"}
 
     # Fetch confidence record and alert data by alert_id
-    row = await db.fetchrow("""
+    row = await db.fetchrow(
+        """
         SELECT
             c.*,
             a.ticker,
@@ -201,7 +208,9 @@ async def get_alert_flowchart(
         FROM trade_alert_confidences c
         JOIN trade_alerts a ON c.alert_id = a.id
         WHERE a.id = $1
-    """, alert_uuid)
+    """,
+        alert_uuid,
+    )
 
     if not row:
         return {"error": "No confidence record found for this alert"}
@@ -222,11 +231,15 @@ async def get_alert_flowchart(
             return {"error": "Failed to regenerate flowchart trace"}
 
         # Save regenerated trace back to database
-        await db.execute("""
+        await db.execute(
+            """
             UPDATE trade_alert_confidences
             SET qualification_trace = $1
             WHERE alert_id = $2
-        """, json.dumps(trace), alert_uuid)
+        """,
+            json.dumps(trace),
+            alert_uuid,
+        )
 
         log_info(f"Successfully regenerated and saved trace for alert {alert_id}")
 
@@ -242,7 +255,7 @@ async def get_alert_flowchart(
             "raw_score": row["raw_score"],
             "qualified_score": row["qualified_score"],
             "flowchart": trace,
-            "created_at": row["created_at"].isoformat() if row.get("created_at") else None
+            "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
         }
 
 
@@ -252,7 +265,7 @@ async def get_confidence_flowchart(
     format: str = "json",
     db=Depends(get_db),
     engine=Depends(get_trading_engine),
-    price_cache=Depends(get_price_cache)
+    price_cache=Depends(get_price_cache),
 ):
     """
     Get signal qualification flowchart for a confidence record.
@@ -270,7 +283,8 @@ async def get_confidence_flowchart(
         return {"error": "Invalid confidence_id format"}
 
     # Fetch confidence record with flowchart trace
-    row = await db.fetchrow("""
+    row = await db.fetchrow(
+        """
         SELECT
             c.*,
             a.ticker,
@@ -281,7 +295,9 @@ async def get_confidence_flowchart(
         FROM trade_alert_confidences c
         JOIN trade_alerts a ON c.alert_id = a.id
         WHERE c.id = $1
-    """, confidence_uuid)
+    """,
+        confidence_uuid,
+    )
 
     if not row:
         return {"error": "Confidence record not found"}
@@ -302,11 +318,15 @@ async def get_confidence_flowchart(
             return {"error": "Failed to regenerate flowchart trace"}
 
         # Save regenerated trace back to database
-        await db.execute("""
+        await db.execute(
+            """
             UPDATE trade_alert_confidences
             SET qualification_trace = $1
             WHERE id = $2
-        """, json.dumps(trace), confidence_uuid)
+        """,
+            json.dumps(trace),
+            confidence_uuid,
+        )
 
         log_info(f"Successfully regenerated and saved trace for confidence {confidence_id}")
 
@@ -322,5 +342,5 @@ async def get_confidence_flowchart(
             "raw_score": row["raw_score"],
             "qualified_score": row["qualified_score"],
             "flowchart": trace,
-            "created_at": row["created_at"].isoformat() if row.get("created_at") else None
+            "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
         }

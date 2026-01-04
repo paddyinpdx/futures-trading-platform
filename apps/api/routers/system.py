@@ -6,7 +6,12 @@ Handles system status and health check endpoints.
 
 from fastapi import APIRouter, Depends, Request
 
-from utils.dependencies import get_trading_engine_optional, get_tts, get_config, get_repositories_optional
+from utils.dependencies import (
+    get_trading_engine_optional,
+    get_tts,
+    get_config,
+    get_repositories_optional,
+)
 from utils.broadcaster import websocket_count
 
 router = APIRouter(tags=["System"])
@@ -17,7 +22,7 @@ async def status(
     request: Request,
     repos=Depends(get_repositories_optional),
     engine=Depends(get_trading_engine_optional),
-    tts=Depends(get_tts)
+    tts=Depends(get_tts),
 ):
     """Get the current service status and health information."""
     result = {
@@ -44,13 +49,15 @@ async def status(
         if active_gaps:
             gaps_list = []
             for gap in active_gaps:
-                gaps_list.append({
-                    "ticker": gap["ticker"],
-                    "distance": float(gap["distance"]),
-                    "direction": gap["direction"],
-                    "fill_price": float(gap["fill_price"]),
-                    "created_at": gap["created_at"].isoformat()
-                })
+                gaps_list.append(
+                    {
+                        "ticker": gap["ticker"],
+                        "distance": float(gap["distance"]),
+                        "direction": gap["direction"],
+                        "fill_price": float(gap["fill_price"]),
+                        "created_at": gap["created_at"].isoformat(),
+                    }
+                )
             result["gaps"] = gaps_list
         else:
             result["gaps"] = []
@@ -61,14 +68,10 @@ async def status(
 
 
 @router.get("/options/status")
-async def options_status(
-    request: Request,
-    db=Depends(get_db_optional),
-    config=Depends(get_config)
-):
+async def options_status(request: Request, config=Depends(get_config)):
     """Get options trading status."""
     # Get schwab_client from app.state if available
-    schwab_client = getattr(request.app.state, 'schwab_client', None)
+    schwab_client = getattr(request.app.state, "schwab_client", None)
 
     underlying_price = 0
     if schwab_client:

@@ -16,6 +16,7 @@ from dataclasses import dataclass
 @dataclass
 class ExitCheckResult:
     """Result of checking exit conditions."""
+
     should_exit: bool
     exit_reason: Optional[str]
     breakeven_just_triggered: bool
@@ -26,7 +27,7 @@ class ExitCheckResult:
 def check_option_price_exit(
     current_option_price: float,
     stop_loss_option_price: Optional[float],
-    profit_target_option_price: Optional[float]
+    profit_target_option_price: Optional[float],
 ) -> Optional[str]:
     """
     Check if trade should exit based on absolute option price levels.
@@ -60,7 +61,7 @@ def check_spx_price_exit(
     breakeven_triggered: bool,
     breakeven_mode: str,
     spx_breakeven_price: Optional[float],
-    mode_config: Dict[str, Any]
+    mode_config: Dict[str, Any],
 ) -> ExitCheckResult:
     """
     Check exit using SPX price levels (direction-aware).
@@ -150,7 +151,7 @@ def check_spx_price_exit(
         exit_reason=exit_reason,
         breakeven_just_triggered=breakeven_just_triggered,
         effective_stop=float(effective_stop) if effective_stop else 0,
-        trailing_stop=None  # Not implemented for SPX price mode yet
+        trailing_stop=None,  # Not implemented for SPX price mode yet
     )
 
 
@@ -163,7 +164,7 @@ def check_exit_conditions(
     breakeven_triggered: bool,
     minutes_to_close: float,
     num_open_trades: int = 1,
-    scale_out_pct: float = 100.0
+    scale_out_pct: float = 100.0,
 ) -> ExitCheckResult:
     """
     Check if trade should exit based on various conditions.
@@ -241,5 +242,5 @@ def check_exit_conditions(
         exit_reason=exit_reason,
         breakeven_just_triggered=breakeven_just_triggered,
         effective_stop=effective_stop,
-        trailing_stop=trailing_stop
+        trailing_stop=trailing_stop,
     )

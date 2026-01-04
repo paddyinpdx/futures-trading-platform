@@ -11,6 +11,7 @@ from decimal import Decimal
 @dataclass
 class OptionQuote:
     """Option quote with pricing and Greeks."""
+
     option_type: str  # 'call' or 'put'
     strike: Decimal
     underlying_price: Decimal

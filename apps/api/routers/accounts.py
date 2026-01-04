@@ -34,5 +34,5 @@ async def get_accounts(engine=Depends(get_trading_engine)):
     """
     return {
         "accounts": engine.trading_config.list_accounts(),
-        "active_account": engine.trading_config.active_account_name
+        "active_account": engine.trading_config.active_account_name,
     }

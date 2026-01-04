@@ -5,9 +5,6 @@ Provides a real PostgreSQL database for unit tests using testcontainers.
 Each test runs in a transaction that gets rolled back for isolation.
 """
 
-import asyncio
-from pathlib import Path
-
 import asyncpg
 import pytest
 from testcontainers.postgres import PostgresContainer
@@ -203,13 +200,7 @@ def init_database_sync(host, port, user, password, database):
     """Initialize the database schema synchronously."""
     import psycopg2
 
-    conn = psycopg2.connect(
-        host=host,
-        port=port,
-        user=user,
-        password=password,
-        database=database
-    )
+    conn = psycopg2.connect(host=host, port=port, user=user, password=password, database=database)
     conn.autocommit = True
     cursor = conn.cursor()
 
@@ -248,7 +239,7 @@ async def db(postgres_container):
         port=int(port),
         user=postgres_container.username,
         password=postgres_container.password,
-        database=postgres_container.dbname
+        database=postgres_container.dbname,
     )
 
     # Start a transaction

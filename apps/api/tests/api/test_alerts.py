@@ -75,8 +75,7 @@ class TestAlertsAPI:
         week_ago = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d")
 
         response = await client.get(
-            "alerts",
-            params={"start_date": week_ago, "end_date": today, "limit": 10}
+            "alerts", params={"start_date": week_ago, "end_date": today, "limit": 10}
         )
 
         assert response.status_code == 200
@@ -101,10 +100,7 @@ class TestAlertsAPI:
     @pytest.mark.asyncio
     async def test_get_indicator_versions_with_source(self, client):
         """GET alerts/indicator-versions?source=REV"""
-        response = await client.get(
-            "alerts/indicator-versions",
-            params={"source": "REV"}
-        )
+        response = await client.get("alerts/indicator-versions", params={"source": "REV"})
 
         assert response.status_code == 200
         data = response.json()
@@ -130,10 +126,7 @@ class TestSignalsAPI:
     @pytest.mark.asyncio
     async def test_get_skipped_signals_with_pagination(self, client):
         """GET signals/skipped with limit and offset"""
-        response = await client.get(
-            "signals/skipped",
-            params={"limit": 5, "offset": 0}
-        )
+        response = await client.get("signals/skipped", params={"limit": 5, "offset": 0})
 
         assert response.status_code == 200
         data = response.json()

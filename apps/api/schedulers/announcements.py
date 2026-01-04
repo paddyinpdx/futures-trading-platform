@@ -16,10 +16,7 @@ from utils.notify import notify
 from utils.speech import process_and_broadcast_alert, DEFAULT_VOICE
 
 
-async def time_decay_warning_scheduler(
-    get_trading_engine,
-    get_db_pool
-):
+async def time_decay_warning_scheduler(get_trading_engine, get_db_pool):
     """
     Announce time decay warning 30 minutes before market close (only if open positions).
 
@@ -44,23 +41,20 @@ async def time_decay_warning_scheduler(
 
             if trading_engine and db_pool:
                 # Check if there are any open positions
-                open_positions = await db_pool.fetch(
-                    "SELECT id FROM trades WHERE status = 'open'"
-                )
+                open_positions = await db_pool.fetch("SELECT id FROM trades WHERE status = 'open'")
 
                 if open_positions:
                     log_info("Announcing time decay warning (30 min before close)", "⚠️")
-                    notify("Market closes in 30 minutes. Time delay can greatly impact your open positions.")
+                    notify(
+                        "Market closes in 30 minutes. Time delay can greatly impact your open positions."
+                    )
 
             await asyncio.sleep(60)  # Don't trigger again this minute
 
         await asyncio.sleep(30)
 
 
-async def announcement_scheduler(
-    voice_config: dict,
-    get_kokoro_tts
-):
+async def announcement_scheduler(voice_config: dict, get_kokoro_tts):
     """
     Triggers scheduled announcements from voice.yml.
 
@@ -96,12 +90,12 @@ async def announcement_scheduler(
             except:
                 pass
 
-    day_map = {
-        "mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6
-    }
+    day_map = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
 
-    log_info(f"Announcement scheduler: Loaded {len(announcements)} announcements, "
-             f"{len(holidays)} holidays, {len(early_close)} early close days")
+    log_info(
+        f"Announcement scheduler: Loaded {len(announcements)} announcements, "
+        f"{len(holidays)} holidays, {len(early_close)} early close days"
+    )
 
     played_today = set()
 
@@ -126,12 +120,16 @@ async def announcement_scheduler(
                 announcement_time = dt_time(hour, minute)
 
                 # Check if it's time and not already played
-                if (current_time.hour == announcement_time.hour and
-                        current_time.minute == announcement_time.minute and
-                        i not in played_today):
-
+                if (
+                    current_time.hour == announcement_time.hour
+                    and current_time.minute == announcement_time.minute
+                    and i not in played_today
+                ):
                     # Parse days
-                    days = [day_map[d.lower()] for d in item.get("days", ["mon", "tue", "wed", "thu", "fri"])]
+                    days = [
+                        day_map[d.lower()]
+                        for d in item.get("days", ["mon", "tue", "wed", "thu", "fri"])
+                    ]
 
                     # Check if today is a scheduled day
                     if weekday not in days:
@@ -160,7 +158,9 @@ async def announcement_scheduler(
                     voice = voice_config.get("voices", {}).get("scheduled", DEFAULT_VOICE)
 
                     log_info(f"Triggering scheduled announcement: {message[:50]}...", "📢")
-                    asyncio.create_task(process_and_broadcast_alert(kokoro_tts, message, voice, "📢"))
+                    asyncio.create_task(
+                        process_and_broadcast_alert(kokoro_tts, message, voice, "📢")
+                    )
 
                     played_today.add(i)
 

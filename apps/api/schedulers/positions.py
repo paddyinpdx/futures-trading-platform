@@ -13,11 +13,7 @@ from utils.logger import log_debug, log_error, log_warning
 from utils.notify import notify
 
 
-async def positions_update_scheduler(
-    get_trading_engine,
-    get_schwab_client,
-    get_db_pool
-):
+async def positions_update_scheduler(get_trading_engine, get_schwab_client, get_db_pool):
     """
     Announce positions status every 15 minutes during market hours.
 
@@ -60,7 +56,7 @@ async def positions_update_scheduler(
                 FROM trades
                 WHERE status = 'closed' AND closed_at >= $1
                 """,
-                today_start
+                today_start,
             )
 
             # Calculate daily totals
@@ -86,7 +82,9 @@ async def positions_update_scheduler(
                         current_price = schwab_client.get_underlying_price("$SPX")
                         log_debug(f"Positions update: SPX price from Schwab = {current_price}")
                     except Exception as e:
-                        log_warning(f"Failed to get SPX price from Schwab for positions update: {e}")
+                        log_warning(
+                            f"Failed to get SPX price from Schwab for positions update: {e}"
+                        )
 
                 # Count calls vs puts
                 calls = [t for t in open_trades if t["option_type"] == "call"]
@@ -103,7 +101,7 @@ async def positions_update_scheduler(
                         Decimal(str(current_price)),
                         trade["strike"],
                         trade["option_type"],
-                        trading_engine._current_time()
+                        trading_engine._current_time(),
                     )
                     pnl_dollars = (float(quote.price) - entry) * 100
                     open_pnl += pnl_dollars

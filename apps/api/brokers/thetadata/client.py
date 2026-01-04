@@ -8,8 +8,7 @@ Terminal must be running on localhost:25510 (via Docker or standalone).
 import httpx
 from datetime import datetime, date
 from typing import List, Dict, Any, Optional
-from decimal import Decimal
-from utils.logger import log_info, log_debug, log_error, log_warning
+from utils.logger import log_info, log_debug, log_error
 
 
 class ThetaDataClient:
@@ -56,7 +55,7 @@ class ThetaDataClient:
         right: str,
         start_date: date,
         end_date: date,
-        interval_ms: int = 0  # 0 = tick-level data
+        interval_ms: int = 0,  # 0 = tick-level data
     ) -> List[Dict[str, Any]]:
         """
         Fetch historical option quotes for a specific contract.
@@ -89,7 +88,7 @@ class ThetaDataClient:
             "start_date": start_fmt,
             "end_date": end_fmt,
             "ivl": interval_ms,
-            "rth": True  # Regular trading hours only
+            "rth": True,  # Regular trading hours only
         }
 
         log_debug(f"Fetching option quotes: {root} {strike} {right} exp={expiration}")
@@ -123,7 +122,7 @@ class ThetaDataClient:
                     "ask": float(row[7]) / 100 if row[7] else None,  # Convert from cents
                     "ask_condition": row[8],
                     "date": row[9],
-                    "mid": None
+                    "mid": None,
                 }
 
                 # Calculate mid price
@@ -147,12 +146,7 @@ class ThetaDataClient:
             return []
 
     async def get_quote_at_time(
-        self,
-        root: str,
-        expiration: date,
-        strike: float,
-        right: str,
-        target_datetime: datetime
+        self, root: str, expiration: date, strike: float, right: str, target_datetime: datetime
     ) -> Optional[Dict[str, Any]]:
         """
         Get the option quote closest to a specific datetime (for replay mode).
@@ -177,7 +171,7 @@ class ThetaDataClient:
             right=right,
             start_date=target_date,
             end_date=target_date,
-            interval_ms=0  # Tick-level to find closest match
+            interval_ms=0,  # Tick-level to find closest match
         )
 
         if not quotes:
@@ -185,10 +179,10 @@ class ThetaDataClient:
 
         # Find quote closest to target time
         target_ms = (
-            target_datetime.hour * 3600000 +
-            target_datetime.minute * 60000 +
-            target_datetime.second * 1000 +
-            target_datetime.microsecond // 1000
+            target_datetime.hour * 3600000
+            + target_datetime.minute * 60000
+            + target_datetime.second * 1000
+            + target_datetime.microsecond // 1000
         )
 
         closest_quote = min(quotes, key=lambda q: abs(q["ms_of_day"] - target_ms))
@@ -198,13 +192,7 @@ class ThetaDataClient:
 
         return closest_quote
 
-    def format_option_symbol(
-        self,
-        root: str,
-        expiration: date,
-        strike: float,
-        right: str
-    ) -> str:
+    def format_option_symbol(self, root: str, expiration: date, strike: float, right: str) -> str:
         """
         Format option symbol for display/logging.
 

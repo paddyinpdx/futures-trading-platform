@@ -4,7 +4,7 @@ Price Cache Utilities
 Manages in-memory price caches for underlying assets (SPX, MES, MNQ).
 """
 
-from datetime import datetime, date
+from datetime import datetime
 from typing import Optional
 
 from utils.logger import log_info, log_warning, log_error
@@ -15,7 +15,7 @@ from utils.logger import log_info, log_warning, log_error
 # NOTE: Keys must match normalized format (no trailing !) from alert_parser
 TICKER_MAP = {
     "MES1": "/MESH25",  # March 2025 - update on contract roll
-    "MNQ1": "/NQH25",   # March 2025 - update on contract roll (NQ not MNQ)
+    "MNQ1": "/NQH25",  # March 2025 - update on contract roll (NQ not MNQ)
     "SPX": "$SPX",
     "$SPX": "$SPX",
 }
@@ -30,8 +30,12 @@ def create_underlying_prices_cache() -> dict:
     """
     return {
         "MES1": {"price": None, "schwab_symbol": "/MESH25", "last_update": None},  # March 2025
-        "MNQ1": {"price": None, "schwab_symbol": "/NQH25", "last_update": None},  # March 2025 (NQ not MNQ)
-        "SPX": {"price": None, "schwab_symbol": "$SPX", "last_update": None}
+        "MNQ1": {
+            "price": None,
+            "schwab_symbol": "/NQH25",
+            "last_update": None,
+        },  # March 2025 (NQ not MNQ)
+        "SPX": {"price": None, "schwab_symbol": "$SPX", "last_update": None},
     }
 
 
@@ -45,7 +49,7 @@ def create_option_quotes_cache() -> dict:
     return {
         "SPX": {
             "bullish": {"strikes": [], "last_update": None},
-            "bearish": {"strikes": [], "last_update": None}
+            "bearish": {"strikes": [], "last_update": None},
         }
     }
 
@@ -57,11 +61,7 @@ def create_spx_price_cache() -> dict:
     Returns:
         Cache dict with price, date, timestamp
     """
-    return {
-        "price": None,
-        "date": None,
-        "timestamp": None
-    }
+    return {"price": None, "date": None, "timestamp": None}
 
 
 def get_cached_price(ticker: str, underlying_prices_cache: dict) -> Optional[float]:
@@ -94,11 +94,7 @@ def get_cached_price(ticker: str, underlying_prices_cache: dict) -> Optional[flo
     return None
 
 
-async def load_latest_prices_from_db(
-    db_pool,
-    underlying_prices_cache: dict,
-    spx_price_cache: dict
-):
+async def load_latest_prices_from_db(db_pool, underlying_prices_cache: dict, spx_price_cache: dict):
     """
     Load the latest prices from the database into the in-memory cache.
     Called on startup and can be called manually to refresh.
@@ -116,35 +112,45 @@ async def load_latest_prices_from_db(
         # Get latest price for each ticker
         for ticker in underlying_prices_cache.keys():
             # Get most recent price for this ticker from any source
-            row = await db_pool.fetchrow("""
+            row = await db_pool.fetchrow(
+                """
                 SELECT price, source, created_at
                 FROM underlying_prices
                 WHERE ticker = $1
                 ORDER BY created_at DESC
                 LIMIT 1
-            """, ticker)
+            """,
+                ticker,
+            )
 
             if row:
                 underlying_prices_cache[ticker]["price"] = float(row["price"])
                 underlying_prices_cache[ticker]["last_update"] = row["created_at"]
-                log_info(f"Loaded price from DB: {ticker} = ${row['price']:.2f} (source: {row['source']})")
+                log_info(
+                    f"Loaded price from DB: {ticker} = ${row['price']:.2f} (source: {row['source']})"
+                )
 
         # Load SPX reference price from TV-CAG (prev close) or TV-OAG (legacy) source (only if from today)
         today = datetime.now().date()
-        ref_row = await db_pool.fetchrow("""
+        ref_row = await db_pool.fetchrow(
+            """
             SELECT price, created_at, source
             FROM underlying_prices
             WHERE ticker = 'SPX' AND source IN ('TV-CAG', 'TV-OAG')
                 AND DATE(created_at) = $1
             ORDER BY created_at DESC
             LIMIT 1
-        """, today)
+        """,
+            today,
+        )
 
         if ref_row:
-            spx_price_cache['price'] = float(ref_row["price"])
-            spx_price_cache['date'] = ref_row["created_at"].date()
-            spx_price_cache['timestamp'] = ref_row["created_at"]
-            log_info(f"Loaded SPX reference price cache: ${spx_price_cache['price']:.2f} from {ref_row['source']}")
+            spx_price_cache["price"] = float(ref_row["price"])
+            spx_price_cache["date"] = ref_row["created_at"].date()
+            spx_price_cache["timestamp"] = ref_row["created_at"]
+            log_info(
+                f"Loaded SPX reference price cache: ${spx_price_cache['price']:.2f} from {ref_row['source']}"
+            )
 
     except Exception as e:
         log_error(f"Error loading prices from database: {e}")

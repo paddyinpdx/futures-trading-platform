@@ -10,10 +10,17 @@ from decimal import Decimal
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request, HTTPException
+from fastapi import APIRouter, Depends, Request
 
 from repositories import Repositories
-from utils.dependencies import get_trading_engine, get_db, get_tts, get_config, get_price_cache, get_repositories
+from utils.dependencies import (
+    get_trading_engine,
+    get_db,
+    get_tts,
+    get_config,
+    get_price_cache,
+    get_repositories,
+)
 from utils.logger import log_info, log_error
 from utils.broadcaster import broadcast_trade_update, broadcast_positions_snapshot
 from utils.speech import select_voice, select_icons, process_and_broadcast_alert
@@ -26,7 +33,10 @@ router = APIRouter(prefix="/trades", tags=["Trading"])
 
 # --- Trade-specific helpers ---
 
-async def get_trade_or_error(repos: Repositories, trade_uuid: UUID, required_status: Optional[str] = None) -> dict:
+
+async def get_trade_or_error(
+    repos: Repositories, trade_uuid: UUID, required_status: Optional[str] = None
+) -> dict:
     """
     Fetch a trade by UUID with optional status validation.
     Raises TradeNotFoundError if not found.
@@ -40,13 +50,14 @@ async def get_trade_or_error(repos: Repositories, trade_uuid: UUID, required_sta
     if required_status and trade["status"] != required_status:
         raise InvalidTradeOperationError(
             message=f"Trade is {trade['status']}, expected {required_status}",
-            operation=f"require_{required_status}"
+            operation=f"require_{required_status}",
         )
 
     return trade
 
 
 # --- Endpoints ---
+
 
 @router.get("")
 async def get_trades(engine=Depends(get_trading_engine)):
@@ -63,10 +74,7 @@ async def get_pending_trades(repos: Repositories = Depends(get_repositories)):
 
 
 @router.post("/{trade_id}/cancel")
-async def cancel_pending_trade(
-    trade_id: str,
-    repos: Repositories = Depends(get_repositories)
-):
+async def cancel_pending_trade(trade_id: str, repos: Repositories = Depends(get_repositories)):
     """Cancel a pending limit order."""
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade_or_error(repos, trade_uuid, required_status="pending")
@@ -79,9 +87,7 @@ async def cancel_pending_trade(
 
 @router.patch("/{trade_id}/stop-loss")
 async def update_trade_stop_loss(
-    trade_id: str,
-    request: Request,
-    repos: Repositories = Depends(get_repositories)
+    trade_id: str, request: Request, repos: Repositories = Depends(get_repositories)
 ):
     """Update stop loss percentage. Body: {"stop_loss_pct": 35}"""
     trade_uuid = parse_uuid(trade_id, "trade_id")
@@ -98,22 +104,22 @@ async def update_trade_stop_loss(
         "status": "ok",
         "trade_id": trade_id,
         "previous": safe_float(trade.get("stop_loss_pct")),
-        "new_value": new_value
+        "new_value": new_value,
     }
 
 
 @router.patch("/{trade_id}/profit-target")
 async def update_trade_profit_target(
-    trade_id: str,
-    request: Request,
-    repos: Repositories = Depends(get_repositories)
+    trade_id: str, request: Request, repos: Repositories = Depends(get_repositories)
 ):
     """Update profit target percentage. Body: {"profit_target_pct": 50}"""
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
 
     data = await request.json()
-    new_value = parse_float(data.get("profit_target_pct"), "profit_target_pct", min_val=10, max_val=500)
+    new_value = parse_float(
+        data.get("profit_target_pct"), "profit_target_pct", min_val=10, max_val=500
+    )
 
     updated = await repos.trades.update_trade_profit_target(trade_uuid, new_value)
     await broadcast_trade_update(updated)
@@ -123,15 +129,13 @@ async def update_trade_profit_target(
         "status": "ok",
         "trade_id": trade_id,
         "previous": safe_float(trade.get("profit_target_pct")),
-        "new_value": new_value
+        "new_value": new_value,
     }
 
 
 @router.patch("/{trade_id}/spx-profit-target")
 async def update_trade_spx_profit_target(
-    trade_id: str,
-    request: Request,
-    repos: Repositories = Depends(get_repositories)
+    trade_id: str, request: Request, repos: Repositories = Depends(get_repositories)
 ):
     """Update SPX price profit target. Body: {"spx_profit_target": 6050.00}"""
     trade_uuid = parse_uuid(trade_id, "trade_id")
@@ -149,15 +153,13 @@ async def update_trade_spx_profit_target(
         "trade_id": trade_id,
         "previous": safe_float(trade.get("spx_profit_target")),
         "new_value": float(new_value),
-        "target_mode": "spx_level"
+        "target_mode": "spx_level",
     }
 
 
 @router.patch("/{trade_id}/spx-stop-loss")
 async def update_trade_spx_stop_loss(
-    trade_id: str,
-    request: Request,
-    repos: Repositories = Depends(get_repositories)
+    trade_id: str, request: Request, repos: Repositories = Depends(get_repositories)
 ):
     """Update SPX price stop loss. Body: {"spx_stop_loss": 6000.00}"""
     trade_uuid = parse_uuid(trade_id, "trade_id")
@@ -174,15 +176,13 @@ async def update_trade_spx_stop_loss(
         "status": "ok",
         "trade_id": trade_id,
         "previous": safe_float(trade.get("spx_stop_loss")),
-        "new_value": float(new_value)
+        "new_value": float(new_value),
     }
 
 
 @router.patch("/{trade_id}/option-price-stop")
 async def update_trade_option_price_stop(
-    trade_id: str,
-    request: Request,
-    repos: Repositories = Depends(get_repositories)
+    trade_id: str, request: Request, repos: Repositories = Depends(get_repositories)
 ):
     """Update option price stop. Body: {"option_price_stop": 1.50}"""
     trade_uuid = parse_uuid(trade_id, "trade_id")
@@ -199,15 +199,13 @@ async def update_trade_option_price_stop(
         "status": "ok",
         "trade_id": trade_id,
         "previous": safe_float(trade.get("option_price_stop")),
-        "new_value": float(new_value)
+        "new_value": float(new_value),
     }
 
 
 @router.patch("/{trade_id}/option-price-target")
 async def update_trade_option_price_target(
-    trade_id: str,
-    request: Request,
-    repos: Repositories = Depends(get_repositories)
+    trade_id: str, request: Request, repos: Repositories = Depends(get_repositories)
 ):
     """Update option price target. Body: {"option_price_target": 5.00}"""
     trade_uuid = parse_uuid(trade_id, "trade_id")
@@ -225,11 +223,12 @@ async def update_trade_option_price_target(
         "trade_id": trade_id,
         "previous": safe_float(trade.get("option_price_target")),
         "new_value": float(new_value),
-        "target_mode": "option_price"
+        "target_mode": "option_price",
     }
 
 
 # --- Advanced Trade Operations (TTS + Broadcast) ---
+
 
 @router.patch("/{trade_id}/pending")
 async def update_pending_trade(
@@ -237,11 +236,11 @@ async def update_pending_trade(
     request: Request,
     db=Depends(get_db),
     engine=Depends(get_trading_engine),
-    repos: Repositories = Depends(get_repositories)
+    repos: Repositories = Depends(get_repositories),
 ):
     """Update a pending limit order."""
     trade_uuid = parse_uuid(trade_id, "trade_id")
-    trade = await get_trade_or_error(repos, trade_uuid, required_status="pending")
+    await get_trade_or_error(repos, trade_uuid, required_status="pending")
 
     data = await request.json()
 
@@ -259,13 +258,19 @@ async def update_pending_trade(
         updates["entry_price"] = Decimal(str(data["limit_price"]))
 
     if "spx_stop_loss" in data:
-        updates["spx_stop_loss"] = Decimal(str(data["spx_stop_loss"])) if data["spx_stop_loss"] else None
+        updates["spx_stop_loss"] = (
+            Decimal(str(data["spx_stop_loss"])) if data["spx_stop_loss"] else None
+        )
 
     if "spx_profit_target" in data:
-        updates["spx_profit_target"] = Decimal(str(data["spx_profit_target"])) if data["spx_profit_target"] else None
+        updates["spx_profit_target"] = (
+            Decimal(str(data["spx_profit_target"])) if data["spx_profit_target"] else None
+        )
 
     if "spx_breakeven_price" in data:
-        updates["spx_breakeven_price"] = Decimal(str(data["spx_breakeven_price"])) if data["spx_breakeven_price"] else None
+        updates["spx_breakeven_price"] = (
+            Decimal(str(data["spx_breakeven_price"])) if data["spx_breakeven_price"] else None
+        )
 
     if not updates:
         return {"error": "No updates provided"}
@@ -285,7 +290,7 @@ async def open_trade_from_alert(
     alert_id: str,
     engine=Depends(get_trading_engine),
     tts=Depends(get_tts),
-    repos: Repositories = Depends(get_repositories)
+    repos: Repositories = Depends(get_repositories),
 ):
     """
     Manually trigger a trade from an existing alert.
@@ -306,12 +311,15 @@ async def open_trade_from_alert(
         return {"error": "Trade already exists for this alert", "trade_id": str(existing["id"])}
 
     # Open the trade
-    trade = await engine.open_trade(alert_uuid, {
-        "ticker": alert["ticker"],
-        "direction": alert["direction"],
-        "price": float(alert["price"]),
-        "confidence": alert["confidence"]
-    })
+    trade = await engine.open_trade(
+        alert_uuid,
+        {
+            "ticker": alert["ticker"],
+            "direction": alert["direction"],
+            "price": float(alert["price"]),
+            "confidence": alert["confidence"],
+        },
+    )
 
     # Announce via TTS
     msg = await engine.format_trade_open_for_tts(trade)
@@ -324,7 +332,7 @@ async def open_trade_from_alert(
         "alert_id": alert_id,
         "direction": alert["direction"],
         "strike": float(trade["strike"]),
-        "entry_option_price": float(trade["entry_option_price"])
+        "entry_option_price": float(trade["entry_option_price"]),
     }
 
 
@@ -334,7 +342,7 @@ async def open_manual_trade(
     db=Depends(get_db),
     engine=Depends(get_trading_engine),
     tts=Depends(get_tts),
-    price_cache=Depends(get_price_cache)
+    price_cache=Depends(get_price_cache),
 ):
     """
     Manually open a trade without an alert.
@@ -357,7 +365,7 @@ async def open_manual_trade(
     if not engine.is_market_hours():
         return {
             "error": "Market is closed",
-            "message": "Cannot open trades outside market hours (9:30 AM - 4:00 PM ET)"
+            "message": "Cannot open trades outside market hours (9:30 AM - 4:00 PM ET)",
         }
 
     data = await request.json()
@@ -427,7 +435,9 @@ async def open_manual_trade(
         is_limit_order = price_diff > 0.25
 
     if is_limit_order:
-        log_info(f"Creating pending {direction} order for {ticker} at SPX ${price} (current: ${current_spx_price:.2f})")
+        log_info(
+            f"Creating pending {direction} order for {ticker} at SPX ${price} (current: ${current_spx_price:.2f})"
+        )
 
         pending_trade = await engine.create_pending_trade(
             alert_id,
@@ -445,12 +455,14 @@ async def open_manual_trade(
             spx_profit_target=spx_profit_target,
             spx_stop_loss=spx_stop_loss,
             breakeven_mode=breakeven_mode,
-            spx_breakeven_price=spx_breakeven_price
+            spx_breakeven_price=spx_breakeven_price,
         )
 
         # Announce pending order
         option_type = "call" if direction == "bullish" else "put"
-        msg = f"Pending {ticker} {option_type} order at {price:.2f}. Current {current_spx_price:.2f}."
+        msg = (
+            f"Pending {ticker} {option_type} order at {price:.2f}. Current {current_spx_price:.2f}."
+        )
         voice = select_voice(msg)
         asyncio.create_task(process_and_broadcast_alert(tts, msg, voice, "⏳"))
 
@@ -461,7 +473,7 @@ async def open_manual_trade(
             "limit_price": float(price),
             "current_price": current_spx_price,
             "ticker": ticker,
-            "message": f"Pending {ticker} {option_type} order created at SPX ${price}"
+            "message": f"Pending {ticker} {option_type} order created at SPX ${price}",
         }
 
     # Open the trade immediately (market order)
@@ -479,7 +491,7 @@ async def open_manual_trade(
         spx_profit_target=spx_profit_target,
         spx_stop_loss=spx_stop_loss,
         breakeven_mode=breakeven_mode,
-        spx_breakeven_price=spx_breakeven_price
+        spx_breakeven_price=spx_breakeven_price,
     )
 
     # Announce via TTS
@@ -498,16 +510,13 @@ async def open_manual_trade(
         "spx_profit_target": spx_profit_target,
         "spx_stop_loss": spx_stop_loss,
         "breakeven_mode": breakeven_mode,
-        "spx_breakeven_price": spx_breakeven_price
+        "spx_breakeven_price": spx_breakeven_price,
     }
 
 
 @router.post("/confirm")
 async def confirm_trade(
-    request: Request,
-    db=Depends(get_db),
-    engine=Depends(get_trading_engine),
-    tts=Depends(get_tts)
+    request: Request, db=Depends(get_db), engine=Depends(get_trading_engine), tts=Depends(get_tts)
 ):
     """
     Confirm or decline a trade that requires confirmation (e.g., past last entry time).
@@ -546,7 +555,7 @@ async def confirm_trade(
             UUID(alert_id),
             alert,
             confidence_id=confidence_id,
-            qualification_tags=qualification_tags
+            qualification_tags=qualification_tags,
         )
 
         await broadcast_trade_update(trade)
@@ -559,11 +568,7 @@ async def confirm_trade(
 
         log_info(f"Trade confirmed and opened: {trade['id']}")
 
-        return {
-            "status": "confirmed",
-            "trade_id": str(trade["id"]),
-            "alert_id": alert_id
-        }
+        return {"status": "confirmed", "trade_id": str(trade["id"]), "alert_id": alert_id}
     except Exception as e:
         log_error(f"Failed to open confirmed trade: {e}")
         return {"error": str(e)}
@@ -574,7 +579,7 @@ async def update_trade_mode(
     trade_id: str,
     request: Request,
     config=Depends(get_config),
-    repos: Repositories = Depends(get_repositories)
+    repos: Repositories = Depends(get_repositories),
 ):
     """
     Change management mode of an open trade.
@@ -606,7 +611,7 @@ async def update_trade_mode(
         "status": "ok",
         "trade_id": trade_id,
         "previous_mode": trade.get("management_mode"),
-        "new_mode": new_mode
+        "new_mode": new_mode,
     }
 
 
@@ -616,7 +621,7 @@ async def close_trade_manually(
     db=Depends(get_db),
     engine=Depends(get_trading_engine),
     tts=Depends(get_tts),
-    repos: Repositories = Depends(get_repositories)
+    repos: Repositories = Depends(get_repositories),
 ):
     """Manually close an open trade."""
     trade_uuid = parse_uuid(trade_id, "trade_id")
@@ -638,7 +643,7 @@ async def close_trade_manually(
                 trade["strike"],
                 trade["option_type"],
                 current_time,
-                simulation_timestamp=datetime.now(engine.tz)
+                simulation_timestamp=datetime.now(engine.tz),
             )
         else:
             trade_client = engine.schwab_clients.get(trade.get("schwab_account"))
@@ -648,7 +653,7 @@ async def close_trade_manually(
                 trade["option_type"],
                 current_time,
                 option_symbol=trade.get("option_symbol"),
-                schwab_client=trade_client
+                schwab_client=trade_client,
             )
     except (ValueError, Exception) as e:
         log_error(f"Failed to get exit quote for manual close: {e}")
@@ -672,15 +677,13 @@ async def close_trade_manually(
         "exit_price": float(current_price),
         "exit_option_price": float(exit_quote.price),
         "pnl_pct": float(closed["option_pnl_pct"]),
-        "pnl_dollars": float(closed["option_pnl_dollars"])
+        "pnl_dollars": float(closed["option_pnl_dollars"]),
     }
 
 
 @router.post("/close-all")
 async def close_all_trades_manually(
-    db=Depends(get_db),
-    engine=Depends(get_trading_engine),
-    tts=Depends(get_tts)
+    db=Depends(get_db), engine=Depends(get_trading_engine), tts=Depends(get_tts)
 ):
     """Manually close all open trades."""
     # Get current SPX price from Schwab (live data)
@@ -709,7 +712,7 @@ async def close_all_trades_manually(
                 trade["strike"],
                 trade["option_type"],
                 current_time,
-                simulation_timestamp=datetime.now(engine.tz)
+                simulation_timestamp=datetime.now(engine.tz),
             )
         else:
             exit_quote = await engine._get_option_quote(
@@ -718,7 +721,7 @@ async def close_all_trades_manually(
                 trade["option_type"],
                 current_time,
                 option_symbol=trade.get("option_symbol"),
-                schwab_client=trade_client
+                schwab_client=trade_client,
             )
 
         # Close the trade
@@ -726,13 +729,15 @@ async def close_all_trades_manually(
 
         await broadcast_trade_update(closed)
 
-        closed_trades.append({
-            "trade_id": str(trade["id"]),
-            "option_type": trade["option_type"],
-            "strike": float(trade["strike"]),
-            "pnl_pct": float(closed["option_pnl_pct"]),
-            "pnl_dollars": float(closed["option_pnl_dollars"])
-        })
+        closed_trades.append(
+            {
+                "trade_id": str(trade["id"]),
+                "option_type": trade["option_type"],
+                "strike": float(trade["strike"]),
+                "pnl_pct": float(closed["option_pnl_pct"]),
+                "pnl_dollars": float(closed["option_pnl_dollars"]),
+            }
+        )
 
         # Announce via TTS
         msg = engine.format_trade_close_for_tts(closed)
@@ -748,5 +753,5 @@ async def close_all_trades_manually(
         "status": "closed",
         "count": len(closed_trades),
         "total_pnl_dollars": round(total_pnl, 2),
-        "trades": closed_trades
+        "trades": closed_trades,
     }

@@ -4,9 +4,9 @@ Trade Repository
 Handles all database operations for trades (positions).
 """
 
-from datetime import date, datetime
+from datetime import datetime
 from decimal import Decimal
-from typing import List, Optional, Any
+from typing import List, Optional
 from uuid import UUID
 
 from .base import BaseRepository
@@ -99,9 +99,7 @@ class TradeRepository(BaseRepository):
         return await self.fetch(query, today_start)
 
     async def get_closed_trades_by_date_range(
-        self,
-        start_date: datetime,
-        end_date: datetime
+        self, start_date: datetime, end_date: datetime
     ) -> List[dict]:
         """
         Get closed trades within a date range with confidence data.
@@ -166,11 +164,7 @@ class TradeRepository(BaseRepository):
         """
         return await self.execute(query, trade_id)
 
-    async def update_trade_stop_loss(
-        self,
-        trade_id: UUID,
-        stop_loss_pct: float
-    ) -> Optional[dict]:
+    async def update_trade_stop_loss(self, trade_id: UUID, stop_loss_pct: float) -> Optional[dict]:
         """
         Update a trade's stop loss percentage.
 
@@ -190,9 +184,7 @@ class TradeRepository(BaseRepository):
         return await self.fetchrow(query, stop_loss_pct, trade_id)
 
     async def update_trade_profit_target(
-        self,
-        trade_id: UUID,
-        profit_target_pct: float
+        self, trade_id: UUID, profit_target_pct: float
     ) -> Optional[dict]:
         """
         Update a trade's profit target percentage.
@@ -213,9 +205,7 @@ class TradeRepository(BaseRepository):
         return await self.fetchrow(query, profit_target_pct, trade_id)
 
     async def update_trade_spx_profit_target(
-        self,
-        trade_id: UUID,
-        spx_profit_target: Decimal
+        self, trade_id: UUID, spx_profit_target: Decimal
     ) -> Optional[dict]:
         """
         Update a trade's SPX price profit target.
@@ -236,9 +226,7 @@ class TradeRepository(BaseRepository):
         return await self.fetchrow(query, spx_profit_target, trade_id)
 
     async def update_trade_spx_stop_loss(
-        self,
-        trade_id: UUID,
-        spx_stop_loss: Decimal
+        self, trade_id: UUID, spx_stop_loss: Decimal
     ) -> Optional[dict]:
         """
         Update a trade's SPX price stop loss.
@@ -259,9 +247,7 @@ class TradeRepository(BaseRepository):
         return await self.fetchrow(query, spx_stop_loss, trade_id)
 
     async def update_trade_option_price_stop(
-        self,
-        trade_id: UUID,
-        option_price_stop: Decimal
+        self, trade_id: UUID, option_price_stop: Decimal
     ) -> Optional[dict]:
         """
         Update a trade's option price stop.
@@ -282,9 +268,7 @@ class TradeRepository(BaseRepository):
         return await self.fetchrow(query, option_price_stop, trade_id)
 
     async def update_trade_option_price_target(
-        self,
-        trade_id: UUID,
-        option_price_target: Decimal
+        self, trade_id: UUID, option_price_target: Decimal
     ) -> Optional[dict]:
         """
         Update a trade's option price target.
@@ -304,11 +288,7 @@ class TradeRepository(BaseRepository):
         """
         return await self.fetchrow(query, option_price_target, trade_id)
 
-    async def update_trade_mode(
-        self,
-        trade_id: UUID,
-        mode: str
-    ) -> Optional[dict]:
+    async def update_trade_mode(self, trade_id: UUID, mode: str) -> Optional[dict]:
         """
         Update a trade's management mode.
 
@@ -345,9 +325,7 @@ class TradeRepository(BaseRepository):
     # =========================================================================
 
     async def get_open_trades_by_ticker(
-        self,
-        ticker: str = None,
-        include_live: bool = True
+        self, ticker: str = None, include_live: bool = True
     ) -> List[dict]:
         """
         Get open trades with optional ticker filter.
@@ -425,8 +403,7 @@ class TradeRepository(BaseRepository):
             peak_pnl_pct: New peak P&L percentage
         """
         await self.execute(
-            "UPDATE trades SET peak_pnl_pct = $1 WHERE id = $2",
-            peak_pnl_pct, trade_id
+            "UPDATE trades SET peak_pnl_pct = $1 WHERE id = $2", peak_pnl_pct, trade_id
         )
 
     async def update_max_drawdown(self, trade_id: UUID, max_drawdown_pct: Decimal) -> None:
@@ -438,8 +415,7 @@ class TradeRepository(BaseRepository):
             max_drawdown_pct: New max drawdown percentage
         """
         await self.execute(
-            "UPDATE trades SET max_drawdown_pct = $1 WHERE id = $2",
-            max_drawdown_pct, trade_id
+            "UPDATE trades SET max_drawdown_pct = $1 WHERE id = $2", max_drawdown_pct, trade_id
         )
 
     async def update_breakeven_triggered(self, trade_id: UUID) -> None:
@@ -449,10 +425,7 @@ class TradeRepository(BaseRepository):
         Args:
             trade_id: The trade UUID
         """
-        await self.execute(
-            "UPDATE trades SET breakeven_triggered = TRUE WHERE id = $1",
-            trade_id
-        )
+        await self.execute("UPDATE trades SET breakeven_triggered = TRUE WHERE id = $1", trade_id)
 
     async def delete_pending_trade(self, trade_id: UUID) -> None:
         """
@@ -489,7 +462,8 @@ class TradeRepository(BaseRepository):
         Returns:
             Created trade as dict
         """
-        trade = await self.fetchrow("""
+        trade = await self.fetchrow(
+            """
             INSERT INTO trades (
                 alert_id, ticker, schwab_account, direction, entry_price,
                 confidence_id, manual, option_type, strike, entry_option_price,
@@ -553,7 +527,8 @@ class TradeRepository(BaseRepository):
         Returns:
             Created pending trade as dict
         """
-        trade_id = await self.fetchval("""
+        trade_id = await self.fetchval(
+            """
             INSERT INTO trades (
                 alert_id, confidence_id, ticker, direction, option_type,
                 entry_price, strike, entry_option_price,
@@ -610,7 +585,8 @@ class TradeRepository(BaseRepository):
         Returns:
             Updated trade as dict
         """
-        updated = await self.fetchrow("""
+        updated = await self.fetchrow(
+            """
             UPDATE trades
             SET closed_at = NOW(),
                 exit_price = $1,
@@ -641,11 +617,7 @@ class TradeRepository(BaseRepository):
         )
         return dict(updated) if updated else None
 
-    async def update_pending_trade_fields(
-        self,
-        trade_id: UUID,
-        updates: dict
-    ) -> Optional[dict]:
+    async def update_pending_trade_fields(self, trade_id: UUID, updates: dict) -> Optional[dict]:
         """
         Update multiple fields on a pending trade.
 
@@ -686,7 +658,7 @@ class TradeRepository(BaseRepository):
 
         query = f"""
             UPDATE trades
-            SET {', '.join(set_clauses)}
+            SET {", ".join(set_clauses)}
             WHERE id = ${param_idx}
             RETURNING *
         """

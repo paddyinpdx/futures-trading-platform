@@ -35,11 +35,9 @@ ACRONYM_SPEECH = {
     # Speak as words
     "VWAP": None,
     "POC": None,
-
     # Spell out letter by letter
     "EMA": "E M A",
     "SMA": "S M A",
-
     # Expand to phrases
     "DZ": "Demand Zone",
     "SZ": "Supply Zone",
@@ -90,21 +88,21 @@ def normalize_for_speech(text: str) -> str:
     result = text
 
     # 1. DECIMAL NUMBERS: "2.5" → "2 point 5"
-    result = re.sub(r'(\d+)\.(\d+)', r'\1 point \2', result)
+    result = re.sub(r"(\d+)\.(\d+)", r"\1 point \2", result)
 
     # 2. PERCENTAGES: "50%" → "50 percent"
-    result = re.sub(r'(\d+)%', r'\1 percent', result)
+    result = re.sub(r"(\d+)%", r"\1 percent", result)
 
     # 3. DOLLAR AMOUNTS: "$500" → "500 dollars"
-    result = re.sub(r'\$(\d+(?:,\d{3})*(?:\.\d{2})?)', r'\1 dollars', result)
+    result = re.sub(r"\$(\d+(?:,\d{3})*(?:\.\d{2})?)", r"\1 dollars", result)
 
     # 4. TIMEFRAMES: "5m" → "5 minutes", "1h" → "1 hour"
     timeframe_map = {
-        's': ('second', 'seconds'),
-        'm': ('minute', 'minutes'),
-        'h': ('hour', 'hours'),
-        'd': ('day', 'days'),
-        'w': ('week', 'weeks'),
+        "s": ("second", "seconds"),
+        "m": ("minute", "minutes"),
+        "h": ("hour", "hours"),
+        "d": ("day", "days"),
+        "w": ("week", "weeks"),
     }
 
     def expand_timeframe(match):
@@ -115,7 +113,7 @@ def normalize_for_speech(text: str) -> str:
             return f"{num} {singular if num == '1' else plural}"
         return match.group(0)
 
-    result = re.sub(r'\b(\d+)([smhdw])\b', expand_timeframe, result, flags=re.IGNORECASE)
+    result = re.sub(r"\b(\d+)([smhdw])\b", expand_timeframe, result, flags=re.IGNORECASE)
 
     # 5. TICKER SYMBOLS: "MES1!" → "M E S 1!", "NQ1" → "N Q 1"
     def space_ticker(match):
@@ -125,7 +123,7 @@ def normalize_for_speech(text: str) -> str:
         spaced_letters = " ".join(letters)
         return f"{spaced_letters} {numbers}{punct}"
 
-    result = re.sub(r'\b([A-Z]{2,})(\d+)([!?]?)\b', space_ticker, result)
+    result = re.sub(r"\b([A-Z]{2,})(\d+)([!?]?)\b", space_ticker, result)
 
     # 6. ACRONYMS: Expand, preserve, or spell out
     def transform_acronym(match):
@@ -135,7 +133,7 @@ def normalize_for_speech(text: str) -> str:
             return acronym if expansion is None else expansion
         return " ".join(acronym)  # Spell out unknown acronyms
 
-    result = re.sub(r'\b[A-Z]{2,}\b', transform_acronym, result)
+    result = re.sub(r"\b[A-Z]{2,}\b", transform_acronym, result)
 
     # 7. LARGE NUMBERS: "1234" → "12 34", "12345" → "12 3 45"
     def phoneticize_number(match):
@@ -155,15 +153,15 @@ def normalize_for_speech(text: str) -> str:
                 parts.append(num[idx])
                 idx += 1
             else:
-                parts.append(num[idx:idx + 2])
+                parts.append(num[idx : idx + 2])
                 idx += 2
 
         return " ".join(parts)
 
-    result = re.sub(r'\b\d{4,}\b', phoneticize_number, result)
+    result = re.sub(r"\b\d{4,}\b", phoneticize_number, result)
 
     # 8. LETTER-NUMBER COMBOS: "R1" → "R 1", "S2" → "S 2"
-    result = re.sub(r'\b([A-Z])(\d+)\b', r'\1 \2', result)
+    result = re.sub(r"\b([A-Z])(\d+)\b", r"\1 \2", result)
 
     # 9. COMMON SYMBOLS
     result = result.replace("&", " and ")
@@ -172,7 +170,7 @@ def normalize_for_speech(text: str) -> str:
     result = result.replace("=>", " implies ")
 
     # 10. CLEAN UP: Collapse multiple spaces
-    result = re.sub(r'\s+', ' ', result).strip()
+    result = re.sub(r"\s+", " ", result).strip()
 
     return result
 
@@ -314,10 +312,7 @@ def select_voice(message: str, requested_voice: str = None) -> str:
 
 
 async def process_and_broadcast_alert(
-    tts,
-    alert_text: str,
-    voice: str = DEFAULT_VOICE,
-    icons: str = ICON_INFO
+    tts, alert_text: str, voice: str = DEFAULT_VOICE, icons: str = ICON_INFO
 ):
     """
     Generate TTS audio and broadcast to all connected WebSocket clients.
@@ -339,12 +334,8 @@ async def process_and_broadcast_alert(
         full_audio_samples = []
         log_debug(f"Normalized text: {phrase_to_synthesize}")
 
-        audio_stream = tts.create_stream(
-            phrase_to_synthesize,
-            voice=voice,
-            speed=1.0
-        )
-        async for samples, sr in audio_stream:
+        audio_stream = tts.create_stream(phrase_to_synthesize, voice=voice, speed=1.0)
+        async for samples, _sr in audio_stream:
             full_audio_samples.append(samples)
 
         if not full_audio_samples:
@@ -356,7 +347,7 @@ async def process_and_broadcast_alert(
         final_audio_samples = np.concatenate(full_audio_samples)
 
         wav_io = io.BytesIO()
-        sf.write(wav_io, final_audio_samples, SAMPLE_RATE, format='WAV')
+        sf.write(wav_io, final_audio_samples, SAMPLE_RATE, format="WAV")
         wav_io.seek(0)
         audio_bytes = wav_io.getvalue()
 
@@ -368,12 +359,8 @@ async def process_and_broadcast_alert(
         return
 
     # Create header and final payload
-    text_header = json.dumps({
-        "text": alert_text,
-        "format": "WAV",
-        "voice": voice
-    }).encode("utf-8")
-    header_payload = struct.pack('>I', len(text_header)) + text_header
+    text_header = json.dumps({"text": alert_text, "format": "WAV", "voice": voice}).encode("utf-8")
+    header_payload = struct.pack(">I", len(text_header)) + text_header
     final_payload_to_send = header_payload + audio_bytes
 
     # Stream to all active clients

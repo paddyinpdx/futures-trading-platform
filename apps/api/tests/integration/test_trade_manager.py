@@ -6,7 +6,6 @@ Tests the full flow of trade management with real PostgreSQL database.
 
 import pytest
 from datetime import datetime, time
-from decimal import Decimal
 from uuid import UUID
 
 import pytz
@@ -77,10 +76,7 @@ class TestStoreTradeAlert:
         assert isinstance(alert_id, UUID)
 
         # Verify in database
-        row = await db.fetchrow(
-            "SELECT * FROM trade_alerts WHERE id = $1",
-            alert_id
-        )
+        row = await db.fetchrow("SELECT * FROM trade_alerts WHERE id = $1", alert_id)
         assert row is not None
         assert row["ticker"] == "SPX"
         assert row["direction"] == "bullish"
@@ -119,16 +115,13 @@ class TestStoreLevelAlert:
             distance=5.0,
             proximity_type="near",
             message="Approaching PrevHigh",
-            source="KDL"
+            source="KDL",
         )
 
         assert isinstance(alert_id, UUID)
 
         # Verify in database
-        row = await db.fetchrow(
-            "SELECT * FROM level_alerts WHERE id = $1",
-            alert_id
-        )
+        row = await db.fetchrow("SELECT * FROM level_alerts WHERE id = $1", alert_id)
         assert row is not None
         assert row["level_name"] == "PrevHigh"
 
@@ -144,12 +137,13 @@ class TestStoreLevel:
             name="PrevHigh",
             price=6050.25,
             source="KDL",
-            display_name="Previous Day High"
+            display_name="Previous Day High",
         )
 
         row = await db.fetchrow(
             "SELECT * FROM levels WHERE name = $1 AND ticker = $2 ORDER BY created_at DESC LIMIT 1",
-            "PrevHigh", "SPX"
+            "PrevHigh",
+            "SPX",
         )
         assert row is not None
         assert float(row["price"]) == 6050.25
@@ -166,12 +160,11 @@ class TestStoreZone:
             zone_type="bull_fvg",  # lowercase to trigger "bull" detection
             top=6020.0,
             bottom=6015.0,
-            source="FVG"
+            source="FVG",
         )
 
         row = await db.fetchrow(
-            "SELECT * FROM zones WHERE ticker = $1 ORDER BY created_at DESC LIMIT 1",
-            "SPX"
+            "SELECT * FROM zones WHERE ticker = $1 ORDER BY created_at DESC LIMIT 1", "SPX"
         )
         assert row is not None
         assert row["name"] == "demand"  # "bull" in zone_type -> "demand"
@@ -186,15 +179,11 @@ class TestStoreGap:
     async def test_stores_gap(self, trade_manager, db):
         """Should store gap in database."""
         await trade_manager.store_gap(
-            ticker="SPX",
-            distance=10.5,
-            direction="up",
-            fill_price=6040.0
+            ticker="SPX", distance=10.5, direction="up", fill_price=6040.0
         )
 
         row = await db.fetchrow(
-            "SELECT * FROM gaps WHERE ticker = $1 ORDER BY created_at DESC LIMIT 1",
-            "SPX"
+            "SELECT * FROM gaps WHERE ticker = $1 ORDER BY created_at DESC LIMIT 1", "SPX"
         )
         assert row is not None
         assert row["direction"] == "up"
@@ -251,6 +240,7 @@ class TestRepositoryDelegation:
 
         # Verify the alert was stored via repository
         from repositories.alerts import AlertRepository
+
         repo = AlertRepository(db)
         stored_alert = await repo.get_alert_by_id(alert_id)
         assert stored_alert is not None
@@ -277,6 +267,7 @@ class TestRepositoryDelegation:
 
         # Also verify TradeRepository returns same result
         from repositories.trades import TradeRepository
+
         repo = TradeRepository(db)
         repo_trades = await repo.get_open_trades()
         assert len(repo_trades) == len(trades)
@@ -317,17 +308,14 @@ class TestConfidenceStorage:
 
         # Store confidence
         confidence_id = await trade_manager.store_confidence(
-            alert_id=alert_id,
-            raw_score=75,
-            qualification_result=qual_result
+            alert_id=alert_id, raw_score=75, qualification_result=qual_result
         )
 
         assert isinstance(confidence_id, UUID)
 
         # Verify in database
         row = await db.fetchrow(
-            "SELECT * FROM trade_alert_confidences WHERE id = $1",
-            confidence_id
+            "SELECT * FROM trade_alert_confidences WHERE id = $1", confidence_id
         )
         assert row is not None
         assert row["raw_score"] == 75

@@ -44,12 +44,13 @@ TOKEN_URL = "https://api.schwabapi.com/v1/oauth/token"
 # Token Management
 # =============================================================================
 
+
 def load_tokens() -> Optional[dict]:
     """Load tokens from file."""
     try:
         path = Path(TOKEN_FILE)
         if path.exists():
-            with open(path, 'r') as f:
+            with open(path, "r") as f:
                 return json.load(f)
     except Exception as e:
         logger.error(f"Failed to load tokens: {e}")
@@ -71,7 +72,7 @@ def save_tokens(tokens: dict):
         # }
         token_file = {
             "creation_timestamp": now.timestamp(),  # Required by schwab-py
-            "token": tokens  # Wrap OAuth data in 'token' key
+            "token": tokens,  # Wrap OAuth data in 'token' key
         }
 
         # Add our own metadata for convenience (not used by schwab-py)
@@ -80,7 +81,7 @@ def save_tokens(tokens: dict):
             now + timedelta(seconds=tokens.get("expires_in", 1800))
         ).isoformat()
 
-        with open(path, 'w') as f:
+        with open(path, "w") as f:
             json.dump(token_file, f, indent=2)
 
         logger.info(f"Tokens saved to {path}")
@@ -118,20 +119,17 @@ def refresh_tokens(refresh_token: str) -> Optional[dict]:
     if not SCHWAB_CLIENT_ID or not SCHWAB_CLIENT_SECRET:
         logger.error("Schwab credentials not configured")
         return None
-    
+
     credentials = f"{SCHWAB_CLIENT_ID}:{SCHWAB_CLIENT_SECRET}"
     encoded = base64.b64encode(credentials.encode()).decode()
-    
+
     headers = {
         "Authorization": f"Basic {encoded}",
-        "Content-Type": "application/x-www-form-urlencoded"
+        "Content-Type": "application/x-www-form-urlencoded",
     }
-    
-    data = {
-        "grant_type": "refresh_token",
-        "refresh_token": refresh_token
-    }
-    
+
+    data = {"grant_type": "refresh_token", "refresh_token": refresh_token}
+
     try:
         response = requests.post(TOKEN_URL, headers=headers, data=data, timeout=10)
 
@@ -139,12 +137,12 @@ def refresh_tokens(refresh_token: str) -> Optional[dict]:
             logger.error(f"Token refresh failed: {response.status_code}")
             notify("Schwab token refresh failed, re-authentication required")
             return None
-        
+
         tokens = response.json()
         save_tokens(tokens)
         logger.info("Tokens refreshed successfully")
         return tokens
-        
+
     except Exception as e:
         logger.error(f"Token refresh error: {e}")
         return None
@@ -154,6 +152,7 @@ def refresh_tokens(refresh_token: str) -> Optional[dict]:
 # OAuth Routes
 # =============================================================================
 
+
 @router.get("/login")
 async def schwab_login():
     """
@@ -162,17 +161,16 @@ async def schwab_login():
     """
     if not SCHWAB_CLIENT_ID:
         raise HTTPException(
-            status_code=500,
-            detail="SCHWAB_CLIENT_ID not configured. Add it to your .env file."
+            status_code=500, detail="SCHWAB_CLIENT_ID not configured. Add it to your .env file."
         )
-    
+
     params = {
         "response_type": "code",
         "client_id": SCHWAB_CLIENT_ID,
         "redirect_uri": SCHWAB_CALLBACK_URL,
-        "scope": "api"
+        "scope": "api",
     }
-    
+
     auth_url = f"{AUTH_URL}?{'&'.join(f'{k}={v}' for k, v in params.items())}"
     return RedirectResponse(url=auth_url)
 
@@ -181,7 +179,7 @@ async def schwab_login():
 async def schwab_callback(
     code: str = Query(None, description="Authorization code from Schwab"),
     error: str = Query(None, description="Error from Schwab"),
-    error_description: str = Query(None)
+    error_description: str = Query(None),
 ):
     """
     Handle OAuth callback from Schwab.
@@ -189,48 +187,45 @@ async def schwab_callback(
     """
     if error:
         logger.error(f"Schwab OAuth error: {error} - {error_description}")
-        return HTMLResponse(content=f"""
+        return HTMLResponse(
+            content=f"""
             <html>
             <head><title>Schwab Auth Error</title></head>
             <body style="font-family: system-ui; padding: 40px; max-width: 600px; margin: 0 auto;">
                 <h1 style="color: #dc2626;">❌ Authentication Failed</h1>
                 <p><strong>Error:</strong> {error}</p>
-                <p><strong>Details:</strong> {error_description or 'No details provided'}</p>
+                <p><strong>Details:</strong> {error_description or "No details provided"}</p>
                 <p><a href="/schwab/login">Try again</a></p>
             </body>
             </html>
-        """, status_code=400)
-    
+        """,
+            status_code=400,
+        )
+
     if not code:
         raise HTTPException(status_code=400, detail="No authorization code provided")
-    
+
     if not SCHWAB_CLIENT_ID or not SCHWAB_CLIENT_SECRET:
-        raise HTTPException(
-            status_code=500,
-            detail="Schwab credentials not configured"
-        )
-    
+        raise HTTPException(status_code=500, detail="Schwab credentials not configured")
+
     # Exchange code for tokens
     credentials = f"{SCHWAB_CLIENT_ID}:{SCHWAB_CLIENT_SECRET}"
     encoded = base64.b64encode(credentials.encode()).decode()
-    
+
     headers = {
         "Authorization": f"Basic {encoded}",
-        "Content-Type": "application/x-www-form-urlencoded"
+        "Content-Type": "application/x-www-form-urlencoded",
     }
-    
-    data = {
-        "grant_type": "authorization_code",
-        "code": code,
-        "redirect_uri": SCHWAB_CALLBACK_URL
-    }
-    
+
+    data = {"grant_type": "authorization_code", "code": code, "redirect_uri": SCHWAB_CALLBACK_URL}
+
     try:
         response = requests.post(TOKEN_URL, headers=headers, data=data, timeout=10)
-        
+
         if response.status_code != 200:
             logger.error(f"Token exchange failed: {response.status_code} - {response.text}")
-            return HTMLResponse(content=f"""
+            return HTMLResponse(
+                content=f"""
                 <html>
                 <head><title>Token Exchange Failed</title></head>
                 <body style="font-family: system-ui; padding: 40px; max-width: 600px; margin: 0 auto;">
@@ -241,19 +236,22 @@ async def schwab_callback(
                     <p><a href="/schwab/login">Try again</a></p>
                 </body>
                 </html>
-            """, status_code=400)
-        
+            """,
+                status_code=400,
+            )
+
         tokens = response.json()
         save_tokens(tokens)
-        
-        return HTMLResponse(content=f"""
+
+        return HTMLResponse(
+            content=f"""
             <html>
             <head><title>Schwab Auth Success</title></head>
             <body style="font-family: system-ui; padding: 40px; max-width: 600px; margin: 0 auto;">
                 <h1 style="color: #16a34a;">✅ Authentication Successful!</h1>
                 <p>Your Schwab tokens have been saved.</p>
                 <ul>
-                    <li><strong>Access token expires in:</strong> {tokens.get('expires_in', '?')} seconds</li>
+                    <li><strong>Access token expires in:</strong> {tokens.get("expires_in", "?")} seconds</li>
                     <li><strong>Token file:</strong> {TOKEN_FILE}</li>
                 </ul>
                 <p>You can now use the SPX options streamer.</p>
@@ -261,8 +259,9 @@ async def schwab_callback(
                 <p><a href="/schwab/status">Check token status</a></p>
             </body>
             </html>
-        """)
-        
+        """
+        )
+
     except Exception as e:
         logger.error(f"Token exchange error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -276,7 +275,7 @@ async def schwab_status():
         return {
             "authenticated": False,
             "credentials_configured": False,
-            "message": "Schwab API credentials not configured. Set SCHWAB_CLIENT_ID and SCHWAB_CLIENT_SECRET environment variables."
+            "message": "Schwab API credentials not configured. Set SCHWAB_CLIENT_ID and SCHWAB_CLIENT_SECRET environment variables.",
         }
 
     token_file = load_tokens()
@@ -285,7 +284,7 @@ async def schwab_status():
         return {
             "authenticated": False,
             "credentials_configured": True,
-            "message": "No tokens found. Visit /schwab/login to authenticate."
+            "message": "No tokens found. Visit /schwab/login to authenticate.",
         }
 
     # Extract OAuth data from wrapped format
@@ -294,19 +293,18 @@ async def schwab_status():
     saved_at = token_file.get("saved_at")
 
     # Check if expired by timestamp
-    is_expired_by_timestamp = False
     if expires_at:
-        is_expired_by_timestamp = datetime.now() > datetime.fromisoformat(expires_at)
+        if datetime.now() > datetime.fromisoformat(expires_at):
+            return False
 
     # Actually test the token by trying to use schwab-py client
     # This will catch cases where the refresh token itself is invalid
     try:
         from schwab import auth
+
         # Try to create client - this will trigger token refresh if needed
         test_client = auth.client_from_token_file(
-            TOKEN_FILE,
-            SCHWAB_CLIENT_ID,
-            SCHWAB_CLIENT_SECRET
+            TOKEN_FILE, SCHWAB_CLIENT_ID, SCHWAB_CLIENT_SECRET
         )
         # Try a simple API call to verify it works
         try:
@@ -317,17 +315,19 @@ async def schwab_status():
                     "authenticated": False,
                     "credentials_configured": True,
                     "expired": True,
-                    "message": "Schwab API test failed. Re-authentication required."
+                    "message": "Schwab API test failed. Re-authentication required.",
                 }
         except Exception as api_error:
             logger.error(f"Schwab API test call error: {api_error}")
             # Check if it's an OAuth error
-            if "refresh_token_authentication_error" in str(api_error) or "OAuthError" in str(type(api_error).__name__):
+            if "refresh_token_authentication_error" in str(api_error) or "OAuthError" in str(
+                type(api_error).__name__
+            ):
                 return {
                     "authenticated": False,
                     "credentials_configured": True,
                     "expired": True,
-                    "message": "Refresh token invalid. Re-authentication required."
+                    "message": "Refresh token invalid. Re-authentication required.",
                 }
             # Other API errors might be temporary
             return {
@@ -337,7 +337,7 @@ async def schwab_status():
                 "saved_at": saved_at,
                 "expires_at": expires_at,
                 "has_refresh_token": "refresh_token" in tokens,
-                "message": f"Token exists but API test failed: {str(api_error)}"
+                "message": f"Token exists but API test failed: {str(api_error)}",
             }
     except Exception as e:
         logger.error(f"Token validation failed: {e}")
@@ -347,13 +347,13 @@ async def schwab_status():
                 "authenticated": False,
                 "credentials_configured": True,
                 "expired": True,
-                "message": "Refresh token invalid. Re-authentication required."
+                "message": "Refresh token invalid. Re-authentication required.",
             }
         return {
             "authenticated": False,
             "credentials_configured": True,
             "expired": True,
-            "message": f"Token validation failed: {str(e)}. Re-authentication required."
+            "message": f"Token validation failed: {str(e)}. Re-authentication required.",
         }
 
     return {
@@ -363,7 +363,7 @@ async def schwab_status():
         "saved_at": saved_at,
         "expires_at": expires_at,
         "has_refresh_token": "refresh_token" in tokens,
-        "message": "Token valid and working"
+        "message": "Token valid and working",
     }
 
 
@@ -374,15 +374,14 @@ async def schwab_refresh():
 
     if not token_file:
         raise HTTPException(
-            status_code=400,
-            detail="No tokens found. Visit /schwab/login to authenticate."
+            status_code=400, detail="No tokens found. Visit /schwab/login to authenticate."
         )
 
     tokens = token_file.get("token", {})
     if "refresh_token" not in tokens:
         raise HTTPException(
             status_code=400,
-            detail="No refresh token available. Visit /schwab/login to authenticate."
+            detail="No refresh token available. Visit /schwab/login to authenticate.",
         )
 
     new_token_file = refresh_tokens(tokens["refresh_token"])
@@ -393,7 +392,7 @@ async def schwab_refresh():
     return {
         "success": True,
         "expires_at": new_token_file.get("expires_at"),
-        "message": "Tokens refreshed successfully"
+        "message": "Tokens refreshed successfully",
     }
 
 
@@ -414,7 +413,7 @@ async def schwab_health():
             "status": "error",
             "authenticated": False,
             "api_connected": False,
-            "message": "Schwab credentials not configured"
+            "message": "Schwab credentials not configured",
         }
 
     # Check if token exists
@@ -424,7 +423,7 @@ async def schwab_health():
             "status": "error",
             "authenticated": False,
             "api_connected": False,
-            "message": "No token found. Re-authentication required."
+            "message": "No token found. Re-authentication required.",
         }
 
     # Check if token expired
@@ -436,19 +435,20 @@ async def schwab_health():
                 "status": "warning",
                 "authenticated": True,
                 "api_connected": False,
-                "message": "Token expired. Will auto-refresh on next API call."
+                "message": "Token expired. Will auto-refresh on next API call.",
             }
 
     # Try a simple API call to verify connectivity
     try:
         import requests
+
         access_token = get_access_token()
         if not access_token:
             return {
                 "status": "error",
                 "authenticated": False,
                 "api_connected": False,
-                "message": "Failed to get access token"
+                "message": "Failed to get access token",
             }
 
         # Try to get SPX quote
@@ -456,7 +456,7 @@ async def schwab_health():
             "https://api.schwabapi.com/marketdata/v1/quotes",
             params={"symbols": "$SPX"},
             headers={"Authorization": f"Bearer {access_token}"},
-            timeout=5
+            timeout=5,
         )
 
         if response.status_code == 200:
@@ -467,14 +467,14 @@ async def schwab_health():
                 "authenticated": True,
                 "api_connected": True,
                 "spx_price": spx_price,
-                "message": "Schwab API connected successfully"
+                "message": "Schwab API connected successfully",
             }
         else:
             return {
                 "status": "error",
                 "authenticated": True,
                 "api_connected": False,
-                "message": f"API call failed with status {response.status_code}"
+                "message": f"API call failed with status {response.status_code}",
             }
 
     except Exception as e:
@@ -482,13 +482,14 @@ async def schwab_health():
             "status": "error",
             "authenticated": True,
             "api_connected": False,
-            "message": f"API connection test failed: {str(e)}"
+            "message": f"API connection test failed: {str(e)}",
         }
 
 
 # =============================================================================
 # Integration Helper
 # =============================================================================
+
 
 def get_schwab_headers() -> dict:
     """

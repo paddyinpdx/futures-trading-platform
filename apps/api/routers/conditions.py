@@ -19,9 +19,7 @@ def normalize_ticker(ticker: str) -> str:
 
 @router.get("/current")
 async def get_conditions(
-    ticker: str = "SPX",
-    limit: int = 100,
-    repos: Repositories = Depends(get_repositories)
+    ticker: str = "SPX", limit: int = 100, repos: Repositories = Depends(get_repositories)
 ):
     """
     Get market conditions for a given ticker.
@@ -45,18 +43,18 @@ async def get_conditions_criteria(request: Request):
     return {
         "volatility": {
             "min_percentile": conditions_config.get("min_volatility_percentile", 25),
-            "excellent_threshold": 60  # Hardcoded in comments/docs as "excellent"
+            "excellent_threshold": 60,  # Hardcoded in comments/docs as "excellent"
         },
         "overextension": {
-            "high_threshold": 1.5,    # From overextension_boost.high
-            "extreme_threshold": 2.0   # From overextension_boost.extreme
+            "high_threshold": 1.5,  # From overextension_boost.high
+            "extreme_threshold": 2.0,  # From overextension_boost.extreme
         },
         "opinion_score": {
-            "prime_threshold": 8.0,       # From opinion_boost.prime
+            "prime_threshold": 8.0,  # From opinion_boost.prime
             "developing_threshold": 6.0,  # From opinion_boost.developing
-            "weak_threshold": 4.0         # From opinion_boost.weak
+            "weak_threshold": 4.0,  # From opinion_boost.weak
         },
         "price_deviation": {
             "significant_threshold": 1.5  # Referenced in tooltips as "significant"
-        }
+        },
     }

@@ -23,10 +23,7 @@ class KeryxError(Exception):
     error_type: str = "internal_error"
 
     def __init__(
-        self,
-        message: str,
-        code: Optional[str] = None,
-        details: Optional[Dict[str, Any]] = None
+        self, message: str, code: Optional[str] = None, details: Optional[Dict[str, Any]] = None
     ):
         self.message = message
         self.code = code or self.error_type.upper()
@@ -146,7 +143,7 @@ class TradeNotFoundError(TradeError, NotFoundError):
             message=f"Trade not found: {trade_id}",
             code="TRADE_NOT_FOUND",
             details={"trade_id": str(trade_id)},
-            **kwargs
+            **kwargs,
         )
 
 
@@ -158,7 +155,7 @@ class TradeAlreadyClosedError(TradeError, ConflictError):
             message=f"Trade already closed: {trade_id}",
             code="TRADE_ALREADY_CLOSED",
             details={"trade_id": str(trade_id)},
-            **kwargs
+            **kwargs,
         )
 
 
@@ -167,12 +164,7 @@ class InvalidTradeOperationError(TradeError, ValidationError):
 
     def __init__(self, message: str, operation: str = None, **kwargs):
         details = {"operation": operation} if operation else {}
-        super().__init__(
-            message=message,
-            code="INVALID_TRADE_OPERATION",
-            details=details,
-            **kwargs
-        )
+        super().__init__(message=message, code="INVALID_TRADE_OPERATION", details=details, **kwargs)
 
 
 class AlertError(KeryxError):
@@ -189,7 +181,7 @@ class AlertNotFoundError(AlertError, NotFoundError):
             message=f"Alert not found: {alert_id}",
             code="ALERT_NOT_FOUND",
             details={"alert_id": str(alert_id)},
-            **kwargs
+            **kwargs,
         )
 
 
@@ -212,7 +204,7 @@ class QuoteNotAvailableError(QuoteError, ServiceUnavailableError):
             message=f"Quote not available{': ' + symbol if symbol else ''}",
             code="QUOTE_NOT_AVAILABLE",
             details=details,
-            **kwargs
+            **kwargs,
         )
 
 

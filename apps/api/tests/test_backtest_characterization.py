@@ -6,9 +6,9 @@ They verify that the refactored code produces the same results.
 
 NOT comprehensive tests - just a safety net to catch major breakage.
 """
+
 import pytest
 import asyncio
-from datetime import date
 
 
 @pytest.fixture(scope="function")
@@ -24,6 +24,7 @@ def event_loop():
 async def setup_db():
     """Ensure database pool is initialized before each test."""
     from main import get_db_pool
+
     await get_db_pool()
     yield
 
@@ -62,7 +63,6 @@ class TestBacktestModeCharacterization:
         assert result["params"]["profit_target_pct"] == 100
         assert result["params"]["stop_loss_pct"] == 50
 
-
     @pytest.mark.asyncio
     async def test_runner_mode_lets_winners_run(self):
         """
@@ -90,8 +90,7 @@ class TestBacktestModeCharacterization:
 
         # Breakeven should be enabled
         assert result["params"]["breakeven"] is not None
-        assert result["params"]["breakeven"]["enabled"] == True
-
+        assert result["params"]["breakeven"]["enabled"]
 
     @pytest.mark.asyncio
     async def test_aggressive_mode_uses_tight_stops(self):
@@ -115,7 +114,6 @@ class TestBacktestModeCharacterization:
         # Aggressive has tightest stop
         assert result["params"]["mode"] == "aggressive"
         assert result["params"]["stop_loss_pct"] == 20
-
 
     @pytest.mark.asyncio
     async def test_different_modes_produce_different_results(self):
@@ -142,10 +140,8 @@ class TestBacktestModeCharacterization:
         unique_pnls = set(pnl_values)
 
         assert len(unique_pnls) > 1, (
-            f"All modes returned same P&L! This is the bug we fixed. "
-            f"Results: {results}"
+            f"All modes returned same P&L! This is the bug we fixed. Results: {results}"
         )
-
 
     @pytest.mark.asyncio
     async def test_date_range_aggregates_multiple_days(self):
@@ -161,7 +157,7 @@ class TestBacktestModeCharacterization:
             "date_range": {
                 "start": "2025-12-14",
                 "end": "2025-12-16",
-            }
+            },
         }
 
         result = await backtest_day(params)
@@ -206,7 +202,6 @@ class TestSignalQualifierIntegration:
             # They should be different (unless enrichment is disabled)
             # Note: They MIGHT be the same occasionally, but typically differ
 
-
     @pytest.mark.asyncio
     async def test_min_confidence_filter_works(self):
         """
@@ -222,7 +217,7 @@ class TestSignalQualifierIntegration:
             "enrichment": {
                 "enabled": True,
                 "min_confidence": 85,  # High threshold
-            }
+            },
         }
 
         result = await backtest_day(params)
@@ -263,8 +258,7 @@ class TestPnLCalculation:
 
             # Should be equal (within rounding)
             assert abs(individual_sum - reported_total) < 1.0, (
-                f"P&L mismatch: sum of trades={individual_sum}, "
-                f"reported total={reported_total}"
+                f"P&L mismatch: sum of trades={individual_sum}, reported total={reported_total}"
             )
 
 

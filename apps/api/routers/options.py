@@ -22,7 +22,7 @@ async def get_option_quotes(
     ticker: str = "SPX",
     price: float = None,
     direction: str = "bullish",
-    cache=Depends(get_option_quotes_cache)
+    cache=Depends(get_option_quotes_cache),
 ):
     """
     Get option quotes for ATM and ±2 strikes.
@@ -35,10 +35,7 @@ async def get_option_quotes(
     cache_data = cache.get(ticker, {}).get(direction, {})
 
     if not cache_data or not cache_data.get("strikes"):
-        raise QuoteNotAvailableError(
-            symbol=ticker,
-            reason="No cached quotes available"
-        )
+        raise QuoteNotAvailableError(symbol=ticker, reason="No cached quotes available")
 
     return {
         "ticker": ticker,
@@ -47,5 +44,7 @@ async def get_option_quotes(
         "contract_type": "CALL" if direction == "bullish" else "PUT",
         "atm_strike": cache_data.get("atm_strike"),
         "strikes": cache_data.get("strikes", []),
-        "last_update": cache_data.get("last_update").isoformat() if cache_data.get("last_update") else None
+        "last_update": cache_data.get("last_update").isoformat()
+        if cache_data.get("last_update")
+        else None,
     }

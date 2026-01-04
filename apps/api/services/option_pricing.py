@@ -60,11 +60,7 @@ class OptionPricingService:
             return max(Decimal("0"), strike - underlying)
 
     async def get_historical_quote(
-        self,
-        underlying: Decimal,
-        strike: Decimal,
-        option_type: str,
-        timestamp: datetime
+        self, underlying: Decimal, strike: Decimal, option_type: str, timestamp: datetime
     ) -> OptionQuote:
         """
         Get historical option quote from option_quotes table.
@@ -84,7 +80,8 @@ class OptionPricingService:
         time_window = timedelta(minutes=1)
         strike_tolerance = Decimal("2.5")
 
-        quote_data = await self.db.fetchrow("""
+        quote_data = await self.db.fetchrow(
+            """
             SELECT
                 strike, option_type, bid, ask, mid, last,
                 delta, gamma, theta, vega, iv, timestamp
@@ -105,7 +102,7 @@ class OptionPricingService:
             strike + strike_tolerance,
             option_type.upper(),
             timestamp,
-            strike
+            strike,
         )
 
         if not quote_data:
@@ -127,8 +124,10 @@ class OptionPricingService:
         intrinsic = self.calc_intrinsic(underlying, strike, option_type)
         extrinsic = price - intrinsic
 
-        log_debug(f"Using HISTORICAL quote: {strike} {option_type} @ ${price:.2f} "
-                 f"(from {quote_data['timestamp'].isoformat()})")
+        log_debug(
+            f"Using HISTORICAL quote: {strike} {option_type} @ ${price:.2f} "
+            f"(from {quote_data['timestamp'].isoformat()})"
+        )
 
         return OptionQuote(
             option_type=option_type,
@@ -140,7 +139,7 @@ class OptionPricingService:
             delta=Decimal(str(quote_data["delta"])) if quote_data["delta"] else Decimal("0"),
             gamma=Decimal(str(quote_data["gamma"])) if quote_data["gamma"] else None,
             iv=Decimal(str(quote_data["iv"])) if quote_data["iv"] else None,
-            minutes_to_expiry=0
+            minutes_to_expiry=0,
         )
 
     async def get_option_quote(
@@ -151,7 +150,7 @@ class OptionPricingService:
         current_time: time,
         option_symbol: str = None,
         schwab_client=None,
-        simulation_timestamp: datetime = None
+        simulation_timestamp: datetime = None,
     ) -> OptionQuote:
         """
         Get option quote from Schwab API or historical data.
@@ -173,7 +172,9 @@ class OptionPricingService:
         """
         # Mode 1: Simulation with historical data
         if simulation_timestamp:
-            return await self.get_historical_quote(underlying, strike, option_type, simulation_timestamp)
+            return await self.get_historical_quote(
+                underlying, strike, option_type, simulation_timestamp
+            )
 
         # Mode 2: Live trading with Schwab API
         if schwab_client and option_symbol:
@@ -196,11 +197,13 @@ class OptionPricingService:
                         delta=Decimal(str(quote.delta)) if quote.delta else Decimal("0"),
                         gamma=Decimal(str(quote.gamma)) if quote.gamma else None,
                         iv=Decimal(str(quote.iv)) if quote.iv else None,
-                        minutes_to_expiry=0
+                        minutes_to_expiry=0,
                     )
             except Exception as e:
                 log_error(f"Live quote failed: {e}")
-                raise ValueError(f"Failed to get live quote for {option_type.upper()} {strike}: {e}")
+                raise ValueError(
+                    f"Failed to get live quote for {option_type.upper()} {strike}: {e}"
+                )
 
         raise ValueError(
             f"No price data available for {option_type.upper()} {strike}. "
@@ -213,7 +216,7 @@ class OptionPricingService:
         direction: str,
         current_time: time,
         schwab_client=None,
-        simulation_timestamp: datetime = None
+        simulation_timestamp: datetime = None,
     ) -> Tuple[OptionQuote, Optional[str]]:
         """
         Get ATM quote from Schwab API or historical data.
@@ -235,7 +238,9 @@ class OptionPricingService:
 
         # Mode 1: Historical simulation
         if simulation_timestamp:
-            quote = await self._get_historical_atm_quote(underlying, option_type, simulation_timestamp)
+            quote = await self._get_historical_atm_quote(
+                underlying, option_type, simulation_timestamp
+            )
             return quote, None
 
         # Mode 2: Live trading with Schwab API
@@ -248,15 +253,13 @@ class OptionPricingService:
         )
 
     async def _get_historical_atm_quote(
-        self,
-        underlying: Decimal,
-        option_type: str,
-        timestamp: datetime
+        self, underlying: Decimal, option_type: str, timestamp: datetime
     ) -> OptionQuote:
         """Get ATM quote from historical option_quotes table."""
         time_window = timedelta(minutes=1)
 
-        quote_data = await self.db.fetchrow("""
+        quote_data = await self.db.fetchrow(
+            """
             SELECT
                 strike, option_type, bid, ask, mid, last,
                 delta, gamma, theta, vega, iv, timestamp
@@ -275,7 +278,7 @@ class OptionPricingService:
             timestamp + time_window,
             option_type.upper(),
             timestamp,
-            underlying
+            underlying,
         )
 
         if not quote_data:
@@ -305,22 +308,16 @@ class OptionPricingService:
             delta=Decimal(str(quote_data["delta"])) if quote_data["delta"] else Decimal("0.50"),
             gamma=Decimal(str(quote_data["gamma"])) if quote_data["gamma"] else Decimal("0"),
             iv=Decimal(str(quote_data["iv"])) if quote_data["iv"] else Decimal("0"),
-            minutes_to_expiry=0
+            minutes_to_expiry=0,
         )
 
     async def _get_live_atm_quote(
-        self,
-        underlying: Decimal,
-        direction: str,
-        option_type: str,
-        schwab_client
+        self, underlying: Decimal, direction: str, option_type: str, schwab_client
     ) -> Tuple[OptionQuote, str]:
         """Get ATM quote from live Schwab API."""
         try:
             symbol, quote = schwab_client.get_option_by_delta(
-                direction=direction,
-                target_delta=0.50,
-                underlying_price=float(underlying)
+                direction=direction, target_delta=0.50, underlying_price=float(underlying)
             )
 
             if symbol and quote and quote.mid:
@@ -340,7 +337,7 @@ class OptionPricingService:
                     delta=Decimal(str(quote.delta)) if quote.delta else Decimal("0.50"),
                     gamma=Decimal(str(quote.gamma)) if quote.gamma else Decimal("0"),
                     iv=Decimal(str(quote.iv)) if quote.iv else Decimal("0"),
-                    minutes_to_expiry=0
+                    minutes_to_expiry=0,
                 )
 
                 return opt_quote, symbol
@@ -352,10 +349,7 @@ class OptionPricingService:
         raise ValueError(f"No live ATM quote available for {direction}")
 
     def _create_fallback_quote(
-        self,
-        underlying: Decimal,
-        strike: Decimal,
-        option_type: str
+        self, underlying: Decimal, strike: Decimal, option_type: str
     ) -> OptionQuote:
         """Create a fallback quote using intrinsic value."""
         intrinsic = self.calc_intrinsic(underlying, strike, option_type)
@@ -371,7 +365,7 @@ class OptionPricingService:
             delta=Decimal("0"),
             gamma=None,
             iv=None,
-            minutes_to_expiry=0
+            minutes_to_expiry=0,
         )
 
     def _extract_price(self, quote_data: dict) -> Optional[Decimal]:

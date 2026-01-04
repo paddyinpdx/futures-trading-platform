@@ -7,12 +7,12 @@ a visual flowchart showing the complete decision-making process.
 
 from dataclasses import dataclass, field
 from typing import List, Optional, Dict, Any
-import json
 
 
 @dataclass
 class FlowchartNode:
     """Represents a single node in the qualification flowchart."""
+
     id: str
     type: str  # "start", "decision", "process", "end"
     label: str
@@ -49,11 +49,13 @@ class FlowchartBuilder:
     def add_start(self) -> str:
         """Add start node."""
         node_id = self._next_id()
-        self.nodes.append(FlowchartNode(
-            id=node_id,
-            type="start",
-            label=f"Signal: {self.signal_direction.upper()}\\nConfidence: {self.original_confidence}"
-        ))
+        self.nodes.append(
+            FlowchartNode(
+                id=node_id,
+                type="start",
+                label=f"Signal: {self.signal_direction.upper()}\\nConfidence: {self.original_confidence}",
+            )
+        )
         self.path.append(node_id)
         return node_id
 
@@ -64,7 +66,7 @@ class FlowchartBuilder:
         passed: bool,
         condition: str = None,
         value: Any = None,
-        adjustment: int = 0
+        adjustment: int = 0,
     ) -> str:
         """
         Add a decision node.
@@ -92,18 +94,20 @@ class FlowchartBuilder:
             decision_label += f"\\nAdjustment: {adjustment:+d}"
             decision_label += f"\\nConfidence: {self.current_confidence}"
 
-        self.nodes.append(FlowchartNode(
-            id=node_id,
-            type="decision",
-            label=decision_label,
-            value=passed,
-            metadata={
-                "stage": stage,
-                "passed": passed,
-                "adjustment": adjustment,
-                "confidence_after": self.current_confidence
-            }
-        ))
+        self.nodes.append(
+            FlowchartNode(
+                id=node_id,
+                type="decision",
+                label=decision_label,
+                value=passed,
+                metadata={
+                    "stage": stage,
+                    "passed": passed,
+                    "adjustment": adjustment,
+                    "confidence_after": self.current_confidence,
+                },
+            )
+        )
         self.path.append(node_id)
         return node_id
 
@@ -130,16 +134,18 @@ class FlowchartBuilder:
             process_label += f"\\nAdjustment: {adjustment:+d}"
             process_label += f"\\nConfidence: {self.current_confidence}"
 
-        self.nodes.append(FlowchartNode(
-            id=node_id,
-            type="process",
-            label=process_label,
-            metadata={
-                "stage": stage,
-                "adjustment": adjustment,
-                "confidence_after": self.current_confidence
-            }
-        ))
+        self.nodes.append(
+            FlowchartNode(
+                id=node_id,
+                type="process",
+                label=process_label,
+                metadata={
+                    "stage": stage,
+                    "adjustment": adjustment,
+                    "confidence_after": self.current_confidence,
+                },
+            )
+        )
         self.path.append(node_id)
         return node_id
 
@@ -159,16 +165,18 @@ class FlowchartBuilder:
             blocker_label += f"\\n{details}"
         blocker_label += f"\\nFinal Confidence: {self.current_confidence}"
 
-        self.nodes.append(FlowchartNode(
-            id=node_id,
-            type="blocker",
-            label=blocker_label,
-            metadata={
-                "stage": stage,
-                "reason": reason,
-                "final_confidence": self.current_confidence
-            }
-        ))
+        self.nodes.append(
+            FlowchartNode(
+                id=node_id,
+                type="blocker",
+                label=blocker_label,
+                metadata={
+                    "stage": stage,
+                    "reason": reason,
+                    "final_confidence": self.current_confidence,
+                },
+            )
+        )
         self.path.append(node_id)
         return node_id
 
@@ -188,16 +196,18 @@ class FlowchartBuilder:
         end_label += f"\\nFinal Confidence: {final_confidence}"
         end_label += f"\\nChange: {final_confidence - self.original_confidence:+d}"
 
-        self.nodes.append(FlowchartNode(
-            id=node_id,
-            type="end",
-            label=end_label,
-            metadata={
-                "action": action,
-                "final_confidence": final_confidence,
-                "total_adjustment": final_confidence - self.original_confidence
-            }
-        ))
+        self.nodes.append(
+            FlowchartNode(
+                id=node_id,
+                type="end",
+                label=end_label,
+                metadata={
+                    "action": action,
+                    "final_confidence": final_confidence,
+                    "total_adjustment": final_confidence - self.original_confidence,
+                },
+            )
+        )
         self.path.append(node_id)
         return node_id
 
@@ -216,7 +226,7 @@ class FlowchartBuilder:
                     "label": node.label,
                     "value": node.value,
                     "children": node.children,
-                    "metadata": node.metadata
+                    "metadata": node.metadata,
                 }
                 for node in self.nodes
             ],
@@ -225,8 +235,8 @@ class FlowchartBuilder:
                 "signal_direction": self.signal_direction,
                 "original_confidence": self.original_confidence,
                 "final_confidence": self.current_confidence,
-                "total_adjustment": self.current_confidence - self.original_confidence
-            }
+                "total_adjustment": self.current_confidence - self.original_confidence,
+            },
         }
 
     def to_mermaid(self) -> str:
@@ -262,13 +272,23 @@ class FlowchartBuilder:
 
         # Add styling based on adjustment (upgrade/downgrade/neutral)
         lines.append("")
-        lines.append("    classDef startBullish fill:#fff,stroke:#4caf50,stroke-width:3px,color:#4caf50")
-        lines.append("    classDef startBearish fill:#fff,stroke:#e53935,stroke-width:3px,color:#e53935")
-        lines.append("    classDef endUpgrade fill:#c8e6c9,stroke:#4caf50,stroke-width:3px,color:#000")
-        lines.append("    classDef endDowngrade fill:#ffcdd2,stroke:#e53935,stroke-width:3px,color:#000")
+        lines.append(
+            "    classDef startBullish fill:#fff,stroke:#4caf50,stroke-width:3px,color:#4caf50"
+        )
+        lines.append(
+            "    classDef startBearish fill:#fff,stroke:#e53935,stroke-width:3px,color:#e53935"
+        )
+        lines.append(
+            "    classDef endUpgrade fill:#c8e6c9,stroke:#4caf50,stroke-width:3px,color:#000"
+        )
+        lines.append(
+            "    classDef endDowngrade fill:#ffcdd2,stroke:#e53935,stroke-width:3px,color:#000"
+        )
         lines.append("    classDef endNeutral fill:#fff,stroke:#666,stroke-width:3px,color:#000")
         lines.append("    classDef upgrade fill:#c8e6c9,stroke:#4caf50,stroke-width:2px,color:#000")
-        lines.append("    classDef downgrade fill:#ffcdd2,stroke:#e53935,stroke-width:2px,color:#000")
+        lines.append(
+            "    classDef downgrade fill:#ffcdd2,stroke:#e53935,stroke-width:2px,color:#000"
+        )
         lines.append("    classDef neutral fill:#bbdefb,stroke:#1976d2,stroke-width:2px,color:#000")
         lines.append("    classDef blocker fill:#ffebee,stroke:#f44336,stroke-width:3px,color:#000")
 

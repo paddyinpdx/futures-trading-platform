@@ -26,10 +26,7 @@ def _add_icons(level: dict) -> dict:
 
 
 @router.get("/current")
-async def get_current_levels(
-    ticker: str = "SPX",
-    repos: Repositories = Depends(get_repositories)
-):
+async def get_current_levels(ticker: str = "SPX", repos: Repositories = Depends(get_repositories)):
     """
     Get the most recent value for each level for a given ticker.
     Returns one row per level name with the latest timestamp.

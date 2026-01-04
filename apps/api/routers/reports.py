@@ -9,7 +9,6 @@ from fastapi import APIRouter, Depends, Request
 
 from repositories import Repositories
 from utils.dependencies import get_db, get_trading_engine, get_repositories
-from utils.logger import log_info
 from utils.notify import notify
 from utils.prices import get_current_spx_price
 

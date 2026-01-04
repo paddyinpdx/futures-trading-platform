@@ -7,14 +7,17 @@ Handles TradingView alerts for levels, zones, prices, and trade signals.
 import asyncio
 import pytz
 from datetime import datetime
-from decimal import Decimal
-from typing import Optional
 
-from utils.logger import log_info, log_debug, log_error, log_warning
+from utils.logger import log_info, log_debug, log_error
 from utils.broadcaster import (
-    broadcast_conditions_update, broadcast_gap_detected, broadcast_price_update,
-    broadcast_alert_update, broadcast_trade_update, broadcast_positions_snapshot,
-    broadcast_error, broadcast_json
+    broadcast_conditions_update,
+    broadcast_gap_detected,
+    broadcast_price_update,
+    broadcast_alert_update,
+    broadcast_trade_update,
+    broadcast_positions_snapshot,
+    broadcast_error,
+    broadcast_json,
 )
 from utils.speech import select_voice, select_icons, process_and_broadcast_alert
 from core.alert_parser import parse_level_alert, parse_trade_alert, extract_price_from_message
@@ -56,11 +59,7 @@ def format_alert_for_voice(parsed: dict) -> str:
 
 
 async def handle_level_alert(
-    message: str,
-    db_pool,
-    trading_engine,
-    underlying_prices_cache: dict,
-    spx_price_cache: dict
+    message: str, db_pool, trading_engine, underlying_prices_cache: dict, spx_price_cache: dict
 ) -> dict:
     """
     Handle level alert (levels, zones, prices) - no TTS.
@@ -94,13 +93,19 @@ async def handle_level_alert(
     if alert_type == "price":
         log_debug(f"Level Received: {ticker} @ {parsed['price']}", "📊")
     elif alert_type == "level":
-        log_debug(f"Level Received: {ticker} | {parsed.get('display_name', parsed['name'])} @ {parsed['price']}", "📊")
+        log_debug(
+            f"Level Received: {ticker} | {parsed.get('display_name', parsed['name'])} @ {parsed['price']}",
+            "📊",
+        )
     elif alert_type == "levels":
-        count = len(parsed.get('levels', {}))
+        count = len(parsed.get("levels", {}))
         log_debug(f"Level Received: {ticker} | {count} from {source}", "📊")
     elif alert_type == "zone":
-        zone_type = parsed.get('zone_type', 'unknown')
-        log_debug(f"Level Received: {ticker} | {zone_type} {parsed.get('bottom_price')} - {parsed.get('top_price')}", "📊")
+        zone_type = parsed.get("zone_type", "unknown")
+        log_debug(
+            f"Level Received: {ticker} | {zone_type} {parsed.get('bottom_price')} - {parsed.get('top_price')}",
+            "📊",
+        )
 
     # Handle active zone updates (FVGACTIVE)
     if parsed["type"] == "zones":
@@ -108,12 +113,7 @@ async def handle_level_alert(
         stored = 0
         for zone in zones:
             await trading_engine.store_zone(
-                ticker,
-                zone["zone_type"],
-                zone["top_price"],
-                zone["bottom_price"],
-                source,
-                message
+                ticker, zone["zone_type"], zone["top_price"], zone["bottom_price"], source, message
             )
             stored += 1
 
@@ -127,7 +127,8 @@ async def handle_level_alert(
         bottom_price = parsed.get("bottom_price")
 
         # Invalidate the zone in the database
-        await db_pool.execute("""
+        await db_pool.execute(
+            """
             UPDATE zones
             SET invalidated_at = NOW()
             WHERE ticker = $1
@@ -135,7 +136,12 @@ async def handle_level_alert(
               AND top_price = $3
               AND bottom_price = $4
               AND invalidated_at IS NULL
-        """, ticker, zone_type, top_price, bottom_price)
+        """,
+            ticker,
+            zone_type,
+            top_price,
+            bottom_price,
+        )
 
         log_info(f"Zone Filled: {ticker} | {zone_type} {bottom_price} - {top_price}", "✓")
         return {"status": "ok", "type": "zone_fill", "zone_type": zone_type}
@@ -149,44 +155,53 @@ async def handle_level_alert(
     # Handle market conditions (from conditions-0dte indicator)
     if parsed["type"] == "market_conditions":
         try:
-            await db_pool.execute("""
+            await db_pool.execute(
+                """
                 INSERT INTO market_conditions
                 (ticker, opinion_score, overextension, momentum_state, volatility_percentile, price_deviation,
                  volume_surge, price_structure, time_multiplier, session_progress, source)
                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
             """,
                 ticker,
-                parsed['opinion_score'],
-                parsed['overextension'],
-                parsed['momentum_state'],
-                parsed['volatility_percentile'],
-                parsed['price_deviation'],
-                parsed.get('volume_surge'),
-                parsed.get('price_structure'),
-                parsed.get('time_multiplier'),
-                parsed.get('session_progress'),
-                parsed['source']
+                parsed["opinion_score"],
+                parsed["overextension"],
+                parsed["momentum_state"],
+                parsed["volatility_percentile"],
+                parsed["price_deviation"],
+                parsed.get("volume_surge"),
+                parsed.get("price_structure"),
+                parsed.get("time_multiplier"),
+                parsed.get("session_progress"),
+                parsed["source"],
             )
 
-            log_debug(f"Conditions Received: {ticker} | Opinion: {parsed['opinion_score']} | Mom: {parsed['momentum_state']} | Vol: {parsed['volatility_percentile']}%ile", "📊")
+            log_debug(
+                f"Conditions Received: {ticker} | Opinion: {parsed['opinion_score']} | Mom: {parsed['momentum_state']} | Vol: {parsed['volatility_percentile']}%ile",
+                "📊",
+            )
 
             # Broadcast via WebSocket
             conditions_data = {
                 "ticker": ticker,
-                "opinion_score": parsed['opinion_score'],
-                "overextension": parsed['overextension'],
-                "momentum_state": parsed['momentum_state'],
-                "volatility_percentile": parsed['volatility_percentile'],
-                "price_deviation": parsed['price_deviation'],
-                "volume_surge": parsed.get('volume_surge'),
-                "price_structure": parsed.get('price_structure'),
-                "time_multiplier": parsed.get('time_multiplier'),
-                "session_progress": parsed.get('session_progress'),
-                "timestamp": datetime.now().isoformat()
+                "opinion_score": parsed["opinion_score"],
+                "overextension": parsed["overextension"],
+                "momentum_state": parsed["momentum_state"],
+                "volatility_percentile": parsed["volatility_percentile"],
+                "price_deviation": parsed["price_deviation"],
+                "volume_surge": parsed.get("volume_surge"),
+                "price_structure": parsed.get("price_structure"),
+                "time_multiplier": parsed.get("time_multiplier"),
+                "session_progress": parsed.get("session_progress"),
+                "timestamp": datetime.now().isoformat(),
             }
             asyncio.create_task(broadcast_conditions_update(conditions_data))
 
-            return {"status": "ok", "type": "market_conditions", "ticker": ticker, "opinion": parsed['opinion_score']}
+            return {
+                "status": "ok",
+                "type": "market_conditions",
+                "ticker": ticker,
+                "opinion": parsed["opinion_score"],
+            }
 
         except Exception as e:
             log_error(f"Error storing market conditions: {e}")
@@ -218,7 +233,7 @@ async def handle_level_alert(
                     "distance": float(distance),
                     "direction": direction,
                     "fill_price": float(fill_price),
-                    "created_at": datetime.now().isoformat()
+                    "created_at": datetime.now().isoformat(),
                 }
                 asyncio.create_task(broadcast_gap_detected(gap_message))
 
@@ -241,17 +256,23 @@ async def handle_level_alert(
         open_price = parsed.get("open")
 
         # Store opening price in underlying_prices table (idempotent - ignore duplicates)
-        await db_pool.execute("""
+        await db_pool.execute(
+            """
             INSERT INTO underlying_prices (created_at, ticker, price, timeframe, source)
             VALUES (NOW(), $1, $2, $3, $4)
             ON CONFLICT (ticker, created_at, source) DO NOTHING
-        """, ticker, open_price, None, "TV-OAG")
+        """,
+            ticker,
+            open_price,
+            None,
+            "TV-OAG",
+        )
 
         # Update in-memory caches
         if ticker == "SPX":
-            spx_price_cache['price'] = open_price
-            spx_price_cache['date'] = datetime.now().date()
-            spx_price_cache['timestamp'] = datetime.now(pytz.UTC)
+            spx_price_cache["price"] = open_price
+            spx_price_cache["date"] = datetime.now().date()
+            spx_price_cache["timestamp"] = datetime.now(pytz.UTC)
 
         # Log opening price
         log_info(f"Price update: {ticker} Open ${open_price:.2f} TV-OAG (LEGACY)")
@@ -271,10 +292,16 @@ async def handle_level_alert(
             underlying_prices_cache[ticker]["last_update"] = datetime.now()
 
             # Store in database
-            await db_pool.execute("""
+            await db_pool.execute(
+                """
                 INSERT INTO underlying_prices (created_at, ticker, price, timeframe, source)
                 VALUES (NOW(), $1, $2, $3, $4)
-            """, ticker, price, timeframe or None, "TV-PRICE")
+            """,
+                ticker,
+                price,
+                timeframe or None,
+                "TV-PRICE",
+            )
 
             # Broadcast to WebSocket clients
             await broadcast_price_update(ticker, price)
@@ -308,7 +335,7 @@ async def handle_trade_alert(
     trading_engine,
     kokoro_tts,
     is_approval_required_func,
-    icon_info: str = "ℹ️"
+    icon_info: str = "ℹ️",
 ) -> dict:
     """
     Handle trade alert - TTS + potential trade.
@@ -369,7 +396,7 @@ async def handle_trade_alert(
         "price": parsed.get("price"),
         "alert_type": "signal",
         "icons": icons,
-        "timestamp": parsed.get("timestamp")  # Custom timestamp for manual/historical alerts
+        "timestamp": parsed.get("timestamp"),  # Custom timestamp for manual/historical alerts
     }
 
     # Store alert if trading engine is available
@@ -378,8 +405,14 @@ async def handle_trade_alert(
         try:
             # Only process as trade signal if it has confidence (i.e., reversal signals)
             # Informational alerts (Golden Cross, etc.) have no confidence and are stored to level_alerts
-            if parsed.get("direction") and parsed.get("price") and parsed.get("confidence") is not None:
-                trade_result = await trading_engine.process_signal(alert, require_approval=is_approval_required_func())
+            if (
+                parsed.get("direction")
+                and parsed.get("price")
+                and parsed.get("confidence") is not None
+            ):
+                trade_result = await trading_engine.process_signal(
+                    alert, require_approval=is_approval_required_func()
+                )
                 alert_id = trade_result.get("alert_id")
             else:
                 # Check if source is identifiable
@@ -424,7 +457,11 @@ async def handle_trade_alert(
                         level_name = "low"
                     else:
                         # Extract first significant word as level name
-                        words = [w for w in msg_lower.split() if len(w) > 3 and w not in ['the', 'and', 'for', 'with']]
+                        words = [
+                            w
+                            for w in msg_lower.split()
+                            if len(w) > 3 and w not in ["the", "and", "for", "with"]
+                        ]
                         if words:
                             level_name = words[0]
 
@@ -449,9 +486,13 @@ async def handle_trade_alert(
                         distance=0.0,
                         proximity_type=proximity_type,
                         message=message,
-                        icons=icons
+                        icons=icons,
                     )
-                    trade_result = {"action": "stored", "reason": "informational alert (level_alerts)", "alert_id": str(alert_id)}
+                    trade_result = {
+                        "action": "stored",
+                        "reason": "informational alert (level_alerts)",
+                        "alert_id": str(alert_id),
+                    }
         except Exception as e:
             error_msg = f"Failed to store alert: {e}"
             log_error(error_msg)
@@ -487,10 +528,13 @@ async def handle_trade_alert(
             "alert": trade_result.get("alert"),
             "qualified_confidence": trade_result.get("qualified_confidence"),
             "qualification_tags": trade_result.get("qualification_tags"),
-            "reason": trade_result.get("reason")
+            "reason": trade_result.get("reason"),
         }
         await broadcast_json(confirmation_data)
-        log_info(f"Trade requires confirmation (past last entry time): {trade_result.get('alert_id')}", "⚠️")
+        log_info(
+            f"Trade requires confirmation (past last entry time): {trade_result.get('alert_id')}",
+            "⚠️",
+        )
 
     elif trade_result.get("action") == "pending":
         trade = trade_result.get("trade", {})
@@ -508,6 +552,7 @@ async def handle_trade_alert(
         log_info(f"Pending order created (require approval): {trade_result.get('trade_id')}", "⏳")
 
     from os import getenv
+
     DEBUG = getenv("DEBUG", "false").lower() in ("true", "1", "yes")
 
     if trade_result.get("action") == "opened":

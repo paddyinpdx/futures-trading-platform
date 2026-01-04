@@ -33,10 +33,7 @@ def set_simulation_engine(engine):
 
 @router.post("/start")
 async def start_replay(
-    request: Request,
-    db=Depends(get_db),
-    engine=Depends(get_trading_engine),
-    tts=Depends(get_tts)
+    request: Request, db=Depends(get_db), engine=Depends(get_trading_engine), tts=Depends(get_tts)
 ):
     """
     Start a replay session.
@@ -52,9 +49,9 @@ async def start_replay(
     data = await request.json()
 
     try:
-        start_time = datetime.fromisoformat(data['start_time'])
-        end_time = datetime.fromisoformat(data['end_time'])
-        speed = data.get('speed', 1.0)
+        start_time = datetime.fromisoformat(data["start_time"])
+        end_time = datetime.fromisoformat(data["end_time"])
+        speed = data.get("speed", 1.0)
 
         # Create simulation engine if needed
         if not _simulation_engine:
@@ -65,10 +62,7 @@ async def start_replay(
                 await process_and_broadcast_alert(tts, text, voice, icons)
 
             _simulation_engine = SimulationEngine(
-                db,
-                engine,
-                broadcast_replay_message,
-                tts_func=tts_wrapper
+                db, engine, broadcast_replay_message, tts_func=tts_wrapper
             )
 
         # Start replay
@@ -81,7 +75,7 @@ async def start_replay(
             "session_id": str(session_id),
             "start_time": start_time.isoformat(),
             "end_time": end_time.isoformat(),
-            "speed": speed
+            "speed": speed,
         }
 
     except ValueError as e:
@@ -148,7 +142,7 @@ async def update_replay_speed(request: Request):
         return {"error": "No replay session active"}
 
     data = await request.json()
-    speed = data.get('speed', 1.0)
+    speed = data.get("speed", 1.0)
 
     try:
         await _simulation_engine.set_speed(speed)

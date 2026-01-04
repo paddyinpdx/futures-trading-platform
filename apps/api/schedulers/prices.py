@@ -14,11 +14,7 @@ from utils.logger import log_debug, log_error
 from utils.broadcaster import broadcast_price_update
 
 
-async def price_polling_scheduler(
-    config: dict,
-    get_schwab_client,
-    underlying_prices_cache: dict
-):
+async def price_polling_scheduler(config: dict, get_schwab_client, underlying_prices_cache: dict):
     """
     Poll underlying prices (MES, MNQ, SPX) every N seconds.
     Updates in-memory cache and broadcasts to WebSocket clients.

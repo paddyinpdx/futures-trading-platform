@@ -6,11 +6,10 @@ with each test isolated via transaction rollback.
 """
 
 import pytest
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 
-import pytz
 
 from services.reporting import ReportingService
 
@@ -18,10 +17,11 @@ from services.reporting import ReportingService
 @pytest.fixture
 async def db_with_closed_trades(db):
     """Database connection with sample closed trades."""
-    today = date.today()
+    date.today()
 
     # Insert winning trade
-    await db.execute("""
+    await db.execute(
+        """
         INSERT INTO trades (
             id, ticker, schwab_account, direction, option_type, strike,
             entry_price, entry_option_price, exit_price, exit_option_price,
@@ -30,10 +30,13 @@ async def db_with_closed_trades(db):
         VALUES ($1, 'SPX', 'Demo', 'bullish', 'call', 6000.00,
                 5995.00, 3.00, 6010.00, 4.50,
                 'closed', NOW(), NOW(), 50.0, 150.0, 'target')
-    """, uuid4())
+    """,
+        uuid4(),
+    )
 
     # Insert losing trade
-    await db.execute("""
+    await db.execute(
+        """
         INSERT INTO trades (
             id, ticker, schwab_account, direction, option_type, strike,
             entry_price, entry_option_price, exit_price, exit_option_price,
@@ -42,10 +45,13 @@ async def db_with_closed_trades(db):
         VALUES ($1, 'SPX', 'Demo', 'bearish', 'put', 6050.00,
                 6055.00, 2.50, 6000.00, 1.50,
                 'closed', NOW(), NOW(), -40.0, -100.0, 'stop_loss')
-    """, uuid4())
+    """,
+        uuid4(),
+    )
 
     # Insert breakeven trade
-    await db.execute("""
+    await db.execute(
+        """
         INSERT INTO trades (
             id, ticker, schwab_account, direction, option_type, strike,
             entry_price, entry_option_price, exit_price, exit_option_price,
@@ -54,7 +60,9 @@ async def db_with_closed_trades(db):
         VALUES ($1, 'SPX', 'Demo', 'bullish', 'call', 6020.00,
                 6018.00, 3.00, 6020.00, 3.05,
                 'closed', NOW(), NOW(), 1.7, 5.0, 'breakeven')
-    """, uuid4())
+    """,
+        uuid4(),
+    )
 
     yield db
 
@@ -111,7 +119,7 @@ class TestFormatReportForTts:
             "breakevens": 1,
             "win_rate": 75,
             "total_pnl_dollars": 250,
-            "profit_factor": 2.5
+            "profit_factor": 2.5,
         }
 
         result = service.format_report_for_tts(report)
@@ -134,7 +142,7 @@ class TestFormatReportForTts:
             "breakevens": 0,
             "win_rate": 33,
             "total_pnl_dollars": -150,
-            "profit_factor": 0.5
+            "profit_factor": 0.5,
         }
 
         result = service.format_report_for_tts(report)
@@ -163,7 +171,7 @@ class TestFormatTradeOpenForTts:
             "option_type": "call",
             "strike": Decimal("6000"),
             "entry_option_price": Decimal("3.50"),
-            "management_mode": "scalper"
+            "management_mode": "scalper",
         }
 
         result = await service.format_trade_open_for_tts(trade)
@@ -180,23 +188,30 @@ class TestFormatTradeOpenForTts:
 
         # Create alert and confidence record
         alert_id = uuid4()
-        await db.execute("""
+        await db.execute(
+            """
             INSERT INTO trade_alerts (id, ticker, source, direction, confidence, price, message)
             VALUES ($1, 'SPX', 'REV', 'bullish', 75, 6000.00, 'test')
-        """, alert_id)
+        """,
+            alert_id,
+        )
 
         confidence_id = uuid4()
-        await db.execute("""
+        await db.execute(
+            """
             INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score)
             VALUES ($1, $2, 75, 85)
-        """, confidence_id, alert_id)
+        """,
+            confidence_id,
+            alert_id,
+        )
 
         trade = {
             "option_type": "call",
             "strike": Decimal("6000"),
             "entry_option_price": Decimal("3.50"),
             "management_mode": "runner",
-            "confidence_id": confidence_id
+            "confidence_id": confidence_id,
         }
 
         result = await service.format_trade_open_for_tts(trade)
@@ -210,7 +225,7 @@ class TestFormatTradeOpenForTts:
         trade = {
             "option_type": "put",
             "strike": Decimal("6050"),
-            "entry_option_price": Decimal("2.80")
+            "entry_option_price": Decimal("2.80"),
         }
 
         result = await service.format_trade_open_for_tts(trade)
@@ -229,7 +244,7 @@ class TestFormatTradeCloseForTts:
             "strike": Decimal("6000"),
             "exit_reason": "target",
             "option_pnl_pct": Decimal("50"),
-            "option_pnl_dollars": Decimal("150")
+            "option_pnl_dollars": Decimal("150"),
         }
 
         result = service.format_trade_close_for_tts(trade)
@@ -248,7 +263,7 @@ class TestFormatTradeCloseForTts:
             "strike": Decimal("6050"),
             "exit_reason": "stop_loss",
             "option_pnl_pct": Decimal("-30"),
-            "option_pnl_dollars": Decimal("-90")
+            "option_pnl_dollars": Decimal("-90"),
         }
 
         result = service.format_trade_close_for_tts(trade)
@@ -266,7 +281,7 @@ class TestFormatTradeCloseForTts:
             "strike": Decimal("6000"),
             "exit_reason": "spx_target",
             "option_pnl_pct": Decimal("40"),
-            "option_pnl_dollars": Decimal("120")
+            "option_pnl_dollars": Decimal("120"),
         }
 
         result = service.format_trade_close_for_tts(trade)
@@ -281,7 +296,7 @@ class TestFormatTradeCloseForTts:
             "strike": Decimal("6000"),
             "exit_reason": "breakeven",
             "option_pnl_pct": Decimal("2"),
-            "option_pnl_dollars": Decimal("6")
+            "option_pnl_dollars": Decimal("6"),
         }
 
         result = service.format_trade_close_for_tts(trade)

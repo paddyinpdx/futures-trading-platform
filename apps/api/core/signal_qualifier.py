@@ -7,10 +7,9 @@ to adjust confidence, modify trade parameters, and filter trades.
 
 import logging
 from datetime import datetime, time
-from decimal import Decimal
 from typing import Optional
 from dataclasses import dataclass, field
-from utils.logger import log_info, log_debug, log_error, log_warning
+from utils.logger import log_info
 from core.flowchart_builder import FlowchartBuilder
 
 import pytz
@@ -21,6 +20,7 @@ logger = logging.getLogger(__name__)
 @dataclass
 class SignalQualificationResult:
     """Result of signal qualification pipeline."""
+
     action: str  # "trade", "skip"
     confidence: int
     original_confidence: int
@@ -53,7 +53,7 @@ class SignalQualificationResult:
             "confluence_count": self.confluence_count,
             "directional_bias": self.directional_bias,
             "level_context_breakdown": self.level_context_breakdown,
-            "flowchart_trace": self.flowchart_trace
+            "flowchart_trace": self.flowchart_trace,
         }
 
 
@@ -72,13 +72,29 @@ class SignalQualifier:
 
     # Level classifications
     SUPPORT_LEVELS = [
-        "prior_rth_low", "val", "on_low", "rthl", "settlement",
-        "poc", "vpoc_1", "vpoc_2", "vpoc_3", "vpoc_4"
+        "prior_rth_low",
+        "val",
+        "on_low",
+        "rthl",
+        "settlement",
+        "poc",
+        "vpoc_1",
+        "vpoc_2",
+        "vpoc_3",
+        "vpoc_4",
     ]
 
     RESISTANCE_LEVELS = [
-        "prior_rth_high", "vah", "on_high", "rthh", "settlement",
-        "poc", "vpoc_1", "vpoc_2", "vpoc_3", "vpoc_4"
+        "prior_rth_high",
+        "vah",
+        "on_high",
+        "rthh",
+        "settlement",
+        "poc",
+        "vpoc_1",
+        "vpoc_2",
+        "vpoc_3",
+        "vpoc_4",
     ]
 
     # Levels that act as both support and resistance (magnets)
@@ -88,63 +104,55 @@ class SignalQualifier:
     # Higher weight = stronger level = bigger confidence boost when near it
     DEFAULT_LEVEL_WEIGHTS = {
         # === TIER 1: Core Market Structure (1.4-1.5) ===
-        "settlement": 1.5,           # Previous day's closing price - strongest anchor
-        "prior_rth_high": 1.4,       # Previous RTH high
-        "prior_rth_low": 1.4,        # Previous RTH low
-
+        "settlement": 1.5,  # Previous day's closing price - strongest anchor
+        "prior_rth_high": 1.4,  # Previous RTH high
+        "prior_rth_low": 1.4,  # Previous RTH low
         # === TIER 2: Market Profile Levels (1.2-1.3) ===
-        "vah": 1.3,                  # Value Area High
-        "poc": 1.3,                  # Point of Control (most traded price)
-        "val": 1.3,                  # Value Area Low
-        "vwap": 1.2,                 # Daily VWAP - key fair value anchor
-
+        "vah": 1.3,  # Value Area High
+        "poc": 1.3,  # Point of Control (most traded price)
+        "val": 1.3,  # Value Area Low
+        "vwap": 1.2,  # Daily VWAP - key fair value anchor
         # === TIER 3: Intraday Structure (1.0-1.2) ===
-        "on_high": 1.2,              # Overnight high
-        "on_low": 1.2,               # Overnight low
-        "rthh": 1.0,                 # RTH high (today)
-        "rthl": 1.0,                 # RTH low (today)
-        "ibh": 1.0,                  # Initial balance high
-        "ibl": 1.0,                  # Initial balance low
-
+        "on_high": 1.2,  # Overnight high
+        "on_low": 1.2,  # Overnight low
+        "rthh": 1.0,  # RTH high (today)
+        "rthl": 1.0,  # RTH low (today)
+        "ibh": 1.0,  # Initial balance high
+        "ibl": 1.0,  # Initial balance low
         # === TIER 4: Halfbacks & Secondary Levels (0.8-0.9) ===
-        "prior_halfback": 0.9,       # Halfback of prior day's range
-        "on_halfback": 0.8,          # Halfback of overnight range
+        "prior_halfback": 0.9,  # Halfback of prior day's range
+        "on_halfback": 0.8,  # Halfback of overnight range
         "developing_halfback": 0.9,  # Halfback of developing range
-
         # === TIER 5: Rolling VWAPs (0.9-1.1) ===
-        "rvw_d": 1.1,                # Rolling VWAP - Daily
-        "rvw_dalt": 1.1,             # Rolling VWAP - Daily Alt
-        "rvw_w": 1.0,                # Rolling VWAP - Weekly
-        "rvw_m": 0.9,                # Rolling VWAP - Monthly
-        "dvw_2d": 1.0,               # 2-Day VWAP
-
+        "rvw_d": 1.1,  # Rolling VWAP - Daily
+        "rvw_dalt": 1.1,  # Rolling VWAP - Daily Alt
+        "rvw_w": 1.0,  # Rolling VWAP - Weekly
+        "rvw_m": 0.9,  # Rolling VWAP - Monthly
+        "dvw_2d": 1.0,  # 2-Day VWAP
         # === TIER 6: Volume Profile Points of Control (0.7-0.9) ===
-        "vpoc_1121": 0.8,            # Historical VPOC from specific dates
+        "vpoc_1121": 0.8,  # Historical VPOC from specific dates
         "vpoc_1125": 0.8,
         "vpoc_1029": 0.8,
         "vpoc_1103": 0.8,
-
         # === TIER 7: Single Prints (0.7-0.8) ===
-        "top_sp1": 0.8,              # Single print zones (low volume nodes)
+        "top_sp1": 0.8,  # Single print zones (low volume nodes)
         "top_sp2": 0.7,
         "top_sp3": 0.7,
         "bottom_sp1": 0.8,
         "bottom_sp2": 0.7,
         "bottom_sp3": 0.7,
-
         # === TIER 8: Gap Levels (0.9) ===
-        "gap_fill": 0.9,             # Gap fill price - strong magnet
-        "hod": 0.8,                  # High of day
-        "lod": 0.8,                  # Low of day
-
+        "gap_fill": 0.9,  # Gap fill price - strong magnet
+        "hod": 0.8,  # High of day
+        "lod": 0.8,  # Low of day
         # === TIER 9: Moving Averages (0.5-0.7) ===
         # Lower weight - more dynamic, less structural
-        "5m8EMA": 0.7,               # Short-term trend
+        "5m8EMA": 0.7,  # Short-term trend
         "5m21EMA": 0.6,
-        "D8EMA": 0.6,                # Daily 8 EMA
-        "D21EMA": 0.6,               # Daily 21 EMA
-        "D50EMA": 0.5,               # Daily 50 EMA
-        "D200EMA": 0.5,              # Daily 200 EMA
+        "D8EMA": 0.6,  # Daily 8 EMA
+        "D21EMA": 0.6,  # Daily 21 EMA
+        "D50EMA": 0.5,  # Daily 50 EMA
+        "D200EMA": 0.5,  # Daily 200 EMA
         "15m150SMA": 0.5,
         "15m800EMA": 0.5,
         "1m200SMA": 0.5,
@@ -160,10 +168,7 @@ class SignalQualifier:
         """
         self.config = config
         self.tz = tz
-        self.level_weights = {
-            **self.DEFAULT_LEVEL_WEIGHTS,
-            **config.get("level_weights", {})
-        }
+        self.level_weights = {**self.DEFAULT_LEVEL_WEIGHTS, **config.get("level_weights", {})}
 
         # Parse time ranges for rules
         self.time_rules = self._parse_time_rules(config.get("time_rules", []))
@@ -204,12 +209,12 @@ class SignalQualifier:
         et_time = current_datetime.astimezone(et_tz).time()
 
         # Market hours in ET
-        market_open = time(9, 30)    # 9:30 AM ET
-        market_close = time(16, 0)   # 4:00 PM ET
-        opening_hour_end = time(10, 0)   # 10:00 AM ET
-        doldrums_start = time(12, 0)     # 12:00 PM ET (lunch)
-        doldrums_end = time(13, 30)      # 1:30 PM ET
-        power_hour_start = time(15, 0)   # 3:00 PM ET
+        market_open = time(9, 30)  # 9:30 AM ET
+        market_close = time(16, 0)  # 4:00 PM ET
+        opening_hour_end = time(10, 0)  # 10:00 AM ET
+        doldrums_start = time(12, 0)  # 12:00 PM ET (lunch)
+        doldrums_end = time(13, 30)  # 1:30 PM ET
+        power_hour_start = time(15, 0)  # 3:00 PM ET
 
         # Pre/post market penalty
         if et_time < market_open or et_time >= market_close:
@@ -231,16 +236,16 @@ class SignalQualifier:
         return 1.0
 
     def process(
-            self,
-            signal: dict,
-            levels: dict,
-            current_price: float,
-            fvg_zones: list = None,
-            override_config: dict = None,
-            market_conditions: dict = None,
-            level_ticker: str = None,
-            get_price_func: callable = None,
-            signal_time: datetime = None
+        self,
+        signal: dict,
+        levels: dict,
+        current_price: float,
+        fvg_zones: list = None,
+        override_config: dict = None,
+        market_conditions: dict = None,
+        level_ticker: str = None,
+        get_price_func: callable = None,
+        signal_time: datetime = None,
     ) -> SignalQualificationResult:
         """
         Process a signal through the signal qualification pipeline.
@@ -314,22 +319,18 @@ class SignalQualifier:
                 passed=passed,
                 condition=f"{confluence_count} levels within threshold",
                 value="\\n".join(breakdown_lines) if breakdown_lines else "No nearby levels",
-                adjustment=level_context_score
+                adjustment=level_context_score,
             )
         else:
             builder.add_process(
                 "level_context",
                 "Level Context Check",
-                f"No significant level context ({confluence_count} levels nearby)"
+                f"No significant level context ({confluence_count} levels nearby)",
             )
 
         # === Stage 2: Support/Resistance proximity ===
-        nearest_support = self._find_nearest_level(
-            level_price, levels, "support", direction
-        )
-        nearest_resistance = self._find_nearest_level(
-            level_price, levels, "resistance", direction
-        )
+        nearest_support = self._find_nearest_level(level_price, levels, "support", direction)
+        nearest_resistance = self._find_nearest_level(level_price, levels, "resistance", direction)
 
         proximity_config = config.get("proximity", {})
         max_distance = proximity_config.get("max_distance", 5)
@@ -341,13 +342,15 @@ class SignalQualifier:
                     weight = self.level_weights.get(nearest_support["name"], 1.0)
                     adj = int(proximity_config.get("near_support", 15) * weight)
                     confidence += adj
-                    tags.append(f"near_support:{nearest_support['name']}:{nearest_support['distance']:.1f}:+{adj}")
+                    tags.append(
+                        f"near_support:{nearest_support['name']}:{nearest_support['distance']:.1f}:+{adj}"
+                    )
 
                     builder.add_process(
                         "support_proximity",
                         "Near Support",
                         f"Level: {nearest_support['name']}\\nDistance: {nearest_support['distance']:.1f} pts\\nWeight: {weight:.1f}x",
-                        adjustment=adj
+                        adjustment=adj,
                     )
 
                     # Tighter stop when near support
@@ -361,7 +364,8 @@ class SignalQualifier:
                     adj = int(proximity_config.get("into_resistance", -20) * weight)
                     confidence += adj
                     tags.append(
-                        f"into_resistance:{nearest_resistance['name']}:{nearest_resistance['distance']:.1f}:{adj}")
+                        f"into_resistance:{nearest_resistance['name']}:{nearest_resistance['distance']:.1f}:{adj}"
+                    )
 
                     builder.add_decision(
                         "resistance_proximity",
@@ -369,7 +373,7 @@ class SignalQualifier:
                         passed=False,
                         condition=f"Level: {nearest_resistance['name']}\\nDistance: {nearest_resistance['distance']:.1f} pts\\nWeight: {weight:.1f}x",
                         value="PENALTY",
-                        adjustment=adj
+                        adjustment=adj,
                     )
 
         elif direction == "bearish":
@@ -380,13 +384,14 @@ class SignalQualifier:
                     adj = int(proximity_config.get("near_resistance", 15) * weight)
                     confidence += adj
                     tags.append(
-                        f"near_resistance:{nearest_resistance['name']}:{nearest_resistance['distance']:.1f}:+{adj}")
+                        f"near_resistance:{nearest_resistance['name']}:{nearest_resistance['distance']:.1f}:+{adj}"
+                    )
 
                     builder.add_process(
                         "resistance_proximity",
                         "Near Resistance",
                         f"Level: {nearest_resistance['name']}\\nDistance: {nearest_resistance['distance']:.1f} pts\\nWeight: {weight:.1f}x",
-                        adjustment=adj
+                        adjustment=adj,
                     )
 
                     stop_modifier = proximity_config.get("resistance_stop_modifier", -10)
@@ -398,7 +403,9 @@ class SignalQualifier:
                     weight = self.level_weights.get(nearest_support["name"], 1.0)
                     adj = int(proximity_config.get("into_support", -20) * weight)
                     confidence += adj
-                    tags.append(f"into_support:{nearest_support['name']}:{nearest_support['distance']:.1f}:{adj}")
+                    tags.append(
+                        f"into_support:{nearest_support['name']}:{nearest_support['distance']:.1f}:{adj}"
+                    )
 
                     builder.add_decision(
                         "support_proximity",
@@ -406,7 +413,7 @@ class SignalQualifier:
                         passed=False,
                         condition=f"Level: {nearest_support['name']}\\nDistance: {nearest_support['distance']:.1f} pts\\nWeight: {weight:.1f}x",
                         value="PENALTY",
-                        adjustment=adj
+                        adjustment=adj,
                     )
 
         # === Stage 3: Market Conditions (if available) ===
@@ -421,7 +428,7 @@ class SignalQualifier:
                     builder.add_blocker(
                         "volatility_blocker",
                         "Low Volatility",
-                        f"Volatility {market_conditions['volatility_percentile']}%ile < {vol_threshold}%ile threshold"
+                        f"Volatility {market_conditions['volatility_percentile']}%ile < {vol_threshold}%ile threshold",
                     )
                     builder.add_end("skip", confidence)
                     return SignalQualificationResult(
@@ -430,14 +437,17 @@ class SignalQualifier:
                         original_confidence=original_confidence,
                         stop_loss_pct=stop_loss_pct,
                         profit_target_pct=profit_target_pct,
-                        tags=tags + [f"blocked:low_volatility:{market_conditions['volatility_percentile']}%ile"],
+                        tags=tags
+                        + [
+                            f"blocked:low_volatility:{market_conditions['volatility_percentile']}%ile"
+                        ],
                         skip_reason=f"volatility {market_conditions['volatility_percentile']}%ile < {vol_threshold}",
                         nearest_support=nearest_support,
                         nearest_resistance=nearest_resistance,
                         confluence_count=confluence_count,
                         directional_bias=bias,
                         level_context_breakdown=level_context_breakdown,
-                        flowchart_trace=builder.build()
+                        flowchart_trace=builder.build(),
                     )
                 else:
                     builder.add_decision(
@@ -445,7 +455,7 @@ class SignalQualifier:
                         "Volatility Check",
                         passed=True,
                         condition=f"{market_conditions['volatility_percentile']}%ile >= {vol_threshold}%ile",
-                        value="PASS"
+                        value="PASS",
                     )
 
             # 2. Freight train momentum (accelerating against reversal direction)
@@ -456,7 +466,7 @@ class SignalQualifier:
                     builder.add_blocker(
                         "freight_train_blocker",
                         "Freight Train Momentum",
-                        f"Bullish signal into {mom_state}"
+                        f"Bullish signal into {mom_state}",
                     )
                     builder.add_end("skip", confidence)
                     return SignalQualificationResult(
@@ -472,14 +482,14 @@ class SignalQualifier:
                         confluence_count=confluence_count,
                         directional_bias=bias,
                         level_context_breakdown=level_context_breakdown,
-                        flowchart_trace=builder.build()
+                        flowchart_trace=builder.build(),
                     )
                 # Bearish reversal into strong bull acceleration = bad
                 elif direction == "bearish" and mom_state == "BullAccel":
                     builder.add_blocker(
                         "freight_train_blocker",
                         "Freight Train Momentum",
-                        f"Bearish signal into {mom_state}"
+                        f"Bearish signal into {mom_state}",
                     )
                     builder.add_end("skip", confidence)
                     return SignalQualificationResult(
@@ -495,7 +505,7 @@ class SignalQualifier:
                         confluence_count=confluence_count,
                         directional_bias=bias,
                         level_context_breakdown=level_context_breakdown,
-                        flowchart_trace=builder.build()
+                        flowchart_trace=builder.build(),
                     )
                 else:
                     builder.add_decision(
@@ -503,7 +513,7 @@ class SignalQualifier:
                         "Freight Train Check",
                         passed=True,
                         condition=f"Momentum {mom_state} not blocking",
-                        value="PASS"
+                        value="PASS",
                     )
 
             # BOOSTERS (enhance confidence)
@@ -520,7 +530,7 @@ class SignalQualifier:
                         "opinion_boost",
                         "Prime Market Conditions",
                         f"Opinion Score: {opinion:.1f}/10\\nExcellent setup quality",
-                        adjustment=adj
+                        adjustment=adj,
                     )
                 elif opinion >= 6.0:
                     adj = opinion_config.get("developing", 10)  # Developing
@@ -530,7 +540,7 @@ class SignalQualifier:
                         "opinion_boost",
                         "Developing Conditions",
                         f"Opinion Score: {opinion:.1f}/10\\nGood setup quality",
-                        adjustment=adj
+                        adjustment=adj,
                     )
                 elif opinion < 4.0:
                     adj = opinion_config.get("weak", -15)  # Weak conditions
@@ -542,7 +552,7 @@ class SignalQualifier:
                         passed=False,
                         condition=f"Opinion Score: {opinion:.1f}/10",
                         value="PENALTY",
-                        adjustment=adj
+                        adjustment=adj,
                     )
 
             # 2. Overextension boost (rubber band effect)
@@ -558,7 +568,7 @@ class SignalQualifier:
                         "overextension_boost",
                         "Extreme Overextension",
                         f"Overext: {overext:.1f}σ\\nRubber band snap likely",
-                        adjustment=adj
+                        adjustment=adj,
                     )
                 elif overext >= 1.5:
                     adj = overext_config.get("high", 10)
@@ -568,21 +578,22 @@ class SignalQualifier:
                         "overextension_boost",
                         "High Overextension",
                         f"Overext: {overext:.1f}σ\\nMean reversion setup",
-                        adjustment=adj
+                        adjustment=adj,
                     )
 
             # 3. Deceleration boost (trend fading)
             if mom_state:
                 decel_boost = conditions_config.get("deceleration_boost", 10)
-                if (direction == "bullish" and mom_state == "BearDecel") or \
-                   (direction == "bearish" and mom_state == "BullDecel"):
+                if (direction == "bullish" and mom_state == "BearDecel") or (
+                    direction == "bearish" and mom_state == "BullDecel"
+                ):
                     confidence += decel_boost
                     tags.append(f"momentum:decel:{mom_state}:+{decel_boost}")
                     builder.add_process(
                         "deceleration_boost",
                         "Trend Deceleration",
                         f"Momentum: {mom_state}\\nTrend losing steam",
-                        adjustment=decel_boost
+                        adjustment=decel_boost,
                     )
 
         # === Stage 4: FVG zone check ===
@@ -598,7 +609,7 @@ class SignalQualifier:
                     "fvg_zone",
                     "In FVG Zone",
                     f"Direction: {fvg_result['direction'].upper()}\\nZone: {fvg_result.get('bottom', 0):.1f} - {fvg_result.get('top', 0):.1f}",
-                    adjustment=adj
+                    adjustment=adj,
                 )
             else:
                 builder.add_process("fvg_check", "FVG Check", "Not in favorable FVG zone")
@@ -631,7 +642,7 @@ class SignalQualifier:
                     passed=False,
                     condition=f"Time: {current_time.strftime('%H:%M')} ET",
                     value=f"{time_multiplier}x multiplier",
-                    adjustment=time_adj
+                    adjustment=time_adj,
                 )
             elif time_multiplier == 0.6:
                 tags.append(f"time:doldrums:{time_multiplier}x:{time_adj:+d}")
@@ -641,7 +652,7 @@ class SignalQualifier:
                     passed=False,
                     condition=f"Time: {current_time.strftime('%H:%M')} ET\\n12:00-13:30 low activity",
                     value=f"{time_multiplier}x multiplier",
-                    adjustment=time_adj
+                    adjustment=time_adj,
                 )
             elif time_multiplier == 1.2:
                 tags.append(f"time:opening_hour:{time_multiplier}x:{time_adj:+d}")
@@ -649,7 +660,7 @@ class SignalQualifier:
                     "time_adjustment",
                     "Opening Hour Boost",
                     f"Time: {current_time.strftime('%H:%M')} ET\\n9:30-10:00 high volatility",
-                    adjustment=time_adj
+                    adjustment=time_adj,
                 )
             elif time_multiplier == 1.3:
                 tags.append(f"time:power_hour:{time_multiplier}x:{time_adj:+d}")
@@ -657,13 +668,13 @@ class SignalQualifier:
                     "time_adjustment",
                     "Power Hour Boost",
                     f"Time: {current_time.strftime('%H:%M')} ET\\n15:00-16:00 high activity",
-                    adjustment=time_adj
+                    adjustment=time_adj,
                 )
         else:
             builder.add_process(
                 "time_check",
                 "Time Check",
-                f"Time: {current_time.strftime('%H:%M')} ET\\nNormal trading hours (1.0x)"
+                f"Time: {current_time.strftime('%H:%M')} ET\\nNormal trading hours (1.0x)",
             )
 
         # Legacy time config for backwards compatibility (optional)
@@ -677,9 +688,7 @@ class SignalQualifier:
         # === Stage 6: Custom rules from config ===
         custom_rules = config.get("custom_rules", [])
         for rule in custom_rules:
-            rule_result = self._apply_custom_rule(
-                rule, signal, levels, level_price, current_time
-            )
+            rule_result = self._apply_custom_rule(rule, signal, levels, level_price, current_time)
             if rule_result:
                 adj = rule_result.get("adjustment", 0)
                 confidence += adj
@@ -696,15 +705,13 @@ class SignalQualifier:
                     builder.add_process(
                         "custom_rule",
                         f"Custom Rule: {rule_name}",
-                        f"Rule conditions met",
-                        adjustment=adj
+                        "Rule conditions met",
+                        adjustment=adj,
                     )
 
         # === Stage 7: Final gating ===
         # Hard rejection rules
-        rejection = self._check_hard_rejections(
-            signal, levels, level_price, config
-        )
+        rejection = self._check_hard_rejections(signal, levels, level_price, config)
         if rejection:
             builder.add_blocker("hard_rejection", "Hard Rejection Rule", rejection)
             builder.add_end("skip", confidence)
@@ -721,7 +728,7 @@ class SignalQualifier:
                 confluence_count=confluence_count,
                 directional_bias=bias,
                 level_context_breakdown=level_context_breakdown,
-                flowchart_trace=builder.build()
+                flowchart_trace=builder.build(),
             )
 
         # Clamp values (no upper cap on confidence)
@@ -743,14 +750,10 @@ class SignalQualifier:
             confluence_count=confluence_count,
             directional_bias=bias,
             level_context_breakdown=level_context_breakdown,
-            flowchart_trace=builder.build()
+            flowchart_trace=builder.build(),
         )
 
-    def _calculate_directional_bias(
-            self,
-            price: float,
-            levels: dict
-    ) -> Optional[str]:
+    def _calculate_directional_bias(self, price: float, levels: dict) -> Optional[str]:
         """
         Calculate directional bias based on price vs key levels.
 
@@ -782,12 +785,7 @@ class SignalQualifier:
 
         return None
 
-    def _calculate_level_context(
-            self,
-            price: float,
-            levels: dict,
-            direction: str
-    ) -> dict:
+    def _calculate_level_context(self, price: float, levels: dict, direction: str) -> dict:
         """
         Calculate level context score with direction-aware weighted scoring.
 
@@ -858,15 +856,17 @@ class SignalQualifier:
 
             if contribution != 0:
                 raw_score += contribution
-                breakdown.append({
-                    "name": level_name,
-                    "price": level_price,
-                    "distance": round(distance, 2),
-                    "side": "below" if is_below else "above",
-                    "weight": weight,
-                    "role": role,
-                    "contribution": round(contribution, 1)
-                })
+                breakdown.append(
+                    {
+                        "name": level_name,
+                        "price": level_price,
+                        "distance": round(distance, 2),
+                        "side": "below" if is_below else "above",
+                        "weight": weight,
+                        "role": role,
+                        "contribution": round(contribution, 1),
+                    }
+                )
 
         # Sort breakdown by absolute contribution (most impactful first)
         breakdown.sort(key=lambda x: abs(x["contribution"]), reverse=True)
@@ -878,15 +878,11 @@ class SignalQualifier:
             "score": int(round(score)),
             "raw_score": round(raw_score, 1),
             "breakdown": breakdown,
-            "nearby_count": len(breakdown)
+            "nearby_count": len(breakdown),
         }
 
     def _find_nearest_level(
-            self,
-            price: float,
-            levels: dict,
-            level_type: str,
-            direction: str
+        self, price: float, levels: dict, level_type: str, direction: str
     ) -> Optional[dict]:
         """
         Find the nearest support or resistance level.
@@ -906,7 +902,7 @@ class SignalQualifier:
             level_names = self.RESISTANCE_LEVELS
 
         nearest = None
-        min_distance = float('inf')
+        min_distance = float("inf")
 
         for name in level_names:
             level_price = levels.get(name)
@@ -920,30 +916,20 @@ class SignalQualifier:
                     "name": name,
                     "price": level_price,
                     "distance": round(distance, 2),
-                    "side": "above" if price > level_price else "below"
+                    "side": "above" if price > level_price else "below",
                 }
 
         return nearest
 
-    def _count_nearby_levels(
-            self,
-            price: float,
-            levels: dict,
-            threshold: float
-    ) -> int:
+    def _count_nearby_levels(self, price: float, levels: dict, threshold: float) -> int:
         """Count how many levels are within threshold distance."""
         count = 0
-        for name, level_price in levels.items():
+        for _name, level_price in levels.items():
             if level_price and abs(price - level_price) <= threshold:
                 count += 1
         return count
 
-    def _check_fvg_zones(
-            self,
-            price: float,
-            direction: str,
-            fvg_zones: list
-    ) -> Optional[dict]:
+    def _check_fvg_zones(self, price: float, direction: str, fvg_zones: list) -> Optional[dict]:
         """
         Check if price is in a favorable FVG zone.
 
@@ -967,12 +953,7 @@ class SignalQualifier:
         return None
 
     def _apply_custom_rule(
-            self,
-            rule: dict,
-            signal: dict,
-            levels: dict,
-            price: float,
-            current_time: time
+        self, rule: dict, signal: dict, levels: dict, price: float, current_time: time
     ) -> Optional[dict]:
         """Apply a custom rule from config."""
         condition = rule.get("condition", {})
@@ -1007,15 +988,11 @@ class SignalQualifier:
             "adjustment": rule.get("adjustment", 0),
             "stop_modifier": rule.get("stop_modifier"),
             "target_modifier": rule.get("target_modifier"),
-            "tag": f"rule:{rule.get('name', 'custom')}"
+            "tag": f"rule:{rule.get('name', 'custom')}",
         }
 
     def _check_hard_rejections(
-            self,
-            signal: dict,
-            levels: dict,
-            price: float,
-            config: dict
+        self, signal: dict, levels: dict, price: float, config: dict
     ) -> Optional[str]:
         """
         Check for hard rejection conditions.
@@ -1056,11 +1033,11 @@ def map_ticker_for_levels(signal_ticker: str) -> str:
     MNQ1/MES1 use their own levels
     """
     ticker_map = {
-        "SPX": "MES1",     # SPX options use MES levels
-        "MES1": "MES1",    # MES uses own levels
-        "MNQ1": "MNQ1",    # MNQ uses own levels
-        "ES": "MES1",      # ES maps to MES
-        "NQ": "MNQ1",      # NQ maps to MNQ
+        "SPX": "MES1",  # SPX options use MES levels
+        "MES1": "MES1",  # MES uses own levels
+        "MNQ1": "MNQ1",  # MNQ uses own levels
+        "ES": "MES1",  # ES maps to MES
+        "NQ": "MNQ1",  # NQ maps to MNQ
     }
     return ticker_map.get(signal_ticker, signal_ticker)
 
@@ -1076,12 +1053,15 @@ def get_latest_levels(db_pool, ticker: str) -> dict:
     async def _fetch():
         # Map ticker for level lookup (e.g., SPX -> MES1)
         level_ticker = map_ticker_for_levels(ticker)
-        rows = await db_pool.fetch("""
+        rows = await db_pool.fetch(
+            """
                                    SELECT DISTINCT ON (name) name, price
                                    FROM levels
                                    WHERE ticker = $1
                                    ORDER BY name, created_at DESC
-                                   """, level_ticker)
+                                   """,
+            level_ticker,
+        )
         return {row["name"]: float(row["price"]) for row in rows}
 
     return asyncio.get_event_loop().run_until_complete(_fetch())
@@ -1091,12 +1071,15 @@ async def get_latest_levels_async(db_pool, ticker: str) -> dict:
     """Async version of get_latest_levels."""
     # Map ticker for level lookup (e.g., SPX -> MES1)
     level_ticker = map_ticker_for_levels(ticker)
-    rows = await db_pool.fetch("""
+    rows = await db_pool.fetch(
+        """
                                SELECT DISTINCT ON (name) name, price
                                FROM levels
                                WHERE ticker = $1
                                ORDER BY name, created_at DESC
-                               """, level_ticker)
+                               """,
+        level_ticker,
+    )
     return {row["name"]: float(row["price"]) for row in rows}
 
 
@@ -1104,13 +1087,16 @@ async def get_active_fvg_zones(db_pool, ticker: str) -> list:
     """Fetch active (unfilled) FVG zones."""
     # Map ticker for zone lookup (e.g., SPX -> MES1)
     level_ticker = map_ticker_for_levels(ticker)
-    rows = await db_pool.fetch("""
+    rows = await db_pool.fetch(
+        """
         SELECT name, top_price as top, bottom_price as bottom, created_at
         FROM zones
         WHERE ticker = $1
           AND invalidated_at IS NULL
         ORDER BY created_at DESC
-    """, level_ticker)
+    """,
+        level_ticker,
+    )
     return [dict(row) for row in rows]
 
 
@@ -1135,7 +1121,8 @@ async def get_latest_market_conditions(db_pool, ticker: str) -> Optional[dict]:
     # SPX → MES1, MNQ1 → MNQ1, etc. (use futures for accurate volume metrics)
     conditions_ticker = map_ticker_for_levels(ticker)
 
-    row = await db_pool.fetchrow("""
+    row = await db_pool.fetchrow(
+        """
         SELECT
             opinion_score,
             overextension,
@@ -1151,7 +1138,9 @@ async def get_latest_market_conditions(db_pool, ticker: str) -> Optional[dict]:
         WHERE ticker = $1
         ORDER BY created_at DESC
         LIMIT 1
-    """, conditions_ticker)
+    """,
+        conditions_ticker,
+    )
 
     if not row:
         return None
@@ -1165,12 +1154,16 @@ async def get_levels_at_timestamp(db_pool, ticker: str, timestamp) -> dict:
     Returns the most recent level values before or at the timestamp.
     """
     level_ticker = map_ticker_for_levels(ticker)
-    rows = await db_pool.fetch("""
+    rows = await db_pool.fetch(
+        """
         SELECT DISTINCT ON (name) name, price
         FROM levels
         WHERE ticker = $1 AND created_at <= $2
         ORDER BY name, created_at DESC
-    """, level_ticker, timestamp)
+    """,
+        level_ticker,
+        timestamp,
+    )
     return {row["name"]: float(row["price"]) for row in rows}
 
 
@@ -1180,14 +1173,18 @@ async def get_fvg_zones_at_timestamp(db_pool, ticker: str, timestamp) -> list:
     Returns zones that existed and were not yet invalidated at that time.
     """
     level_ticker = map_ticker_for_levels(ticker)
-    rows = await db_pool.fetch("""
+    rows = await db_pool.fetch(
+        """
         SELECT name, top_price as top, bottom_price as bottom, created_at
         FROM zones
         WHERE ticker = $1
           AND created_at <= $2
           AND (invalidated_at IS NULL OR invalidated_at > $2)
         ORDER BY created_at DESC
-    """, level_ticker, timestamp)
+    """,
+        level_ticker,
+        timestamp,
+    )
     return [dict(row) for row in rows]
 
 
@@ -1198,7 +1195,8 @@ async def get_market_conditions_at_timestamp(db_pool, ticker: str, timestamp) ->
     """
     conditions_ticker = map_ticker_for_levels(ticker)
 
-    row = await db_pool.fetchrow("""
+    row = await db_pool.fetchrow(
+        """
         SELECT
             opinion_score,
             overextension,
@@ -1214,7 +1212,10 @@ async def get_market_conditions_at_timestamp(db_pool, ticker: str, timestamp) ->
         WHERE ticker = $1 AND created_at <= $2
         ORDER BY created_at DESC
         LIMIT 1
-    """, conditions_ticker, timestamp)
+    """,
+        conditions_ticker,
+        timestamp,
+    )
 
     if not row:
         return None

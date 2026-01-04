@@ -9,10 +9,8 @@ Uses schwab-py library for all API interactions.
 """
 
 import os
-import json
 import logging
 from datetime import datetime, date
-from decimal import Decimal
 from typing import Optional, Dict, List, Tuple
 from dataclasses import dataclass
 
@@ -25,6 +23,7 @@ logger = logging.getLogger("SchwabClient")
 @dataclass
 class OptionQuote:
     """Simplified option quote for Keryx."""
+
     symbol: str
     strike: float
     option_type: str  # "CALL" or "PUT"
@@ -52,6 +51,7 @@ class OptionQuote:
 @dataclass
 class OrderResult:
     """Result from placing an order."""
+
     order_id: str
     status: str
     symbol: str
@@ -88,7 +88,9 @@ class SchwabClient:
         self.token_path = token_path
         self.api_key = api_key or os.getenv("SCHWAB_CLIENT_ID")
         self.app_secret = app_secret or os.getenv("SCHWAB_CLIENT_SECRET")
-        self.callback_url = callback_url or os.getenv("SCHWAB_CALLBACK_URL", "https://localhost:8000")
+        self.callback_url = callback_url or os.getenv(
+            "SCHWAB_CALLBACK_URL", "https://localhost:8000"
+        )
         self.account_hash = account_hash  # CHANGED: No longer fallback to env var
 
         self._client = None
@@ -107,6 +109,7 @@ class SchwabClient:
         # Check if token file was modified since last load
         try:
             import os.path
+
             if os.path.exists(self.token_path):
                 current_mtime = os.path.getmtime(self.token_path)
                 if self._token_mtime and current_mtime > self._token_mtime:
@@ -122,9 +125,7 @@ class SchwabClient:
         try:
             # Try to use existing tokens
             self._client = auth.client_from_token_file(
-                self.token_path,
-                self.api_key,
-                self.app_secret
+                self.token_path, self.api_key, self.app_secret
             )
             logger.info("✅ Schwab client initialized from token file")
         except FileNotFoundError:
@@ -151,7 +152,7 @@ class SchwabClient:
         try:
             # Use get_quotes (plural) for futures symbols with /
             # This avoids URL encoding issues with the forward slash
-            if '/' in symbol:
+            if "/" in symbol:
                 response = self._client.get_quotes([symbol])
             else:
                 response = self._client.get_quote(symbol)
@@ -364,13 +365,13 @@ class SchwabClient:
 
             # Parse chain to find closest delta
             best_symbol = None
-            best_delta_diff = float('inf')
+            best_delta_diff = float("inf")
 
             exp_map_key = "callExpDateMap" if direction == "CALL" else "putExpDateMap"
             exp_map = chain.get(exp_map_key, {})
 
-            for exp_date, strikes in exp_map.items():
-                for strike_price, contracts in strikes.items():
+            for _exp_date, strikes in exp_map.items():
+                for _strike_price, contracts in strikes.items():
                     for contract in contracts:
                         delta = contract.get("delta")
                         if delta is None:
@@ -443,17 +444,12 @@ class SchwabClient:
                 order_id=order_id,
                 status="PENDING",
                 symbol=option_symbol,
-                message="Order submitted successfully"
+                message="Order submitted successfully",
             )
 
         except Exception as e:
             logger.error(f"❌ Error placing order: {e}")
-            return OrderResult(
-                order_id="",
-                status="FAILED",
-                symbol=option_symbol,
-                message=str(e)
-            )
+            return OrderResult(order_id="", status="FAILED", symbol=option_symbol, message=str(e))
 
     def get_order_status(self, order_id: str) -> OrderResult:
         """
@@ -475,7 +471,11 @@ class SchwabClient:
             order_data = response.json()
 
             status = order_data.get("status", "UNKNOWN")
-            symbol = order_data.get("orderLegCollection", [{}])[0].get("instrument", {}).get("symbol", "")
+            symbol = (
+                order_data.get("orderLegCollection", [{}])[0]
+                .get("instrument", {})
+                .get("symbol", "")
+            )
 
             # Extract fill info if filled
             filled_price = None
@@ -499,12 +499,7 @@ class SchwabClient:
 
         except Exception as e:
             logger.error(f"Error getting order status: {e}")
-            return OrderResult(
-                order_id=order_id,
-                status="ERROR",
-                symbol="",
-                message=str(e)
-            )
+            return OrderResult(order_id=order_id, status="ERROR", symbol="", message=str(e))
 
     def cancel_order(self, order_id: str) -> bool:
         """
@@ -549,8 +544,7 @@ class SchwabClient:
 
         try:
             response = self._client.get_account(
-                self.account_hash,
-                fields=client.Client.Account.Fields.POSITIONS
+                self.account_hash, fields=client.Client.Account.Fields.POSITIONS
             )
 
             account_data = response.json()
@@ -611,6 +605,7 @@ class SchwabClient:
 
             # Fallback: generate temporary ID
             import uuid
+
             temp_id = str(uuid.uuid4())[:8]
             logger.warning(f"Could not extract order ID, using temporary: {temp_id}")
             return temp_id

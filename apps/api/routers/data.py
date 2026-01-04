@@ -17,12 +17,7 @@ router = APIRouter(prefix="/data", tags=["Data"])
 
 
 @router.get("/gaps")
-async def check_data_gaps(
-    start_date: str,
-    end_date: str,
-    ticker: str = "SPX",
-    db=Depends(get_db)
-):
+async def check_data_gaps(start_date: str, end_date: str, ticker: str = "SPX", db=Depends(get_db)):
     """
     Check for data gaps in the specified date range.
 
@@ -77,7 +72,7 @@ async def reset_daily_data(timestamp: int, db=Depends(get_db), engine=Depends(ge
     if abs(current_time - timestamp) > 5:
         return {
             "error": "Timestamp expired or invalid",
-            "hint": f"Use current timestamp: {current_time}"
+            "hint": f"Use current timestamp: {current_time}",
         }
 
     # Get today's date in trading timezone
@@ -85,35 +80,58 @@ async def reset_daily_data(timestamp: int, db=Depends(get_db), engine=Depends(ge
     today = datetime.now(tz).date()
 
     # Delete in order respecting foreign keys
-    trades_deleted = await db.execute("""
+    trades_deleted = await db.execute(
+        """
         DELETE FROM trades
         WHERE DATE(opened_at AT TIME ZONE $1) = $2
-    """, str(tz), today)
+    """,
+        str(tz),
+        today,
+    )
 
-    trade_alerts_deleted = await db.execute("""
+    trade_alerts_deleted = await db.execute(
+        """
         DELETE FROM trade_alerts
         WHERE DATE(created_at AT TIME ZONE $1) = $2
-    """, str(tz), today)
+    """,
+        str(tz),
+        today,
+    )
 
-    level_alerts_deleted = await db.execute("""
+    level_alerts_deleted = await db.execute(
+        """
         DELETE FROM level_alerts
         WHERE DATE(created_at AT TIME ZONE $1) = $2
-    """, str(tz), today)
+    """,
+        str(tz),
+        today,
+    )
 
-    prices_deleted = await db.execute("""
+    prices_deleted = await db.execute(
+        """
         DELETE FROM underlying_prices
         WHERE DATE(created_at AT TIME ZONE $1) = $2
-    """, str(tz), today)
+    """,
+        str(tz),
+        today,
+    )
 
-    levels_deleted = await db.execute("""
+    levels_deleted = await db.execute(
+        """
         DELETE FROM levels
         WHERE DATE(created_at AT TIME ZONE $1) = $2
-    """, str(tz), today)
+    """,
+        str(tz),
+        today,
+    )
 
-    reports_deleted = await db.execute("""
+    reports_deleted = await db.execute(
+        """
         DELETE FROM daily_reports
         WHERE report_date = $1
-    """, today)
+    """,
+        today,
+    )
 
     return {
         "status": "reset complete",
@@ -124,6 +142,6 @@ async def reset_daily_data(timestamp: int, db=Depends(get_db), engine=Depends(ge
             "level_alerts": level_alerts_deleted,
             "prices": prices_deleted,
             "levels": levels_deleted,
-            "reports": reports_deleted
-        }
+            "reports": reports_deleted,
+        },
     }

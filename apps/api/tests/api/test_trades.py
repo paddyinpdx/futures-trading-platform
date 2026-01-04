@@ -60,10 +60,7 @@ class TestTradeOperationsAPI:
     async def test_update_stop_loss_nonexistent(self, client):
         """PATCH trades/{id}/stop-loss - nonexistent trade"""
         fake_id = str(uuid4())
-        response = await client.patch(
-            f"trades/{fake_id}/stop-loss",
-            json={"stop_loss_pct": 35}
-        )
+        response = await client.patch(f"trades/{fake_id}/stop-loss", json={"stop_loss_pct": 35})
 
         assert response.status_code == 404
 
@@ -73,7 +70,7 @@ class TestTradeOperationsAPI:
         fake_id = str(uuid4())
         response = await client.patch(
             f"trades/{fake_id}/stop-loss",
-            json={"stop_loss_pct": 200}  # Max is 100
+            json={"stop_loss_pct": 200},  # Max is 100
         )
 
         # Should fail validation or not find trade
@@ -84,8 +81,7 @@ class TestTradeOperationsAPI:
         """PATCH trades/{id}/profit-target - nonexistent trade"""
         fake_id = str(uuid4())
         response = await client.patch(
-            f"trades/{fake_id}/profit-target",
-            json={"profit_target_pct": 150}
+            f"trades/{fake_id}/profit-target", json={"profit_target_pct": 150}
         )
 
         assert response.status_code == 404
@@ -95,8 +91,7 @@ class TestTradeOperationsAPI:
         """PATCH trades/{id}/spx-profit-target - nonexistent trade"""
         fake_id = str(uuid4())
         response = await client.patch(
-            f"trades/{fake_id}/spx-profit-target",
-            json={"spx_profit_target": 6050.00}
+            f"trades/{fake_id}/spx-profit-target", json={"spx_profit_target": 6050.00}
         )
 
         assert response.status_code == 404
@@ -106,8 +101,7 @@ class TestTradeOperationsAPI:
         """PATCH trades/{id}/spx-stop-loss - nonexistent trade"""
         fake_id = str(uuid4())
         response = await client.patch(
-            f"trades/{fake_id}/spx-stop-loss",
-            json={"spx_stop_loss": 5950.00}
+            f"trades/{fake_id}/spx-stop-loss", json={"spx_stop_loss": 5950.00}
         )
 
         assert response.status_code == 404
@@ -116,10 +110,7 @@ class TestTradeOperationsAPI:
     async def test_update_mode_nonexistent(self, client):
         """PATCH trades/{id}/mode - nonexistent trade"""
         fake_id = str(uuid4())
-        response = await client.patch(
-            f"trades/{fake_id}/mode",
-            json={"mode": "runner"}
-        )
+        response = await client.patch(f"trades/{fake_id}/mode", json={"mode": "runner"})
 
         assert response.status_code == 404
 
@@ -138,10 +129,7 @@ class TestManualTradeAPI:
     @pytest.mark.asyncio
     async def test_open_manual_trade_missing_direction(self, client):
         """POST trades/manual - missing required direction"""
-        response = await client.post(
-            "trades/manual",
-            json={"ticker": "SPX", "price": 6000}
-        )
+        response = await client.post("trades/manual", json={"ticker": "SPX", "price": 6000})
 
         assert response.status_code == 200  # Returns error in body
         data = response.json()
@@ -151,8 +139,7 @@ class TestManualTradeAPI:
     async def test_open_manual_trade_invalid_direction(self, client):
         """POST trades/manual - invalid direction value"""
         response = await client.post(
-            "trades/manual",
-            json={"ticker": "SPX", "direction": "sideways", "price": 6000}
+            "trades/manual", json={"ticker": "SPX", "direction": "sideways", "price": 6000}
         )
 
         assert response.status_code == 200  # Returns error in body
@@ -163,8 +150,7 @@ class TestManualTradeAPI:
     async def test_open_manual_trade_missing_price(self, client):
         """POST trades/manual - missing required price"""
         response = await client.post(
-            "trades/manual",
-            json={"ticker": "SPX", "direction": "bullish"}
+            "trades/manual", json={"ticker": "SPX", "direction": "bullish"}
         )
 
         assert response.status_code == 200  # Returns error in body
@@ -184,10 +170,7 @@ class TestManualTradeAPI:
     @pytest.mark.asyncio
     async def test_confirm_trade_missing_params(self, client):
         """POST trades/confirm - missing required params"""
-        response = await client.post(
-            "trades/confirm",
-            json={}
-        )
+        response = await client.post("trades/confirm", json={})
 
         assert response.status_code == 200  # Returns error in body
         data = response.json()

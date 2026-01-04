@@ -6,8 +6,7 @@ Useful for testing, validation, and strategy optimization.
 """
 
 import asyncio
-import logging
-from datetime import datetime, timedelta
+from datetime import datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
 from typing import Optional, Callable, List, Dict, Any
@@ -33,7 +32,7 @@ class SimulationEngine:
         db_pool: asyncpg.Pool,
         trading_engine,
         broadcast_func: Callable,
-        tts_func: Optional[Callable] = None
+        tts_func: Optional[Callable] = None,
     ):
         """
         Initialize replay engine.
@@ -53,7 +52,7 @@ class SimulationEngine:
         self.session_id: Optional[UUID] = None
         self.simulation_clock: Optional[datetime] = None
         self.speed: float = 1.0
-        self.status: str = 'stopped'  # running, paused, stopped
+        self.status: str = "stopped"  # running, paused, stopped
         self.task: Optional[asyncio.Task] = None
 
         # Original time methods (for restoring)
@@ -67,10 +66,7 @@ class SimulationEngine:
         log_info("SimulationEngine initialized")
 
     async def start_replay(
-        self,
-        start_time: datetime,
-        end_time: datetime,
-        speed: float = 1.0
+        self, start_time: datetime, end_time: datetime, speed: float = 1.0
     ) -> UUID:
         """
         Start a new simulation session.
@@ -83,7 +79,7 @@ class SimulationEngine:
         Returns:
             Session UUID
         """
-        if self.status == 'running':
+        if self.status == "running":
             raise RuntimeError("Replay already running. Stop current session first.")
 
         # Validate inputs
@@ -104,17 +100,19 @@ class SimulationEngine:
         gap_report = await self._check_data_gaps(start_time, end_time)
 
         # Warn about gaps but allow proceeding unless critical
-        if gap_report['status'] == 'blocked':
+        if gap_report["status"] == "blocked":
             raise RuntimeError(f"Cannot start replay: {gap_report['message']}")
-        elif gap_report['status'] == 'warning':
+        elif gap_report["status"] == "warning":
             log_warning(f"Data gaps detected: {gap_report['message']}")
 
         # Broadcast gap report to frontend
-        await self.broadcast({
-            "type": "replay_gaps_detected",
-            "session_id": str(self.session_id),
-            "gap_report": gap_report
-        })
+        await self.broadcast(
+            {
+                "type": "replay_gaps_detected",
+                "session_id": str(self.session_id),
+                "gap_report": gap_report,
+            }
+        )
 
         # Load all events for time range
         log_info(f"Loading events from {start_time} to {end_time}...")
@@ -129,34 +127,32 @@ class SimulationEngine:
 
         # Set initial replay clock
         self.simulation_clock = start_time
-        self.status = 'running'
+        self.status = "running"
 
         # Start replay loop in background
         self.task = asyncio.create_task(self._replay_loop(events))
 
         # Broadcast started event
-        await self.broadcast({
-            'type': 'simulation_started',
-            'session_id': str(self.session_id),
-            'start_time': start_time.isoformat(),
-            'end_time': end_time.isoformat(),
-            'speed': speed
-        })
+        await self.broadcast(
+            {
+                "type": "simulation_started",
+                "session_id": str(self.session_id),
+                "start_time": start_time.isoformat(),
+                "end_time": end_time.isoformat(),
+                "speed": speed,
+            }
+        )
 
         log_info(f"Simulator started: session={self.session_id}, speed={speed}x")
 
         return self.session_id
 
-    async def _create_session(
-        self,
-        start_time: datetime,
-        end_time: datetime,
-        speed: float
-    ) -> UUID:
+    async def _create_session(self, start_time: datetime, end_time: datetime, speed: float) -> UUID:
         """Create a new simulation session in database."""
         session_id = uuid4()
 
-        await self.db.execute("""
+        await self.db.execute(
+            """
             INSERT INTO simulator_sessions (
                 id, start_time, end_time, speed, status, current_simulation_time
             )
@@ -166,8 +162,8 @@ class SimulationEngine:
             start_time,
             end_time,
             Decimal(str(speed)),
-            'running',
-            start_time
+            "running",
+            start_time,
         )
 
         return session_id
@@ -178,11 +174,7 @@ class SimulationEngine:
             DELETE FROM trades WHERE is_simulator = TRUE AND status = 'open'
         """)
 
-    async def _check_data_gaps(
-        self,
-        start_time: datetime,
-        end_time: datetime
-    ) -> Dict[str, Any]:
+    async def _check_data_gaps(self, start_time: datetime, end_time: datetime) -> Dict[str, Any]:
         """
         Check for data gaps in the replay time range.
 
@@ -206,11 +198,7 @@ class SimulationEngine:
 
         return report
 
-    async def _load_events(
-        self,
-        start_time: datetime,
-        end_time: datetime
-    ) -> List[Dict[str, Any]]:
+    async def _load_events(self, start_time: datetime, end_time: datetime) -> List[Dict[str, Any]]:
         """
         Load all events (alerts, prices, levels) sorted chronologically.
 
@@ -220,7 +208,8 @@ class SimulationEngine:
         events = []
 
         # Load trade alerts
-        alerts = await self.db.fetch("""
+        alerts = await self.db.fetch(
+            """
             SELECT
                 created_at as timestamp,
                 'alert' as event_type,
@@ -234,19 +223,19 @@ class SimulationEngine:
             FROM trade_alerts
             WHERE created_at BETWEEN $1 AND $2
             ORDER BY created_at
-        """, start_time, end_time)
+        """,
+            start_time,
+            end_time,
+        )
 
         for alert in alerts:
-            events.append({
-                'timestamp': alert['timestamp'],
-                'type': 'alert',
-                'data': dict(alert)
-            })
+            events.append({"timestamp": alert["timestamp"], "type": "alert", "data": dict(alert)})
 
         log_debug(f"Loaded {len(alerts)} trade alerts")
 
         # Load price snapshots
-        prices = await self.db.fetch("""
+        prices = await self.db.fetch(
+            """
             SELECT
                 timestamp,
                 'price' as event_type,
@@ -256,19 +245,19 @@ class SimulationEngine:
             FROM price_snapshots
             WHERE timestamp BETWEEN $1 AND $2
             ORDER BY timestamp
-        """, start_time, end_time)
+        """,
+            start_time,
+            end_time,
+        )
 
         for price in prices:
-            events.append({
-                'timestamp': price['timestamp'],
-                'type': 'price',
-                'data': dict(price)
-            })
+            events.append({"timestamp": price["timestamp"], "type": "price", "data": dict(price)})
 
         log_debug(f"Loaded {len(prices)} price snapshots")
 
         # Load level updates
-        levels = await self.db.fetch("""
+        levels = await self.db.fetch(
+            """
             SELECT
                 timestamp,
                 'level' as event_type,
@@ -280,19 +269,18 @@ class SimulationEngine:
             FROM levels
             WHERE timestamp BETWEEN $1 AND $2
             ORDER BY timestamp
-        """, start_time, end_time)
+        """,
+            start_time,
+            end_time,
+        )
 
         for level in levels:
-            events.append({
-                'timestamp': level['timestamp'],
-                'type': 'level',
-                'data': dict(level)
-            })
+            events.append({"timestamp": level["timestamp"], "type": "level", "data": dict(level)})
 
         log_debug(f"Loaded {len(levels)} level updates")
 
         # Sort all events chronologically
-        events.sort(key=lambda e: e['timestamp'])
+        events.sort(key=lambda e: e["timestamp"])
 
         return events
 
@@ -328,25 +316,25 @@ class SimulationEngine:
 
             for i, event in enumerate(events):
                 # Check if paused
-                while self.status == 'paused':
+                while self.status == "paused":
                     await asyncio.sleep(0.1)
 
                 # Check if stopped
-                if self.status == 'stopped':
+                if self.status == "stopped":
                     log_info("Replay stopped by user")
                     break
 
                 # Update replay clock
-                self.simulation_clock = event['timestamp']
+                self.simulation_clock = event["timestamp"]
 
                 # Process event based on type
                 try:
-                    if event['type'] == 'alert':
-                        await self._process_alert(event['data'])
-                    elif event['type'] == 'price':
-                        await self._process_price_update(event['data'])
-                    elif event['type'] == 'level':
-                        await self._process_level_update(event['data'])
+                    if event["type"] == "alert":
+                        await self._process_alert(event["data"])
+                    elif event["type"] == "price":
+                        await self._process_price_update(event["data"])
+                    elif event["type"] == "level":
+                        await self._process_level_update(event["data"])
                 except Exception as e:
                     log_error(f"Error processing event {i}: {e}")
 
@@ -360,14 +348,11 @@ class SimulationEngine:
                 # Calculate delay until next event (speed-adjusted)
                 if i < len(events) - 1:
                     next_event = events[i + 1]
-                    delay = self._calculate_delay(
-                        event['timestamp'],
-                        next_event['timestamp']
-                    )
+                    delay = self._calculate_delay(event["timestamp"], next_event["timestamp"])
                     await asyncio.sleep(delay)
 
             # Replay complete
-            if self.status != 'stopped':
+            if self.status != "stopped":
                 log_info("Replay completed successfully")
                 await self._complete_session()
 
@@ -380,7 +365,7 @@ class SimulationEngine:
             raise
         finally:
             self._unpatch_time_methods()
-            self.status = 'stopped'
+            self.status = "stopped"
 
     async def _process_alert(self, alert_data: Dict[str, Any]):
         """
@@ -393,55 +378,69 @@ class SimulationEngine:
 
         # Convert to format expected by trading engine
         alert = {
-            'id': alert_data.get('id'),
-            'ticker': alert_data.get('ticker'),
-            'source': alert_data.get('source'),
-            'message': alert_data.get('message'),
-            'direction': alert_data.get('direction'),
-            'confidence': alert_data.get('confidence'),
-            'price': float(alert_data.get('price')) if alert_data.get('price') else None,
-            'alert_type': alert_data.get('alert_type', 'signal'),
-            'timestamp': self.simulation_clock.isoformat() if self.simulation_clock else None  # Use replay clock, not historical
+            "id": alert_data.get("id"),
+            "ticker": alert_data.get("ticker"),
+            "source": alert_data.get("source"),
+            "message": alert_data.get("message"),
+            "direction": alert_data.get("direction"),
+            "confidence": alert_data.get("confidence"),
+            "price": float(alert_data.get("price")) if alert_data.get("price") else None,
+            "alert_type": alert_data.get("alert_type", "signal"),
+            "timestamp": self.simulation_clock.isoformat()
+            if self.simulation_clock
+            else None,  # Use replay clock, not historical
         }
 
         # Broadcast alert event to frontend (for timeline display)
-        await self.broadcast({
-            'type': 'simulation_alert_processed',
-            'session_id': str(self.session_id),
-            'timestamp': self.simulation_clock.isoformat() if self.simulation_clock else None,
-            'alert': alert
-        })
+        await self.broadcast(
+            {
+                "type": "simulation_alert_processed",
+                "session_id": str(self.session_id),
+                "timestamp": self.simulation_clock.isoformat() if self.simulation_clock else None,
+                "alert": alert,
+            }
+        )
 
         # Play TTS audio if at 1x speed and TTS function is available
-        if self.speed == 1.0 and self.tts_func and alert.get('message'):
+        if self.speed == 1.0 and self.tts_func and alert.get("message"):
             try:
                 # Generate and broadcast TTS audio
-                await self.tts_func(alert['message'])
+                await self.tts_func(alert["message"])
             except Exception as e:
                 log_error(f"Failed to generate TTS audio for replay alert: {e}")
 
         # Process through trading engine with replay timestamp
-        result = await self.trading_engine.process_signal(alert, simulation_timestamp=self.simulation_clock)
+        result = await self.trading_engine.process_signal(
+            alert, simulation_timestamp=self.simulation_clock
+        )
 
         # If trade opened, mark it as replay and broadcast event
-        if result.get('trade_id'):
-            trade_id = UUID(result['trade_id'])
-            await self.db.execute("""
+        if result.get("trade_id"):
+            trade_id = UUID(result["trade_id"])
+            await self.db.execute(
+                """
                 UPDATE trades
                 SET simulator_session_id = $1, is_simulator = TRUE
                 WHERE id = $2
-            """, self.session_id, trade_id)
+            """,
+                self.session_id,
+                trade_id,
+            )
 
             log_info(f"Replay trade opened: {result['trade_id']}")
 
             # Broadcast trade opened event
             trade = await self.db.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
-            await self.broadcast({
-                'type': 'simulation_trade_opened',
-                'session_id': str(self.session_id),
-                'timestamp': self.simulation_clock.isoformat() if self.simulation_clock else None,
-                'trade': dict(trade) if trade else None
-            })
+            await self.broadcast(
+                {
+                    "type": "simulation_trade_opened",
+                    "session_id": str(self.session_id),
+                    "timestamp": self.simulation_clock.isoformat()
+                    if self.simulation_clock
+                    else None,
+                    "trade": dict(trade) if trade else None,
+                }
+            )
 
     async def _process_price_update(self, price_data: Dict[str, Any]):
         """
@@ -450,32 +449,46 @@ class SimulationEngine:
         Args:
             price_data: Price data from database
         """
-        ticker = price_data['ticker']
-        price = float(price_data['price'])
+        ticker = price_data["ticker"]
+        price = float(price_data["price"])
 
         # Check open replay trades for exits with replay timestamp
-        closed = await self.trading_engine.check_open_trades(ticker, price, simulation_timestamp=self.simulation_clock)
+        closed = await self.trading_engine.check_open_trades(
+            ticker, price, simulation_timestamp=self.simulation_clock
+        )
 
         if closed:
             log_info(f"Closed {len(closed)} trades at ${price:.2f}")
 
             # Broadcast trade closed events
             for trade in closed:
-                await self.broadcast({
-                    'type': 'simulation_trade_closed',
-                    'session_id': str(self.session_id),
-                    'timestamp': self.simulation_clock.isoformat() if self.simulation_clock else None,
-                    'trade': {
-                        'id': str(trade['id']),
-                        'option_type': trade.get('option_type'),
-                        'strike': float(trade.get('strike')) if trade.get('strike') else None,
-                        'entry_price': float(trade.get('entry_option_price')) if trade.get('entry_option_price') else None,
-                        'exit_price': float(trade.get('exit_option_price')) if trade.get('exit_option_price') else None,
-                        'exit_reason': trade.get('exit_reason'),
-                        'pnl': float(trade.get('option_pnl_dollars')) if trade.get('option_pnl_dollars') else 0,
-                        'pnl_pct': float(trade.get('option_pnl_pct')) if trade.get('option_pnl_pct') else 0,
+                await self.broadcast(
+                    {
+                        "type": "simulation_trade_closed",
+                        "session_id": str(self.session_id),
+                        "timestamp": self.simulation_clock.isoformat()
+                        if self.simulation_clock
+                        else None,
+                        "trade": {
+                            "id": str(trade["id"]),
+                            "option_type": trade.get("option_type"),
+                            "strike": float(trade.get("strike")) if trade.get("strike") else None,
+                            "entry_price": float(trade.get("entry_option_price"))
+                            if trade.get("entry_option_price")
+                            else None,
+                            "exit_price": float(trade.get("exit_option_price"))
+                            if trade.get("exit_option_price")
+                            else None,
+                            "exit_reason": trade.get("exit_reason"),
+                            "pnl": float(trade.get("option_pnl_dollars"))
+                            if trade.get("option_pnl_dollars")
+                            else 0,
+                            "pnl_pct": float(trade.get("option_pnl_pct"))
+                            if trade.get("option_pnl_pct")
+                            else 0,
+                        },
                     }
-                })
+                )
 
     async def _process_level_update(self, level_data: Dict[str, Any]):
         """
@@ -488,11 +501,7 @@ class SimulationEngine:
         # Could broadcast to frontend for visualization if needed
         pass
 
-    def _calculate_delay(
-        self,
-        current_time: datetime,
-        next_time: datetime
-    ) -> float:
+    def _calculate_delay(self, current_time: datetime, next_time: datetime) -> float:
         """
         Calculate sleep time between events (speed-adjusted).
 
@@ -513,7 +522,8 @@ class SimulationEngine:
     async def _update_progress(self):
         """Update session progress in database."""
         if self.session_id:
-            await self.db.execute("""
+            await self.db.execute(
+                """
                 UPDATE simulator_sessions
                 SET current_simulation_time = $1,
                     total_events = $2,
@@ -523,7 +533,7 @@ class SimulationEngine:
                 self.simulation_clock,
                 self.total_events,
                 self.processed_events,
-                self.session_id
+                self.session_id,
             )
 
     async def _broadcast_state(self):
@@ -533,89 +543,116 @@ class SimulationEngine:
             positions = await self.trading_engine.get_open_trades()
 
             # Calculate session P&L from all replay trades
-            session_pnl = await self.db.fetchval("""
+            session_pnl = (
+                await self.db.fetchval(
+                    """
                 SELECT COALESCE(SUM(pnl_dollars), 0)
                 FROM trades
                 WHERE is_simulator = TRUE AND status = 'closed'
                 AND created_at >= (
                     SELECT started_at FROM simulator_sessions WHERE id = $1
                 )
-            """, self.session_id) or 0
+            """,
+                    self.session_id,
+                )
+                or 0
+            )
 
             # Count trades
-            trades_opened = await self.db.fetchval("""
+            trades_opened = (
+                await self.db.fetchval(
+                    """
                 SELECT COUNT(*)
                 FROM trades
                 WHERE is_simulator = TRUE
                 AND created_at >= (
                     SELECT started_at FROM simulator_sessions WHERE id = $1
                 )
-            """, self.session_id) or 0
+            """,
+                    self.session_id,
+                )
+                or 0
+            )
 
-            trades_closed = await self.db.fetchval("""
+            trades_closed = (
+                await self.db.fetchval(
+                    """
                 SELECT COUNT(*)
                 FROM trades
                 WHERE is_simulator = TRUE AND status = 'closed'
                 AND created_at >= (
                     SELECT started_at FROM simulator_sessions WHERE id = $1
                 )
-            """, self.session_id) or 0
+            """,
+                    self.session_id,
+                )
+                or 0
+            )
 
-            await self.broadcast({
-                'type': 'simulation_progress',
-                'session_id': str(self.session_id),
-                'current_time': self.simulation_clock.isoformat() if self.simulation_clock else None,
-                'speed': self.speed,
-                'status': self.status,
-                'progress': (self.processed_events / self.total_events) if self.total_events > 0 else 0,
-                'open_trades': len(positions),
-                'session_pnl': float(session_pnl),
-                'trades_opened': trades_opened,
-                'trades_closed': trades_closed,
-            })
+            await self.broadcast(
+                {
+                    "type": "simulation_progress",
+                    "session_id": str(self.session_id),
+                    "current_time": self.simulation_clock.isoformat()
+                    if self.simulation_clock
+                    else None,
+                    "speed": self.speed,
+                    "status": self.status,
+                    "progress": (self.processed_events / self.total_events)
+                    if self.total_events > 0
+                    else 0,
+                    "open_trades": len(positions),
+                    "session_pnl": float(session_pnl),
+                    "trades_opened": trades_opened,
+                    "trades_closed": trades_closed,
+                }
+            )
         except Exception as e:
             log_error(f"Error broadcasting replay state: {e}")
 
     async def _complete_session(self):
         """Mark session as completed and send summary."""
         if self.session_id:
-            await self.db.execute("""
+            await self.db.execute(
+                """
                 UPDATE simulator_sessions
                 SET status = 'completed', completed_at = NOW()
                 WHERE id = $1
-            """, self.session_id)
+            """,
+                self.session_id,
+            )
 
-        self.status = 'stopped'
+        self.status = "stopped"
 
         # Calculate final summary
         summary = await self._calculate_summary()
 
-        await self.broadcast({
-            'type': 'simulation_stopped',
-            'session_id': str(self.session_id),
-            'summary': summary
-        })
+        await self.broadcast(
+            {"type": "simulation_stopped", "session_id": str(self.session_id), "summary": summary}
+        )
 
         log_info(f"Simulator session completed: {self.session_id}")
 
     async def _error_session(self, error_message: str):
         """Mark session as errored."""
         if self.session_id:
-            await self.db.execute("""
+            await self.db.execute(
+                """
                 UPDATE simulator_sessions
                 SET status = 'error',
                     completed_at = NOW(),
                     error_message = $1
                 WHERE id = $2
-            """, error_message, self.session_id)
+            """,
+                error_message,
+                self.session_id,
+            )
 
-        self.status = 'stopped'
+        self.status = "stopped"
 
-        await self.broadcast({
-            'type': 'simulation_error',
-            'session_id': str(self.session_id),
-            'error': error_message
-        })
+        await self.broadcast(
+            {"type": "simulation_error", "session_id": str(self.session_id), "error": error_message}
+        )
 
     # =========================================================================
     # Control Methods
@@ -627,42 +664,44 @@ class SimulationEngine:
             return {}
 
         # Get all closed trades from this session
-        trades = await self.db.fetch("""
+        trades = await self.db.fetch(
+            """
             SELECT *
             FROM trades
             WHERE is_simulator = TRUE AND status = 'closed'
             AND created_at >= (SELECT started_at FROM simulator_sessions WHERE id = $1)
             ORDER BY created_at
-        """, self.session_id)
+        """,
+            self.session_id,
+        )
 
         if not trades:
             return {
-                'trades_opened': 0,
-                'trades_closed': 0,
-                'win_rate': 0,
-                'total_pnl': 0,
-                'avg_pnl': 0,
-                'largest_win': 0,
-                'largest_loss': 0,
-                'duration_simulated': '0h 0m',
+                "trades_opened": 0,
+                "trades_closed": 0,
+                "win_rate": 0,
+                "total_pnl": 0,
+                "avg_pnl": 0,
+                "largest_win": 0,
+                "largest_loss": 0,
+                "duration_simulated": "0h 0m",
             }
 
-        wins = [t for t in trades if t['pnl_dollars'] > 0]
-        losses = [t for t in trades if t['pnl_dollars'] <= 0]
+        wins = [t for t in trades if t["pnl_dollars"] > 0]
+        losses = [t for t in trades if t["pnl_dollars"] <= 0]
 
-        total_pnl = sum(t['pnl_dollars'] for t in trades)
+        total_pnl = sum(t["pnl_dollars"] for t in trades)
         win_rate = len(wins) / len(trades) if trades else 0
 
-        largest_win = max((t['pnl_dollars'] for t in wins), default=0)
-        largest_loss = min((t['pnl_dollars'] for t in losses), default=0)
+        largest_win = max((t["pnl_dollars"] for t in wins), default=0)
+        largest_loss = min((t["pnl_dollars"] for t in losses), default=0)
 
         # Calculate duration
         session = await self.db.fetchrow(
-            "SELECT start_time, end_time FROM simulator_sessions WHERE id = $1",
-            self.session_id
+            "SELECT start_time, end_time FROM simulator_sessions WHERE id = $1", self.session_id
         )
         if session:
-            duration = session['end_time'] - session['start_time']
+            duration = session["end_time"] - session["start_time"]
             hours = int(duration.total_seconds() // 3600)
             minutes = int((duration.total_seconds() % 3600) // 60)
             duration_str = f"{hours}h {minutes}m"
@@ -670,65 +709,62 @@ class SimulationEngine:
             duration_str = "Unknown"
 
         return {
-            'trades_opened': len(trades),
-            'trades_closed': len(trades),
-            'win_rate': win_rate,
-            'total_pnl': float(total_pnl),
-            'avg_pnl': float(total_pnl / len(trades)) if trades else 0,
-            'largest_win': float(largest_win),
-            'largest_loss': float(largest_loss),
-            'duration_simulated': duration_str,
+            "trades_opened": len(trades),
+            "trades_closed": len(trades),
+            "win_rate": win_rate,
+            "total_pnl": float(total_pnl),
+            "avg_pnl": float(total_pnl / len(trades)) if trades else 0,
+            "largest_win": float(largest_win),
+            "largest_loss": float(largest_loss),
+            "duration_simulated": duration_str,
         }
 
     async def pause(self):
         """Pause replay."""
-        if self.status != 'running':
+        if self.status != "running":
             raise RuntimeError("Cannot pause - simulator not running")
 
-        self.status = 'paused'
+        self.status = "paused"
 
         if self.session_id:
-            await self.db.execute("""
+            await self.db.execute(
+                """
                 UPDATE simulator_sessions SET status = 'paused' WHERE id = $1
-            """, self.session_id)
+            """,
+                self.session_id,
+            )
 
-        await self.broadcast({
-            'type': 'simulation_paused',
-            'session_id': str(self.session_id)
-        })
+        await self.broadcast({"type": "simulation_paused", "session_id": str(self.session_id)})
 
         log_info("Simulator paused")
 
-        await self.broadcast({
-            'type': 'simulation_paused',
-            'session_id': str(self.session_id)
-        })
+        await self.broadcast({"type": "simulation_paused", "session_id": str(self.session_id)})
 
     async def resume(self):
         """Resume replay."""
-        if self.status != 'paused':
+        if self.status != "paused":
             raise RuntimeError("Cannot resume - replay not paused")
 
-        self.status = 'running'
+        self.status = "running"
 
         if self.session_id:
-            await self.db.execute("""
+            await self.db.execute(
+                """
                 UPDATE simulator_sessions SET status = 'running' WHERE id = $1
-            """, self.session_id)
+            """,
+                self.session_id,
+            )
 
         log_info("Replay resumed")
 
-        await self.broadcast({
-            'type': 'simulation_resumed',
-            'session_id': str(self.session_id)
-        })
+        await self.broadcast({"type": "simulation_resumed", "session_id": str(self.session_id)})
 
     async def stop(self):
         """Stop replay and restore real time."""
-        if self.status == 'stopped':
+        if self.status == "stopped":
             return
 
-        self.status = 'stopped'
+        self.status = "stopped"
 
         # Cancel replay task
         if self.task and not self.task.done():
@@ -745,24 +781,22 @@ class SimulationEngine:
         summary = await self._calculate_summary()
 
         if self.session_id:
-            await self.db.execute("""
+            await self.db.execute(
+                """
                 UPDATE simulator_sessions
                 SET status = 'stopped', completed_at = NOW()
                 WHERE id = $1
-            """, self.session_id)
+            """,
+                self.session_id,
+            )
 
-        await self.broadcast({
-            'type': 'simulation_stopped',
-            'session_id': str(self.session_id),
-            'summary': summary
-        })
+        await self.broadcast(
+            {"type": "simulation_stopped", "session_id": str(self.session_id), "summary": summary}
+        )
 
         log_info("Simulator stopped")
 
-        await self.broadcast({
-            'type': 'simulation_stopped',
-            'session_id': str(self.session_id)
-        })
+        await self.broadcast({"type": "simulation_stopped", "session_id": str(self.session_id)})
 
         # Clear state
         self.session_id = None
@@ -779,17 +813,19 @@ class SimulationEngine:
         self.speed = speed
 
         if self.session_id:
-            await self.db.execute("""
+            await self.db.execute(
+                """
                 UPDATE simulator_sessions SET speed = $1 WHERE id = $2
-            """, Decimal(str(speed)), self.session_id)
+            """,
+                Decimal(str(speed)),
+                self.session_id,
+            )
 
         log_info(f"Replay speed changed to {speed}x")
 
-        await self.broadcast({
-            'type': 'simulation_speed_changed',
-            'session_id': str(self.session_id),
-            'speed': speed
-        })
+        await self.broadcast(
+            {"type": "simulation_speed_changed", "session_id": str(self.session_id), "speed": speed}
+        )
 
     def get_status(self) -> Dict[str, Any]:
         """
@@ -798,18 +834,23 @@ class SimulationEngine:
         Returns:
             Status dict with session info
         """
-        if self.status == 'stopped' or not self.session_id:
-            return {'active': False}
+        if self.status == "stopped" or not self.session_id:
+            return {"active": False}
 
         return {
-            'active': True,
-            'session_id': str(self.session_id),
-            'simulation_time': self.simulation_clock.isoformat() if self.simulation_clock else None,
-            'speed': self.speed,
-            'status': self.status,
-            'progress': {
-                'total': self.total_events,
-                'processed': self.processed_events,
-                'percent': round((self.processed_events / self.total_events * 100) if self.total_events > 0 else 0, 1)
-            }
+            "active": True,
+            "session_id": str(self.session_id),
+            "simulation_time": self.simulation_clock.isoformat() if self.simulation_clock else None,
+            "speed": self.speed,
+            "status": self.status,
+            "progress": {
+                "total": self.total_events,
+                "processed": self.processed_events,
+                "percent": round(
+                    (self.processed_events / self.total_events * 100)
+                    if self.total_events > 0
+                    else 0,
+                    1,
+                ),
+            },
         }

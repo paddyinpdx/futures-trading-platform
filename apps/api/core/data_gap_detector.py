@@ -5,26 +5,28 @@ Detects missing or incomplete historical data required for replay/backtest.
 Provides warnings to prevent unreliable test results.
 """
 
-from datetime import datetime, date, timedelta
+from datetime import date, timedelta
 from typing import List, Dict, Any, Optional
 from dataclasses import dataclass
 from enum import Enum
 
 import asyncpg
-from utils.logger import log_info, log_debug, log_warning
+from utils.logger import log_info, log_warning
 
 
 class GapSeverity(str, Enum):
     """Severity levels for data gaps"""
+
     CRITICAL = "critical"  # Missing required data, blocks testing
-    WARNING = "warning"    # Degraded data quality, affects accuracy
-    INFO = "info"          # Optional data missing, minimal impact
+    WARNING = "warning"  # Degraded data quality, affects accuracy
+    INFO = "info"  # Optional data missing, minimal impact
 
 
 @dataclass
 class DataGap:
     """Represents a detected data gap"""
-    gap_type: str          # "alerts", "option_quotes", "price_snapshots", "levels"
+
+    gap_type: str  # "alerts", "option_quotes", "price_snapshots", "levels"
     severity: GapSeverity
     date_start: date
     date_end: date
@@ -47,10 +49,7 @@ class DataGapDetector:
         self.db = db_pool
 
     async def check_alerts_coverage(
-        self,
-        start_date: date,
-        end_date: date,
-        ticker: str = "SPX"
+        self, start_date: date, end_date: date, ticker: str = "SPX"
     ) -> List[DataGap]:
         """
         Check for missing or sparse alert data.
@@ -78,7 +77,7 @@ class DataGapDetector:
         """
 
         rows = await self.db.fetch(query, ticker, start_date, end_date)
-        dates_with_alerts = {row['date']: row['alert_count'] for row in rows}
+        dates_with_alerts = {row["date"]: row["alert_count"] for row in rows}
 
         # Check each date in range
         current = start_date
@@ -92,28 +91,32 @@ class DataGapDetector:
 
             if alert_count == 0:
                 # Critical: No alerts at all
-                gaps.append(DataGap(
-                    gap_type="alerts",
-                    severity=GapSeverity.CRITICAL,
-                    date_start=current,
-                    date_end=current,
-                    description=f"No alerts found for {current}",
-                    impact="Cannot run replay/backtest - no signals to process",
-                    recommendation="Ingest alerts via CSV for this date",
-                    count=0
-                ))
+                gaps.append(
+                    DataGap(
+                        gap_type="alerts",
+                        severity=GapSeverity.CRITICAL,
+                        date_start=current,
+                        date_end=current,
+                        description=f"No alerts found for {current}",
+                        impact="Cannot run replay/backtest - no signals to process",
+                        recommendation="Ingest alerts via CSV for this date",
+                        count=0,
+                    )
+                )
             elif alert_count < 5:
                 # Warning: Very few alerts (possibly incomplete)
-                gaps.append(DataGap(
-                    gap_type="alerts",
-                    severity=GapSeverity.WARNING,
-                    date_start=current,
-                    date_end=current,
-                    description=f"Only {alert_count} alerts for {current} (expected 10-50)",
-                    impact="May not represent full trading session",
-                    recommendation="Verify CSV ingestion completed successfully",
-                    count=alert_count
-                ))
+                gaps.append(
+                    DataGap(
+                        gap_type="alerts",
+                        severity=GapSeverity.WARNING,
+                        date_start=current,
+                        date_end=current,
+                        description=f"Only {alert_count} alerts for {current} (expected 10-50)",
+                        impact="May not represent full trading session",
+                        recommendation="Verify CSV ingestion completed successfully",
+                        count=alert_count,
+                    )
+                )
 
             current += timedelta(days=1)
 
@@ -121,10 +124,7 @@ class DataGapDetector:
         return self._merge_consecutive_gaps(gaps)
 
     async def check_option_quotes_coverage(
-        self,
-        start_date: date,
-        end_date: date,
-        ticker: str = "SPX"
+        self, start_date: date, end_date: date, ticker: str = "SPX"
     ) -> List[DataGap]:
         """
         Check for missing option quote data.
@@ -154,10 +154,7 @@ class DataGapDetector:
 
         rows = await self.db.fetch(query, ticker, start_date, end_date)
         dates_with_quotes = {
-            row['date']: {
-                'count': row['quote_count'],
-                'contracts': row['unique_contracts']
-            }
+            row["date"]: {"count": row["quote_count"], "contracts": row["unique_contracts"]}
             for row in rows
         }
 
@@ -173,38 +170,39 @@ class DataGapDetector:
 
             if not quote_data:
                 # Critical: No option quotes
-                gaps.append(DataGap(
-                    gap_type="option_quotes",
-                    severity=GapSeverity.CRITICAL,
-                    date_start=current,
-                    date_end=current,
-                    description=f"No option quotes for {current}",
-                    impact="Cannot price options - replay will fail or use fallback pricing",
-                    recommendation="Download option data from ThetaData for this date",
-                    count=0
-                ))
-            elif quote_data['contracts'] < 20:
+                gaps.append(
+                    DataGap(
+                        gap_type="option_quotes",
+                        severity=GapSeverity.CRITICAL,
+                        date_start=current,
+                        date_end=current,
+                        description=f"No option quotes for {current}",
+                        impact="Cannot price options - replay will fail or use fallback pricing",
+                        recommendation="Download option data from ThetaData for this date",
+                        count=0,
+                    )
+                )
+            elif quote_data["contracts"] < 20:
                 # Warning: Very sparse option chain
-                gaps.append(DataGap(
-                    gap_type="option_quotes",
-                    severity=GapSeverity.WARNING,
-                    date_start=current,
-                    date_end=current,
-                    description=f"Only {quote_data['contracts']} option contracts for {current} (expected 100+)",
-                    impact="Limited strike selection may affect trade entry",
-                    recommendation="Download full option chain from ThetaData",
-                    count=quote_data['contracts']
-                ))
+                gaps.append(
+                    DataGap(
+                        gap_type="option_quotes",
+                        severity=GapSeverity.WARNING,
+                        date_start=current,
+                        date_end=current,
+                        description=f"Only {quote_data['contracts']} option contracts for {current} (expected 100+)",
+                        impact="Limited strike selection may affect trade entry",
+                        recommendation="Download full option chain from ThetaData",
+                        count=quote_data["contracts"],
+                    )
+                )
 
             current += timedelta(days=1)
 
         return self._merge_consecutive_gaps(gaps)
 
     async def check_price_snapshots_coverage(
-        self,
-        start_date: date,
-        end_date: date,
-        ticker: str = "SPX"
+        self, start_date: date, end_date: date, ticker: str = "SPX"
     ) -> List[DataGap]:
         """
         Check for missing price snapshot data.
@@ -232,7 +230,7 @@ class DataGapDetector:
         """
 
         rows = await self.db.fetch(query, ticker, start_date, end_date)
-        dates_with_prices = {row['date']: row['snapshot_count'] for row in rows}
+        dates_with_prices = {row["date"]: row["snapshot_count"] for row in rows}
 
         # Check each date in range
         current = start_date
@@ -246,38 +244,39 @@ class DataGapDetector:
 
             if snapshot_count == 0:
                 # Info: No price snapshots (affects exit timing accuracy)
-                gaps.append(DataGap(
-                    gap_type="price_snapshots",
-                    severity=GapSeverity.INFO,
-                    date_start=current,
-                    date_end=current,
-                    description=f"No price snapshots for {current}",
-                    impact="Exit timing may be less accurate (will use alert prices)",
-                    recommendation="Price snapshots captured during live trading only",
-                    count=0
-                ))
+                gaps.append(
+                    DataGap(
+                        gap_type="price_snapshots",
+                        severity=GapSeverity.INFO,
+                        date_start=current,
+                        date_end=current,
+                        description=f"No price snapshots for {current}",
+                        impact="Exit timing may be less accurate (will use alert prices)",
+                        recommendation="Price snapshots captured during live trading only",
+                        count=0,
+                    )
+                )
             elif snapshot_count < 50:
                 # Info: Sparse price snapshots (trading session ~6.5 hours, expect ~100+ snapshots)
-                gaps.append(DataGap(
-                    gap_type="price_snapshots",
-                    severity=GapSeverity.INFO,
-                    date_start=current,
-                    date_end=current,
-                    description=f"Only {snapshot_count} price snapshots for {current} (expected 100+)",
-                    impact="Exit checking may miss some price movements",
-                    recommendation="Normal for historical dates - ensure continuous monitoring for live sessions",
-                    count=snapshot_count
-                ))
+                gaps.append(
+                    DataGap(
+                        gap_type="price_snapshots",
+                        severity=GapSeverity.INFO,
+                        date_start=current,
+                        date_end=current,
+                        description=f"Only {snapshot_count} price snapshots for {current} (expected 100+)",
+                        impact="Exit checking may miss some price movements",
+                        recommendation="Normal for historical dates - ensure continuous monitoring for live sessions",
+                        count=snapshot_count,
+                    )
+                )
 
             current += timedelta(days=1)
 
         return self._merge_consecutive_gaps(gaps)
 
     async def check_levels_coverage(
-        self,
-        start_date: date,
-        end_date: date,
-        ticker: str = "SPX"
+        self, start_date: date, end_date: date, ticker: str = "SPX"
     ) -> List[DataGap]:
         """
         Check for missing indicator levels/zones data.
@@ -307,11 +306,7 @@ class DataGapDetector:
 
         rows = await self.db.fetch(query, ticker, start_date, end_date)
         dates_with_levels = {
-            row['date']: {
-                'count': row['level_count'],
-                'types': row['level_types']
-            }
-            for row in rows
+            row["date"]: {"count": row["level_count"], "types": row["level_types"]} for row in rows
         }
 
         # Check each date in range
@@ -326,26 +321,25 @@ class DataGapDetector:
 
             if not level_data:
                 # Info: No levels (affects qualification but not critical)
-                gaps.append(DataGap(
-                    gap_type="levels",
-                    severity=GapSeverity.INFO,
-                    date_start=current,
-                    date_end=current,
-                    description=f"No indicator levels for {current}",
-                    impact="Signal qualification may differ from live (no KDLI/MPKL context)",
-                    recommendation="Ingest levels via CSV if testing qualification logic",
-                    count=0
-                ))
+                gaps.append(
+                    DataGap(
+                        gap_type="levels",
+                        severity=GapSeverity.INFO,
+                        date_start=current,
+                        date_end=current,
+                        description=f"No indicator levels for {current}",
+                        impact="Signal qualification may differ from live (no KDLI/MPKL context)",
+                        recommendation="Ingest levels via CSV if testing qualification logic",
+                        count=0,
+                    )
+                )
 
             current += timedelta(days=1)
 
         return self._merge_consecutive_gaps(gaps)
 
     async def generate_gap_report(
-        self,
-        start_date: date,
-        end_date: date,
-        ticker: str = "SPX"
+        self, start_date: date, end_date: date, ticker: str = "SPX"
     ) -> Dict[str, Any]:
         """
         Generate comprehensive data gap report for date range.
@@ -365,7 +359,7 @@ class DataGapDetector:
             self.check_alerts_coverage(start_date, end_date, ticker),
             self.check_option_quotes_coverage(start_date, end_date, ticker),
             self.check_price_snapshots_coverage(start_date, end_date, ticker),
-            self.check_levels_coverage(start_date, end_date, ticker)
+            self.check_levels_coverage(start_date, end_date, ticker),
         )
 
         all_gaps = alerts_gaps + quotes_gaps + prices_gaps + levels_gaps
@@ -404,7 +398,7 @@ class DataGapDetector:
                 "option_quotes": [self._gap_to_dict(g) for g in quotes_gaps],
                 "price_snapshots": [self._gap_to_dict(g) for g in prices_gaps],
                 "levels": [self._gap_to_dict(g) for g in levels_gaps],
-            }
+            },
         }
 
         # Log warnings
@@ -452,7 +446,7 @@ class DataGapDetector:
                     description=f"{current_gap.gap_type.replace('_', ' ').title()} missing from {current_gap.date_start} to {next_gap.date_end}",
                     impact=current_gap.impact,
                     recommendation=current_gap.recommendation,
-                    count=None  # Count not meaningful for ranges
+                    count=None,  # Count not meaningful for ranges
                 )
             else:
                 # Save current gap and start new one

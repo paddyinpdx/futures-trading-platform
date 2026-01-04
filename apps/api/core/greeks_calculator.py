@@ -33,7 +33,7 @@ def black_scholes_call(S: float, K: float, T: float, r: float, sigma: float) -> 
     """
     if T <= 0 or sigma <= 0:
         return max(S - K, 0)
-    d1 = (math.log(S / K) + (r + 0.5 * sigma ** 2) * T) / (sigma * math.sqrt(T))
+    d1 = (math.log(S / K) + (r + 0.5 * sigma**2) * T) / (sigma * math.sqrt(T))
     d2 = d1 - sigma * math.sqrt(T)
     return S * norm_cdf(d1) - K * math.exp(-r * T) * norm_cdf(d2)
 
@@ -46,7 +46,7 @@ def calculate_iv(
     r: float,
     option_type: str,
     max_iterations: int = 100,
-    tolerance: float = 1e-6
+    tolerance: float = 1e-6,
 ) -> Optional[float]:
     """
     Calculate implied volatility using Newton-Raphson.
@@ -64,8 +64,9 @@ def calculate_iv(
     Returns:
         Implied volatility or None if calculation fails
     """
+
     def objective(sigma):
-        if option_type == 'call':
+        if option_type == "call":
             return black_scholes_call(S, K, T, r, sigma) - option_price
         else:
             # Put-call parity
@@ -74,8 +75,8 @@ def calculate_iv(
     def vega(sigma):
         if T <= 0 or sigma <= 0:
             return 0.0
-        d1 = (math.log(S / K) + (r + 0.5 * sigma ** 2) * T) / (sigma * math.sqrt(T))
-        n_prime_d1 = (1 / math.sqrt(2 * math.pi)) * math.exp(-0.5 * d1 ** 2)
+        d1 = (math.log(S / K) + (r + 0.5 * sigma**2) * T) / (sigma * math.sqrt(T))
+        n_prime_d1 = (1 / math.sqrt(2 * math.pi)) * math.exp(-0.5 * d1**2)
         return S * math.sqrt(T) * n_prime_d1
 
     sigma = 0.3  # Initial guess
@@ -110,8 +111,8 @@ def calculate_gamma(S: float, K: float, T: float, r: float, sigma: float) -> Opt
     if T <= 0 or sigma <= 0:
         return None
     sqrt_T = math.sqrt(T)
-    d1 = (math.log(S / K) + (r + 0.5 * sigma ** 2) * T) / (sigma * sqrt_T)
-    n_prime_d1 = (1 / math.sqrt(2 * math.pi)) * math.exp(-0.5 * d1 ** 2)
+    d1 = (math.log(S / K) + (r + 0.5 * sigma**2) * T) / (sigma * sqrt_T)
+    n_prime_d1 = (1 / math.sqrt(2 * math.pi)) * math.exp(-0.5 * d1**2)
     return n_prime_d1 / (S * sigma * sqrt_T)
 
 
@@ -120,7 +121,7 @@ def calculate_greeks_for_simulation(
     strike: float,
     option_price: float,
     option_type: str,
-    minutes_to_expiry: int = 150
+    minutes_to_expiry: int = 150,
 ) -> Tuple[Optional[Decimal], Optional[Decimal]]:
     """
     Calculate IV and Gamma for simulated option quote.

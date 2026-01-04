@@ -13,6 +13,7 @@ from enum import Enum
 
 class OrderStatus(Enum):
     """Order status values"""
+
     PENDING = "pending"
     WORKING = "working"  # Order placed, waiting for fill
     FILLED = "filled"
@@ -24,6 +25,7 @@ class OrderStatus(Enum):
 
 class OrderType(Enum):
     """Order types"""
+
     MARKET = "market"
     LIMIT = "limit"
     STOP = "stop"
@@ -32,6 +34,7 @@ class OrderType(Enum):
 
 class OrderSide(Enum):
     """Buy or Sell"""
+
     BUY = "buy"
     SELL = "sell"
 
@@ -39,6 +42,7 @@ class OrderSide(Enum):
 @dataclass
 class OrderResult:
     """Result of placing an order"""
+
     success: bool
     order_id: Optional[str] = None
     error_message: Optional[str] = None
@@ -48,6 +52,7 @@ class OrderResult:
 @dataclass
 class OrderStatusResult:
     """Current status of an order"""
+
     order_id: str
     status: OrderStatus
     filled_quantity: int
@@ -59,6 +64,7 @@ class OrderStatusResult:
 @dataclass
 class Quote:
     """Current quote for a symbol"""
+
     symbol: str
     bid: float
     ask: float
@@ -102,11 +108,7 @@ class BrokerInterface(ABC):
 
     @abstractmethod
     def place_market_order(
-        self,
-        symbol: str,
-        quantity: int,
-        side: OrderSide,
-        account_hash: str
+        self, symbol: str, quantity: int, side: OrderSide, account_hash: str
     ) -> OrderResult:
         """
         Place a market order (fills immediately at current price).
@@ -124,12 +126,7 @@ class BrokerInterface(ABC):
 
     @abstractmethod
     def place_stop_order(
-        self,
-        symbol: str,
-        quantity: int,
-        side: OrderSide,
-        stop_price: float,
-        account_hash: str
+        self, symbol: str, quantity: int, side: OrderSide, stop_price: float, account_hash: str
     ) -> OrderResult:
         """
         Place a stop-loss order (triggers market order at stop_price).
@@ -148,12 +145,7 @@ class BrokerInterface(ABC):
 
     @abstractmethod
     def place_limit_order(
-        self,
-        symbol: str,
-        quantity: int,
-        side: OrderSide,
-        limit_price: float,
-        account_hash: str
+        self, symbol: str, quantity: int, side: OrderSide, limit_price: float, account_hash: str
     ) -> OrderResult:
         """
         Place a limit order (fills only at limit_price or better).
@@ -190,7 +182,7 @@ class BrokerInterface(ABC):
         order_id: str,
         new_stop_price: Optional[float] = None,
         new_limit_price: Optional[float] = None,
-        account_hash: str = None
+        account_hash: str = None,
     ) -> OrderResult:
         """
         Replace/modify an existing order (for breakeven/trailing stops).
@@ -248,19 +240,31 @@ class SimulatedBroker(BrokerInterface):
     def get_option_quote(self, option_symbol: str) -> Optional[Quote]:
         raise NotImplementedError("Simulated broker uses cached quotes, not live API")
 
-    def place_market_order(self, symbol: str, quantity: int, side: OrderSide, account_hash: str) -> OrderResult:
+    def place_market_order(
+        self, symbol: str, quantity: int, side: OrderSide, account_hash: str
+    ) -> OrderResult:
         raise NotImplementedError("Simulated broker doesn't place real orders")
 
-    def place_stop_order(self, symbol: str, quantity: int, side: OrderSide, stop_price: float, account_hash: str) -> OrderResult:
+    def place_stop_order(
+        self, symbol: str, quantity: int, side: OrderSide, stop_price: float, account_hash: str
+    ) -> OrderResult:
         raise NotImplementedError("Simulated broker doesn't place real orders")
 
-    def place_limit_order(self, symbol: str, quantity: int, side: OrderSide, limit_price: float, account_hash: str) -> OrderResult:
+    def place_limit_order(
+        self, symbol: str, quantity: int, side: OrderSide, limit_price: float, account_hash: str
+    ) -> OrderResult:
         raise NotImplementedError("Simulated broker doesn't place real orders")
 
     def cancel_order(self, order_id: str, account_hash: str) -> OrderResult:
         raise NotImplementedError("Simulated broker doesn't have real orders")
 
-    def replace_order(self, order_id: str, new_stop_price: Optional[float] = None, new_limit_price: Optional[float] = None, account_hash: str = None) -> OrderResult:
+    def replace_order(
+        self,
+        order_id: str,
+        new_stop_price: Optional[float] = None,
+        new_limit_price: Optional[float] = None,
+        account_hash: str = None,
+    ) -> OrderResult:
         raise NotImplementedError("Simulated broker doesn't have real orders")
 
     def get_order_status(self, order_id: str, account_hash: str) -> OrderStatusResult:

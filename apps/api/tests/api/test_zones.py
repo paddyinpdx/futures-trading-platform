@@ -46,8 +46,7 @@ class TestZonesAPI:
         week_ago = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d")
 
         response = await client.get(
-            "zones/current",
-            params={"start_date": week_ago, "end_date": today}
+            "zones/current", params={"start_date": week_ago, "end_date": today}
         )
 
         assert response.status_code == 200
@@ -57,10 +56,7 @@ class TestZonesAPI:
     @pytest.mark.asyncio
     async def test_get_current_zones_invalid_date(self, client):
         """GET zones/current with invalid date format"""
-        response = await client.get(
-            "zones/current",
-            params={"start_date": "invalid-date"}
-        )
+        response = await client.get("zones/current", params={"start_date": "invalid-date"})
 
         # Returns 400 with structured validation error
         assert response.status_code == 400

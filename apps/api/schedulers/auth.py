@@ -34,18 +34,17 @@ def is_market_hours() -> bool:
 
 async def broadcast_auth_status(authenticated: bool, message: str):
     """Broadcast auth status to web app for banner display."""
-    await broadcast_json({
-        "type": "schwab_auth_status",
-        "authenticated": authenticated,
-        "message": message,
-        "timestamp": datetime.utcnow().isoformat()
-    })
+    await broadcast_json(
+        {
+            "type": "schwab_auth_status",
+            "authenticated": authenticated,
+            "message": message,
+            "timestamp": datetime.utcnow().isoformat(),
+        }
+    )
 
 
-async def schwab_auth_monitor(
-    get_trading_engine,
-    get_kokoro_tts
-):
+async def schwab_auth_monitor(get_trading_engine, get_kokoro_tts):
     """
     Monitor Schwab authentication and alert if failed.
 
@@ -70,21 +69,29 @@ async def schwab_auth_monitor(
             try:
                 # Test the token by checking if it's valid
                 from brokers.schwab.auth import load_tokens
+
                 tokens = load_tokens()
 
                 if not tokens:
                     # Broadcast auth failure to web app (always, for banner)
                     if last_auth_status != "missing":
-                        await broadcast_auth_status(False, "Schwab token missing. Please re-authenticate.")
+                        await broadcast_auth_status(
+                            False, "Schwab token missing. Please re-authenticate."
+                        )
                         last_auth_status = "missing"
 
                     # Only send voice alert during market hours
                     if is_market_hours():
                         current_time = datetime.utcnow()
-                        if last_schwab_error_time is None or (current_time - last_schwab_error_time).total_seconds() > 55:
+                        if (
+                            last_schwab_error_time is None
+                            or (current_time - last_schwab_error_time).total_seconds() > 55
+                        ):
                             msg = "Warning: Schwab authentication token is missing. Please re-authenticate to continue trading."
                             voice = select_voice(msg)
-                            asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, "⚠️"))
+                            asyncio.create_task(
+                                process_and_broadcast_alert(kokoro_tts, msg, voice, "⚠️")
+                            )
                             last_schwab_error_time = current_time
                             log_warning("Schwab auth missing - voice alert sent")
                 else:
@@ -95,16 +102,23 @@ async def schwab_auth_monitor(
                         if datetime.now() > exp_time:
                             # Broadcast auth failure to web app (always, for banner)
                             if last_auth_status != "expired":
-                                await broadcast_auth_status(False, "Schwab token expired. Please re-authenticate.")
+                                await broadcast_auth_status(
+                                    False, "Schwab token expired. Please re-authenticate."
+                                )
                                 last_auth_status = "expired"
 
                             # Only send voice alert during market hours
                             if is_market_hours():
                                 current_time = datetime.utcnow()
-                                if last_schwab_error_time is None or (current_time - last_schwab_error_time).total_seconds() > 55:
+                                if (
+                                    last_schwab_error_time is None
+                                    or (current_time - last_schwab_error_time).total_seconds() > 55
+                                ):
                                     msg = "Warning: Schwab authentication token has expired. Please re-authenticate to continue trading."
                                     voice = select_voice(msg)
-                                    asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, "⚠️"))
+                                    asyncio.create_task(
+                                        process_and_broadcast_alert(kokoro_tts, msg, voice, "⚠️")
+                                    )
                                     last_schwab_error_time = current_time
                                     log_warning("Schwab token expired - voice alert sent")
                         else:
@@ -124,10 +138,15 @@ async def schwab_auth_monitor(
                 # Only send voice alert during market hours
                 if is_market_hours():
                     current_time = datetime.utcnow()
-                    if last_schwab_error_time is None or (current_time - last_schwab_error_time).total_seconds() > 55:
+                    if (
+                        last_schwab_error_time is None
+                        or (current_time - last_schwab_error_time).total_seconds() > 55
+                    ):
                         msg = "Warning: Schwab authentication has failed. Please re-authenticate to continue trading."
                         voice = select_voice(msg)
-                        asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, "⚠️"))
+                        asyncio.create_task(
+                            process_and_broadcast_alert(kokoro_tts, msg, voice, "⚠️")
+                        )
                         last_schwab_error_time = current_time
                 log_warning(f"Schwab auth check failed: {e}")
 

@@ -3,6 +3,7 @@ Configuration loader for multi-account trading.
 
 Parses trading.yml and provides helpers for account management.
 """
+
 import os
 import re
 import logging
@@ -20,7 +21,7 @@ class AccountConfig:
         account_type: str,
         account_hash: Optional[str],
         default_ticker: str,
-        enabled: bool = True
+        enabled: bool = True,
     ):
         self.name = name
         self.type = account_type  # demo, brokerage, rothira
@@ -70,7 +71,7 @@ class TradingConfig:
                     "type": "demo",
                     "account_hash": None,
                     "default_ticker": "SPX",
-                    "enabled": True
+                    "enabled": True,
                 }
             ]
 
@@ -80,7 +81,7 @@ class TradingConfig:
                 account_type=acc.get("type", "demo"),
                 account_hash=self._resolve_env(acc.get("account_hash")),
                 default_ticker=acc.get("default_ticker", "SPX"),
-                enabled=acc.get("enabled", True)
+                enabled=acc.get("enabled", True),
             )
             self.accounts[account.name] = account
             logger.info(f"Loaded account: {account}")
@@ -153,7 +154,7 @@ class TradingConfig:
             return None
 
         # Match ${VARIABLE_NAME} pattern
-        match = re.match(r'\$\{(\w+)\}', value)
+        match = re.match(r"\$\{(\w+)\}", value)
         if match:
             env_var = match.group(1)
             result = os.getenv(env_var)
@@ -181,7 +182,7 @@ class TradingConfig:
                 "default_ticker": account.default_ticker,
                 "enabled": account.enabled,
                 "is_demo": account.is_demo(),
-                "can_place_orders": account.can_place_orders()
+                "can_place_orders": account.can_place_orders(),
             }
             for account in self.accounts.values()
         ]

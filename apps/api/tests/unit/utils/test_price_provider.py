@@ -2,7 +2,6 @@
 Unit tests for PriceProvider.
 """
 
-import pytest
 from utils.price_provider import CachePriceProvider
 
 

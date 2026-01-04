@@ -61,10 +61,7 @@ class LevelRepository(BaseRepository):
         return await self.fetchrow(query, ticker, name)
 
     async def get_levels_near_price(
-        self,
-        ticker: str,
-        price: float,
-        threshold: float = 5.0
+        self, ticker: str, price: float, threshold: float = 5.0
     ) -> List[dict]:
         """
         Get levels within a threshold distance from a given price.

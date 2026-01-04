@@ -21,7 +21,8 @@ async def db_with_trades(db):
     # Insert sample open trades
     trade1_id = uuid4()
     trade2_id = uuid4()
-    await db.execute("""
+    await db.execute(
+        """
         INSERT INTO trades (
             id, ticker, schwab_account, direction, option_type, strike,
             entry_price, entry_option_price, status, opened_at,
@@ -29,8 +30,11 @@ async def db_with_trades(db):
         )
         VALUES ($1, 'SPX', 'Demo', 'bullish', 'call', 6000.00,
                 5995.00, 3.50, 'open', NOW(), 50.0, 30.0)
-    """, trade1_id)
-    await db.execute("""
+    """,
+        trade1_id,
+    )
+    await db.execute(
+        """
         INSERT INTO trades (
             id, ticker, schwab_account, direction, option_type, strike,
             entry_price, entry_option_price, status, opened_at,
@@ -38,23 +42,29 @@ async def db_with_trades(db):
         )
         VALUES ($1, 'SPX', 'Demo', 'bearish', 'put', 6050.00,
                 6055.00, 2.80, 'open', NOW() - INTERVAL '1 hour', 50.0, 30.0)
-    """, trade2_id)
+    """,
+        trade2_id,
+    )
 
     # Insert a pending trade
     pending_id = uuid4()
-    await db.execute("""
+    await db.execute(
+        """
         INSERT INTO trades (
             id, ticker, schwab_account, direction, option_type, strike,
             entry_price, entry_option_price, status, opened_at, limit_price
         )
         VALUES ($1, 'SPX', 'Demo', 'bullish', 'call', 6010.00,
                 6008.00, 2.50, 'pending', NOW(), 6008.00)
-    """, pending_id)
+    """,
+        pending_id,
+    )
 
     # Insert closed trades
     closed1_id = uuid4()
     closed2_id = uuid4()
-    await db.execute("""
+    await db.execute(
+        """
         INSERT INTO trades (
             id, ticker, schwab_account, direction, option_type, strike,
             entry_price, entry_option_price, exit_price, exit_option_price,
@@ -63,8 +73,11 @@ async def db_with_trades(db):
         VALUES ($1, 'SPX', 'Demo', 'bullish', 'call', 5980.00,
                 5975.00, 3.00, 6010.00, 4.50,
                 'closed', NOW() - INTERVAL '2 hours', NOW() - INTERVAL '1 hour', 50.0, 150.0, 'target')
-    """, closed1_id)
-    await db.execute("""
+    """,
+        closed1_id,
+    )
+    await db.execute(
+        """
         INSERT INTO trades (
             id, ticker, schwab_account, direction, option_type, strike,
             entry_price, entry_option_price, exit_price, exit_option_price,
@@ -73,7 +86,9 @@ async def db_with_trades(db):
         VALUES ($1, 'SPX', 'Demo', 'bearish', 'put', 6020.00,
                 6025.00, 2.50, 6000.00, 1.50,
                 'closed', NOW() - INTERVAL '3 hours', NOW() - INTERVAL '30 minutes', -40.0, -100.0, 'stop')
-    """, closed2_id)
+    """,
+        closed2_id,
+    )
 
     yield db
 
@@ -194,7 +209,8 @@ class TestGetClosedTradesByDateRange:
 
         # Insert a trade closed yesterday
         trade_id = uuid4()
-        await db.execute("""
+        await db.execute(
+            """
             INSERT INTO trades (
                 id, ticker, schwab_account, direction, option_type, strike,
                 entry_price, entry_option_price, exit_price, exit_option_price,
@@ -203,7 +219,9 @@ class TestGetClosedTradesByDateRange:
             VALUES ($1, 'SPX', 'Demo', 'bullish', 'call', 6000.00,
                     5995.00, 3.50, 6010.00, 4.00,
                     'closed', NOW() - INTERVAL '2 days', NOW() - INTERVAL '2 days', 50.0)
-        """, trade_id)
+        """,
+            trade_id,
+        )
 
         # Query for yesterday only
         start = datetime.now(pytz.UTC) - timedelta(days=1)
@@ -227,7 +245,9 @@ class TestGetTodayClosedPnl:
         pnl_records = await repo.get_today_closed_pnl(today_start)
 
         assert len(pnl_records) == 2
-        total_pnl = sum(float(r["option_pnl_dollars"]) for r in pnl_records if r["option_pnl_dollars"])
+        total_pnl = sum(
+            float(r["option_pnl_dollars"]) for r in pnl_records if r["option_pnl_dollars"]
+        )
         assert total_pnl == 50.0  # 150 - 100
 
 
@@ -240,7 +260,9 @@ class TestCancelTrade:
         repo = TradeRepository(db_with_trades)
 
         # Get pending trade
-        row = await db_with_trades.fetchrow("SELECT id FROM trades WHERE status = 'pending' LIMIT 1")
+        row = await db_with_trades.fetchrow(
+            "SELECT id FROM trades WHERE status = 'pending' LIMIT 1"
+        )
 
         result = await repo.cancel_trade(row["id"])
 
@@ -347,13 +369,17 @@ class TestCheckTradeExistsForAlert:
 
         alert_id = uuid4()
         trade_id = uuid4()
-        await db.execute("""
+        await db.execute(
+            """
             INSERT INTO trades (
                 id, alert_id, ticker, schwab_account, direction, option_type, strike,
                 entry_price, entry_option_price, status, opened_at
             )
             VALUES ($1, $2, 'SPX', 'Demo', 'bullish', 'call', 6000.00, 5995.00, 3.50, 'open', NOW())
-        """, trade_id, alert_id)
+        """,
+            trade_id,
+            alert_id,
+        )
 
         result = await repo.check_trade_exists_for_alert(alert_id)
 
@@ -480,7 +506,9 @@ class TestUpdatePeakPnl:
 
         await repo.update_peak_pnl(row["id"], Decimal("45.5"))
 
-        updated = await db_with_trades.fetchrow("SELECT peak_pnl_pct FROM trades WHERE id = $1", row["id"])
+        updated = await db_with_trades.fetchrow(
+            "SELECT peak_pnl_pct FROM trades WHERE id = $1", row["id"]
+        )
         assert float(updated["peak_pnl_pct"]) == 45.5
 
 
@@ -496,7 +524,9 @@ class TestUpdateMaxDrawdown:
 
         await repo.update_max_drawdown(row["id"], Decimal("-25.0"))
 
-        updated = await db_with_trades.fetchrow("SELECT max_drawdown_pct FROM trades WHERE id = $1", row["id"])
+        updated = await db_with_trades.fetchrow(
+            "SELECT max_drawdown_pct FROM trades WHERE id = $1", row["id"]
+        )
         assert float(updated["max_drawdown_pct"]) == -25.0
 
 
@@ -512,7 +542,9 @@ class TestUpdateBreakevenTriggered:
 
         await repo.update_breakeven_triggered(row["id"])
 
-        updated = await db_with_trades.fetchrow("SELECT breakeven_triggered FROM trades WHERE id = $1", row["id"])
+        updated = await db_with_trades.fetchrow(
+            "SELECT breakeven_triggered FROM trades WHERE id = $1", row["id"]
+        )
         assert updated["breakeven_triggered"] is True
 
 
@@ -597,17 +629,24 @@ class TestCreateTrade:
 
         # Create an alert first to test alert_id
         alert_id = uuid4()
-        await db.execute("""
+        await db.execute(
+            """
             INSERT INTO trade_alerts (id, message, direction, ticker, confidence, source, price)
             VALUES ($1, 'Test alert', 'bullish', 'SPX', 80, 'test', 6000.00)
-        """, alert_id)
+        """,
+            alert_id,
+        )
 
         # Create a confidence record
         confidence_id = uuid4()
-        await db.execute("""
+        await db.execute(
+            """
             INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score, qualification_details)
             VALUES ($1, $2, 80, 85, '{"boost": 5}')
-        """, confidence_id, alert_id)
+        """,
+            confidence_id,
+            alert_id,
+        )
 
         trade_data = {
             "alert_id": alert_id,
@@ -686,16 +725,23 @@ class TestCreatePendingTrade:
 
         # Create dependencies
         alert_id = uuid4()
-        await db.execute("""
+        await db.execute(
+            """
             INSERT INTO trade_alerts (id, message, direction, ticker, confidence, source, price)
             VALUES ($1, 'Test alert', 'bullish', 'SPX', 75, 'test', 6000.00)
-        """, alert_id)
+        """,
+            alert_id,
+        )
 
         confidence_id = uuid4()
-        await db.execute("""
+        await db.execute(
+            """
             INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score)
             VALUES ($1, $2, 75, 80)
-        """, confidence_id, alert_id)
+        """,
+            confidence_id,
+            alert_id,
+        )
 
         trade_data = {
             "alert_id": alert_id,
@@ -728,10 +774,13 @@ class TestCreatePendingTrade:
         repo = TradeRepository(db)
 
         alert_id = uuid4()
-        await db.execute("""
+        await db.execute(
+            """
             INSERT INTO trade_alerts (id, message, direction, ticker, confidence, source, price)
             VALUES ($1, 'Test', 'bullish', 'SPX', 70, 'test', 5995.00)
-        """, alert_id)
+        """,
+            alert_id,
+        )
 
         trade_data = {
             "alert_id": alert_id,

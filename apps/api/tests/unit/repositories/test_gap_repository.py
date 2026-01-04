@@ -172,9 +172,7 @@ class TestMarkFilled:
         assert result is True
 
         # Verify it's filled
-        updated = await db_with_gaps.fetchrow(
-            "SELECT filled_at FROM gaps WHERE id = $1", gap["id"]
-        )
+        updated = await db_with_gaps.fetchrow("SELECT filled_at FROM gaps WHERE id = $1", gap["id"])
         assert updated["filled_at"] is not None
 
     @pytest.mark.asyncio
@@ -184,10 +182,13 @@ class TestMarkFilled:
 
         # Insert already filled gap
         gap_id = uuid4()
-        await db.execute("""
+        await db.execute(
+            """
             INSERT INTO gaps (id, ticker, distance, direction, fill_price, created_at, filled_at)
             VALUES ($1, 'SPX', 5.0, 'up', 6000.00, NOW(), NOW())
-        """, gap_id)
+        """,
+            gap_id,
+        )
 
         result = await repo.mark_filled(gap_id)
 

@@ -24,78 +24,74 @@ from utils.exceptions import ServiceUnavailableError
 
 # --- Required Dependencies (raise 503 if not available) ---
 
+
 async def get_trading_engine(request: Request):
     """Dependency that provides the trading engine."""
-    engine = getattr(request.app.state, 'trading_engine', None)
+    engine = getattr(request.app.state, "trading_engine", None)
     if not engine:
         raise ServiceUnavailableError(
-            "Trading engine not initialized",
-            code="TRADING_ENGINE_UNAVAILABLE"
+            "Trading engine not initialized", code="TRADING_ENGINE_UNAVAILABLE"
         )
     return engine
 
 
 async def get_db(request: Request):
     """Dependency that provides the database pool."""
-    pool = getattr(request.app.state, 'db_pool', None)
+    pool = getattr(request.app.state, "db_pool", None)
     if not pool:
-        raise ServiceUnavailableError(
-            "Database not connected",
-            code="DATABASE_UNAVAILABLE"
-        )
+        raise ServiceUnavailableError("Database not connected", code="DATABASE_UNAVAILABLE")
     return pool
 
 
 # --- Optional Dependencies (return None if not available) ---
 
+
 async def get_trading_engine_optional(request: Request):
     """Dependency that provides the trading engine, or None if not initialized."""
-    return getattr(request.app.state, 'trading_engine', None)
+    return getattr(request.app.state, "trading_engine", None)
 
 
 async def get_db_optional(request: Request):
     """Dependency that provides the database pool, or None if not connected."""
-    return getattr(request.app.state, 'db_pool', None)
+    return getattr(request.app.state, "db_pool", None)
 
 
 def get_config(request: Request) -> dict:
     """Dependency that provides the config dict."""
-    return getattr(request.app.state, 'config', {})
+    return getattr(request.app.state, "config", {})
 
 
 def get_tts(request: Request):
     """Dependency that provides the Kokoro TTS instance (may be None)."""
-    return getattr(request.app.state, 'kokoro_tts', None)
+    return getattr(request.app.state, "kokoro_tts", None)
 
 
 def get_schwab_clients(request: Request) -> dict:
     """Dependency that provides the Schwab clients dict."""
-    return getattr(request.app.state, 'schwab_clients', {})
+    return getattr(request.app.state, "schwab_clients", {})
 
 
 def get_option_quotes_cache(request: Request) -> dict:
     """Dependency that provides the option quotes cache."""
-    return getattr(request.app.state, 'option_quotes_cache', {})
+    return getattr(request.app.state, "option_quotes_cache", {})
 
 
 def get_price_cache(request: Request) -> dict:
     """Dependency that provides the price cache."""
-    return getattr(request.app.state, 'price_cache', {})
+    return getattr(request.app.state, "price_cache", {})
 
 
 # --- Repository Dependencies ---
+
 
 async def get_repositories(request: Request) -> Repositories:
     """
     Dependency that provides the Repositories container.
     Creates repositories with the database pool.
     """
-    pool = getattr(request.app.state, 'db_pool', None)
+    pool = getattr(request.app.state, "db_pool", None)
     if not pool:
-        raise ServiceUnavailableError(
-            "Database not connected",
-            code="DATABASE_UNAVAILABLE"
-        )
+        raise ServiceUnavailableError("Database not connected", code="DATABASE_UNAVAILABLE")
     return Repositories.create(pool)
 
 
@@ -104,7 +100,7 @@ async def get_repositories_optional(request: Request):
     Dependency that provides the Repositories container, or None if DB not connected.
     Useful for status endpoints that should work even when DB is down.
     """
-    pool = getattr(request.app.state, 'db_pool', None)
+    pool = getattr(request.app.state, "db_pool", None)
     if not pool:
         return None
     return Repositories.create(pool)

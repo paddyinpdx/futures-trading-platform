@@ -4,8 +4,6 @@ Unit tests for custom exceptions.
 Tests the exception hierarchy and error response formatting.
 """
 
-import pytest
-
 from utils.exceptions import (
     KeryxError,
     ValidationError,
@@ -157,8 +155,7 @@ class TestInvalidTradeOperationError:
     def test_includes_operation_in_details(self):
         """Should include operation in details when provided."""
         error = InvalidTradeOperationError(
-            "Cannot update closed trade",
-            operation="update_stop_loss"
+            "Cannot update closed trade", operation="update_stop_loss"
         )
 
         assert error.details["operation"] == "update_stop_loss"

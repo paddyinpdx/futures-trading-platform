@@ -16,6 +16,7 @@ WEBHOOK_URL = "http://localhost:8000/tts/announce"  # Use announce endpoint (no 
 
 class _NotificationThrottler:
     """Singleton to throttle all notifications."""
+
     _instance = None
     _lock = threading.Lock()
 
@@ -27,7 +28,7 @@ class _NotificationThrottler:
                     cls._instance._last_notify_time = 0
                     cls._instance._last_message = ""
                     cls._instance._same_message_cooldown = 120  # 2 min for same message
-                    cls._instance._any_message_cooldown = 10    # 10 sec for any message
+                    cls._instance._any_message_cooldown = 10  # 10 sec for any message
         return cls._instance
 
     def is_allowed(self, message: str) -> bool:

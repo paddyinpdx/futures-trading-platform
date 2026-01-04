@@ -9,9 +9,7 @@ from typing import Tuple, Union
 
 
 def calculate_pnl(
-    entry_price: Union[float, Decimal],
-    exit_price: Union[float, Decimal],
-    use_decimal: bool = True
+    entry_price: Union[float, Decimal], exit_price: Union[float, Decimal], use_decimal: bool = True
 ) -> Tuple[Union[Decimal, float], Union[Decimal, float], Union[Decimal, float]]:
     """
     Calculate option P&L metrics.
@@ -46,7 +44,9 @@ def calculate_pnl(
         return option_pnl, option_pnl_pct, option_pnl_dollars
 
 
-def calculate_pnl_pct(entry_price: Union[float, Decimal], exit_price: Union[float, Decimal]) -> float:
+def calculate_pnl_pct(
+    entry_price: Union[float, Decimal], exit_price: Union[float, Decimal]
+) -> float:
     """
     Quick calculation of just P&L percentage (for performance-critical code).
 

@@ -5,8 +5,6 @@ Tests use a real PostgreSQL database via testcontainers,
 with each test isolated via transaction rollback.
 """
 
-from datetime import date, timedelta
-
 import pytest
 
 from repositories.zones import ZoneRepository

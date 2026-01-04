@@ -5,18 +5,18 @@ A clean interface for integrating real-time SPX options data into existing appli
 Designed to replace simulated price feeds with live Schwab data.
 
 Example usage:
-    
+
     from spx_options_provider import SPXOptionsProvider, OptionQuote
-    
+
     provider = SPXOptionsProvider(token_file="./tokens.json")
-    
+
     # Callback style
     def on_quote(quote: OptionQuote):
         print(f"{quote.strike} {quote.option_type}: {quote.bid}/{quote.ask}")
-    
+
     provider.on_quote(on_quote)
     await provider.start()
-    
+
     # Or get current quotes dict
     quotes = provider.get_quotes()
 """
@@ -29,7 +29,7 @@ import os
 import base64
 import threading
 from dataclasses import dataclass, field, asdict
-from typing import Optional, Callable, Dict, List, Any
+from typing import Optional, Callable, Dict, List
 from enum import Enum
 import uuid
 import requests
@@ -42,6 +42,7 @@ logger = logging.getLogger("SPXOptionsProvider")
 # PUBLIC DATA CLASSES
 # =============================================================================
 
+
 class OptionType(Enum):
     CALL = "call"
     PUT = "put"
@@ -53,6 +54,7 @@ class OptionQuote:
     Represents a single option quote.
     This is the main data structure your app will work with.
     """
+
     symbol: str
     strike: float
     option_type: OptionType
@@ -95,10 +97,10 @@ class OptionQuote:
     def to_dict(self) -> dict:
         """Convert to dictionary for serialization."""
         d = asdict(self)
-        d['option_type'] = self.option_type.value
-        d['timestamp'] = self.timestamp.isoformat()
-        d['mid'] = self.mid
-        d['spread'] = self.spread
+        d["option_type"] = self.option_type.value
+        d["timestamp"] = self.timestamp.isoformat()
+        d["mid"] = self.mid
+        d["spread"] = self.spread
         return d
 
 
@@ -108,10 +110,11 @@ class OptionChain:
     Represents the full option chain at a point in time.
     Organized by strike price for easy lookup.
     """
+
     underlying_price: float
     timestamp: datetime.datetime
     calls: Dict[float, OptionQuote]  # strike -> quote
-    puts: Dict[float, OptionQuote]   # strike -> quote
+    puts: Dict[float, OptionQuote]  # strike -> quote
 
     def get_atm_strike(self) -> float:
         """Get the at-the-money strike."""
@@ -120,7 +123,9 @@ class OptionChain:
             return self.underlying_price
         return min(strikes, key=lambda s: abs(s - self.underlying_price))
 
-    def get_straddle(self, strike: Optional[float] = None) -> tuple[Optional[OptionQuote], Optional[OptionQuote]]:
+    def get_straddle(
+        self, strike: Optional[float] = None
+    ) -> tuple[Optional[OptionQuote], Optional[OptionQuote]]:
         """Get call and put at a strike (default: ATM)."""
         strike = strike or self.get_atm_strike()
         return self.calls.get(strike), self.puts.get(strike)
@@ -148,6 +153,7 @@ FIELD_MAP = {
 # =============================================================================
 # MAIN PROVIDER CLASS
 # =============================================================================
+
 
 class SPXOptionsProvider:
     """
@@ -223,6 +229,7 @@ class SPXOptionsProvider:
     def _is_market_hours(self) -> bool:
         """Check if currently within market hours (PT timezone)."""
         import pytz
+
         try:
             pt = pytz.timezone("America/Los_Angeles")
             now = datetime.datetime.now(pt)
@@ -245,7 +252,7 @@ class SPXOptionsProvider:
     # PUBLIC API - Callbacks
     # =========================================================================
 
-    def on_quote(self, callback: Callable[[OptionQuote], None]) -> 'SPXOptionsProvider':
+    def on_quote(self, callback: Callable[[OptionQuote], None]) -> "SPXOptionsProvider":
         """
         Register a callback for individual quote updates.
         Called every time a single option quote is updated.
@@ -256,7 +263,7 @@ class SPXOptionsProvider:
         self._quote_callbacks.append(callback)
         return self  # Allow chaining
 
-    def on_chain_update(self, callback: Callable[[OptionChain], None]) -> 'SPXOptionsProvider':
+    def on_chain_update(self, callback: Callable[[OptionChain], None]) -> "SPXOptionsProvider":
         """
         Register a callback for full chain updates.
         Called periodically with the complete option chain snapshot.
@@ -264,7 +271,7 @@ class SPXOptionsProvider:
         self._chain_callbacks.append(callback)
         return self
 
-    def on_error(self, callback: Callable[[Exception], None]) -> 'SPXOptionsProvider':
+    def on_error(self, callback: Callable[[Exception], None]) -> "SPXOptionsProvider":
         """Register a callback for error handling."""
         self._error_callbacks.append(callback)
         return self
@@ -326,8 +333,13 @@ class SPXOptionsProvider:
         """
         # Prevent multiple simultaneous starts
         with self._global_lock:
-            if SPXOptionsProvider._active_instance is not None and SPXOptionsProvider._active_instance._running:
-                logger.warning("Another SPXOptionsProvider instance is already running, skipping start")
+            if (
+                SPXOptionsProvider._active_instance is not None
+                and SPXOptionsProvider._active_instance._running
+            ):
+                logger.warning(
+                    "Another SPXOptionsProvider instance is already running, skipping start"
+                )
                 return
             SPXOptionsProvider._active_instance = self
 
@@ -386,7 +398,7 @@ class SPXOptionsProvider:
     def _get_access_token(self) -> Optional[str]:
         """Read access token from file, refreshing if needed."""
         try:
-            with open(self.token_file, 'r') as f:
+            with open(self.token_file, "r") as f:
                 tokens = json.load(f)
 
             # Check if expired
@@ -397,7 +409,7 @@ class SPXOptionsProvider:
                     # Try to refresh
                     if self._refresh_tokens(tokens.get("refresh_token")):
                         # Re-read the updated file
-                        with open(self.token_file, 'r') as f:
+                        with open(self.token_file, "r") as f:
                             tokens = json.load(f)
 
             return tokens.get("access_token")
@@ -422,13 +434,10 @@ class SPXOptionsProvider:
                 "https://api.schwabapi.com/v1/oauth/token",
                 headers={
                     "Authorization": f"Basic {encoded}",
-                    "Content-Type": "application/x-www-form-urlencoded"
+                    "Content-Type": "application/x-www-form-urlencoded",
                 },
-                data={
-                    "grant_type": "refresh_token",
-                    "refresh_token": refresh_token
-                },
-                timeout=10
+                data={"grant_type": "refresh_token", "refresh_token": refresh_token},
+                timeout=10,
             )
 
             if response.status_code != 200:
@@ -440,10 +449,12 @@ class SPXOptionsProvider:
 
             # Add expiry metadata
             tokens["saved_at"] = datetime.datetime.now().isoformat()
-            tokens["expires_at"] = (datetime.datetime.now() + datetime.timedelta(seconds=tokens.get("expires_in", 1800))).isoformat()
+            tokens["expires_at"] = (
+                datetime.datetime.now() + datetime.timedelta(seconds=tokens.get("expires_in", 1800))
+            ).isoformat()
 
             # Save to file
-            with open(self.token_file, 'w') as f:
+            with open(self.token_file, "w") as f:
                 json.dump(tokens, f, indent=2)
 
             logger.info("🔄 Tokens refreshed automatically")
@@ -452,7 +463,6 @@ class SPXOptionsProvider:
         except Exception as e:
             logger.error(f"Token refresh error: {e}")
             return False
-
 
     @property
     def _headers(self) -> dict:
@@ -484,10 +494,7 @@ class SPXOptionsProvider:
         for symbol in ("$SPX", "$SPX.X", "SPX"):
             try:
                 resp = requests.get(
-                    self._quote_url,
-                    headers=self._headers,
-                    params={"symbols": symbol},
-                    timeout=10
+                    self._quote_url, headers=self._headers, params={"symbols": symbol}, timeout=10
                 )
                 if resp.status_code != 200:
                     continue
@@ -508,7 +515,7 @@ class SPXOptionsProvider:
 
     def _get_option_symbols(self) -> List[str]:
         """Get 0DTE option symbols from chain API or generate them."""
-        today = datetime.datetime.now().strftime('%Y-%m-%d')
+        today = datetime.datetime.now().strftime("%Y-%m-%d")
 
         for symbol in ("$SPX", "$SPX.X", "SPX"):
             try:
@@ -523,7 +530,7 @@ class SPXOptionsProvider:
                         "toDate": today,
                         "strikeCount": "60",
                     },
-                    timeout=15
+                    timeout=15,
                 )
 
                 if resp.status_code != 200:
@@ -534,7 +541,7 @@ class SPXOptionsProvider:
 
                 for map_name in ("callExpDateMap", "putExpDateMap"):
                     for exp_date, strikes in chain.get(map_name, {}).items():
-                        if today not in exp_date.split(':')[0]:
+                        if today not in exp_date.split(":")[0]:
                             continue
                         for contracts in strikes.values():
                             for contract in contracts:
@@ -555,10 +562,12 @@ class SPXOptionsProvider:
     def _generate_symbols(self) -> List[str]:
         """Generate option symbols based on current price."""
         spot = round(self._get_spx_price() / self.strike_width) * self.strike_width
-        today = datetime.datetime.now().strftime('%y%m%d')
+        today = datetime.datetime.now().strftime("%y%m%d")
 
         symbols = []
-        for strike in range(spot - self.strike_range, spot + self.strike_range + 5, self.strike_width):
+        for strike in range(
+            spot - self.strike_range, spot + self.strike_range + 5, self.strike_width
+        ):
             strike_fmt = f"{strike * 1000:08d}"
             symbols.append(f"SPXW  {today}C{strike_fmt}")
             symbols.append(f"SPXW  {today}P{strike_fmt}")
@@ -582,7 +591,7 @@ class SPXOptionsProvider:
         if not self._current_symbols:
             raise RuntimeError("No symbols to subscribe to")
 
-        async with websockets.connect(self._credentials['url']) as ws:
+        async with websockets.connect(self._credentials["url"]) as ws:
             self._ws = ws
 
             if not await self._login():
@@ -605,18 +614,20 @@ class SPXOptionsProvider:
     async def _login(self) -> bool:
         """Send login request."""
         msg = {
-            "requests": [{
-                "service": "ADMIN",
-                "requestid": str(uuid.uuid4()),
-                "command": "LOGIN",
-                "SchwabClientCustomerId": self._credentials["customerId"],
-                "SchwabClientCorrelId": self._credentials["correlId"],
-                "parameters": {
-                    "Authorization": self._get_access_token(),
-                    "SchwabClientChannel": "N9",
-                    "SchwabClientFunctionId": "APIAPP"
+            "requests": [
+                {
+                    "service": "ADMIN",
+                    "requestid": str(uuid.uuid4()),
+                    "command": "LOGIN",
+                    "SchwabClientCustomerId": self._credentials["customerId"],
+                    "SchwabClientCorrelId": self._credentials["correlId"],
+                    "parameters": {
+                        "Authorization": self._get_access_token(),
+                        "SchwabClientChannel": "N9",
+                        "SchwabClientFunctionId": "APIAPP",
+                    },
                 }
-            }]
+            ]
         }
 
         await self._ws.send(json.dumps(msg))
@@ -627,28 +638,30 @@ class SPXOptionsProvider:
             logger.info("✅ Login successful")
             self._notify_with_cooldown("Schwab options streaming connected")
             return True
-        
+
         logger.error(f"❌ Login failed: {resp}")
         return False
-    
+
     async def _subscribe(self, symbols: List[str], command: str = "SUBS"):
         """Subscribe to symbols."""
         msg = {
-            "requests": [{
-                "service": "LEVELONE_OPTIONS",
-                "requestid": str(uuid.uuid4()),
-                "command": command,
-                "SchwabClientCustomerId": self._credentials["customerId"],
-                "SchwabClientCorrelId": self._credentials["correlId"],
-                "parameters": {
-                    "keys": ",".join(symbols),
-                    "fields": "0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31"
+            "requests": [
+                {
+                    "service": "LEVELONE_OPTIONS",
+                    "requestid": str(uuid.uuid4()),
+                    "command": command,
+                    "SchwabClientCustomerId": self._credentials["customerId"],
+                    "SchwabClientCorrelId": self._credentials["correlId"],
+                    "parameters": {
+                        "keys": ",".join(symbols),
+                        "fields": "0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31",
+                    },
                 }
-            }]
+            ]
         }
         await self._ws.send(json.dumps(msg))
         logger.info(f"📊 Subscribed to {len(symbols)} symbols")
-    
+
     async def _receive_loop(self):
         """Receive and process messages."""
         async for message in self._ws:
@@ -658,46 +671,46 @@ class SPXOptionsProvider:
                     self._process_data(data)
             except Exception as e:
                 logger.error(f"Message error: {e}")
-    
+
     def _process_data(self, data: dict):
         """Process streaming data."""
         for item in data.get("data", []):
             if item.get("service") != "LEVELONE_OPTIONS":
                 continue
-            
+
             for content in item.get("content", []):
                 symbol = content.get("key")
                 if not symbol:
                     continue
-                
+
                 quote = self._parse_quote(symbol, content)
                 self._quotes[symbol] = quote
-                
+
                 # Emit to callbacks
                 for cb in self._quote_callbacks:
                     try:
                         cb(quote)
                     except Exception as e:
                         logger.error(f"Callback error: {e}")
-    
+
     def _parse_quote(self, symbol: str, data: dict) -> OptionQuote:
         """Parse raw data into OptionQuote."""
         # Parse symbol for type and strike
         parts = symbol.strip().split()[-1]
         opt_type = OptionType.CALL if "C" in parts else OptionType.PUT
-        
+
         try:
             strike = int(parts[-8:]) / 1000
         except (ValueError, IndexError):
             strike = 0.0
-        
+
         # Parse expiration
         exp_date = None
         if all(k in data for k in ("12", "23", "26")):
             m, d, y = data.get("12"), data.get("23"), data.get("26")
             if all(v != -1 for v in (m, d, y)):
                 exp_date = f"{y}-{m:02d}-{d:02d}"
-        
+
         return OptionQuote(
             symbol=symbol,
             strike=strike,
@@ -715,41 +728,43 @@ class SPXOptionsProvider:
             vega=data.get("31"),
             exp_date=exp_date,
         )
-    
+
     async def _keepalive_loop(self):
         """Send periodic heartbeats."""
         while True:
             await asyncio.sleep(30)
             msg = {
-                "requests": [{
-                    "service": "ADMIN",
-                    "requestid": str(uuid.uuid4()),
-                    "command": "QOS",
-                    "SchwabClientCustomerId": self._credentials["customerId"],
-                    "SchwabClientCorrelId": self._credentials["correlId"],
-                    "parameters": {"qoslevel": "0"}
-                }]
+                "requests": [
+                    {
+                        "service": "ADMIN",
+                        "requestid": str(uuid.uuid4()),
+                        "command": "QOS",
+                        "SchwabClientCustomerId": self._credentials["customerId"],
+                        "SchwabClientCorrelId": self._credentials["correlId"],
+                        "parameters": {"qoslevel": "0"},
+                    }
+                ]
             }
             await self._ws.send(json.dumps(msg))
-    
+
     async def _price_monitor_loop(self):
         """Monitor SPX price and update subscriptions."""
         while True:
             await asyncio.sleep(60)
-            
+
             new_price = self._get_spx_price()
             if abs(new_price - self._underlying_price) >= self.strike_width:
                 logger.info(f"🔄 SPX moved: {self._underlying_price} → {new_price}")
-                
+
                 new_symbols = self._get_option_symbols()
                 to_add = [s for s in new_symbols if s not in self._current_symbols]
-                
+
                 if to_add:
                     await self._subscribe(to_add, command="ADD")
-                
+
                 self._current_symbols = new_symbols
                 self._underlying_price = new_price
-    
+
     def _emit_error(self, error: Exception):
         """Emit error to callbacks."""
         for cb in self._error_callbacks:
@@ -763,6 +778,7 @@ class SPXOptionsProvider:
 # CONVENIENCE FUNCTIONS
 # =============================================================================
 
+
 async def stream_quotes(
     token_file: str,
     callback: Callable[[OptionQuote], None],
@@ -770,11 +786,11 @@ async def stream_quotes(
 ):
     """
     Simple function to start streaming with a callback.
-    
+
     Usage:
         async def handle(quote):
             print(quote.strike, quote.bid, quote.ask)
-        
+
         await stream_quotes("./tokens.json", handle)
     """
     provider = SPXOptionsProvider(token_file=token_file, strike_range=strike_range)
@@ -787,14 +803,14 @@ async def stream_quotes(
 # =============================================================================
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(message)s')
-    
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(message)s")
+
     def on_quote(q: OptionQuote):
         print(f"{q.option_type.value.upper()} {q.strike}: {q.bid}/{q.ask} Δ={q.delta}")
-    
+
     provider = SPXOptionsProvider(token_file="./oauth_tokens.json")
     provider.on_quote(on_quote)
-    
+
     try:
         asyncio.run(provider.start())
     except KeyboardInterrupt:

@@ -5,7 +5,6 @@ Provides common functionality for all repositories.
 """
 
 from typing import Any, List, Optional
-from uuid import UUID
 
 
 class BaseRepository:

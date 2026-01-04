@@ -8,7 +8,6 @@ Extracted from TradeManager to provide clean, testable reporting logic.
 
 from datetime import date
 from decimal import Decimal
-from typing import Optional
 
 import asyncpg
 import pytz
@@ -25,7 +24,12 @@ class ReportingService:
     - TTS formatting for trade events
     """
 
-    def __init__(self, db_pool: asyncpg.Pool, timezone: str = "America/Los_Angeles", default_mode: str = "runner"):
+    def __init__(
+        self,
+        db_pool: asyncpg.Pool,
+        timezone: str = "America/Los_Angeles",
+        default_mode: str = "runner",
+    ):
         """
         Initialize the reporting service.
 
@@ -56,18 +60,22 @@ class ReportingService:
         if report_date is None:
             report_date = date.today()
 
-        trades = await self.db.fetch("""
+        trades = await self.db.fetch(
+            """
             SELECT *
             FROM trades
             WHERE DATE(opened_at AT TIME ZONE $1) = $2
               AND status = 'closed'
-        """, str(self.tz), report_date)
+        """,
+            str(self.tz),
+            report_date,
+        )
 
         if not trades:
             return {
                 "date": report_date.isoformat(),
                 "total_trades": 0,
-                "message": "No trades today"
+                "message": "No trades today",
             }
 
         # Categorize trades
@@ -84,7 +92,9 @@ class ReportingService:
 
         # Avg win/loss excludes breakevens
         avg_win = sum(t["option_pnl_pct"] for t in wins) / len(wins) if wins else Decimal("0")
-        avg_loss = sum(t["option_pnl_pct"] for t in losses) / len(losses) if losses else Decimal("0")
+        avg_loss = (
+            sum(t["option_pnl_pct"] for t in losses) / len(losses) if losses else Decimal("0")
+        )
 
         # Profit factor based on wins vs actual losses
         gross_wins = sum(t["option_pnl_pct"] for t in wins)
@@ -127,7 +137,8 @@ class ReportingService:
 
     async def _store_report(self, report_date: date, report: dict) -> None:
         """Store report in daily_reports table."""
-        await self.db.execute("""
+        await self.db.execute(
+            """
             INSERT INTO daily_reports (
                 report_date, total_trades, wins, losses, breakevens, win_rate,
                 total_pnl_pct, total_pnl_dollars, avg_win_pct, avg_loss_pct,
@@ -161,7 +172,7 @@ class ReportingService:
             Decimal(str(report["avg_loss_pct"])),
             Decimal(str(report["profit_factor"])),
             Decimal(str(report["largest_win_pct"])),
-            Decimal(str(report["largest_loss_pct"]))
+            Decimal(str(report["largest_loss_pct"])),
         )
 
     def format_report_for_tts(self, report: dict) -> str:
@@ -178,7 +189,7 @@ class ReportingService:
             return "No trades completed today."
 
         pnl_word = "profit" if report["total_pnl_dollars"] >= 0 else "loss"
-        be_text = f"{report['breakevens']} break even, " if report.get('breakevens', 0) > 0 else ""
+        be_text = f"{report['breakevens']} break even, " if report.get("breakevens", 0) > 0 else ""
 
         return (
             f"Daily summary. {report['total_trades']} trades. "
@@ -204,9 +215,12 @@ class ReportingService:
         # Fetch confidence if this trade has a confidence_id
         confidence_text = ""
         if trade.get("confidence_id"):
-            confidence_row = await self.db.fetchrow("""
+            confidence_row = await self.db.fetchrow(
+                """
                 SELECT qualified_score FROM trade_alert_confidences WHERE id = $1
-            """, trade["confidence_id"])
+            """,
+                trade["confidence_id"],
+            )
             if confidence_row:
                 confidence_text = f"Confidence {confidence_row['qualified_score']}. "
 
@@ -243,7 +257,7 @@ class ReportingService:
             "spx_stop": "S P X stop loss",
             "spx_breakeven": "S P X break even stop",
             "option_price_target": "option price target",
-            "option_price_stop": "option price stop"
+            "option_price_stop": "option price stop",
         }
         reason_text = reason_map.get(trade["exit_reason"], trade["exit_reason"])
 

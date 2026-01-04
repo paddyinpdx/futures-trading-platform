@@ -77,7 +77,7 @@ class GapRepository(BaseRepository):
         ticker: str,
         start_date: Optional[date] = None,
         end_date: Optional[date] = None,
-        limit: int = 30
+        limit: int = 30,
     ) -> List[dict]:
         """
         Get gap history for a given ticker.
@@ -142,8 +142,7 @@ class GapRepository(BaseRepository):
             True if gap was found and updated
         """
         result = await self.execute(
-            "UPDATE gaps SET filled_at = NOW() WHERE id = $1 AND filled_at IS NULL",
-            gap_id
+            "UPDATE gaps SET filled_at = NOW() WHERE id = $1 AND filled_at IS NULL", gap_id
         )
         return result == "UPDATE 1"
 

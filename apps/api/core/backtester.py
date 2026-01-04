@@ -9,7 +9,6 @@ import json
 from collections import defaultdict
 from datetime import datetime, date, timedelta
 from decimal import Decimal
-from typing import Optional, Dict, List, Any
 import csv
 import io
 import re
@@ -37,7 +36,8 @@ async def get_available_dates(db_pool, tz, days: int = 60) -> dict:
     Get dates that have sufficient data for backtesting.
     Returns dates with both price snapshots and trade alerts.
     """
-    dates = await db_pool.fetch("""
+    dates = await db_pool.fetch(
+        """
         SELECT
             DATE(p.created_at AT TIME ZONE $1) as date,
             COUNT(DISTINCT a.id) as signal_count,
@@ -52,14 +52,17 @@ async def get_available_dates(db_pool, tz, days: int = 60) -> dict:
         HAVING COUNT(DISTINCT p.created_at) >= 10
             AND COUNT(DISTINCT a.id) >= 1
         ORDER BY date DESC
-    """, str(tz), days)
+    """,
+        str(tz),
+        days,
+    )
 
     return {
         "available_dates": [
             {
                 "date": row["date"].isoformat(),
                 "signal_count": row["signal_count"],
-                "price_snapshots": row["price_count"]
+                "price_snapshots": row["price_count"],
             }
             for row in dates
         ]
@@ -67,11 +70,7 @@ async def get_available_dates(db_pool, tz, days: int = 60) -> dict:
 
 
 async def run_date_range(
-    dates_to_test: list,
-    params: dict,
-    db_pool,
-    trading_engine,
-    config: dict
+    dates_to_test: list, params: dict, db_pool, trading_engine, config: dict
 ) -> dict:
     """Run backtests for multiple dates and aggregate results."""
     all_trades = []
@@ -93,12 +92,14 @@ async def run_date_range(
         all_trades.extend(result.get("trades_detail", []))
         all_skipped.extend(result.get("skipped_signals", []))
 
-        daily_results.append({
-            "date": test_date.isoformat(),
-            "trades": result["trades"],
-            "pnl": result["total_pnl_dollars"],
-            "win_rate": result["win_rate"]
-        })
+        daily_results.append(
+            {
+                "date": test_date.isoformat(),
+                "trades": result["trades"],
+                "pnl": result["total_pnl_dollars"],
+                "win_rate": result["win_rate"],
+            }
+        )
 
     if not all_trades:
         return {"error": "No trades found in date range"}
@@ -106,7 +107,11 @@ async def run_date_range(
     wins = [t for t in all_trades if t["pnl_pct"] > 0]
     losses = [t for t in all_trades if t["pnl_pct"] < 0]
     total_pnl = sum(t["pnl_dollars"] for t in all_trades)
-    profit_factor = (sum(t["pnl_dollars"] for t in wins) / abs(sum(t["pnl_dollars"] for t in losses))) if losses else 0
+    profit_factor = (
+        (sum(t["pnl_dollars"] for t in wins) / abs(sum(t["pnl_dollars"] for t in losses)))
+        if losses
+        else 0
+    )
 
     time_analysis = defaultdict(lambda: {"count": 0, "wins": 0, "total_pnl": 0})
 
@@ -126,7 +131,7 @@ async def run_date_range(
             "wins": stats["wins"],
             "win_rate": round(100 * stats["wins"] / stats["count"]) if stats["count"] > 0 else 0,
             "total_pnl": round(stats["total_pnl"]),
-            "avg_pnl": round(stats["total_pnl"] / stats["count"]) if stats["count"] > 0 else 0
+            "avg_pnl": round(stats["total_pnl"] / stats["count"]) if stats["count"] > 0 else 0,
         }
 
     tag_stats = {}
@@ -143,7 +148,7 @@ async def run_date_range(
         "date_range": {
             "start": dates_to_test[0].isoformat(),
             "end": dates_to_test[-1].isoformat(),
-            "days": len(dates_to_test)
+            "days": len(dates_to_test),
         },
         "params": params,
         "signals_found": len(all_trades) + len(all_skipped),
@@ -154,23 +159,20 @@ async def run_date_range(
         "win_rate": round(100 * len(wins) / len(all_trades)) if all_trades else 0,
         "total_pnl_dollars": round(total_pnl),
         "avg_win_dollars": round(sum(t["pnl_dollars"] for t in wins) / len(wins)) if wins else 0,
-        "avg_loss_dollars": round(sum(t["pnl_dollars"] for t in losses) / len(losses)) if losses else 0,
+        "avg_loss_dollars": round(sum(t["pnl_dollars"] for t in losses) / len(losses))
+        if losses
+        else 0,
         "profit_factor": round(profit_factor, 2),
         "max_drawdown_pct": min((t.get("max_drawdown_pct", 0) for t in all_trades), default=0),
         "tag_analysis": tag_stats,
         "time_of_day_analysis": time_of_day_analysis,
         "daily_results": daily_results,
         "trades_detail": all_trades[:100],
-        "skipped_signals": all_skipped[:50]
+        "skipped_signals": all_skipped[:50],
     }
 
 
-async def run_single_day(
-    params: dict,
-    db_pool,
-    trading_engine,
-    config: dict
-) -> dict:
+async def run_single_day(params: dict, db_pool, trading_engine, config: dict) -> dict:
     """
     Backtest a single day with alternate trading/signal_qualification parameters.
 
@@ -230,7 +232,9 @@ async def run_single_day(
     if "stop_loss_pct" not in qualifier_override:
         qualifier_config["stop_loss_pct"] = stop_loss if stop_loss is not None else 30
 
-    log_info(f"Backtest profit_target={qualifier_config.get('profit_target_pct')}%, stop_loss={qualifier_config.get('stop_loss_pct')}%")
+    log_info(
+        f"Backtest profit_target={qualifier_config.get('profit_target_pct')}%, stop_loss={qualifier_config.get('stop_loss_pct')}%"
+    )
 
     be_config_base = mode_config.get("breakeven", trading_config.get("breakeven", {}))
     be_config = params.get("breakeven", be_config_base)
@@ -251,7 +255,8 @@ async def run_single_day(
     if custom_signals_csv:
         signals = _parse_custom_signals(custom_signals_csv, backtest_date, tz)
     else:
-        signals = await db_pool.fetch("""
+        signals = await db_pool.fetch(
+            """
             SELECT id, ticker, direction, confidence, price,
                    source, message, created_at as timestamp
             FROM trade_alerts
@@ -259,33 +264,46 @@ async def run_single_day(
               AND DATE(created_at AT TIME ZONE $1) = $2
               AND direction IS NOT NULL
             ORDER BY created_at
-        """, str(tz), backtest_date)
+        """,
+            str(tz),
+            backtest_date,
+        )
 
     # Load price snapshots
-    prices = await db_pool.fetch("""
+    prices = await db_pool.fetch(
+        """
         SELECT price, created_at as timestamp
         FROM underlying_prices
         WHERE ticker = 'SPX'
           AND DATE(created_at AT TIME ZONE $1) = $2
         ORDER BY created_at
-    """, str(tz), backtest_date)
+    """,
+        str(tz),
+        backtest_date,
+    )
 
     if not prices:
         return {"error": f"No price data for {date_str}"}
 
     # Load levels
-    level_ticker = map_ticker_for_levels('SPX')
+    level_ticker = map_ticker_for_levels("SPX")
 
-    all_levels = await db_pool.fetch("""
+    all_levels = await db_pool.fetch(
+        """
         SELECT name, price, created_at as timestamp
         FROM levels
         WHERE ticker = $1
           AND DATE(created_at AT TIME ZONE $2) = $3
         ORDER BY created_at
-    """, level_ticker, str(tz), backtest_date)
+    """,
+        level_ticker,
+        str(tz),
+        backtest_date,
+    )
 
     # Load FVG zones
-    fvg_zones = await db_pool.fetch("""
+    fvg_zones = await db_pool.fetch(
+        """
         SELECT
             CASE
                 WHEN name = 'demand' THEN 'bullish'
@@ -300,7 +318,11 @@ async def run_single_day(
         WHERE ticker = $1
           AND DATE(created_at AT TIME ZONE $2) = $3
         ORDER BY created_at
-    """, level_ticker, str(tz), backtest_date)
+    """,
+        level_ticker,
+        str(tz),
+        backtest_date,
+    )
 
     price_timeline = [(p["timestamp"], float(p["price"])) for p in prices]
 
@@ -316,11 +338,13 @@ async def run_single_day(
         for fvg in fvg_zones:
             if fvg["created_at"] <= ts:
                 if not fvg["invalidated_at"] or fvg["invalidated_at"] > ts:
-                    active.append({
-                        "direction": fvg["direction"],
-                        "top": float(fvg["top"]),
-                        "bottom": float(fvg["bottom"])
-                    })
+                    active.append(
+                        {
+                            "direction": fvg["direction"],
+                            "top": float(fvg["top"]),
+                            "bottom": float(fvg["bottom"]),
+                        }
+                    )
         return active
 
     def get_price_at(ts):
@@ -338,7 +362,7 @@ async def run_single_day(
             Decimal(str(strike)),
             option_type,
             simulation_timestamp.time(),
-            simulation_timestamp=simulation_timestamp
+            simulation_timestamp=simulation_timestamp,
         )
         return quote
 
@@ -370,47 +394,57 @@ async def run_single_day(
 
         if skip_qualification:
             from core.signal_qualifier import QualificationResult
+
             raw_confidence = signal["confidence"] or 50
             qualification_result = QualificationResult(
                 action="accept",
                 confidence=raw_confidence,
                 original_confidence=raw_confidence,
                 tags=["raw_signal"],
-                skip_reason=None
+                skip_reason=None,
             )
         else:
             levels = get_levels_at(signal_time)
             active_fvgs = get_active_fvgs_at(signal_time)
 
             qualification_result = signal_qualifier.process(
-                signal={"direction": direction, "confidence": signal["confidence"] or 50, "price": price},
+                signal={
+                    "direction": direction,
+                    "confidence": signal["confidence"] or 50,
+                    "price": price,
+                },
                 levels=levels,
                 current_price=price,
                 fvg_zones=active_fvgs,
-                signal_time=signal_time
+                signal_time=signal_time,
             )
 
-        qualification_results.append({
-            "signal_id": signal.get("id"),
-            "direction": direction,
-            "raw_confidence": signal["confidence"] or 50,
-            "qualified_confidence": qualification_result.confidence,
-            "tags": qualification_result.tags,
-            "flowchart_trace": getattr(qualification_result, 'flowchart_trace', None),
-            "levels": get_levels_at(signal_time) if not skip_qualification else {}
-        })
+        qualification_results.append(
+            {
+                "signal_id": signal.get("id"),
+                "direction": direction,
+                "raw_confidence": signal["confidence"] or 50,
+                "qualified_confidence": qualification_result.confidence,
+                "tags": qualification_result.tags,
+                "flowchart_trace": getattr(qualification_result, "flowchart_trace", None),
+                "levels": get_levels_at(signal_time) if not skip_qualification else {},
+            }
+        )
 
         if qualification_result.action == "skip":
-            skipped_signals.append({
-                "time": signal_time.isoformat(),
-                "direction": direction,
-                "original_confidence": qualification_result.original_confidence,
-                "qualified_confidence": qualification_result.confidence,
-                "reason": qualification_result.skip_reason,
-                "tags": qualification_result.tags
-            })
+            skipped_signals.append(
+                {
+                    "time": signal_time.isoformat(),
+                    "direction": direction,
+                    "original_confidence": qualification_result.original_confidence,
+                    "qualified_confidence": qualification_result.confidence,
+                    "reason": qualification_result.skip_reason,
+                    "tags": qualification_result.tags,
+                }
+            )
             trade_log.append(
-                f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - {qualification_result.skip_reason} (conf: {qualification_result.original_confidence} -> {qualification_result.confidence})")
+                f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - {qualification_result.skip_reason} (conf: {qualification_result.original_confidence} -> {qualification_result.confidence})"
+            )
             continue
 
         # Apply tag whitelist filter
@@ -418,16 +452,19 @@ async def run_single_day(
         if tag_whitelist:
             has_whitelisted_tag = any(tag in tag_whitelist for tag in qualification_result.tags)
             if not has_whitelisted_tag:
-                skipped_signals.append({
-                    "time": signal_time.isoformat(),
-                    "direction": direction,
-                    "original_confidence": qualification_result.original_confidence,
-                    "qualified_confidence": qualification_result.confidence,
-                    "reason": "tag whitelist filter (no whitelisted tags)",
-                    "tags": qualification_result.tags
-                })
+                skipped_signals.append(
+                    {
+                        "time": signal_time.isoformat(),
+                        "direction": direction,
+                        "original_confidence": qualification_result.original_confidence,
+                        "qualified_confidence": qualification_result.confidence,
+                        "reason": "tag whitelist filter (no whitelisted tags)",
+                        "tags": qualification_result.tags,
+                    }
+                )
                 trade_log.append(
-                    f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - tag whitelist filter (tags: {qualification_result.tags})")
+                    f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - tag whitelist filter (tags: {qualification_result.tags})"
+                )
                 continue
 
         # Apply tag blacklist filter
@@ -435,32 +472,40 @@ async def run_single_day(
         if tag_blacklist:
             has_blacklisted_tag = any(tag in tag_blacklist for tag in qualification_result.tags)
             if has_blacklisted_tag:
-                blacklisted_tags = [tag for tag in qualification_result.tags if tag in tag_blacklist]
-                skipped_signals.append({
-                    "time": signal_time.isoformat(),
-                    "direction": direction,
-                    "original_confidence": qualification_result.original_confidence,
-                    "qualified_confidence": qualification_result.confidence,
-                    "reason": f"tag blacklist filter ({', '.join(blacklisted_tags)})",
-                    "tags": qualification_result.tags
-                })
+                blacklisted_tags = [
+                    tag for tag in qualification_result.tags if tag in tag_blacklist
+                ]
+                skipped_signals.append(
+                    {
+                        "time": signal_time.isoformat(),
+                        "direction": direction,
+                        "original_confidence": qualification_result.original_confidence,
+                        "qualified_confidence": qualification_result.confidence,
+                        "reason": f"tag blacklist filter ({', '.join(blacklisted_tags)})",
+                        "tags": qualification_result.tags,
+                    }
+                )
                 trade_log.append(
-                    f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - tag blacklist filter ({', '.join(blacklisted_tags)})")
+                    f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - tag blacklist filter ({', '.join(blacklisted_tags)})"
+                )
                 continue
 
         # Check minimum confidence threshold
         min_confidence = qualifier_config.get("min_confidence", 0)
         if qualification_result.confidence < min_confidence:
-            skipped_signals.append({
-                "time": signal_time.isoformat(),
-                "direction": direction,
-                "original_confidence": qualification_result.original_confidence,
-                "qualified_confidence": qualification_result.confidence,
-                "reason": f"qualified_confidence ({qualification_result.confidence}) below minimum ({min_confidence})",
-                "tags": qualification_result.tags
-            })
+            skipped_signals.append(
+                {
+                    "time": signal_time.isoformat(),
+                    "direction": direction,
+                    "original_confidence": qualification_result.original_confidence,
+                    "qualified_confidence": qualification_result.confidence,
+                    "reason": f"qualified_confidence ({qualification_result.confidence}) below minimum ({min_confidence})",
+                    "tags": qualification_result.tags,
+                }
+            )
             trade_log.append(
-                f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - below min_confidence {min_confidence} (conf: {qualification_result.original_confidence} -> {qualification_result.confidence})")
+                f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - below min_confidence {min_confidence} (conf: {qualification_result.original_confidence} -> {qualification_result.confidence})"
+            )
             continue
 
         if len(open_trades) >= max_open:
@@ -472,21 +517,28 @@ async def run_single_day(
         opposite_type = "put" if option_type == "call" else "call"
         for trade in open_trades[:]:
             if trade["option_type"] == opposite_type:
-                exit_option = await get_option_price(price, trade["strike"], trade["option_type"], signal_time)
-                _, pnl_pct, pnl_dollars = calculate_pnl(trade["entry_option"], exit_option, use_decimal=False)
+                exit_option = await get_option_price(
+                    price, trade["strike"], trade["option_type"], signal_time
+                )
+                _, pnl_pct, pnl_dollars = calculate_pnl(
+                    trade["entry_option"], exit_option, use_decimal=False
+                )
 
-                closed_trades.append({
-                    **trade,
-                    "exit_time": signal_time.isoformat(),
-                    "exit_price": price,
-                    "exit_option": round(exit_option, 2),
-                    "exit_reason": "direction_change",
-                    "pnl_pct": round(pnl_pct),
-                    "pnl_dollars": round(pnl_dollars)
-                })
+                closed_trades.append(
+                    {
+                        **trade,
+                        "exit_time": signal_time.isoformat(),
+                        "exit_price": price,
+                        "exit_option": round(exit_option, 2),
+                        "exit_reason": "direction_change",
+                        "pnl_pct": round(pnl_pct),
+                        "pnl_dollars": round(pnl_dollars),
+                    }
+                )
                 open_trades.remove(trade)
                 trade_log.append(
-                    f"{signal_time.strftime('%H:%M')} CLOSE {opposite_type.upper()} {trade['strike']} - direction_change ({pnl_pct:+.0f}%)")
+                    f"{signal_time.strftime('%H:%M')} CLOSE {opposite_type.upper()} {trade['strike']} - direction_change ({pnl_pct:+.0f}%)"
+                )
 
         # Open new trade
         strike = round(price / 5) * 5
@@ -499,20 +551,27 @@ async def run_single_day(
             "entry_price": price,
             "strike": float(strike),
             "entry_option": round(float(entry_quote.price), 2),
-            "entry_delta": float(entry_quote.delta) if hasattr(entry_quote, 'delta') and entry_quote.delta else None,
-            "entry_iv": float(entry_quote.iv) if hasattr(entry_quote, 'iv') and entry_quote.iv else None,
-            "entry_gamma": float(entry_quote.gamma) if hasattr(entry_quote, 'gamma') and entry_quote.gamma else None,
+            "entry_delta": float(entry_quote.delta)
+            if hasattr(entry_quote, "delta") and entry_quote.delta
+            else None,
+            "entry_iv": float(entry_quote.iv)
+            if hasattr(entry_quote, "iv") and entry_quote.iv
+            else None,
+            "entry_gamma": float(entry_quote.gamma)
+            if hasattr(entry_quote, "gamma") and entry_quote.gamma
+            else None,
             "original_confidence": qualification_result.original_confidence,
             "qualified_confidence": qualification_result.confidence,
             "stop_loss_pct": qualification_result.stop_loss_pct,
             "profit_target_pct": qualification_result.profit_target_pct,
             "breakeven_triggered": False,
             "max_drawdown_pct": 0,
-            "tags": qualification_result.tags
+            "tags": qualification_result.tags,
         }
         open_trades.append(trade)
         trade_log.append(
-            f"{signal_time.strftime('%H:%M')} OPEN {option_type.upper()} {strike} @ ${trade['entry_option']:.2f} (conf: {qualification_result.original_confidence} -> {qualification_result.confidence}, tags: {qualification_result.tags})")
+            f"{signal_time.strftime('%H:%M')} OPEN {option_type.upper()} {strike} @ ${trade['entry_option']:.2f} (conf: {qualification_result.original_confidence} -> {qualification_result.confidence}, tags: {qualification_result.tags})"
+        )
 
     # Process price updates
     for ts, price in price_timeline:
@@ -524,8 +583,10 @@ async def run_single_day(
 
         # EOD risk close
         if eod_risk_enabled:
-            risk_time = (datetime.combine(backtest_date, trading_engine.market_close) -
-                         timedelta(minutes=eod_risk_minutes)).time()
+            risk_time = (
+                datetime.combine(backtest_date, trading_engine.market_close)
+                - timedelta(minutes=eod_risk_minutes)
+            ).time()
 
             if current_time >= risk_time and current_time < trading_engine.market_close:
                 for trade in open_trades[:]:
@@ -543,20 +604,25 @@ async def run_single_day(
 
                     if itm_amount < eod_risk_min_itm:
                         exit_option = await get_option_price(price, strike, opt_type, ts_tz)
-                        _, pnl_pct, pnl_dollars = calculate_pnl(trade["entry_option"], exit_option, use_decimal=False)
+                        _, pnl_pct, pnl_dollars = calculate_pnl(
+                            trade["entry_option"], exit_option, use_decimal=False
+                        )
 
-                        closed_trades.append({
-                            **trade,
-                            "exit_time": ts_tz.isoformat(),
-                            "exit_price": price,
-                            "exit_option": round(exit_option, 2),
-                            "exit_reason": "eod_risk",
-                            "pnl_pct": round(pnl_pct),
-                            "pnl_dollars": round(pnl_dollars)
-                        })
+                        closed_trades.append(
+                            {
+                                **trade,
+                                "exit_time": ts_tz.isoformat(),
+                                "exit_price": price,
+                                "exit_option": round(exit_option, 2),
+                                "exit_reason": "eod_risk",
+                                "pnl_pct": round(pnl_pct),
+                                "pnl_dollars": round(pnl_dollars),
+                            }
+                        )
                         open_trades.remove(trade)
                         trade_log.append(
-                            f"{ts_tz.strftime('%H:%M')} CLOSE {trade['option_type'].upper()} {trade['strike']} - EOD risk ({pnl_pct:+.0f}%)")
+                            f"{ts_tz.strftime('%H:%M')} CLOSE {trade['option_type'].upper()} {trade['strike']} - EOD risk ({pnl_pct:+.0f}%)"
+                        )
 
         # Settlement
         if current_time >= trading_engine.market_close:
@@ -565,20 +631,27 @@ async def run_single_day(
                 if ts_tz < trade_entry_time:
                     continue
 
-                exit_option = await get_option_price(price, trade["strike"], trade["option_type"], ts_tz)
-                _, pnl_pct, pnl_dollars = calculate_pnl(trade["entry_option"], exit_option, use_decimal=False)
+                exit_option = await get_option_price(
+                    price, trade["strike"], trade["option_type"], ts_tz
+                )
+                _, pnl_pct, pnl_dollars = calculate_pnl(
+                    trade["entry_option"], exit_option, use_decimal=False
+                )
 
-                closed_trades.append({
-                    **trade,
-                    "exit_time": ts_tz.isoformat(),
-                    "exit_price": price,
-                    "exit_option": round(exit_option, 2),
-                    "exit_reason": "settlement",
-                    "pnl_pct": round(pnl_pct),
-                    "pnl_dollars": round(pnl_dollars)
-                })
+                closed_trades.append(
+                    {
+                        **trade,
+                        "exit_time": ts_tz.isoformat(),
+                        "exit_price": price,
+                        "exit_option": round(exit_option, 2),
+                        "exit_reason": "settlement",
+                        "pnl_pct": round(pnl_pct),
+                        "pnl_dollars": round(pnl_dollars),
+                    }
+                )
                 trade_log.append(
-                    f"{ts_tz.strftime('%H:%M')} SETTLE {trade['option_type'].upper()} {trade['strike']} ({pnl_pct:+.0f}%)")
+                    f"{ts_tz.strftime('%H:%M')} SETTLE {trade['option_type'].upper()} {trade['strike']} ({pnl_pct:+.0f}%)"
+                )
             open_trades.clear()
             break
 
@@ -588,7 +661,9 @@ async def run_single_day(
             if ts_tz < trade_entry_time:
                 continue
 
-            current_option = await get_option_price(price, trade["strike"], trade["option_type"], ts_tz)
+            current_option = await get_option_price(
+                price, trade["strike"], trade["option_type"], ts_tz
+            )
             _, pnl_pct, _ = calculate_pnl(trade["entry_option"], current_option, use_decimal=False)
 
             if pnl_pct < trade["max_drawdown_pct"]:
@@ -597,9 +672,7 @@ async def run_single_day(
             trade_stop = trade.get("stop_loss_pct", stop_loss)
             trade_target = trade.get("profit_target_pct", profit_target)
 
-            simple_mode_config = {
-                "breakeven": be_config if be_enabled else {"enabled": False}
-            }
+            simple_mode_config = {"breakeven": be_config if be_enabled else {"enabled": False}}
 
             exit_result = check_exit_conditions(
                 pnl_pct=pnl_pct,
@@ -610,29 +683,35 @@ async def run_single_day(
                 breakeven_triggered=trade["breakeven_triggered"],
                 minutes_to_close=9999,
                 num_open_trades=len(open_trades),
-                scale_out_pct=100.0
+                scale_out_pct=100.0,
             )
 
             if exit_result.breakeven_just_triggered:
                 trade["breakeven_triggered"] = True
                 trade_log.append(
-                    f"{ts_tz.strftime('%H:%M')} BE triggered for {trade['option_type'].upper()} {trade['strike']} at {pnl_pct:.0f}%")
+                    f"{ts_tz.strftime('%H:%M')} BE triggered for {trade['option_type'].upper()} {trade['strike']} at {pnl_pct:.0f}%"
+                )
 
             if exit_result.should_exit:
-                _, _, pnl_dollars = calculate_pnl(trade["entry_option"], current_option, use_decimal=False)
+                _, _, pnl_dollars = calculate_pnl(
+                    trade["entry_option"], current_option, use_decimal=False
+                )
 
-                closed_trades.append({
-                    **trade,
-                    "exit_time": ts_tz.isoformat(),
-                    "exit_price": price,
-                    "exit_option": round(current_option, 2),
-                    "exit_reason": exit_result.exit_reason,
-                    "pnl_pct": round(pnl_pct),
-                    "pnl_dollars": round(pnl_dollars)
-                })
+                closed_trades.append(
+                    {
+                        **trade,
+                        "exit_time": ts_tz.isoformat(),
+                        "exit_price": price,
+                        "exit_option": round(current_option, 2),
+                        "exit_reason": exit_result.exit_reason,
+                        "pnl_pct": round(pnl_pct),
+                        "pnl_dollars": round(pnl_dollars),
+                    }
+                )
                 open_trades.remove(trade)
                 trade_log.append(
-                    f"{ts_tz.strftime('%H:%M')} CLOSE {trade['option_type'].upper()} {trade['strike']} - {exit_result.exit_reason} ({pnl_pct:+.0f}%)")
+                    f"{ts_tz.strftime('%H:%M')} CLOSE {trade['option_type'].upper()} {trade['strike']} - {exit_result.exit_reason} ({pnl_pct:+.0f}%)"
+                )
 
     # Calculate stats
     if not closed_trades:
@@ -644,7 +723,7 @@ async def run_single_day(
             "trades": 0,
             "message": "No trades generated",
             "skipped_signals": skipped_signals[:20],
-            "trade_log": trade_log
+            "trade_log": trade_log,
         }
 
     wins = [t for t in closed_trades if t["pnl_pct"] > 0]
@@ -676,9 +755,7 @@ async def run_single_day(
     persisted = {"confidences": 0, "trades": 0}
 
     if persist_mode in ("confidences", "all"):
-        persisted["confidences"] = await _persist_confidences(
-            db_pool, qualification_results
-        )
+        persisted["confidences"] = await _persist_confidences(db_pool, qualification_results)
 
     if persist_mode in ("trades", "all"):
         persisted["trades"] = await _persist_trades(
@@ -694,7 +771,7 @@ async def run_single_day(
             "stop_loss_pct": stop_loss,
             "max_open_trades": max_open,
             "breakeven": be_config if be_enabled else None,
-            "eod_risk_close": eod_risk if eod_risk_enabled else None
+            "eod_risk_close": eod_risk if eod_risk_enabled else None,
         },
         "persist": persist_mode,
         "persisted": persisted,
@@ -706,35 +783,37 @@ async def run_single_day(
         "win_rate": round(100 * len(wins) / len(closed_trades)),
         "total_pnl_dollars": round(total_pnl),
         "avg_win_dollars": round(sum(t["pnl_dollars"] for t in wins) / len(wins)) if wins else 0,
-        "avg_loss_dollars": round(sum(t["pnl_dollars"] for t in losses) / len(losses)) if losses else 0,
+        "avg_loss_dollars": round(sum(t["pnl_dollars"] for t in losses) / len(losses))
+        if losses
+        else 0,
         "profit_factor": profit_factor,
         "max_drawdown_pct": round(max_drawdown),
         "tag_analysis": tag_stats,
         "trade_log": trade_log,
         "trades_detail": closed_trades,
-        "skipped_signals": skipped_signals[:20]
+        "skipped_signals": skipped_signals[:20],
     }
 
 
 def _parse_custom_signals(custom_signals_csv: str, backtest_date: date, tz) -> list:
     """Parse custom signals from CSV."""
     signals = []
-    lines = custom_signals_csv.strip().split('\n')
+    lines = custom_signals_csv.strip().split("\n")
 
     first_data_line = None
     for line in lines:
-        if line and not line.startswith('time,') and not line.startswith('ticker,'):
+        if line and not line.startswith("time,") and not line.startswith("ticker,"):
             first_data_line = line
             break
 
-    is_tv_log_format = first_data_line and first_data_line.startswith('[')
+    is_tv_log_format = first_data_line and first_data_line.startswith("[")
 
     if is_tv_log_format:
         for line in lines:
-            if not line or line.startswith('ticker,') or line.startswith('[2024'):
+            if not line or line.startswith("ticker,") or line.startswith("[2024"):
                 continue
 
-            match = re.match(r'\[([^\]]+)\]:\s*(.+)', line)
+            match = re.match(r"\[([^\]]+)\]:\s*(.+)", line)
             if not match:
                 continue
 
@@ -742,16 +821,16 @@ def _parse_custom_signals(custom_signals_csv: str, backtest_date: date, tz) -> l
             signal_dt = datetime.fromisoformat(timestamp_str)
             signal_dt_utc = signal_dt.astimezone(pytz.UTC)
 
-            parts = csv_data.split(',', 5)
+            parts = csv_data.split(",", 5)
 
-            if ':' in parts[0] and len(parts[0].strip()) <= 5:
+            if ":" in parts[0] and len(parts[0].strip()) <= 5:
                 if len(parts) < 5:
                     continue
                 ticker = parts[1].strip()
                 direction = parts[2].strip()
                 price = float(parts[3].strip())
                 confidence = int(parts[4].strip())
-                message = parts[5].strip() if len(parts) > 5 else ''
+                message = parts[5].strip() if len(parts) > 5 else ""
             else:
                 if len(parts) < 4:
                     continue
@@ -759,44 +838,54 @@ def _parse_custom_signals(custom_signals_csv: str, backtest_date: date, tz) -> l
                 direction = parts[1].strip()
                 price = float(parts[2].strip())
                 confidence = int(parts[3].strip())
-                message = parts[4].strip() if len(parts) > 4 else ''
+                message = parts[4].strip() if len(parts) > 4 else ""
 
-            signals.append({
-                'id': None,
-                'ticker': ticker,
-                'source': 'custom',
-                'message': message,
-                'direction': direction,
-                'confidence': confidence,
-                'price': price,
-                'alert_type': 'signal',
-                'timestamp': signal_dt_utc
-            })
+            signals.append(
+                {
+                    "id": None,
+                    "ticker": ticker,
+                    "source": "custom",
+                    "message": message,
+                    "direction": direction,
+                    "confidence": confidence,
+                    "price": price,
+                    "alert_type": "signal",
+                    "timestamp": signal_dt_utc,
+                }
+            )
     else:
         reader = csv.DictReader(io.StringIO(custom_signals_csv.strip()))
         pacific = pytz.timezone(str(tz))
 
         for row in reader:
-            time_str = row['time'].strip()
-            hours, minutes = time_str.split(':')
+            time_str = row["time"].strip()
+            hours, minutes = time_str.split(":")
 
             signal_dt = pacific.localize(
-                datetime(backtest_date.year, backtest_date.month, backtest_date.day,
-                        int(hours), int(minutes), 0)
+                datetime(
+                    backtest_date.year,
+                    backtest_date.month,
+                    backtest_date.day,
+                    int(hours),
+                    int(minutes),
+                    0,
+                )
             )
             signal_dt_utc = signal_dt.astimezone(pytz.UTC)
 
-            signals.append({
-                'id': None,
-                'ticker': row.get('ticker', 'SPX').strip(),
-                'source': 'custom',
-                'message': row.get('message', '').strip(),
-                'direction': row['direction'].strip(),
-                'confidence': int(row['confidence']),
-                'price': float(row['price']),
-                'alert_type': 'signal',
-                'timestamp': signal_dt_utc
-            })
+            signals.append(
+                {
+                    "id": None,
+                    "ticker": row.get("ticker", "SPX").strip(),
+                    "source": "custom",
+                    "message": row.get("message", "").strip(),
+                    "direction": row["direction"].strip(),
+                    "confidence": int(row["confidence"]),
+                    "price": float(row["price"]),
+                    "alert_type": "signal",
+                    "timestamp": signal_dt_utc,
+                }
+            )
 
     return signals
 
@@ -808,51 +897,72 @@ async def _persist_confidences(db_pool, qualification_results: list) -> int:
         if not qr["signal_id"]:
             continue
 
-        details = {
-            "tags": qr["tags"],
-            "adjustments": [],
-            "levels_nearby": qr["levels"]
-        }
+        details = {"tags": qr["tags"], "adjustments": [], "levels_nearby": qr["levels"]}
         flowchart_trace = qr["flowchart_trace"]
 
-        existing = await db_pool.fetchrow("""
+        existing = await db_pool.fetchrow(
+            """
             SELECT c.id FROM trade_alert_confidences c
             JOIN trade_alerts a ON a.confidence_id = c.id
             WHERE a.id = $1
-        """, qr["signal_id"])
+        """,
+            qr["signal_id"],
+        )
 
         if existing:
-            await db_pool.execute("""
+            await db_pool.execute(
+                """
                 UPDATE trade_alert_confidences
                 SET raw_score = $1, qualified_score = $2, qualification_details = $3, qualification_trace = $4
                 WHERE id = $5
-            """, qr["raw_confidence"], qr["qualified_confidence"], json.dumps(details),
-               json.dumps(flowchart_trace) if flowchart_trace else None, existing["id"])
+            """,
+                qr["raw_confidence"],
+                qr["qualified_confidence"],
+                json.dumps(details),
+                json.dumps(flowchart_trace) if flowchart_trace else None,
+                existing["id"],
+            )
         else:
-            row = await db_pool.fetchrow("""
+            row = await db_pool.fetchrow(
+                """
                 INSERT INTO trade_alert_confidences (alert_id, raw_score, qualified_score, qualification_details, qualification_trace)
                 VALUES ($1, $2, $3, $4, $5)
                 RETURNING id
-            """, qr["signal_id"], qr["raw_confidence"], qr["qualified_confidence"], json.dumps(details),
-               json.dumps(flowchart_trace) if flowchart_trace else None)
+            """,
+                qr["signal_id"],
+                qr["raw_confidence"],
+                qr["qualified_confidence"],
+                json.dumps(details),
+                json.dumps(flowchart_trace) if flowchart_trace else None,
+            )
 
-            await db_pool.execute("""
+            await db_pool.execute(
+                """
                 UPDATE trade_alerts SET confidence_id = $1 WHERE id = $2
-            """, row["id"], qr["signal_id"])
+            """,
+                row["id"],
+                qr["signal_id"],
+            )
 
         count += 1
 
     return count
 
 
-async def _persist_trades(db_pool, tz, backtest_date: date, closed_trades: list, signals: list, mode_name: str) -> int:
+async def _persist_trades(
+    db_pool, tz, backtest_date: date, closed_trades: list, signals: list, mode_name: str
+) -> int:
     """Persist closed trades to database."""
     # Delete existing trades for this date
-    await db_pool.execute("""
+    await db_pool.execute(
+        """
         DELETE FROM trades
         WHERE DATE(opened_at AT TIME ZONE $1) = $2
           AND ticker = 'SPX'
-    """, str(tz), backtest_date)
+    """,
+        str(tz),
+        backtest_date,
+    )
 
     count = 0
     for trade in closed_trades:
@@ -874,7 +984,8 @@ async def _persist_trades(db_pool, tz, backtest_date: date, closed_trades: list,
             if conf_row:
                 confidence_id = conf_row["confidence_id"]
 
-        await db_pool.execute("""
+        await db_pool.execute(
+            """
             INSERT INTO trades (
                 alert_id, confidence_id, ticker, schwab_account, direction, option_type, strike,
                 entry_price, entry_option_price,
@@ -888,8 +999,8 @@ async def _persist_trades(db_pool, tz, backtest_date: date, closed_trades: list,
         """,
             alert_id,
             confidence_id,
-            'SPX',
-            'Backtest',
+            "SPX",
+            "Backtest",
             trade["direction"],
             trade["option_type"],
             Decimal(str(trade["strike"])),
@@ -905,12 +1016,14 @@ async def _persist_trades(db_pool, tz, backtest_date: date, closed_trades: list,
             Decimal(str(trade.get("pnl_dollars", 0))),
             entry_time,
             exit_time,
-            Decimal(str(trade.get("profit_target_pct"))) if trade.get("profit_target_pct") else None,
+            Decimal(str(trade.get("profit_target_pct")))
+            if trade.get("profit_target_pct")
+            else None,
             Decimal(str(trade.get("stop_loss_pct", 30))),
             mode_name,
             "closed",
             json.dumps(trade.get("tags", [])),
-            "backtest"
+            "backtest",
         )
         count += 1
 

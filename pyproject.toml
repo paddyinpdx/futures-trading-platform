@@ -1,0 +1,72 @@
+[project]
+name = "keryx"
+version = "0.1.0"
+description = "Personal trading platform for 0DTE options"
+requires-python = ">=3.12"
+
+[tool.ruff]
+# Target Python version
+target-version = "py312"
+
+# Line length (100 is common for larger projects)
+line-length = 100
+
+# Exclude common directories
+exclude = [
+    ".git",
+    ".venv",
+    "venv",
+    "venv-client",
+    "__pycache__",
+    ".pytest_cache",
+    "*.egg-info",
+    "node_modules",
+]
+
+# Source directories
+src = ["apps/api"]
+
+[tool.ruff.lint]
+# Enable these rule categories (start minimal, add more later)
+select = [
+    "E",      # pycodestyle errors
+    "F",      # pyflakes (unused imports, undefined names)
+    "W",      # pycodestyle warnings
+    "B",      # flake8-bugbear (common bugs)
+]
+
+# Ignore specific rules that are too strict or conflict with project style
+ignore = [
+    "E501",   # Line too long (handled by formatter)
+    "E402",   # Module level import not at top (sometimes needed)
+    "E722",   # Bare except (intentional try/pass patterns)
+    "E741",   # Ambiguous variable name (l, O, I)
+    "B008",   # Function call in default argument (common in FastAPI Depends)
+    "B904",   # raise from (can be noisy)
+    "B006",   # Mutable default argument (sometimes intentional)
+]
+
+# Allow autofix for all enabled rules
+fixable = ["ALL"]
+unfixable = []
+
+[tool.ruff.format]
+# Use double quotes for strings (matches Black default)
+quote-style = "double"
+
+# Indent with spaces
+indent-style = "space"
+
+# Unix line endings
+line-ending = "lf"
+
+[tool.mypy]
+python_version = "3.12"
+warn_return_any = true
+warn_unused_ignores = true
+disallow_untyped_defs = false  # Start lenient, can tighten later
+ignore_missing_imports = true  # Many libs lack stubs
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["apps/api/tests"]

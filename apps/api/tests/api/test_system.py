@@ -71,10 +71,7 @@ class TestReportsAPI:
     @pytest.mark.asyncio
     async def test_get_daily_report_with_date(self, client):
         """GET reports/daily?report_date=YYYY-MM-DD"""
-        response = await client.get(
-            "reports/daily",
-            params={"report_date": "2025-01-02"}
-        )
+        response = await client.get("reports/daily", params={"report_date": "2025-01-02"})
 
         assert response.status_code == 200
         data = response.json()
@@ -105,7 +102,7 @@ class TestConditionsAPI:
         response = await client.get("conditions/current")
 
         assert response.status_code == 200
-        data = response.json()
+        response.json()
         # Returns conditions object or null
 
 
@@ -116,11 +113,7 @@ class TestOptionsAPI:
     async def test_get_option_quotes(self, client):
         """GET options/quotes - get cached option quotes"""
         response = await client.get(
-            "options/quotes",
-            params={
-                "ticker": "SPX",
-                "direction": "bullish"
-            }
+            "options/quotes", params={"ticker": "SPX", "direction": "bullish"}
         )
 
         # Returns 200 with quotes, or 503 if no cached quotes available
@@ -164,6 +157,7 @@ class TestFlowchartsAPI:
     async def test_get_confidence_flowchart_nonexistent(self, client):
         """GET confidences/{id}/flowchart - nonexistent confidence"""
         from uuid import uuid4
+
         fake_id = str(uuid4())
         response = await client.get(f"confidences/{fake_id}/flowchart")
 
@@ -180,11 +174,7 @@ class TestDataAPI:
         """GET data/gaps - data gaps detection"""
         response = await client.get(
             "data/gaps",
-            params={
-                "start_date": "2025-01-01",
-                "end_date": "2025-01-02",
-                "ticker": "SPX"
-            }
+            params={"start_date": "2025-01-01", "end_date": "2025-01-02", "ticker": "SPX"},
         )
 
         assert response.status_code == 200

@@ -19,7 +19,7 @@ async def get_current_zones(
     ticker: str = "SPX",
     start_date: str = None,
     end_date: str = None,
-    repos: Repositories = Depends(get_repositories)
+    repos: Repositories = Depends(get_repositories),
 ):
     """
     Get zones for a given ticker that haven't been invalidated.
@@ -36,7 +36,7 @@ async def get_current_zones(
             raise ValidationError(
                 f"Invalid start_date format: {start_date}. Expected YYYY-MM-DD.",
                 code="INVALID_DATE_FORMAT",
-                details={"field": "start_date", "value": start_date}
+                details={"field": "start_date", "value": start_date},
             )
 
     if end_date:
@@ -46,7 +46,7 @@ async def get_current_zones(
             raise ValidationError(
                 f"Invalid end_date format: {end_date}. Expected YYYY-MM-DD.",
                 code="INVALID_DATE_FORMAT",
-                details={"field": "end_date", "value": end_date}
+                details={"field": "end_date", "value": end_date},
             )
 
     return await repos.zones.get_current_zones(ticker, parsed_start, parsed_end)

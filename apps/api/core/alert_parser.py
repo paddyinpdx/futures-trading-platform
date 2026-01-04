@@ -16,7 +16,7 @@ Alert Prefixes:
 
 import re
 from typing import Optional
-from utils.logger import log_info, log_debug, log_error, log_warning
+from utils.logger import log_info, log_debug, log_warning
 
 # Level name mappings (indicators now send full names, but keep "price" mapping)
 DEFAULT_LEVEL_NAMES = {
@@ -97,10 +97,26 @@ MPL_DISPLAY_NAMES = {
 
 # Valid timeframes for PRICE alerts
 VALID_TIMEFRAMES = {
-    "1", "5", "15", "30", "60",  # TradingView numeric format (minutes)
-    "1m", "5m", "15m", "30m", "1h", "4h", "D",  # Standard format
-    "1S", "5S", "15S", "30S",  # TradingView seconds format
-    "1s", "5s", "15s", "30s"   # Lowercase seconds
+    "1",
+    "5",
+    "15",
+    "30",
+    "60",  # TradingView numeric format (minutes)
+    "1m",
+    "5m",
+    "15m",
+    "30m",
+    "1h",
+    "4h",
+    "D",  # Standard format
+    "1S",
+    "5S",
+    "15S",
+    "30S",  # TradingView seconds format
+    "1s",
+    "5s",
+    "15s",
+    "30s",  # Lowercase seconds
 }
 
 
@@ -120,7 +136,7 @@ def is_level_alert(message: str) -> bool:
     # Whitelist of indicators that generate trade alerts
     # All other indicators generate level/informational alerts
     trade_alert_sources = {
-        "REV",   # Reversal signals from indicator
+        "REV",  # Reversal signals from indicator
         "REVM",  # Manual reversal signals from UI
         # Future trade signal indicators will be added here
     }
@@ -174,7 +190,9 @@ def parse_level_alert(message: str, level_names: dict = None) -> Optional[dict]:
 
     # Legacy formats
     if alert_type in ("STATIC", "DYNAMIC"):
-        result = _parse_level_alert(alert_type.lower(), ticker, parts[2:], level_names, source=alert_type)
+        result = _parse_level_alert(
+            alert_type.lower(), ticker, parts[2:], level_names, source=alert_type
+        )
         if result:
             result["source"] = alert_type
 
@@ -240,7 +258,9 @@ def parse_level_alert(message: str, level_names: dict = None) -> Optional[dict]:
     return result
 
 
-def _parse_level_alert(alert_type: str, ticker: str, data_parts: list, level_names: dict, source: str = None) -> dict:
+def _parse_level_alert(
+    alert_type: str, ticker: str, data_parts: list, level_names: dict, source: str = None
+) -> dict:
     """Parse KDL, MPL, STATIC, or DYNAMIC level alert (batch key:value format)."""
     levels = {}
     current_price = None
@@ -277,7 +297,9 @@ def _parse_level_alert(alert_type: str, ticker: str, data_parts: list, level_nam
         elif key == "gapfill":
             # Store gap fill as a level
             gap_metadata["fill_price"] = price
-            display_name = KDL_DISPLAY_NAMES.get("gap_fill", "Gap Fill") if source == "KDL" else "Gap Fill"
+            display_name = (
+                KDL_DISPLAY_NAMES.get("gap_fill", "Gap Fill") if source == "KDL" else "Gap Fill"
+            )
             levels["gap_fill"] = {"price": price, "display_name": display_name}
         else:
             # Get display name based on source
@@ -295,7 +317,7 @@ def _parse_level_alert(alert_type: str, ticker: str, data_parts: list, level_nam
         "alert_type": alert_type,
         "ticker": ticker,
         "current_price": current_price,
-        "levels": levels
+        "levels": levels,
     }
 
     # Add gap metadata if present
@@ -329,7 +351,7 @@ def _parse_fvg_alert(ticker: str, parts: list, message: str = "") -> Optional[di
         "ticker": ticker,
         "top_price": top_price,
         "bottom_price": bottom_price,
-        "source": "FVG"
+        "source": "FVG",
     }
 
 
@@ -359,23 +381,16 @@ def _parse_fvg_active_alert(ticker: str, parts: list) -> Optional[dict]:
 
             zone_type = "demand" if direction == "bull" else "supply"
 
-            zones.append({
-                "zone_type": zone_type,
-                "top_price": top_price,
-                "bottom_price": bottom_price
-            })
+            zones.append(
+                {"zone_type": zone_type, "top_price": top_price, "bottom_price": bottom_price}
+            )
         except (ValueError, IndexError):
             continue
 
     if not zones:
         return None
 
-    return {
-        "type": "zones",
-        "ticker": ticker,
-        "zones": zones,
-        "source": "FVG"
-    }
+    return {"type": "zones", "ticker": ticker, "zones": zones, "source": "FVG"}
 
 
 def _parse_fvg_fill_alert(ticker: str, parts: list, message: str = "") -> Optional[dict]:
@@ -402,7 +417,7 @@ def _parse_fvg_fill_alert(ticker: str, parts: list, message: str = "") -> Option
             "direction": direction,
             "top_price": top_price,
             "bottom_price": bottom_price,
-            "source": "FVG"
+            "source": "FVG",
         }
     except (ValueError, IndexError) as e:
         log_warning(f"Skipping invalid FVGFILL alert values: {e}. Message: {message}")
@@ -446,7 +461,7 @@ def _parse_ma_alert(ticker: str, parts: list, message: str = "") -> Optional[dic
         "name": ma_name,
         "display_name": display_name,
         "price": price,
-        "source": "MA"
+        "source": "MA",
     }
 
 
@@ -490,7 +505,7 @@ def _parse_rvw_alert(ticker: str, parts: list, message: str = "") -> Optional[di
         "name": safe_name,
         "display_name": display_name,
         "price": price,
-        "source": "RVW"
+        "source": "RVW",
     }
 
 
@@ -531,7 +546,7 @@ def _parse_dvw_alert(ticker: str, parts: list, message: str = "") -> Optional[di
         "name": f"dvw_{period.lower()}",
         "display_name": display_name,
         "price": price,
-        "source": "DVW"
+        "source": "DVW",
     }
 
 
@@ -561,7 +576,7 @@ def _parse_price_alert(ticker: str, parts: list, message: str = "") -> Optional[
         "ticker": ticker,
         "timeframe": timeframe,
         "price": price,
-        "source": "PRICE"
+        "source": "PRICE",
     }
 
 
@@ -584,30 +599,32 @@ def _parse_conditions_alert(ticker: str, parts: list, message: str = "") -> Opti
     # Validate required fields
     required = ["opinion", "overext", "mom", "vol", "price_dev"]
     if not all(k in metrics for k in required):
-        log_warning(f"Skipping invalid COND alert: missing required fields. Got: {list(metrics.keys())}. Message: {message}")
+        log_warning(
+            f"Skipping invalid COND alert: missing required fields. Got: {list(metrics.keys())}. Message: {message}"
+        )
         return None
 
     try:
         result = {
             "type": "market_conditions",
             "ticker": ticker,
-            "opinion_score": float(metrics['opinion']),
-            "overextension": float(metrics['overext']),
-            "momentum_state": metrics['mom'],
-            "volatility_percentile": int(metrics['vol']),
-            "price_deviation": float(metrics['price_dev']),
-            "source": "conditions-0dte"
+            "opinion_score": float(metrics["opinion"]),
+            "overextension": float(metrics["overext"]),
+            "momentum_state": metrics["mom"],
+            "volatility_percentile": int(metrics["vol"]),
+            "price_deviation": float(metrics["price_dev"]),
+            "source": "conditions-0dte",
         }
 
         # Optional fields (new in enhanced version)
-        if 'vol_surge' in metrics:
-            result['volume_surge'] = metrics['vol_surge'] == '1'
-        if 'structure' in metrics:
-            result['price_structure'] = metrics['structure']
-        if 'time_mult' in metrics:
-            result['time_multiplier'] = float(metrics['time_mult'])
-        if 'session_pct' in metrics:
-            result['session_progress'] = int(metrics['session_pct'])
+        if "vol_surge" in metrics:
+            result["volume_surge"] = metrics["vol_surge"] == "1"
+        if "structure" in metrics:
+            result["price_structure"] = metrics["structure"]
+        if "time_mult" in metrics:
+            result["time_multiplier"] = float(metrics["time_mult"])
+        if "session_pct" in metrics:
+            result["session_progress"] = int(metrics["session_pct"])
 
         return result
     except (ValueError, KeyError) as e:
@@ -640,7 +657,7 @@ def parse_trade_alert(message: str) -> dict:
         "confidence": None,
         "price": None,
         "timeframe": None,
-        "source": None
+        "source": None,
     }
 
     # Check if message is pipe-delimited format
@@ -663,10 +680,10 @@ def parse_trade_alert(message: str) -> dict:
 
     # Extract ticker (e.g., MES1!, NQ1!, SPX, ES) if not already extracted
     if not result["ticker"]:
-        ticker_match = re.search(r'\b([A-Z]{2,4}\d?!?)\b', message)
+        ticker_match = re.search(r"\b([A-Z]{2,4}\d?!?)\b", message)
         if ticker_match:
             # Normalize: remove exclamation mark for consistency
-            result["ticker"] = ticker_match.group(1).replace('!', '')
+            result["ticker"] = ticker_match.group(1).replace("!", "")
 
     # Extract direction
     msg_lower = message.lower()
@@ -681,19 +698,19 @@ def parse_trade_alert(message: str) -> dict:
 
     # Extract signal type
     signal_patterns = [
-        (r'pin\s*bar', 'pin_bar'),
-        (r'engulfing', 'engulfing'),
-        (r'doji', 'doji'),
-        (r'hammer', 'hammer'),
-        (r'shooting\s*star', 'shooting_star'),
-        (r'reversal', 'reversal'),
-        (r'inside\s*bar', 'inside_bar'),
-        (r'outside\s*bar', 'outside_bar'),
-        (r'approaching', 'level_approach'),
-        (r'bounced', 'level_bounce'),
-        (r'broke\s*(above|below)', 'level_break'),
-        (r'crossed\s*(above|below)', 'level_cross'),
-        (r'reclaimed', 'level_reclaim'),
+        (r"pin\s*bar", "pin_bar"),
+        (r"engulfing", "engulfing"),
+        (r"doji", "doji"),
+        (r"hammer", "hammer"),
+        (r"shooting\s*star", "shooting_star"),
+        (r"reversal", "reversal"),
+        (r"inside\s*bar", "inside_bar"),
+        (r"outside\s*bar", "outside_bar"),
+        (r"approaching", "level_approach"),
+        (r"bounced", "level_bounce"),
+        (r"broke\s*(above|below)", "level_break"),
+        (r"crossed\s*(above|below)", "level_cross"),
+        (r"reclaimed", "level_reclaim"),
     ]
 
     for pattern, signal_type in signal_patterns:
@@ -702,20 +719,20 @@ def parse_trade_alert(message: str) -> dict:
             break
 
     # Extract confidence
-    conf_match = re.search(r'confidence[:\s]+(\d+)', msg_lower)
+    conf_match = re.search(r"confidence[:\s]+(\d+)", msg_lower)
     if conf_match:
         result["confidence"] = int(conf_match.group(1))
     else:
         # Also try "(XX%)" format
-        pct_match = re.search(r'\((\d+)%\)', message)
+        pct_match = re.search(r"\((\d+)%\)", message)
         if pct_match:
             result["confidence"] = int(pct_match.group(1))
 
     # Extract price
     price_patterns = [
-        r'at\s+(\d+\.?\d*)',
-        r'@\s*(\d+\.?\d*)',
-        r'price[:\s]+(\d+\.?\d*)',
+        r"at\s+(\d+\.?\d*)",
+        r"@\s*(\d+\.?\d*)",
+        r"price[:\s]+(\d+\.?\d*)",
     ]
     for pattern in price_patterns:
         price_match = re.search(pattern, message)
@@ -724,13 +741,17 @@ def parse_trade_alert(message: str) -> dict:
             break
 
     # Extract timeframe
-    tf_match = re.search(r'\b(\d+)\s*(m|min|minute|h|hour|d|day|w|week)\b', msg_lower)
+    tf_match = re.search(r"\b(\d+)\s*(m|min|minute|h|hour|d|day|w|week)\b", msg_lower)
     if tf_match:
         result["timeframe"] = f"{tf_match.group(1)}{tf_match.group(2)[0]}"
 
     # Determine source based on content (only if not already extracted from pipe-delimited format)
     if not result["source"]:
-        if "pb reversal" in msg_lower or result["signal_type"] in ['pin_bar', 'engulfing', 'reversal']:
+        if "pb reversal" in msg_lower or result["signal_type"] in [
+            "pin_bar",
+            "engulfing",
+            "reversal",
+        ]:
             result["source"] = "REV"
         elif result["signal_type"] and result["signal_type"].startswith("level_"):
             result["source"] = "KDL"
@@ -750,10 +771,10 @@ def extract_price_from_message(message: str) -> Optional[float]:
     """
     # Try specific patterns first
     patterns = [
-        r'at\s+(\d+\.?\d*)',
-        r'@\s*(\d+\.?\d*)',
-        r'price[:\s]+(\d+\.?\d*)',
-        r':(\d{4,}\.?\d*)',  # After colon, 4+ digit number
+        r"at\s+(\d+\.?\d*)",
+        r"@\s*(\d+\.?\d*)",
+        r"price[:\s]+(\d+\.?\d*)",
+        r":(\d{4,}\.?\d*)",  # After colon, 4+ digit number
     ]
 
     for pattern in patterns:
@@ -762,7 +783,7 @@ def extract_price_from_message(message: str) -> Optional[float]:
             return float(match.group(1))
 
     # Fallback: find any 4+ digit number that looks like a price
-    numbers = re.findall(r'\b(\d{4,}\.?\d*)\b', message)
+    numbers = re.findall(r"\b(\d{4,}\.?\d*)\b", message)
     if numbers:
         # Return the first reasonable price (between 1000 and 99999)
         for num in numbers:

@@ -6,9 +6,9 @@ with each test isolated via transaction rollback.
 """
 
 import pytest
-from datetime import datetime, timedelta, time
+from datetime import datetime, time
 from decimal import Decimal
-from unittest.mock import Mock, MagicMock
+from unittest.mock import Mock
 
 import pytz
 
@@ -23,9 +23,7 @@ class TestCalcIntrinsic:
         service = OptionPricingService(db_pool=None)
 
         result = service.calc_intrinsic(
-            underlying=Decimal("6050"),
-            strike=Decimal("6000"),
-            option_type="call"
+            underlying=Decimal("6050"), strike=Decimal("6000"), option_type="call"
         )
 
         assert result == Decimal("50")
@@ -35,9 +33,7 @@ class TestCalcIntrinsic:
         service = OptionPricingService(db_pool=None)
 
         result = service.calc_intrinsic(
-            underlying=Decimal("5950"),
-            strike=Decimal("6000"),
-            option_type="call"
+            underlying=Decimal("5950"), strike=Decimal("6000"), option_type="call"
         )
 
         assert result == Decimal("0")
@@ -47,9 +43,7 @@ class TestCalcIntrinsic:
         service = OptionPricingService(db_pool=None)
 
         result = service.calc_intrinsic(
-            underlying=Decimal("6000"),
-            strike=Decimal("6000"),
-            option_type="call"
+            underlying=Decimal("6000"), strike=Decimal("6000"), option_type="call"
         )
 
         assert result == Decimal("0")
@@ -59,9 +53,7 @@ class TestCalcIntrinsic:
         service = OptionPricingService(db_pool=None)
 
         result = service.calc_intrinsic(
-            underlying=Decimal("5950"),
-            strike=Decimal("6000"),
-            option_type="put"
+            underlying=Decimal("5950"), strike=Decimal("6000"), option_type="put"
         )
 
         assert result == Decimal("50")
@@ -71,9 +63,7 @@ class TestCalcIntrinsic:
         service = OptionPricingService(db_pool=None)
 
         result = service.calc_intrinsic(
-            underlying=Decimal("6050"),
-            strike=Decimal("6000"),
-            option_type="put"
+            underlying=Decimal("6050"), strike=Decimal("6000"), option_type="put"
         )
 
         assert result == Decimal("0")
@@ -82,11 +72,7 @@ class TestCalcIntrinsic:
         """Should accept string/float inputs and convert to Decimal."""
         service = OptionPricingService(db_pool=None)
 
-        result = service.calc_intrinsic(
-            underlying="6050.50",
-            strike="6000",
-            option_type="CALL"
-        )
+        result = service.calc_intrinsic(underlying="6050.50", strike="6000", option_type="CALL")
 
         assert result == Decimal("50.50")
 
@@ -101,19 +87,22 @@ class TestGetHistoricalQuote:
 
         # Insert test option quote
         timestamp = datetime.now(pytz.UTC)
-        await db.execute("""
+        await db.execute(
+            """
             INSERT INTO option_quotes (
                 timestamp, option_type, strike, underlying_price,
                 bid, ask, mid, delta, gamma, iv
             )
             VALUES ($1, 'CALL', 6000.00, 6005.00, 3.40, 3.60, 3.50, 0.52, 0.015, 0.25)
-        """, timestamp)
+        """,
+            timestamp,
+        )
 
         quote = await service.get_historical_quote(
             underlying=Decimal("6005"),
             strike=Decimal("6000"),
             option_type="call",
-            timestamp=timestamp
+            timestamp=timestamp,
         )
 
         assert quote is not None
@@ -132,7 +121,7 @@ class TestGetHistoricalQuote:
             underlying=Decimal("6050"),
             strike=Decimal("6000"),
             option_type="call",
-            timestamp=timestamp
+            timestamp=timestamp,
         )
 
         # Should return intrinsic-based fallback
@@ -147,19 +136,22 @@ class TestGetHistoricalQuote:
         service = OptionPricingService(db_pool=db)
 
         timestamp = datetime.now(pytz.UTC)
-        await db.execute("""
+        await db.execute(
+            """
             INSERT INTO option_quotes (
                 timestamp, option_type, strike, underlying_price,
                 bid, ask, mid, delta
             )
             VALUES ($1, 'CALL', 6000.00, 6005.00, 3.00, 4.00, 3.50, 0.50)
-        """, timestamp)
+        """,
+            timestamp,
+        )
 
         quote = await service.get_historical_quote(
             underlying=Decimal("6005"),
             strike=Decimal("6000"),
             option_type="call",
-            timestamp=timestamp
+            timestamp=timestamp,
         )
 
         assert quote.price == Decimal("3.50")  # mid, not (3+4)/2
@@ -170,19 +162,22 @@ class TestGetHistoricalQuote:
         service = OptionPricingService(db_pool=db)
 
         timestamp = datetime.now(pytz.UTC)
-        await db.execute("""
+        await db.execute(
+            """
             INSERT INTO option_quotes (
                 timestamp, option_type, strike, underlying_price,
                 bid, ask, mid, delta
             )
             VALUES ($1, 'CALL', 6000.00, 6005.00, 3.00, 4.00, NULL, 0.50)
-        """, timestamp)
+        """,
+            timestamp,
+        )
 
         quote = await service.get_historical_quote(
             underlying=Decimal("6005"),
             strike=Decimal("6000"),
             option_type="call",
-            timestamp=timestamp
+            timestamp=timestamp,
         )
 
         assert quote.price == Decimal("3.50")  # (3+4)/2
@@ -197,20 +192,23 @@ class TestGetOptionQuote:
         service = OptionPricingService(db_pool=db)
 
         timestamp = datetime.now(pytz.UTC)
-        await db.execute("""
+        await db.execute(
+            """
             INSERT INTO option_quotes (
                 timestamp, option_type, strike, underlying_price,
                 bid, ask, mid, delta
             )
             VALUES ($1, 'CALL', 6000.00, 6005.00, 3.40, 3.60, 3.50, 0.52)
-        """, timestamp)
+        """,
+            timestamp,
+        )
 
         quote = await service.get_option_quote(
             underlying=Decimal("6005"),
             strike=Decimal("6000"),
             option_type="call",
             current_time=time(10, 30),
-            simulation_timestamp=timestamp
+            simulation_timestamp=timestamp,
         )
 
         assert quote.price == Decimal("3.50")
@@ -235,7 +233,7 @@ class TestGetOptionQuote:
             option_type="call",
             current_time=time(10, 30),
             option_symbol="SPX_12345C6000",
-            schwab_client=mock_client
+            schwab_client=mock_client,
         )
 
         assert quote.price == Decimal("3.75")
@@ -251,7 +249,7 @@ class TestGetOptionQuote:
                 underlying=Decimal("6005"),
                 strike=Decimal("6000"),
                 option_type="call",
-                current_time=time(10, 30)
+                current_time=time(10, 30),
             )
 
 
@@ -265,19 +263,22 @@ class TestGetAtmQuote:
 
         timestamp = datetime.now(pytz.UTC)
         # Insert ATM-ish quote (delta near 0.50)
-        await db.execute("""
+        await db.execute(
+            """
             INSERT INTO option_quotes (
                 timestamp, option_type, strike, underlying_price,
                 bid, ask, mid, delta, gamma, iv
             )
             VALUES ($1, 'CALL', 6000.00, 6005.00, 4.00, 4.20, 4.10, 0.51, 0.02, 0.28)
-        """, timestamp)
+        """,
+            timestamp,
+        )
 
         quote, symbol = await service.get_atm_quote(
             underlying=Decimal("6005"),
             direction="bullish",
             current_time=time(10, 30),
-            simulation_timestamp=timestamp
+            simulation_timestamp=timestamp,
         )
 
         assert quote is not None
@@ -305,7 +306,7 @@ class TestGetAtmQuote:
             underlying=Decimal("6005"),
             direction="bullish",
             current_time=time(10, 30),
-            schwab_client=mock_client
+            schwab_client=mock_client,
         )
 
         assert quote is not None
@@ -320,9 +321,7 @@ class TestGetAtmQuote:
 
         with pytest.raises(ValueError, match="No ATM quote available"):
             await service.get_atm_quote(
-                underlying=Decimal("6005"),
-                direction="bullish",
-                current_time=time(10, 30)
+                underlying=Decimal("6005"), direction="bullish", current_time=time(10, 30)
             )
 
 
@@ -332,10 +331,7 @@ class TestIsUsingLiveData:
     def test_returns_true_when_clients_exist(self):
         """Should return True when schwab_clients is not empty."""
         mock_client = Mock()
-        service = OptionPricingService(
-            db_pool=None,
-            schwab_clients={"account1": mock_client}
-        )
+        service = OptionPricingService(db_pool=None, schwab_clients={"account1": mock_client})
 
         assert service.is_using_live_data() is True
 

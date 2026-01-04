@@ -7,13 +7,7 @@ Tests exit condition checking logic for various exit modes:
 - Option price level exits
 """
 
-import pytest
-from core.exit_checker import (
-    check_exit_conditions,
-    check_spx_price_exit,
-    check_option_price_exit,
-    ExitCheckResult
-)
+from core.exit_checker import check_exit_conditions, check_spx_price_exit, check_option_price_exit
 
 
 class TestCheckOptionPriceExit:
@@ -22,27 +16,21 @@ class TestCheckOptionPriceExit:
     def test_returns_target_when_price_at_or_above_target(self):
         """Should return option_price_target when price >= target."""
         result = check_option_price_exit(
-            current_option_price=5.50,
-            stop_loss_option_price=2.00,
-            profit_target_option_price=5.00
+            current_option_price=5.50, stop_loss_option_price=2.00, profit_target_option_price=5.00
         )
         assert result == "option_price_target"
 
     def test_returns_stop_when_price_at_or_below_stop(self):
         """Should return option_price_stop when price <= stop."""
         result = check_option_price_exit(
-            current_option_price=1.50,
-            stop_loss_option_price=2.00,
-            profit_target_option_price=5.00
+            current_option_price=1.50, stop_loss_option_price=2.00, profit_target_option_price=5.00
         )
         assert result == "option_price_stop"
 
     def test_returns_none_when_price_between_stop_and_target(self):
         """Should return None when price is between stop and target."""
         result = check_option_price_exit(
-            current_option_price=3.50,
-            stop_loss_option_price=2.00,
-            profit_target_option_price=5.00
+            current_option_price=3.50, stop_loss_option_price=2.00, profit_target_option_price=5.00
         )
         assert result is None
 
@@ -52,34 +40,28 @@ class TestCheckOptionPriceExit:
         result = check_option_price_exit(
             current_option_price=5.00,
             stop_loss_option_price=5.00,  # Same price
-            profit_target_option_price=5.00
+            profit_target_option_price=5.00,
         )
         assert result == "option_price_target"
 
     def test_handles_none_stop(self):
         """Should work when stop_loss_option_price is None."""
         result = check_option_price_exit(
-            current_option_price=5.00,
-            stop_loss_option_price=None,
-            profit_target_option_price=4.00
+            current_option_price=5.00, stop_loss_option_price=None, profit_target_option_price=4.00
         )
         assert result == "option_price_target"
 
     def test_handles_none_target(self):
         """Should work when profit_target_option_price is None."""
         result = check_option_price_exit(
-            current_option_price=1.00,
-            stop_loss_option_price=2.00,
-            profit_target_option_price=None
+            current_option_price=1.00, stop_loss_option_price=2.00, profit_target_option_price=None
         )
         assert result == "option_price_stop"
 
     def test_returns_none_when_both_none(self):
         """Should return None when both stop and target are None."""
         result = check_option_price_exit(
-            current_option_price=3.00,
-            stop_loss_option_price=None,
-            profit_target_option_price=None
+            current_option_price=3.00, stop_loss_option_price=None, profit_target_option_price=None
         )
         assert result is None
 
@@ -99,7 +81,7 @@ class TestCheckSpxPriceExitCall:
             breakeven_triggered=False,
             breakeven_mode="option_pct",
             spx_breakeven_price=None,
-            mode_config={}
+            mode_config={},
         )
         assert result.should_exit is True
         assert result.exit_reason == "spx_target"
@@ -116,7 +98,7 @@ class TestCheckSpxPriceExitCall:
             breakeven_triggered=False,
             breakeven_mode="option_pct",
             spx_breakeven_price=None,
-            mode_config={}
+            mode_config={},
         )
         assert result.should_exit is True
         assert result.exit_reason == "spx_stop"
@@ -133,7 +115,7 @@ class TestCheckSpxPriceExitCall:
             breakeven_triggered=False,
             breakeven_mode="option_pct",
             spx_breakeven_price=None,
-            mode_config={}
+            mode_config={},
         )
         assert result.should_exit is False
         assert result.exit_reason is None
@@ -154,7 +136,7 @@ class TestCheckSpxPriceExitPut:
             breakeven_triggered=False,
             breakeven_mode="option_pct",
             spx_breakeven_price=None,
-            mode_config={}
+            mode_config={},
         )
         assert result.should_exit is True
         assert result.exit_reason == "spx_target"
@@ -171,7 +153,7 @@ class TestCheckSpxPriceExitPut:
             breakeven_triggered=False,
             breakeven_mode="option_pct",
             spx_breakeven_price=None,
-            mode_config={}
+            mode_config={},
         )
         assert result.should_exit is True
         assert result.exit_reason == "spx_stop"
@@ -188,7 +170,7 @@ class TestCheckSpxPriceExitPut:
             breakeven_triggered=False,
             breakeven_mode="option_pct",
             spx_breakeven_price=None,
-            mode_config={}
+            mode_config={},
         )
         assert result.should_exit is False
 
@@ -198,9 +180,7 @@ class TestCheckSpxPriceExitBreakeven:
 
     def test_triggers_breakeven_on_pnl_threshold(self):
         """Should trigger breakeven when P&L exceeds threshold."""
-        mode_config = {
-            "breakeven": {"enabled": True, "trigger_pct": 25, "lock_pct": 2}
-        }
+        mode_config = {"breakeven": {"enabled": True, "trigger_pct": 25, "lock_pct": 2}}
         result = check_spx_price_exit(
             option_type="call",
             current_spx_price=6020.0,
@@ -211,7 +191,7 @@ class TestCheckSpxPriceExitBreakeven:
             breakeven_triggered=False,
             breakeven_mode="option_pct",
             spx_breakeven_price=None,
-            mode_config=mode_config
+            mode_config=mode_config,
         )
         assert result.breakeven_just_triggered is True
 
@@ -227,7 +207,7 @@ class TestCheckSpxPriceExitBreakeven:
             breakeven_triggered=True,
             breakeven_mode="spx_price",
             spx_breakeven_price=6010.0,
-            mode_config={}
+            mode_config={},
         )
         assert result.should_exit is True
         assert result.exit_reason == "spx_breakeven"
@@ -235,9 +215,7 @@ class TestCheckSpxPriceExitBreakeven:
 
     def test_option_pct_breakeven_exit(self):
         """Should exit on breakeven when P&L drops to lock_pct."""
-        mode_config = {
-            "breakeven": {"enabled": True, "trigger_pct": 25, "lock_pct": 2}
-        }
+        mode_config = {"breakeven": {"enabled": True, "trigger_pct": 25, "lock_pct": 2}}
         result = check_spx_price_exit(
             option_type="call",
             current_spx_price=6020.0,
@@ -248,7 +226,7 @@ class TestCheckSpxPriceExitBreakeven:
             breakeven_triggered=True,
             breakeven_mode="option_pct",
             spx_breakeven_price=None,
-            mode_config=mode_config
+            mode_config=mode_config,
         )
         assert result.should_exit is True
         assert result.exit_reason == "breakeven"
@@ -259,9 +237,7 @@ class TestCheckSpxPriceExitTrailing:
 
     def test_trailing_stop_triggers_when_pullback_exceeds_trail(self):
         """Should trigger trailing stop when P&L drops more than trail_pct from peak."""
-        mode_config = {
-            "trailing": {"enabled": True, "trigger_pct": 30, "trail_pct": 15}
-        }
+        mode_config = {"trailing": {"enabled": True, "trigger_pct": 30, "trail_pct": 15}}
         result = check_spx_price_exit(
             option_type="call",
             current_spx_price=6020.0,
@@ -272,16 +248,14 @@ class TestCheckSpxPriceExitTrailing:
             breakeven_triggered=False,
             breakeven_mode="option_pct",
             spx_breakeven_price=None,
-            mode_config=mode_config
+            mode_config=mode_config,
         )
         assert result.should_exit is True
         assert result.exit_reason == "trailing_stop"
 
     def test_trailing_stop_not_active_below_trigger(self):
         """Should not use trailing stop when peak P&L below trigger."""
-        mode_config = {
-            "trailing": {"enabled": True, "trigger_pct": 30, "trail_pct": 15}
-        }
+        mode_config = {"trailing": {"enabled": True, "trigger_pct": 30, "trail_pct": 15}}
         result = check_spx_price_exit(
             option_type="call",
             current_spx_price=6020.0,
@@ -292,7 +266,7 @@ class TestCheckSpxPriceExitTrailing:
             breakeven_triggered=False,
             breakeven_mode="option_pct",
             spx_breakeven_price=None,
-            mode_config=mode_config
+            mode_config=mode_config,
         )
         assert result.should_exit is False
 
@@ -309,7 +283,7 @@ class TestCheckExitConditions:
             stop_loss=30.0,
             mode_config={},
             breakeven_triggered=False,
-            minutes_to_close=120.0
+            minutes_to_close=120.0,
         )
         assert result.should_exit is True
         assert result.exit_reason == "target"
@@ -323,7 +297,7 @@ class TestCheckExitConditions:
             stop_loss=30.0,
             mode_config={},
             breakeven_triggered=False,
-            minutes_to_close=120.0
+            minutes_to_close=120.0,
         )
         assert result.should_exit is True
         assert result.exit_reason == "stop_loss"
@@ -337,15 +311,13 @@ class TestCheckExitConditions:
             stop_loss=30.0,
             mode_config={},
             breakeven_triggered=False,
-            minutes_to_close=120.0
+            minutes_to_close=120.0,
         )
         assert result.should_exit is False
 
     def test_breakeven_trigger(self):
         """Should trigger breakeven at threshold."""
-        mode_config = {
-            "breakeven": {"enabled": True, "trigger_pct": 25, "lock_pct": 2}
-        }
+        mode_config = {"breakeven": {"enabled": True, "trigger_pct": 25, "lock_pct": 2}}
         result = check_exit_conditions(
             pnl_pct=28.0,
             peak_pnl_pct=28.0,
@@ -353,16 +325,14 @@ class TestCheckExitConditions:
             stop_loss=30.0,
             mode_config=mode_config,
             breakeven_triggered=False,
-            minutes_to_close=120.0
+            minutes_to_close=120.0,
         )
         assert result.breakeven_just_triggered is True
         assert result.should_exit is False  # Not exiting yet
 
     def test_breakeven_stop(self):
         """Should exit at breakeven stop after trigger."""
-        mode_config = {
-            "breakeven": {"enabled": True, "trigger_pct": 25, "lock_pct": 2}
-        }
+        mode_config = {"breakeven": {"enabled": True, "trigger_pct": 25, "lock_pct": 2}}
         result = check_exit_conditions(
             pnl_pct=-3.0,  # Below -lock_pct
             peak_pnl_pct=30.0,
@@ -370,16 +340,14 @@ class TestCheckExitConditions:
             stop_loss=30.0,
             mode_config=mode_config,
             breakeven_triggered=True,
-            minutes_to_close=120.0
+            minutes_to_close=120.0,
         )
         assert result.should_exit is True
         assert result.exit_reason == "breakeven"
 
     def test_trailing_stop(self):
         """Should exit on trailing stop."""
-        mode_config = {
-            "trailing": {"enabled": True, "trigger_pct": 30, "trail_pct": 15}
-        }
+        mode_config = {"trailing": {"enabled": True, "trigger_pct": 30, "trail_pct": 15}}
         result = check_exit_conditions(
             pnl_pct=20.0,  # 25 below peak of 45
             peak_pnl_pct=45.0,
@@ -387,7 +355,7 @@ class TestCheckExitConditions:
             stop_loss=30.0,
             mode_config=mode_config,
             breakeven_triggered=False,
-            minutes_to_close=120.0
+            minutes_to_close=120.0,
         )
         assert result.should_exit is True
         assert result.exit_reason == "trailing_stop"

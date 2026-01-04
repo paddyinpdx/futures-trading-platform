@@ -12,7 +12,7 @@ Usage:
         return await repos.levels.get_current("SPX")
 """
 
-from .base import BaseRepository
+from .base import BaseRepository as BaseRepository  # Re-exported
 from .levels import LevelRepository
 from .zones import ZoneRepository
 from .gaps import GapRepository

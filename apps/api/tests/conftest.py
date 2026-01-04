@@ -13,6 +13,7 @@ Start the server with: docker-compose up
 import os
 import pytest
 import asyncio
+import asyncpg
 from unittest.mock import AsyncMock, MagicMock
 from decimal import Decimal
 from uuid import uuid4
@@ -29,6 +30,7 @@ API_BASE_URL = os.environ.get("KERYX_API_URL", "http://localhost:8000")
 
 # ============= Event Loop =============
 
+
 @pytest.fixture(scope="session")
 def event_loop():
     """Create event loop for async tests."""
@@ -39,6 +41,7 @@ def event_loop():
 
 
 # ============= HTTP Client Fixture =============
+
 
 @pytest.fixture
 async def client():
@@ -58,6 +61,7 @@ async def client():
 
 
 # ============= Mock Fixtures (for unit tests) =============
+
 
 @pytest.fixture
 def mock_db():
@@ -82,6 +86,7 @@ def mock_trading_engine():
 
 
 # ============= Sample Data Fixtures =============
+
 
 @pytest.fixture
 def sample_trade():

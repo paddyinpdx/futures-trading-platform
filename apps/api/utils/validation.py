@@ -20,11 +20,7 @@ def parse_uuid(value: str, field_name: str = "id") -> UUID:
 
 
 def parse_decimal(
-    value: Any,
-    field_name: str,
-    required: bool = True,
-    min_val: float = None,
-    max_val: float = None
+    value: Any, field_name: str, required: bool = True, min_val: float = None, max_val: float = None
 ) -> Optional[Decimal]:
     """
     Parse a value as Decimal with optional range validation.
@@ -47,11 +43,7 @@ def parse_decimal(
 
 
 def parse_float(
-    value: Any,
-    field_name: str,
-    required: bool = True,
-    min_val: float = None,
-    max_val: float = None
+    value: Any, field_name: str, required: bool = True, min_val: float = None, max_val: float = None
 ) -> Optional[float]:
     """
     Parse a value as float with optional range validation.
@@ -74,11 +66,7 @@ def parse_float(
 
 
 def parse_int(
-    value: Any,
-    field_name: str,
-    required: bool = True,
-    min_val: int = None,
-    max_val: int = None
+    value: Any, field_name: str, required: bool = True, min_val: int = None, max_val: int = None
 ) -> Optional[int]:
     """
     Parse a value as int with optional range validation.

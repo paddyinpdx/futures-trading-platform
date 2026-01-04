@@ -14,11 +14,7 @@ from utils.speech import select_voice, select_icons, process_and_broadcast_alert
 
 
 async def trade_monitor_scheduler(
-    config: dict,
-    get_trading_engine,
-    get_schwab_client,
-    get_db_pool,
-    get_kokoro_tts
+    config: dict, get_trading_engine, get_schwab_client, get_db_pool, get_kokoro_tts
 ):
     """
     Check open trades during market hours.
@@ -73,7 +69,10 @@ async def trade_monitor_scheduler(
             triggered = await trading_engine.check_pending_trades("SPX", current_price)
             if triggered:
                 for trade in triggered:
-                    log_info(f"Limit order triggered: {trade['option_type'].upper()} {trade['strike']}", "⚡")
+                    log_info(
+                        f"Limit order triggered: {trade['option_type'].upper()} {trade['strike']}",
+                        "⚡",
+                    )
                     msg = await trading_engine.format_trade_open_for_tts(trade)
                     voice = select_voice(msg)
                     asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, "⚡"))
@@ -96,7 +95,9 @@ async def trade_monitor_scheduler(
                 closed.extend(settled)
 
             if closed:
-                log_info(f"Trade monitor: Checked trades at ${current_price:.2f}, closed {len(closed)}")
+                log_info(
+                    f"Trade monitor: Checked trades at ${current_price:.2f}, closed {len(closed)}"
+                )
 
                 # Announce closed trades
                 for trade in closed:

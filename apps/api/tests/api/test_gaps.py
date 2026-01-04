@@ -87,8 +87,7 @@ class TestGapsAPI:
         month_ago = (datetime.now() - timedelta(days=30)).strftime("%Y-%m-%d")
 
         response = await client.get(
-            "gaps/history",
-            params={"start_date": month_ago, "end_date": today, "limit": 10}
+            "gaps/history", params={"start_date": month_ago, "end_date": today, "limit": 10}
         )
 
         assert response.status_code == 200

@@ -14,9 +14,7 @@ router = APIRouter(prefix="/backtest", tags=["Backtesting"])
 
 @router.get("/available-dates")
 async def get_backtest_available_dates(
-    days: int = 60,
-    db=Depends(get_db),
-    engine=Depends(get_trading_engine)
+    days: int = 60, db=Depends(get_db), engine=Depends(get_trading_engine)
 ):
     """Get dates that have sufficient data for backtesting."""
     return await backtester.get_available_dates(db, engine.tz, days)
@@ -24,10 +22,7 @@ async def get_backtest_available_dates(
 
 @router.post("")
 async def backtest_day(
-    params: dict,
-    db=Depends(get_db),
-    engine=Depends(get_trading_engine),
-    config=Depends(get_config)
+    params: dict, db=Depends(get_db), engine=Depends(get_trading_engine), config=Depends(get_config)
 ):
     """
     Backtest a single day or date range with alternate trading/signal_qualification parameters.

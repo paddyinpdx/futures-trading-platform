@@ -14,10 +14,7 @@ class ZoneRepository(BaseRepository):
     """Repository for FVG zone data access."""
 
     async def get_current_zones(
-        self,
-        ticker: str,
-        start_date: Optional[date] = None,
-        end_date: Optional[date] = None
+        self, ticker: str, start_date: Optional[date] = None, end_date: Optional[date] = None
     ) -> List[dict]:
         """
         Get zones for a given ticker that haven't been invalidated.
@@ -68,11 +65,7 @@ class ZoneRepository(BaseRepository):
         """
         return await self.fetch(query, *params)
 
-    async def get_zones_containing_price(
-        self,
-        ticker: str,
-        price: float
-    ) -> List[dict]:
+    async def get_zones_containing_price(self, ticker: str, price: float) -> List[dict]:
         """
         Get active zones that contain a given price (price is between top and bottom).
         Useful for signal qualification.
@@ -113,7 +106,6 @@ class ZoneRepository(BaseRepository):
             True if zone was found and invalidated
         """
         result = await self.execute(
-            "UPDATE zones SET invalidated_at = NOW() WHERE id = $1",
-            zone_id
+            "UPDATE zones SET invalidated_at = NOW() WHERE id = $1", zone_id
         )
         return result == "UPDATE 1"

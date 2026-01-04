@@ -24,7 +24,7 @@ class AlertRepository(BaseRepository):
         start_date: Optional[date] = None,
         end_date: Optional[date] = None,
         limit: int = 100,
-        offset: int = 0
+        offset: int = 0,
     ) -> List[dict]:
         """
         Get trade alerts with optional date filtering.
@@ -91,7 +91,7 @@ class AlertRepository(BaseRepository):
         start_date: Optional[date] = None,
         end_date: Optional[date] = None,
         limit: int = 100,
-        offset: int = 0
+        offset: int = 0,
     ) -> List[dict]:
         """
         Get level alerts (informational proximity alerts).
@@ -168,11 +168,7 @@ class AlertRepository(BaseRepository):
         """
         return await self.fetch(query, source)
 
-    async def get_skipped_signals(
-        self,
-        limit: int = 100,
-        offset: int = 0
-    ) -> List[dict]:
+    async def get_skipped_signals(self, limit: int = 100, offset: int = 0) -> List[dict]:
         """
         Get signals that were skipped by signal qualification.
 
@@ -245,21 +241,14 @@ class AlertRepository(BaseRepository):
         Returns:
             True if alert was found and updated
         """
-        result = await self.execute(
-            "UPDATE trade_alerts SET traded = TRUE WHERE id = $1",
-            alert_id
-        )
+        result = await self.execute("UPDATE trade_alerts SET traded = TRUE WHERE id = $1", alert_id)
         return result == "UPDATE 1"
 
     # =========================================================================
     # Storage Methods (moved from TradeManager)
     # =========================================================================
 
-    async def store_trade_alert(
-        self,
-        alert: dict,
-        timezone: str = "America/Los_Angeles"
-    ) -> UUID:
+    async def store_trade_alert(self, alert: dict, timezone: str = "America/Los_Angeles") -> UUID:
         """
         Store trade alert (actionable signal) with deduplication.
 
@@ -280,12 +269,13 @@ class AlertRepository(BaseRepository):
         custom_timestamp = None
         if alert.get("timestamp"):
             from datetime import datetime as dt
+
             try:
                 # Try standard fromisoformat first (handles ISO format)
                 ts = alert["timestamp"]
                 # Handle some common variations
-                if ts.endswith('Z'):
-                    ts = ts[:-1] + '+00:00'
+                if ts.endswith("Z"):
+                    ts = ts[:-1] + "+00:00"
                 custom_timestamp = dt.fromisoformat(ts)
                 if custom_timestamp.tzinfo is None:
                     custom_timestamp = tz.localize(custom_timestamp)
@@ -293,7 +283,8 @@ class AlertRepository(BaseRepository):
                 log_debug(f"Failed to parse custom timestamp: {e}")
 
         # Check for recent duplicate (within last 60 seconds)
-        existing = await self.fetchrow("""
+        existing = await self.fetchrow(
+            """
             SELECT id
             FROM trade_alerts
             WHERE ticker = $1
@@ -302,7 +293,11 @@ class AlertRepository(BaseRepository):
             AND created_at > NOW() - INTERVAL '60 seconds'
             ORDER BY created_at DESC
             LIMIT 1
-        """, ticker, price, confidence)
+        """,
+            ticker,
+            price,
+            confidence,
+        )
 
         if existing:
             log_debug(f"Duplicate trade alert detected, using existing ID: {existing['id']}")
@@ -310,7 +305,8 @@ class AlertRepository(BaseRepository):
 
         # No recent duplicate found, insert new trade alert
         if custom_timestamp:
-            row = await self.fetchrow("""
+            row = await self.fetchrow(
+                """
                 INSERT INTO trade_alerts (created_at, ticker, source, direction, confidence, price, message, icons)
                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                 RETURNING id
@@ -322,10 +318,11 @@ class AlertRepository(BaseRepository):
                 confidence,
                 price,
                 message,
-                alert.get("icons")
+                alert.get("icons"),
             )
         else:
-            row = await self.fetchrow("""
+            row = await self.fetchrow(
+                """
                 INSERT INTO trade_alerts (ticker, source, direction, confidence, price, message, icons)
                 VALUES ($1, $2, $3, $4, $5, $6, $7)
                 RETURNING id
@@ -336,7 +333,7 @@ class AlertRepository(BaseRepository):
                 confidence,
                 price,
                 message,
-                alert.get("icons")
+                alert.get("icons"),
             )
         return row["id"]
 
@@ -350,7 +347,7 @@ class AlertRepository(BaseRepository):
         distance: float,
         proximity_type: str,
         message: str,
-        icons: str = None
+        icons: str = None,
     ) -> UUID:
         """
         Store level proximity alert.
@@ -369,7 +366,8 @@ class AlertRepository(BaseRepository):
         Returns:
             UUID of level_alert record
         """
-        row = await self.fetchrow("""
+        row = await self.fetchrow(
+            """
             INSERT INTO level_alerts (
                 ticker, source, level_name, level_price, current_price,
                 distance, proximity_type, message, icons
@@ -385,16 +383,11 @@ class AlertRepository(BaseRepository):
             Decimal(str(distance)),
             proximity_type,
             message,
-            icons
+            icons,
         )
         return row["id"]
 
-    async def store_confidence(
-        self,
-        alert_id: UUID,
-        raw_score: int,
-        qualification_result
-    ) -> UUID:
+    async def store_confidence(self, alert_id: UUID, raw_score: int, qualification_result) -> UUID:
         """
         Store confidence record with raw and qualified scores.
 
@@ -415,22 +408,33 @@ class AlertRepository(BaseRepository):
             "action": qualification_result.action,
             "skip_reason": qualification_result.skip_reason,
             "tags": qualification_result.tags,
-            "stop_loss_pct": float(qualification_result.stop_loss_pct) if qualification_result.stop_loss_pct else None,
-            "profit_target_pct": float(qualification_result.profit_target_pct) if qualification_result.profit_target_pct else None,
+            "stop_loss_pct": float(qualification_result.stop_loss_pct)
+            if qualification_result.stop_loss_pct
+            else None,
+            "profit_target_pct": float(qualification_result.profit_target_pct)
+            if qualification_result.profit_target_pct
+            else None,
             "nearest_support": qualification_result.nearest_support,
             "nearest_resistance": qualification_result.nearest_resistance,
             "confluence_count": qualification_result.confluence_count,
-            "directional_bias": qualification_result.directional_bias
+            "directional_bias": qualification_result.directional_bias,
         }
 
         # Extract flowchart trace if available
         flowchart_trace = qualification_result.flowchart_trace
 
-        row = await self.fetchrow("""
+        row = await self.fetchrow(
+            """
             INSERT INTO trade_alert_confidences (alert_id, raw_score, qualified_score, qualification_details, qualification_trace)
             VALUES ($1, $2, $3, $4, $5)
             RETURNING id
-        """, alert_id, raw_score, qualified_score, json.dumps(details), json.dumps(flowchart_trace) if flowchart_trace else None)
+        """,
+            alert_id,
+            raw_score,
+            qualified_score,
+            json.dumps(details),
+            json.dumps(flowchart_trace) if flowchart_trace else None,
+        )
 
         return row["id"]
 
@@ -443,8 +447,7 @@ class AlertRepository(BaseRepository):
             confidence_id: Confidence record UUID
         """
         await self.execute(
-            "UPDATE trade_alerts SET confidence_id = $1 WHERE id = $2",
-            confidence_id, alert_id
+            "UPDATE trade_alerts SET confidence_id = $1 WHERE id = $2", confidence_id, alert_id
         )
 
     async def get_confidence_score(self, confidence_id: UUID) -> Optional[int]:
@@ -458,8 +461,7 @@ class AlertRepository(BaseRepository):
             Qualified score or None if not found
         """
         row = await self.fetchrow(
-            "SELECT qualified_score FROM trade_alert_confidences WHERE id = $1",
-            confidence_id
+            "SELECT qualified_score FROM trade_alert_confidences WHERE id = $1", confidence_id
         )
         return row["qualified_score"] if row else None
 
@@ -470,7 +472,7 @@ class AlertRepository(BaseRepository):
         price: float,
         source: str = None,
         display_name: str = None,
-        raw_message: str = None
+        raw_message: str = None,
     ) -> None:
         """
         Store a level snapshot only if value changed.
@@ -483,19 +485,31 @@ class AlertRepository(BaseRepository):
             display_name: Display name for UI
             raw_message: Original alert message
         """
-        last = await self.fetchrow("""
+        last = await self.fetchrow(
+            """
             SELECT price FROM levels
             WHERE ticker = $1 AND name = $2
             ORDER BY created_at DESC LIMIT 1
-        """, ticker, name)
+        """,
+            ticker,
+            name,
+        )
 
         if last and float(last["price"]) == price:
             return
 
-        await self.execute("""
+        await self.execute(
+            """
             INSERT INTO levels (ticker, name, price, source, display_name, raw_message)
             VALUES ($1, $2, $3, $4, $5, $6)
-        """, ticker, name, Decimal(str(price)), source, display_name, raw_message)
+        """,
+            ticker,
+            name,
+            Decimal(str(price)),
+            source,
+            display_name,
+            raw_message,
+        )
 
     async def store_zone(
         self,
@@ -504,7 +518,7 @@ class AlertRepository(BaseRepository):
         top: float,
         bottom: float,
         source: str = None,
-        raw_message: str = None
+        raw_message: str = None,
     ) -> None:
         """
         Store a new FVG zone if it doesn't already exist.
@@ -524,21 +538,34 @@ class AlertRepository(BaseRepository):
         else:
             zone_name = zone_type
 
-        existing = await self.fetchrow("""
+        existing = await self.fetchrow(
+            """
             SELECT id FROM zones
             WHERE ticker = $1 AND name = $2
               AND ABS(top_price - $3) < 0.25
               AND ABS(bottom_price - $4) < 0.25
               AND invalidated_at IS NULL
-        """, ticker, zone_name, top, bottom)
+        """,
+            ticker,
+            zone_name,
+            top,
+            bottom,
+        )
 
         if existing:
             return
 
-        await self.execute("""
+        await self.execute(
+            """
             INSERT INTO zones (ticker, name, top_price, bottom_price, raw_message)
             VALUES ($1, $2, $3, $4, $5)
-        """, ticker, zone_name, Decimal(str(top)), Decimal(str(bottom)), raw_message)
+        """,
+            ticker,
+            zone_name,
+            Decimal(str(top)),
+            Decimal(str(bottom)),
+            raw_message,
+        )
 
     async def check_zone_fills(self, ticker: str, price: float) -> List[dict]:
         """
@@ -551,14 +578,18 @@ class AlertRepository(BaseRepository):
         Returns:
             List of filled zone records
         """
-        filled_zones = await self.fetch("""
+        filled_zones = await self.fetch(
+            """
             UPDATE zones
             SET invalidated_at = NOW()
             WHERE ticker = $1
               AND invalidated_at IS NULL
               AND $2 BETWEEN bottom_price AND top_price
             RETURNING *
-        """, ticker, Decimal(str(price)))
+        """,
+            ticker,
+            Decimal(str(price)),
+        )
 
         return [dict(z) for z in filled_zones]
 
@@ -568,7 +599,7 @@ class AlertRepository(BaseRepository):
         distance: float,
         direction: str,
         fill_price: float,
-        raw_message: str = None
+        raw_message: str = None,
     ) -> None:
         """
         Store gap information, clearing any previous unfilled gaps for this ticker.
@@ -581,19 +612,31 @@ class AlertRepository(BaseRepository):
             raw_message: Original alert message
         """
         # Mark any existing unfilled gaps as filled (new RTH day started)
-        await self.execute("""
+        await self.execute(
+            """
             UPDATE gaps
             SET filled_at = NOW()
             WHERE ticker = $1 AND filled_at IS NULL
-        """, ticker)
+        """,
+            ticker,
+        )
 
         # Insert new gap
-        await self.execute("""
+        await self.execute(
+            """
             INSERT INTO gaps (ticker, distance, direction, fill_price, raw_message)
             VALUES ($1, $2, $3, $4, $5)
-        """, ticker, Decimal(str(distance)), direction, Decimal(str(fill_price)), raw_message)
+        """,
+            ticker,
+            Decimal(str(distance)),
+            direction,
+            Decimal(str(fill_price)),
+            raw_message,
+        )
 
-        log_info(f"Gap detected: {ticker} gap {direction} {distance:.2f} pts, fill @ {fill_price:.2f}")
+        log_info(
+            f"Gap detected: {ticker} gap {direction} {distance:.2f} pts, fill @ {fill_price:.2f}"
+        )
 
     async def check_gap_fill(self, ticker: str, price: float) -> List[dict]:
         """
@@ -606,7 +649,8 @@ class AlertRepository(BaseRepository):
         Returns:
             List of filled gap records
         """
-        filled_gaps = await self.fetch("""
+        filled_gaps = await self.fetch(
+            """
             UPDATE gaps
             SET filled_at = NOW()
             WHERE ticker = $1
@@ -616,9 +660,14 @@ class AlertRepository(BaseRepository):
                 (direction = 'down' AND $2 >= fill_price)
               )
             RETURNING *
-        """, ticker, Decimal(str(price)))
+        """,
+            ticker,
+            Decimal(str(price)),
+        )
 
         for gap in filled_gaps:
-            log_info(f"Gap filled: {ticker} {gap['direction']} gap of {gap['distance']:.2f} pts filled @ {price:.2f}")
+            log_info(
+                f"Gap filled: {ticker} {gap['direction']} gap of {gap['distance']:.2f} pts filled @ {price:.2f}"
+            )
 
         return [dict(g) for g in filled_gaps]

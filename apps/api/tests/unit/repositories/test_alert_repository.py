@@ -146,15 +146,23 @@ class TestGetSkippedSignals:
         # Insert alert with skip qualification
         alert_id = uuid4()
         conf_id = uuid4()
-        await db.execute("""
+        await db.execute(
+            """
             INSERT INTO trade_alerts (id, ticker, source, direction, confidence, price, message, confidence_id, created_at)
             VALUES ($1, 'SPX', 'REV', 'bullish', 50, 6000.00, 'Low confidence signal', $2, NOW())
-        """, alert_id, conf_id)
+        """,
+            alert_id,
+            conf_id,
+        )
 
-        await db.execute("""
+        await db.execute(
+            """
             INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score, qualification_details, created_at)
             VALUES ($1, $2, 50, 40, '{"action": "skip", "reason": "Low confidence"}'::jsonb, NOW())
-        """, conf_id, alert_id)
+        """,
+            conf_id,
+            alert_id,
+        )
 
         skipped = await repo.get_skipped_signals()
 
@@ -169,15 +177,23 @@ class TestGetSkippedSignals:
         # Insert alert with trade qualification (not skip)
         alert_id = uuid4()
         conf_id = uuid4()
-        await db.execute("""
+        await db.execute(
+            """
             INSERT INTO trade_alerts (id, ticker, source, direction, confidence, price, message, confidence_id, created_at)
             VALUES ($1, 'SPX', 'REV', 'bullish', 80, 6000.00, 'High confidence', $2, NOW())
-        """, alert_id, conf_id)
+        """,
+            alert_id,
+            conf_id,
+        )
 
-        await db.execute("""
+        await db.execute(
+            """
             INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score, qualification_details, created_at)
             VALUES ($1, $2, 80, 85, '{"action": "trade"}'::jsonb, NOW())
-        """, conf_id, alert_id)
+        """,
+            conf_id,
+            alert_id,
+        )
 
         skipped = await repo.get_skipped_signals()
 
@@ -263,7 +279,7 @@ class TestStoreTradeAlert:
             "confidence": 75,
             "price": 6000.00,
             "message": "Bullish signal",
-            "icons": "🔥"
+            "icons": "🔥",
         }
 
         alert_id = await repo.store_trade_alert(alert)
@@ -286,7 +302,7 @@ class TestStoreTradeAlert:
             "direction": "bullish",
             "confidence": 75,
             "price": 6000.00,
-            "message": "Bullish signal"
+            "message": "Bullish signal",
         }
 
         first_id = await repo.store_trade_alert(alert)
@@ -306,7 +322,7 @@ class TestStoreTradeAlert:
             "confidence": 75,
             "price": 6000.00,
             "message": "Bullish signal",
-            "timestamp": "2025-01-02T10:30:00-08:00"
+            "timestamp": "2025-01-02T10:30:00-08:00",
         }
 
         alert_id = await repo.store_trade_alert(alert)
@@ -332,7 +348,7 @@ class TestStoreLevelAlert:
             distance=5.0,
             proximity_type="near",
             message="Approaching PrevHigh",
-            icons="⚠️"
+            icons="⚠️",
         )
 
         assert alert_id is not None
@@ -351,13 +367,15 @@ class TestStoreConfidence:
         repo = AlertRepository(db)
 
         # First create an alert
-        alert_id = await repo.store_trade_alert({
-            "ticker": "SPX",
-            "source": "REV",
-            "direction": "bullish",
-            "confidence": 75,
-            "price": 6000.00
-        })
+        alert_id = await repo.store_trade_alert(
+            {
+                "ticker": "SPX",
+                "source": "REV",
+                "direction": "bullish",
+                "confidence": 75,
+                "price": 6000.00,
+            }
+        )
 
         # Create a mock qualification result
         class MockQualificationResult:
@@ -393,20 +411,26 @@ class TestLinkAlertToConfidence:
         repo = AlertRepository(db)
 
         # Create alert
-        alert_id = await repo.store_trade_alert({
-            "ticker": "SPX",
-            "source": "REV",
-            "direction": "bullish",
-            "confidence": 75,
-            "price": 6000.00
-        })
+        alert_id = await repo.store_trade_alert(
+            {
+                "ticker": "SPX",
+                "source": "REV",
+                "direction": "bullish",
+                "confidence": 75,
+                "price": 6000.00,
+            }
+        )
 
         # Create confidence record directly
         conf_id = uuid4()
-        await db.execute("""
+        await db.execute(
+            """
             INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score, created_at)
             VALUES ($1, $2, 75, 80, NOW())
-        """, conf_id, alert_id)
+        """,
+            conf_id,
+            alert_id,
+        )
 
         await repo.link_alert_to_confidence(alert_id, conf_id)
 
@@ -423,11 +447,7 @@ class TestStoreLevel:
         repo = AlertRepository(db)
 
         await repo.store_level(
-            ticker="SPX",
-            name="vwap",
-            price=6000.00,
-            source="MA",
-            display_name="VWAP"
+            ticker="SPX", name="vwap", price=6000.00, source="MA", display_name="VWAP"
         )
 
         row = await db.fetchrow("SELECT * FROM levels WHERE ticker = 'SPX' AND name = 'vwap'")
@@ -453,7 +473,9 @@ class TestStoreLevel:
         await repo.store_level(ticker="SPX", name="vwap", price=6000.00)
         await repo.store_level(ticker="SPX", name="vwap", price=6005.00)
 
-        rows = await db.fetch("SELECT * FROM levels WHERE ticker = 'SPX' AND name = 'vwap' ORDER BY created_at")
+        rows = await db.fetch(
+            "SELECT * FROM levels WHERE ticker = 'SPX' AND name = 'vwap' ORDER BY created_at"
+        )
         assert len(rows) == 2
 
 
@@ -465,12 +487,7 @@ class TestStoreZone:
         """Should convert bull_fvg to demand zone."""
         repo = AlertRepository(db)
 
-        await repo.store_zone(
-            ticker="SPX",
-            zone_type="bull_fvg",
-            top=6010.00,
-            bottom=6000.00
-        )
+        await repo.store_zone(ticker="SPX", zone_type="bull_fvg", top=6010.00, bottom=6000.00)
 
         row = await db.fetchrow("SELECT * FROM zones WHERE ticker = 'SPX'")
         assert row["name"] == "demand"
@@ -480,12 +497,7 @@ class TestStoreZone:
         """Should convert bear_fvg to supply zone."""
         repo = AlertRepository(db)
 
-        await repo.store_zone(
-            ticker="SPX",
-            zone_type="bear_fvg",
-            top=6010.00,
-            bottom=6000.00
-        )
+        await repo.store_zone(ticker="SPX", zone_type="bear_fvg", top=6010.00, bottom=6000.00)
 
         row = await db.fetchrow("SELECT * FROM zones WHERE ticker = 'SPX'")
         assert row["name"] == "supply"
@@ -537,12 +549,7 @@ class TestStoreGap:
         """Should store gap information."""
         repo = AlertRepository(db)
 
-        await repo.store_gap(
-            ticker="SPX",
-            distance=15.0,
-            direction="up",
-            fill_price=5990.00
-        )
+        await repo.store_gap(ticker="SPX", distance=15.0, direction="up", fill_price=5990.00)
 
         row = await db.fetchrow("SELECT * FROM gaps WHERE ticker = 'SPX'")
         assert row is not None
