@@ -56,9 +56,7 @@ CREATE TABLE IF NOT EXISTS trade_alerts (
     ticker VARCHAR(10) NOT NULL,
     source VARCHAR(50) NOT NULL,
     direction VARCHAR(10) NOT NULL,
-    confidence INTEGER NOT NULL,
     price NUMERIC(10,2) NOT NULL,
-    confidence_id UUID,
     tv_alert_message TEXT NOT NULL,
     icons VARCHAR(10),
     traded BOOLEAN DEFAULT FALSE
@@ -93,7 +91,7 @@ CREATE TABLE IF NOT EXISTS level_alerts (
 -- Trades table
 CREATE TABLE IF NOT EXISTS trades (
     id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
-    alert_id UUID,
+    trade_alert_confidence_id UUID,
     opened_at TIMESTAMPTZ DEFAULT NOW() NOT NULL,
     ticker VARCHAR(20) NOT NULL,
     direction VARCHAR(10) NOT NULL,
@@ -125,7 +123,6 @@ CREATE TABLE IF NOT EXISTS trades (
     price_source VARCHAR(20) DEFAULT 'live',
     schwab_account VARCHAR(50) NOT NULL,
     config_snapshot JSONB,
-    confidence_id UUID,
     entry_iv NUMERIC(6,3),
     entry_gamma NUMERIC(8,5),
     exit_iv NUMERIC(6,3),

@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict X3rbbuvlfkg7PvgwMpi0oJsDbbHoFcCgkuWajG9Deagigcto1HyLPyGdxQpZs6p
+\restrict LCVq9yoWsvctEv4TLOdUaVmLadYPZVs5h9Nt6LPLJb1fe1WJOMKfLvaM76TJJwH
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -350,14 +350,14 @@ COMMENT ON COLUMN public.trade_alert_confidences.alert_id IS 'References trade_a
 -- Name: COLUMN trade_alert_confidences.raw_score; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trade_alert_confidences.raw_score IS 'Original confidence score from indicator (0-100)';
+COMMENT ON COLUMN public.trade_alert_confidences.raw_score IS 'Original confidence score from TradingView indicator (0-100)';
 
 
 --
 -- Name: COLUMN trade_alert_confidences.qualified_score; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trade_alert_confidences.qualified_score IS 'Confidence after signal qualification/enrichment (0-100)';
+COMMENT ON COLUMN public.trade_alert_confidences.qualified_score IS 'Confidence after signal qualification/enrichment (0-100) - used for trade decisions';
 
 
 --
@@ -384,9 +384,7 @@ CREATE TABLE public.trade_alerts (
     ticker character varying(10) NOT NULL,
     source character varying(50) NOT NULL,
     direction character varying(10) NOT NULL,
-    confidence integer NOT NULL,
     price numeric(10,2) NOT NULL,
-    confidence_id uuid,
     tv_alert_message text NOT NULL,
     icons character varying(10),
     traded boolean DEFAULT false
@@ -403,20 +401,6 @@ COMMENT ON TABLE public.trade_alerts IS 'Actionable trade signals from indicator
 
 
 --
--- Name: COLUMN trade_alerts.confidence; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trade_alerts.confidence IS 'Raw confidence score before qualification';
-
-
---
--- Name: COLUMN trade_alerts.confidence_id; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trade_alerts.confidence_id IS 'Links to signal qualification result in confidences table';
-
-
---
 -- Name: COLUMN trade_alerts.traded; Type: COMMENT; Schema: public; Owner: keryx
 --
 
@@ -429,7 +413,6 @@ COMMENT ON COLUMN public.trade_alerts.traded IS 'Whether this alert triggered a 
 
 CREATE TABLE public.trades (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    alert_id uuid,
     opened_at timestamp with time zone DEFAULT now() NOT NULL,
     ticker character varying(20) NOT NULL,
     direction character varying(10) NOT NULL,
@@ -470,7 +453,7 @@ CREATE TABLE public.trades (
     spx_stop_loss numeric(10,2),
     breakeven_mode character varying(20) DEFAULT 'option_pct'::character varying,
     spx_breakeven_price numeric(10,2),
-    confidence_id uuid,
+    trade_alert_confidence_id uuid,
     outcome character varying(20),
     outcome_pnl_pct numeric(10,2),
     outcome_reason text,
@@ -494,13 +477,6 @@ CREATE TABLE public.trades (
 
 
 ALTER TABLE public.trades OWNER TO keryx;
-
---
--- Name: COLUMN trades.alert_id; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.alert_id IS 'References trade_alerts table (source signal for this trade)';
-
 
 --
 -- Name: COLUMN trades.profit_target_pct; Type: COMMENT; Schema: public; Owner: keryx
@@ -573,10 +549,10 @@ COMMENT ON COLUMN public.trades.spx_breakeven_price IS 'SPX price for breakeven 
 
 
 --
--- Name: COLUMN trades.confidence_id; Type: COMMENT; Schema: public; Owner: keryx
+-- Name: COLUMN trades.trade_alert_confidence_id; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trades.confidence_id IS 'Reference to confidence record (replaces confidence and original_confidence columns)';
+COMMENT ON COLUMN public.trades.trade_alert_confidence_id IS 'FK to trade_alert_confidences - NULL for manual trades (check manual flag)';
 
 
 --
@@ -1085,13 +1061,6 @@ CREATE INDEX idx_trade_alert_confidences_trace ON public.trade_alert_confidences
 
 
 --
--- Name: idx_trade_alerts_confidence; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_trade_alerts_confidence ON public.trade_alerts USING btree (confidence_id);
-
-
---
 -- Name: idx_trade_alerts_ticker_time; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1130,7 +1099,7 @@ CREATE INDEX idx_trades_conditions_score ON public.trades USING btree (entry_con
 -- Name: idx_trades_confidence_id; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE INDEX idx_trades_confidence_id ON public.trades USING btree (confidence_id);
+CREATE INDEX idx_trades_confidence_id ON public.trades USING btree (trade_alert_confidence_id);
 
 
 --
@@ -1219,32 +1188,16 @@ ALTER TABLE ONLY public.trade_alert_confidences
 
 
 --
--- Name: trade_alerts trade_alerts_confidence_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
---
-
-ALTER TABLE ONLY public.trade_alerts
-    ADD CONSTRAINT trade_alerts_confidence_id_fkey FOREIGN KEY (confidence_id) REFERENCES public.trade_alert_confidences(id);
-
-
---
--- Name: trades trades_alert_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
---
-
-ALTER TABLE ONLY public.trades
-    ADD CONSTRAINT trades_alert_id_fkey FOREIGN KEY (alert_id) REFERENCES public.trade_alerts(id) ON DELETE CASCADE;
-
-
---
 -- Name: trades trades_confidence_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
 --
 
 ALTER TABLE ONLY public.trades
-    ADD CONSTRAINT trades_confidence_id_fkey FOREIGN KEY (confidence_id) REFERENCES public.trade_alert_confidences(id);
+    ADD CONSTRAINT trades_confidence_id_fkey FOREIGN KEY (trade_alert_confidence_id) REFERENCES public.trade_alert_confidences(id);
 
 
 --
 -- PostgreSQL database dump complete
 --
 
-\unrestrict X3rbbuvlfkg7PvgwMpi0oJsDbbHoFcCgkuWajG9Deagigcto1HyLPyGdxQpZs6p
+\unrestrict LCVq9yoWsvctEv4TLOdUaVmLadYPZVs5h9Nt6LPLJb1fe1WJOMKfLvaM76TJJwH
 

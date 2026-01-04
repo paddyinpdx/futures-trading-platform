@@ -93,7 +93,7 @@ def sample_trade():
     """Sample trade record for testing."""
     return {
         "id": uuid4(),
-        "alert_id": uuid4(),
+        "trade_alert_confidence_id": uuid4(),
         "ticker": "SPX",
         "schwab_account": "Demo",
         "direction": "bullish",
@@ -197,30 +197,43 @@ class TestDataHelper:
         """Create a test trade and return its ID."""
         trade_id = uuid4()
         alert_id = uuid4()
+        confidence_id = uuid4()
 
-        # First create a minimal alert (trades require an alert_id)
+        # First create a minimal alert
         await self.pool.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, confidence, price, tv_alert_message, traded)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message, traded)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
             """,
             alert_id,
             ticker,
             "TEST",
             direction,
-            75,
             Decimal(str(entry_price)),
             f"TEST|{ticker}|{direction}|Test Signal|{entry_price}",
             True,
         )
         self._created_alerts.append(alert_id)
 
+        # Create confidence record (trades link to alerts via confidence)
+        await self.pool.execute(
+            """
+            INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score, qualification_details)
+            VALUES ($1, $2, $3, $4, $5)
+            """,
+            confidence_id,
+            alert_id,
+            75,
+            75,
+            '{"tags": [], "action": "trade"}',
+        )
+
         # Create the trade
         option_type = "call" if direction == "bullish" else "put"
         await self.pool.execute(
             """
             INSERT INTO trades (
-                id, alert_id, ticker, schwab_account, direction, option_type,
+                id, trade_alert_confidence_id, ticker, schwab_account, direction, option_type,
                 strike, entry_price, entry_option_price, entry_delta,
                 profit_target_pct, stop_loss_pct, status, management_mode,
                 peak_pnl_pct, max_drawdown_pct, breakeven_triggered, price_source
@@ -232,7 +245,7 @@ class TestDataHelper:
             )
             """,
             trade_id,
-            alert_id,
+            confidence_id,
             ticker,
             "Demo",
             direction,
@@ -265,19 +278,34 @@ class TestDataHelper:
         alert_id = uuid4()
         await self.pool.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, confidence, price, tv_alert_message, traded)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message, traded)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
             """,
             alert_id,
             ticker,
             "TEST",
             direction,
-            confidence,
             Decimal(str(price)),
             f"TEST|{ticker}|{direction}|Test Signal ({confidence}%)|{price}",
             traded,
         )
         self._created_alerts.append(alert_id)
+
+        # Also create a confidence record if confidence is provided
+        if confidence > 0:
+            confidence_id = uuid4()
+            await self.pool.execute(
+                """
+                INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score, qualification_details)
+                VALUES ($1, $2, $3, $4, $5)
+                """,
+                confidence_id,
+                alert_id,
+                confidence,
+                confidence,
+                '{"tags": [], "action": "trade"}',
+            )
+
         return str(alert_id)
 
     async def cleanup(self):

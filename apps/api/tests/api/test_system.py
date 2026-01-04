@@ -153,18 +153,6 @@ class TestFlowchartsAPI:
         data = response.json()
         assert "error" in data
 
-    @pytest.mark.asyncio
-    async def test_get_confidence_flowchart_nonexistent(self, client):
-        """GET confidences/{id}/flowchart - nonexistent confidence"""
-        from uuid import uuid4
-
-        fake_id = str(uuid4())
-        response = await client.get(f"confidences/{fake_id}/flowchart")
-
-        assert response.status_code == 200  # Returns error in body
-        data = response.json()
-        assert "error" in data
-
 
 class TestDataAPI:
     """Tests for data endpoints."""

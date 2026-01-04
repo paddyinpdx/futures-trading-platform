@@ -42,7 +42,7 @@ class TradeRepository(BaseRepository):
                 c.qualified_score,
                 c.qualification_details
             FROM trades t
-            LEFT JOIN trade_alert_confidences c ON t.confidence_id = c.id
+            LEFT JOIN trade_alert_confidences c ON t.trade_alert_confidence_id = c.id
             WHERE t.status = 'open'
             ORDER BY t.opened_at DESC
         """
@@ -62,7 +62,7 @@ class TradeRepository(BaseRepository):
                 c.qualified_score,
                 c.qualification_details
             FROM trades t
-            LEFT JOIN trade_alert_confidences c ON t.confidence_id = c.id
+            LEFT JOIN trade_alert_confidences c ON t.trade_alert_confidence_id = c.id
             WHERE t.status = 'pending'
             ORDER BY t.opened_at DESC
         """
@@ -91,7 +91,7 @@ class TradeRepository(BaseRepository):
                 t.target_mode, t.spx_profit_target, t.spx_stop_loss, t.breakeven_mode, t.spx_breakeven_price,
                 c.raw_score, c.qualified_score, c.qualification_details
             FROM trades t
-            LEFT JOIN trade_alert_confidences c ON t.confidence_id = c.id
+            LEFT JOIN trade_alert_confidences c ON t.trade_alert_confidence_id = c.id
             WHERE t.status = 'closed'
             AND t.closed_at >= $1
             ORDER BY t.closed_at DESC
@@ -121,7 +121,7 @@ class TradeRepository(BaseRepository):
                 t.peak_pnl_pct, t.max_drawdown_pct, t.price_source,
                 c.raw_score, c.qualified_score, c.qualification_details
             FROM trades t
-            LEFT JOIN trade_alert_confidences c ON t.confidence_id = c.id
+            LEFT JOIN trade_alert_confidences c ON t.trade_alert_confidence_id = c.id
             WHERE t.status = 'closed'
             AND t.closed_at >= $1
             AND t.closed_at <= $2
@@ -311,19 +311,6 @@ class TradeRepository(BaseRepository):
         """
         return await self.fetchrow(query, mode, trade_id)
 
-    async def check_trade_exists_for_alert(self, alert_id: UUID) -> Optional[dict]:
-        """
-        Check if a trade already exists for an alert.
-
-        Args:
-            alert_id: The alert UUID
-
-        Returns:
-            Trade dict with id if exists, None otherwise
-        """
-        query = "SELECT id FROM trades WHERE alert_id = $1"
-        return await self.fetchrow(query, alert_id)
-
     # =========================================================================
     # Trade Monitoring Updates (moved from TradeManager)
     # =========================================================================
@@ -349,7 +336,7 @@ class TradeRepository(BaseRepository):
                 c.qualified_score,
                 c.qualification_details
             FROM trades t
-            LEFT JOIN trade_alert_confidences c ON t.confidence_id = c.id
+            LEFT JOIN trade_alert_confidences c ON t.trade_alert_confidence_id = c.id
             WHERE t.status = 'open'
         """
 
@@ -455,10 +442,10 @@ class TradeRepository(BaseRepository):
 
         Args:
             trade_data: Dict with trade fields:
-                - alert_id, ticker, schwab_account, direction, entry_price
+                - ticker, schwab_account, direction, entry_price
                 - option_type, strike, entry_option_price, entry_delta
                 - profit_target_pct, stop_loss_pct, management_mode
-                - And optional: confidence_id, entry_iv, entry_gamma, option_symbol,
+                - And optional: trade_alert_confidence_id, entry_iv, entry_gamma, option_symbol,
                   entry_order_id, live, tags, price_source, config_snapshot,
                   target_mode, spx_profit_target, spx_stop_loss, breakeven_mode,
                   spx_breakeven_price, manual, entry_time_value
@@ -469,29 +456,28 @@ class TradeRepository(BaseRepository):
         trade = await self.fetchrow(
             """
             INSERT INTO trades (
-                alert_id, ticker, schwab_account, direction, entry_price,
-                confidence_id, manual, option_type, strike, entry_option_price,
+                ticker, schwab_account, direction, entry_price,
+                trade_alert_confidence_id, manual, option_type, strike, entry_option_price,
                 entry_delta, entry_time_value, entry_iv, entry_gamma,
                 profit_target_pct, stop_loss_pct, management_mode,
                 option_symbol, entry_order_id, live, tags, price_source,
                 config_snapshot, target_mode, spx_profit_target, spx_stop_loss,
                 breakeven_mode, spx_breakeven_price, status
             ) VALUES (
-                $1, $2, $3, $4, $5,
-                $6, $7, $8, $9, $10,
-                $11, $12, $13, $14,
-                $15, $16, $17,
-                $18, $19, $20, $21, $22,
-                $23, $24, $25, $26,
-                $27, $28, 'open'
+                $1, $2, $3, $4,
+                $5, $6, $7, $8, $9,
+                $10, $11, $12, $13,
+                $14, $15, $16,
+                $17, $18, $19, $20, $21,
+                $22, $23, $24, $25,
+                $26, $27, 'open'
             ) RETURNING *
         """,
-            trade_data.get("alert_id"),
             trade_data.get("ticker"),
             trade_data.get("schwab_account"),
             trade_data.get("direction"),
             trade_data.get("entry_price"),
-            trade_data.get("confidence_id"),
+            trade_data.get("trade_alert_confidence_id"),
             trade_data.get("manual", False),
             trade_data.get("option_type"),
             trade_data.get("strike"),
@@ -523,7 +509,7 @@ class TradeRepository(BaseRepository):
 
         Args:
             trade_data: Dict with trade fields:
-                - alert_id, confidence_id, ticker, direction, option_type
+                - trade_alert_confidence_id, ticker, direction, option_type
                 - entry_price (limit price), entry_price_mode, limit_price
                 - schwab_account, target_mode, breakeven_mode
                 - And optional: spx_profit_target, spx_stop_loss, spx_breakeven_price
@@ -534,23 +520,22 @@ class TradeRepository(BaseRepository):
         trade_id = await self.fetchval(
             """
             INSERT INTO trades (
-                alert_id, confidence_id, ticker, direction, option_type,
+                trade_alert_confidence_id, ticker, direction, option_type,
                 entry_price, strike, entry_option_price,
                 status, entry_price_mode, limit_price,
                 schwab_account, target_mode, breakeven_mode,
                 spx_profit_target, spx_stop_loss, spx_breakeven_price,
                 profit_target_pct, stop_loss_pct
             ) VALUES (
-                $1, $2, $3, $4, $5,
-                $6, $7, $8,
-                'pending', $9, $10,
-                $11, $12, $13,
-                $14, $15, $16,
+                $1, $2, $3, $4,
+                $5, $6, $7,
+                'pending', $8, $9,
+                $10, $11, $12,
+                $13, $14, $15,
                 NULL, NULL
             ) RETURNING id
         """,
-            trade_data.get("alert_id"),
-            trade_data.get("confidence_id"),
+            trade_data.get("trade_alert_confidence_id"),
             trade_data.get("ticker"),
             trade_data.get("direction"),
             trade_data.get("option_type"),
@@ -620,6 +605,28 @@ class TradeRepository(BaseRepository):
             trade_id,
         )
         return dict(updated) if updated else None
+
+    async def get_trade_by_alert_id(self, alert_id: UUID) -> Optional[dict]:
+        """
+        Get a trade by alert ID (via confidence record).
+
+        This looks up the trade by joining through the confidence record
+        since trades no longer have a direct alert_id column.
+
+        Args:
+            alert_id: The alert UUID
+
+        Returns:
+            Trade dict or None if not found
+        """
+        query = """
+            SELECT t.*
+            FROM trades t
+            JOIN trade_alert_confidences c ON t.trade_alert_confidence_id = c.id
+            WHERE c.alert_id = $1
+            LIMIT 1
+        """
+        return await self.fetchrow(query, alert_id)
 
     async def update_pending_trade_fields(self, trade_id: UUID, updates: dict) -> Optional[dict]:
         """

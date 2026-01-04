@@ -293,8 +293,8 @@ async def open_trade_from_alert(
     if not alert:
         return {"error": "Alert not found"}
 
-    # Check if trade already exists for this alert
-    existing = await repos.trades.check_trade_exists_for_alert(alert_uuid)
+    # Check if trade already exists for this alert (via confidence record)
+    existing = await repos.trades.get_trade_by_alert_id(alert_uuid)
 
     if existing:
         return {"error": "Trade already exists for this alert", "trade_id": str(existing["id"])}

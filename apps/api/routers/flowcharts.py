@@ -1,7 +1,7 @@
 """
 Flowcharts Router
 
-Handles signal qualification flowchart generation for alerts and confidence records.
+Handles signal qualification flowchart generation for trade alerts.
 """
 
 import json
@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends
 from utils.dependencies import get_db, get_trading_engine, get_price_cache
 from utils.logger import log_info
 
-router = APIRouter(tags=["Flowcharts"])
+router = APIRouter(prefix="/alerts", tags=["Alerts"])
 
 
 def _generate_mermaid_flowchart(trace: dict) -> dict:
@@ -172,8 +172,12 @@ async def _regenerate_trace(db, engine, price_cache: dict, row: dict) -> dict:
     return qualification_result.flowchart_trace
 
 
-@router.get("/alerts/{alert_id}/flowchart")
-async def get_alert_flowchart(
+@router.get(
+    "/{alert_id}/flowchart",
+    summary="Get Trade Alert Confidence Flowchart",
+    description="Get signal qualification flowchart showing how confidence was adjusted for a trade alert.",
+)
+async def get_alert_confidence_flowchart(
     alert_id: str,
     format: str = "json",
     db=Depends(get_db),
@@ -181,14 +185,17 @@ async def get_alert_flowchart(
     price_cache=Depends(get_price_cache),
 ):
     """
-    Get signal qualification flowchart for an alert.
+    Get signal qualification flowchart for a trade alert.
+
+    Shows how the raw confidence score was adjusted through the qualification
+    process based on proximity to levels, market conditions, and other factors.
 
     Args:
-        alert_id: UUID of the alert
+        alert_id: UUID of the trade alert
         format: Output format - "json" (default) or "mermaid"
 
     Returns:
-        Flowchart data in requested format
+        Flowchart data in requested format with confidence scores and adjustments
     """
     try:
         alert_uuid = UUID(alert_id)
@@ -250,93 +257,6 @@ async def get_alert_flowchart(
         return {
             "format": "json",
             "alert_id": alert_id,
-            "ticker": row["ticker"],
-            "direction": row["direction"],
-            "raw_score": row["raw_score"],
-            "qualified_score": row["qualified_score"],
-            "flowchart": trace,
-            "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
-        }
-
-
-@router.get("/confidences/{confidence_id}/flowchart")
-async def get_confidence_flowchart(
-    confidence_id: str,
-    format: str = "json",
-    db=Depends(get_db),
-    engine=Depends(get_trading_engine),
-    price_cache=Depends(get_price_cache),
-):
-    """
-    Get signal qualification flowchart for a confidence record.
-
-    Args:
-        confidence_id: UUID of the confidence record
-        format: Output format - "json" (default) or "mermaid"
-
-    Returns:
-        Flowchart data in requested format
-    """
-    try:
-        confidence_uuid = UUID(confidence_id)
-    except ValueError:
-        return {"error": "Invalid confidence_id format"}
-
-    # Fetch confidence record with flowchart trace
-    row = await db.fetchrow(
-        """
-        SELECT
-            c.*,
-            a.ticker,
-            a.direction,
-            a.tv_alert_message,
-            a.price,
-            a.created_at
-        FROM trade_alert_confidences c
-        JOIN trade_alerts a ON c.alert_id = a.id
-        WHERE c.id = $1
-    """,
-        confidence_uuid,
-    )
-
-    if not row:
-        return {"error": "Confidence record not found"}
-
-    trace = row["qualification_trace"]
-
-    # Parse JSON string if needed
-    if isinstance(trace, str):
-        trace = json.loads(trace)
-
-    # If trace is missing, regenerate it from historical data
-    if not trace:
-        log_info(f"Regenerating qualification trace for confidence {confidence_id}")
-
-        trace = await _regenerate_trace(db, engine, price_cache, row)
-
-        if not trace:
-            return {"error": "Failed to regenerate flowchart trace"}
-
-        # Save regenerated trace back to database
-        await db.execute(
-            """
-            UPDATE trade_alert_confidences
-            SET qualification_trace = $1
-            WHERE id = $2
-        """,
-            json.dumps(trace),
-            confidence_uuid,
-        )
-
-        log_info(f"Successfully regenerated and saved trace for confidence {confidence_id}")
-
-    if format == "mermaid":
-        return _generate_mermaid_flowchart(trace)
-    else:
-        # Return JSON format
-        return {
-            "format": "json",
-            "confidence_id": confidence_id,
             "ticker": row["ticker"],
             "direction": row["direction"],
             "raw_score": row["raw_score"],

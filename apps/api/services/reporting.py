@@ -205,21 +205,21 @@ class ReportingService:
 
         Args:
             trade: Trade dict with keys: option_type, strike, entry_option_price,
-                   management_mode, confidence_id
+                   management_mode, trade_alert_confidence_id
 
         Returns:
             TTS-friendly string
         """
         mode = trade.get("management_mode", self.default_mode)
 
-        # Fetch confidence if this trade has a confidence_id
+        # Fetch confidence if this trade has a trade_alert_confidence_id
         confidence_text = ""
-        if trade.get("confidence_id"):
+        if trade.get("trade_alert_confidence_id"):
             confidence_row = await self.db.fetchrow(
                 """
                 SELECT qualified_score FROM trade_alert_confidences WHERE id = $1
             """,
-                trade["confidence_id"],
+                trade["trade_alert_confidence_id"],
             )
             if confidence_row:
                 confidence_text = f"Confidence {confidence_row['qualified_score']}. "

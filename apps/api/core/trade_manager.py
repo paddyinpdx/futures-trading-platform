@@ -463,13 +463,10 @@ class TradeManager:
                 get_price_func=get_price_func,
             )
 
-            # Store confidence record
+            # Store confidence record (linked to alert via alert_id in the record)
             confidence_id = await self.store_confidence(
                 alert_id, raw_confidence, qualification_result
             )
-
-            # Link trade_alert to confidence_id
-            await self.alert_repo.link_alert_to_confidence(alert_id, confidence_id)
 
             # Check if qualifier says skip
             if qualification_result.action == "skip":
@@ -617,8 +614,7 @@ class TradeManager:
         # Create pending trade via repository
         trade = await self.trade_repo.create_pending_trade(
             {
-                "alert_id": alert_id,
-                "confidence_id": confidence_id,
+                "trade_alert_confidence_id": confidence_id,
                 "ticker": ticker,
                 "direction": direction,
                 "option_type": option_type,
@@ -852,12 +848,11 @@ class TradeManager:
         # Create trade via repository
         trade = await self.trade_repo.create_trade(
             {
-                "alert_id": alert_id,
                 "ticker": ticker,
                 "schwab_account": account_name,
                 "direction": trade_direction,
                 "entry_price": entry_price,
-                "confidence_id": confidence_id,
+                "trade_alert_confidence_id": confidence_id,
                 "manual": is_manual,
                 "option_type": option_type,
                 "strike": quote.strike,
@@ -1102,14 +1097,26 @@ class TradeManager:
                 await self.trade_repo.delete_pending_trade(pending["id"])
 
                 # Open the actual trade with current price
+                # Get alert_id from confidence record if available
+                confidence_id = pending.get("trade_alert_confidence_id")
+                alert_id = None
+                if confidence_id:
+                    async with self.db.acquire() as conn:
+                        row = await conn.fetchrow(
+                            "SELECT alert_id FROM trade_alert_confidences WHERE id = $1",
+                            confidence_id,
+                        )
+                        if row:
+                            alert_id = row["alert_id"]
+
                 trade = await self.open_trade(
-                    pending["alert_id"],
+                    alert_id,
                     {
                         "ticker": ticker,
                         "direction": direction,
                         "price": current_price,
                     },
-                    confidence_id=pending.get("confidence_id"),
+                    confidence_id=confidence_id,
                     account_name=pending.get("schwab_account"),
                     ticker=ticker,
                     target_mode=pending.get("target_mode"),

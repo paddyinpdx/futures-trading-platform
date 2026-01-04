@@ -257,13 +257,15 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
     else:
         signals = await db_pool.fetch(
             """
-            SELECT id, ticker, direction, confidence, price,
-                   source, tv_alert_message, created_at as timestamp
-            FROM trade_alerts
-            WHERE ticker = 'SPX'
-              AND DATE(created_at AT TIME ZONE $1) = $2
-              AND direction IS NOT NULL
-            ORDER BY created_at
+            SELECT a.id, a.ticker, a.direction, a.price,
+                   a.source, a.tv_alert_message, a.created_at as timestamp,
+                   COALESCE(c.raw_score, 50) as confidence
+            FROM trade_alerts a
+            LEFT JOIN trade_alert_confidences c ON c.alert_id = a.id
+            WHERE a.ticker = 'SPX'
+              AND DATE(a.created_at AT TIME ZONE $1) = $2
+              AND a.direction IS NOT NULL
+            ORDER BY a.created_at
         """,
             str(tz),
             backtest_date,
@@ -903,8 +905,7 @@ async def _persist_confidences(db_pool, qualification_results: list) -> int:
         existing = await db_pool.fetchrow(
             """
             SELECT c.id FROM trade_alert_confidences c
-            JOIN trade_alerts a ON a.confidence_id = c.id
-            WHERE a.id = $1
+            WHERE c.alert_id = $1
         """,
             qr["signal_id"],
         )
@@ -923,25 +924,16 @@ async def _persist_confidences(db_pool, qualification_results: list) -> int:
                 existing["id"],
             )
         else:
-            row = await db_pool.fetchrow(
+            await db_pool.execute(
                 """
                 INSERT INTO trade_alert_confidences (alert_id, raw_score, qualified_score, qualification_details, qualification_trace)
                 VALUES ($1, $2, $3, $4, $5)
-                RETURNING id
             """,
                 qr["signal_id"],
                 qr["raw_confidence"],
                 qr["qualified_confidence"],
                 json.dumps(details),
                 json.dumps(flowchart_trace) if flowchart_trace else None,
-            )
-
-            await db_pool.execute(
-                """
-                UPDATE trade_alerts SET confidence_id = $1 WHERE id = $2
-            """,
-                row["id"],
-                qr["signal_id"],
             )
 
         count += 1
@@ -976,18 +968,19 @@ async def _persist_trades(
         entry_time = datetime.fromisoformat(trade["entry_time"])
         exit_time = datetime.fromisoformat(trade["exit_time"]) if trade.get("exit_time") else None
 
-        confidence_id = None
+        # Get confidence_id from trade_alert_confidences table
+        trade_alert_confidence_id = None
         if alert_id:
             conf_row = await db_pool.fetchrow(
-                "SELECT confidence_id FROM trade_alerts WHERE id = $1", alert_id
+                "SELECT id FROM trade_alert_confidences WHERE alert_id = $1", alert_id
             )
             if conf_row:
-                confidence_id = conf_row["confidence_id"]
+                trade_alert_confidence_id = conf_row["id"]
 
         await db_pool.execute(
             """
             INSERT INTO trades (
-                alert_id, confidence_id, ticker, schwab_account, direction, option_type, strike,
+                trade_alert_confidence_id, ticker, schwab_account, direction, option_type, strike,
                 entry_price, entry_option_price,
                 entry_delta, entry_iv, entry_gamma,
                 exit_price, exit_option_price, exit_reason,
@@ -995,10 +988,9 @@ async def _persist_trades(
                 opened_at, closed_at,
                 profit_target_pct, stop_loss_pct, management_mode,
                 status, tags, price_source
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
         """,
-            alert_id,
-            confidence_id,
+            trade_alert_confidence_id,
             "SPX",
             "Backtest",
             trade["direction"],

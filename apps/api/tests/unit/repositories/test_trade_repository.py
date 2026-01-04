@@ -359,29 +359,51 @@ class TestUpdateTradeMode:
         assert updated["management_mode"] == "runner"
 
 
-class TestCheckTradeExistsForAlert:
-    """Tests for check_trade_exists_for_alert method."""
+class TestGetTradeByAlertId:
+    """Tests for get_trade_by_alert_id method."""
 
     @pytest.mark.asyncio
     async def test_returns_trade_when_exists(self, db):
-        """Should return trade ID when alert has a trade."""
+        """Should return trade when alert has a trade via confidence."""
         repo = TradeRepository(db)
 
         alert_id = uuid4()
+        confidence_id = uuid4()
         trade_id = uuid4()
+
+        # Create alert first
+        await db.execute(
+            """
+            INSERT INTO trade_alerts (id, tv_alert_message, direction, ticker, source, price)
+            VALUES ($1, 'Test alert', 'bullish', 'SPX', 'test', 6000.00)
+        """,
+            alert_id,
+        )
+
+        # Create confidence record
+        await db.execute(
+            """
+            INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score)
+            VALUES ($1, $2, 75, 80)
+        """,
+            confidence_id,
+            alert_id,
+        )
+
+        # Create trade linked to confidence
         await db.execute(
             """
             INSERT INTO trades (
-                id, alert_id, ticker, schwab_account, direction, option_type, strike,
+                id, trade_alert_confidence_id, ticker, schwab_account, direction, option_type, strike,
                 entry_price, entry_option_price, status, opened_at
             )
             VALUES ($1, $2, 'SPX', 'Demo', 'bullish', 'call', 6000.00, 5995.00, 3.50, 'open', NOW())
         """,
             trade_id,
-            alert_id,
+            confidence_id,
         )
 
-        result = await repo.check_trade_exists_for_alert(alert_id)
+        result = await repo.get_trade_by_alert_id(alert_id)
 
         assert result is not None
         assert result["id"] == trade_id
@@ -391,7 +413,7 @@ class TestCheckTradeExistsForAlert:
         """Should return None when alert has no trade."""
         repo = TradeRepository(db)
 
-        result = await repo.check_trade_exists_for_alert(uuid4())
+        result = await repo.get_trade_by_alert_id(uuid4())
 
         assert result is None
 
@@ -627,12 +649,12 @@ class TestCreateTrade:
         """Should create a trade with all optional fields."""
         repo = TradeRepository(db)
 
-        # Create an alert first to test alert_id
+        # Create an alert first
         alert_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alerts (id, tv_alert_message, direction, ticker, confidence, source, price)
-            VALUES ($1, 'Test alert', 'bullish', 'SPX', 80, 'test', 6000.00)
+            INSERT INTO trade_alerts (id, tv_alert_message, direction, ticker, source, price)
+            VALUES ($1, 'Test alert', 'bullish', 'SPX', 'test', 6000.00)
         """,
             alert_id,
         )
@@ -649,8 +671,7 @@ class TestCreateTrade:
         )
 
         trade_data = {
-            "alert_id": alert_id,
-            "confidence_id": confidence_id,
+            "trade_alert_confidence_id": confidence_id,
             "ticker": "SPX",
             "schwab_account": "Demo",
             "direction": "bullish",
@@ -682,8 +703,7 @@ class TestCreateTrade:
         trade = await repo.create_trade(trade_data)
 
         assert trade is not None
-        assert trade["alert_id"] == alert_id
-        assert trade["confidence_id"] == confidence_id
+        assert trade["trade_alert_confidence_id"] == confidence_id
         assert trade["live"] is True
         assert trade["tags"] == "reversal,key-level"
         assert trade["target_mode"] == "spx_level"
@@ -727,8 +747,8 @@ class TestCreatePendingTrade:
         alert_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alerts (id, message, direction, ticker, confidence, source, price)
-            VALUES ($1, 'Test alert', 'bullish', 'SPX', 75, 'test', 6000.00)
+            INSERT INTO trade_alerts (id, tv_alert_message, direction, ticker, source, price)
+            VALUES ($1, 'Test alert', 'bullish', 'SPX', 'test', 6000.00)
         """,
             alert_id,
         )
@@ -744,8 +764,7 @@ class TestCreatePendingTrade:
         )
 
         trade_data = {
-            "alert_id": alert_id,
-            "confidence_id": confidence_id,
+            "trade_alert_confidence_id": confidence_id,
             "ticker": "SPX",
             "direction": "bullish",
             "option_type": "call",
@@ -764,7 +783,7 @@ class TestCreatePendingTrade:
 
         assert trade is not None
         assert trade["status"] == "pending"
-        assert trade["alert_id"] == alert_id
+        assert trade["trade_alert_confidence_id"] == confidence_id
         assert float(trade["limit_price"]) == 6000.00
         assert trade["entry_price_mode"] == "limit"
 
@@ -776,14 +795,13 @@ class TestCreatePendingTrade:
         alert_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alerts (id, message, direction, ticker, confidence, source, price)
-            VALUES ($1, 'Test', 'bullish', 'SPX', 70, 'test', 5995.00)
+            INSERT INTO trade_alerts (id, tv_alert_message, direction, ticker, source, price)
+            VALUES ($1, 'Test', 'bullish', 'SPX', 'test', 5995.00)
         """,
             alert_id,
         )
 
         trade_data = {
-            "alert_id": alert_id,
             "ticker": "SPX",
             "direction": "bullish",
             "option_type": "call",

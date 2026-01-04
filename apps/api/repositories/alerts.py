@@ -67,17 +67,16 @@ class AlertRepository(BaseRepository):
                 a.ticker,
                 a.source,
                 a.direction,
-                a.confidence as raw_confidence,
                 a.price,
                 a.tv_alert_message,
                 a.icons,
                 a.traded,
+                c.id as trade_alert_confidence_id,
                 c.raw_score,
                 c.qualified_score,
-                c.qualification_details,
-                a.confidence_id
+                c.qualification_details
             FROM trade_alerts a
-            LEFT JOIN trade_alert_confidences c ON a.confidence_id = c.id
+            LEFT JOIN trade_alert_confidences c ON c.alert_id = a.id
             {where_clause}
             ORDER BY a.created_at DESC
             LIMIT ${param_idx} OFFSET ${param_idx + 1}
@@ -191,12 +190,13 @@ class AlertRepository(BaseRepository):
                 a.tv_alert_message,
                 a.direction,
                 a.price,
+                c.id as trade_alert_confidence_id,
                 c.raw_score,
                 c.qualified_score,
                 c.qualification_details,
                 c.created_at as qualification_timestamp
             FROM trade_alerts a
-            INNER JOIN trade_alert_confidences c ON a.confidence_id = c.id
+            INNER JOIN trade_alert_confidences c ON c.alert_id = a.id
             WHERE c.qualification_details->>'action' = 'skip'
             ORDER BY a.created_at DESC
             LIMIT $1 OFFSET $2
@@ -205,7 +205,7 @@ class AlertRepository(BaseRepository):
 
     async def get_alert_by_id(self, alert_id: UUID) -> Optional[dict]:
         """
-        Get a single trade alert by ID.
+        Get a single trade alert by ID with confidence data.
 
         Args:
             alert_id: The alert ID
@@ -220,13 +220,15 @@ class AlertRepository(BaseRepository):
                 a.ticker,
                 a.source,
                 a.direction,
-                a.confidence,
                 a.price,
                 a.tv_alert_message,
                 a.icons,
                 a.traded,
-                a.confidence_id
+                c.id as trade_alert_confidence_id,
+                c.raw_score as confidence,
+                c.qualified_score
             FROM trade_alerts a
+            LEFT JOIN trade_alert_confidences c ON c.alert_id = a.id
             WHERE a.id = $1
         """
         return await self.fetchrow(query, alert_id)
@@ -252,8 +254,11 @@ class AlertRepository(BaseRepository):
         """
         Store trade alert (actionable signal) with deduplication.
 
+        Note: The confidence value is stored in trade_alert_confidences.raw_score,
+        not in this table. This method only stores the alert metadata.
+
         Args:
-            alert: dict with ticker, source, direction, confidence, price, message, icons, timestamp
+            alert: dict with ticker, source, direction, price, message, icons, timestamp
             timezone: Timezone for timestamp parsing
 
         Returns:
@@ -263,7 +268,7 @@ class AlertRepository(BaseRepository):
         ticker = alert.get("ticker")
         message = alert.get("message", "")
         price = Decimal(str(alert["price"])) if alert.get("price") else None
-        confidence = alert.get("confidence", 0)
+        direction = alert.get("direction")
 
         # Parse custom timestamp if provided (ISO format string)
         custom_timestamp = None
@@ -289,14 +294,14 @@ class AlertRepository(BaseRepository):
             FROM trade_alerts
             WHERE ticker = $1
             AND price = $2
-            AND confidence = $3
+            AND direction = $3
             AND created_at > NOW() - INTERVAL '60 seconds'
             ORDER BY created_at DESC
             LIMIT 1
         """,
             ticker,
             price,
-            confidence,
+            direction,
         )
 
         if existing:
@@ -307,15 +312,14 @@ class AlertRepository(BaseRepository):
         if custom_timestamp:
             row = await self.fetchrow(
                 """
-                INSERT INTO trade_alerts (created_at, ticker, source, direction, confidence, price, tv_alert_message, icons)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                INSERT INTO trade_alerts (created_at, ticker, source, direction, price, tv_alert_message, icons)
+                VALUES ($1, $2, $3, $4, $5, $6, $7)
                 RETURNING id
             """,
                 custom_timestamp,
                 ticker,
                 alert.get("source", "REV"),
-                alert.get("direction"),
-                confidence,
+                direction,
                 price,
                 message,
                 alert.get("icons"),
@@ -323,14 +327,13 @@ class AlertRepository(BaseRepository):
         else:
             row = await self.fetchrow(
                 """
-                INSERT INTO trade_alerts (ticker, source, direction, confidence, price, tv_alert_message, icons)
-                VALUES ($1, $2, $3, $4, $5, $6, $7)
+                INSERT INTO trade_alerts (ticker, source, direction, price, tv_alert_message, icons)
+                VALUES ($1, $2, $3, $4, $5, $6)
                 RETURNING id
             """,
                 ticker,
                 alert.get("source", "REV"),
-                alert.get("direction"),
-                confidence,
+                direction,
                 price,
                 message,
                 alert.get("icons"),
@@ -437,18 +440,6 @@ class AlertRepository(BaseRepository):
         )
 
         return row["id"]
-
-    async def link_alert_to_confidence(self, alert_id: UUID, confidence_id: UUID) -> None:
-        """
-        Link a trade alert to its confidence record.
-
-        Args:
-            alert_id: Trade alert UUID
-            confidence_id: Confidence record UUID
-        """
-        await self.execute(
-            "UPDATE trade_alerts SET confidence_id = $1 WHERE id = $2", confidence_id, alert_id
-        )
 
     async def get_confidence_score(self, confidence_id: UUID) -> Optional[int]:
         """
