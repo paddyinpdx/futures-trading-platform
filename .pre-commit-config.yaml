@@ -1,0 +1,46 @@
+# Pre-commit hooks for Keryx
+# Install: pip install pre-commit && pre-commit install
+# Run manually: pre-commit run --all-files
+
+repos:
+  # Ruff - Python linting and formatting
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.8.6
+    hooks:
+      - id: ruff
+        name: ruff lint
+        args: [--fix]
+        files: ^apps/api/
+      - id: ruff-format
+        name: ruff format
+        files: ^apps/api/
+
+  # Local hooks for project-specific checks
+  - repo: local
+    hooks:
+      # Run API tests
+      - id: pytest
+        name: pytest (API tests)
+        entry: scripts/pre-commit/run-tests.sh
+        language: script
+        files: ^apps/api/
+        pass_filenames: false
+        stages: [pre-commit]
+
+      # Update OpenAPI spec
+      - id: update-openapi
+        name: update OpenAPI spec
+        entry: scripts/pre-commit/update-openapi.sh
+        language: script
+        files: ^apps/api/
+        pass_filenames: false
+        stages: [pre-commit]
+
+      # Generate diagrams from PlantUML
+      - id: generate-diagrams
+        name: generate PlantUML diagrams
+        entry: scripts/pre-commit/generate-diagrams.sh
+        language: script
+        files: ^diagrams/.*\.puml$
+        pass_filenames: false
+        stages: [pre-commit]

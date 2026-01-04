@@ -139,9 +139,9 @@ class TestBacktestModeCharacterization:
         pnl_values = list(results.values())
         unique_pnls = set(pnl_values)
 
-        assert len(unique_pnls) > 1, (
-            f"All modes returned same P&L! This is the bug we fixed. Results: {results}"
-        )
+        assert (
+            len(unique_pnls) > 1
+        ), f"All modes returned same P&L! This is the bug we fixed. Results: {results}"
 
     @pytest.mark.asyncio
     async def test_date_range_aggregates_multiple_days(self):
@@ -257,9 +257,9 @@ class TestPnLCalculation:
             reported_total = result["total_pnl_dollars"]
 
             # Should be equal (within rounding)
-            assert abs(individual_sum - reported_total) < 1.0, (
-                f"P&L mismatch: sum of trades={individual_sum}, reported total={reported_total}"
-            )
+            assert (
+                abs(individual_sum - reported_total) < 1.0
+            ), f"P&L mismatch: sum of trades={individual_sum}, reported total={reported_total}"
 
 
 if __name__ == "__main__":
