@@ -35,12 +35,3 @@ repos:
         files: ^apps/api/
         pass_filenames: false
         stages: [pre-commit]
-
-      # Generate diagrams from PlantUML
-      - id: generate-diagrams
-        name: generate PlantUML diagrams
-        entry: scripts/pre-commit/generate-diagrams.sh
-        language: script
-        files: ^diagrams/.*\.puml$
-        pass_filenames: false
-        stages: [pre-commit]
