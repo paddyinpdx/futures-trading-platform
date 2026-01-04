@@ -25,6 +25,7 @@ from services.option_pricing import OptionPricingService
 from services.reporting import ReportingService
 from repositories.alerts import AlertRepository
 from repositories.trades import TradeRepository
+from utils.price_provider import PriceProvider
 
 
 class TradeManager:
@@ -41,7 +42,13 @@ class TradeManager:
     Uses live Schwab data when available, falls back to simulator.
     """
 
-    def __init__(self, db_pool: asyncpg.Pool, config: dict, schwab_clients: dict = None):
+    def __init__(
+        self,
+        db_pool: asyncpg.Pool,
+        config: dict,
+        schwab_clients: dict = None,
+        price_provider: PriceProvider = None
+    ):
         """
         Initialize trade manager with multi-account support.
 
@@ -49,6 +56,7 @@ class TradeManager:
             db_pool: asyncpg connection pool
             config: Trading configuration dict
             schwab_clients: Dict of account_name -> SchwabClient instances
+            price_provider: Provider for cached underlying prices (breaks circular import)
         """
         self.db = db_pool
         self.config = config
@@ -61,6 +69,9 @@ class TradeManager:
         # Schwab clients for live data and orders (one per account)
         self.schwab_clients = schwab_clients or {}
         self.live_trading = config.get("live_trading", False)
+
+        # Price provider for signal qualification
+        self.price_provider = price_provider
 
         # Parse times
         self.market_open = self._parse_time(config.get("market_open", "06:30"))
@@ -372,9 +383,6 @@ class TradeManager:
         qualification_tags = []
 
         if raw_confidence > 0:
-            # Import get_cached_price here to avoid circular dependency
-            from main import get_cached_price
-
             # Get levels, zones, and market conditions for signal qualification
             ticker = alert.get("ticker", "SPX")
             levels = await get_latest_levels_async(self.db, ticker)
@@ -384,6 +392,11 @@ class TradeManager:
 
             # Determine which ticker the levels are based on
             level_ticker = map_ticker_for_levels(ticker)
+
+            # Create price lookup function from provider (if available)
+            get_price_func = None
+            if self.price_provider:
+                get_price_func = self.price_provider.get_price
 
             # Process through signal qualifier
             qualification_result = self.qualifier.process(
@@ -397,7 +410,7 @@ class TradeManager:
                 fvg_zones=fvg_zones,
                 market_conditions=market_conditions,
                 level_ticker=level_ticker,
-                get_price_func=get_cached_price
+                get_price_func=get_price_func
             )
 
             # Store confidence record

@@ -63,8 +63,9 @@ from utils.broadcaster import (
 from utils.prices import get_current_spx_price, get_spx_open_price
 from utils.price_cache import (
     TICKER_MAP, create_underlying_prices_cache, create_option_quotes_cache,
-    create_spx_price_cache, get_cached_price, load_latest_prices_from_db
+    create_spx_price_cache, load_latest_prices_from_db
 )
+from utils.price_provider import CachePriceProvider
 from handlers.alerts import handle_level_alert, handle_trade_alert
 from schedulers import (
     option_quotes_scheduler, price_polling_scheduler, trade_monitor_scheduler,
@@ -182,9 +183,12 @@ async def get_db_pool():
             # Keep backward compatibility: set schwab_client to first non-demo client
             schwab_client = next(iter(schwab_clients.values()), None)
 
+            # Create price provider for TradeManager (breaks circular import)
+            price_provider = CachePriceProvider(underlying_prices_cache, TICKER_MAP)
+
             # Initialize trade manager with all Schwab clients
             engine_config = {**config.get("trading", {}), "signal_qualification": config.get("signal_qualification", {})}
-            trading_engine = TradeManager(db_pool, engine_config, schwab_clients)
+            trading_engine = TradeManager(db_pool, engine_config, schwab_clients, price_provider)
 
             # Store in app.state for dependency injection in routers
             app.state.db_pool = db_pool
