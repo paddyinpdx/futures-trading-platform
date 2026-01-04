@@ -84,15 +84,15 @@ class OptionPricingService:
             """
             SELECT
                 strike, option_type, bid, ask, mid, last,
-                delta, gamma, theta, vega, iv, timestamp
+                delta, gamma, theta, vega, iv, quote_time as timestamp
             FROM option_quotes
-            WHERE timestamp >= $1
-            AND timestamp <= $2
+            WHERE quote_time >= $1
+            AND quote_time <= $2
             AND strike >= $3
             AND strike <= $4
             AND option_type = $5
             ORDER BY
-                ABS(EXTRACT(EPOCH FROM (timestamp - $6))) ASC,
+                ABS(EXTRACT(EPOCH FROM (quote_time - $6))) ASC,
                 ABS(strike - $7) ASC
             LIMIT 1
         """,
@@ -262,14 +262,14 @@ class OptionPricingService:
             """
             SELECT
                 strike, option_type, bid, ask, mid, last,
-                delta, gamma, theta, vega, iv, timestamp
+                delta, gamma, theta, vega, iv, quote_time as timestamp
             FROM option_quotes
-            WHERE timestamp >= $1
-            AND timestamp <= $2
+            WHERE quote_time >= $1
+            AND quote_time <= $2
             AND option_type = $3
             AND ABS(delta - 0.5) < 0.15
             ORDER BY
-                ABS(EXTRACT(EPOCH FROM (timestamp - $4))) ASC,
+                ABS(EXTRACT(EPOCH FROM (quote_time - $4))) ASC,
                 ABS(delta - 0.5) ASC,
                 ABS(strike - $5) ASC
             LIMIT 1

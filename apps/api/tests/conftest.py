@@ -140,3 +140,206 @@ def sample_level():
         "source": "KDL",
         "created_at": datetime.now(),
     }
+
+
+# ============= Database Fixtures =============
+
+# Database connection settings
+DB_HOST = os.environ.get("KERYX_DB_HOST", "localhost")
+DB_PORT = int(os.environ.get("KERYX_DB_PORT", "5440"))
+DB_NAME = os.environ.get("KERYX_DB_NAME", "keryx")
+DB_USER = os.environ.get("KERYX_DB_USER", "keryx")
+DB_PASSWORD = os.environ.get("KERYX_DB_PASSWORD", "keryx_dev")
+
+
+@pytest.fixture
+async def db_pool():
+    """
+    Database connection pool for integration tests.
+
+    Creates a pool per test to avoid event loop issues.
+    Use for direct database operations in tests.
+    """
+    pool = await asyncpg.create_pool(
+        host=DB_HOST,
+        port=DB_PORT,
+        database=DB_NAME,
+        user=DB_USER,
+        password=DB_PASSWORD,
+        min_size=1,
+        max_size=3,
+    )
+    yield pool
+    await pool.close()
+
+
+# ============= Test Data Helpers =============
+
+
+class TestDataHelper:
+    """Helper class for managing test data in the database."""
+
+    def __init__(self, pool):
+        self.pool = pool
+        self._created_trades = []
+        self._created_alerts = []
+        self._created_levels = []
+
+    async def create_trade(
+        self,
+        direction: str = "bullish",
+        ticker: str = "SPX",
+        status: str = "open",
+        strike: float = 6000.0,
+        entry_price: float = 5995.0,
+        entry_option_price: float = 2.50,
+    ) -> str:
+        """Create a test trade and return its ID."""
+        trade_id = uuid4()
+        alert_id = uuid4()
+
+        # First create a minimal alert (trades require an alert_id)
+        await self.pool.execute(
+            """
+            INSERT INTO trade_alerts (id, ticker, source, direction, confidence, price, message, traded)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            """,
+            alert_id,
+            ticker,
+            "TEST",
+            direction,
+            75,
+            Decimal(str(entry_price)),
+            f"TEST|{ticker}|{direction}|Test Signal|{entry_price}",
+            True,
+        )
+        self._created_alerts.append(alert_id)
+
+        # Create the trade
+        option_type = "call" if direction == "bullish" else "put"
+        await self.pool.execute(
+            """
+            INSERT INTO trades (
+                id, alert_id, ticker, schwab_account, direction, option_type,
+                strike, entry_price, entry_option_price, entry_delta,
+                profit_target_pct, stop_loss_pct, status, management_mode,
+                peak_pnl_pct, max_drawdown_pct, breakeven_triggered, price_source
+            ) VALUES (
+                $1, $2, $3, $4, $5, $6,
+                $7, $8, $9, $10,
+                $11, $12, $13, $14,
+                $15, $16, $17, $18
+            )
+            """,
+            trade_id,
+            alert_id,
+            ticker,
+            "Demo",
+            direction,
+            option_type,
+            Decimal(str(strike)),
+            Decimal(str(entry_price)),
+            Decimal(str(entry_option_price)),
+            Decimal("0.50"),
+            Decimal("100"),
+            Decimal("50"),
+            status,
+            "scalper",
+            Decimal("0"),
+            Decimal("0"),
+            False,
+            "test",
+        )
+        self._created_trades.append(trade_id)
+        return str(trade_id)
+
+    async def create_alert(
+        self,
+        direction: str = "bullish",
+        ticker: str = "SPX",
+        confidence: int = 75,
+        price: float = 6000.0,
+        traded: bool = False,
+    ) -> str:
+        """Create a test alert and return its ID."""
+        alert_id = uuid4()
+        await self.pool.execute(
+            """
+            INSERT INTO trade_alerts (id, ticker, source, direction, confidence, price, message, traded)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            """,
+            alert_id,
+            ticker,
+            "TEST",
+            direction,
+            confidence,
+            Decimal(str(price)),
+            f"TEST|{ticker}|{direction}|Test Signal ({confidence}%)|{price}",
+            traded,
+        )
+        self._created_alerts.append(alert_id)
+        return str(alert_id)
+
+    async def cleanup(self):
+        """Remove all test data created by this helper."""
+        # Delete trades first (foreign key constraint)
+        if self._created_trades:
+            await self.pool.execute(
+                "DELETE FROM trades WHERE id = ANY($1::uuid[])",
+                self._created_trades,
+            )
+            self._created_trades = []
+
+        # Delete alerts
+        if self._created_alerts:
+            await self.pool.execute(
+                "DELETE FROM trade_alerts WHERE id = ANY($1::uuid[])",
+                self._created_alerts,
+            )
+            self._created_alerts = []
+
+        # Delete levels
+        if self._created_levels:
+            await self.pool.execute(
+                "DELETE FROM levels WHERE id = ANY($1::uuid[])",
+                self._created_levels,
+            )
+            self._created_levels = []
+
+
+@pytest.fixture
+async def test_data(db_pool):
+    """
+    Fixture that provides a TestDataHelper for creating and cleaning up test data.
+
+    Usage:
+        async def test_something(client, test_data):
+            trade_id = await test_data.create_trade(direction="bullish")
+            # ... test code ...
+            # Cleanup happens automatically
+    """
+    helper = TestDataHelper(db_pool)
+    yield helper
+    await helper.cleanup()
+
+
+@pytest.fixture
+async def test_trade(db_pool, test_data):
+    """
+    Fixture that creates a single test trade and returns its ID.
+
+    Cleanup is automatic via test_data fixture.
+    """
+    trade_id = await test_data.create_trade()
+    return trade_id
+
+
+@pytest.fixture
+async def test_alert(db_pool, test_data):
+    """
+    Fixture that creates a single test alert and returns its ID.
+
+    Cleanup is automatic via test_data fixture.
+    """
+    alert_id = await test_data.create_alert()
+    return alert_id

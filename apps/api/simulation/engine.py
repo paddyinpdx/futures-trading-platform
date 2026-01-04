@@ -237,14 +237,14 @@ class SimulationEngine:
         prices = await self.db.fetch(
             """
             SELECT
-                timestamp,
+                created_at as timestamp,
                 'price' as event_type,
                 ticker,
                 price,
                 source
-            FROM price_snapshots
-            WHERE timestamp BETWEEN $1 AND $2
-            ORDER BY timestamp
+            FROM underlying_prices
+            WHERE created_at BETWEEN $1 AND $2
+            ORDER BY created_at
         """,
             start_time,
             end_time,
@@ -259,7 +259,7 @@ class SimulationEngine:
         levels = await self.db.fetch(
             """
             SELECT
-                timestamp,
+                created_at as timestamp,
                 'level' as event_type,
                 ticker,
                 name,
@@ -267,8 +267,8 @@ class SimulationEngine:
                 source,
                 display_name
             FROM levels
-            WHERE timestamp BETWEEN $1 AND $2
-            ORDER BY timestamp
+            WHERE created_at BETWEEN $1 AND $2
+            ORDER BY created_at
         """,
             start_time,
             end_time,
