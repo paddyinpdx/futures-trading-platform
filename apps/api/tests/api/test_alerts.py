@@ -107,28 +107,28 @@ class TestAlertsAPI:
         assert isinstance(data, list)
 
 
-class TestSignalsAPI:
-    """Tests for signals endpoints."""
+class TestSkippedAlertsAPI:
+    """Tests for skipped alerts endpoint."""
 
     @pytest.mark.asyncio
-    async def test_get_skipped_signals(self, client):
-        """GET signals/skipped - signals that didn't qualify"""
-        response = await client.get("signals/skipped")
+    async def test_get_skipped_alerts(self, client):
+        """GET alerts/skipped - alerts that didn't qualify"""
+        response = await client.get("alerts/skipped")
 
         assert response.status_code == 200
         data = response.json()
 
-        # Should have skipped_signals and count
-        assert "skipped_signals" in data
+        # Should have skipped_alerts and count
+        assert "skipped_alerts" in data
         assert "count" in data
-        assert isinstance(data["skipped_signals"], list)
+        assert isinstance(data["skipped_alerts"], list)
 
     @pytest.mark.asyncio
-    async def test_get_skipped_signals_with_pagination(self, client):
-        """GET signals/skipped with limit and offset"""
-        response = await client.get("signals/skipped", params={"limit": 5, "offset": 0})
+    async def test_get_skipped_alerts_with_pagination(self, client):
+        """GET alerts/skipped with limit and offset"""
+        response = await client.get("alerts/skipped", params={"limit": 5, "offset": 0})
 
         assert response.status_code == 200
         data = response.json()
-        assert "skipped_signals" in data
-        assert len(data["skipped_signals"]) <= 5
+        assert "skipped_alerts" in data
+        assert len(data["skipped_alerts"]) <= 5

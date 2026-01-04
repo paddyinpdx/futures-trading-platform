@@ -1,7 +1,7 @@
 """
-Signal Qualifier for Keryx
+Trade Alert Qualifier for Keryx
 
-Processes raw signals through a configurable pipeline of rules
+Processes trade alerts through a configurable pipeline of rules
 to adjust confidence, modify trade parameters, and filter trades.
 """
 
@@ -18,8 +18,8 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass
-class SignalQualificationResult:
-    """Result of signal qualification pipeline."""
+class TradeAlertQualificationResult:
+    """Result of trade alert qualification pipeline."""
 
     action: str  # "trade", "skip"
     confidence: int
@@ -57,11 +57,11 @@ class SignalQualificationResult:
         }
 
 
-class SignalQualifier:
+class TradeAlertQualifier:
     """
-    Configurable signal signal qualification pipeline.
+    Configurable trade alert qualification pipeline.
 
-    Processes signals through multiple stages:
+    Processes trade alerts through multiple stages:
     1. Directional bias calculation
     2. Support/resistance proximity
     3. Confluence scoring
@@ -173,7 +173,7 @@ class SignalQualifier:
         # Parse time ranges for rules
         self.time_rules = self._parse_time_rules(config.get("time_rules", []))
 
-        log_info("SignalQualifier initialized: all alerts will be qualified")
+        log_info("TradeAlertQualifier initialized: all alerts will be qualified")
 
     def _parse_time_rules(self, rules: list) -> list:
         """Parse time range strings into time objects."""
@@ -189,7 +189,7 @@ class SignalQualifier:
 
     def get_time_multiplier(self, current_datetime: datetime) -> float:
         """
-        Calculate time-of-day multiplier for signal confidence.
+        Calculate time-of-day multiplier for trade alert confidence.
 
         Returns a multiplier (0.5-1.3x) based on time of day:
         - Opening hour (9:30-10:00 ET): 1.2x boost
@@ -237,7 +237,7 @@ class SignalQualifier:
 
     def process(
         self,
-        signal: dict,
+        alert: dict,
         levels: dict,
         current_price: float,
         fvg_zones: list = None,
@@ -245,28 +245,28 @@ class SignalQualifier:
         market_conditions: dict = None,
         level_ticker: str = None,
         get_price_func: callable = None,
-        signal_time: datetime = None,
-    ) -> SignalQualificationResult:
+        alert_time: datetime = None,
+    ) -> TradeAlertQualificationResult:
         """
-        Process a signal through the signal qualification pipeline.
+        Process a trade alert through the trade alert qualification pipeline.
 
         Args:
-            signal: Raw signal dict with direction, confidence, price
+            alert: Trade alert dict with direction, confidence, price
             levels: Current levels dict {name: price}
             current_price: Current underlying price
             fvg_zones: Active FVG zones [{direction, top, bottom}]
             override_config: Override qualification config (for backtesting)
             market_conditions: Market conditions dict from conditions indicator
-            level_ticker: Ticker that levels are based on (e.g., "MES1!" for SPX signals)
+            level_ticker: Ticker that levels are based on (e.g., "MES1!" for SPX alerts)
             get_price_func: Function to get current price for a ticker (for level evaluation)
 
         Returns:
-            SignalQualificationResult with final confidence and parameters
+            TradeAlertQualificationResult with final confidence and parameters
         """
         config = {**self.config, **(override_config or {})}
 
-        direction = signal.get("direction", "").lower()
-        original_confidence = signal.get("confidence") or 50
+        direction = alert.get("direction", "").lower()
+        original_confidence = alert.get("confidence") or 50
         confidence = original_confidence
         tags = []
 
@@ -279,7 +279,7 @@ class SignalQualifier:
         profit_target_pct = config.get("profit_target_pct", 50)
 
         # Determine price to use for level evaluation
-        # If levels are based on a different ticker (e.g., MES1! for SPX signals),
+        # If levels are based on a different ticker (e.g., MES1! for SPX alerts),
         # use the cached price for that ticker
         level_price = current_price
         if level_ticker and get_price_func:
@@ -431,7 +431,7 @@ class SignalQualifier:
                         f"Volatility {market_conditions['volatility_percentile']}%ile < {vol_threshold}%ile threshold",
                     )
                     builder.add_end("skip", confidence)
-                    return SignalQualificationResult(
+                    return TradeAlertQualificationResult(
                         action="skip",
                         confidence=confidence,
                         original_confidence=original_confidence,
@@ -466,10 +466,10 @@ class SignalQualifier:
                     builder.add_blocker(
                         "freight_train_blocker",
                         "Freight Train Momentum",
-                        f"Bullish signal into {mom_state}",
+                        f"Bullish alert into {mom_state}",
                     )
                     builder.add_end("skip", confidence)
-                    return SignalQualificationResult(
+                    return TradeAlertQualificationResult(
                         action="skip",
                         confidence=confidence,
                         original_confidence=original_confidence,
@@ -489,10 +489,10 @@ class SignalQualifier:
                     builder.add_blocker(
                         "freight_train_blocker",
                         "Freight Train Momentum",
-                        f"Bearish signal into {mom_state}",
+                        f"Bearish alert into {mom_state}",
                     )
                     builder.add_end("skip", confidence)
-                    return SignalQualificationResult(
+                    return TradeAlertQualificationResult(
                         action="skip",
                         confidence=confidence,
                         original_confidence=original_confidence,
@@ -615,7 +615,7 @@ class SignalQualifier:
                 builder.add_process("fvg_check", "FVG Check", "Not in favorable FVG zone")
 
         # === Stage 5: Time-based adjustments ===
-        current_datetime = signal_time if signal_time else datetime.now(self.tz)
+        current_datetime = alert_time if alert_time else datetime.now(self.tz)
         current_time = current_datetime.time()
 
         # Apply time-of-day multiplier to confidence
@@ -688,7 +688,7 @@ class SignalQualifier:
         # === Stage 6: Custom rules from config ===
         custom_rules = config.get("custom_rules", [])
         for rule in custom_rules:
-            rule_result = self._apply_custom_rule(rule, signal, levels, level_price, current_time)
+            rule_result = self._apply_custom_rule(rule, alert, levels, level_price, current_time)
             if rule_result:
                 adj = rule_result.get("adjustment", 0)
                 confidence += adj
@@ -711,11 +711,11 @@ class SignalQualifier:
 
         # === Stage 7: Final gating ===
         # Hard rejection rules
-        rejection = self._check_hard_rejections(signal, levels, level_price, config)
+        rejection = self._check_hard_rejections(alert, levels, level_price, config)
         if rejection:
             builder.add_blocker("hard_rejection", "Hard Rejection Rule", rejection)
             builder.add_end("skip", confidence)
-            return SignalQualificationResult(
+            return TradeAlertQualificationResult(
                 action="skip",
                 confidence=confidence,
                 original_confidence=original_confidence,
@@ -738,7 +738,7 @@ class SignalQualifier:
 
         builder.add_end("trade", confidence)
 
-        return SignalQualificationResult(
+        return TradeAlertQualificationResult(
             action="trade",
             confidence=confidence,
             original_confidence=original_confidence,
@@ -933,8 +933,8 @@ class SignalQualifier:
         """
         Check if price is in a favorable FVG zone.
 
-        Bullish signal in bullish FVG (unfilled) = good
-        Bearish signal in bearish FVG (unfilled) = good
+        Bullish alert in bullish FVG (unfilled) = good
+        Bearish alert in bearish FVG (unfilled) = good
         """
         for zone in fvg_zones:
             if zone.get("filled"):
@@ -953,14 +953,14 @@ class SignalQualifier:
         return None
 
     def _apply_custom_rule(
-        self, rule: dict, signal: dict, levels: dict, price: float, current_time: time
+        self, rule: dict, alert: dict, levels: dict, price: float, current_time: time
     ) -> Optional[dict]:
         """Apply a custom rule from config."""
         condition = rule.get("condition", {})
 
         # Check direction match
         if "direction" in condition:
-            if signal.get("direction") != condition["direction"]:
+            if alert.get("direction") != condition["direction"]:
                 return None
 
         # Check price above levels
@@ -992,7 +992,7 @@ class SignalQualifier:
         }
 
     def _check_hard_rejections(
-        self, signal: dict, levels: dict, price: float, config: dict
+        self, alert: dict, levels: dict, price: float, config: dict
     ) -> Optional[str]:
         """
         Check for hard rejection conditions.
@@ -1000,7 +1000,7 @@ class SignalQualifier:
         Returns rejection reason or None if no rejection.
         """
         rejections = config.get("hard_rejections", {})
-        direction = signal.get("direction", "")
+        direction = alert.get("direction", "")
 
         # Reject bullish very close to resistance
         if direction == "bullish":
@@ -1025,9 +1025,9 @@ class SignalQualifier:
         return None
 
 
-def map_ticker_for_levels(signal_ticker: str) -> str:
+def map_ticker_for_levels(alert_ticker: str) -> str:
     """
-    Map signal ticker to the ticker used for levels/zones.
+    Map alert ticker to the ticker used for levels/zones.
 
     SPX uses MES1 levels (volume-based analysis on futures)
     MNQ1/MES1 use their own levels
@@ -1039,7 +1039,7 @@ def map_ticker_for_levels(signal_ticker: str) -> str:
         "ES": "MES1",  # ES maps to MES
         "NQ": "MNQ1",  # NQ maps to MNQ
     }
-    return ticker_map.get(signal_ticker, signal_ticker)
+    return ticker_map.get(alert_ticker, alert_ticker)
 
 
 def get_latest_levels(db_pool, ticker: str) -> dict:

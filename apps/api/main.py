@@ -23,7 +23,7 @@ from brokers.schwab.auth import router as schwab_router
 from brokers.schwab.client import SchwabClient
 from routers.settings import router as settings_router, is_approval_required
 from routers.trading import router as trading_router
-from routers.alerts import router as alerts_router, signals_router
+from routers.alerts import router as alerts_router
 from routers.levels import router as levels_router
 from routers.zones import router as zones_router
 from routers.gaps import router as gaps_router
@@ -327,7 +327,6 @@ app.include_router(schwab_router)
 app.include_router(settings_router)
 app.include_router(trading_router)
 app.include_router(alerts_router)
-app.include_router(signals_router)
 app.include_router(levels_router)
 app.include_router(zones_router)
 app.include_router(gaps_router)

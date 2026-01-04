@@ -410,7 +410,7 @@ class SimulationEngine:
                 log_error(f"Failed to generate TTS audio for replay alert: {e}")
 
         # Process through trading engine with replay timestamp
-        result = await self.trading_engine.process_signal(
+        result = await self.trading_engine.process_trade_alert(
             alert, simulation_timestamp=self.simulation_clock
         )
 

@@ -32,7 +32,7 @@ def format_alert_for_voice(parsed: dict) -> str:
     """
     ticker = parsed.get("ticker", "")
     direction = parsed.get("direction", "")
-    signal_msg = parsed.get("signal_type", "").replace("_", " ")
+    pattern_msg = parsed.get("pattern_type", "").replace("_", " ")
     confidence = parsed.get("confidence")
     price = parsed.get("price")
 
@@ -42,8 +42,8 @@ def format_alert_for_voice(parsed: dict) -> str:
         parts.append(ticker)
     if direction:
         parts.append(direction)
-    if signal_msg:
-        parts.append(signal_msg)
+    if pattern_msg:
+        parts.append(pattern_msg)
 
     message = " ".join(parts)
 
@@ -411,7 +411,7 @@ async def handle_trade_alert(
                 and parsed.get("price")
                 and parsed.get("confidence") is not None
             ):
-                trade_result = await trading_engine.process_signal(
+                trade_result = await trading_engine.process_trade_alert(
                     alert, require_approval=is_approval_required_func()
                 )
                 alert_id = trade_result.get("alert_id")

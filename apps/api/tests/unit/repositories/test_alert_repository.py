@@ -135,12 +135,12 @@ class TestGetIndicatorVersions:
         assert versions == []
 
 
-class TestGetSkippedSignals:
-    """Tests for get_skipped_signals method."""
+class TestGetSkippedAlerts:
+    """Tests for get_skipped_alerts method."""
 
     @pytest.mark.asyncio
-    async def test_returns_skipped_signals(self, db):
-        """Should return signals with action='skip' in qualification."""
+    async def test_returns_skipped_alerts(self, db):
+        """Should return alerts with action='skip' in qualification."""
         repo = AlertRepository(db)
 
         # Insert alert with skip qualification
@@ -149,7 +149,7 @@ class TestGetSkippedSignals:
         await db.execute(
             """
             INSERT INTO trade_alerts (id, ticker, source, direction, confidence, price, message, confidence_id, created_at)
-            VALUES ($1, 'SPX', 'REV', 'bullish', 50, 6000.00, 'Low confidence signal', $2, NOW())
+            VALUES ($1, 'SPX', 'REV', 'bullish', 50, 6000.00, 'Low confidence alert', $2, NOW())
         """,
             alert_id,
             conf_id,
@@ -164,14 +164,14 @@ class TestGetSkippedSignals:
             alert_id,
         )
 
-        skipped = await repo.get_skipped_signals()
+        skipped = await repo.get_skipped_alerts()
 
         assert len(skipped) == 1
         assert skipped[0]["id"] == alert_id
 
     @pytest.mark.asyncio
     async def test_excludes_non_skipped(self, db):
-        """Should not return signals that weren't skipped."""
+        """Should not return alerts that weren't skipped."""
         repo = AlertRepository(db)
 
         # Insert alert with trade qualification (not skip)
@@ -195,7 +195,7 @@ class TestGetSkippedSignals:
             alert_id,
         )
 
-        skipped = await repo.get_skipped_signals()
+        skipped = await repo.get_skipped_alerts()
 
         assert len(skipped) == 0
 

@@ -2,7 +2,7 @@
 Backtester for Keryx
 
 Runs historical backtests on trading strategies with configurable parameters.
-Supports single-day and date-range backtests with signal qualification.
+Supports single-day and date-range backtests with trade alert qualification.
 """
 
 import json
@@ -15,7 +15,7 @@ import re
 import pytz
 
 from utils.logger import log_info
-from core.signal_qualifier import SignalQualifier, map_ticker_for_levels
+from core.trade_alert_qualifier import TradeAlertQualifier, map_ticker_for_levels
 from core.pnl_calculator import calculate_pnl
 from core.exit_checker import check_exit_conditions
 
@@ -247,7 +247,7 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
 
     tz = trading_engine.tz
 
-    signal_qualifier = SignalQualifier(qualifier_config, tz)
+    trade_alert_qualifier = TradeAlertQualifier(qualifier_config, tz)
 
     # Load signals
     custom_signals_csv = params.get("custom_signals")
@@ -393,10 +393,10 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
         skip_qualification = params.get("skip_qualification", False)
 
         if skip_qualification:
-            from core.signal_qualifier import QualificationResult
+            from core.trade_alert_qualifier import TradeAlertQualificationResult
 
             raw_confidence = signal["confidence"] or 50
-            qualification_result = QualificationResult(
+            qualification_result = TradeAlertQualificationResult(
                 action="accept",
                 confidence=raw_confidence,
                 original_confidence=raw_confidence,
@@ -407,8 +407,8 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
             levels = get_levels_at(signal_time)
             active_fvgs = get_active_fvgs_at(signal_time)
 
-            qualification_result = signal_qualifier.process(
-                signal={
+            qualification_result = trade_alert_qualifier.process(
+                alert={
                     "direction": direction,
                     "confidence": signal["confidence"] or 50,
                     "price": price,
@@ -416,7 +416,7 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
                 levels=levels,
                 current_price=price,
                 fvg_zones=active_fvgs,
-                signal_time=signal_time,
+                alert_time=signal_time,
             )
 
         qualification_results.append(

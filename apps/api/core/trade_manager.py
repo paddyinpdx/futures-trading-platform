@@ -15,8 +15,8 @@ import pytz
 import asyncpg
 from options.types import OptionQuote
 from utils.logger import log_info, log_debug, log_error, log_warning
-from core.signal_qualifier import (
-    SignalQualifier,
+from core.trade_alert_qualifier import (
+    TradeAlertQualifier,
     get_latest_levels_async,
     get_active_fvg_zones,
     get_latest_market_conditions,
@@ -86,9 +86,9 @@ class TradeManager:
         self.default_mode = config.get("default_mode", "runner")
         self.modes = config.get("modes", {})
 
-        # Initialize signal qualifier (always enabled)
-        qualifier_config = config.get("signal_qualification", {})
-        self.qualifier = SignalQualifier(qualifier_config, self.tz)
+        # Initialize trade alert qualifier (always enabled)
+        qualifier_config = config.get("trade_alert_qualification", {})
+        self.qualifier = TradeAlertQualifier(qualifier_config, self.tz)
 
         # Initialize option pricing service
         self.pricing_service = OptionPricingService(db_pool, schwab_clients)
@@ -375,11 +375,11 @@ class TradeManager:
 
         return result
 
-    async def process_signal(
+    async def process_trade_alert(
         self, alert: dict, simulation_timestamp: datetime = None, require_approval: bool = False
     ) -> dict:
         """
-        Process incoming signal and potentially open trade.
+        Process incoming trade alert and potentially open trade.
 
         Args:
             alert: Alert data dictionary

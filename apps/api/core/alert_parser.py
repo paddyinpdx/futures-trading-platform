@@ -653,7 +653,7 @@ def parse_trade_alert(message: str) -> dict:
         "message": message,
         "ticker": None,
         "direction": None,
-        "signal_type": None,
+        "pattern_type": None,
         "confidence": None,
         "price": None,
         "timeframe": None,
@@ -696,8 +696,8 @@ def parse_trade_alert(message: str) -> dict:
     elif "crossed below" in msg_lower or "broke below" in msg_lower:
         result["direction"] = "bearish"
 
-    # Extract signal type
-    signal_patterns = [
+    # Extract pattern type (e.g., pin_bar, engulfing, level_break)
+    pattern_types = [
         (r"pin\s*bar", "pin_bar"),
         (r"engulfing", "engulfing"),
         (r"doji", "doji"),
@@ -713,9 +713,9 @@ def parse_trade_alert(message: str) -> dict:
         (r"reclaimed", "level_reclaim"),
     ]
 
-    for pattern, signal_type in signal_patterns:
+    for pattern, pattern_type in pattern_types:
         if re.search(pattern, msg_lower):
-            result["signal_type"] = signal_type
+            result["pattern_type"] = pattern_type
             break
 
     # Extract confidence
@@ -747,13 +747,13 @@ def parse_trade_alert(message: str) -> dict:
 
     # Determine source based on content (only if not already extracted from pipe-delimited format)
     if not result["source"]:
-        if "pb reversal" in msg_lower or result["signal_type"] in [
+        if "pb reversal" in msg_lower or result["pattern_type"] in [
             "pin_bar",
             "engulfing",
             "reversal",
         ]:
             result["source"] = "REV"
-        elif result["signal_type"] and result["signal_type"].startswith("level_"):
+        elif result["pattern_type"] and result["pattern_type"].startswith("level_"):
             result["source"] = "KDL"
 
     return result

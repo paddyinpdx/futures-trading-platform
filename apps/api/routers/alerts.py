@@ -102,26 +102,22 @@ async def get_indicator_versions(
     return await repos.alerts.get_indicator_versions(source)
 
 
-# Signals endpoints - closely related to alerts
-signals_router = APIRouter(prefix="/signals", tags=["Signals"])
-
-
-@signals_router.get("/skipped")
-async def get_skipped_signals(
+@router.get("/skipped")
+async def get_skipped_alerts(
     limit: int = 100, offset: int = 0, repos: Repositories = Depends(get_repositories)
 ):
     """
-    Get signals that were skipped by signal qualification.
+    Get trade alerts that were skipped by qualification.
 
     Returns alerts with confidence records where action = 'skip',
     including the full qualification details showing why they were skipped.
 
     Args:
-        limit: Maximum number of signals to return (default 100)
-        offset: Number of signals to skip (default 0)
+        limit: Maximum number of alerts to return (default 100)
+        offset: Number of alerts to skip (default 0)
 
     Returns:
-        List of skipped signals with qualification details
+        List of skipped alerts with qualification details
     """
-    skipped = await repos.alerts.get_skipped_signals(limit, offset)
-    return {"skipped_signals": skipped, "count": len(skipped)}
+    skipped = await repos.alerts.get_skipped_alerts(limit, offset)
+    return {"skipped_alerts": skipped, "count": len(skipped)}

@@ -168,9 +168,9 @@ class AlertRepository(BaseRepository):
         """
         return await self.fetch(query, source)
 
-    async def get_skipped_signals(self, limit: int = 100, offset: int = 0) -> List[dict]:
+    async def get_skipped_alerts(self, limit: int = 100, offset: int = 0) -> List[dict]:
         """
-        Get signals that were skipped by signal qualification.
+        Get trade alerts that were skipped by qualification.
 
         Returns alerts with confidence records where action = 'skip',
         including the full qualification details showing why they were skipped.
@@ -180,7 +180,7 @@ class AlertRepository(BaseRepository):
             offset: Number of results to skip
 
         Returns:
-            List of skipped signals with qualification details
+            List of skipped alerts with qualification details
         """
         query = """
             SELECT
@@ -394,7 +394,7 @@ class AlertRepository(BaseRepository):
         Args:
             alert_id: Alert UUID
             raw_score: Original confidence from indicator
-            qualification_result: SignalQualificationResult object
+            qualification_result: TradeAlertQualificationResult object
 
         Returns:
             UUID of created confidence record

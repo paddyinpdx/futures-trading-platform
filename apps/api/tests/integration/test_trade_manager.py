@@ -279,7 +279,7 @@ class TestConfidenceStorage:
     @pytest.mark.asyncio
     async def test_stores_confidence_record(self, trade_manager, db):
         """Should store confidence record with qualification details."""
-        from core.signal_qualifier import SignalQualificationResult
+        from core.trade_alert_qualifier import TradeAlertQualificationResult
 
         # First store an alert
         alert = {
@@ -293,7 +293,7 @@ class TestConfidenceStorage:
         alert_id = await trade_manager.store_trade_alert(alert)
 
         # Create a qualification result (dataclass with required fields)
-        qual_result = SignalQualificationResult(
+        qual_result = TradeAlertQualificationResult(
             action="trade",
             confidence=80,
             original_confidence=75,

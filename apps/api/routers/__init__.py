@@ -6,8 +6,7 @@ This package contains FastAPI routers extracted from main.py for better organiza
 Current routers:
 - settings: Runtime settings (require-approval toggle)
 - trading: Trade CRUD operations, manual trades, close operations
-- alerts: Alert queries and indicator versions
-- signals: Skipped signals
+- alerts: Alert queries, skipped alerts, and indicator versions
 - levels: Key levels (static and dynamic price levels)
 - zones: FVG zones
 - gaps: Open and Gap data
@@ -20,12 +19,12 @@ Current routers:
 - data: Data gaps and reset operations
 - backtest: Backtesting operations
 - simulation: Replay mode operations
-- flowcharts: Signal qualification flowcharts
+- flowcharts: Trade alert qualification flowcharts
 """
 
 from .settings import router as settings_router
 from .trading import router as trading_router
-from .alerts import router as alerts_router, signals_router
+from .alerts import router as alerts_router
 from .levels import router as levels_router
 from .zones import router as zones_router
 from .gaps import router as gaps_router
@@ -44,7 +43,6 @@ __all__ = [
     "settings_router",
     "trading_router",
     "alerts_router",
-    "signals_router",
     "levels_router",
     "zones_router",
     "gaps_router",

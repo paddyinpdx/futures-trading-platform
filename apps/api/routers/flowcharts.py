@@ -136,7 +136,7 @@ async def _regenerate_trace(db, engine, price_cache: dict, row: dict) -> dict:
     Returns:
         The regenerated flowchart trace
     """
-    from core.signal_qualifier import (
+    from core.trade_alert_qualifier import (
         get_levels_at_timestamp,
         get_fvg_zones_at_timestamp,
         get_market_conditions_at_timestamp,
@@ -160,7 +160,7 @@ async def _regenerate_trace(db, engine, price_cache: dict, row: dict) -> dict:
 
     # Re-run qualification
     qualification_result = engine.qualifier.process(
-        signal={"direction": direction, "confidence": raw_confidence, "price": price},
+        alert={"direction": direction, "confidence": raw_confidence, "price": price},
         levels=levels,
         current_price=price,
         fvg_zones=fvg_zones,
