@@ -7,7 +7,8 @@ Handles daily reports and end-of-day operations.
 from datetime import date
 from fastapi import APIRouter, Depends, Request
 
-from utils.dependencies import get_db, get_trading_engine
+from repositories import Repositories
+from utils.dependencies import get_db, get_trading_engine, get_repositories
 from utils.logger import log_info
 from utils.notify import notify
 from utils.prices import get_current_spx_price
@@ -16,14 +17,9 @@ router = APIRouter(prefix="/reports", tags=["Reports"])
 
 
 @router.get("")
-async def get_available_reports(db=Depends(get_db)):
+async def get_available_reports(repos: Repositories = Depends(get_repositories)):
     """Get list of available report dates."""
-    reports = await db.fetch("""
-        SELECT report_date, total_trades, win_rate, total_pnl_dollars
-        FROM daily_reports
-        ORDER BY report_date DESC
-        LIMIT 30
-    """)
+    reports = await repos.reports.get_available_reports()
     return [dict(r) for r in reports]
 
 

@@ -146,3 +146,18 @@ class GapRepository(BaseRepository):
             gap_id
         )
         return result == "UPDATE 1"
+
+    async def get_active_gaps(self) -> List[dict]:
+        """
+        Get all active (unfilled) gaps.
+
+        Returns:
+            List of gap dicts ordered by created_at DESC
+        """
+        query = """
+            SELECT ticker, distance, direction, fill_price, created_at
+            FROM gaps
+            WHERE filled_at IS NULL
+            ORDER BY created_at DESC
+        """
+        return await self.fetch(query)

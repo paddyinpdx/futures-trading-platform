@@ -6,7 +6,8 @@ Handles market conditions queries and criteria.
 
 from fastapi import APIRouter, Depends, Request
 
-from utils.dependencies import get_db
+from repositories import Repositories
+from utils.dependencies import get_repositories
 
 router = APIRouter(prefix="/conditions", tags=["Conditions"])
 
@@ -17,35 +18,17 @@ def normalize_ticker(ticker: str) -> str:
 
 
 @router.get("/current")
-async def get_conditions(ticker: str = "SPX", limit: int = 100, db=Depends(get_db)):
+async def get_conditions(
+    ticker: str = "SPX",
+    limit: int = 100,
+    repos: Repositories = Depends(get_repositories)
+):
     """
     Get market conditions for a given ticker.
     Returns most recent conditions, ordered by timestamp descending.
     """
     ticker = normalize_ticker(ticker)
-
-    query = """
-        SELECT
-            id,
-            ticker,
-            created_at,
-            opinion_score,
-            overextension,
-            momentum_state,
-            volatility_percentile,
-            price_deviation,
-            volume_surge,
-            price_structure,
-            time_multiplier,
-            session_progress,
-            source,
-            version
-        FROM market_conditions
-        WHERE ticker = $1
-        ORDER BY created_at DESC
-        LIMIT $2
-    """
-    conditions = await db.fetch(query, ticker, limit)
+    conditions = await repos.conditions.get_conditions(ticker, limit)
     return [dict(c) for c in conditions]
 
 

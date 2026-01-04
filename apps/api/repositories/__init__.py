@@ -18,6 +18,8 @@ from .zones import ZoneRepository
 from .gaps import GapRepository
 from .alerts import AlertRepository
 from .trades import TradeRepository
+from .conditions import ConditionsRepository
+from .reports import ReportsRepository
 
 
 class Repositories:
@@ -30,6 +32,8 @@ class Repositories:
         self._gaps = None
         self._alerts = None
         self._trades = None
+        self._conditions = None
+        self._reports = None
 
     @property
     def levels(self) -> LevelRepository:
@@ -60,6 +64,18 @@ class Repositories:
         if self._trades is None:
             self._trades = TradeRepository(self.db)
         return self._trades
+
+    @property
+    def conditions(self) -> ConditionsRepository:
+        if self._conditions is None:
+            self._conditions = ConditionsRepository(self.db)
+        return self._conditions
+
+    @property
+    def reports(self) -> ReportsRepository:
+        if self._reports is None:
+            self._reports = ReportsRepository(self.db)
+        return self._reports
 
     @classmethod
     def create(cls, db) -> "Repositories":

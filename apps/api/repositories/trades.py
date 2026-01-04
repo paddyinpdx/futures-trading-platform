@@ -640,3 +640,56 @@ class TradeRepository(BaseRepository):
             trade_id,
         )
         return dict(updated) if updated else None
+
+    async def update_pending_trade_fields(
+        self,
+        trade_id: UUID,
+        updates: dict
+    ) -> Optional[dict]:
+        """
+        Update multiple fields on a pending trade.
+
+        Args:
+            trade_id: The trade UUID
+            updates: Dict of field -> value to update. Supported fields:
+                - direction, option_type, limit_price, entry_price
+                - spx_stop_loss, spx_profit_target, spx_breakeven_price
+
+        Returns:
+            Updated trade as dict, or None if not found
+        """
+        # Build dynamic update query
+        set_clauses = []
+        params = []
+        param_idx = 1
+
+        field_mapping = {
+            "direction": "direction",
+            "option_type": "option_type",
+            "limit_price": "limit_price",
+            "entry_price": "entry_price",
+            "spx_stop_loss": "spx_stop_loss",
+            "spx_profit_target": "spx_profit_target",
+            "spx_breakeven_price": "spx_breakeven_price",
+        }
+
+        for field, value in updates.items():
+            if field in field_mapping:
+                set_clauses.append(f"{field_mapping[field]} = ${param_idx}")
+                params.append(value)
+                param_idx += 1
+
+        if not set_clauses:
+            return None
+
+        params.append(trade_id)
+
+        query = f"""
+            UPDATE trades
+            SET {', '.join(set_clauses)}
+            WHERE id = ${param_idx}
+            RETURNING *
+        """
+
+        updated = await self.fetchrow(query, *params)
+        return dict(updated) if updated else None

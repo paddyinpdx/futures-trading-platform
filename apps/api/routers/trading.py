@@ -26,13 +26,13 @@ router = APIRouter(prefix="/trades", tags=["Trading"])
 
 # --- Trade-specific helpers ---
 
-async def get_trade(db, trade_uuid: UUID, required_status: Optional[str] = None) -> dict:
+async def get_trade_or_error(repos: Repositories, trade_uuid: UUID, required_status: Optional[str] = None) -> dict:
     """
     Fetch a trade by UUID with optional status validation.
     Raises TradeNotFoundError if not found.
     Raises InvalidTradeOperationError if status doesn't match.
     """
-    trade = await db.fetchrow("SELECT * FROM trades WHERE id = $1", trade_uuid)
+    trade = await repos.trades.get_trade_by_id(trade_uuid)
 
     if not trade:
         raise TradeNotFoundError(str(trade_uuid))
@@ -43,15 +43,7 @@ async def get_trade(db, trade_uuid: UUID, required_status: Optional[str] = None)
             operation=f"require_{required_status}"
         )
 
-    return dict(trade)
-
-
-async def update_trade_and_broadcast(db, trade_uuid: UUID, update_sql: str, *params) -> dict:
-    """Execute update, fetch the updated trade, and broadcast to WebSocket clients."""
-    await db.execute(update_sql, *params, trade_uuid)
-    updated = await db.fetchrow("SELECT * FROM trades WHERE id = $1", trade_uuid)
-    await broadcast_trade_update(dict(updated))
-    return dict(updated)
+    return trade
 
 
 # --- Endpoints ---
@@ -73,12 +65,11 @@ async def get_pending_trades(repos: Repositories = Depends(get_repositories)):
 @router.post("/{trade_id}/cancel")
 async def cancel_pending_trade(
     trade_id: str,
-    db=Depends(get_db),
     repos: Repositories = Depends(get_repositories)
 ):
     """Cancel a pending limit order."""
     trade_uuid = parse_uuid(trade_id, "trade_id")
-    trade = await get_trade(db, trade_uuid, required_status="pending")
+    trade = await get_trade_or_error(repos, trade_uuid, required_status="pending")
 
     await repos.trades.cancel_trade(trade_uuid)
 
@@ -90,12 +81,11 @@ async def cancel_pending_trade(
 async def update_trade_stop_loss(
     trade_id: str,
     request: Request,
-    db=Depends(get_db),
     repos: Repositories = Depends(get_repositories)
 ):
     """Update stop loss percentage. Body: {"stop_loss_pct": 35}"""
     trade_uuid = parse_uuid(trade_id, "trade_id")
-    trade = await get_trade(db, trade_uuid, required_status="open")
+    trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
 
     data = await request.json()
     new_value = parse_float(data.get("stop_loss_pct"), "stop_loss_pct", min_val=5, max_val=100)
@@ -116,12 +106,11 @@ async def update_trade_stop_loss(
 async def update_trade_profit_target(
     trade_id: str,
     request: Request,
-    db=Depends(get_db),
     repos: Repositories = Depends(get_repositories)
 ):
     """Update profit target percentage. Body: {"profit_target_pct": 50}"""
     trade_uuid = parse_uuid(trade_id, "trade_id")
-    trade = await get_trade(db, trade_uuid, required_status="open")
+    trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
 
     data = await request.json()
     new_value = parse_float(data.get("profit_target_pct"), "profit_target_pct", min_val=10, max_val=500)
@@ -142,12 +131,11 @@ async def update_trade_profit_target(
 async def update_trade_spx_profit_target(
     trade_id: str,
     request: Request,
-    db=Depends(get_db),
     repos: Repositories = Depends(get_repositories)
 ):
     """Update SPX price profit target. Body: {"spx_profit_target": 6050.00}"""
     trade_uuid = parse_uuid(trade_id, "trade_id")
-    trade = await get_trade(db, trade_uuid, required_status="open")
+    trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
 
     data = await request.json()
     new_value = parse_decimal(data.get("spx_profit_target"), "spx_profit_target")
@@ -169,12 +157,11 @@ async def update_trade_spx_profit_target(
 async def update_trade_spx_stop_loss(
     trade_id: str,
     request: Request,
-    db=Depends(get_db),
     repos: Repositories = Depends(get_repositories)
 ):
     """Update SPX price stop loss. Body: {"spx_stop_loss": 6000.00}"""
     trade_uuid = parse_uuid(trade_id, "trade_id")
-    trade = await get_trade(db, trade_uuid, required_status="open")
+    trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
 
     data = await request.json()
     new_value = parse_decimal(data.get("spx_stop_loss"), "spx_stop_loss")
@@ -195,12 +182,11 @@ async def update_trade_spx_stop_loss(
 async def update_trade_option_price_stop(
     trade_id: str,
     request: Request,
-    db=Depends(get_db),
     repos: Repositories = Depends(get_repositories)
 ):
     """Update option price stop. Body: {"option_price_stop": 1.50}"""
     trade_uuid = parse_uuid(trade_id, "trade_id")
-    trade = await get_trade(db, trade_uuid, required_status="open")
+    trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
 
     data = await request.json()
     new_value = parse_decimal(data.get("option_price_stop"), "option_price_stop", min_val=0.01)
@@ -221,12 +207,11 @@ async def update_trade_option_price_stop(
 async def update_trade_option_price_target(
     trade_id: str,
     request: Request,
-    db=Depends(get_db),
     repos: Repositories = Depends(get_repositories)
 ):
     """Update option price target. Body: {"option_price_target": 5.00}"""
     trade_uuid = parse_uuid(trade_id, "trade_id")
-    trade = await get_trade(db, trade_uuid, required_status="open")
+    trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
 
     data = await request.json()
     new_value = parse_decimal(data.get("option_price_target"), "option_price_target", min_val=0.01)
@@ -251,67 +236,41 @@ async def update_pending_trade(
     trade_id: str,
     request: Request,
     db=Depends(get_db),
-    engine=Depends(get_trading_engine)
+    engine=Depends(get_trading_engine),
+    repos: Repositories = Depends(get_repositories)
 ):
     """Update a pending limit order."""
     trade_uuid = parse_uuid(trade_id, "trade_id")
-    trade = await get_trade(db, trade_uuid, required_status="pending")
+    trade = await get_trade_or_error(repos, trade_uuid, required_status="pending")
 
     data = await request.json()
 
-    # Build update query dynamically
-    updates = []
-    params = []
-    param_idx = 1
+    # Build updates dict for repository method
+    updates = {}
 
     if "direction" in data:
-        updates.append(f"direction = ${param_idx}")
-        params.append(data["direction"])
-        param_idx += 1
+        updates["direction"] = data["direction"]
         # Also update option_type based on direction
-        option_type = "call" if data["direction"] == "bullish" else "put"
-        updates.append(f"option_type = ${param_idx}")
-        params.append(option_type)
-        param_idx += 1
+        updates["option_type"] = "call" if data["direction"] == "bullish" else "put"
 
     if "limit_price" in data:
-        updates.append(f"limit_price = ${param_idx}")
-        params.append(Decimal(str(data["limit_price"])))
-        param_idx += 1
+        updates["limit_price"] = Decimal(str(data["limit_price"]))
         # Also update entry_price for pending orders
-        updates.append(f"entry_price = ${param_idx}")
-        params.append(Decimal(str(data["limit_price"])))
-        param_idx += 1
+        updates["entry_price"] = Decimal(str(data["limit_price"]))
 
     if "spx_stop_loss" in data:
-        updates.append(f"spx_stop_loss = ${param_idx}")
-        params.append(Decimal(str(data["spx_stop_loss"])) if data["spx_stop_loss"] else None)
-        param_idx += 1
+        updates["spx_stop_loss"] = Decimal(str(data["spx_stop_loss"])) if data["spx_stop_loss"] else None
 
     if "spx_profit_target" in data:
-        updates.append(f"spx_profit_target = ${param_idx}")
-        params.append(Decimal(str(data["spx_profit_target"])) if data["spx_profit_target"] else None)
-        param_idx += 1
+        updates["spx_profit_target"] = Decimal(str(data["spx_profit_target"])) if data["spx_profit_target"] else None
 
     if "spx_breakeven_price" in data:
-        updates.append(f"spx_breakeven_price = ${param_idx}")
-        params.append(Decimal(str(data["spx_breakeven_price"])) if data["spx_breakeven_price"] else None)
-        param_idx += 1
+        updates["spx_breakeven_price"] = Decimal(str(data["spx_breakeven_price"])) if data["spx_breakeven_price"] else None
 
     if not updates:
         return {"error": "No updates provided"}
 
-    # Add trade_id as final param
-    params.append(trade_uuid)
-
-    query = f"""
-        UPDATE trades
-        SET {', '.join(updates)}
-        WHERE id = ${param_idx}
-        RETURNING *
-    """
-
-    updated_trade = await db.fetchrow(query, *params)
+    updated_trade = await repos.trades.update_pending_trade_fields(trade_uuid, updates)
 
     log_info(f"Updated pending order: limit=${float(updated_trade['limit_price']):.2f}")
 
@@ -324,9 +283,9 @@ async def update_pending_trade(
 @router.post("/from-alert/{alert_id}")
 async def open_trade_from_alert(
     alert_id: str,
-    db=Depends(get_db),
     engine=Depends(get_trading_engine),
-    tts=Depends(get_tts)
+    tts=Depends(get_tts),
+    repos: Repositories = Depends(get_repositories)
 ):
     """
     Manually trigger a trade from an existing alert.
@@ -335,13 +294,13 @@ async def open_trade_from_alert(
     alert_uuid = parse_uuid(alert_id, "alert_id")
 
     # Fetch the alert from trade_alerts
-    alert = await db.fetchrow("SELECT * FROM trade_alerts WHERE id = $1", alert_uuid)
+    alert = await repos.alerts.get_alert_by_id(alert_uuid)
 
     if not alert:
         return {"error": "Alert not found"}
 
     # Check if trade already exists for this alert
-    existing = await db.fetchrow("SELECT id FROM trades WHERE alert_id = $1", alert_uuid)
+    existing = await repos.trades.check_trade_exists_for_alert(alert_uuid)
 
     if existing:
         return {"error": "Trade already exists for this alert", "trade_id": str(existing["id"])}
@@ -614,7 +573,6 @@ async def confirm_trade(
 async def update_trade_mode(
     trade_id: str,
     request: Request,
-    db=Depends(get_db),
     config=Depends(get_config),
     repos: Repositories = Depends(get_repositories)
 ):
@@ -636,7 +594,7 @@ async def update_trade_mode(
     if new_mode not in available_modes:
         return {"error": f"Invalid mode. Available: {list(available_modes)}"}
 
-    trade = await get_trade(db, trade_uuid, required_status="open")
+    trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
 
     # Update mode
     updated = await repos.trades.update_trade_mode(trade_uuid, new_mode)
@@ -657,11 +615,12 @@ async def close_trade_manually(
     trade_id: str,
     db=Depends(get_db),
     engine=Depends(get_trading_engine),
-    tts=Depends(get_tts)
+    tts=Depends(get_tts),
+    repos: Repositories = Depends(get_repositories)
 ):
     """Manually close an open trade."""
     trade_uuid = parse_uuid(trade_id, "trade_id")
-    trade = await get_trade(db, trade_uuid, required_status="open")
+    trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
 
     # Get current price from Schwab (not stale price_snapshots)
     try:

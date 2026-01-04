@@ -97,3 +97,14 @@ async def get_repositories(request: Request) -> Repositories:
             code="DATABASE_UNAVAILABLE"
         )
     return Repositories.create(pool)
+
+
+async def get_repositories_optional(request: Request):
+    """
+    Dependency that provides the Repositories container, or None if DB not connected.
+    Useful for status endpoints that should work even when DB is down.
+    """
+    pool = getattr(request.app.state, 'db_pool', None)
+    if not pool:
+        return None
+    return Repositories.create(pool)

@@ -6,7 +6,7 @@ Handles system status and health check endpoints.
 
 from fastapi import APIRouter, Depends, Request
 
-from utils.dependencies import get_db_optional, get_trading_engine_optional, get_tts, get_config
+from utils.dependencies import get_trading_engine_optional, get_tts, get_config, get_repositories_optional
 from utils.broadcaster import websocket_count
 
 router = APIRouter(tags=["System"])
@@ -15,7 +15,7 @@ router = APIRouter(tags=["System"])
 @router.get("/status")
 async def status(
     request: Request,
-    db=Depends(get_db_optional),
+    repos=Depends(get_repositories_optional),
     engine=Depends(get_trading_engine_optional),
     tts=Depends(get_tts)
 ):
@@ -23,7 +23,7 @@ async def status(
     result = {
         "status": "running",
         "tts_available": tts is not None,
-        "database_connected": db is not None,
+        "database_connected": repos is not None,
         "trading_enabled": engine.is_trading_enabled() if engine else False,
         "connected_clients": websocket_count(),
     }
@@ -38,13 +38,8 @@ async def status(
         result["mock_time_enabled"] = False
 
     # Add active gap info if available
-    if db:
-        active_gaps = await db.fetch("""
-            SELECT ticker, distance, direction, fill_price, created_at
-            FROM gaps
-            WHERE filled_at IS NULL
-            ORDER BY created_at DESC
-        """)
+    if repos:
+        active_gaps = await repos.gaps.get_active_gaps()
 
         if active_gaps:
             gaps_list = []
