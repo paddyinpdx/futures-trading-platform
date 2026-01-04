@@ -202,7 +202,7 @@ async def get_alert_flowchart(
             c.*,
             a.ticker,
             a.direction,
-            a.message,
+            a.tv_alert_message,
             a.price,
             a.created_at
         FROM trade_alert_confidences c
@@ -289,7 +289,7 @@ async def get_confidence_flowchart(
             c.*,
             a.ticker,
             a.direction,
-            a.message,
+            a.tv_alert_message,
             a.price,
             a.created_at
         FROM trade_alert_confidences c

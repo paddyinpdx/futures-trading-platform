@@ -258,7 +258,7 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
         signals = await db_pool.fetch(
             """
             SELECT id, ticker, direction, confidence, price,
-                   source, message, created_at as timestamp
+                   source, tv_alert_message, created_at as timestamp
             FROM trade_alerts
             WHERE ticker = 'SPX'
               AND DATE(created_at AT TIME ZONE $1) = $2

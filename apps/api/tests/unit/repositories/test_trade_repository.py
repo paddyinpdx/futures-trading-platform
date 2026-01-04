@@ -631,7 +631,7 @@ class TestCreateTrade:
         alert_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alerts (id, message, direction, ticker, confidence, source, price)
+            INSERT INTO trade_alerts (id, tv_alert_message, direction, ticker, confidence, source, price)
             VALUES ($1, 'Test alert', 'bullish', 'SPX', 80, 'test', 6000.00)
         """,
             alert_id,

@@ -190,7 +190,7 @@ class TestFormatTradeOpenForTts:
         alert_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, confidence, price, message)
+            INSERT INTO trade_alerts (id, ticker, source, direction, confidence, price, tv_alert_message)
             VALUES ($1, 'SPX', 'REV', 'bullish', 75, 6000.00, 'test')
         """,
             alert_id,

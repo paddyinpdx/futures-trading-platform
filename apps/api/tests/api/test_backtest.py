@@ -57,11 +57,10 @@ class TestBacktestRunAPI:
         yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
         response = await client.post("backtest", json={"date": yesterday})
 
-        # May return 200 with result/error, or 500 if internal error
-        assert response.status_code in [200, 500]
-        if response.status_code == 200:
-            data = response.json()
-            assert isinstance(data, dict)
+        # Should return 200 with result or error in body
+        assert response.status_code == 200
+        data = response.json()
+        assert isinstance(data, dict)
 
     @pytest.mark.asyncio
     async def test_backtest_with_date_range(self, client):
@@ -71,8 +70,8 @@ class TestBacktestRunAPI:
 
         response = await client.post("backtest", json={"date_range": {"start": start, "end": end}})
 
-        # May return 200 or 500 depending on data availability
-        assert response.status_code in [200, 500]
+        # Should return 200 with result or error in body
+        assert response.status_code == 200
 
     @pytest.mark.asyncio
     async def test_backtest_with_mode(self, client):
@@ -80,7 +79,7 @@ class TestBacktestRunAPI:
         yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
         response = await client.post("backtest", json={"date": yesterday, "mode": "scalper"})
 
-        assert response.status_code in [200, 500]
+        assert response.status_code == 200
 
     @pytest.mark.asyncio
     async def test_backtest_with_persist_none(self, client):
@@ -88,7 +87,7 @@ class TestBacktestRunAPI:
         yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
         response = await client.post("backtest", json={"date": yesterday, "persist": "none"})
 
-        assert response.status_code in [200, 500]
+        assert response.status_code == 200
 
     @pytest.mark.asyncio
     async def test_backtest_invalid_date_format(self, client):
@@ -122,5 +121,5 @@ class TestBacktestRunAPI:
             },
         )
 
-        # May return 200 or 500 depending on data availability
-        assert response.status_code in [200, 500]
+        # Should return 200 with result or error in body
+        assert response.status_code == 200

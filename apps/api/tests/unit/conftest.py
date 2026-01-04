@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS levels (
     price NUMERIC(10,2) NOT NULL,
     source VARCHAR(20),
     display_name VARCHAR(100),
-    raw_message TEXT
+    tv_alert_message TEXT
 );
 
 -- Zones table
@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS zones (
     top_price NUMERIC(10,2) NOT NULL,
     bottom_price NUMERIC(10,2) NOT NULL,
     invalidated_at TIMESTAMPTZ,
-    raw_message TEXT
+    tv_alert_message TEXT
 );
 
 -- Gaps table
@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS gaps (
     fill_price NUMERIC(10,2) NOT NULL,
     created_at TIMESTAMPTZ DEFAULT NOW() NOT NULL,
     filled_at TIMESTAMPTZ,
-    raw_message TEXT
+    tv_alert_message TEXT
 );
 
 -- Trade alerts table
@@ -59,7 +59,7 @@ CREATE TABLE IF NOT EXISTS trade_alerts (
     confidence INTEGER NOT NULL,
     price NUMERIC(10,2) NOT NULL,
     confidence_id UUID,
-    message TEXT NOT NULL,
+    tv_alert_message TEXT NOT NULL,
     icons VARCHAR(10),
     traded BOOLEAN DEFAULT FALSE
 );
@@ -86,7 +86,7 @@ CREATE TABLE IF NOT EXISTS level_alerts (
     current_price NUMERIC(10,2) NOT NULL,
     distance NUMERIC(10,2) NOT NULL,
     proximity_type VARCHAR(20) NOT NULL,
-    message TEXT NOT NULL,
+    tv_alert_message TEXT NOT NULL,
     icons VARCHAR(10)
 );
 

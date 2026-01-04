@@ -13,14 +13,13 @@ class TestManualTradeValidation:
 
     @pytest.mark.asyncio
     async def test_minimal_valid_request(self, client):
-        """POST trades/manual - minimal valid request"""
+        """POST trades/manual - minimal valid request passes validation"""
         response = await client.post(
             "trades/manual",
             json={"direction": "bullish", "price": 6000.0},
         )
-
-        # May succeed (200) or fail due to missing price (500)
-        assert response.status_code in [200, 500]
+        # Valid request should pass validation (200) - may have error in body if no price available
+        assert response.status_code == 200
 
     @pytest.mark.asyncio
     async def test_full_valid_request(self, client):
@@ -36,8 +35,7 @@ class TestManualTradeValidation:
                 "breakeven_mode": "option_pct",
             },
         )
-
-        assert response.status_code in [200, 500]
+        assert response.status_code == 200
 
     @pytest.mark.asyncio
     async def test_spx_price_mode_requires_stop_loss(self, client):
@@ -51,7 +49,6 @@ class TestManualTradeValidation:
                 # Missing spx_stop_loss
             },
         )
-
         assert response.status_code == 422
         data = response.json()
         assert "detail" in data
@@ -68,7 +65,6 @@ class TestManualTradeValidation:
                 "spx_stop_loss": 6050.0,  # Above price (invalid for calls)
             },
         )
-
         assert response.status_code == 422
 
     @pytest.mark.asyncio
@@ -83,7 +79,6 @@ class TestManualTradeValidation:
                 "spx_stop_loss": 5950.0,  # Below price (invalid for puts)
             },
         )
-
         assert response.status_code == 422
 
     @pytest.mark.asyncio
@@ -99,7 +94,6 @@ class TestManualTradeValidation:
                 "spx_profit_target": 5980.0,  # Below price (invalid for calls)
             },
         )
-
         assert response.status_code == 422
 
     @pytest.mark.asyncio
@@ -115,7 +109,6 @@ class TestManualTradeValidation:
                 "spx_profit_target": 6020.0,  # Above price (invalid for puts)
             },
         )
-
         assert response.status_code == 422
 
     @pytest.mark.asyncio
@@ -131,9 +124,8 @@ class TestManualTradeValidation:
                 "spx_profit_target": 6050.0,  # Above price
             },
         )
-
-        # Should pass validation (may fail at execution time)
-        assert response.status_code in [200, 500]
+        # Should pass validation
+        assert response.status_code == 200
 
     @pytest.mark.asyncio
     async def test_valid_bearish_spx_price_mode(self, client):
@@ -148,9 +140,8 @@ class TestManualTradeValidation:
                 "spx_profit_target": 5950.0,  # Below price
             },
         )
-
-        # Should pass validation (may fail at execution time)
-        assert response.status_code in [200, 500]
+        # Should pass validation
+        assert response.status_code == 200
 
     @pytest.mark.asyncio
     async def test_spy_ticker(self, client):
@@ -159,8 +150,7 @@ class TestManualTradeValidation:
             "trades/manual",
             json={"ticker": "SPY", "direction": "bullish", "price": 600.0},
         )
-
-        assert response.status_code in [200, 500]
+        assert response.status_code == 200
 
     @pytest.mark.asyncio
     async def test_invalid_ticker(self, client):
@@ -169,7 +159,6 @@ class TestManualTradeValidation:
             "trades/manual",
             json={"ticker": "AAPL", "direction": "bullish", "price": 180.0},
         )
-
         # SPX and SPY only
         assert response.status_code == 422
 
@@ -251,8 +240,7 @@ class TestOptionPriceValidation:
         response = await client.patch(
             f"trades/{test_trade}/option-price-stop", json={"option_price_stop": 0.01}
         )
-        # May succeed or fail due to internal processing
-        assert response.status_code in [200, 500]
+        assert response.status_code == 200
 
     @pytest.mark.asyncio
     async def test_option_price_stop_below_minimum(self, client, test_trade):
@@ -260,8 +248,7 @@ class TestOptionPriceValidation:
         response = await client.patch(
             f"trades/{test_trade}/option-price-stop", json={"option_price_stop": 0.00}
         )
-        # Should return 422 for validation, but may return 500 if internal error
-        assert response.status_code in [422, 500]
+        assert response.status_code == 422
 
     @pytest.mark.asyncio
     async def test_option_price_target_minimum(self, client, test_trade):
@@ -270,8 +257,7 @@ class TestOptionPriceValidation:
             f"trades/{test_trade}/option-price-target",
             json={"option_price_target": 0.01},
         )
-        # May succeed or fail due to internal processing
-        assert response.status_code in [200, 500]
+        assert response.status_code == 200
 
 
 class TestConfirmTradeValidation:
@@ -300,9 +286,11 @@ class TestConfirmTradeValidation:
     @pytest.mark.asyncio
     async def test_confirm_valid_actions(self, client):
         """POST trades/confirm - valid action values"""
+        # Use a valid UUID format (even though alert doesn't exist)
+        fake_uuid = "00000000-0000-0000-0000-000000000000"
         for action in ["confirm", "decline"]:
             response = await client.post(
-                "trades/confirm", json={"alert_id": "nonexistent", "action": action}
+                "trades/confirm", json={"alert_id": fake_uuid, "action": action}
             )
-            # Should pass validation (may error on nonexistent alert)
-            assert response.status_code in [200, 500]
+            # Should pass validation (may error on nonexistent alert - but not 500)
+            assert response.status_code == 200

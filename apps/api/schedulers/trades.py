@@ -63,7 +63,7 @@ async def trade_monitor_scheduler(
                 log_warning("No Schwab price available, skipping trade checks")
                 continue
 
-            current_time = trading_engine._current_time().time()
+            current_time = trading_engine._current_time()
 
             # Check pending limit orders (trigger when price reached)
             triggered = await trading_engine.check_pending_trades("SPX", current_price)

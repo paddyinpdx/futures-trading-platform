@@ -22,12 +22,9 @@ async def backfill_confidences():
     """Backfill confidence records for existing alerts and trades."""
 
     # Database connection
-    db_url = os.getenv(
-        "DATABASE_URL",
-        "postgresql://postgres:postgres@localhost:5432/trading"
-    )
+    db_url = os.getenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/trading")
 
-    print(f"Connecting to database...")
+    print("Connecting to database...")
     conn = await asyncpg.connect(db_url)
 
     try:
@@ -46,37 +43,49 @@ async def backfill_confidences():
 
         alert_count = 0
         for alert in alerts_to_backfill:
-            alert_id = alert['id']
-            confidence = alert['confidence']
+            alert_id = alert["id"]
+            confidence = alert["confidence"]
             # For alerts, we don't have original_confidence, so use confidence for both
             original_confidence = confidence
 
             # Create confidence record
-            qualification_details = json.dumps({
-                "action": "backfilled",
-                "skip_reason": None,
-                "tags": ["backfilled"],
-                "stop_loss_pct": None,
-                "profit_target_pct": None,
-                "nearest_support": None,
-                "nearest_resistance": None,
-                "confluence_count": 0,
-                "directional_bias": None,
-                "backfilled_at": datetime.utcnow().isoformat()
-            })
+            qualification_details = json.dumps(
+                {
+                    "action": "backfilled",
+                    "skip_reason": None,
+                    "tags": ["backfilled"],
+                    "stop_loss_pct": None,
+                    "profit_target_pct": None,
+                    "nearest_support": None,
+                    "nearest_resistance": None,
+                    "confluence_count": 0,
+                    "directional_bias": None,
+                    "backfilled_at": datetime.utcnow().isoformat(),
+                }
+            )
 
-            confidence_id = await conn.fetchval("""
+            confidence_id = await conn.fetchval(
+                """
                 INSERT INTO confidences (alert_id, raw_score, qualified_score, qualification_details)
                 VALUES ($1, $2, $3, $4)
                 RETURNING id
-            """, alert_id, int(original_confidence), int(confidence), qualification_details)
+            """,
+                alert_id,
+                int(original_confidence),
+                int(confidence),
+                qualification_details,
+            )
 
             # Update trade_alert with confidence_id
-            await conn.execute("""
+            await conn.execute(
+                """
                 UPDATE trade_alerts
                 SET confidence_id = $1
                 WHERE id = $2
-            """, confidence_id, alert_id)
+            """,
+                confidence_id,
+                alert_id,
+            )
 
             alert_count += 1
             if alert_count % 100 == 0:
@@ -99,46 +108,61 @@ async def backfill_confidences():
 
         trade_count = 0
         for trade in trades_to_backfill:
-            trade_id = trade['id']
-            alert_id = trade['alert_id']
-            confidence = trade['confidence']
-            original_confidence = trade.get('original_confidence') or confidence
+            trade_id = trade["id"]
+            alert_id = trade["alert_id"]
+            confidence = trade["confidence"]
+            original_confidence = trade.get("original_confidence") or confidence
 
             # First, check if the trade_alert already has a confidence_id
-            alert_confidence_id = await conn.fetchval("""
+            alert_confidence_id = await conn.fetchval(
+                """
                 SELECT confidence_id FROM trade_alerts WHERE id = $1
-            """, alert_id)
+            """,
+                alert_id,
+            )
 
             if alert_confidence_id:
                 # Use the existing confidence record from the alert
                 confidence_id = alert_confidence_id
             else:
                 # Create a new confidence record
-                qualification_details = json.dumps({
-                    "action": "backfilled",
-                    "skip_reason": None,
-                    "tags": ["backfilled"],
-                    "stop_loss_pct": None,
-                    "profit_target_pct": None,
-                    "nearest_support": None,
-                    "nearest_resistance": None,
-                    "confluence_count": 0,
-                    "directional_bias": None,
-                    "backfilled_at": datetime.utcnow().isoformat()
-                })
+                qualification_details = json.dumps(
+                    {
+                        "action": "backfilled",
+                        "skip_reason": None,
+                        "tags": ["backfilled"],
+                        "stop_loss_pct": None,
+                        "profit_target_pct": None,
+                        "nearest_support": None,
+                        "nearest_resistance": None,
+                        "confluence_count": 0,
+                        "directional_bias": None,
+                        "backfilled_at": datetime.utcnow().isoformat(),
+                    }
+                )
 
-                confidence_id = await conn.fetchval("""
+                confidence_id = await conn.fetchval(
+                    """
                     INSERT INTO confidences (alert_id, raw_score, qualified_score, qualification_details)
                     VALUES ($1, $2, $3, $4)
                     RETURNING id
-                """, alert_id, int(original_confidence), int(confidence), qualification_details)
+                """,
+                    alert_id,
+                    int(original_confidence),
+                    int(confidence),
+                    qualification_details,
+                )
 
             # Update trade with confidence_id
-            await conn.execute("""
+            await conn.execute(
+                """
                 UPDATE trades
                 SET confidence_id = $1
                 WHERE id = $2
-            """, confidence_id, trade_id)
+            """,
+                confidence_id,
+                trade_id,
+            )
 
             trade_count += 1
             if trade_count % 100 == 0:

@@ -69,7 +69,7 @@ class AlertRepository(BaseRepository):
                 a.direction,
                 a.confidence as raw_confidence,
                 a.price,
-                a.message,
+                a.tv_alert_message,
                 a.icons,
                 a.traded,
                 c.raw_score,
@@ -137,7 +137,7 @@ class AlertRepository(BaseRepository):
                 a.current_price,
                 a.distance,
                 a.proximity_type,
-                a.message,
+                a.tv_alert_message,
                 a.icons
             FROM level_alerts a
             {where_clause}
@@ -188,7 +188,7 @@ class AlertRepository(BaseRepository):
                 a.created_at as timestamp,
                 a.ticker,
                 a.source,
-                a.message,
+                a.tv_alert_message,
                 a.direction,
                 a.price,
                 c.raw_score,
@@ -220,9 +220,9 @@ class AlertRepository(BaseRepository):
                 a.ticker,
                 a.source,
                 a.direction,
-                a.confidence as raw_confidence,
+                a.confidence,
                 a.price,
-                a.message,
+                a.tv_alert_message,
                 a.icons,
                 a.traded,
                 a.confidence_id
@@ -307,7 +307,7 @@ class AlertRepository(BaseRepository):
         if custom_timestamp:
             row = await self.fetchrow(
                 """
-                INSERT INTO trade_alerts (created_at, ticker, source, direction, confidence, price, message, icons)
+                INSERT INTO trade_alerts (created_at, ticker, source, direction, confidence, price, tv_alert_message, icons)
                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                 RETURNING id
             """,
@@ -323,7 +323,7 @@ class AlertRepository(BaseRepository):
         else:
             row = await self.fetchrow(
                 """
-                INSERT INTO trade_alerts (ticker, source, direction, confidence, price, message, icons)
+                INSERT INTO trade_alerts (ticker, source, direction, confidence, price, tv_alert_message, icons)
                 VALUES ($1, $2, $3, $4, $5, $6, $7)
                 RETURNING id
             """,
@@ -346,7 +346,7 @@ class AlertRepository(BaseRepository):
         current_price: float,
         distance: float,
         proximity_type: str,
-        message: str,
+        tv_alert_message: str,
         icons: str = None,
     ) -> UUID:
         """
@@ -360,7 +360,7 @@ class AlertRepository(BaseRepository):
             current_price: Current market price
             distance: Distance from level in points
             proximity_type: Type of proximity (near, cross, above, below)
-            message: Alert message for TTS
+            tv_alert_message: Original TradingView alert message
             icons: Display icons
 
         Returns:
@@ -370,7 +370,7 @@ class AlertRepository(BaseRepository):
             """
             INSERT INTO level_alerts (
                 ticker, source, level_name, level_price, current_price,
-                distance, proximity_type, message, icons
+                distance, proximity_type, tv_alert_message, icons
             )
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
             RETURNING id
@@ -382,7 +382,7 @@ class AlertRepository(BaseRepository):
             Decimal(str(current_price)),
             Decimal(str(distance)),
             proximity_type,
-            message,
+            tv_alert_message,
             icons,
         )
         return row["id"]
@@ -472,7 +472,7 @@ class AlertRepository(BaseRepository):
         price: float,
         source: str = None,
         display_name: str = None,
-        raw_message: str = None,
+        tv_alert_message: str = None,
     ) -> None:
         """
         Store a level snapshot only if value changed.
@@ -483,7 +483,7 @@ class AlertRepository(BaseRepository):
             price: Level price
             source: Source indicator
             display_name: Display name for UI
-            raw_message: Original alert message
+            tv_alert_message: Original TradingView alert message
         """
         last = await self.fetchrow(
             """
@@ -500,7 +500,7 @@ class AlertRepository(BaseRepository):
 
         await self.execute(
             """
-            INSERT INTO levels (ticker, name, price, source, display_name, raw_message)
+            INSERT INTO levels (ticker, name, price, source, display_name, tv_alert_message)
             VALUES ($1, $2, $3, $4, $5, $6)
         """,
             ticker,
@@ -508,7 +508,7 @@ class AlertRepository(BaseRepository):
             Decimal(str(price)),
             source,
             display_name,
-            raw_message,
+            tv_alert_message,
         )
 
     async def store_zone(
@@ -518,7 +518,7 @@ class AlertRepository(BaseRepository):
         top: float,
         bottom: float,
         source: str = None,
-        raw_message: str = None,
+        tv_alert_message: str = None,
     ) -> None:
         """
         Store a new FVG zone if it doesn't already exist.
@@ -529,7 +529,7 @@ class AlertRepository(BaseRepository):
             top: Top price of zone
             bottom: Bottom price of zone
             source: Source indicator
-            raw_message: Original alert message
+            tv_alert_message: Original TradingView alert message
         """
         if "bull" in zone_type:
             zone_name = "demand"
@@ -557,14 +557,14 @@ class AlertRepository(BaseRepository):
 
         await self.execute(
             """
-            INSERT INTO zones (ticker, name, top_price, bottom_price, raw_message)
+            INSERT INTO zones (ticker, name, top_price, bottom_price, tv_alert_message)
             VALUES ($1, $2, $3, $4, $5)
         """,
             ticker,
             zone_name,
             Decimal(str(top)),
             Decimal(str(bottom)),
-            raw_message,
+            tv_alert_message,
         )
 
     async def check_zone_fills(self, ticker: str, price: float) -> List[dict]:
@@ -599,7 +599,7 @@ class AlertRepository(BaseRepository):
         distance: float,
         direction: str,
         fill_price: float,
-        raw_message: str = None,
+        tv_alert_message: str = None,
     ) -> None:
         """
         Store gap information, clearing any previous unfilled gaps for this ticker.
@@ -609,7 +609,7 @@ class AlertRepository(BaseRepository):
             distance: Gap distance in points
             direction: Gap direction (up, down)
             fill_price: Price where gap would be filled
-            raw_message: Original alert message
+            tv_alert_message: Original TradingView alert message
         """
         # Mark any existing unfilled gaps as filled (new RTH day started)
         await self.execute(
@@ -624,14 +624,14 @@ class AlertRepository(BaseRepository):
         # Insert new gap
         await self.execute(
             """
-            INSERT INTO gaps (ticker, distance, direction, fill_price, raw_message)
+            INSERT INTO gaps (ticker, distance, direction, fill_price, tv_alert_message)
             VALUES ($1, $2, $3, $4, $5)
         """,
             ticker,
             Decimal(str(distance)),
             direction,
             Decimal(str(fill_price)),
-            raw_message,
+            tv_alert_message,
         )
 
         log_info(

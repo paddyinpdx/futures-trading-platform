@@ -261,7 +261,7 @@ class TradeRepository(BaseRepository):
         """
         query = """
             UPDATE trades
-            SET option_price_stop = $1, breakeven_triggered = false
+            SET stop_loss_option_price = $1, breakeven_triggered = false
             WHERE id = $2
             RETURNING *
         """
@@ -273,6 +273,10 @@ class TradeRepository(BaseRepository):
         """
         Update a trade's option price target.
 
+        Sets an absolute option price target (e.g., $5.00) instead of
+        a percentage-based target. Does not change target_mode since
+        profit_target_option_price is checked independently.
+
         Args:
             trade_id: The trade UUID
             option_price_target: New option price target
@@ -282,7 +286,7 @@ class TradeRepository(BaseRepository):
         """
         query = """
             UPDATE trades
-            SET option_price_target = $1, target_mode = 'option_price'
+            SET profit_target_option_price = $1
             WHERE id = $2
             RETURNING *
         """

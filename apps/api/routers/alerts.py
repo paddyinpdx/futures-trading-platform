@@ -5,7 +5,7 @@ Handles alert queries, indicator versions, and skipped signals.
 """
 
 from datetime import datetime
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from repositories import Repositories
 from utils.dependencies import get_repositories
@@ -33,8 +33,8 @@ def _format_level_alert(alert: dict) -> dict:
 
 @router.get("")
 async def get_alerts(
-    limit: int = 100,
-    offset: int = 0,
+    limit: int = Query(default=100, ge=0, description="Maximum number of alerts to return"),
+    offset: int = Query(default=0, ge=0, description="Number of alerts to skip"),
     alert_type: str = "trade",
     start_date: str = None,
     end_date: str = None,
@@ -104,7 +104,9 @@ async def get_indicator_versions(
 
 @router.get("/skipped")
 async def get_skipped_alerts(
-    limit: int = 100, offset: int = 0, repos: Repositories = Depends(get_repositories)
+    limit: int = Query(default=100, ge=0),
+    offset: int = Query(default=0, ge=0),
+    repos: Repositories = Depends(get_repositories),
 ):
     """
     Get trade alerts that were skipped by qualification.

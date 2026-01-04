@@ -7,7 +7,7 @@ Handles daily reports and end-of-day operations.
 from datetime import date
 from typing import Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 
 from repositories import Repositories
 from schemas.reports import EODTriggerRequest
@@ -28,7 +28,14 @@ async def get_available_reports(repos: Repositories = Depends(get_repositories))
 @router.get("/daily")
 async def get_report(report_date: str = None, engine=Depends(get_trading_engine)):
     """Get daily report."""
-    rd = date.fromisoformat(report_date) if report_date else None
+    rd = None
+    if report_date:
+        try:
+            rd = date.fromisoformat(report_date)
+        except ValueError:
+            raise HTTPException(
+                status_code=400, detail=f"Invalid date format: {report_date}. Expected YYYY-MM-DD."
+            )
     return await engine.generate_daily_report(rd)
 
 

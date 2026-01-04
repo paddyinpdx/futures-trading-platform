@@ -197,7 +197,7 @@ async def update_trade_option_price_stop(
     return {
         "status": "ok",
         "trade_id": trade_id,
-        "previous": safe_float(trade.get("option_price_stop")),
+        "previous": safe_float(trade.get("stop_loss_option_price")),
         "new_value": float(body.option_price_stop),
     }
 
@@ -219,9 +219,8 @@ async def update_trade_option_price_target(
     return {
         "status": "ok",
         "trade_id": trade_id,
-        "previous": safe_float(trade.get("option_price_target")),
+        "previous": safe_float(trade.get("profit_target_option_price")),
         "new_value": float(body.option_price_target),
-        "target_mode": "option_price",
     }
 
 
@@ -300,30 +299,34 @@ async def open_trade_from_alert(
     if existing:
         return {"error": "Trade already exists for this alert", "trade_id": str(existing["id"])}
 
-    # Open the trade
-    trade = await engine.open_trade(
-        alert_uuid,
-        {
-            "ticker": alert["ticker"],
+    try:
+        # Open the trade
+        trade = await engine.open_trade(
+            alert_uuid,
+            {
+                "ticker": alert["ticker"],
+                "direction": alert["direction"],
+                "price": float(alert["price"]),
+                "confidence": alert["confidence"],
+            },
+        )
+
+        # Announce via TTS
+        msg = await engine.format_trade_open_for_tts(trade)
+        voice = select_voice(msg)
+        asyncio.create_task(process_and_broadcast_alert(tts, msg, voice, "🎯"))
+
+        return {
+            "status": "opened",
+            "trade_id": str(trade["id"]),
+            "alert_id": alert_id,
             "direction": alert["direction"],
-            "price": float(alert["price"]),
-            "confidence": alert["confidence"],
-        },
-    )
-
-    # Announce via TTS
-    msg = await engine.format_trade_open_for_tts(trade)
-    voice = select_voice(msg)
-    asyncio.create_task(process_and_broadcast_alert(tts, msg, voice, "🎯"))
-
-    return {
-        "status": "opened",
-        "trade_id": str(trade["id"]),
-        "alert_id": alert_id,
-        "direction": alert["direction"],
-        "strike": float(trade["strike"]),
-        "entry_option_price": float(trade["entry_option_price"]),
-    }
+            "strike": float(trade["strike"]),
+            "entry_option_price": float(trade["entry_option_price"]),
+        }
+    except Exception as e:
+        log_error(f"Failed to open trade from alert {alert_id}: {e}")
+        return {"error": str(e)}
 
 
 @router.post("/manual")
@@ -458,6 +461,7 @@ async def confirm_trade(
     db=Depends(get_db),
     engine=Depends(get_trading_engine),
     tts=Depends(get_tts),
+    repos: Repositories = Depends(get_repositories),
 ):
     """
     Confirm or decline a trade that requires confirmation (e.g., past last entry time).
@@ -466,15 +470,30 @@ async def confirm_trade(
         log_info(f"Trade declined by user: {body.alert_id}")
         return {"status": "declined", "alert_id": body.alert_id}
 
-    # User confirmed - open the trade
-    alert = body.alert or {}
-    confidence_id = UUID(body.confidence_id) if body.confidence_id else None
+    # Validate UUIDs
+    alert_uuid = parse_uuid(body.alert_id, "alert_id")
+    confidence_uuid = (
+        parse_uuid(body.confidence_id, "confidence_id") if body.confidence_id else None
+    )
+
+    # Get alert details - use provided or fetch from database
+    alert = body.alert
+    if not alert:
+        db_alert = await repos.alerts.get_alert_by_id(alert_uuid)
+        if not db_alert:
+            return {"error": f"Alert not found: {body.alert_id}"}
+        alert = {
+            "ticker": db_alert["ticker"],
+            "direction": db_alert["direction"],
+            "price": float(db_alert["price"]),
+            "confidence": db_alert["confidence"],
+        }
 
     try:
         trade = await engine.open_trade(
-            UUID(body.alert_id),
+            alert_uuid,
             alert,
-            confidence_id=confidence_id,
+            confidence_id=confidence_uuid,
             qualification_tags=body.qualification_tags,
         )
 
@@ -602,66 +621,70 @@ async def close_all_trades_manually(
     except ValueError as e:
         return {"error": str(e)}
 
-    current_time = engine._current_time()
+    try:
+        current_time = engine._current_time()
 
-    # Get all open trades
-    trades = await engine.get_open_trades()
+        # Get all open trades
+        trades = await engine.get_open_trades()
 
-    if not trades:
-        return {"status": "ok", "message": "No open trades", "closed": 0}
+        if not trades:
+            return {"status": "ok", "message": "No open trades", "closed": 0}
 
-    closed_trades = []
+        closed_trades = []
 
-    for trade in trades:
-        trade_client = engine.schwab_clients.get(trade.get("schwab_account"))
+        for trade in trades:
+            trade_client = engine.schwab_clients.get(trade.get("schwab_account"))
 
-        # Get exit quote with appropriate parameters based on trade type
-        if trade.get("price_source") == "simulated":
-            exit_quote = await engine._get_option_quote(
-                current_price,
-                trade["strike"],
-                trade["option_type"],
-                current_time,
-                simulation_timestamp=datetime.now(engine.tz),
+            # Get exit quote with appropriate parameters based on trade type
+            if trade.get("price_source") == "simulated":
+                exit_quote = await engine._get_option_quote(
+                    current_price,
+                    trade["strike"],
+                    trade["option_type"],
+                    current_time,
+                    simulation_timestamp=datetime.now(engine.tz),
+                )
+            else:
+                exit_quote = await engine._get_option_quote(
+                    current_price,
+                    trade["strike"],
+                    trade["option_type"],
+                    current_time,
+                    option_symbol=trade.get("option_symbol"),
+                    schwab_client=trade_client,
+                )
+
+            # Close the trade
+            closed = await engine.close_trade(trade["id"], current_price, exit_quote, "manual")
+
+            await broadcast_trade_update(closed)
+
+            closed_trades.append(
+                {
+                    "trade_id": str(trade["id"]),
+                    "option_type": trade["option_type"],
+                    "strike": float(trade["strike"]),
+                    "pnl_pct": float(closed["option_pnl_pct"]),
+                    "pnl_dollars": float(closed["option_pnl_dollars"]),
+                }
             )
-        else:
-            exit_quote = await engine._get_option_quote(
-                current_price,
-                trade["strike"],
-                trade["option_type"],
-                current_time,
-                option_symbol=trade.get("option_symbol"),
-                schwab_client=trade_client,
-            )
 
-        # Close the trade
-        closed = await engine.close_trade(trade["id"], current_price, exit_quote, "manual")
+            # Announce via TTS
+            msg = engine.format_trade_close_for_tts(closed)
+            voice = select_voice(msg)
+            asyncio.create_task(process_and_broadcast_alert(tts, msg, voice, select_icons(msg)))
 
-        await broadcast_trade_update(closed)
+        # Broadcast complete positions snapshot after all trades closed
+        await broadcast_positions_snapshot(db, engine)
 
-        closed_trades.append(
-            {
-                "trade_id": str(trade["id"]),
-                "option_type": trade["option_type"],
-                "strike": float(trade["strike"]),
-                "pnl_pct": float(closed["option_pnl_pct"]),
-                "pnl_dollars": float(closed["option_pnl_dollars"]),
-            }
-        )
+        total_pnl = sum(t["pnl_dollars"] for t in closed_trades)
 
-        # Announce via TTS
-        msg = engine.format_trade_close_for_tts(closed)
-        voice = select_voice(msg)
-        asyncio.create_task(process_and_broadcast_alert(tts, msg, voice, select_icons(msg)))
-
-    # Broadcast complete positions snapshot after all trades closed
-    await broadcast_positions_snapshot(db, engine)
-
-    total_pnl = sum(t["pnl_dollars"] for t in closed_trades)
-
-    return {
-        "status": "closed",
-        "count": len(closed_trades),
-        "total_pnl_dollars": round(total_pnl, 2),
-        "trades": closed_trades,
-    }
+        return {
+            "status": "closed",
+            "count": len(closed_trades),
+            "total_pnl_dollars": round(total_pnl, 2),
+            "trades": closed_trades,
+        }
+    except Exception as e:
+        log_error(f"Failed to close all trades: {e}")
+        return {"error": str(e)}

@@ -16,7 +16,7 @@ async def db_with_alerts(db):
     """Database connection with sample alert data."""
     # Insert sample trade alerts
     await db.execute("""
-        INSERT INTO trade_alerts (ticker, source, direction, confidence, price, message, traded, created_at)
+        INSERT INTO trade_alerts (ticker, source, direction, confidence, price, tv_alert_message, traded, created_at)
         VALUES
             ('SPX', 'REV', 'bullish', 75, 6000.00, 'Bullish pin bar', FALSE, NOW()),
             ('SPX', 'REV', 'bearish', 65, 6010.00, 'Bearish engulfing', TRUE, NOW() - INTERVAL '1 hour'),
@@ -25,7 +25,7 @@ async def db_with_alerts(db):
 
     # Insert sample level alerts
     await db.execute("""
-        INSERT INTO level_alerts (ticker, source, level_name, level_price, current_price, distance, proximity_type, message, created_at)
+        INSERT INTO level_alerts (ticker, source, level_name, level_price, current_price, distance, proximity_type, tv_alert_message, created_at)
         VALUES
             ('SPX', 'KDL', 'PrevHigh', 6050.00, 6045.00, 5.0, 'near', 'Approaching PrevHigh', NOW()),
             ('SPX', 'MA', '5m8EMA', 6005.00, 6005.00, 0.0, 'cross', 'Crossed 5m8EMA', NOW() - INTERVAL '1 hour')
@@ -148,7 +148,7 @@ class TestGetSkippedAlerts:
         conf_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, confidence, price, message, confidence_id, created_at)
+            INSERT INTO trade_alerts (id, ticker, source, direction, confidence, price, tv_alert_message, confidence_id, created_at)
             VALUES ($1, 'SPX', 'REV', 'bullish', 50, 6000.00, 'Low confidence alert', $2, NOW())
         """,
             alert_id,
@@ -179,7 +179,7 @@ class TestGetSkippedAlerts:
         conf_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, confidence, price, message, confidence_id, created_at)
+            INSERT INTO trade_alerts (id, ticker, source, direction, confidence, price, tv_alert_message, confidence_id, created_at)
             VALUES ($1, 'SPX', 'REV', 'bullish', 80, 6000.00, 'High confidence', $2, NOW())
         """,
             alert_id,
@@ -347,7 +347,7 @@ class TestStoreLevelAlert:
             current_price=6045.00,
             distance=5.0,
             proximity_type="near",
-            message="Approaching PrevHigh",
+            tv_alert_message="Approaching PrevHigh",
             icons="⚠️",
         )
 

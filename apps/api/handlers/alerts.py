@@ -159,8 +159,8 @@ async def handle_level_alert(
                 """
                 INSERT INTO market_conditions
                 (ticker, opinion_score, overextension, momentum_state, volatility_percentile, price_deviation,
-                 volume_surge, price_structure, time_multiplier, session_progress, source)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                 volume_surge, price_structure, time_multiplier, session_progress, source, tv_alert_message)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
             """,
                 ticker,
                 parsed["opinion_score"],
@@ -173,6 +173,7 @@ async def handle_level_alert(
                 parsed.get("time_multiplier"),
                 parsed.get("session_progress"),
                 parsed["source"],
+                message,  # Store original TradingView alert message
             )
 
             log_debug(
@@ -331,7 +332,7 @@ async def handle_level_alert(
 
 async def handle_trade_alert(
     message: str,
-    payload: dict,
+    payload,
     db_pool,
     trading_engine,
     kokoro_tts,
@@ -343,7 +344,7 @@ async def handle_trade_alert(
 
     Args:
         message: Raw alert message
-        payload: JSON payload from request
+        payload: WebhookPayload object or None (from request parsing)
         db_pool: Database pool
         trading_engine: Trading engine instance
         kokoro_tts: Kokoro TTS instance
@@ -356,22 +357,27 @@ async def handle_trade_alert(
     # Parse trade alert
     parsed = parse_trade_alert(message)
 
-    # Override with payload values if present
-    if payload.get("ticker"):
-        parsed["ticker"] = payload["ticker"]
-    if payload.get("direction"):
-        parsed["direction"] = payload["direction"]
-    if payload.get("confidence"):
-        parsed["confidence"] = int(payload["confidence"])
-    if payload.get("price"):
-        parsed["price"] = float(payload["price"])
-    if payload.get("timestamp"):
-        parsed["timestamp"] = payload["timestamp"]
+    # Extract optional fields from payload if it's a dict (for backward compatibility)
+    # WebhookPayload only has 'message' field, so these overrides won't apply for standard payloads
+    if payload is not None and isinstance(payload, dict):
+        if payload.get("ticker"):
+            parsed["ticker"] = payload["ticker"]
+        if payload.get("direction"):
+            parsed["direction"] = payload["direction"]
+        if payload.get("confidence"):
+            parsed["confidence"] = int(payload["confidence"])
+        if payload.get("price"):
+            parsed["price"] = float(payload["price"])
+        if payload.get("timestamp"):
+            parsed["timestamp"] = payload["timestamp"]
 
     if not parsed.get("price"):
         parsed["price"] = extract_price_from_message(message)
 
-    requested_voice = payload.get("voice")
+    # Get voice from payload if available (only for dict payloads)
+    requested_voice = None
+    if payload is not None and isinstance(payload, dict):
+        requested_voice = payload.get("voice")
     voice = select_voice(message, requested_voice)
     icons = select_icons(message)
 
@@ -486,7 +492,7 @@ async def handle_trade_alert(
                         current_price=price,
                         distance=0.0,
                         proximity_type=proximity_type,
-                        message=message,
+                        tv_alert_message=message,
                         icons=icons,
                     )
                     trade_result = {

@@ -241,7 +241,7 @@ class TradeManager:
         current_price: float,
         distance: float,
         proximity_type: str,
-        message: str,
+        tv_alert_message: str,
         icons: str = None,
     ) -> UUID:
         """Delegate to alert repository."""
@@ -253,7 +253,7 @@ class TradeManager:
             current_price,
             distance,
             proximity_type,
-            message,
+            tv_alert_message,
             icons,
         )
 
@@ -268,11 +268,11 @@ class TradeManager:
         price: float,
         source: str = None,
         display_name: str = None,
-        raw_message: str = None,
+        tv_alert_message: str = None,
     ):
         """Delegate to alert repository."""
         return await self.alert_repo.store_level(
-            ticker, name, price, source, display_name, raw_message
+            ticker, name, price, source, display_name, tv_alert_message
         )
 
     async def store_zone(
@@ -282,10 +282,12 @@ class TradeManager:
         top: float,
         bottom: float,
         source: str = None,
-        raw_message: str = None,
+        tv_alert_message: str = None,
     ):
         """Delegate to alert repository."""
-        return await self.alert_repo.store_zone(ticker, zone_type, top, bottom, source, raw_message)
+        return await self.alert_repo.store_zone(
+            ticker, zone_type, top, bottom, source, tv_alert_message
+        )
 
     async def check_zone_fills(self, ticker: str, price: float):
         """Delegate to alert repository."""
@@ -297,10 +299,12 @@ class TradeManager:
         distance: float,
         direction: str,
         fill_price: float,
-        raw_message: str = None,
+        tv_alert_message: str = None,
     ):
         """Delegate to alert repository."""
-        return await self.alert_repo.store_gap(ticker, distance, direction, fill_price, raw_message)
+        return await self.alert_repo.store_gap(
+            ticker, distance, direction, fill_price, tv_alert_message
+        )
 
     async def check_gap_fill(self, ticker: str, price: float):
         """Delegate to alert repository."""

@@ -51,8 +51,8 @@ class TestPaginationEdgeCases:
     async def test_negative_limit(self, client):
         """GET alerts with negative limit"""
         response = await client.get("alerts", params={"limit": -1})
-        # May return error, treat as 0, or internal error
-        assert response.status_code in [200, 400, 422, 500]
+        # Should return error or treat as 0 - never 500
+        assert response.status_code in [200, 400, 422]
 
     @pytest.mark.asyncio
     async def test_very_large_limit(self, client):
@@ -64,8 +64,8 @@ class TestPaginationEdgeCases:
     async def test_negative_offset(self, client):
         """GET alerts with negative offset"""
         response = await client.get("alerts", params={"offset": -1})
-        # May return error, ignore negative, or internal error
-        assert response.status_code in [200, 400, 422, 500]
+        # Should return error or ignore negative - never 500
+        assert response.status_code in [200, 400, 422]
 
     @pytest.mark.asyncio
     async def test_offset_larger_than_total(self, client):
@@ -110,8 +110,8 @@ class TestDateEdgeCases:
 
         for date in invalid_dates:
             response = await client.get("positions/history", params={"date": date})
-            # Should return error for invalid format (400, 422, or 500)
-            assert response.status_code in [400, 422, 500]
+            # Should return error for invalid format - never 500
+            assert response.status_code in [400, 422]
 
 
 class TestDecimalPrecision:
@@ -127,7 +127,7 @@ class TestDecimalPrecision:
                 "price": 6000.123456789,
             },
         )
-        assert response.status_code in [200, 500]
+        assert response.status_code == 200
 
     @pytest.mark.asyncio
     async def test_scientific_notation(self, client):
@@ -139,7 +139,7 @@ class TestDecimalPrecision:
                 "price": 6e3,  # 6000
             },
         )
-        assert response.status_code in [200, 500]
+        assert response.status_code == 200
 
 
 class TestConcurrentRequests:

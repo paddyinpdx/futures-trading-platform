@@ -123,8 +123,8 @@ class TestAlertToTradeFlow:
         """POST trades/from-alert/{id} with a real alert."""
         response = await client.post(f"trades/from-alert/{test_alert}")
 
-        # May return 200 with result/error, or 500 if internal error (no price, etc.)
-        assert response.status_code in [200, 500]
+        # Should return 200 with result (or error in body if no price)
+        assert response.status_code == 200
         if response.status_code == 200:
             data = response.json()
             # May succeed or return error (depends on market hours, price, etc.)
@@ -158,9 +158,9 @@ class TestMultipleTradesLifecycle:
         for _ in range(2):
             await test_data.create_trade()
 
-        # Close all - may fail with 500 if no price available
+        # Close all - should return 200 (with error in body if no price)
         response = await client.post("trades/close-all")
-        assert response.status_code in [200, 500]
+        assert response.status_code == 200
 
         if response.status_code == 200:
             data = response.json()

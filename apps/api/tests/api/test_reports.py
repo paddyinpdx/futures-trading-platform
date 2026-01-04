@@ -62,8 +62,8 @@ class TestDailyReportAPI:
         """GET reports/daily - invalid date format"""
         response = await client.get("reports/daily", params={"report_date": "not-a-date"})
 
-        # May return 400, 422, or 500 depending on error handling
-        assert response.status_code in [200, 400, 422, 500]
+        # Should return 400 or 422 for invalid input - never 500
+        assert response.status_code in [200, 400, 422]
 
 
 class TestEODReportAPI:

@@ -201,7 +201,7 @@ class TestDataHelper:
         # First create a minimal alert (trades require an alert_id)
         await self.pool.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, confidence, price, message, traded)
+            INSERT INTO trade_alerts (id, ticker, source, direction, confidence, price, tv_alert_message, traded)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             """,
             alert_id,
@@ -265,7 +265,7 @@ class TestDataHelper:
         alert_id = uuid4()
         await self.pool.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, confidence, price, message, traded)
+            INSERT INTO trade_alerts (id, ticker, source, direction, confidence, price, tv_alert_message, traded)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             """,
             alert_id,

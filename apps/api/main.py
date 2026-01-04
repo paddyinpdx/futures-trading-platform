@@ -264,40 +264,80 @@ async def audio_websocket_handler(websocket: WebSocketServerProtocol):
 # --- TradingView Webhook Endpoint ---
 @app.post("/webhook/alert", tags=["Webhooks"])
 async def receive_tradingview_alert(request: Request):
-    """Receives the HTTP POST request from TradingView."""
-    # Webhook must never crash - use Pydantic with fallback
+    """
+    Receives the HTTP POST request from TradingView.
+
+    CRITICAL: This endpoint must NEVER return anything other than 200 for valid alerts.
+    TradingView will retry failed webhooks, causing duplicate alerts.
+    All errors must be logged and swallowed.
+
+    Exception: Messages exceeding MAX_WEBHOOK_MESSAGE_LENGTH return 400 Bad Request
+    without logging the content (to prevent log spam from malformed/malicious requests).
+    """
+    from fastapi.responses import JSONResponse
+    from schemas.webhook import MAX_WEBHOOK_MESSAGE_LENGTH
+
     try:
-        raw_payload = await request.json()
-        payload = WebhookPayload(**raw_payload)
-        message = payload.message
-    except (json.JSONDecodeError, ValidationError):
-        # Fallback for plain text or malformed JSON
-        message = (await request.body()).decode("utf-8")
+        # Parse payload with fallback for malformed input
+        payload = None
+        message = None
 
-    if not message:
-        return {"status": "error", "message": "No message provided"}
+        try:
+            raw_payload = await request.json()
+            # Check length before parsing to avoid logging huge messages
+            raw_message = raw_payload.get("message", "") if isinstance(raw_payload, dict) else ""
+            if len(str(raw_message)) > MAX_WEBHOOK_MESSAGE_LENGTH:
+                return JSONResponse(
+                    status_code=400,
+                    content={
+                        "error": f"Message exceeds maximum length of {MAX_WEBHOOK_MESSAGE_LENGTH} characters"
+                    },
+                )
+            payload = WebhookPayload(**raw_payload)
+            message = payload.message
+        except (json.JSONDecodeError, ValidationError):
+            # Fallback for plain text or malformed JSON
+            try:
+                body = await request.body()
+                if body and len(body) > MAX_WEBHOOK_MESSAGE_LENGTH:
+                    return JSONResponse(
+                        status_code=400,
+                        content={
+                            "error": f"Message exceeds maximum length of {MAX_WEBHOOK_MESSAGE_LENGTH} characters"
+                        },
+                    )
+                message = body.decode("utf-8") if body else None
+            except Exception:
+                message = None
 
-    await get_db_pool()
+        if not message:
+            return {"status": "ok", "message": "No message provided (ignored)"}
 
-    # Route based on message type
-    if is_level_alert(message):
-        return await handle_level_alert(
-            message=message,
-            db_pool=db_pool,
-            trading_engine=trading_engine,
-            underlying_prices_cache=underlying_prices_cache,
-            spx_price_cache=spx_price_cache,
-        )
-    else:
-        return await handle_trade_alert(
-            message=message,
-            payload=payload,
-            db_pool=db_pool,
-            trading_engine=trading_engine,
-            kokoro_tts=kokoro_tts,
-            is_approval_required_func=is_approval_required,
-            icon_info=ICON_INFO,
-        )
+        await get_db_pool()
+
+        # Route based on message type
+        if is_level_alert(message):
+            return await handle_level_alert(
+                message=message,
+                db_pool=db_pool,
+                trading_engine=trading_engine,
+                underlying_prices_cache=underlying_prices_cache,
+                spx_price_cache=spx_price_cache,
+            )
+        else:
+            return await handle_trade_alert(
+                message=message,
+                payload=payload,
+                db_pool=db_pool,
+                trading_engine=trading_engine,
+                kokoro_tts=kokoro_tts,
+                is_approval_required_func=is_approval_required,
+                icon_info=ICON_INFO,
+            )
+    except Exception as e:
+        # Log the error but NEVER return non-200 to TradingView
+        log_error(f"Webhook error (returning 200 anyway): {type(e).__name__}: {e}")
+        return {"status": "ok", "error": str(e)}
 
 
 # --- Announcement Endpoint (no database storage) ---

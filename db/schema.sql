@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict pHFzmQ84EprINmBlBqMrK8ZnZ9PGN7dfRJzoQ1BWWgy3tYZF8Exi3q5L8Ht5f7x
+\restrict X3rbbuvlfkg7PvgwMpi0oJsDbbHoFcCgkuWajG9Deagigcto1HyLPyGdxQpZs6p
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -81,7 +81,7 @@ CREATE TABLE public.gaps (
     fill_price numeric(10,2) NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     filled_at timestamp with time zone,
-    raw_message text,
+    tv_alert_message text,
     CONSTRAINT check_direction CHECK (((direction)::text = ANY ((ARRAY['up'::character varying, 'down'::character varying])::text[])))
 );
 
@@ -102,7 +102,7 @@ CREATE TABLE public.level_alerts (
     current_price numeric(10,2) NOT NULL,
     distance numeric(10,2) NOT NULL,
     proximity_type character varying(20) NOT NULL,
-    message text NOT NULL,
+    tv_alert_message text NOT NULL,
     icons character varying(10)
 );
 
@@ -149,7 +149,7 @@ CREATE TABLE public.levels (
     price numeric(10,2) NOT NULL,
     source character varying(20),
     display_name character varying(100),
-    raw_message text
+    tv_alert_message text
 );
 
 
@@ -196,6 +196,7 @@ CREATE TABLE public.market_conditions (
     session_progress integer,
     source character varying(50) DEFAULT 'conditions-0dte'::character varying,
     version character varying(20),
+    tv_alert_message text,
     CONSTRAINT check_momentum_state CHECK ((((momentum_state)::text = ANY ((ARRAY['BullAccel'::character varying, 'BullDecel'::character varying, 'BearAccel'::character varying, 'BearDecel'::character varying])::text[])) OR (momentum_state IS NULL))),
     CONSTRAINT check_opinion_score CHECK (((opinion_score >= 1.0) AND (opinion_score <= 10.0))),
     CONSTRAINT check_volatility_percentile CHECK (((volatility_percentile >= 0) AND (volatility_percentile <= 100)))
@@ -203,6 +204,13 @@ CREATE TABLE public.market_conditions (
 
 
 ALTER TABLE public.market_conditions OWNER TO keryx;
+
+--
+-- Name: COLUMN market_conditions.tv_alert_message; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.market_conditions.tv_alert_message IS 'Original TradingView alert message';
+
 
 --
 -- Name: option_quotes; Type: TABLE; Schema: public; Owner: keryx
@@ -379,7 +387,7 @@ CREATE TABLE public.trade_alerts (
     confidence integer NOT NULL,
     price numeric(10,2) NOT NULL,
     confidence_id uuid,
-    message text NOT NULL,
+    tv_alert_message text NOT NULL,
     icons character varying(10),
     traded boolean DEFAULT false
 );
@@ -747,7 +755,7 @@ CREATE TABLE public.zones (
     top_price numeric(10,2) NOT NULL,
     bottom_price numeric(10,2) NOT NULL,
     invalidated_at timestamp with time zone,
-    raw_message text
+    tv_alert_message text
 );
 
 
@@ -968,7 +976,7 @@ CREATE INDEX idx_levels_lookup ON public.levels USING btree (ticker, name, creat
 -- Name: idx_levels_raw_message; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE INDEX idx_levels_raw_message ON public.levels USING gin (to_tsvector('english'::regconfig, raw_message));
+CREATE INDEX idx_levels_raw_message ON public.levels USING gin (to_tsvector('english'::regconfig, tv_alert_message));
 
 
 --
@@ -1238,5 +1246,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict pHFzmQ84EprINmBlBqMrK8ZnZ9PGN7dfRJzoQ1BWWgy3tYZF8Exi3q5L8Ht5f7x
+\unrestrict X3rbbuvlfkg7PvgwMpi0oJsDbbHoFcCgkuWajG9Deagigcto1HyLPyGdxQpZs6p
 
