@@ -192,7 +192,7 @@ async def handle_level_alert(
                 "price_structure": parsed.get("price_structure"),
                 "time_multiplier": parsed.get("time_multiplier"),
                 "session_progress": parsed.get("session_progress"),
-                "timestamp": datetime.now().isoformat(),
+                "timestamp": datetime.now(pytz.UTC).isoformat(),
             }
             asyncio.create_task(broadcast_conditions_update(conditions_data))
 
@@ -233,7 +233,7 @@ async def handle_level_alert(
                     "distance": float(distance),
                     "direction": direction,
                     "fill_price": float(fill_price),
-                    "created_at": datetime.now().isoformat(),
+                    "created_at": datetime.now(pytz.UTC).isoformat(),
                 }
                 asyncio.create_task(broadcast_gap_detected(gap_message))
 
@@ -271,7 +271,8 @@ async def handle_level_alert(
         # Update in-memory caches
         if ticker == "SPX":
             spx_price_cache["price"] = open_price
-            spx_price_cache["date"] = datetime.now().date()
+            tz = pytz.timezone("America/Los_Angeles")
+            spx_price_cache["date"] = datetime.now(tz).date()
             spx_price_cache["timestamp"] = datetime.now(pytz.UTC)
 
         # Log opening price
@@ -289,7 +290,7 @@ async def handle_level_alert(
         # Update price cache if this is a tracked ticker
         if ticker in underlying_prices_cache:
             underlying_prices_cache[ticker]["price"] = price
-            underlying_prices_cache[ticker]["last_update"] = datetime.now()
+            underlying_prices_cache[ticker]["last_update"] = datetime.now(pytz.UTC)
 
             # Store in database
             await db_pool.execute(

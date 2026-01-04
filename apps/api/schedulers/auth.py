@@ -39,7 +39,7 @@ async def broadcast_auth_status(authenticated: bool, message: str):
             "type": "schwab_auth_status",
             "authenticated": authenticated,
             "message": message,
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(pytz.UTC).isoformat(),
         }
     )
 
@@ -82,7 +82,7 @@ async def schwab_auth_monitor(get_trading_engine, get_kokoro_tts):
 
                     # Only send voice alert during market hours
                     if is_market_hours():
-                        current_time = datetime.utcnow()
+                        current_time = datetime.now(pytz.UTC)
                         if (
                             last_schwab_error_time is None
                             or (current_time - last_schwab_error_time).total_seconds() > 55
@@ -99,7 +99,11 @@ async def schwab_auth_monitor(get_trading_engine, get_kokoro_tts):
                     expires_at = tokens.get("expires_at")
                     if expires_at:
                         exp_time = datetime.fromisoformat(expires_at)
-                        if datetime.now() > exp_time:
+                        # Ensure comparison is timezone-aware
+                        now = datetime.now(pytz.UTC)
+                        if exp_time.tzinfo is None:
+                            exp_time = pytz.UTC.localize(exp_time)
+                        if now > exp_time:
                             # Broadcast auth failure to web app (always, for banner)
                             if last_auth_status != "expired":
                                 await broadcast_auth_status(
@@ -109,7 +113,7 @@ async def schwab_auth_monitor(get_trading_engine, get_kokoro_tts):
 
                             # Only send voice alert during market hours
                             if is_market_hours():
-                                current_time = datetime.utcnow()
+                                current_time = datetime.now(pytz.UTC)
                                 if (
                                     last_schwab_error_time is None
                                     or (current_time - last_schwab_error_time).total_seconds() > 55
@@ -137,7 +141,7 @@ async def schwab_auth_monitor(get_trading_engine, get_kokoro_tts):
 
                 # Only send voice alert during market hours
                 if is_market_hours():
-                    current_time = datetime.utcnow()
+                    current_time = datetime.now(pytz.UTC)
                     if (
                         last_schwab_error_time is None
                         or (current_time - last_schwab_error_time).total_seconds() > 55

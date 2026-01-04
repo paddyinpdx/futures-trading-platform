@@ -10,6 +10,8 @@ Note: Currently DISABLED as TradingView alerts are used for price streaming.
 import asyncio
 from datetime import datetime
 
+import pytz
+
 from utils.logger import log_debug, log_error
 from utils.broadcaster import broadcast_price_update
 
@@ -54,7 +56,7 @@ async def price_polling_scheduler(config: dict, get_schwab_client, underlying_pr
                     if price:
                         # Update cache
                         underlying_prices_cache[ticker]["price"] = price
-                        underlying_prices_cache[ticker]["last_update"] = datetime.now()
+                        underlying_prices_cache[ticker]["last_update"] = datetime.now(pytz.UTC)
 
                         # Broadcast to WebSocket clients
                         await broadcast_price_update(ticker, price)

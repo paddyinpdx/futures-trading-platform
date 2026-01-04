@@ -17,8 +17,11 @@ import logging
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
-from utils.notify import notify
+
+import pytz
 import requests
+
+from utils.notify import notify
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import HTMLResponse, RedirectResponse
 
@@ -103,7 +106,9 @@ def get_access_token() -> Optional[str]:
     expires_at = token_file.get("expires_at")
     if expires_at:
         exp_time = datetime.fromisoformat(expires_at)
-        if datetime.now() > exp_time - timedelta(minutes=5):
+        # Ensure timezone-aware comparison
+        now = datetime.now(pytz.UTC) if exp_time.tzinfo else datetime.now()
+        if now > exp_time - timedelta(minutes=5):
             # Refresh needed
             logger.info("Access token expired, refreshing...")
             new_tokens = refresh_tokens(tokens.get("refresh_token"))

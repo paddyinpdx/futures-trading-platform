@@ -8,6 +8,8 @@ Updates database and in-memory cache for UI consumption.
 import asyncio
 from datetime import datetime, date
 
+import pytz
+
 from utils.logger import log_info, log_debug, log_error
 
 
@@ -60,7 +62,7 @@ async def option_quotes_scheduler(
             # Update SPX in underlying prices cache
             if "SPX" in underlying_prices_cache:
                 underlying_prices_cache["SPX"]["price"] = current_price
-                underlying_prices_cache["SPX"]["last_update"] = datetime.now()
+                underlying_prices_cache["SPX"]["last_update"] = datetime.now(pytz.UTC)
 
                 # Store in database
                 try:
@@ -181,7 +183,7 @@ async def option_quotes_scheduler(
                         "strikes": result_strikes,
                         "underlying_price": current_price,
                         "atm_strike": atm_strike,
-                        "last_update": datetime.now(),
+                        "last_update": datetime.now(pytz.UTC),
                     }
 
                 except Exception as e:
