@@ -24,6 +24,10 @@ from schemas.trading import (
     ConfirmTradeRequest,
     TradeModeUpdate,
 )
+from schemas.responses import (
+    TradeUpdateResponse,
+    TradeModeResponse,
+)
 from repositories import Repositories
 from utils.dependencies import (
     get_trading_engine,
@@ -97,11 +101,11 @@ async def cancel_pending_trade(trade_id: str, repos: Repositories = Depends(get_
     return {"status": "ok", "message": "Pending order cancelled"}
 
 
-@router.patch("/{trade_id}/stop-loss")
+@router.patch("/{trade_id}/stop-loss", response_model=TradeUpdateResponse)
 async def update_trade_stop_loss(
     trade_id: str, body: StopLossUpdate, repos: Repositories = Depends(get_repositories)
 ):
-    """Update stop loss percentage. Body: {"stop_loss_pct": 35}"""
+    """Update stop loss percentage."""
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
 
@@ -117,11 +121,11 @@ async def update_trade_stop_loss(
     }
 
 
-@router.patch("/{trade_id}/profit-target")
+@router.patch("/{trade_id}/profit-target", response_model=TradeUpdateResponse)
 async def update_trade_profit_target(
     trade_id: str, body: ProfitTargetUpdate, repos: Repositories = Depends(get_repositories)
 ):
-    """Update profit target percentage. Body: {"profit_target_pct": 50}"""
+    """Update profit target percentage."""
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
 
@@ -505,16 +509,14 @@ async def confirm_trade(
         return {"error": str(e)}
 
 
-@router.patch("/{trade_id}/mode")
+@router.patch("/{trade_id}/mode", response_model=TradeModeResponse)
 async def update_trade_mode(
     trade_id: str,
     body: TradeModeUpdate,
     config=Depends(get_config),
     repos: Repositories = Depends(get_repositories),
 ):
-    """
-    Change management mode of an open trade.
-    """
+    """Change management mode of an open trade."""
     trade_uuid = parse_uuid(trade_id, "trade_id")
 
     # Validate mode exists in config
