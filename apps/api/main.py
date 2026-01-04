@@ -39,6 +39,8 @@ from routers.simulation import router as simulation_router
 from routers.flowcharts import router as flowcharts_router
 from core.trade_manager import TradeManager
 from core.alert_parser import is_level_alert
+from schemas.webhook import WebhookPayload, TTSAnnounceRequest
+from pydantic import ValidationError
 from utils.speech import process_and_broadcast_alert, DEFAULT_VOICE, ICON_INFO
 from utils.broadcaster import add_websocket, remove_websocket
 from utils.price_cache import (
@@ -263,12 +265,15 @@ async def audio_websocket_handler(websocket: WebSocketServerProtocol):
 @app.post("/webhook/alert", tags=["Webhooks"])
 async def receive_tradingview_alert(request: Request):
     """Receives the HTTP POST request from TradingView."""
+    # Webhook must never crash - use Pydantic with fallback
     try:
-        payload = await request.json()
-    except json.JSONDecodeError:
-        payload = {"message": (await request.body()).decode("utf-8")}
+        raw_payload = await request.json()
+        payload = WebhookPayload(**raw_payload)
+        message = payload.message
+    except (json.JSONDecodeError, ValidationError):
+        # Fallback for plain text or malformed JSON
+        message = (await request.body()).decode("utf-8")
 
-    message = payload.get("message", "")
     if not message:
         return {"status": "error", "message": "No message provided"}
 
@@ -297,27 +302,18 @@ async def receive_tradingview_alert(request: Request):
 
 # --- Announcement Endpoint (no database storage) ---
 @app.post("/tts/announce", tags=["Webhooks"])
-async def announce(request: Request):
+async def announce(body: TTSAnnounceRequest):
     """
     TTS announcement endpoint for internal notifications.
     Does NOT store to database - use for scheduled announcements, status updates, etc.
     """
-    try:
-        payload = await request.json()
-    except json.JSONDecodeError:
-        payload = {"message": (await request.body()).decode("utf-8")}
+    voice = body.voice or DEFAULT_VOICE
+    icons = body.icon or ICON_INFO
 
-    message = payload.get("message", "")
-    if not message:
-        return {"status": "error", "message": "No message provided"}
-
-    voice = payload.get("voice", DEFAULT_VOICE)
-    icons = payload.get("icons", ICON_INFO)
-
-    log_info(f"Announcement: {message}", icons)
+    log_info(f"Announcement: {body.message}", icons)
 
     # Broadcast TTS without storing to database
-    asyncio.create_task(process_and_broadcast_alert(kokoro_tts, message, voice, icons))
+    asyncio.create_task(process_and_broadcast_alert(kokoro_tts, body.message, voice, icons))
 
     return {"status": "ok", "action": "announced"}
 
