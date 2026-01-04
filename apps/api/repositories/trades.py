@@ -471,3 +471,172 @@ class TradeRepository(BaseRepository):
             List of open trade dicts
         """
         return await self.fetch("SELECT * FROM trades WHERE status = 'open'")
+
+    async def create_trade(self, trade_data: dict) -> dict:
+        """
+        Create a new open trade.
+
+        Args:
+            trade_data: Dict with trade fields:
+                - alert_id, ticker, schwab_account, direction, entry_price
+                - option_type, strike, entry_option_price, entry_delta
+                - profit_target_pct, stop_loss_pct, management_mode
+                - And optional: confidence_id, entry_iv, entry_gamma, option_symbol,
+                  entry_order_id, live, tags, price_source, config_snapshot,
+                  target_mode, spx_profit_target, spx_stop_loss, breakeven_mode,
+                  spx_breakeven_price, manual, entry_time_value
+
+        Returns:
+            Created trade as dict
+        """
+        trade = await self.fetchrow("""
+            INSERT INTO trades (
+                alert_id, ticker, schwab_account, direction, entry_price,
+                confidence_id, manual, option_type, strike, entry_option_price,
+                entry_delta, entry_time_value, entry_iv, entry_gamma,
+                profit_target_pct, stop_loss_pct, management_mode,
+                option_symbol, entry_order_id, live, tags, price_source,
+                config_snapshot, target_mode, spx_profit_target, spx_stop_loss,
+                breakeven_mode, spx_breakeven_price, status
+            ) VALUES (
+                $1, $2, $3, $4, $5,
+                $6, $7, $8, $9, $10,
+                $11, $12, $13, $14,
+                $15, $16, $17,
+                $18, $19, $20, $21, $22,
+                $23, $24, $25, $26,
+                $27, $28, 'open'
+            ) RETURNING *
+        """,
+            trade_data.get("alert_id"),
+            trade_data.get("ticker"),
+            trade_data.get("schwab_account"),
+            trade_data.get("direction"),
+            trade_data.get("entry_price"),
+            trade_data.get("confidence_id"),
+            trade_data.get("manual", False),
+            trade_data.get("option_type"),
+            trade_data.get("strike"),
+            trade_data.get("entry_option_price"),
+            trade_data.get("entry_delta"),
+            trade_data.get("entry_time_value"),
+            trade_data.get("entry_iv"),
+            trade_data.get("entry_gamma"),
+            trade_data.get("profit_target_pct"),
+            trade_data.get("stop_loss_pct"),
+            trade_data.get("management_mode"),
+            trade_data.get("option_symbol"),
+            trade_data.get("entry_order_id"),
+            trade_data.get("live", False),
+            trade_data.get("tags", ""),
+            trade_data.get("price_source", "live"),
+            trade_data.get("config_snapshot"),
+            trade_data.get("target_mode"),
+            trade_data.get("spx_profit_target"),
+            trade_data.get("spx_stop_loss"),
+            trade_data.get("breakeven_mode"),
+            trade_data.get("spx_breakeven_price"),
+        )
+        return dict(trade) if trade else None
+
+    async def create_pending_trade(self, trade_data: dict) -> dict:
+        """
+        Create a pending (limit order) trade.
+
+        Args:
+            trade_data: Dict with trade fields:
+                - alert_id, confidence_id, ticker, direction, option_type
+                - entry_price (limit price), entry_price_mode, limit_price
+                - schwab_account, target_mode, breakeven_mode
+                - And optional: spx_profit_target, spx_stop_loss, spx_breakeven_price
+
+        Returns:
+            Created pending trade as dict
+        """
+        trade_id = await self.fetchval("""
+            INSERT INTO trades (
+                alert_id, confidence_id, ticker, direction, option_type,
+                entry_price, strike, entry_option_price,
+                status, entry_price_mode, limit_price,
+                schwab_account, target_mode, breakeven_mode,
+                spx_profit_target, spx_stop_loss, spx_breakeven_price,
+                profit_target_pct, stop_loss_pct
+            ) VALUES (
+                $1, $2, $3, $4, $5,
+                $6, $7, $8,
+                'pending', $9, $10,
+                $11, $12, $13,
+                $14, $15, $16,
+                NULL, NULL
+            ) RETURNING id
+        """,
+            trade_data.get("alert_id"),
+            trade_data.get("confidence_id"),
+            trade_data.get("ticker"),
+            trade_data.get("direction"),
+            trade_data.get("option_type"),
+            trade_data.get("entry_price"),
+            trade_data.get("strike", 0),  # Placeholder until filled
+            trade_data.get("entry_option_price", 0),  # Placeholder until filled
+            trade_data.get("entry_price_mode", "limit"),
+            trade_data.get("limit_price"),
+            trade_data.get("schwab_account"),
+            trade_data.get("target_mode"),
+            trade_data.get("breakeven_mode"),
+            trade_data.get("spx_profit_target"),
+            trade_data.get("spx_stop_loss"),
+            trade_data.get("spx_breakeven_price"),
+        )
+
+        # Fetch the created pending trade
+        trade = await self.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
+        return dict(trade) if trade else None
+
+    async def close_trade(self, trade_id: UUID, exit_data: dict) -> dict:
+        """
+        Close a trade with exit details.
+
+        Args:
+            trade_id: The trade UUID to close
+            exit_data: Dict with exit fields:
+                - exit_price: Underlying price at exit
+                - exit_option_price: Option price at exit
+                - exit_reason: Reason for exit (target, stop, eod, manual)
+                - underlying_pnl: P&L in underlying points
+                - option_pnl_pct: Option P&L percentage
+                - option_pnl_dollars: Option P&L in dollars
+                - And optional: exit_iv, exit_gamma, exit_order_id, max_drawdown_pct
+
+        Returns:
+            Updated trade as dict
+        """
+        updated = await self.fetchrow("""
+            UPDATE trades
+            SET closed_at = NOW(),
+                exit_price = $1,
+                exit_option_price = $2,
+                exit_iv = $3,
+                exit_gamma = $4,
+                exit_reason = $5,
+                underlying_pnl = $6,
+                option_pnl_pct = $7,
+                option_pnl_dollars = $8,
+                exit_order_id = $9,
+                max_drawdown_pct = $10,
+                status = 'closed'
+            WHERE id = $11
+            RETURNING *
+        """,
+            exit_data.get("exit_price"),
+            exit_data.get("exit_option_price"),
+            exit_data.get("exit_iv"),
+            exit_data.get("exit_gamma"),
+            exit_data.get("exit_reason"),
+            exit_data.get("underlying_pnl"),
+            exit_data.get("option_pnl_pct"),
+            exit_data.get("option_pnl_dollars"),
+            exit_data.get("exit_order_id"),
+            exit_data.get("max_drawdown_pct"),
+            trade_id,
+        )
+        return dict(updated) if updated else None

@@ -551,3 +551,292 @@ class TestGetAllOpenTrades:
         assert len(trades) >= 1
         for trade in trades:
             assert trade["status"] == "open"
+
+
+# =========================================================================
+# Trade Creation and Closing Tests
+# =========================================================================
+
+
+class TestCreateTrade:
+    """Tests for create_trade method."""
+
+    @pytest.mark.asyncio
+    async def test_creates_trade_with_required_fields(self, db):
+        """Should create a new open trade with required fields."""
+        repo = TradeRepository(db)
+
+        trade_data = {
+            "ticker": "SPX",
+            "schwab_account": "Demo",
+            "direction": "bullish",
+            "entry_price": Decimal("6000.00"),
+            "option_type": "call",
+            "strike": Decimal("6005.00"),
+            "entry_option_price": Decimal("3.50"),
+            "entry_delta": Decimal("0.50"),
+            "profit_target_pct": Decimal("50.0"),
+            "stop_loss_pct": Decimal("30.0"),
+            "management_mode": "standard",
+        }
+
+        trade = await repo.create_trade(trade_data)
+
+        assert trade is not None
+        assert trade["status"] == "open"
+        assert trade["ticker"] == "SPX"
+        assert trade["direction"] == "bullish"
+        assert float(trade["entry_price"]) == 6000.00
+        assert float(trade["strike"]) == 6005.00
+        assert trade["opened_at"] is not None
+
+    @pytest.mark.asyncio
+    async def test_creates_trade_with_all_fields(self, db):
+        """Should create a trade with all optional fields."""
+        repo = TradeRepository(db)
+
+        # Create an alert first to test alert_id
+        alert_id = uuid4()
+        await db.execute("""
+            INSERT INTO trade_alerts (id, message, direction, ticker, confidence, source, price)
+            VALUES ($1, 'Test alert', 'bullish', 'SPX', 80, 'test', 6000.00)
+        """, alert_id)
+
+        # Create a confidence record
+        confidence_id = uuid4()
+        await db.execute("""
+            INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score, qualification_details)
+            VALUES ($1, $2, 80, 85, '{"boost": 5}')
+        """, confidence_id, alert_id)
+
+        trade_data = {
+            "alert_id": alert_id,
+            "confidence_id": confidence_id,
+            "ticker": "SPX",
+            "schwab_account": "Demo",
+            "direction": "bullish",
+            "entry_price": Decimal("6000.00"),
+            "option_type": "call",
+            "strike": Decimal("6005.00"),
+            "entry_option_price": Decimal("3.50"),
+            "entry_delta": Decimal("0.50"),
+            "entry_time_value": Decimal("1.25"),
+            "entry_iv": Decimal("0.25"),
+            "entry_gamma": Decimal("0.05"),
+            "profit_target_pct": Decimal("50.0"),
+            "stop_loss_pct": Decimal("30.0"),
+            "management_mode": "standard",
+            "option_symbol": "SPXW250103C06005000",
+            "entry_order_id": "12345",
+            "live": True,
+            "tags": "reversal,key-level",
+            "price_source": "schwab",
+            "config_snapshot": '{"trailing_stop": true}',
+            "target_mode": "spx_level",
+            "spx_profit_target": Decimal("6020.00"),
+            "spx_stop_loss": Decimal("5980.00"),
+            "breakeven_mode": "entry",
+            "spx_breakeven_price": Decimal("6005.00"),
+            "manual": False,
+        }
+
+        trade = await repo.create_trade(trade_data)
+
+        assert trade is not None
+        assert trade["alert_id"] == alert_id
+        assert trade["confidence_id"] == confidence_id
+        assert trade["live"] is True
+        assert trade["tags"] == "reversal,key-level"
+        assert trade["target_mode"] == "spx_level"
+        assert float(trade["spx_profit_target"]) == 6020.00
+
+    @pytest.mark.asyncio
+    async def test_create_trade_returns_id(self, db):
+        """Should return the created trade with valid ID."""
+        repo = TradeRepository(db)
+
+        trade_data = {
+            "ticker": "SPX",
+            "schwab_account": "Demo",
+            "direction": "bearish",
+            "entry_price": Decimal("6050.00"),
+            "option_type": "put",
+            "strike": Decimal("6045.00"),
+            "entry_option_price": Decimal("2.80"),
+            "profit_target_pct": Decimal("50.0"),
+            "stop_loss_pct": Decimal("30.0"),
+            "management_mode": "standard",
+        }
+
+        trade = await repo.create_trade(trade_data)
+
+        assert trade["id"] is not None
+        # Verify it exists in the database
+        found = await db.fetchrow("SELECT id FROM trades WHERE id = $1", trade["id"])
+        assert found is not None
+
+
+class TestCreatePendingTrade:
+    """Tests for create_pending_trade method."""
+
+    @pytest.mark.asyncio
+    async def test_creates_pending_trade(self, db):
+        """Should create a pending trade with limit order details."""
+        repo = TradeRepository(db)
+
+        # Create dependencies
+        alert_id = uuid4()
+        await db.execute("""
+            INSERT INTO trade_alerts (id, message, direction, ticker, confidence, source, price)
+            VALUES ($1, 'Test alert', 'bullish', 'SPX', 75, 'test', 6000.00)
+        """, alert_id)
+
+        confidence_id = uuid4()
+        await db.execute("""
+            INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score)
+            VALUES ($1, $2, 75, 80)
+        """, confidence_id, alert_id)
+
+        trade_data = {
+            "alert_id": alert_id,
+            "confidence_id": confidence_id,
+            "ticker": "SPX",
+            "direction": "bullish",
+            "option_type": "call",
+            "entry_price": Decimal("6000.00"),
+            "entry_price_mode": "limit",
+            "limit_price": Decimal("6000.00"),
+            "schwab_account": "Demo",
+            "target_mode": "spx_level",
+            "breakeven_mode": "entry",
+            "spx_profit_target": Decimal("6025.00"),
+            "spx_stop_loss": Decimal("5980.00"),
+            "spx_breakeven_price": Decimal("6005.00"),
+        }
+
+        trade = await repo.create_pending_trade(trade_data)
+
+        assert trade is not None
+        assert trade["status"] == "pending"
+        assert trade["alert_id"] == alert_id
+        assert float(trade["limit_price"]) == 6000.00
+        assert trade["entry_price_mode"] == "limit"
+
+    @pytest.mark.asyncio
+    async def test_pending_trade_has_placeholder_strike(self, db):
+        """Should set placeholder strike until filled."""
+        repo = TradeRepository(db)
+
+        alert_id = uuid4()
+        await db.execute("""
+            INSERT INTO trade_alerts (id, message, direction, ticker, confidence, source, price)
+            VALUES ($1, 'Test', 'bullish', 'SPX', 70, 'test', 5995.00)
+        """, alert_id)
+
+        trade_data = {
+            "alert_id": alert_id,
+            "ticker": "SPX",
+            "direction": "bullish",
+            "option_type": "call",
+            "entry_price": Decimal("5995.00"),
+            "limit_price": Decimal("5995.00"),
+            "schwab_account": "Demo",
+        }
+
+        trade = await repo.create_pending_trade(trade_data)
+
+        assert trade is not None
+        assert float(trade["strike"]) == 0  # Placeholder
+
+
+class TestCloseTrade:
+    """Tests for close_trade method."""
+
+    @pytest.mark.asyncio
+    async def test_closes_trade_with_exit_data(self, db):
+        """Should close a trade with all exit details."""
+        repo = TradeRepository(db)
+
+        # First create an open trade
+        row = await db.fetchrow("""
+            INSERT INTO trades (
+                ticker, schwab_account, direction, option_type, strike,
+                entry_price, entry_option_price, status, opened_at,
+                profit_target_pct, stop_loss_pct
+            )
+            VALUES ('SPX', 'Demo', 'bullish', 'call', 6005.00,
+                    6000.00, 3.50, 'open', NOW(), 50.0, 30.0)
+            RETURNING id
+        """)
+        trade_id = row["id"]
+
+        exit_data = {
+            "exit_price": Decimal("6025.00"),
+            "exit_option_price": Decimal("5.25"),
+            "exit_iv": Decimal("0.20"),
+            "exit_gamma": Decimal("0.04"),
+            "exit_reason": "target",
+            "underlying_pnl": Decimal("25.00"),
+            "option_pnl_pct": Decimal("50.0"),
+            "option_pnl_dollars": Decimal("175.00"),
+            "exit_order_id": "54321",
+            "max_drawdown_pct": Decimal("-10.0"),
+        }
+
+        trade = await repo.close_trade(trade_id, exit_data)
+
+        assert trade is not None
+        assert trade["status"] == "closed"
+        assert trade["closed_at"] is not None
+        assert float(trade["exit_price"]) == 6025.00
+        assert float(trade["exit_option_price"]) == 5.25
+        assert trade["exit_reason"] == "target"
+        assert float(trade["option_pnl_pct"]) == 50.0
+        assert float(trade["option_pnl_dollars"]) == 175.00
+
+    @pytest.mark.asyncio
+    async def test_close_trade_with_stop_loss(self, db):
+        """Should close a trade with stop loss reason."""
+        repo = TradeRepository(db)
+
+        row = await db.fetchrow("""
+            INSERT INTO trades (
+                ticker, schwab_account, direction, option_type, strike,
+                entry_price, entry_option_price, status, opened_at
+            )
+            VALUES ('SPX', 'Demo', 'bearish', 'put', 6045.00,
+                    6050.00, 2.80, 'open', NOW())
+            RETURNING id
+        """)
+        trade_id = row["id"]
+
+        exit_data = {
+            "exit_price": Decimal("6070.00"),
+            "exit_option_price": Decimal("1.40"),
+            "exit_reason": "stop",
+            "underlying_pnl": Decimal("-20.00"),
+            "option_pnl_pct": Decimal("-50.0"),
+            "option_pnl_dollars": Decimal("-140.00"),
+        }
+
+        trade = await repo.close_trade(trade_id, exit_data)
+
+        assert trade is not None
+        assert trade["status"] == "closed"
+        assert trade["exit_reason"] == "stop"
+        assert float(trade["option_pnl_pct"]) == -50.0
+
+    @pytest.mark.asyncio
+    async def test_close_trade_returns_none_for_missing(self, db):
+        """Should return None when trade doesn't exist."""
+        repo = TradeRepository(db)
+
+        exit_data = {
+            "exit_price": Decimal("6025.00"),
+            "exit_option_price": Decimal("5.25"),
+            "exit_reason": "target",
+        }
+
+        trade = await repo.close_trade(uuid4(), exit_data)
+
+        assert trade is None
