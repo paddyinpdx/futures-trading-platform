@@ -556,39 +556,27 @@ class TradeManager:
             be_config = mode_config.get("breakeven", {})
             breakeven_mode = be_config.get("mode", "option_pct")
 
-        # Insert pending trade into database
-        trade_id = await self.db.fetchval("""
-            INSERT INTO trades (
-                alert_id, confidence_id, ticker, direction, option_type,
-                entry_price, strike, entry_option_price,
-                status, entry_price_mode, limit_price,
-                schwab_account, target_mode, breakeven_mode,
-                spx_profit_target, spx_stop_loss, spx_breakeven_price,
-                profit_target_pct, stop_loss_pct
-            ) VALUES (
-                $1, $2, $3, $4, $5,
-                $6, $7, $8,
-                'pending', $9, $10,
-                $11, $12, $13,
-                $14, $15, $16,
-                NULL, NULL
-            ) RETURNING id
-        """,
-            alert_id, confidence_id, ticker, direction, option_type,
-            Decimal(str(limit_price)), Decimal('0'), Decimal('0'),  # Placeholders
-            entry_price_mode, Decimal(str(limit_price)),
-            account_name, target_mode, breakeven_mode,
-            Decimal(str(spx_profit_target)) if spx_profit_target else None,
-            Decimal(str(spx_stop_loss)) if spx_stop_loss else None,
-            Decimal(str(spx_breakeven_price)) if spx_breakeven_price else None
-        )
-
-        # Fetch the created pending trade
-        trade = await self.db.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
+        # Create pending trade via repository
+        trade = await self.trade_repo.create_pending_trade({
+            "alert_id": alert_id,
+            "confidence_id": confidence_id,
+            "ticker": ticker,
+            "direction": direction,
+            "option_type": option_type,
+            "entry_price": Decimal(str(limit_price)),
+            "entry_price_mode": entry_price_mode,
+            "limit_price": Decimal(str(limit_price)),
+            "schwab_account": account_name,
+            "target_mode": target_mode,
+            "breakeven_mode": breakeven_mode,
+            "spx_profit_target": Decimal(str(spx_profit_target)) if spx_profit_target else None,
+            "spx_stop_loss": Decimal(str(spx_stop_loss)) if spx_stop_loss else None,
+            "spx_breakeven_price": Decimal(str(spx_breakeven_price)) if spx_breakeven_price else None,
+        })
 
         log_info(f"⏳ Created pending {direction} order for {ticker} at SPX ${limit_price}")
 
-        return dict(trade)
+        return trade
 
     async def open_trade(
             self,
@@ -788,61 +776,46 @@ class TradeManager:
         # Fetch qualified confidence score from confidence record (for backward compatibility with TTS)
         qualified_confidence = None
         if confidence_id:
-            confidence_row = await self.db.fetchrow("""
-                SELECT qualified_score FROM trade_alert_confidences WHERE id = $1
-            """, confidence_id)
-            if confidence_row:
-                qualified_confidence = confidence_row["qualified_score"]
+            qualified_confidence = await self.alert_repo.get_confidence_score(confidence_id)
 
         # Determine if this is a manual trade (no confidence_id means manually opened)
         is_manual = confidence_id is None
 
-        trade = await self.db.fetchrow("""
-                                       INSERT INTO trades (alert_id, ticker, schwab_account, direction, entry_price, confidence_id, manual,
-                                                           option_type, strike, entry_option_price, entry_delta,
-                                                           entry_time_value, entry_iv, entry_gamma,
-                                                           profit_target_pct, stop_loss_pct, management_mode,
-                                                           option_symbol, entry_order_id, live, tags, price_source, config_snapshot,
-                                                           target_mode, spx_profit_target, spx_stop_loss,
-                                                           breakeven_mode, spx_breakeven_price)
-                                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)
-                                       RETURNING *
-                                       """,
-                                       alert_id,
-                                       ticker,
-                                       account_name,
-                                       trade_direction,
-                                       entry_price,
-                                       confidence_id,
-                                       is_manual,
-                                       option_type,
-                                       quote.strike,
-                                       quote.price,
-                                       quote.delta,
-                                       quote.extrinsic,
-                                       quote.iv if hasattr(quote, 'iv') else None,
-                                       quote.gamma if hasattr(quote, 'gamma') else None,
-                                       profit_target_pct,
-                                       stop_loss_pct,
-                                       mode_name,
-                                       option_symbol,
-                                       entry_order_id,
-                                       live,
-                                       tags,
-                                       price_source,
-                                       config_json,
-                                       target_mode,
-                                       Decimal(str(spx_profit_target)) if spx_profit_target is not None else None,
-                                       Decimal(str(spx_stop_loss)) if spx_stop_loss is not None else None,
-                                       breakeven_mode,
-                                       Decimal(str(spx_breakeven_price)) if spx_breakeven_price is not None else None
-                                       )
+        # Create trade via repository
+        trade = await self.trade_repo.create_trade({
+            "alert_id": alert_id,
+            "ticker": ticker,
+            "schwab_account": account_name,
+            "direction": trade_direction,
+            "entry_price": entry_price,
+            "confidence_id": confidence_id,
+            "manual": is_manual,
+            "option_type": option_type,
+            "strike": quote.strike,
+            "entry_option_price": quote.price,
+            "entry_delta": quote.delta,
+            "entry_time_value": quote.extrinsic,
+            "entry_iv": quote.iv if hasattr(quote, 'iv') else None,
+            "entry_gamma": quote.gamma if hasattr(quote, 'gamma') else None,
+            "profit_target_pct": profit_target_pct,
+            "stop_loss_pct": stop_loss_pct,
+            "management_mode": mode_name,
+            "option_symbol": option_symbol,
+            "entry_order_id": entry_order_id,
+            "live": live,
+            "tags": tags,
+            "price_source": price_source,
+            "config_snapshot": config_json,
+            "target_mode": target_mode,
+            "spx_profit_target": Decimal(str(spx_profit_target)) if spx_profit_target is not None else None,
+            "spx_stop_loss": Decimal(str(spx_stop_loss)) if spx_stop_loss is not None else None,
+            "breakeven_mode": breakeven_mode,
+            "spx_breakeven_price": Decimal(str(spx_breakeven_price)) if spx_breakeven_price is not None else None,
+        })
 
         # Mark the alert as having triggered a trade
-        await self.db.execute(
-            "UPDATE trade_alerts SET traded = TRUE WHERE id = $1",
-            alert_id
-        )
+        if alert_id:
+            await self.alert_repo.mark_alert_traded(alert_id)
 
         data_source = "LIVE" if schwab_client else "SIM"
         trading_mode = "🔴 REAL" if live else "SIM"
@@ -862,7 +835,7 @@ class TradeManager:
                 f"(underlying: {entry_price}, confidence: {qualified_confidence}, mode: {mode_name})"
             )
 
-        return dict(trade)
+        return trade
 
     async def check_open_trades(self, ticker: str, current_price: float, simulation_timestamp: datetime = None) -> list:
         """
@@ -1202,35 +1175,19 @@ class TradeManager:
             except Exception as e:
                 log_error(f"Failed to place live exit order: {e}")
 
-        updated = await self.db.fetchrow("""
-            UPDATE trades
-            SET closed_at = NOW(),
-                exit_price = $1,
-                exit_option_price = $2,
-                exit_iv = $3,
-                exit_gamma = $4,
-                exit_reason = $5,
-                underlying_pnl = $6,
-                option_pnl_pct = $7,
-                option_pnl_dollars = $8,
-                exit_order_id = $9,
-                max_drawdown_pct = $10,
-                status = 'closed'
-            WHERE id = $11
-            RETURNING *
-        """,
-            exit_underlying,
-            exit_quote.price,
-            exit_quote.iv if hasattr(exit_quote, 'iv') else None,
-            exit_quote.gamma if hasattr(exit_quote, 'gamma') else None,
-            reason,
-            underlying_pnl,
-            option_pnl_pct,
-            option_pnl_dollars,
-            exit_order_id,
-            Decimal(str(max_drawdown_pct)),
-            trade_id
-        )
+        # Close trade via repository
+        updated = await self.trade_repo.close_trade(trade_id, {
+            "exit_price": exit_underlying,
+            "exit_option_price": exit_quote.price,
+            "exit_iv": exit_quote.iv if hasattr(exit_quote, 'iv') else None,
+            "exit_gamma": exit_quote.gamma if hasattr(exit_quote, 'gamma') else None,
+            "exit_reason": reason,
+            "underlying_pnl": underlying_pnl,
+            "option_pnl_pct": option_pnl_pct,
+            "option_pnl_dollars": option_pnl_dollars,
+            "exit_order_id": exit_order_id,
+            "max_drawdown_pct": Decimal(str(max_drawdown_pct)),
+        })
 
         data_source = "LIVE" if trade_client else "SIM"
         trading_mode = "🔴 REAL" if trade.get("live") else "SIM"

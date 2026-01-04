@@ -447,6 +447,22 @@ class AlertRepository(BaseRepository):
             confidence_id, alert_id
         )
 
+    async def get_confidence_score(self, confidence_id: UUID) -> Optional[int]:
+        """
+        Get the qualified score from a confidence record.
+
+        Args:
+            confidence_id: Confidence record UUID
+
+        Returns:
+            Qualified score or None if not found
+        """
+        row = await self.fetchrow(
+            "SELECT qualified_score FROM trade_alert_confidences WHERE id = $1",
+            confidence_id
+        )
+        return row["qualified_score"] if row else None
+
     async def store_level(
         self,
         ticker: str,
