@@ -4,10 +4,9 @@ Simulation Router
 Handles replay/simulation mode for historical data playback.
 """
 
-from datetime import datetime
+from fastapi import APIRouter, Depends
 
-from fastapi import APIRouter, Depends, Request
-
+from schemas.simulation import ReplayStartRequest, ReplaySpeedUpdate
 from utils.dependencies import get_db, get_trading_engine, get_tts
 from utils.logger import log_info, log_error
 from utils.broadcaster import broadcast_replay_message
@@ -33,26 +32,15 @@ def set_simulation_engine(engine):
 
 @router.post("/start")
 async def start_replay(
-    request: Request, db=Depends(get_db), engine=Depends(get_trading_engine), tts=Depends(get_tts)
+    body: ReplayStartRequest,
+    db=Depends(get_db),
+    engine=Depends(get_trading_engine),
+    tts=Depends(get_tts),
 ):
-    """
-    Start a replay session.
-
-    Body: {
-        "start_time": "2024-12-18T10:00:00-08:00",
-        "end_time": "2024-12-18T12:00:00-08:00",
-        "speed": 3.0
-    }
-    """
+    """Start a replay session."""
     global _simulation_engine
 
-    data = await request.json()
-
     try:
-        start_time = datetime.fromisoformat(data["start_time"])
-        end_time = datetime.fromisoformat(data["end_time"])
-        speed = data.get("speed", 1.0)
-
         # Create simulation engine if needed
         if not _simulation_engine:
             from simulation_engine import SimulationEngine
@@ -66,16 +54,18 @@ async def start_replay(
             )
 
         # Start replay
-        session_id = await _simulation_engine.start_replay(start_time, end_time, speed)
+        session_id = await _simulation_engine.start_replay(
+            body.start_time, body.end_time, body.speed
+        )
 
         log_info(f"Replay started: {session_id}")
 
         return {
             "status": "started",
             "session_id": str(session_id),
-            "start_time": start_time.isoformat(),
-            "end_time": end_time.isoformat(),
-            "speed": speed,
+            "start_time": body.start_time.isoformat(),
+            "end_time": body.end_time.isoformat(),
+            "speed": body.speed,
         }
 
     except ValueError as e:
@@ -132,21 +122,14 @@ async def stop_replay():
 
 
 @router.patch("/speed")
-async def update_replay_speed(request: Request):
-    """
-    Update replay playback speed.
-
-    Body: {"speed": 3.0}
-    """
+async def update_replay_speed(body: ReplaySpeedUpdate):
+    """Update replay playback speed."""
     if not _simulation_engine:
         return {"error": "No replay session active"}
 
-    data = await request.json()
-    speed = data.get("speed", 1.0)
-
     try:
-        await _simulation_engine.set_speed(speed)
-        return {"status": "ok", "speed": speed}
+        await _simulation_engine.set_speed(body.speed)
+        return {"status": "ok", "speed": body.speed}
     except Exception as e:
         log_error(f"Failed to update speed: {e}")
         return {"error": f"Failed to update speed: {str(e)}"}

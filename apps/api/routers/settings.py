@@ -4,8 +4,9 @@ Settings Router
 Manages application settings that can be toggled at runtime.
 """
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter
 
+from schemas.settings import RequireApprovalUpdate
 from utils.logger import log_info
 
 router = APIRouter(prefix="/settings", tags=["Settings"])
@@ -26,10 +27,9 @@ async def get_require_approval():
 
 
 @router.patch("/require-approval")
-async def set_require_approval(request: Request):
+async def set_require_approval(body: RequireApprovalUpdate):
     """Toggle the require approval setting."""
     global _require_approval_enabled
-    data = await request.json()
-    _require_approval_enabled = data.get("enabled", False)
+    _require_approval_enabled = body.enabled
     log_info(f"Require approval setting changed to: {_require_approval_enabled}")
     return {"require_approval": _require_approval_enabled}

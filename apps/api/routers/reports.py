@@ -5,9 +5,12 @@ Handles daily reports and end-of-day operations.
 """
 
 from datetime import date
-from fastapi import APIRouter, Depends, Request
+from typing import Optional
+
+from fastapi import APIRouter, Depends
 
 from repositories import Repositories
+from schemas.reports import EODTriggerRequest
 from utils.dependencies import get_db, get_trading_engine, get_repositories
 from utils.notify import notify
 from utils.prices import get_current_spx_price
@@ -30,15 +33,13 @@ async def get_report(report_date: str = None, engine=Depends(get_trading_engine)
 
 
 @router.post("/eod")
-async def trigger_eod(request: Request, db=Depends(get_db), engine=Depends(get_trading_engine)):
+async def trigger_eod(
+    body: Optional[EODTriggerRequest] = None,
+    db=Depends(get_db),
+    engine=Depends(get_trading_engine),
+):
     """Trigger end-of-day close."""
-    data = {}
-    try:
-        data = await request.json()
-    except:
-        pass
-
-    price = data.get("price")
+    price = body.price if body else None
     if not price:
         try:
             price = await get_current_spx_price(db, engine)
