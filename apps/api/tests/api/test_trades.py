@@ -128,34 +128,34 @@ class TestManualTradeAPI:
 
     @pytest.mark.asyncio
     async def test_open_manual_trade_missing_direction(self, client):
-        """POST trades/manual - missing required direction"""
+        """POST trades/manual - missing required direction returns 422"""
         response = await client.post("trades/manual", json={"ticker": "SPX", "price": 6000})
 
-        assert response.status_code == 200  # Returns error in body
+        assert response.status_code == 422  # Pydantic validation error
         data = response.json()
-        assert "error" in data
+        assert "detail" in data
 
     @pytest.mark.asyncio
     async def test_open_manual_trade_invalid_direction(self, client):
-        """POST trades/manual - invalid direction value"""
+        """POST trades/manual - invalid direction value returns 422"""
         response = await client.post(
             "trades/manual", json={"ticker": "SPX", "direction": "sideways", "price": 6000}
         )
 
-        assert response.status_code == 200  # Returns error in body
+        assert response.status_code == 422  # Pydantic validation error
         data = response.json()
-        assert "error" in data
+        assert "detail" in data
 
     @pytest.mark.asyncio
     async def test_open_manual_trade_missing_price(self, client):
-        """POST trades/manual - missing required price"""
+        """POST trades/manual - missing required price returns 422"""
         response = await client.post(
             "trades/manual", json={"ticker": "SPX", "direction": "bullish"}
         )
 
-        assert response.status_code == 200  # Returns error in body
+        assert response.status_code == 422  # Pydantic validation error
         data = response.json()
-        assert "error" in data
+        assert "detail" in data
 
     @pytest.mark.asyncio
     async def test_open_trade_from_alert_nonexistent(self, client):
@@ -169,12 +169,12 @@ class TestManualTradeAPI:
 
     @pytest.mark.asyncio
     async def test_confirm_trade_missing_params(self, client):
-        """POST trades/confirm - missing required params"""
+        """POST trades/confirm - missing required params returns 422"""
         response = await client.post("trades/confirm", json={})
 
-        assert response.status_code == 200  # Returns error in body
+        assert response.status_code == 422  # Pydantic validation error
         data = response.json()
-        assert "error" in data
+        assert "detail" in data
 
     @pytest.mark.asyncio
     async def test_close_all_trades(self, client):
