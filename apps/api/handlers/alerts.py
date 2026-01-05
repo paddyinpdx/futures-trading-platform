@@ -23,41 +23,6 @@ from utils.speech import select_voice, select_icons, process_and_broadcast_alert
 from core.alert_parser import parse_level_alert, parse_trade_alert, extract_price_from_message
 
 
-def format_alert_for_voice(parsed: dict) -> str:
-    """
-    Convert parsed pipe-delimited alert to voice-friendly message.
-
-    Example: REV|SPX|bearish|Consolidation Breakdown (65%)|6888
-    Becomes: "SPX bearish consolidation breakdown at 6888, 65 percent confidence"
-    """
-    ticker = parsed.get("ticker", "")
-    direction = parsed.get("direction", "")
-    pattern_msg = parsed.get("pattern_type", "").replace("_", " ")
-    confidence = parsed.get("confidence")
-    price = parsed.get("price")
-
-    # Build voice message
-    parts = []
-    if ticker:
-        parts.append(ticker)
-    if direction:
-        parts.append(direction)
-    if pattern_msg:
-        parts.append(pattern_msg)
-
-    message = " ".join(parts)
-
-    # Add price
-    if price:
-        message += f" at {int(price)}"
-
-    # Add confidence
-    if confidence:
-        message += f", {confidence} percent confidence"
-
-    return message
-
-
 async def handle_level_alert(
     message: str, db_pool, trading_engine, underlying_prices_cache: dict, spx_price_cache: dict
 ) -> dict:

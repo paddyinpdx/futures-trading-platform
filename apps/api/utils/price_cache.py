@@ -5,7 +5,6 @@ Manages in-memory price caches for underlying assets (SPX, MES, MNQ).
 """
 
 from datetime import datetime
-from typing import Optional
 
 from utils.logger import log_info, log_warning, log_error
 
@@ -62,36 +61,6 @@ def create_spx_price_cache() -> dict:
         Cache dict with price, date, timestamp
     """
     return {"price": None, "date": None, "timestamp": None}
-
-
-def get_cached_price(ticker: str, underlying_prices_cache: dict) -> Optional[float]:
-    """
-    Get the cached price for a ticker.
-
-    Handles ticker mapping (e.g., "MES1" -> "MES1!") and returns
-    the most recent polled price from the cache.
-
-    Args:
-        ticker: Ticker symbol (e.g., "MES1!", "MES1", "SPX")
-        underlying_prices_cache: The underlying prices cache dict
-
-    Returns:
-        Current price or None if not available
-    """
-    # Normalize ticker (handle variations like MES1 vs MES1!)
-    normalized = ticker
-    if ticker in TICKER_MAP:
-        # Map to canonical form used in cache
-        for cache_ticker in underlying_prices_cache.keys():
-            if TICKER_MAP.get(ticker) == TICKER_MAP.get(cache_ticker):
-                normalized = cache_ticker
-                break
-
-    # Get from cache
-    if normalized in underlying_prices_cache:
-        return underlying_prices_cache[normalized]["price"]
-
-    return None
 
 
 async def load_latest_prices_from_db(db_pool, underlying_prices_cache: dict, spx_price_cache: dict):

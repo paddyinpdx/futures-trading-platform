@@ -3,6 +3,11 @@ Generic broker interface for live order execution.
 
 Provides an abstract base class that any broker implementation must follow.
 This allows switching between brokers (Schwab, IBKR, etc.) without changing core trading logic.
+
+NOTE: This module is infrastructure for future live order management.
+Currently not wired up - TradeManager uses direct Schwab client calls.
+Will be integrated when implementing order status tracking and bracket orders.
+See: plans/solid-refactoring-plan.md for integration roadmap.
 """
 
 from abc import ABC, abstractmethod

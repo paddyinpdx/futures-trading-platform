@@ -27,7 +27,6 @@ from schemas.responses import (
     TradeModeResponse,
     ConfirmTradeResponse,
 )
-from schemas.alerts import ParsedTradeAlert, ParsedLevelAlert, ParsedPriceAlert
 
 __all__ = [
     # Trading
@@ -61,8 +60,4 @@ __all__ = [
     "CloseAllResponse",
     "TradeModeResponse",
     "ConfirmTradeResponse",
-    # Alerts
-    "ParsedTradeAlert",
-    "ParsedLevelAlert",
-    "ParsedPriceAlert",
 ]

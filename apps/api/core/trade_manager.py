@@ -1170,52 +1170,12 @@ class TradeManager:
                 log_warning(f"No broker client for account {account_hash}")
                 continue
 
-            # Check if stop-loss order filled
-            stop_order_id = trade.get("stop_order_id")
-            if stop_order_id:
-                try:
-                    # TODO: Implement broker.get_order_status()
-                    # For now, this is a stub
-                    log_debug(f"TODO: Check stop order {stop_order_id} status")
-                    # status = broker.get_order_status(stop_order_id, account_hash)
-                    # if status.status == OrderStatus.FILLED:
-                    #     closed_trade = await self._close_live_trade(
-                    #         trade, "stop_filled", status.fill_price
-                    #     )
-                    #     closed.append(closed_trade)
-                    #     continue
-                except Exception as e:
-                    log_error(f"Error checking stop order {stop_order_id}: {e}")
-
-            # Check if take-profit order filled
-            target_order_id = trade.get("target_order_id")
-            if target_order_id:
-                try:
-                    # TODO: Implement broker.get_order_status()
-                    log_debug(f"TODO: Check target order {target_order_id} status")
-                    # status = broker.get_order_status(target_order_id, account_hash)
-                    # if status.status == OrderStatus.FILLED:
-                    #     closed_trade = await self._close_live_trade(
-                    #         trade, "target_filled", status.fill_price
-                    #     )
-                    #     closed.append(closed_trade)
-                    #     continue
-                except Exception as e:
-                    log_error(f"Error checking target order {target_order_id}: {e}")
-
-            # Check if breakeven should be triggered (requires current price)
-            # TODO: Implement breakeven order replacement
-            # if not trade.get("breakeven_triggered"):
-            #     current_price = broker.get_underlying_price(ticker)
-            #     # Check if breakeven threshold reached
-            #     # If yes: cancel stop order, place new stop at breakeven price
-
-            # Check if trailing stop should be updated
-            # TODO: Implement trailing stop updates
-            # mode = trade.get("management_mode")
-            # if mode == "trailing":
-            #     # Check if trailing stop needs adjustment
-            #     # If yes: cancel old stop, place new stop at trailing price
+            # TODO: Live order status checking not yet implemented
+            # When implemented, this will:
+            # 1. Check if stop/target orders filled via broker.get_order_status()
+            # 2. Handle breakeven order replacement
+            # 3. Handle trailing stop updates
+            # See: plans/solid-refactoring-plan.md and brokers/interface.py
 
         return closed
 
