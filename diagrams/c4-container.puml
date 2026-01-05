@@ -12,13 +12,13 @@ System_Ext(schwab, "Schwab API", "Quotes and order execution")
 System_Ext(thetadata, "ThetaData API", "Historical options data")
 
 System_Boundary(keryx, "Keryx Trading System") {
-    Container(web_ui, "Web UI", "React/TypeScript/Vite", "Trading dashboard with positions, alerts, manual trade entry, and real-time updates")
+    Container(web_ui, "Web UI", "React/TypeScript/Vite", "Trading dashboard with positions, alerts, zones, gaps, manual trade entry, and real-time updates")
 
-    Container(tts_service, "TTS Service", "Python/FastAPI", "Core trading engine handling signals, qualification, risk management, order execution, and schedulers")
+    Container(api_service, "API Service", "Python/FastAPI", "Core trading engine with signal processing, trade monitoring, option pricing, and reporting services")
 
     Container(ws_server, "WebSocket Server", "Python/websockets", "Real-time push notifications for alerts, price updates, and position changes")
 
-    ContainerDb(postgres, "Database", "PostgreSQL", "Stores alerts, trades, confidences, levels, option quotes, and price history")
+    ContainerDb(postgres, "Database", "PostgreSQL", "Stores alerts, trades, confidences, levels, zones, gaps, option quotes, and price history")
 
     Container(tts_model, "TTS Model", "Kokoro ONNX", "Text-to-speech engine for voice announcements")
 }
@@ -26,15 +26,15 @@ System_Boundary(keryx, "Keryx Trading System") {
 Rel(trader, web_ui, "Views positions, opens trades, adjusts targets", "HTTPS")
 Rel(trader, ws_server, "Receives real-time updates", "WebSocket")
 
-Rel(web_ui, tts_service, "Makes API calls", "JSON/HTTPS")
+Rel(web_ui, api_service, "Makes API calls", "JSON/HTTPS")
 Rel(web_ui, ws_server, "Subscribes to updates", "WebSocket")
 
-Rel(tradingview, tts_service, "Sends webhooks", "JSON/HTTPS")
+Rel(tradingview, api_service, "Sends webhooks", "JSON/HTTPS")
 
-Rel(tts_service, postgres, "Reads/writes data", "asyncpg")
-Rel(tts_service, schwab, "Fetches quotes, places orders", "schwab-py/REST")
-Rel(tts_service, thetadata, "Fetches historical data", "REST API")
-Rel(tts_service, ws_server, "Broadcasts updates", "Python/asyncio")
-Rel(tts_service, tts_model, "Generates speech", "ONNX Runtime")
+Rel(api_service, postgres, "Reads/writes data", "asyncpg")
+Rel(api_service, schwab, "Fetches quotes, places orders", "schwab-py/REST")
+Rel(api_service, thetadata, "Fetches historical data", "REST API")
+Rel(api_service, ws_server, "Broadcasts updates", "Python/asyncio")
+Rel(api_service, tts_model, "Generates speech", "ONNX Runtime")
 
 @enduml

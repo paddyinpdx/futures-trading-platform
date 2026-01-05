@@ -4,7 +4,7 @@
 LAYOUT_TOP_DOWN()
 LAYOUT_WITH_LEGEND()
 
-title Component Diagram for TTS Service
+title Component Diagram for Keryx API Service
 
 Person(trader, "Trader")
 System_Ext(tradingview, "TradingView")
@@ -13,34 +13,38 @@ System_Ext(thetadata, "ThetaData API")
 ContainerDb(postgres, "Database")
 Container(ws_server, "WebSocket Server")
 
-Container_Boundary(tts_service, "TTS Service") {
-    Component(api, "REST API", "FastAPI", "Exposes endpoints for trades, positions, alerts, signals, and manual operations")
+Container_Boundary(api_service, "API Service") {
+    Component(api, "REST API", "FastAPI", "Routers: health, alerts, trading, positions, levels, zones, gaps, conditions, options, reports, backtest, simulation, settings, accounts, data")
 
-    Component(trade_manager, "Trade Manager", "Python", "Core trading logic: opens/closes trades, manages positions, calculates P&L")
+    Component(trade_manager, "Trade Manager", "Python", "Orchestrates trading: delegates to services, manages multi-account positions")
 
-    Component(signal_qualifier, "Signal Qualifier", "Python", "Qualifies incoming signals using market context (support/resistance, bias, confluence)")
+    Component(signal_processing, "Signal Processing Service", "Python", "Handles alert parsing, signal qualification, and confidence scoring")
+
+    Component(trade_monitoring, "Trade Monitoring Service", "Python", "Monitors open trades, checks exit conditions, manages P&L calculations")
+
+    Component(option_pricing, "Option Pricing Service", "Python", "Fetches quotes from Schwab, calculates greeks, manages price cache")
+
+    Component(reporting, "Reporting Service", "Python", "Generates daily reports, trade summaries, and performance metrics")
 
     Component(schwab_client, "Schwab Client", "schwab-py", "Wrapper for Schwab API: quotes, chains, orders, account data")
 
-    Component(thetadata_client, "ThetaData Client", "Python/requests", "Fetches historical option quotes and greeks")
+    Component(thetadata_client, "ThetaData Client", "Python/requests", "Fetches historical option quotes and greeks for backtesting")
 
-    Component(alert_parser, "Alert Parser", "Python", "Parses TradingView webhook messages and extracts signals/levels/prices")
+    Component(repositories, "Repositories", "Python/asyncpg", "Data access layer: trades, alerts, levels, zones, gaps, conditions, reports")
 
-    Component(pnl_calculator, "P&L Calculator", "Python", "Calculates profit/loss percentages and dollar amounts for options")
+    Component(option_quotes_scheduler, "Option Quotes Scheduler", "asyncio", "Background task: fetches ATM ±2 strikes every 30s during RTH")
 
-    Component(exit_checker, "Exit Checker", "Python", "Checks if trades should exit based on targets, stops, breakeven, time decay")
+    Component(trade_monitor_scheduler, "Trade Monitor Scheduler", "asyncio", "Background task: checks open trades every 60s for exit conditions")
 
-    Component(option_quotes_scheduler, "Option Quotes Scheduler", "asyncio", "Background task: fetches ATM ±2 strikes every 30s during RTH, saves to DB and cache")
-
-    Component(trade_monitor_scheduler, "Trade Monitor Scheduler", "asyncio", "Background task: checks open trades every 60s for exit conditions, EOD risk, auto-settlement")
-
-    Component(positions_scheduler, "Positions Update Scheduler", "asyncio", "Background task: announces position status every 15 minutes during RTH")
+    Component(announcement_scheduler, "Announcement Scheduler", "asyncio", "Background task: scheduled voice announcements during market hours")
 
     Component(schwab_auth_monitor, "Schwab Auth Monitor", "asyncio", "Background task: monitors token expiration and alerts if auth is missing/expired")
 
     Component(ws_broadcaster, "WebSocket Broadcaster", "Python/asyncio", "Sends real-time updates to connected clients")
 
     Component(tts_engine, "TTS Engine", "Kokoro/ONNX", "Text-to-speech processing for voice announcements")
+
+    Component(simulation_engine, "Simulation Engine", "Python", "Replays historical data for backtesting with configurable speed")
 }
 
 ' Trader interactions
@@ -48,30 +52,30 @@ Rel(trader, api, "Opens manual trades, adjusts targets, closes positions", "JSON
 
 ' TradingView interactions
 Rel(tradingview, api, "Sends signal webhooks", "JSON/HTTPS")
-Rel(api, alert_parser, "Parses webhook payload")
-Rel(alert_parser, signal_qualifier, "Sends parsed signal")
-Rel(signal_qualifier, trade_manager, "Qualified signal with context")
+Rel(api, signal_processing, "Routes webhook to signal processing")
+Rel(signal_processing, trade_manager, "Qualified signal with context")
 
 ' Trade Manager interactions
-Rel(trade_manager, schwab_client, "Gets quotes, places orders")
-Rel(trade_manager, pnl_calculator, "Calculates P&L")
-Rel(trade_manager, exit_checker, "Checks exit conditions")
-Rel(trade_manager, postgres, "Stores trades, alerts, confidences")
+Rel(trade_manager, trade_monitoring, "Delegates exit checks")
+Rel(trade_manager, option_pricing, "Gets option quotes")
+Rel(trade_manager, schwab_client, "Places orders")
+Rel(trade_manager, repositories, "Persists trades")
+
+' Service interactions
+Rel(signal_processing, repositories, "Reads levels for qualification")
+Rel(trade_monitoring, option_pricing, "Gets current prices for P&L")
+Rel(trade_monitoring, repositories, "Updates trade status")
+Rel(option_pricing, schwab_client, "Fetches option chains")
+Rel(reporting, repositories, "Reads trade history")
 
 ' Scheduler interactions
-Rel(option_quotes_scheduler, schwab_client, "Fetches option chains")
-Rel(option_quotes_scheduler, postgres, "Saves quotes to option_quotes table")
-
-Rel(trade_monitor_scheduler, schwab_client, "Gets underlying price")
-Rel(trade_monitor_scheduler, trade_manager, "Checks open trades")
-
-Rel(positions_scheduler, trade_manager, "Gets open positions")
-Rel(positions_scheduler, ws_broadcaster, "Announces position updates")
-
+Rel(option_quotes_scheduler, option_pricing, "Triggers quote refresh")
+Rel(trade_monitor_scheduler, trade_monitoring, "Triggers exit checks")
+Rel(announcement_scheduler, ws_broadcaster, "Sends scheduled announcements")
 Rel(schwab_auth_monitor, schwab_client, "Checks token status")
 
-' Signal Qualifier interactions
-Rel(signal_qualifier, postgres, "Reads levels (support/resistance)")
+' Repository interactions
+Rel(repositories, postgres, "SQL queries via asyncpg")
 
 ' External API interactions
 Rel(schwab_client, schwab, "REST API calls")
@@ -81,5 +85,9 @@ Rel(thetadata_client, thetadata, "REST API calls")
 Rel(api, tts_engine, "Generates voice for alerts")
 Rel(api, ws_broadcaster, "Broadcasts updates")
 Rel(ws_broadcaster, ws_server, "Pushes to clients")
+
+' Simulation
+Rel(api, simulation_engine, "Controls replay sessions")
+Rel(simulation_engine, repositories, "Reads historical data")
 
 @enduml
