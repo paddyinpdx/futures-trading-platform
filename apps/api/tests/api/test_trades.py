@@ -183,8 +183,8 @@ class TestManualTradeAPI:
         """POST trades/close-all - close all open trades"""
         response = await client.post("trades/close-all")
 
-        # May succeed or return error if no SPX price available
-        assert response.status_code == 200
+        # May succeed (200) or return 503 if no SPX price available in test env
+        assert response.status_code in [200, 503]
         data = response.json()
         # Either success or error in body
         assert "status" in data or "error" in data

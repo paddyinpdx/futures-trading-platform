@@ -18,12 +18,12 @@ class TestPositionsAPI:
         """GET positions/open - get open positions with P&L"""
         response = await client.get("positions/open")
 
-        # Should return 200 even if there's an error
-        assert response.status_code == 200
+        # May succeed (200) or return 503 if no SPX price available in test env
+        assert response.status_code in [200, 503]
         data = response.json()
 
         # May return error if no price available
-        if "error" not in data:
+        if response.status_code == 200 and "error" not in data:
             assert "positions" in data
             assert "current_price" in data
             assert "open_positions" in data
@@ -32,6 +32,7 @@ class TestPositionsAPI:
             assert isinstance(data["positions"], list)
         else:
             # Error response is still valid
+            assert "error" in data
             assert isinstance(data["error"], str)
 
     @pytest.mark.asyncio
@@ -100,11 +101,12 @@ class TestPositionsAPI:
         """GET positions/summary - dashboard stats"""
         response = await client.get("positions/summary")
 
-        assert response.status_code == 200
+        # May succeed (200) or return 503 if no SPX price available in test env
+        assert response.status_code in [200, 503]
         data = response.json()
 
         # May return error if no price available
-        if "error" not in data:
+        if response.status_code == 200 and "error" not in data:
             assert "open_count" in data
             assert "closed_count" in data
             assert "breakeven_count" in data

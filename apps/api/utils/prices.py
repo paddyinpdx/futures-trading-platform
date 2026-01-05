@@ -70,7 +70,9 @@ async def get_current_spx_price(db_pool, trading_engine) -> float:
     if trading_engine and trading_engine.schwab_clients:
         schwab_client = next(iter(trading_engine.schwab_clients.values()))
         try:
-            return schwab_client.get_underlying_price("$SPX")
+            price = schwab_client.get_underlying_price("$SPX")
+            if price is not None:
+                return price
         except Exception as e:
             log_error(f"Failed to get underlying price from Schwab: {e}")
 
