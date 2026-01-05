@@ -32,10 +32,117 @@ def deep_merge(base: dict, override: dict) -> dict:
     return result
 
 
+def get_market_holidays(year: int) -> set:
+    """
+    Get US stock market holidays for a given year.
+    Returns a set of date strings in YYYY-MM-DD format.
+    """
+    from datetime import date, timedelta
+
+    holidays = set()
+
+    # New Year's Day (Jan 1, or observed on Monday if weekend)
+    new_year = date(year, 1, 1)
+    if new_year.weekday() == 5:  # Saturday
+        holidays.add(date(year - 1, 12, 31).isoformat())  # Observed Friday before
+    elif new_year.weekday() == 6:  # Sunday
+        holidays.add(date(year, 1, 2).isoformat())  # Observed Monday after
+    else:
+        holidays.add(new_year.isoformat())
+
+    # MLK Day (3rd Monday of January)
+    jan_first = date(year, 1, 1)
+    first_monday = jan_first + timedelta(days=(7 - jan_first.weekday()) % 7)
+    if first_monday.day > 1:
+        first_monday = jan_first + timedelta(days=(7 - jan_first.weekday()) % 7)
+    mlk_day = first_monday + timedelta(weeks=2)
+    holidays.add(mlk_day.isoformat())
+
+    # Presidents Day (3rd Monday of February)
+    feb_first = date(year, 2, 1)
+    first_monday = feb_first + timedelta(days=(7 - feb_first.weekday()) % 7)
+    if feb_first.weekday() == 0:
+        first_monday = feb_first
+    pres_day = first_monday + timedelta(weeks=2)
+    holidays.add(pres_day.isoformat())
+
+    # Good Friday (varies - 2 days before Easter Sunday)
+    # Easter calculation using anonymous Gregorian algorithm
+    a = year % 19
+    b = year // 100
+    c = year % 100
+    d = b // 4
+    e = b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i = c // 4
+    k = c % 4
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    month = (h + l - 7 * m + 114) // 31
+    day = ((h + l - 7 * m + 114) % 31) + 1
+    easter = date(year, month, day)
+    good_friday = easter - timedelta(days=2)
+    holidays.add(good_friday.isoformat())
+
+    # Memorial Day (last Monday of May)
+    may_last = date(year, 5, 31)
+    memorial_day = may_last - timedelta(days=(may_last.weekday() - 0) % 7)
+    holidays.add(memorial_day.isoformat())
+
+    # Juneteenth (June 19, or observed)
+    juneteenth = date(year, 6, 19)
+    if juneteenth.weekday() == 5:  # Saturday
+        holidays.add(date(year, 6, 18).isoformat())
+    elif juneteenth.weekday() == 6:  # Sunday
+        holidays.add(date(year, 6, 20).isoformat())
+    else:
+        holidays.add(juneteenth.isoformat())
+
+    # Independence Day (July 4, or observed)
+    july_4 = date(year, 7, 4)
+    if july_4.weekday() == 5:  # Saturday
+        holidays.add(date(year, 7, 3).isoformat())
+    elif july_4.weekday() == 6:  # Sunday
+        holidays.add(date(year, 7, 5).isoformat())
+    else:
+        holidays.add(july_4.isoformat())
+
+    # Labor Day (1st Monday of September)
+    sep_first = date(year, 9, 1)
+    labor_day = sep_first + timedelta(days=(7 - sep_first.weekday()) % 7)
+    if sep_first.weekday() == 0:
+        labor_day = sep_first
+    holidays.add(labor_day.isoformat())
+
+    # Thanksgiving (4th Thursday of November)
+    nov_first = date(year, 11, 1)
+    first_thursday = nov_first + timedelta(days=(3 - nov_first.weekday()) % 7)
+    if nov_first.weekday() <= 3:
+        first_thursday = nov_first + timedelta(days=(3 - nov_first.weekday()))
+    else:
+        first_thursday = nov_first + timedelta(days=(7 - nov_first.weekday() + 3))
+    thanksgiving = first_thursday + timedelta(weeks=3)
+    holidays.add(thanksgiving.isoformat())
+
+    # Christmas (Dec 25, or observed)
+    christmas = date(year, 12, 25)
+    if christmas.weekday() == 5:  # Saturday
+        holidays.add(date(year, 12, 24).isoformat())
+    elif christmas.weekday() == 6:  # Sunday
+        holidays.add(date(year, 12, 26).isoformat())
+    else:
+        holidays.add(christmas.isoformat())
+
+    return holidays
+
+
 async def get_available_dates(db_pool, tz, days: int = 60) -> dict:
     """
     Get dates that have sufficient data for backtesting.
     Returns dates with both price snapshots and trade alerts.
+    Excludes weekends and market holidays.
     """
     dates = await db_pool.fetch(
         """
@@ -49,6 +156,8 @@ async def get_available_dates(db_pool, tz, days: int = 60) -> dict:
             AND a.ticker = 'SPX'
         WHERE p.ticker = 'SPX'
             AND p.created_at >= NOW() - INTERVAL '1 day' * $2
+            -- Exclude weekends (0 = Sunday, 6 = Saturday)
+            AND EXTRACT(dow FROM DATE(p.created_at AT TIME ZONE $1)) NOT IN (0, 6)
         GROUP BY DATE(p.created_at AT TIME ZONE $1)
         HAVING COUNT(DISTINCT p.created_at) >= 10
             AND COUNT(DISTINCT a.id) >= 1
@@ -58,6 +167,12 @@ async def get_available_dates(db_pool, tz, days: int = 60) -> dict:
         days,
     )
 
+    # Get holidays for relevant years
+    from datetime import datetime
+
+    current_year = datetime.now().year
+    holidays = get_market_holidays(current_year) | get_market_holidays(current_year - 1)
+
     return {
         "available_dates": [
             {
@@ -66,6 +181,7 @@ async def get_available_dates(db_pool, tz, days: int = 60) -> dict:
                 "price_snapshots": row["price_count"],
             }
             for row in dates
+            if row["date"].isoformat() not in holidays
         ]
     }
 
