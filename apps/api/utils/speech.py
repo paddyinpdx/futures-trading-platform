@@ -16,7 +16,7 @@ import numpy as np
 import soundfile as sf
 
 from utils.broadcaster import get_websockets
-from utils.logger import log_info, log_debug, log_error
+from utils.logger import log_debug, log_error, log_info
 
 # Audio configuration
 SAMPLE_RATE = 24000

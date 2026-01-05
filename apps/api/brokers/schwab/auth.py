@@ -10,20 +10,20 @@ Usage:
 4. Tokens are saved to schwab_tokens.json
 """
 
-import os
-import json
 import base64
+import json
 import logging
+import os
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
 import pytz
 import requests
-
-from utils.notify import notify
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import HTMLResponse, RedirectResponse
+
+from utils.notify import notify
 
 logger = logging.getLogger("keryx.schwab")
 

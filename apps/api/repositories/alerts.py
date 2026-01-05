@@ -12,7 +12,8 @@ from uuid import UUID
 
 import pytz
 
-from utils.logger import log_info, log_debug
+from utils.logger import log_debug, log_info
+
 from .base import BaseRepository
 
 

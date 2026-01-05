@@ -4,8 +4,9 @@ API tests for reports endpoints.
 Tests the reports router which handles daily reports and EOD operations.
 """
 
-import pytest
 from datetime import datetime, timedelta
+
+import pytest
 
 
 class TestReportsListAPI:

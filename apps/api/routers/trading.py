@@ -12,37 +12,37 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends
 
+from repositories import Repositories
+from schemas.responses import (
+    TradeModeResponse,
+    TradeUpdateResponse,
+)
 from schemas.trading import (
-    StopLossUpdate,
-    ProfitTargetUpdate,
-    SpxProfitTargetUpdate,
-    SpxStopLossUpdate,
+    ConfirmTradeRequest,
+    ManualTradeRequest,
     OptionPriceStopUpdate,
     OptionPriceTargetUpdate,
     PendingTradeUpdate,
-    ManualTradeRequest,
-    ConfirmTradeRequest,
+    ProfitTargetUpdate,
+    SpxProfitTargetUpdate,
+    SpxStopLossUpdate,
+    StopLossUpdate,
     TradeModeUpdate,
 )
-from schemas.responses import (
-    TradeUpdateResponse,
-    TradeModeResponse,
-)
-from repositories import Repositories
+from utils.broadcaster import broadcast_positions_snapshot, broadcast_trade_update
 from utils.dependencies import (
-    get_trading_engine,
-    get_db,
-    get_tts,
     get_config,
+    get_db,
     get_price_cache,
     get_repositories,
+    get_trading_engine,
+    get_tts,
 )
-from utils.logger import log_info, log_error
-from utils.broadcaster import broadcast_trade_update, broadcast_positions_snapshot
-from utils.speech import select_voice, select_icons, process_and_broadcast_alert
+from utils.exceptions import InvalidTradeOperationError, TradeNotFoundError
+from utils.logger import log_error, log_info
 from utils.prices import get_current_spx_price
+from utils.speech import process_and_broadcast_alert, select_icons, select_voice
 from utils.validation import parse_uuid, safe_float
-from utils.exceptions import TradeNotFoundError, InvalidTradeOperationError
 
 router = APIRouter(prefix="/trades", tags=["Trading"])
 

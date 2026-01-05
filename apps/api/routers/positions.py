@@ -12,14 +12,19 @@ from fastapi import APIRouter, Depends
 
 from core.pnl_calculator import calculate_pnl
 from repositories import Repositories
-from utils.dependencies import get_db, get_trading_engine, get_schwab_clients, get_repositories
-from utils.exceptions import ValidationError, QuoteNotAvailableError
+from utils.dependencies import (
+    get_db,
+    get_repositories,
+    get_schwab_clients,
+    get_trading_engine,
+)
+from utils.exceptions import QuoteNotAvailableError, ValidationError
 from utils.logger import log_warning
 from utils.prices import (
     get_current_spx_price,
+    get_reference_close_price,
     get_spx_open_price,
     get_spx_open_price_timestamp,
-    get_reference_close_price,
     get_ticker_price,
 )
 from utils.transformers import (

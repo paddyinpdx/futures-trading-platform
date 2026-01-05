@@ -5,7 +5,7 @@ Provides a hierarchy of exceptions for consistent error handling across the API.
 Each exception type maps to a specific HTTP status code and error category.
 """
 
-from typing import Optional, Dict, Any
+from typing import Any, Dict, Optional
 
 
 class KeryxError(Exception):

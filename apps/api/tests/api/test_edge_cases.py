@@ -4,8 +4,9 @@ Edge case tests for API endpoints.
 Tests boundary conditions, error handling, and unusual scenarios.
 """
 
-import pytest
 from uuid import uuid4
+
+import pytest
 
 
 class TestUUIDHandling:

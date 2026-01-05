@@ -6,8 +6,7 @@ Manages in-memory price caches for underlying assets (SPX, MES, MNQ).
 
 from datetime import datetime
 
-from utils.logger import log_info, log_warning, log_error
-
+from utils.logger import log_error, log_info, log_warning
 
 # Ticker mapping: TradingView -> Schwab
 # Used to map level tickers to Schwab API symbols

@@ -8,11 +8,12 @@ Useful for testing, validation, and strategy optimization.
 import asyncio
 from datetime import datetime
 from decimal import Decimal
+from typing import Any, Callable, Dict, List, Optional
 from uuid import UUID, uuid4
-from typing import Optional, Callable, List, Dict, Any
 
 import asyncpg
-from utils.logger import log_info, log_debug, log_error, log_warning
+
+from utils.logger import log_debug, log_error, log_info, log_warning
 
 
 class SimulationEngine:

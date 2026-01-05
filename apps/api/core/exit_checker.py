@@ -9,8 +9,8 @@ Supports two exit modes:
 2. SPX price based: Exits based on underlying SPX price levels
 """
 
-from typing import Optional, Dict, Any
 from dataclasses import dataclass
+from typing import Any, Dict, Optional
 
 
 @dataclass

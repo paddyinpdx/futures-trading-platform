@@ -5,8 +5,9 @@ Tests the alerts router which handles alert queries,
 indicator versions, and skipped signals.
 """
 
-import pytest
 from datetime import datetime, timedelta
+
+import pytest
 
 
 class TestAlertsAPI:

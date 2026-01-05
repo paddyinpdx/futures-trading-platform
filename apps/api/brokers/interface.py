@@ -12,8 +12,8 @@ See: plans/solid-refactoring-plan.md for integration roadmap.
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Optional, List
 from enum import Enum
+from typing import List, Optional
 
 
 class OrderStatus(Enum):

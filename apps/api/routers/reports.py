@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from repositories import Repositories
 from schemas.reports import EODTriggerRequest
-from utils.dependencies import get_db, get_trading_engine, get_repositories
+from utils.dependencies import get_db, get_repositories, get_trading_engine
 from utils.notify import notify
 from utils.prices import get_current_spx_price
 

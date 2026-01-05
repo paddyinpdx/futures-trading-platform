@@ -16,7 +16,8 @@ Alert Prefixes:
 
 import re
 from typing import Optional
-from utils.logger import log_info, log_debug, log_warning
+
+from utils.logger import log_debug, log_info, log_warning
 
 # Level name mappings (indicators now send full names, but keep "price" mapping)
 DEFAULT_LEVEL_NAMES = {

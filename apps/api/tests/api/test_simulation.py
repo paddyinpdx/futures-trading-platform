@@ -4,8 +4,9 @@ API tests for simulation/replay endpoints.
 Tests the simulation router which handles historical data playback.
 """
 
-import pytest
 from datetime import datetime, timedelta
+
+import pytest
 
 
 class TestSimulationStatusAPI:

@@ -4,10 +4,10 @@ Integration tests for TradeManager.
 Tests the full flow of trade management with real PostgreSQL database.
 """
 
-import pytest
 from datetime import datetime, time
 from uuid import UUID
 
+import pytest
 import pytz
 
 from core.trade_manager import TradeManager

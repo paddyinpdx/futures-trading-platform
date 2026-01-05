@@ -5,11 +5,11 @@ Tests use a real PostgreSQL database via testcontainers,
 with each test isolated via transaction rollback.
 """
 
-import pytest
 from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 
+import pytest
 
 from services.reporting import ReportingService
 

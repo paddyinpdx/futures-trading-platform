@@ -4,8 +4,9 @@ API tests for zones endpoints.
 Tests the zones router which handles FVG (Fair Value Gap) zones queries.
 """
 
-import pytest
 from datetime import datetime, timedelta
+
+import pytest
 
 
 class TestZonesAPI:

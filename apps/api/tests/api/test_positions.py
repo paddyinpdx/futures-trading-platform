@@ -5,8 +5,9 @@ Tests the positions router which handles open, closed,
 and historical trading positions.
 """
 
-import pytest
 from datetime import datetime, timedelta
+
+import pytest
 
 
 class TestPositionsAPI:

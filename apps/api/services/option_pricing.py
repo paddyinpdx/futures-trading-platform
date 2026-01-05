@@ -16,7 +16,7 @@ from typing import Optional, Tuple
 import asyncpg
 
 from options.types import OptionQuote
-from utils.logger import log_debug, log_warning, log_error
+from utils.logger import log_debug, log_error, log_warning
 
 
 class OptionPricingService:

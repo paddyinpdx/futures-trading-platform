@@ -5,13 +5,12 @@ Helper functions for fetching current and historical prices for SPX and other ti
 Uses database lookups with Schwab API fallback.
 """
 
-from datetime import datetime, date
+from datetime import date, datetime
 from typing import Optional
 
 import pytz
 
-from utils.logger import log_info, log_warning, log_error
-
+from utils.logger import log_error, log_info, log_warning
 
 # Cache for SPX opening price (fetched once per day)
 _spx_open_price_cache: Optional[float] = None

@@ -4,8 +4,9 @@ API tests for data endpoints.
 Tests the data router which handles data quality and management operations.
 """
 
-import pytest
 import time
+
+import pytest
 
 
 class TestDataGapsAPI:

@@ -6,7 +6,6 @@ from typing import Optional
 
 from pydantic import BaseModel, Field
 
-
 # Maximum allowed message length for webhooks
 MAX_WEBHOOK_MESSAGE_LENGTH = 200
 

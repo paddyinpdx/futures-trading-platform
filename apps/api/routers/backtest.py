@@ -6,8 +6,8 @@ Handles backtesting operations for historical trading analysis.
 
 from fastapi import APIRouter, Depends
 
-from utils.dependencies import get_db, get_trading_engine, get_config
 from core import backtester
+from utils.dependencies import get_config, get_db, get_trading_engine
 
 router = APIRouter(prefix="/backtest", tags=["Backtesting"])
 

@@ -3,8 +3,8 @@ Centralized logging for Keryx
 """
 
 import logging
-import sys
 import os
+import sys
 from datetime import datetime
 
 

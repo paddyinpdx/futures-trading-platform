@@ -8,7 +8,6 @@ from typing import Any, Optional
 
 from pydantic import BaseModel
 
-
 # --- Common Responses ---
 
 

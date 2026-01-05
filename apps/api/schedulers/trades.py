@@ -8,9 +8,9 @@ Replaces SPX1.pine PRICE alerts for trade management.
 import asyncio
 from datetime import time as dt_time
 
-from utils.logger import log_info, log_debug, log_warning
-from utils.broadcaster import broadcast_price_update, broadcast_positions_snapshot
-from utils.speech import select_voice, select_icons, process_and_broadcast_alert
+from utils.broadcaster import broadcast_positions_snapshot, broadcast_price_update
+from utils.logger import log_debug, log_info, log_warning
+from utils.speech import process_and_broadcast_alert, select_icons, select_voice
 
 
 async def trade_monitor_scheduler(

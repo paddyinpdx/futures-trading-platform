@@ -4,10 +4,11 @@ Use from any component to send TTS notifications.
 All notifications are throttled to prevent spam.
 """
 
-import requests
 import logging
 import threading
 import time
+
+import requests
 
 logger = logging.getLogger("keryx.notify")
 

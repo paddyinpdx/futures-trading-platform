@@ -21,7 +21,6 @@ from fastapi import Request
 from repositories import Repositories
 from utils.exceptions import ServiceUnavailableError
 
-
 # --- Required Dependencies (raise 503 if not available) ---
 
 

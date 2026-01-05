@@ -10,17 +10,16 @@ IMPORTANT: These tests require the API server to be running.
 Start the server with: docker-compose up
 """
 
-import os
-import pytest
 import asyncio
-import asyncpg
-from unittest.mock import AsyncMock, MagicMock
-from decimal import Decimal
-from uuid import uuid4
+import os
 from datetime import datetime
+from decimal import Decimal
+from unittest.mock import AsyncMock, MagicMock
+from uuid import uuid4
 
+import asyncpg
+import pytest
 from httpx import AsyncClient
-
 
 # ============= Configuration =============
 

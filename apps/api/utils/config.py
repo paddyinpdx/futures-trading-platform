@@ -4,10 +4,10 @@ Configuration loader for multi-account trading.
 Parses trading.yml and provides helpers for account management.
 """
 
+import logging
 import os
 import re
-import logging
-from typing import Dict, Optional, List
+from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 

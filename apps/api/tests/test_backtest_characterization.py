@@ -7,8 +7,9 @@ They verify that the refactored code produces the same results.
 NOT comprehensive tests - just a safety net to catch major breakage.
 """
 
-import pytest
 import asyncio
+
+import pytest
 
 
 @pytest.fixture(scope="function")

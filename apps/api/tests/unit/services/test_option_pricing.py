@@ -5,11 +5,11 @@ Tests use a real PostgreSQL database via testcontainers,
 with each test isolated via transaction rollback.
 """
 
-import pytest
 from datetime import datetime, time
 from decimal import Decimal
 from unittest.mock import Mock
 
+import pytest
 import pytz
 
 from services.option_pricing import OptionPricingService

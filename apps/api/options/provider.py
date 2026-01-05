@@ -22,18 +22,20 @@ Example usage:
 """
 
 import asyncio
+import base64
 import datetime
 import json
 import logging
 import os
-import base64
 import threading
-from dataclasses import dataclass, field, asdict
-from typing import Optional, Callable, Dict, List
-from enum import Enum
 import uuid
+from dataclasses import asdict, dataclass, field
+from enum import Enum
+from typing import Callable, Dict, List, Optional
+
 import requests
 import websockets
+
 from utils.notify import notify
 
 logger = logging.getLogger("SPXOptionsProvider")

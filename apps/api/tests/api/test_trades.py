@@ -5,8 +5,9 @@ Tests the trading router which handles trade CRUD operations,
 pending orders, and trade parameter updates.
 """
 
-import pytest
 from uuid import uuid4
+
+import pytest
 
 
 class TestTradesAPI:

@@ -7,7 +7,11 @@ Tests exit condition checking logic for various exit modes:
 - Option price level exits
 """
 
-from core.exit_checker import check_exit_conditions, check_spx_price_exit, check_option_price_exit
+from core.exit_checker import (
+    check_exit_conditions,
+    check_option_price_exit,
+    check_spx_price_exit,
+)
 
 
 class TestCheckOptionPriceExit:

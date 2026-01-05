@@ -9,7 +9,6 @@ import asyncpg
 import pytest
 from testcontainers.postgres import PostgresContainer
 
-
 # Minimal schema needed for repository tests
 # NOTE: This must match db/schema.sql - use created_at, not timestamp
 MINIMAL_SCHEMA = """

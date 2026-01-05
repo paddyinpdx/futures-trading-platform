@@ -5,22 +5,27 @@ Handles TradingView alerts for levels, zones, prices, and trade signals.
 """
 
 import asyncio
-import pytz
 from datetime import datetime
 
-from utils.logger import log_info, log_debug, log_error
-from utils.broadcaster import (
-    broadcast_conditions_update,
-    broadcast_gap_detected,
-    broadcast_price_update,
-    broadcast_alert_update,
-    broadcast_trade_update,
-    broadcast_positions_snapshot,
-    broadcast_error,
-    broadcast_json,
+import pytz
+
+from core.alert_parser import (
+    extract_price_from_message,
+    parse_level_alert,
+    parse_trade_alert,
 )
-from utils.speech import select_voice, select_icons, process_and_broadcast_alert
-from core.alert_parser import parse_level_alert, parse_trade_alert, extract_price_from_message
+from utils.broadcaster import (
+    broadcast_alert_update,
+    broadcast_conditions_update,
+    broadcast_error,
+    broadcast_gap_detected,
+    broadcast_json,
+    broadcast_positions_snapshot,
+    broadcast_price_update,
+    broadcast_trade_update,
+)
+from utils.logger import log_debug, log_error, log_info
+from utils.speech import process_and_broadcast_alert, select_icons, select_voice
 
 
 async def handle_level_alert(

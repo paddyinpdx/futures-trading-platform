@@ -1,66 +1,66 @@
-import uvicorn
 import asyncio
 import json
 import os
 import traceback
 from typing import Optional
 
-
+import asyncpg
+import onnxruntime as rt
+import uvicorn
+import yaml
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from websockets.server import serve as ws_serve
-from websockets import WebSocketServerProtocol
-import asyncpg
-import yaml
 from kokoro_onnx import Kokoro
-import onnxruntime as rt
+from pydantic import ValidationError
+from websockets import WebSocketServerProtocol
+from websockets.server import serve as ws_serve
 
-from utils.logger import log_info, log_debug, log_error
-from utils.exceptions import KeryxError
-from utils.notify import notify
 from brokers.schwab.auth import router as schwab_router
 from brokers.schwab.client import SchwabClient
-from routers.settings import router as settings_router, is_approval_required
-from routers.trading import router as trading_router
-from routers.alerts import router as alerts_router
-from routers.levels import router as levels_router
-from routers.zones import router as zones_router
-from routers.gaps import router as gaps_router
-from routers.conditions import router as conditions_router
-from routers.options import router as options_router
+from core.alert_parser import is_level_alert
+from core.trade_manager import TradeManager
+from handlers.alerts import handle_level_alert, handle_trade_alert
 from routers.accounts import router as accounts_router
-from routers.system import router as system_router
+from routers.alerts import router as alerts_router
+from routers.backtest import router as backtest_router
+from routers.conditions import router as conditions_router
+from routers.data import router as data_router
+from routers.flowcharts import router as flowcharts_router
+from routers.gaps import router as gaps_router
+from routers.levels import router as levels_router
+from routers.options import router as options_router
 from routers.positions import router as positions_router
 from routers.reports import router as reports_router
-from routers.data import router as data_router
-from routers.backtest import router as backtest_router
+from routers.settings import is_approval_required
+from routers.settings import router as settings_router
 from routers.simulation import router as simulation_router
-from routers.flowcharts import router as flowcharts_router
-from core.trade_manager import TradeManager
-from core.alert_parser import is_level_alert
-from schemas.webhook import WebhookPayload, TTSAnnounceRequest
-from pydantic import ValidationError
-from utils.speech import process_and_broadcast_alert, DEFAULT_VOICE, ICON_INFO
+from routers.system import router as system_router
+from routers.trading import router as trading_router
+from routers.zones import router as zones_router
+from schedulers import (
+    announcement_scheduler,
+    option_quotes_scheduler,
+    positions_update_scheduler,
+    price_polling_scheduler,
+    schwab_auth_monitor,
+    time_decay_warning_scheduler,
+    trade_monitor_scheduler,
+)
+from schemas.webhook import TTSAnnounceRequest, WebhookPayload
 from utils.broadcaster import add_websocket, remove_websocket
+from utils.exceptions import KeryxError
+from utils.logger import log_debug, log_error, log_info
+from utils.notify import notify
 from utils.price_cache import (
     TICKER_MAP,
-    create_underlying_prices_cache,
     create_option_quotes_cache,
     create_spx_price_cache,
+    create_underlying_prices_cache,
     load_latest_prices_from_db,
 )
 from utils.price_provider import CachePriceProvider
-from handlers.alerts import handle_level_alert, handle_trade_alert
-from schedulers import (
-    option_quotes_scheduler,
-    price_polling_scheduler,
-    trade_monitor_scheduler,
-    positions_update_scheduler,
-    announcement_scheduler,
-    time_decay_warning_scheduler,
-    schwab_auth_monitor,
-)
+from utils.speech import DEFAULT_VOICE, ICON_INFO, process_and_broadcast_alert
 
 DEBUG = os.getenv("DEBUG", "false").lower() in ("true", "1", "yes")
 
@@ -275,6 +275,7 @@ async def receive_tradingview_alert(request: Request):
     without logging the content (to prevent log spam from malformed/malicious requests).
     """
     from fastapi.responses import JSONResponse
+
     from schemas.webhook import MAX_WEBHOOK_MESSAGE_LENGTH
 
     try:

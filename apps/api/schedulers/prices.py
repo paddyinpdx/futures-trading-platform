@@ -12,8 +12,8 @@ from datetime import datetime
 
 import pytz
 
-from utils.logger import log_debug, log_error
 from utils.broadcaster import broadcast_price_update
+from utils.logger import log_debug, log_error
 
 
 async def price_polling_scheduler(config: dict, get_schwab_client, underlying_prices_cache: dict):

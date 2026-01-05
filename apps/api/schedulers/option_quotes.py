@@ -6,11 +6,11 @@ Updates database and in-memory cache for UI consumption.
 """
 
 import asyncio
-from datetime import datetime, date
+from datetime import date, datetime
 
 import pytz
 
-from utils.logger import log_info, log_debug, log_error
+from utils.logger import log_debug, log_error, log_info
 
 
 async def option_quotes_scheduler(

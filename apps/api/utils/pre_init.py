@@ -1,6 +1,8 @@
 # apps/api/pre_init.py
 import sys
+
 from phonemizer import phonemize
+
 from utils.logger import log_info
 
 try:

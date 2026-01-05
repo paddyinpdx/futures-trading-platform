@@ -4,8 +4,9 @@ API tests for gaps endpoints.
 Tests the gaps router which handles gap (Open and Gap) queries.
 """
 
-import pytest
 from datetime import datetime, timedelta
+
+import pytest
 
 
 class TestGapsAPI:

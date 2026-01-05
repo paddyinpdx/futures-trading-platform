@@ -4,9 +4,10 @@ Data Router
 Handles data quality checks, gap detection, and data management operations.
 """
 
-import traceback
 import time
-from datetime import date as dt_date, datetime
+import traceback
+from datetime import date as dt_date
+from datetime import datetime
 
 from fastapi import APIRouter, Depends
 

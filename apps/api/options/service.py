@@ -9,24 +9,28 @@ Unified interface for option pricing that:
 
 import asyncio
 import logging
+from dataclasses import dataclass, field
 from datetime import datetime, time
 from decimal import Decimal
-from typing import Optional, Dict, Callable, List
-from dataclasses import dataclass, field
+from typing import Callable, Dict, List, Optional
+
 import pytz
-from utils.notify import notify
+
+from options.provider import OptionQuote as SchwabQuote
 from options.provider import (
-    SPXOptionsProvider,
-    OptionQuote as SchwabQuote,
     OptionType,
+    SPXOptionsProvider,
 )
+from utils.notify import notify
 
 # Import your existing simulator - adjust filename if needed
 try:
-    from options_simulator import ZeroDTESimulator, OptionQuote as SimQuote
+    from options_simulator import OptionQuote as SimQuote
+    from options_simulator import ZeroDTESimulator
 except ImportError:
     # Try alternate name if your file is named differently
-    from zeroDTE_simulator import ZeroDTESimulator, OptionQuote as SimQuote
+    from zeroDTE_simulator import OptionQuote as SimQuote
+    from zeroDTE_simulator import ZeroDTESimulator
 
 logger = logging.getLogger("keryx.options")
 

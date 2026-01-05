@@ -10,9 +10,9 @@ from datetime import datetime, time
 
 import pytz
 
-from utils.logger import log_warning, log_error, log_info
-from utils.speech import select_voice, process_and_broadcast_alert
 from utils.broadcaster import broadcast_json
+from utils.logger import log_error, log_info, log_warning
+from utils.speech import process_and_broadcast_alert, select_voice
 
 
 def is_market_hours() -> bool:

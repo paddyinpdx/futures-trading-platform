@@ -5,9 +5,10 @@ Announces positions status every 15 minutes during market hours.
 """
 
 import asyncio
-import pytz
 from datetime import datetime
 from decimal import Decimal
+
+import pytz
 
 from utils.logger import log_debug, log_error, log_warning
 from utils.notify import notify

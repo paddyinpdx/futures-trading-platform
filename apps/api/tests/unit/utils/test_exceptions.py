@@ -5,16 +5,16 @@ Tests the exception hierarchy and error response formatting.
 """
 
 from utils.exceptions import (
-    KeryxError,
-    ValidationError,
-    NotFoundError,
-    ConflictError,
-    ServiceUnavailableError,
-    TradeNotFoundError,
-    TradeAlreadyClosedError,
-    InvalidTradeOperationError,
     AlertNotFoundError,
+    ConflictError,
+    InvalidTradeOperationError,
+    KeryxError,
+    NotFoundError,
     QuoteNotAvailableError,
+    ServiceUnavailableError,
+    TradeAlreadyClosedError,
+    TradeNotFoundError,
+    ValidationError,
 )
 
 

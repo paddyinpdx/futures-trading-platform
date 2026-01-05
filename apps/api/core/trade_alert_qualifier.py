@@ -6,13 +6,14 @@ to adjust confidence, modify trade parameters, and filter trades.
 """
 
 import logging
+from dataclasses import dataclass, field
 from datetime import datetime, time
 from typing import Optional
-from dataclasses import dataclass, field
-from utils.logger import log_info
-from core.flowchart_builder import FlowchartBuilder
 
 import pytz
+
+from core.flowchart_builder import FlowchartBuilder
+from utils.logger import log_info
 
 logger = logging.getLogger(__name__)
 

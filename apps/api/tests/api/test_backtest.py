@@ -4,8 +4,9 @@ API tests for backtest endpoints.
 Tests the backtest router which handles backtesting operations.
 """
 
-import pytest
 from datetime import datetime, timedelta
+
+import pytest
 
 
 class TestBacktestAvailableDatesAPI:

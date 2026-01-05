@@ -6,13 +6,13 @@ Handles system status and health check endpoints.
 
 from fastapi import APIRouter, Depends, Request
 
+from utils.broadcaster import websocket_count
 from utils.dependencies import (
-    get_trading_engine_optional,
-    get_tts,
     get_config,
     get_repositories_optional,
+    get_trading_engine_optional,
+    get_tts,
 )
-from utils.broadcaster import websocket_count
 
 router = APIRouter(tags=["System"])
 

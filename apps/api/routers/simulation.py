@@ -6,10 +6,10 @@ Handles replay/simulation mode for historical data playback.
 
 from fastapi import APIRouter, Depends
 
-from schemas.simulation import ReplayStartRequest, ReplaySpeedUpdate
-from utils.dependencies import get_db, get_trading_engine, get_tts
-from utils.logger import log_info, log_error
+from schemas.simulation import ReplaySpeedUpdate, ReplayStartRequest
 from utils.broadcaster import broadcast_replay_message
+from utils.dependencies import get_db, get_trading_engine, get_tts
+from utils.logger import log_error, log_info
 from utils.speech import process_and_broadcast_alert
 
 router = APIRouter(prefix="/simulation", tags=["Simulation"])

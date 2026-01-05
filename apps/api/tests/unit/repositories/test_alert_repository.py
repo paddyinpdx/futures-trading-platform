@@ -5,8 +5,9 @@ Tests use a real PostgreSQL database via testcontainers,
 with each test isolated via transaction rollback.
 """
 
-import pytest
 from uuid import uuid4
+
+import pytest
 
 from repositories.alerts import AlertRepository
 

@@ -8,11 +8,11 @@ Provides simple REST-based interface for:
 Uses schwab-py library for all API interactions.
 """
 
-import os
 import logging
-from datetime import datetime, date
-from typing import Optional, Dict, List, Tuple
+import os
 from dataclasses import dataclass
+from datetime import date, datetime
+from typing import Dict, List, Optional, Tuple
 
 from schwab import auth, client
 from schwab.orders.options import option_buy_to_open_market, option_sell_to_close_market

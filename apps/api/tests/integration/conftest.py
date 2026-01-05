@@ -5,9 +5,9 @@ Uses the same testcontainers setup from unit tests for consistency.
 """
 
 from tests.unit.conftest import (
-    postgres_container,
     db,
     db_with_sample_data,
+    postgres_container,
 )
 
 # Re-export fixtures for integration tests

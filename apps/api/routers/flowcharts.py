@@ -9,7 +9,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends
 
-from utils.dependencies import get_db, get_trading_engine, get_price_cache
+from utils.dependencies import get_db, get_price_cache, get_trading_engine
 from utils.logger import log_info
 
 router = APIRouter(prefix="/alerts", tags=["Alerts"])
@@ -137,8 +137,8 @@ async def _regenerate_trace(db, engine, price_cache: dict, row: dict) -> dict:
         The regenerated flowchart trace
     """
     from core.trade_alert_qualifier import (
-        get_levels_at_timestamp,
         get_fvg_zones_at_timestamp,
+        get_levels_at_timestamp,
         get_market_conditions_at_timestamp,
         map_ticker_for_levels,
     )

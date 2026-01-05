@@ -9,7 +9,7 @@ import math
 from decimal import Decimal
 from typing import Optional, Tuple
 
-from utils.logger import log_info, log_error
+from utils.logger import log_error, log_info
 
 
 def norm_cdf(x: float) -> float:

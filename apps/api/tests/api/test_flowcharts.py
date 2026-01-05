@@ -4,8 +4,9 @@ API tests for flowcharts endpoints.
 Tests the flowcharts router which handles signal qualification visualization.
 """
 
-import pytest
 from uuid import uuid4
+
+import pytest
 
 
 class TestAlertFlowchartAPI:

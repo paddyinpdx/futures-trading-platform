@@ -7,27 +7,32 @@ Handles trade entry, exit logic, P&L tracking, and daily reporting.
 Now supports live Schwab data via options_service with simulator fallback.
 """
 
-from datetime import datetime, date, time, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from uuid import UUID
-import pytz
 
 import asyncpg
-from options.types import OptionQuote
-from utils.logger import log_info, log_debug, log_error, log_warning
+import pytz
+
+from core.exit_checker import (
+    check_exit_conditions,
+    check_option_price_exit,
+    check_spx_price_exit,
+)
+from core.pnl_calculator import calculate_pnl, calculate_pnl_pct
 from core.trade_alert_qualifier import (
     TradeAlertQualifier,
-    get_latest_levels_async,
     get_active_fvg_zones,
+    get_latest_levels_async,
     get_latest_market_conditions,
     map_ticker_for_levels,
 )
-from core.pnl_calculator import calculate_pnl, calculate_pnl_pct
-from core.exit_checker import check_exit_conditions, check_spx_price_exit, check_option_price_exit
-from services.option_pricing import OptionPricingService
-from services.reporting import ReportingService
+from options.types import OptionQuote
 from repositories.alerts import AlertRepository
 from repositories.trades import TradeRepository
+from services.option_pricing import OptionPricingService
+from services.reporting import ReportingService
+from utils.logger import log_debug, log_error, log_info, log_warning
 from utils.price_provider import PriceProvider
 
 

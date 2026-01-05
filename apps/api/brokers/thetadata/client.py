@@ -5,10 +5,12 @@ Fetches historical option quotes from local Theta Terminal instance.
 Terminal must be running on localhost:25510 (via Docker or standalone).
 """
 
+from datetime import date, datetime
+from typing import Any, Dict, List, Optional
+
 import httpx
-from datetime import datetime, date
-from typing import List, Dict, Any, Optional
-from utils.logger import log_info, log_debug, log_error
+
+from utils.logger import log_debug, log_error, log_info
 
 
 class ThetaDataClient:
