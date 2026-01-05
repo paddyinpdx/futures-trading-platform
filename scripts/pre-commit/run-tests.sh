@@ -1,58 +1,95 @@
 #!/bin/bash
-# Run API tests before commit
-# Requires the API container to be running
+# Run API tests before commit using isolated test stack
+# Tests run against a separate test database - production is never touched
 
 set -e
 
-API_URL="http://localhost:8000/health"
+TEST_API_URL="http://localhost:8100"
+TEST_DB_PORT="5441"
 TESTS_DIR="apps/api/tests/api"
-API_CONTAINER="keryx-api"
+COMPOSE_FILE="docker-compose.test.yml"
 
-# Check if API is running
-if ! curl -s --max-time 2 "$API_URL" > /dev/null 2>&1; then
-    echo "ERROR: API container is not running. Start it with: docker-compose up -d api"
-    echo "Skipping tests - commit will proceed but tests were not run."
+# Color codes for output
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+NC='\033[0m' # No Color
+
+cleanup() {
     echo ""
-    echo "To enforce tests, ensure the API container is running before committing."
-    exit 0  # Don't block commit, but warn
-fi
+    echo "Cleaning up test containers..."
+    docker-compose -f "$COMPOSE_FILE" down -v --remove-orphans 2>/dev/null || true
+}
+
+# Set trap to cleanup on exit (success or failure)
+trap cleanup EXIT
+
+# Regenerate test schema from production schema (strip psql-specific commands)
+echo "Regenerating test schema..."
+grep -v '\\restrict' db/schema.sql | grep -v '\\unrestrict' > db/test-init.sql
+
+echo "Starting isolated test stack..."
+docker-compose -f "$COMPOSE_FILE" up -d --build --quiet-pull 2>/dev/null
+
+# Wait for test API to be healthy
+echo "Waiting for test API to be ready..."
+MAX_ATTEMPTS=30
+ATTEMPT=0
+while [ $ATTEMPT -lt $MAX_ATTEMPTS ]; do
+    if curl -s --max-time 2 "$TEST_API_URL/health" > /dev/null 2>&1; then
+        echo -e "${GREEN}Test API is ready.${NC}"
+        break
+    fi
+    ATTEMPT=$((ATTEMPT + 1))
+    if [ $ATTEMPT -eq $MAX_ATTEMPTS ]; then
+        echo -e "${RED}ERROR: Test API failed to start after ${MAX_ATTEMPTS} attempts.${NC}"
+        echo "Check logs with: docker-compose -f $COMPOSE_FILE logs api-test"
+        exit 1
+    fi
+    sleep 1
+done
 
 # Get current log line count before tests
-LOG_START_LINE=$(docker logs "$API_CONTAINER" 2>&1 | wc -l | tr -d ' ')
+LOG_START_LINE=$(docker logs keryx-api-test 2>&1 | wc -l | tr -d ' ')
 
-echo "Running API tests..."
+echo ""
+echo "Running API tests against isolated test stack..."
 cd apps/api
 
-# Run tests with minimal output for speed
+# Run tests with test stack environment variables
+KERYX_API_URL="$TEST_API_URL" \
+KERYX_DB_HOST="localhost" \
+KERYX_DB_PORT="$TEST_DB_PORT" \
+KERYX_DB_NAME="keryx_test" \
+KERYX_DB_USER="keryx" \
+KERYX_DB_PASSWORD="keryx_test" \
 python3 -m pytest tests/api -q --tb=short
+
 TEST_EXIT_CODE=$?
 
 if [ $TEST_EXIT_CODE -ne 0 ]; then
     echo ""
-    echo "ERROR: Tests failed. Fix the issues before committing."
+    echo -e "${RED}ERROR: Tests failed. Fix the issues before committing.${NC}"
     exit 1
 fi
 
-echo "All tests passed."
+echo -e "${GREEN}All tests passed.${NC}"
 
 # Check API logs for 500 errors during test run
 echo ""
-echo "Checking API container logs for 500 errors..."
+echo "Checking test API logs for 500 errors..."
 
-# Get logs from after test start and check for HTTP 500s
-# Pattern matches: "500 Internal Server Error" or "[500]" log entries
-# Excludes: "returning 200 anyway" (handled webhook errors) and "500%" (config values)
-ERRORS=$(docker logs "$API_CONTAINER" 2>&1 | tail -n +$((LOG_START_LINE + 1)) | grep -E "Internal Server Error|\[500\]|status.code.*500|response.*500" | grep -v "returning 200 anyway" || true)
+ERRORS=$(docker logs keryx-api-test 2>&1 | tail -n +$((LOG_START_LINE + 1)) | grep -E "Internal Server Error|\[500\]|status.code.*500|response.*500" | grep -v "returning 200 anyway" || true)
 
 if [ -n "$ERRORS" ]; then
     echo ""
-    echo "ERROR: API container logged 500 errors during test run:"
+    echo -e "${RED}ERROR: Test API logged 500 errors during test run:${NC}"
     echo "$ERRORS"
     echo ""
     echo "Tests passed but API had unhandled errors. Fix these before committing."
     exit 1
 fi
 
-echo "No 500 errors in API logs."
+echo -e "${GREEN}No 500 errors in test API logs.${NC}"
 echo ""
-echo "Pre-commit checks passed."
+echo -e "${GREEN}Pre-commit checks passed.${NC}"

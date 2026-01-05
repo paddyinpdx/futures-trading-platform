@@ -1,0 +1,53 @@
+# Test stack for API tests - completely isolated from production
+# Usage: docker-compose -f docker-compose.test.yml up -d
+#        docker-compose -f docker-compose.test.yml down -v
+
+services:
+  postgres-test:
+    build:
+      context: ./infrastructure/postgres
+    container_name: keryx-postgres-test
+    ports:
+      - "5441:5432"  # Different port from production (5440)
+    volumes:
+      - ./db/test-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      # No persistent volume - test data is ephemeral
+    environment:
+      POSTGRES_USER: keryx
+      POSTGRES_PASSWORD: keryx_test
+      POSTGRES_DB: keryx_test
+    networks:
+      - test-network
+
+  api-test:
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile
+    container_name: keryx-api-test
+    ports:
+      - "8100:8000"  # Different port from production (8000)
+      - "8101:8001"  # WebSocket port
+    environment:
+      - TAKER_SERVICE_PORT=8001
+      - DATABASE_URL=postgresql://keryx:keryx_test@postgres-test:5432/keryx_test
+      - TZ=America/Los_Angeles
+      - DEBUG=false
+      - LOG_LEVEL=WARNING
+      # No Schwab/ThetaData credentials - tests use mocked data
+      - SCHWAB_CLIENT_ID=
+      - SCHWAB_CLIENT_SECRET=
+      - SCHWAB_CALLBACK_URL=
+    volumes:
+      - ./apps/api:/app
+      - ./config:/config
+      # No TTS models or data volumes needed for tests
+    depends_on:
+      postgres-test:
+        condition: service_healthy
+    command: uvicorn main:app --host 0.0.0.0 --port 8000
+    networks:
+      - test-network
+
+networks:
+  test-network:
+    driver: bridge
