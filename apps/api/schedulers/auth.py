@@ -99,10 +99,11 @@ async def schwab_auth_monitor(get_trading_engine, get_kokoro_tts):
                     expires_at = tokens.get("expires_at")
                     if expires_at:
                         exp_time = datetime.fromisoformat(expires_at)
-                        # Ensure comparison is timezone-aware
-                        now = datetime.now(pytz.UTC)
+                        # expires_at is stored in local time (naive), so compare with local time
                         if exp_time.tzinfo is None:
-                            exp_time = pytz.UTC.localize(exp_time)
+                            now = datetime.now()  # Local time (naive) for comparison
+                        else:
+                            now = datetime.now(pytz.UTC)
                         if now > exp_time:
                             # Broadcast auth failure to web app (always, for banner)
                             if last_auth_status != "expired":
