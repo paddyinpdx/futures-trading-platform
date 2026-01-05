@@ -159,8 +159,8 @@ async def _regenerate_trace(db, engine, price_cache: dict, row: dict) -> dict:
     def get_cached_price(t: str):
         return price_cache.get(t)
 
-    # Re-run qualification
-    qualification_result = engine.qualifier.process(
+    # Re-run qualification (qualifier is now in signal_service after Phase 3 extraction)
+    qualification_result = engine.signal_service.qualifier.process(
         alert={"direction": direction, "confidence": raw_confidence, "price": price},
         levels=levels,
         current_price=price,
