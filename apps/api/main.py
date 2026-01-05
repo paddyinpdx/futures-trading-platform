@@ -439,11 +439,9 @@ async def startup_event():
     asyncio.create_task(schwab_auth_monitor(_get_trading_engine, _get_kokoro_tts))
     log_info("Schwab auth monitor started", "🔐")
 
-    # Load latest prices from database into cache
+    # Load latest prices from database into cache (must complete before accepting requests)
     await get_db_pool()
-    asyncio.create_task(
-        load_latest_prices_from_db(db_pool, underlying_prices_cache, spx_price_cache)
-    )
+    await load_latest_prices_from_db(db_pool, underlying_prices_cache, spx_price_cache)
 
     # Start schedulers
     asyncio.create_task(

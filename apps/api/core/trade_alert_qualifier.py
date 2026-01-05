@@ -13,7 +13,7 @@ from typing import Optional
 import pytz
 
 from core.flowchart_builder import FlowchartBuilder
-from utils.logger import log_info
+from utils.logger import log_debug, log_info
 
 logger = logging.getLogger(__name__)
 
@@ -285,9 +285,17 @@ class TradeAlertQualifier:
         level_price = current_price
         if level_ticker and get_price_func:
             cached_price = get_price_func(level_ticker)
+            log_debug(
+                f"Level price lookup: ticker={level_ticker}, "
+                f"cached_price={cached_price}, type={type(cached_price).__name__}"
+            )
             if cached_price and isinstance(cached_price, (int, float)):
                 level_price = cached_price
                 tags.append(f"level_price:{level_ticker}@{level_price:.2f}")
+            else:
+                log_debug(
+                    f"Using alert price {current_price} for levels (no cached {level_ticker} price)"
+                )
 
         # === Stage 1: Calculate level context (replaces bias + confluence) ===
         level_context = self._calculate_level_context(level_price, levels, direction)
