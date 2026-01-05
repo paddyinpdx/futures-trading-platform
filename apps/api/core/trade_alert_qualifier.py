@@ -285,7 +285,7 @@ class TradeAlertQualifier:
         level_price = current_price
         if level_ticker and get_price_func:
             cached_price = get_price_func(level_ticker)
-            if cached_price:
+            if cached_price and isinstance(cached_price, (int, float)):
                 level_price = cached_price
                 tags.append(f"level_price:{level_ticker}@{level_price:.2f}")
 
