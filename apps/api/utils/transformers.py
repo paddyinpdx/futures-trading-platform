@@ -1,0 +1,167 @@
+"""
+Trade transformation utilities.
+
+Transforms database trade records to API response format with consistent
+field handling and null-safe conversions.
+"""
+
+from typing import Any, Optional
+
+
+def safe_float(value: Any) -> Optional[float]:
+    """Safely convert to float, returning None if not possible."""
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except (ValueError, TypeError):
+        return None
+
+
+def safe_int(value: Any) -> Optional[int]:
+    """Safely convert to int, returning None if not possible."""
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except (ValueError, TypeError):
+        return None
+
+
+def safe_round(value: Any, decimals: int = 0) -> Optional[float]:
+    """Safely round a value, returning None if not possible."""
+    if value is None:
+        return None
+    try:
+        return round(float(value), decimals) if decimals else round(float(value))
+    except (ValueError, TypeError):
+        return None
+
+
+def get_direction(trade: dict) -> str:
+    """Get trade direction, deriving from option_type if not present."""
+    if trade.get("direction"):
+        return trade["direction"]
+    return "bullish" if trade.get("option_type") == "call" else "bearish"
+
+
+def transform_base_trade_fields(trade: dict) -> dict:
+    """
+    Transform common trade fields shared by all endpoints.
+
+    Returns base fields that appear in open, closed, and history responses.
+    """
+    return {
+        "id": str(trade["id"]),
+        "opened_at": trade["opened_at"].isoformat(),
+        "ticker": trade.get("ticker", "SPX"),
+        "schwab_account": trade.get("schwab_account", "Demo"),
+        "direction": get_direction(trade),
+        "option_type": trade["option_type"],
+        "strike": float(trade["strike"]),
+        "entry_price": float(trade["entry_price"]),
+        "entry_delta": safe_float(trade.get("entry_delta")),
+        "entry_iv": safe_float(trade.get("entry_iv")),
+        "entry_gamma": safe_float(trade.get("entry_gamma")),
+        "breakeven_triggered": trade.get("breakeven_triggered", False),
+        "management_mode": trade.get("management_mode"),
+        "live": trade.get("live", False),
+        "tags": trade.get("tags", ""),
+        "manual": trade.get("manual", False),
+        "raw_confidence": safe_int(trade.get("raw_score")),
+        "qualified_confidence": safe_int(trade.get("qualified_score")),
+        "qualification_details": trade.get("qualification_details"),
+        "price_source": trade.get("price_source", "live"),
+    }
+
+
+def transform_exit_fields(trade: dict) -> dict:
+    """Transform exit-related fields for closed trades."""
+    return {
+        "closed_at": trade["closed_at"].isoformat() if trade.get("closed_at") else None,
+        "exit_price": safe_float(trade.get("exit_price")),
+        "exit_option_price": safe_float(trade.get("exit_option_price")),
+        "exit_iv": safe_float(trade.get("exit_iv")),
+        "exit_gamma": safe_float(trade.get("exit_gamma")),
+        "exit_reason": trade.get("exit_reason", ""),
+    }
+
+
+def transform_target_fields(trade: dict) -> dict:
+    """Transform profit target and stop loss fields."""
+    return {
+        "profit_target": safe_float(trade.get("profit_target_pct")),
+        "stop_loss": safe_float(trade.get("stop_loss_pct")),
+        "target_mode": trade.get("target_mode", "option_pct"),
+        "spx_profit_target": safe_float(trade.get("spx_profit_target")),
+        "spx_stop_loss": safe_float(trade.get("spx_stop_loss")),
+        "breakeven_mode": trade.get("breakeven_mode", "option_pct"),
+        "spx_breakeven_price": safe_float(trade.get("spx_breakeven_price")),
+    }
+
+
+def transform_option_price_targets(trade: dict) -> dict:
+    """Transform option price stop/target fields (closed positions only)."""
+    return {
+        "stop_loss_option_price": safe_float(trade.get("stop_loss_option_price")),
+        "profit_target_option_price": safe_float(trade.get("profit_target_option_price")),
+    }
+
+
+def transform_pnl_from_trade(trade: dict) -> dict:
+    """Transform P&L fields from stored trade values (for closed trades)."""
+    return {
+        "pnl_pct": safe_round(trade.get("option_pnl_pct")) or 0,
+        "pnl_dollars": safe_round(trade.get("option_pnl_dollars"), 2) or 0,
+        "peak_pnl_pct": safe_round(trade.get("peak_pnl_pct")) or 0,
+        "max_drawdown_pct": safe_round(trade.get("max_drawdown_pct")) or 0,
+    }
+
+
+def transform_closed_position(trade: dict) -> dict:
+    """
+    Transform a closed trade record to API response format.
+
+    Use for /positions/closed endpoint.
+    """
+    result = transform_base_trade_fields(trade)
+    result["entry_option_price"] = float(trade["entry_option_price"])
+    result.update(transform_exit_fields(trade))
+    result.update(transform_pnl_from_trade(trade))
+    result.update(transform_target_fields(trade))
+    result.update(transform_option_price_targets(trade))
+    return result
+
+
+def transform_history_position(
+    trade: dict,
+    peak_pnl_pct: float,
+    peak_pnl_dollars: float,
+    max_drawdown_pct: float,
+    max_drawdown_dollars: float,
+) -> dict:
+    """
+    Transform a historical trade record to API response format.
+
+    Use for /positions/history endpoint.
+
+    Args:
+        trade: Trade record from database
+        peak_pnl_pct: Calculated peak P&L percentage
+        peak_pnl_dollars: Calculated peak P&L in dollars
+        max_drawdown_pct: Calculated max drawdown percentage
+        max_drawdown_dollars: Calculated max drawdown in dollars
+    """
+    result = transform_base_trade_fields(trade)
+    result["entry_option_price"] = float(trade["entry_option_price"])
+    result.update(transform_exit_fields(trade))
+
+    # Use calculated P&L values
+    result["pnl_pct"] = safe_round(trade.get("option_pnl_pct")) or 0
+    result["pnl_dollars"] = safe_round(trade.get("option_pnl_dollars"), 2) or 0
+    result["peak_pnl_pct"] = round(peak_pnl_pct)
+    result["peak_pnl_dollars"] = round(peak_pnl_dollars, 2)
+    result["max_drawdown_pct"] = round(max_drawdown_pct)
+    result["max_drawdown_dollars"] = round(max_drawdown_dollars, 2)
+
+    return result

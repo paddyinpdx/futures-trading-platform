@@ -22,6 +22,12 @@ from utils.prices import (
     get_reference_close_price,
     get_ticker_price,
 )
+from utils.transformers import (
+    transform_base_trade_fields,
+    transform_closed_position,
+    transform_history_position,
+    transform_target_fields,
+)
 
 router = APIRouter(prefix="/positions", tags=["Positions"])
 
@@ -110,68 +116,32 @@ async def get_open_positions(
             current_iv = float(quote.iv) if hasattr(quote, "iv") and quote.iv else None
             current_gamma = float(quote.gamma) if hasattr(quote, "gamma") and quote.gamma else None
 
-        positions.append(
-            {
-                "id": str(trade["id"]),
-                "opened_at": trade["opened_at"].isoformat(),
-                "price_updated_at": price_updated_at.isoformat() if price_updated_at else None,
-                "ticker": trade.get("ticker", "SPX"),
-                "schwab_account": trade.get("schwab_account", "Demo"),
-                "direction": trade.get(
-                    "direction", "bullish" if trade["option_type"] == "call" else "bearish"
-                ),
-                "option_type": trade["option_type"],
-                "strike": float(trade["strike"]),
-                "entry_price": float(trade["entry_price"]),
-                "entry_option_price": entry_option,
-                "entry_delta": float(trade["entry_delta"]) if trade.get("entry_delta") else None,
-                "entry_iv": float(trade["entry_iv"]) if trade.get("entry_iv") else None,
-                "entry_gamma": float(trade["entry_gamma"]) if trade.get("entry_gamma") else None,
-                "current_price": current_price,
-                "current_option_price": round(current_option, 2),
-                "current_delta": current_delta,
-                "current_iv": current_iv,
-                "current_gamma": current_gamma,
-                "exit_iv": None,
-                "exit_gamma": None,
-                "pnl_pct": round(pnl_pct),
-                "pnl_dollars": round(pnl_dollars, 2),
-                "peak_pnl_pct": round(peak_pnl_pct),
-                "peak_pnl_dollars": round(peak_pnl_dollars, 2),
-                "max_drawdown_pct": round(max_drawdown_pct),
-                "max_drawdown_dollars": round(max_drawdown_dollars, 2),
-                "profit_target": float(trade["profit_target_pct"])
-                if trade["profit_target_pct"] is not None
-                else None,
-                "stop_loss": float(trade["stop_loss_pct"])
-                if trade["stop_loss_pct"] is not None
-                else None,
-                "breakeven_triggered": trade.get("breakeven_triggered", False),
-                "management_mode": trade.get("management_mode"),
-                "live": trade.get("live", False),
-                "tags": trade.get("tags", ""),
-                "manual": trade.get("manual", False),
-                "raw_confidence": int(trade.get("raw_score"))
-                if trade.get("raw_score") is not None
-                else None,
-                "qualified_confidence": int(trade.get("qualified_score"))
-                if trade.get("qualified_score") is not None
-                else None,
-                "qualification_details": trade.get("qualification_details"),
-                "price_source": trade.get("price_source", "live"),
-                "target_mode": trade.get("target_mode", "option_pct"),
-                "spx_profit_target": float(trade["spx_profit_target"])
-                if trade.get("spx_profit_target")
-                else None,
-                "spx_stop_loss": float(trade["spx_stop_loss"])
-                if trade.get("spx_stop_loss")
-                else None,
-                "breakeven_mode": trade.get("breakeven_mode", "option_pct"),
-                "spx_breakeven_price": float(trade["spx_breakeven_price"])
-                if trade.get("spx_breakeven_price")
-                else None,
-            }
-        )
+        # Build position dict from base fields + open-specific fields
+        position = transform_base_trade_fields(trade)
+        position["entry_option_price"] = entry_option
+        position["price_updated_at"] = price_updated_at.isoformat() if price_updated_at else None
+
+        # Current price/quote fields (open positions only)
+        position["current_price"] = current_price
+        position["current_option_price"] = round(current_option, 2)
+        position["current_delta"] = current_delta
+        position["current_iv"] = current_iv
+        position["current_gamma"] = current_gamma
+        position["exit_iv"] = None
+        position["exit_gamma"] = None
+
+        # Calculated P&L fields
+        position["pnl_pct"] = round(pnl_pct)
+        position["pnl_dollars"] = round(pnl_dollars, 2)
+        position["peak_pnl_pct"] = round(peak_pnl_pct)
+        position["peak_pnl_dollars"] = round(peak_pnl_dollars, 2)
+        position["max_drawdown_pct"] = round(max_drawdown_pct)
+        position["max_drawdown_dollars"] = round(max_drawdown_dollars, 2)
+
+        # Target/stop fields
+        position.update(transform_target_fields(trade))
+
+        positions.append(position)
 
     # Get opening price (cached, fetched only once per day)
     open_price = get_spx_open_price(engine)
@@ -212,78 +182,7 @@ async def get_closed_positions(
 
     closed_trades = await repos.trades.get_closed_trades_today(today_start)
 
-    positions = []
-    for trade in closed_trades:
-        positions.append(
-            {
-                "id": str(trade["id"]),
-                "opened_at": trade["opened_at"].isoformat(),
-                "closed_at": trade["closed_at"].isoformat() if trade["closed_at"] else None,
-                "ticker": trade.get("ticker", "SPX"),
-                "schwab_account": trade.get("schwab_account", "Demo"),
-                "direction": trade.get(
-                    "direction", "bullish" if trade["option_type"] == "call" else "bearish"
-                ),
-                "option_type": trade["option_type"],
-                "strike": float(trade["strike"]),
-                "entry_price": float(trade["entry_price"]),
-                "exit_price": float(trade["exit_price"]) if trade["exit_price"] else None,
-                "entry_option_price": float(trade["entry_option_price"]),
-                "entry_delta": float(trade["entry_delta"]) if trade.get("entry_delta") else None,
-                "entry_iv": float(trade["entry_iv"]) if trade.get("entry_iv") else None,
-                "entry_gamma": float(trade["entry_gamma"]) if trade.get("entry_gamma") else None,
-                "exit_option_price": float(trade["exit_option_price"])
-                if trade["exit_option_price"]
-                else None,
-                "exit_iv": float(trade["exit_iv"]) if trade.get("exit_iv") else None,
-                "exit_gamma": float(trade["exit_gamma"]) if trade.get("exit_gamma") else None,
-                "pnl_pct": round(float(trade["option_pnl_pct"])) if trade["option_pnl_pct"] else 0,
-                "pnl_dollars": round(float(trade["option_pnl_dollars"]), 2)
-                if trade["option_pnl_dollars"]
-                else 0,
-                "peak_pnl_pct": round(float(trade["peak_pnl_pct"])) if trade["peak_pnl_pct"] else 0,
-                "max_drawdown_pct": round(float(trade["max_drawdown_pct"]))
-                if trade["max_drawdown_pct"]
-                else 0,
-                "profit_target": float(trade["profit_target_pct"])
-                if trade["profit_target_pct"] is not None
-                else None,
-                "stop_loss": float(trade["stop_loss_pct"])
-                if trade["stop_loss_pct"] is not None
-                else None,
-                "stop_loss_option_price": float(trade["stop_loss_option_price"])
-                if trade.get("stop_loss_option_price")
-                else None,
-                "profit_target_option_price": float(trade["profit_target_option_price"])
-                if trade.get("profit_target_option_price")
-                else None,
-                "exit_reason": trade.get("exit_reason", ""),
-                "management_mode": trade.get("management_mode"),
-                "breakeven_triggered": trade.get("breakeven_triggered", False),
-                "live": trade.get("live", False),
-                "tags": trade.get("tags", ""),
-                "manual": trade.get("manual", False),
-                "raw_confidence": int(trade.get("raw_score"))
-                if trade.get("raw_score") is not None
-                else None,
-                "qualified_confidence": int(trade.get("qualified_score"))
-                if trade.get("qualified_score") is not None
-                else None,
-                "qualification_details": trade.get("qualification_details"),
-                "price_source": trade.get("price_source", "live"),
-                "target_mode": trade.get("target_mode", "option_pct"),
-                "spx_profit_target": float(trade["spx_profit_target"])
-                if trade.get("spx_profit_target")
-                else None,
-                "spx_stop_loss": float(trade["spx_stop_loss"])
-                if trade.get("spx_stop_loss")
-                else None,
-                "breakeven_mode": trade.get("breakeven_mode", "option_pct"),
-                "spx_breakeven_price": float(trade["spx_breakeven_price"])
-                if trade.get("spx_breakeven_price")
-                else None,
-            }
-        )
+    positions = [transform_closed_position(trade) for trade in closed_trades]
 
     return {"positions": positions, "count": len(positions)}
 
@@ -333,51 +232,9 @@ async def get_position_history(
         max_drawdown_dollars = (max_drawdown_pct / 100) * entry_option * 100
 
         positions.append(
-            {
-                "id": str(trade["id"]),
-                "opened_at": trade["opened_at"].isoformat(),
-                "closed_at": trade["closed_at"].isoformat() if trade["closed_at"] else None,
-                "ticker": trade.get("ticker", "SPX"),
-                "schwab_account": trade.get("schwab_account", "Demo"),
-                "direction": trade.get(
-                    "direction", "bullish" if trade["option_type"] == "call" else "bearish"
-                ),
-                "option_type": trade["option_type"],
-                "strike": float(trade["strike"]),
-                "entry_price": float(trade["entry_price"]),
-                "exit_price": float(trade["exit_price"]) if trade["exit_price"] else None,
-                "entry_option_price": entry_option,
-                "entry_delta": float(trade["entry_delta"]) if trade.get("entry_delta") else None,
-                "entry_iv": float(trade["entry_iv"]) if trade.get("entry_iv") else None,
-                "entry_gamma": float(trade["entry_gamma"]) if trade.get("entry_gamma") else None,
-                "exit_option_price": float(trade["exit_option_price"])
-                if trade["exit_option_price"]
-                else None,
-                "exit_iv": float(trade["exit_iv"]) if trade.get("exit_iv") else None,
-                "exit_gamma": float(trade["exit_gamma"]) if trade.get("exit_gamma") else None,
-                "pnl_pct": round(float(trade["option_pnl_pct"])) if trade["option_pnl_pct"] else 0,
-                "pnl_dollars": round(float(trade["option_pnl_dollars"]), 2)
-                if trade["option_pnl_dollars"]
-                else 0,
-                "peak_pnl_pct": round(peak_pnl_pct),
-                "peak_pnl_dollars": round(peak_pnl_dollars, 2),
-                "max_drawdown_pct": round(max_drawdown_pct),
-                "max_drawdown_dollars": round(max_drawdown_dollars, 2),
-                "exit_reason": trade.get("exit_reason", ""),
-                "management_mode": trade.get("management_mode"),
-                "breakeven_triggered": trade.get("breakeven_triggered", False),
-                "live": trade.get("live", False),
-                "tags": trade.get("tags", ""),
-                "manual": trade.get("manual", False),
-                "raw_confidence": int(trade.get("raw_score"))
-                if trade.get("raw_score") is not None
-                else None,
-                "qualified_confidence": int(trade.get("qualified_score"))
-                if trade.get("qualified_score") is not None
-                else None,
-                "qualification_details": trade.get("qualification_details"),
-                "price_source": trade.get("price_source", "live"),
-            }
+            transform_history_position(
+                trade, peak_pnl_pct, peak_pnl_dollars, max_drawdown_pct, max_drawdown_dollars
+            )
         )
 
     return {"positions": positions, "count": len(positions)}
