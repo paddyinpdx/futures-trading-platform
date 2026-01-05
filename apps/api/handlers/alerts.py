@@ -159,8 +159,8 @@ async def handle_level_alert(
                 """
                 INSERT INTO market_conditions
                 (ticker, opinion_score, overextension, momentum_state, volatility_percentile, price_deviation,
-                 volume_surge, price_structure, time_multiplier, session_progress, source)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                 volume_surge, price_structure, time_multiplier, session_progress, source, tv_alert_message)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
             """,
                 ticker,
                 parsed["opinion_score"],
@@ -173,6 +173,7 @@ async def handle_level_alert(
                 parsed.get("time_multiplier"),
                 parsed.get("session_progress"),
                 parsed["source"],
+                message,
             )
 
             log_debug(

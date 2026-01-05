@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict xKGxRnVjTf1Lqk24XJBw2inDBJ56nuGcES13fHFfcoXGTfMkpw4Agr2dskrDDz1
+\restrict CpDvxexlpPDZIEVNcluYzg6EYd0PcEQTheReiF2qQ4fmdgl5MvRVV9l76KHiryO
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -195,6 +195,7 @@ CREATE TABLE public.market_conditions (
     time_multiplier numeric(3,2),
     session_progress integer,
     source character varying(50) DEFAULT 'conditions-0dte'::character varying,
+    tv_alert_message text,
     CONSTRAINT check_momentum_state CHECK ((((momentum_state)::text = ANY ((ARRAY['BullAccel'::character varying, 'BullDecel'::character varying, 'BearAccel'::character varying, 'BearDecel'::character varying])::text[])) OR (momentum_state IS NULL))),
     CONSTRAINT check_opinion_score CHECK (((opinion_score >= 1.0) AND (opinion_score <= 10.0))),
     CONSTRAINT check_volatility_percentile CHECK (((volatility_percentile >= 0) AND (volatility_percentile <= 100)))
@@ -202,6 +203,13 @@ CREATE TABLE public.market_conditions (
 
 
 ALTER TABLE public.market_conditions OWNER TO keryx;
+
+--
+-- Name: COLUMN market_conditions.tv_alert_message; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.market_conditions.tv_alert_message IS 'Original TradingView alert message for debugging/traceability';
+
 
 --
 -- Name: option_quotes; Type: TABLE; Schema: public; Owner: keryx
@@ -1298,5 +1306,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict xKGxRnVjTf1Lqk24XJBw2inDBJ56nuGcES13fHFfcoXGTfMkpw4Agr2dskrDDz1
+\unrestrict CpDvxexlpPDZIEVNcluYzg6EYd0PcEQTheReiF2qQ4fmdgl5MvRVV9l76KHiryO
 
