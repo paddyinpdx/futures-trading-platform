@@ -106,7 +106,7 @@ export function Report() {
             <CardTitle className="text-sm font-medium">Win Rate</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{report.win_rate.toFixed(1)}%</div>
+            <div className="text-2xl font-bold">{(report.win_rate ?? 0).toFixed(1)}%</div>
             <p className="text-xs text-muted-foreground">
               {report.wins} winners
             </p>
@@ -132,7 +132,7 @@ export function Report() {
             <CardTitle className="text-sm font-medium">Profit Factor</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{report.profit_factor.toFixed(2)}</div>
+            <div className="text-2xl font-bold">{(report.profit_factor ?? 0).toFixed(2)}</div>
             <p className="text-xs text-muted-foreground">
               Wins / Losses
             </p>
@@ -151,13 +151,13 @@ export function Report() {
               <div className="flex justify-between">
                 <span className="text-sm text-muted-foreground">Avg Win %</span>
                 <span className="text-sm font-semibold text-success">
-                  +{report.avg_win_pct.toFixed(1)}%
+                  +{(report.avg_win_pct ?? 0).toFixed(1)}%
                 </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-sm text-muted-foreground">Largest Win %</span>
                 <span className="text-sm font-semibold text-success">
-                  +{report.largest_win_pct.toFixed(1)}%
+                  +{(report.largest_win_pct ?? 0).toFixed(1)}%
                 </span>
               </div>
             </div>
@@ -173,13 +173,13 @@ export function Report() {
               <div className="flex justify-between">
                 <span className="text-sm text-muted-foreground">Avg Loss %</span>
                 <span className="text-sm font-semibold text-destructive">
-                  {report.avg_loss_pct.toFixed(1)}%
+                  {(report.avg_loss_pct ?? 0).toFixed(1)}%
                 </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-sm text-muted-foreground">Largest Loss %</span>
                 <span className="text-sm font-semibold text-destructive">
-                  {report.largest_loss_pct.toFixed(1)}%
+                  {(report.largest_loss_pct ?? 0).toFixed(1)}%
                 </span>
               </div>
             </div>
