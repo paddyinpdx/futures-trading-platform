@@ -14,25 +14,15 @@ from uuid import UUID
 import asyncpg
 import pytz
 
-from core.exit_checker import (
-    check_exit_conditions,
-    check_option_price_exit,
-    check_spx_price_exit,
-)
-from core.pnl_calculator import calculate_pnl, calculate_pnl_pct
-from core.trade_alert_qualifier import (
-    TradeAlertQualifier,
-    get_active_fvg_zones,
-    get_latest_levels_async,
-    get_latest_market_conditions,
-    map_ticker_for_levels,
-)
+from core.pnl_calculator import calculate_pnl
 from options.types import OptionQuote
 from repositories.alerts import AlertRepository
 from repositories.trades import TradeRepository
 from services.option_pricing import OptionPricingService
 from services.reporting import ReportingService
-from utils.logger import log_debug, log_error, log_info, log_warning
+from services.signal_processing import SignalProcessingService
+from services.trade_monitoring import TradeMonitoringService
+from utils.logger import log_error, log_info, log_warning
 from utils.price_provider import PriceProvider
 
 
@@ -91,12 +81,14 @@ class TradeManager:
         self.default_mode = config.get("default_mode", "runner")
         self.modes = config.get("modes", {})
 
-        # Initialize trade alert qualifier (always enabled)
-        qualifier_config = config.get("trade_alert_qualification", {})
-        self.qualifier = TradeAlertQualifier(qualifier_config, self.tz)
+        # Initialize signal processing service (handles qualification pipeline)
+        self.signal_service = SignalProcessingService(db_pool, config, price_provider)
 
         # Initialize option pricing service
         self.pricing_service = OptionPricingService(db_pool, schwab_clients)
+
+        # Initialize trade monitoring service
+        self.monitoring_service = TradeMonitoringService(db_pool, config, schwab_clients)
 
         # Initialize reporting service
         timezone = config.get("timezone", "America/Los_Angeles")
@@ -229,13 +221,12 @@ class TradeManager:
         return self.pricing_service.is_using_live_data()
 
     # =========================================================================
-    # Database Operations (delegated to AlertRepository)
+    # Database Operations (delegated to SignalProcessingService)
     # =========================================================================
 
     async def store_trade_alert(self, alert: dict) -> UUID:
-        """Delegate to alert repository."""
-        timezone = self.config.get("timezone", "America/Los_Angeles")
-        return await self.alert_repo.store_trade_alert(alert, timezone)
+        """Delegate to signal processing service."""
+        return await self.signal_service.store_trade_alert(alert)
 
     async def store_level_alert(
         self,
@@ -249,8 +240,8 @@ class TradeManager:
         tv_alert_message: str,
         icons: str = None,
     ) -> UUID:
-        """Delegate to alert repository."""
-        return await self.alert_repo.store_level_alert(
+        """Delegate to signal processing service."""
+        return await self.signal_service.store_level_alert(
             ticker,
             source,
             level_name,
@@ -263,8 +254,8 @@ class TradeManager:
         )
 
     async def store_confidence(self, alert_id: UUID, raw_score: int, qualification_result) -> UUID:
-        """Delegate to alert repository."""
-        return await self.alert_repo.store_confidence(alert_id, raw_score, qualification_result)
+        """Delegate to signal processing service."""
+        return await self.signal_service.store_confidence(alert_id, raw_score, qualification_result)
 
     async def store_level(
         self,
@@ -275,8 +266,8 @@ class TradeManager:
         display_name: str = None,
         tv_alert_message: str = None,
     ):
-        """Delegate to alert repository."""
-        return await self.alert_repo.store_level(
+        """Delegate to signal processing service."""
+        return await self.signal_service.store_level(
             ticker, name, price, source, display_name, tv_alert_message
         )
 
@@ -289,14 +280,14 @@ class TradeManager:
         source: str = None,
         tv_alert_message: str = None,
     ):
-        """Delegate to alert repository."""
-        return await self.alert_repo.store_zone(
+        """Delegate to signal processing service."""
+        return await self.signal_service.store_zone(
             ticker, zone_type, top, bottom, source, tv_alert_message
         )
 
     async def check_zone_fills(self, ticker: str, price: float):
-        """Delegate to alert repository."""
-        return await self.alert_repo.check_zone_fills(ticker, price)
+        """Delegate to signal processing service."""
+        return await self.signal_service.check_zone_fills(ticker, price)
 
     async def store_gap(
         self,
@@ -306,14 +297,14 @@ class TradeManager:
         fill_price: float,
         tv_alert_message: str = None,
     ):
-        """Delegate to alert repository."""
-        return await self.alert_repo.store_gap(
+        """Delegate to signal processing service."""
+        return await self.signal_service.store_gap(
             ticker, distance, direction, fill_price, tv_alert_message
         )
 
     async def check_gap_fill(self, ticker: str, price: float):
-        """Delegate to alert repository."""
-        return await self.alert_repo.check_gap_fill(ticker, price)
+        """Delegate to signal processing service."""
+        return await self.signal_service.check_gap_fill(ticker, price)
 
     async def get_open_trades(self, ticker: str = None, include_live: bool = True) -> list:
         """Delegate to trade repository."""
@@ -327,62 +318,8 @@ class TradeManager:
         return True
 
     # =========================================================================
-    # Trade Management (exit checking delegated to core.exit_checker)
+    # Signal Processing (delegated to SignalProcessingService)
     # =========================================================================
-
-    def _check_spx_price_exit(
-        self,
-        trade: dict,
-        current_spx_price: float,
-        pnl_pct: float,
-        peak_pnl_pct: float,
-        minutes_to_close: float,
-        mode_config: dict,
-    ):
-        """Delegate to exit_checker.check_spx_price_exit."""
-        option_type = trade["option_type"]
-        spx_profit_target = (
-            float(trade["spx_profit_target"]) if trade.get("spx_profit_target") else None
-        )
-        spx_stop_loss = float(trade["spx_stop_loss"]) if trade.get("spx_stop_loss") else None
-        breakeven_triggered = trade.get("breakeven_triggered", False)
-        breakeven_mode = trade.get("breakeven_mode", "option_pct")
-        spx_breakeven_price = (
-            float(trade["spx_breakeven_price"]) if trade.get("spx_breakeven_price") else None
-        )
-
-        log_debug(
-            f"SPX exit check: {option_type.upper()} @ SPX {current_spx_price:.2f}, "
-            f"stop={spx_stop_loss}, target={spx_profit_target}, BE={breakeven_triggered}"
-        )
-
-        result = check_spx_price_exit(
-            option_type=option_type,
-            current_spx_price=current_spx_price,
-            spx_profit_target=spx_profit_target,
-            spx_stop_loss=spx_stop_loss,
-            pnl_pct=pnl_pct,
-            peak_pnl_pct=peak_pnl_pct,
-            breakeven_triggered=breakeven_triggered,
-            breakeven_mode=breakeven_mode,
-            spx_breakeven_price=spx_breakeven_price,
-            mode_config=mode_config,
-        )
-
-        # Log exit events
-        if result.should_exit:
-            if result.exit_reason == "spx_target":
-                log_info(
-                    f"🎯 SPX target hit: {option_type.upper()} target {spx_profit_target} "
-                    f"reached at SPX {current_spx_price:.2f}"
-                )
-            elif result.exit_reason in ("spx_stop", "spx_breakeven"):
-                log_info(
-                    f"🛑 SPX stop hit: {option_type.upper()} stop {result.effective_stop} "
-                    f"triggered at SPX {current_spx_price:.2f}"
-                )
-
-        return result
 
     async def process_trade_alert(
         self, alert: dict, simulation_timestamp: datetime = None, require_approval: bool = False
@@ -390,175 +327,88 @@ class TradeManager:
         """
         Process incoming trade alert and potentially open trade.
 
+        Delegates signal processing to SignalProcessingService, then handles
+        trade opening/pending based on the result.
+
         Args:
             alert: Alert data dictionary
             simulation_timestamp: Timestamp for historical simulation (if in simulation mode)
             require_approval: If True, create pending order instead of opening immediately
         """
-        alert_id = await self.store_trade_alert(alert)
+        # Delegate signal processing to service
+        result = await self.signal_service.process_trade_alert(
+            alert, simulation_timestamp, require_approval
+        )
 
-        if not self.is_trading_enabled():
-            return {"action": "disabled", "alert_id": str(alert_id)}
-
-        # Determine the time to use for market hours check
-        # Use custom timestamp from alert if present (for manual/historical alerts)
-        check_time = None
-        if alert.get("timestamp"):
-            from dateutil import parser as dt_parser
-
-            try:
-                ts = dt_parser.parse(alert["timestamp"])
-                if ts.tzinfo is None:
-                    ts = self.tz.localize(ts)
-                check_time = ts.astimezone(self.tz).time()
-            except Exception:
-                pass  # Fall back to current time
-        elif simulation_timestamp:
-            check_time = simulation_timestamp.time()
-
-        if not self.is_market_hours(check_time):
-            return {"action": "skip", "reason": "outside market hours", "alert_id": str(alert_id)}
-
-        ticker = alert.get("ticker", "")
-        allowed = self.config.get("allowed_tickers", [])
-        if allowed and ticker not in allowed:
-            return {
-                "action": "skip",
-                "reason": f"ticker {ticker} not in allowed list",
-                "alert_id": str(alert_id),
+        # Handle skip actions - return as-is with API-compatible format
+        if result.action == "skip":
+            response = {
+                "action": "skip" if result.reason != "trading_disabled" else "disabled",
+                "alert_id": str(result.alert_id) if result.alert_id else None,
             }
+            if result.reason and result.reason != "trading_disabled":
+                # Convert internal reason format to user-friendly format
+                response["reason"] = result.reason.replace("_", " ")
+            if result.confidence_id:
+                response["confidence_id"] = str(result.confidence_id)
+            if result.qualification_result:
+                response["qualification"] = result.qualification_result.to_dict()
+            return response
 
-        # Check if past last entry time - will require user confirmation
-        requires_confirmation = self.is_past_last_entry()
-
-        # Process confidence for signals with confidence > 0
-        raw_confidence = alert.get("confidence", 0) or 0
-        confidence_id = None
-        qualified_confidence = raw_confidence
-        qualification_tags = []
-
-        if raw_confidence > 0:
-            # Get levels, zones, and market conditions for signal qualification
-            ticker = alert.get("ticker", "SPX")
-            levels = await get_latest_levels_async(self.db, ticker)
-            fvg_zones = await get_active_fvg_zones(self.db, ticker)
-            market_conditions = await get_latest_market_conditions(self.db, ticker)
-            current_price = float(alert.get("price", 0))
-
-            # Determine which ticker the levels are based on
-            level_ticker = map_ticker_for_levels(ticker)
-
-            # Create price lookup function from provider (if available)
-            get_price_func = None
-            if self.price_provider:
-                get_price_func = self.price_provider.get_price
-
-            # Process through signal qualifier
-            qualification_result = self.qualifier.process(
-                signal={
-                    "direction": alert.get("direction"),
-                    "confidence": raw_confidence,
-                    "price": current_price,
-                },
-                levels=levels,
-                current_price=current_price,
-                fvg_zones=fvg_zones,
-                market_conditions=market_conditions,
-                level_ticker=level_ticker,
-                get_price_func=get_price_func,
-            )
-
-            # Store confidence record (linked to alert via alert_id in the record)
-            confidence_id = await self.store_confidence(
-                alert_id, raw_confidence, qualification_result
-            )
-
-            # Check if qualifier says skip
-            if qualification_result.action == "skip":
-                log_debug(
-                    f"Signal skipped: {raw_confidence} → {qualification_result.confidence}, reason: {qualification_result.skip_reason}"
-                )
-                return {
-                    "action": "skip",
-                    "reason": qualification_result.skip_reason,
-                    "alert_id": str(alert_id),
-                    "confidence_id": str(confidence_id),
-                    "qualification": qualification_result.to_dict(),
-                }
-
-            qualified_confidence = qualification_result.confidence
-            qualification_tags = qualification_result.tags
-            log_info(
-                f"Signal qualification: {raw_confidence} → {qualified_confidence}, tags: {qualification_tags}"
-            )
-
-            # Check minimum confidence threshold
-            min_confidence = self.config.get("signal_qualification", {}).get("min_confidence", 0)
-            if qualified_confidence < min_confidence:
-                log_debug(
-                    f"Signal below minimum confidence: {qualified_confidence} < {min_confidence}"
-                )
-                return {
-                    "action": "skip",
-                    "reason": f"qualified_confidence ({qualified_confidence}) below minimum ({min_confidence})",
-                    "alert_id": str(alert_id),
-                    "confidence_id": str(confidence_id),
-                    "qualification": qualification_result.to_dict(),
-                }
-
-        open_trades = await self.get_open_trades()
-        max_trades = self.config.get("max_open_trades", 1)
-        if len(open_trades) >= max_trades:
-            return {
-                "action": "skip",
-                "reason": f"max open trades ({max_trades}) reached",
-                "alert_id": str(alert_id),
-            }
-
-        # If past last entry time, require user confirmation instead of auto-opening
-        if requires_confirmation:
+        # Handle requires_confirmation
+        if result.action == "requires_confirmation":
             return {
                 "action": "requires_confirmation",
-                "alert_id": str(alert_id),
-                "alert": alert,
-                "qualified_confidence": qualified_confidence,
-                "qualification_tags": qualification_tags,
-                "confidence_id": str(confidence_id) if confidence_id else None,
-                "reason": "past last entry time",
+                "alert_id": str(result.alert_id),
+                "alert": result.alert,
+                "qualified_confidence": result.qualified_confidence,
+                "qualification_tags": result.qualification_tags,
+                "confidence_id": str(result.confidence_id) if result.confidence_id else None,
+                "reason": result.reason.replace("_", " ") if result.reason else None,
             }
 
-        # If require_approval is enabled, create pending order instead of opening immediately
-        if require_approval:
-            current_price = float(alert.get("price", 0))
-            trade = await self.create_pending_trade(
-                alert_id,
+        # Handle ready_to_trade - open the trade
+        if result.action == "ready_to_trade":
+            # If require_approval was enabled at service level, create pending
+            if require_approval:
+                current_price = float(alert.get("price", 0))
+                trade = await self.create_pending_trade(
+                    result.alert_id,
+                    alert,
+                    limit_price=current_price,
+                    entry_price_mode="limit_spx",
+                    confidence_id=result.confidence_id,
+                )
+                return {
+                    "action": "pending",
+                    "trade_id": str(trade["id"]),
+                    "alert_id": str(result.alert_id),
+                    "confidence_id": str(result.confidence_id) if result.confidence_id else None,
+                    "trade": trade,
+                    "reason": "require_approval enabled",
+                }
+
+            # Open the trade
+            trade = await self.open_trade(
+                result.alert_id,
                 alert,
-                limit_price=current_price,
-                entry_price_mode="limit_spx",
-                confidence_id=confidence_id,
+                confidence_id=result.confidence_id,
+                qualification_tags=result.qualification_tags,
+                simulation_timestamp=simulation_timestamp,
             )
             return {
-                "action": "pending",
+                "action": "opened",
                 "trade_id": str(trade["id"]),
-                "alert_id": str(alert_id),
-                "confidence_id": str(confidence_id) if confidence_id else None,
+                "alert_id": str(result.alert_id),
+                "confidence_id": str(result.confidence_id) if result.confidence_id else None,
                 "trade": trade,
-                "reason": "require_approval enabled",
             }
 
-        trade = await self.open_trade(
-            alert_id,
-            alert,
-            confidence_id=confidence_id,
-            qualification_tags=qualification_tags,
-            simulation_timestamp=simulation_timestamp,
-        )
+        # Unexpected action - log and return error
+        log_error(f"Unexpected signal processing action: {result.action}")
         return {
-            "action": "opened",
-            "trade_id": str(trade["id"]),
-            "alert_id": str(alert_id),
-            "confidence_id": str(confidence_id) if confidence_id else None,
-            "trade": trade,
+            "action": "error",
+            "reason": f"unexpected action: {result.action}",
         }
 
     async def create_pending_trade(
@@ -917,147 +767,48 @@ class TradeManager:
         """
         Check open trades against current price for stop/target based on management mode.
 
+        Delegates monitoring to TradeMonitoringService and acts on decisions.
+
         Args:
             ticker: Ticker symbol
             current_price: Current underlying price
             simulation_timestamp: Timestamp for historical simulation (if in simulation mode)
         """
-        log_debug(
-            f"check_open_trades: ticker={ticker}, price={current_price}, simulation_timestamp={simulation_timestamp}"
+        # Delegate monitoring to service
+        result = await self.monitoring_service.check_open_trades(
+            ticker, current_price, simulation_timestamp
         )
 
-        # Get ALL open trades - both simulation and live need SPX price monitoring
-        # (live trades with SPX-based stops can't rely solely on broker orders)
-        open_trades = await self.get_open_trades(ticker, include_live=True)
-        log_debug(f"Found {len(open_trades)} open trades for {ticker}")
+        # Apply peak P&L updates
+        for trade_id, peak_pnl in result.peak_pnl_updates:
+            await self.trade_repo.update_peak_pnl(trade_id, peak_pnl)
 
+        # Apply max drawdown updates
+        for trade_id, drawdown in result.max_drawdown_updates:
+            await self.trade_repo.update_max_drawdown(trade_id, drawdown)
+
+        # Apply breakeven triggers
+        for trade_id in result.breakeven_triggers:
+            await self.trade_repo.update_breakeven_triggered(trade_id)
+
+        # Execute exit decisions
         closed = []
-        current_time = self._current_time()
-        now = self._now()
-
-        # Calculate minutes to close for time decay
-        market_close_dt = datetime.combine(date.today(), self.market_close)
-        market_close_dt = self.tz.localize(market_close_dt)
-        minutes_to_close = (market_close_dt - now).total_seconds() / 60
-        scale_out_pct = self.config.get("scale_out_pct", 100)
-
-        for trade in open_trades:
-            entry_option_price = float(trade["entry_option_price"])
-            strike = Decimal(str(trade["strike"]))
-            option_type = trade["option_type"]
-            breakeven_triggered = trade.get("breakeven_triggered", False)
-            peak_pnl = float(trade.get("peak_pnl_pct", 0) or 0)
-
-            # Get mode config for this trade
-            trade_mode = trade.get("management_mode") or self.default_mode
-            mode_config = self.get_mode_config(trade_mode)
-
-            # Get stop/target from trade or mode
-            profit_target = (
-                float(trade["profit_target_pct"]) if trade["profit_target_pct"] else None
+        for decision in result.exits:
+            closed_trade = await self.close_trade(
+                decision.trade_id,
+                decision.exit_underlying,
+                decision.exit_quote,
+                decision.reason,
             )
-            stop_loss = float(trade["stop_loss_pct"])
-
-            # Get current option price
-            trade_client = self.schwab_clients.get(trade.get("schwab_account"))
-            quote = await self._get_option_quote(
-                Decimal(str(current_price)),
-                strike,
-                option_type,
-                current_time,
-                trade.get("option_symbol"),
-                trade_client,
-                simulation_timestamp,
-            )
-            current_option_price = float(quote.price)
-
-            # Calculate P&L
-            pnl_pct = calculate_pnl_pct(entry_option_price, current_option_price)
-
-            # Track peak P&L
-            if pnl_pct > peak_pnl:
-                peak_pnl = pnl_pct
-                await self.trade_repo.update_peak_pnl(trade["id"], Decimal(str(peak_pnl)))
-
-            # Track max drawdown
-            current_drawdown = float(trade.get("max_drawdown_pct", 0) or 0)
-            if pnl_pct < current_drawdown:
-                await self.trade_repo.update_max_drawdown(trade["id"], Decimal(str(pnl_pct)))
-
-            # Check option price stops/targets FIRST (highest priority)
-            stop_loss_option_price = (
-                float(trade["stop_loss_option_price"])
-                if trade.get("stop_loss_option_price")
-                else None
-            )
-            profit_target_option_price = (
-                float(trade["profit_target_option_price"])
-                if trade.get("profit_target_option_price")
-                else None
-            )
-
-            exit_reason = check_option_price_exit(
-                current_option_price=current_option_price,
-                stop_loss_option_price=stop_loss_option_price,
-                profit_target_option_price=profit_target_option_price,
-            )
-
-            # If option price stop/target hit, close immediately
-            if exit_reason:
-                closed_trade = await self.close_trade(
-                    trade["id"], Decimal(str(current_price)), quote, exit_reason
-                )
-                closed.append(closed_trade)
-                continue
-
-            # Check exit conditions - branch by target_mode
-            trade_target_mode = trade.get("target_mode", "option_pct")
-            log_debug(
-                f"Trade {trade['id']}: target_mode={trade_target_mode}, spx_stop={trade.get('spx_stop_loss')}, spx_target={trade.get('spx_profit_target')}"
-            )
-
-            if trade_target_mode == "spx_price":
-                # Use SPX price-based exit logic
-                exit_result = self._check_spx_price_exit(
-                    trade=dict(trade),
-                    current_spx_price=current_price,
-                    pnl_pct=pnl_pct,
-                    peak_pnl_pct=peak_pnl,
-                    minutes_to_close=minutes_to_close,
-                    mode_config=mode_config,
-                )
-            else:
-                # Use option % based exit logic (legacy)
-                exit_result = check_exit_conditions(
-                    pnl_pct=pnl_pct,
-                    peak_pnl_pct=peak_pnl,
-                    profit_target=profit_target,
-                    stop_loss=stop_loss,
-                    mode_config=mode_config,
-                    breakeven_triggered=breakeven_triggered,
-                    minutes_to_close=minutes_to_close,
-                    num_open_trades=len(open_trades),
-                    scale_out_pct=scale_out_pct,
-                )
-
-            # Update breakeven status if just triggered
-            if exit_result.breakeven_just_triggered:
-                await self.trade_repo.update_breakeven_triggered(trade["id"])
-                log_info(
-                    f"🔒 Break even triggered for {option_type.upper()} {strike} at {pnl_pct:.1f}%"
-                )
-
-            if exit_result.should_exit:
-                closed_trade = await self.close_trade(
-                    trade["id"], Decimal(str(current_price)), quote, exit_result.exit_reason
-                )
-                closed.append(closed_trade)
+            closed.append(closed_trade)
 
         return closed
 
     async def check_pending_trades(self, ticker: str, current_price: float) -> list:
         """
         Check pending limit orders and trigger them when limit price is reached.
+
+        Delegates monitoring to TradeMonitoringService and acts on decisions.
 
         Args:
             ticker: Ticker symbol
@@ -1066,78 +817,46 @@ class TradeManager:
         Returns:
             List of trades that were triggered and opened
         """
-        # Get pending trades from repository
-        pending_trades = await self.trade_repo.get_pending_trades_by_ticker(ticker)
+        # Delegate monitoring to service
+        decisions = await self.monitoring_service.check_pending_trades(ticker, current_price)
 
-        if not pending_trades:
+        if not decisions:
             return []
 
-        log_debug(
-            f"Checking {len(pending_trades)} pending trades for {ticker} at ${current_price:.2f}"
-        )
         triggered = []
 
-        for pending in pending_trades:
-            limit_price = float(pending["limit_price"])
+        for decision in decisions:
+            pending = decision.pending_trade
             direction = pending["direction"]
-            entry_price_mode = pending.get("entry_price_mode", "limit_spx")
 
-            # Check if limit price is hit
-            should_trigger = False
+            # Delete pending trade
+            await self.trade_repo.delete_pending_trade(pending["id"])
 
-            if entry_price_mode == "limit_spx":
-                if direction == "bullish":
-                    # Bullish: trigger when price drops to or below limit
-                    should_trigger = current_price <= limit_price
-                else:
-                    # Bearish: trigger when price rises to or above limit
-                    should_trigger = current_price >= limit_price
+            # Open the actual trade
+            trade = await self.open_trade(
+                decision.alert_id,
+                {
+                    "ticker": ticker,
+                    "direction": direction,
+                    "price": decision.trigger_price,
+                },
+                confidence_id=decision.confidence_id,
+                account_name=pending.get("schwab_account"),
+                ticker=ticker,
+                target_mode=pending.get("target_mode"),
+                spx_profit_target=float(pending["spx_profit_target"])
+                if pending.get("spx_profit_target")
+                else None,
+                spx_stop_loss=float(pending["spx_stop_loss"])
+                if pending.get("spx_stop_loss")
+                else None,
+                breakeven_mode=pending.get("breakeven_mode"),
+                spx_breakeven_price=float(pending["spx_breakeven_price"])
+                if pending.get("spx_breakeven_price")
+                else None,
+            )
 
-            if should_trigger:
-                log_info(
-                    f"⚡ Triggering pending {direction} order at SPX ${current_price:.2f} (limit: ${limit_price:.2f})"
-                )
-
-                # Delete pending trade
-                await self.trade_repo.delete_pending_trade(pending["id"])
-
-                # Open the actual trade with current price
-                # Get alert_id from confidence record if available
-                confidence_id = pending.get("trade_alert_confidence_id")
-                alert_id = None
-                if confidence_id:
-                    async with self.db.acquire() as conn:
-                        row = await conn.fetchrow(
-                            "SELECT alert_id FROM trade_alert_confidences WHERE id = $1",
-                            confidence_id,
-                        )
-                        if row:
-                            alert_id = row["alert_id"]
-
-                trade = await self.open_trade(
-                    alert_id,
-                    {
-                        "ticker": ticker,
-                        "direction": direction,
-                        "price": current_price,
-                    },
-                    confidence_id=confidence_id,
-                    account_name=pending.get("schwab_account"),
-                    ticker=ticker,
-                    target_mode=pending.get("target_mode"),
-                    spx_profit_target=float(pending["spx_profit_target"])
-                    if pending.get("spx_profit_target")
-                    else None,
-                    spx_stop_loss=float(pending["spx_stop_loss"])
-                    if pending.get("spx_stop_loss")
-                    else None,
-                    breakeven_mode=pending.get("breakeven_mode"),
-                    spx_breakeven_price=float(pending["spx_breakeven_price"])
-                    if pending.get("spx_breakeven_price")
-                    else None,
-                )
-
-                triggered.append(trade)
+            triggered.append(trade)
 
         return triggered
 
@@ -1145,8 +864,7 @@ class TradeManager:
         """
         Check live trades by querying broker order status.
 
-        This is the LIVE trading path - uses broker API to check order fills,
-        not price monitoring. For simulation, use check_open_trades() instead.
+        Delegates to TradeMonitoringService.
 
         Args:
             ticker: Ticker symbol to check trades for
@@ -1154,35 +872,7 @@ class TradeManager:
         Returns:
             List of closed trades (if any stop/target orders filled)
         """
-        # Get live trades from repository
-        live_trades = await self.trade_repo.get_live_trades_by_ticker(ticker)
-
-        if not live_trades:
-            return []
-
-        log_debug(f"Checking {len(live_trades)} live trades for {ticker}")
-        closed = []
-
-        for trade in live_trades:
-            account_hash = trade.get("schwab_account")
-            if not account_hash:
-                log_warning(f"Trade {trade['id']} missing schwab_account, skipping")
-                continue
-
-            # Get broker client for this account
-            broker = self.schwab_clients.get(account_hash)
-            if not broker:
-                log_warning(f"No broker client for account {account_hash}")
-                continue
-
-            # TODO: Live order status checking not yet implemented
-            # When implemented, this will:
-            # 1. Check if stop/target orders filled via broker.get_order_status()
-            # 2. Handle breakeven order replacement
-            # 3. Handle trailing stop updates
-            # See: plans/solid-refactoring-plan.md and brokers/interface.py
-
-        return closed
+        return await self.monitoring_service.check_live_trades(ticker)
 
     async def close_trade(
         self, trade_id: UUID, exit_underlying: Decimal, exit_quote: OptionQuote, reason: str

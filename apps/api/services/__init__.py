@@ -14,8 +14,12 @@ Usage:
 
 from .option_pricing import OptionPricingService
 from .reporting import ReportingService
+from .signal_processing import SignalProcessingService
+from .trade_monitoring import TradeMonitoringService
 
 __all__ = [
     "OptionPricingService",
     "ReportingService",
+    "SignalProcessingService",
+    "TradeMonitoringService",
 ]

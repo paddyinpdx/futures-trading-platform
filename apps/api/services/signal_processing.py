@@ -1,0 +1,438 @@
+"""
+Signal Processing Service for Keryx
+
+Handles trade alert processing, signal qualification, and trade decision logic.
+Extracted from TradeManager to follow Single Responsibility Principle.
+"""
+
+from dataclasses import dataclass, field
+from datetime import datetime, time
+from typing import Optional
+from uuid import UUID
+
+import asyncpg
+import pytz
+
+from core.trade_alert_qualifier import (
+    TradeAlertQualifier,
+    TradeAlertQualificationResult,
+    get_active_fvg_zones,
+    get_latest_levels_async,
+    get_latest_market_conditions,
+    map_ticker_for_levels,
+)
+from repositories.alerts import AlertRepository
+from repositories.trades import TradeRepository
+from utils.logger import log_debug, log_info
+from utils.price_provider import PriceProvider
+
+
+@dataclass
+class SignalProcessingResult:
+    """Result of signal processing - determines what action to take."""
+
+    action: str  # "skip", "ready_to_trade", "requires_confirmation"
+    alert_id: Optional[UUID] = None
+    confidence_id: Optional[UUID] = None
+    reason: Optional[str] = None
+    qualified_confidence: Optional[int] = None
+    qualification_tags: list = field(default_factory=list)
+    qualification_result: Optional[TradeAlertQualificationResult] = None
+    alert: Optional[dict] = None  # Original alert data (for confirmation flow)
+
+    def to_dict(self) -> dict:
+        """Convert to dictionary for API response."""
+        result = {"action": self.action}
+        if self.alert_id:
+            result["alert_id"] = str(self.alert_id)
+        if self.confidence_id:
+            result["confidence_id"] = str(self.confidence_id)
+        if self.reason:
+            result["reason"] = self.reason
+        if self.qualified_confidence is not None:
+            result["qualified_confidence"] = self.qualified_confidence
+        if self.qualification_tags:
+            result["qualification_tags"] = self.qualification_tags
+        if self.qualification_result:
+            result["qualification"] = self.qualification_result.to_dict()
+        if self.alert:
+            result["alert"] = self.alert
+        return result
+
+
+class SignalProcessingService:
+    """
+    Processes trade alerts and determines whether to open trades.
+
+    Responsibilities:
+    - Store incoming trade alerts
+    - Run signal qualification pipeline
+    - Apply trading rules (market hours, max trades, etc.)
+    - Return decision (skip, ready_to_trade, requires_confirmation)
+
+    Does NOT open or manage trades - that's TradeManager/TradeExecutionService.
+    """
+
+    def __init__(
+        self,
+        db_pool: asyncpg.Pool,
+        config: dict,
+        price_provider: PriceProvider = None,
+    ):
+        """
+        Initialize signal processing service.
+
+        Args:
+            db_pool: asyncpg connection pool
+            config: Trading configuration dict
+            price_provider: Provider for cached underlying prices
+        """
+        self.db = db_pool
+        self.config = config
+        self.tz = pytz.timezone(config.get("timezone", "America/Los_Angeles"))
+
+        # Initialize repositories
+        self.alert_repo = AlertRepository(db_pool)
+        self.trade_repo = TradeRepository(db_pool)
+
+        # Price provider for signal qualification
+        self.price_provider = price_provider
+
+        # Parse times
+        self.market_open = self._parse_time(config.get("market_open", "06:30"))
+        self.market_close = self._parse_time(config.get("market_close", "13:00"))
+        self.last_entry_time = self._parse_time(config.get("last_entry_time", "12:30"))
+
+        # Initialize trade alert qualifier (always enabled)
+        qualifier_config = config.get("trade_alert_qualification", {})
+        self.qualifier = TradeAlertQualifier(qualifier_config, self.tz)
+
+        log_info("SignalProcessingService initialized")
+
+    def _parse_time(self, time_str: str) -> time:
+        """Parse HH:MM string to time object."""
+        parts = time_str.split(":")
+        return time(int(parts[0]), int(parts[1]))
+
+    def _now(self) -> datetime:
+        """Get current time in configured timezone."""
+        # Check for mock RTH time (for testing outside RTH hours)
+        mock_time_value = self.config.get("mock_rth_start_time")
+        if mock_time_value:
+            from datetime import timedelta
+
+            mock_time_str = str(mock_time_value).zfill(4)
+            mock_hour = int(mock_time_str[:2])
+            mock_minute = int(mock_time_str[2:])
+            mock_time_obj = time(mock_hour, mock_minute)
+
+            base_date = datetime.now(self.tz).date()
+            mock_dt = datetime.combine(base_date, mock_time_obj)
+            mock_dt = self.tz.localize(mock_dt)
+
+            weekday = mock_dt.weekday()
+            if weekday >= 5:
+                days_until_monday = (7 - weekday) % 7
+                mock_dt = mock_dt + timedelta(days=days_until_monday)
+            return mock_dt
+        return datetime.now(self.tz)
+
+    def _current_time(self) -> time:
+        """Get current time (just time component)."""
+        return self._now().time()
+
+    def is_trading_enabled(self) -> bool:
+        """Check if trading is enabled."""
+        return self.config.get("enabled", False)
+
+    def is_market_hours(self, check_time: time = None) -> bool:
+        """Check if within market hours."""
+        current = check_time if check_time else self._current_time()
+        return self.market_open <= current < self.market_close
+
+    def is_past_last_entry(self) -> bool:
+        """Check if past last entry time (no new trades)."""
+        return self._current_time() >= self.last_entry_time
+
+    async def process_trade_alert(
+        self,
+        alert: dict,
+        simulation_timestamp: datetime = None,
+        require_approval: bool = False,
+    ) -> SignalProcessingResult:
+        """
+        Process incoming trade alert and determine action.
+
+        Args:
+            alert: Alert data dictionary
+            simulation_timestamp: Timestamp for historical simulation
+            require_approval: If True, always return requires_confirmation
+
+        Returns:
+            SignalProcessingResult with action and metadata
+        """
+        # Store the alert first
+        timezone = self.config.get("timezone", "America/Los_Angeles")
+        alert_id = await self.alert_repo.store_trade_alert(alert, timezone)
+
+        # Check trading enabled
+        if not self.is_trading_enabled():
+            return SignalProcessingResult(
+                action="skip",
+                alert_id=alert_id,
+                reason="trading_disabled",
+            )
+
+        # Determine check time for market hours
+        check_time = self._get_check_time(alert, simulation_timestamp)
+
+        if not self.is_market_hours(check_time):
+            return SignalProcessingResult(
+                action="skip",
+                alert_id=alert_id,
+                reason="outside_market_hours",
+            )
+
+        # Check allowed tickers
+        ticker = alert.get("ticker", "")
+        allowed = self.config.get("allowed_tickers", [])
+        if allowed and ticker not in allowed:
+            return SignalProcessingResult(
+                action="skip",
+                alert_id=alert_id,
+                reason=f"ticker_{ticker}_not_allowed",
+            )
+
+        # Process confidence qualification
+        raw_confidence = alert.get("confidence", 0) or 0
+        confidence_id = None
+        qualified_confidence = raw_confidence
+        qualification_tags = []
+        qualification_result = None
+
+        if raw_confidence > 0:
+            qualification_result = await self._qualify_signal(alert, raw_confidence)
+
+            # Store confidence record
+            confidence_id = await self.alert_repo.store_confidence(
+                alert_id, raw_confidence, qualification_result
+            )
+
+            # Check if qualifier says skip
+            if qualification_result.action == "skip":
+                log_debug(
+                    f"Signal skipped: {raw_confidence} → {qualification_result.confidence}, "
+                    f"reason: {qualification_result.skip_reason}"
+                )
+                return SignalProcessingResult(
+                    action="skip",
+                    alert_id=alert_id,
+                    confidence_id=confidence_id,
+                    reason=qualification_result.skip_reason,
+                    qualification_result=qualification_result,
+                )
+
+            qualified_confidence = qualification_result.confidence
+            qualification_tags = qualification_result.tags
+            log_info(
+                f"Signal qualification: {raw_confidence} → {qualified_confidence}, "
+                f"tags: {qualification_tags}"
+            )
+
+            # Check minimum confidence threshold
+            min_confidence = self.config.get("signal_qualification", {}).get("min_confidence", 0)
+            if qualified_confidence < min_confidence:
+                log_debug(
+                    f"Signal below minimum confidence: {qualified_confidence} < {min_confidence}"
+                )
+                return SignalProcessingResult(
+                    action="skip",
+                    alert_id=alert_id,
+                    confidence_id=confidence_id,
+                    reason=f"confidence_below_minimum_{min_confidence}",
+                    qualification_result=qualification_result,
+                )
+
+        # Check max open trades
+        open_trades = await self.trade_repo.get_open_trades_by_ticker(None, True)
+        max_trades = self.config.get("max_open_trades", 1)
+        if len(open_trades) >= max_trades:
+            return SignalProcessingResult(
+                action="skip",
+                alert_id=alert_id,
+                confidence_id=confidence_id,
+                reason=f"max_trades_{max_trades}_reached",
+            )
+
+        # Check if past last entry time
+        if self.is_past_last_entry():
+            return SignalProcessingResult(
+                action="requires_confirmation",
+                alert_id=alert_id,
+                confidence_id=confidence_id,
+                reason="past_last_entry_time",
+                qualified_confidence=qualified_confidence,
+                qualification_tags=qualification_tags,
+                qualification_result=qualification_result,
+                alert=alert,
+            )
+
+        # If require_approval is enabled
+        if require_approval:
+            return SignalProcessingResult(
+                action="requires_confirmation",
+                alert_id=alert_id,
+                confidence_id=confidence_id,
+                reason="require_approval_enabled",
+                qualified_confidence=qualified_confidence,
+                qualification_tags=qualification_tags,
+                qualification_result=qualification_result,
+                alert=alert,
+            )
+
+        # Ready to trade
+        return SignalProcessingResult(
+            action="ready_to_trade",
+            alert_id=alert_id,
+            confidence_id=confidence_id,
+            qualified_confidence=qualified_confidence,
+            qualification_tags=qualification_tags,
+            qualification_result=qualification_result,
+            alert=alert,
+        )
+
+    def _get_check_time(self, alert: dict, simulation_timestamp: datetime = None) -> Optional[time]:
+        """Extract time to use for market hours check."""
+        if alert.get("timestamp"):
+            from dateutil import parser as dt_parser
+
+            try:
+                ts = dt_parser.parse(alert["timestamp"])
+                if ts.tzinfo is None:
+                    ts = self.tz.localize(ts)
+                return ts.astimezone(self.tz).time()
+            except Exception:
+                pass
+        elif simulation_timestamp:
+            return simulation_timestamp.time()
+        return None
+
+    async def _qualify_signal(
+        self, alert: dict, raw_confidence: int
+    ) -> TradeAlertQualificationResult:
+        """Run signal through qualification pipeline."""
+        ticker = alert.get("ticker", "SPX")
+        current_price = float(alert.get("price", 0))
+
+        # Get context data
+        levels = await get_latest_levels_async(self.db, ticker)
+        fvg_zones = await get_active_fvg_zones(self.db, ticker)
+        market_conditions = await get_latest_market_conditions(self.db, ticker)
+        level_ticker = map_ticker_for_levels(ticker)
+
+        # Create price lookup function
+        get_price_func = None
+        if self.price_provider:
+            get_price_func = self.price_provider.get_price
+
+        # Process through qualifier
+        return self.qualifier.process(
+            signal={
+                "direction": alert.get("direction"),
+                "confidence": raw_confidence,
+                "price": current_price,
+            },
+            levels=levels,
+            current_price=current_price,
+            fvg_zones=fvg_zones,
+            market_conditions=market_conditions,
+            level_ticker=level_ticker,
+            get_price_func=get_price_func,
+        )
+
+    # =========================================================================
+    # Alert Storage Methods (delegated to repository)
+    # =========================================================================
+
+    async def store_trade_alert(self, alert: dict) -> UUID:
+        """Store a trade alert."""
+        timezone = self.config.get("timezone", "America/Los_Angeles")
+        return await self.alert_repo.store_trade_alert(alert, timezone)
+
+    async def store_level_alert(
+        self,
+        ticker: str,
+        source: str,
+        level_name: str,
+        level_price: float,
+        current_price: float,
+        distance: float,
+        proximity_type: str,
+        tv_alert_message: str,
+        icons: str = None,
+    ) -> UUID:
+        """Store a level alert."""
+        return await self.alert_repo.store_level_alert(
+            ticker,
+            source,
+            level_name,
+            level_price,
+            current_price,
+            distance,
+            proximity_type,
+            tv_alert_message,
+            icons,
+        )
+
+    async def store_confidence(self, alert_id: UUID, raw_score: int, qualification_result) -> UUID:
+        """Store confidence qualification result."""
+        return await self.alert_repo.store_confidence(alert_id, raw_score, qualification_result)
+
+    async def store_level(
+        self,
+        ticker: str,
+        name: str,
+        price: float,
+        source: str = None,
+        display_name: str = None,
+        tv_alert_message: str = None,
+    ):
+        """Store a key level."""
+        return await self.alert_repo.store_level(
+            ticker, name, price, source, display_name, tv_alert_message
+        )
+
+    async def store_zone(
+        self,
+        ticker: str,
+        zone_type: str,
+        top: float,
+        bottom: float,
+        source: str = None,
+        tv_alert_message: str = None,
+    ):
+        """Store a zone (FVG, etc.)."""
+        return await self.alert_repo.store_zone(
+            ticker, zone_type, top, bottom, source, tv_alert_message
+        )
+
+    async def check_zone_fills(self, ticker: str, price: float):
+        """Check and mark zone fills."""
+        return await self.alert_repo.check_zone_fills(ticker, price)
+
+    async def store_gap(
+        self,
+        ticker: str,
+        distance: float,
+        direction: str,
+        fill_price: float,
+        tv_alert_message: str = None,
+    ):
+        """Store a gap."""
+        return await self.alert_repo.store_gap(
+            ticker, distance, direction, fill_price, tv_alert_message
+        )
+
+    async def check_gap_fill(self, ticker: str, price: float):
+        """Check and mark gap fills."""
+        return await self.alert_repo.check_gap_fill(ticker, price)

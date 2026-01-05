@@ -1,0 +1,443 @@
+"""
+Trade Monitoring Service for Keryx
+
+Monitors open trades and determines exit conditions.
+Returns decisions for TradeManager to act upon (doesn't close trades directly).
+"""
+
+from dataclasses import dataclass, field
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
+from typing import Optional
+from uuid import UUID
+
+import asyncpg
+import pytz
+
+from core.exit_checker import (
+    ExitCheckResult,
+    check_exit_conditions,
+    check_option_price_exit,
+    check_spx_price_exit,
+)
+from core.pnl_calculator import calculate_pnl_pct
+from options.types import OptionQuote
+from repositories.trades import TradeRepository
+from services.option_pricing import OptionPricingService
+from utils.logger import log_debug, log_info
+
+
+@dataclass
+class TradeExitDecision:
+    """Decision to exit a trade."""
+
+    trade_id: UUID
+    trade: dict
+    reason: str
+    exit_quote: OptionQuote
+    exit_underlying: Decimal
+
+
+@dataclass
+class PendingTradeDecision:
+    """Decision to trigger a pending trade."""
+
+    pending_trade: dict
+    trigger_price: float
+    confidence_id: Optional[UUID] = None
+    alert_id: Optional[UUID] = None
+
+
+@dataclass
+class TradeMonitoringResult:
+    """Results from monitoring open and pending trades."""
+
+    exits: list[TradeExitDecision] = field(default_factory=list)
+    pending_triggers: list[PendingTradeDecision] = field(default_factory=list)
+    breakeven_triggers: list[UUID] = field(default_factory=list)
+    peak_pnl_updates: list[tuple[UUID, Decimal]] = field(default_factory=list)
+    max_drawdown_updates: list[tuple[UUID, Decimal]] = field(default_factory=list)
+
+
+class TradeMonitoringService:
+    """
+    Monitors open trades and determines when to exit.
+
+    Responsibilities:
+    - Check open trades against stop/target conditions
+    - Check pending trades for limit price triggers
+    - Track peak P&L and drawdown
+    - Return decisions for TradeManager to execute
+
+    Does NOT execute trades - that's TradeManager/TradeExecutionService.
+    """
+
+    def __init__(
+        self,
+        db_pool: asyncpg.Pool,
+        config: dict,
+        schwab_clients: dict = None,
+    ):
+        """
+        Initialize trade monitoring service.
+
+        Args:
+            db_pool: asyncpg connection pool
+            config: Trading configuration dict
+            schwab_clients: Dict of account_name -> SchwabClient instances
+        """
+        self.db = db_pool
+        self.config = config
+        self.tz = pytz.timezone(config.get("timezone", "America/Los_Angeles"))
+        self.schwab_clients = schwab_clients or {}
+
+        # Initialize repositories and services
+        self.trade_repo = TradeRepository(db_pool)
+        self.pricing_service = OptionPricingService(db_pool, schwab_clients)
+
+        # Parse times
+        self.market_close = self._parse_time(config.get("market_close", "13:00"))
+
+        # Management modes
+        self.default_mode = config.get("default_mode", "runner")
+        self.modes = config.get("modes", {})
+
+        log_info("TradeMonitoringService initialized")
+
+    def _parse_time(self, time_str: str) -> time:
+        """Parse HH:MM string to time object."""
+        parts = time_str.split(":")
+        return time(int(parts[0]), int(parts[1]))
+
+    def _now(self) -> datetime:
+        """Get current time in configured timezone."""
+        mock_time_value = self.config.get("mock_rth_start_time")
+        if mock_time_value:
+            mock_time_str = str(mock_time_value).zfill(4)
+            mock_hour = int(mock_time_str[:2])
+            mock_minute = int(mock_time_str[2:])
+            mock_time_obj = time(mock_hour, mock_minute)
+
+            base_date = datetime.now(self.tz).date()
+            mock_dt = datetime.combine(base_date, mock_time_obj)
+            mock_dt = self.tz.localize(mock_dt)
+
+            weekday = mock_dt.weekday()
+            if weekday >= 5:
+                days_until_monday = (7 - weekday) % 7
+                mock_dt = mock_dt + timedelta(days=days_until_monday)
+            return mock_dt
+        return datetime.now(self.tz)
+
+    def _current_time(self) -> time:
+        """Get current time (just time component)."""
+        return self._now().time()
+
+    def get_mode_config(self, mode_name: str = None) -> dict:
+        """Get configuration for a management mode."""
+        mode = mode_name or self.default_mode
+        return self.modes.get(mode, {})
+
+    async def check_open_trades(
+        self,
+        ticker: str,
+        current_price: float,
+        simulation_timestamp: datetime = None,
+    ) -> TradeMonitoringResult:
+        """
+        Check open trades against exit conditions.
+
+        Returns monitoring results with decisions for TradeManager to act upon.
+
+        Args:
+            ticker: Ticker symbol
+            current_price: Current underlying price
+            simulation_timestamp: Timestamp for historical simulation
+        """
+        log_debug(
+            f"check_open_trades: ticker={ticker}, price={current_price}, "
+            f"simulation_timestamp={simulation_timestamp}"
+        )
+
+        result = TradeMonitoringResult()
+
+        # Get all open trades
+        open_trades = await self.trade_repo.get_open_trades_by_ticker(ticker, include_live=True)
+        log_debug(f"Found {len(open_trades)} open trades for {ticker}")
+
+        if not open_trades:
+            return result
+
+        current_time = self._current_time()
+        now = self._now()
+
+        # Calculate minutes to close for time decay
+        market_close_dt = datetime.combine(date.today(), self.market_close)
+        market_close_dt = self.tz.localize(market_close_dt)
+        minutes_to_close = (market_close_dt - now).total_seconds() / 60
+        scale_out_pct = self.config.get("scale_out_pct", 100)
+
+        for trade in open_trades:
+            entry_option_price = float(trade["entry_option_price"])
+            strike = Decimal(str(trade["strike"]))
+            option_type = trade["option_type"]
+            breakeven_triggered = trade.get("breakeven_triggered", False)
+            peak_pnl = float(trade.get("peak_pnl_pct", 0) or 0)
+
+            # Get mode config for this trade
+            trade_mode = trade.get("management_mode") or self.default_mode
+            mode_config = self.get_mode_config(trade_mode)
+
+            # Get stop/target from trade or mode
+            profit_target = (
+                float(trade["profit_target_pct"]) if trade["profit_target_pct"] else None
+            )
+            stop_loss = float(trade["stop_loss_pct"])
+
+            # Get current option price
+            trade_client = self.schwab_clients.get(trade.get("schwab_account"))
+            quote = await self.pricing_service.get_option_quote(
+                Decimal(str(current_price)),
+                strike,
+                option_type,
+                current_time,
+                trade.get("option_symbol"),
+                trade_client,
+                simulation_timestamp,
+            )
+            current_option_price = float(quote.price)
+
+            # Calculate P&L
+            pnl_pct = calculate_pnl_pct(entry_option_price, current_option_price)
+
+            # Track peak P&L
+            if pnl_pct > peak_pnl:
+                peak_pnl = pnl_pct
+                result.peak_pnl_updates.append((trade["id"], Decimal(str(peak_pnl))))
+
+            # Track max drawdown
+            current_drawdown = float(trade.get("max_drawdown_pct", 0) or 0)
+            if pnl_pct < current_drawdown:
+                result.max_drawdown_updates.append((trade["id"], Decimal(str(pnl_pct))))
+
+            # Check option price stops/targets FIRST (highest priority)
+            stop_loss_option_price = (
+                float(trade["stop_loss_option_price"])
+                if trade.get("stop_loss_option_price")
+                else None
+            )
+            profit_target_option_price = (
+                float(trade["profit_target_option_price"])
+                if trade.get("profit_target_option_price")
+                else None
+            )
+
+            exit_reason = check_option_price_exit(
+                current_option_price=current_option_price,
+                stop_loss_option_price=stop_loss_option_price,
+                profit_target_option_price=profit_target_option_price,
+            )
+
+            if exit_reason:
+                result.exits.append(
+                    TradeExitDecision(
+                        trade_id=trade["id"],
+                        trade=dict(trade),
+                        reason=exit_reason,
+                        exit_quote=quote,
+                        exit_underlying=Decimal(str(current_price)),
+                    )
+                )
+                continue
+
+            # Check exit conditions by target_mode
+            trade_target_mode = trade.get("target_mode", "option_pct")
+            log_debug(
+                f"Trade {trade['id']}: target_mode={trade_target_mode}, "
+                f"spx_stop={trade.get('spx_stop_loss')}, spx_target={trade.get('spx_profit_target')}"
+            )
+
+            if trade_target_mode == "spx_price":
+                exit_result = self._check_spx_price_exit(
+                    trade=dict(trade),
+                    current_spx_price=current_price,
+                    pnl_pct=pnl_pct,
+                    peak_pnl_pct=peak_pnl,
+                    minutes_to_close=minutes_to_close,
+                    mode_config=mode_config,
+                )
+            else:
+                exit_result = check_exit_conditions(
+                    pnl_pct=pnl_pct,
+                    peak_pnl_pct=peak_pnl,
+                    profit_target=profit_target,
+                    stop_loss=stop_loss,
+                    mode_config=mode_config,
+                    breakeven_triggered=breakeven_triggered,
+                    minutes_to_close=minutes_to_close,
+                    num_open_trades=len(open_trades),
+                    scale_out_pct=scale_out_pct,
+                )
+
+            # Track breakeven triggers
+            if exit_result.breakeven_just_triggered:
+                result.breakeven_triggers.append(trade["id"])
+                log_info(
+                    f"🔒 Break even triggered for {option_type.upper()} {strike} at {pnl_pct:.1f}%"
+                )
+
+            if exit_result.should_exit:
+                result.exits.append(
+                    TradeExitDecision(
+                        trade_id=trade["id"],
+                        trade=dict(trade),
+                        reason=exit_result.exit_reason,
+                        exit_quote=quote,
+                        exit_underlying=Decimal(str(current_price)),
+                    )
+                )
+
+        return result
+
+    def _check_spx_price_exit(
+        self,
+        trade: dict,
+        current_spx_price: float,
+        pnl_pct: float,
+        peak_pnl_pct: float,
+        minutes_to_close: float,
+        mode_config: dict,
+    ) -> ExitCheckResult:
+        """Check SPX price-based exit conditions."""
+        option_type = trade["option_type"]
+        spx_profit_target = (
+            float(trade["spx_profit_target"]) if trade.get("spx_profit_target") else None
+        )
+        spx_stop_loss = float(trade["spx_stop_loss"]) if trade.get("spx_stop_loss") else None
+        breakeven_triggered = trade.get("breakeven_triggered", False)
+        breakeven_mode = trade.get("breakeven_mode", "option_pct")
+        spx_breakeven_price = (
+            float(trade["spx_breakeven_price"]) if trade.get("spx_breakeven_price") else None
+        )
+
+        log_debug(
+            f"SPX exit check: {option_type.upper()} @ SPX {current_spx_price:.2f}, "
+            f"stop={spx_stop_loss}, target={spx_profit_target}, BE={breakeven_triggered}"
+        )
+
+        result = check_spx_price_exit(
+            option_type=option_type,
+            current_spx_price=current_spx_price,
+            spx_profit_target=spx_profit_target,
+            spx_stop_loss=spx_stop_loss,
+            pnl_pct=pnl_pct,
+            peak_pnl_pct=peak_pnl_pct,
+            breakeven_triggered=breakeven_triggered,
+            breakeven_mode=breakeven_mode,
+            spx_breakeven_price=spx_breakeven_price,
+            mode_config=mode_config,
+        )
+
+        if result.should_exit:
+            if result.exit_reason == "spx_target":
+                log_info(
+                    f"🎯 SPX target hit: {option_type.upper()} target {spx_profit_target} "
+                    f"reached at SPX {current_spx_price:.2f}"
+                )
+            elif result.exit_reason in ("spx_stop", "spx_breakeven"):
+                log_info(
+                    f"🛑 SPX stop hit: {option_type.upper()} stop {result.effective_stop} "
+                    f"triggered at SPX {current_spx_price:.2f}"
+                )
+
+        return result
+
+    async def check_pending_trades(
+        self, ticker: str, current_price: float
+    ) -> list[PendingTradeDecision]:
+        """
+        Check pending limit orders and return those ready to trigger.
+
+        Args:
+            ticker: Ticker symbol
+            current_price: Current SPX price
+
+        Returns:
+            List of PendingTradeDecision for trades to open
+        """
+        pending_trades = await self.trade_repo.get_pending_trades_by_ticker(ticker)
+
+        if not pending_trades:
+            return []
+
+        log_debug(
+            f"Checking {len(pending_trades)} pending trades for {ticker} at ${current_price:.2f}"
+        )
+
+        decisions = []
+
+        for pending in pending_trades:
+            limit_price = float(pending["limit_price"])
+            direction = pending["direction"]
+            entry_price_mode = pending.get("entry_price_mode", "limit_spx")
+
+            should_trigger = False
+
+            if entry_price_mode == "limit_spx":
+                if direction == "bullish":
+                    should_trigger = current_price <= limit_price
+                else:
+                    should_trigger = current_price >= limit_price
+
+            if should_trigger:
+                log_info(
+                    f"⚡ Pending {direction} order ready to trigger at SPX ${current_price:.2f} "
+                    f"(limit: ${limit_price:.2f})"
+                )
+
+                # Get alert_id from confidence record if available
+                confidence_id = pending.get("trade_alert_confidence_id")
+                alert_id = None
+                if confidence_id:
+                    async with self.db.acquire() as conn:
+                        row = await conn.fetchrow(
+                            "SELECT alert_id FROM trade_alert_confidences WHERE id = $1",
+                            confidence_id,
+                        )
+                        if row:
+                            alert_id = row["alert_id"]
+
+                decisions.append(
+                    PendingTradeDecision(
+                        pending_trade=dict(pending),
+                        trigger_price=current_price,
+                        confidence_id=confidence_id,
+                        alert_id=alert_id,
+                    )
+                )
+
+        return decisions
+
+    async def check_live_trades(self, ticker: str) -> list:
+        """
+        Check live trades via broker API.
+
+        Currently a stub - live order status checking not yet implemented.
+
+        Args:
+            ticker: Ticker symbol
+
+        Returns:
+            List of closed trades (empty until implemented)
+        """
+        live_trades = await self.trade_repo.get_live_trades_by_ticker(ticker)
+
+        if not live_trades:
+            return []
+
+        log_debug(f"Checking {len(live_trades)} live trades for {ticker}")
+
+        # TODO: Implement broker order status checking
+        # See: plans/solid-refactoring-plan.md
+
+        return []
