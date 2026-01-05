@@ -1,5 +1,5 @@
 """
-Alert Processing Service for Keryx
+Trade Alert Processing Service for Keryx
 
 Handles trade alert processing, qualification, and trade decision logic.
 Extracted from TradeManager to follow Single Responsibility Principle.
@@ -28,8 +28,8 @@ from utils.price_provider import PriceProvider
 
 
 @dataclass
-class AlertProcessingResult:
-    """Result of alert processing - determines what action to take."""
+class TradeAlertProcessingResult:
+    """Result of trade alert processing - determines what action to take."""
 
     action: str  # "skip", "ready_to_trade", "requires_confirmation"
     alert_id: Optional[UUID] = None
@@ -60,13 +60,13 @@ class AlertProcessingResult:
         return result
 
 
-class AlertProcessingService:
+class TradeAlertProcessingService:
     """
     Processes trade alerts and determines whether to open trades.
 
     Responsibilities:
     - Store incoming trade alerts
-    - Run alert qualification pipeline
+    - Run trade alert qualification pipeline
     - Apply trading rules (market hours, max trades, etc.)
     - Return decision (skip, ready_to_trade, requires_confirmation)
 
@@ -107,7 +107,7 @@ class AlertProcessingService:
         qualifier_config = config.get("trade_alert_qualification", {})
         self.qualifier = TradeAlertQualifier(qualifier_config, self.tz)
 
-        log_info("AlertProcessingService initialized")
+        log_info("TradeAlertProcessingService initialized")
 
     def _parse_time(self, time_str: str) -> time:
         """Parse HH:MM string to time object."""
@@ -159,7 +159,7 @@ class AlertProcessingService:
         alert: dict,
         simulation_timestamp: datetime = None,
         require_approval: bool = False,
-    ) -> AlertProcessingResult:
+    ) -> TradeAlertProcessingResult:
         """
         Process incoming trade alert and determine action.
 
@@ -169,7 +169,7 @@ class AlertProcessingService:
             require_approval: If True, always return requires_confirmation
 
         Returns:
-            AlertProcessingResult with action and metadata
+            TradeAlertProcessingResult with action and metadata
         """
         # Store the alert first
         timezone = self.config.get("timezone", "America/Los_Angeles")
@@ -177,7 +177,7 @@ class AlertProcessingService:
 
         # Check trading enabled
         if not self.is_trading_enabled():
-            return AlertProcessingResult(
+            return TradeAlertProcessingResult(
                 action="skip",
                 alert_id=alert_id,
                 reason="trading_disabled",
@@ -187,7 +187,7 @@ class AlertProcessingService:
         check_time = self._get_check_time(alert, simulation_timestamp)
 
         if not self.is_market_hours(check_time):
-            return AlertProcessingResult(
+            return TradeAlertProcessingResult(
                 action="skip",
                 alert_id=alert_id,
                 reason="outside_market_hours",
@@ -197,7 +197,7 @@ class AlertProcessingService:
         ticker = alert.get("ticker", "")
         allowed = self.config.get("allowed_tickers", [])
         if allowed and ticker not in allowed:
-            return AlertProcessingResult(
+            return TradeAlertProcessingResult(
                 action="skip",
                 alert_id=alert_id,
                 reason=f"ticker_{ticker}_not_allowed",
@@ -224,7 +224,7 @@ class AlertProcessingService:
                     f"Signal skipped: {raw_confidence} → {qualification_result.confidence}, "
                     f"reason: {qualification_result.skip_reason}"
                 )
-                return AlertProcessingResult(
+                return TradeAlertProcessingResult(
                     action="skip",
                     alert_id=alert_id,
                     confidence_id=confidence_id,
@@ -240,12 +240,14 @@ class AlertProcessingService:
             )
 
             # Check minimum confidence threshold
-            min_confidence = self.config.get("alert_qualification", {}).get("min_confidence", 0)
+            min_confidence = self.config.get("trade_alert_qualification", {}).get(
+                "min_confidence", 0
+            )
             if qualified_confidence < min_confidence:
                 log_debug(
                     f"Alert below minimum confidence: {qualified_confidence} < {min_confidence}"
                 )
-                return AlertProcessingResult(
+                return TradeAlertProcessingResult(
                     action="skip",
                     alert_id=alert_id,
                     confidence_id=confidence_id,
@@ -257,7 +259,7 @@ class AlertProcessingService:
         open_trades = await self.trade_repo.get_open_trades_by_ticker(None, True)
         max_trades = self.config.get("max_open_trades", 1)
         if len(open_trades) >= max_trades:
-            return AlertProcessingResult(
+            return TradeAlertProcessingResult(
                 action="skip",
                 alert_id=alert_id,
                 confidence_id=confidence_id,
@@ -266,7 +268,7 @@ class AlertProcessingService:
 
         # Check if past last entry time
         if self.is_past_last_entry():
-            return AlertProcessingResult(
+            return TradeAlertProcessingResult(
                 action="requires_confirmation",
                 alert_id=alert_id,
                 confidence_id=confidence_id,
@@ -279,7 +281,7 @@ class AlertProcessingService:
 
         # If require_approval is enabled
         if require_approval:
-            return AlertProcessingResult(
+            return TradeAlertProcessingResult(
                 action="requires_confirmation",
                 alert_id=alert_id,
                 confidence_id=confidence_id,
@@ -291,7 +293,7 @@ class AlertProcessingService:
             )
 
         # Ready to trade
-        return AlertProcessingResult(
+        return TradeAlertProcessingResult(
             action="ready_to_trade",
             alert_id=alert_id,
             confidence_id=confidence_id,

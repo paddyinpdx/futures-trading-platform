@@ -32,11 +32,11 @@ async def get_conditions(
 @router.get("/criteria")
 async def get_conditions_criteria(request: Request):
     """
-    Get the "good for trading" criteria from alert_qualification config.
+    Get the "good for trading" criteria from trade_alert_qualification config.
     Single source of truth for condition thresholds used in qualification logic.
     """
     config = request.app.state.config
-    qual_config = config.get("alert_qualification", {})
+    qual_config = config.get("trade_alert_qualification", {})
     conditions_config = qual_config.get("conditions", {})
 
     return {

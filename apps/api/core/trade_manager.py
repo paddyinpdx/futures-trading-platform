@@ -20,7 +20,7 @@ from repositories.alerts import AlertRepository
 from repositories.trades import TradeRepository
 from services.option_pricing import OptionPricingService
 from services.reporting import ReportingService
-from services.alert_processing import AlertProcessingService
+from services.alert_processing import TradeAlertProcessingService
 from services.trade_monitoring import TradeMonitoringService
 from utils.logger import log_error, log_info, log_warning
 from utils.price_provider import PriceProvider
@@ -81,8 +81,8 @@ class TradeManager:
         self.default_mode = config.get("default_mode", "runner")
         self.modes = config.get("modes", {})
 
-        # Initialize alert processing service (handles qualification pipeline)
-        self.alert_service = AlertProcessingService(db_pool, config, price_provider)
+        # Initialize trade alert processing service (handles qualification pipeline)
+        self.alert_service = TradeAlertProcessingService(db_pool, config, price_provider)
 
         # Initialize option pricing service
         self.pricing_service = OptionPricingService(db_pool, schwab_clients)
@@ -104,7 +104,7 @@ class TradeManager:
         log_info(
             f"TradeManager initialized: {data_source} pricing, {trading_mode}, "
             f"accounts={account_count}, active={self.trading_config.active_account_name}, "
-            f"default_mode={self.default_mode}, signal_qualifier=ON"
+            f"default_mode={self.default_mode}, trade_alert_qualifier=ON"
         )
 
     def _parse_time(self, time_str: str) -> time:
@@ -221,7 +221,7 @@ class TradeManager:
         return self.pricing_service.is_using_live_data()
 
     # =========================================================================
-    # Database Operations (delegated to SignalProcessingService)
+    # Database Operations (delegated to TradeAlertProcessingService)
     # =========================================================================
 
     async def store_trade_alert(self, alert: dict) -> UUID:
@@ -318,7 +318,7 @@ class TradeManager:
         return True
 
     # =========================================================================
-    # Signal Processing (delegated to SignalProcessingService)
+    # Trade Alert Processing (delegated to TradeAlertProcessingService)
     # =========================================================================
 
     async def process_trade_alert(
@@ -327,7 +327,7 @@ class TradeManager:
         """
         Process incoming trade alert and potentially open trade.
 
-        Delegates alert processing to AlertProcessingService, then handles
+        Delegates alert processing to TradeAlertProcessingService, then handles
         trade opening/pending based on the result.
 
         Args:
@@ -685,7 +685,7 @@ class TradeManager:
             "mode_config": mode_config,
             "breakeven": self.config.get("breakeven"),
             "eod_risk_close": self.config.get("eod_risk_close"),
-            "alert_qualification": self.config.get("alert_qualification", {}),
+            "trade_alert_qualification": self.config.get("trade_alert_qualification", {}),
         }
 
         import json

@@ -184,7 +184,7 @@ async def get_db_pool():
             # Initialize trade manager with all Schwab clients
             engine_config = {
                 **config.get("trading", {}),
-                "alert_qualification": config.get("alert_qualification", {}),
+                "trade_alert_qualification": config.get("trade_alert_qualification", {}),
             }
             trading_engine = TradeManager(db_pool, engine_config, schwab_clients, price_provider)
 

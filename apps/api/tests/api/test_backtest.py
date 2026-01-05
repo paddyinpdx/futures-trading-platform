@@ -111,14 +111,14 @@ class TestBacktestRunAPI:
         assert response.json() is not None
 
     @pytest.mark.asyncio
-    async def test_backtest_with_alert_qualification_override(self, client):
-        """POST backtest - with alert_qualification config override"""
+    async def test_backtest_with_trade_alert_qualification_override(self, client):
+        """POST backtest - with trade_alert_qualification config override"""
         yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
         response = await client.post(
             "backtest",
             json={
                 "date": yesterday,
-                "alert_qualification": {"min_confidence": 80},
+                "trade_alert_qualification": {"min_confidence": 80},
             },
         )
 

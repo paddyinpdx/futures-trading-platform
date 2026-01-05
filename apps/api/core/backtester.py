@@ -291,13 +291,13 @@ async def run_date_range(
 
 async def run_single_day(params: dict, db_pool, trading_engine, config: dict) -> dict:
     """
-    Backtest a single day with alternate trading/alert_qualification parameters.
+    Backtest a single day with alternate trading/trade_alert_qualification parameters.
 
     Params:
         date: Single date (YYYY-MM-DD)
         date_range: {"start": "YYYY-MM-DD", "end": "YYYY-MM-DD"}
         persist: What to save to database - "none" (default), "confidences", "trades", "all"
-        alert_qualification: Override qualification config
+        trade_alert_qualification: Override qualification config
         mode: Trading mode (scalper, runner, trailing, aggressive)
     """
     # Check if date range or single date
@@ -326,9 +326,9 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
     except ValueError:
         return {"error": f"Invalid date format: {date_str}"}
 
-    # Build signal qualifier config with overrides
-    base_qualifier_config = config.get("alert_qualification", {})
-    qualifier_override = params.get("alert_qualification", {})
+    # Build trade alert qualifier config with overrides
+    base_qualifier_config = config.get("trade_alert_qualification", {})
+    qualifier_override = params.get("trade_alert_qualification", {})
     qualifier_config = deep_merge(base_qualifier_config, qualifier_override)
 
     # Select mode
@@ -885,7 +885,7 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
         "date": date_str,
         "params": {
             "mode": mode_name,
-            "alert_qualification": qualifier_config,
+            "trade_alert_qualification": qualifier_config,
             "profit_target_pct": profit_target,
             "stop_loss_pct": stop_loss,
             "max_open_trades": max_open,

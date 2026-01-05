@@ -37,9 +37,9 @@ class BacktestRequest(BaseModel):
         default="none",
         description="What to save to database after backtest.",
     )
-    alert_qualification: Optional[dict] = Field(
+    trade_alert_qualification: Optional[dict] = Field(
         default=None,
-        description="Override alert qualification config for this backtest.",
+        description="Override trade alert qualification config for this backtest.",
     )
     mode: Optional[str] = Field(
         default=None,
