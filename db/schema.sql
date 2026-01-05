@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict LCVq9yoWsvctEv4TLOdUaVmLadYPZVs5h9Nt6LPLJb1fe1WJOMKfLvaM76TJJwH
+\restrict xKGxRnVjTf1Lqk24XJBw2inDBJ56nuGcES13fHFfcoXGTfMkpw4Agr2dskrDDz1
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -195,8 +195,6 @@ CREATE TABLE public.market_conditions (
     time_multiplier numeric(3,2),
     session_progress integer,
     source character varying(50) DEFAULT 'conditions-0dte'::character varying,
-    version character varying(20),
-    tv_alert_message text,
     CONSTRAINT check_momentum_state CHECK ((((momentum_state)::text = ANY ((ARRAY['BullAccel'::character varying, 'BullDecel'::character varying, 'BearAccel'::character varying, 'BearDecel'::character varying])::text[])) OR (momentum_state IS NULL))),
     CONSTRAINT check_opinion_score CHECK (((opinion_score >= 1.0) AND (opinion_score <= 10.0))),
     CONSTRAINT check_volatility_percentile CHECK (((volatility_percentile >= 0) AND (volatility_percentile <= 100)))
@@ -204,13 +202,6 @@ CREATE TABLE public.market_conditions (
 
 
 ALTER TABLE public.market_conditions OWNER TO keryx;
-
---
--- Name: COLUMN market_conditions.tv_alert_message; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.market_conditions.tv_alert_message IS 'Original TradingView alert message';
-
 
 --
 -- Name: option_quotes; Type: TABLE; Schema: public; Owner: keryx
@@ -454,23 +445,12 @@ CREATE TABLE public.trades (
     breakeven_mode character varying(20) DEFAULT 'option_pct'::character varying,
     spx_breakeven_price numeric(10,2),
     trade_alert_confidence_id uuid,
-    outcome character varying(20),
-    outcome_pnl_pct numeric(10,2),
-    outcome_reason text,
-    max_favorable_pnl_pct numeric(10,2),
-    max_adverse_pnl_pct numeric(10,2),
-    entry_conditions_score numeric(5,2),
-    entry_time_of_day character varying(20),
-    entry_nearest_level_distance numeric(10,2),
-    entry_gap_context jsonb,
     manual boolean DEFAULT false,
     entry_price_mode character varying(20) DEFAULT 'market'::character varying,
     limit_price numeric(10,2),
     stop_loss_option_price numeric(10,2),
     profit_target_option_price numeric(10,2),
     CONSTRAINT check_breakeven_mode CHECK (((breakeven_mode)::text = ANY ((ARRAY['option_pct'::character varying, 'spx_price'::character varying])::text[]))),
-    CONSTRAINT check_entry_time_of_day CHECK ((((entry_time_of_day)::text = ANY ((ARRAY['opening_hour'::character varying, 'doldrums'::character varying, 'power_hour'::character varying, 'normal'::character varying, 'pre_post_market'::character varying])::text[])) OR (entry_time_of_day IS NULL))),
-    CONSTRAINT check_outcome CHECK ((((outcome)::text = ANY ((ARRAY['hit_target'::character varying, 'stopped_out'::character varying, 'expired'::character varying, 'manual_close'::character varying, 'breakeven'::character varying])::text[])) OR (outcome IS NULL))),
     CONSTRAINT check_target_mode CHECK (((target_mode)::text = ANY ((ARRAY['option_pct'::character varying, 'spx_price'::character varying])::text[]))),
     CONSTRAINT trades_status_check CHECK (((status)::text = ANY ((ARRAY['open'::character varying, 'closed'::character varying, 'pending'::character varying])::text[])))
 );
@@ -479,178 +459,332 @@ CREATE TABLE public.trades (
 ALTER TABLE public.trades OWNER TO keryx;
 
 --
+-- Name: COLUMN trades.id; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.id IS 'Primary key';
+
+
+--
+-- Name: COLUMN trades.opened_at; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.opened_at IS '[Entry] Timestamp when trade was opened';
+
+
+--
+-- Name: COLUMN trades.ticker; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.ticker IS '[Setup] Underlying symbol (SPX, SPY)';
+
+
+--
+-- Name: COLUMN trades.direction; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.direction IS '[Setup] Trade direction: bullish or bearish';
+
+
+--
+-- Name: COLUMN trades.entry_price; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.entry_price IS '[Entry] SPX/underlying price at entry';
+
+
+--
+-- Name: COLUMN trades.option_type; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.option_type IS '[Setup] Option type: call or put';
+
+
+--
+-- Name: COLUMN trades.strike; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.strike IS '[Setup] Option strike price';
+
+
+--
+-- Name: COLUMN trades.entry_option_price; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.entry_option_price IS '[Entry] Option price paid at entry';
+
+
+--
+-- Name: COLUMN trades.entry_delta; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.entry_delta IS '[Entry] Option delta at entry';
+
+
+--
+-- Name: COLUMN trades.entry_time_value; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.entry_time_value IS '[Entry] Time value component at entry';
+
+
+--
 -- Name: COLUMN trades.profit_target_pct; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trades.profit_target_pct IS 'Profit target percentage (nullable - use when not using option price or SPX price targets)';
+COMMENT ON COLUMN public.trades.profit_target_pct IS '[Exit Config] Profit target as option % gain';
 
 
 --
 -- Name: COLUMN trades.stop_loss_pct; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trades.stop_loss_pct IS 'Stop loss percentage (nullable - use when not using option price or SPX price stops)';
+COMMENT ON COLUMN public.trades.stop_loss_pct IS '[Exit Config] Stop loss as option % loss';
+
+
+--
+-- Name: COLUMN trades.closed_at; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.closed_at IS '[Exit] Timestamp when trade was closed';
+
+
+--
+-- Name: COLUMN trades.exit_price; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.exit_price IS '[Exit] SPX/underlying price at exit';
+
+
+--
+-- Name: COLUMN trades.exit_option_price; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.exit_option_price IS '[Exit] Option price received at exit';
+
+
+--
+-- Name: COLUMN trades.exit_reason; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.exit_reason IS '[Exit] Why trade closed: target, stop, manual, time_decay, etc.';
+
+
+--
+-- Name: COLUMN trades.underlying_pnl; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.underlying_pnl IS '[Performance] P&L in underlying points';
+
+
+--
+-- Name: COLUMN trades.option_pnl_pct; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.option_pnl_pct IS '[Performance] P&L as option percentage';
+
+
+--
+-- Name: COLUMN trades.option_pnl_dollars; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.option_pnl_dollars IS '[Performance] P&L in dollars (per contract)';
+
+
+--
+-- Name: COLUMN trades.status; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.status IS '[Performance] Trade status: open, closed, pending';
+
+
+--
+-- Name: COLUMN trades.breakeven_triggered; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.breakeven_triggered IS '[Performance] Whether breakeven stop was activated';
+
+
+--
+-- Name: COLUMN trades.max_drawdown_pct; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.max_drawdown_pct IS '[Performance] Largest drawdown % during trade';
+
+
+--
+-- Name: COLUMN trades.tags; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.tags IS '[Identity] Comma-separated tags from signal qualification';
+
+
+--
+-- Name: COLUMN trades.peak_pnl_pct; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.peak_pnl_pct IS '[Performance] Highest P&L % reached during trade';
+
+
+--
+-- Name: COLUMN trades.management_mode; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.management_mode IS '[Exit Config] Trade management mode: scalper, runner, aggressive, etc.';
+
+
+--
+-- Name: COLUMN trades.option_symbol; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.option_symbol IS '[Setup] Full OCC option symbol';
+
+
+--
+-- Name: COLUMN trades.entry_order_id; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.entry_order_id IS '[Entry] Schwab order ID for live entry orders';
+
+
+--
+-- Name: COLUMN trades.exit_order_id; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.exit_order_id IS '[Exit] Schwab order ID for live exit orders';
+
+
+--
+-- Name: COLUMN trades.live; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.live IS '[Execution] True if real orders placed, false if simulated';
 
 
 --
 -- Name: COLUMN trades.price_source; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trades.price_source IS 'Source of option pricing data: live (Schwab API) or simulated';
+COMMENT ON COLUMN public.trades.price_source IS '[Execution] Option price source: live (Schwab) or simulated';
 
 
 --
 -- Name: COLUMN trades.schwab_account; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trades.schwab_account IS 'Account name (Demo/Brokerage/Roth IRA) used for this trade';
+COMMENT ON COLUMN public.trades.schwab_account IS '[Identity] Account name: Demo, Brokerage, Roth IRA';
 
 
 --
 -- Name: COLUMN trades.config_snapshot; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trades.config_snapshot IS 'Snapshot of trading and enrichment config at trade open time';
+COMMENT ON COLUMN public.trades.config_snapshot IS '[Identity] Trading config snapshot at trade open time';
+
+
+--
+-- Name: COLUMN trades.entry_iv; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.entry_iv IS '[Entry] Implied volatility at entry';
+
+
+--
+-- Name: COLUMN trades.entry_gamma; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.entry_gamma IS '[Entry] Option gamma at entry';
+
+
+--
+-- Name: COLUMN trades.exit_iv; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.exit_iv IS '[Exit] Implied volatility at exit';
+
+
+--
+-- Name: COLUMN trades.exit_gamma; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.exit_gamma IS '[Exit] Option gamma at exit';
 
 
 --
 -- Name: COLUMN trades.target_mode; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trades.target_mode IS 'Trade management mode: option_pct (legacy %) or spx_price (price levels)';
+COMMENT ON COLUMN public.trades.target_mode IS '[Exit Config] Target calculation: option_pct or spx_price';
 
 
 --
 -- Name: COLUMN trades.spx_profit_target; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trades.spx_profit_target IS 'SPX price profit target (only when target_mode = spx_price)';
+COMMENT ON COLUMN public.trades.spx_profit_target IS '[Exit Config] SPX price profit target';
 
 
 --
 -- Name: COLUMN trades.spx_stop_loss; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trades.spx_stop_loss IS 'SPX price stop loss (only when target_mode = spx_price)';
+COMMENT ON COLUMN public.trades.spx_stop_loss IS '[Exit Config] SPX price stop loss';
 
 
 --
 -- Name: COLUMN trades.breakeven_mode; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trades.breakeven_mode IS 'Breakeven calculation mode: option_pct or spx_price';
+COMMENT ON COLUMN public.trades.breakeven_mode IS '[Exit Config] Breakeven mode: option_pct or spx_price';
 
 
 --
 -- Name: COLUMN trades.spx_breakeven_price; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trades.spx_breakeven_price IS 'SPX price for breakeven lock (only when breakeven_mode = spx_price)';
+COMMENT ON COLUMN public.trades.spx_breakeven_price IS '[Exit Config] SPX price for breakeven lock';
 
 
 --
 -- Name: COLUMN trades.trade_alert_confidence_id; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trades.trade_alert_confidence_id IS 'FK to trade_alert_confidences - NULL for manual trades (check manual flag)';
-
-
---
--- Name: COLUMN trades.outcome; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.outcome IS 'Trade outcome: hit_target, stopped_out, expired, manual_close, breakeven';
-
-
---
--- Name: COLUMN trades.outcome_pnl_pct; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.outcome_pnl_pct IS 'Final P&L percentage at trade close';
-
-
---
--- Name: COLUMN trades.outcome_reason; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.outcome_reason IS 'Detailed explanation of why trade closed';
-
-
---
--- Name: COLUMN trades.max_favorable_pnl_pct; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.max_favorable_pnl_pct IS 'Peak P&L percentage achieved during trade (how close to target)';
-
-
---
--- Name: COLUMN trades.max_adverse_pnl_pct; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.max_adverse_pnl_pct IS 'Worst drawdown percentage during trade (how close to stop)';
-
-
---
--- Name: COLUMN trades.entry_conditions_score; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.entry_conditions_score IS 'Market conditions opinion score (1-10) at trade entry';
-
-
---
--- Name: COLUMN trades.entry_time_of_day; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.entry_time_of_day IS 'Time period classification: opening_hour, doldrums, power_hour, normal, pre_post_market';
-
-
---
--- Name: COLUMN trades.entry_nearest_level_distance; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.entry_nearest_level_distance IS 'Distance in points to nearest support/resistance level at entry';
-
-
---
--- Name: COLUMN trades.entry_gap_context; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.entry_gap_context IS 'Gap information at entry: {exists: bool, direction: str, distance: float, fill_price: float}';
+COMMENT ON COLUMN public.trades.trade_alert_confidence_id IS '[Identity] FK to trade_alert_confidences - NULL for manual trades';
 
 
 --
 -- Name: COLUMN trades.manual; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trades.manual IS 'True if trade was manually opened by user, false if triggered by alert';
+COMMENT ON COLUMN public.trades.manual IS '[Identity] True if manually opened by user, false if triggered by alert';
 
 
 --
 -- Name: COLUMN trades.entry_price_mode; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trades.entry_price_mode IS 'How order should be triggered: market (immediate), limit_spx (wait for SPX price), limit_option (wait for option price)';
+COMMENT ON COLUMN public.trades.entry_price_mode IS '[Entry] Order type: market, limit_spx, limit_option';
 
 
 --
 -- Name: COLUMN trades.limit_price; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trades.limit_price IS 'For limit orders: the SPX or option price to wait for before opening';
+COMMENT ON COLUMN public.trades.limit_price IS '[Entry] Limit price for pending orders';
 
 
 --
 -- Name: COLUMN trades.stop_loss_option_price; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trades.stop_loss_option_price IS 'Stop loss at specific option price (e.g., $6.20) - alternative to stop_loss_pct or spx_stop_loss';
+COMMENT ON COLUMN public.trades.stop_loss_option_price IS '[Exit Config] Stop loss at specific option price';
 
 
 --
 -- Name: COLUMN trades.profit_target_option_price; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trades.profit_target_option_price IS 'Profit target at specific option price - alternative to profit_target_pct or spx_profit_target';
+COMMENT ON COLUMN public.trades.profit_target_option_price IS '[Exit Config] Profit target at specific option price';
 
 
 --
@@ -1089,13 +1223,6 @@ CREATE INDEX idx_trades_account ON public.trades USING btree (schwab_account, st
 
 
 --
--- Name: idx_trades_conditions_score; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_trades_conditions_score ON public.trades USING btree (entry_conditions_score DESC) WHERE (entry_conditions_score IS NOT NULL);
-
-
---
 -- Name: idx_trades_confidence_id; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1110,31 +1237,10 @@ CREATE INDEX idx_trades_config_snapshot ON public.trades USING gin (config_snaps
 
 
 --
--- Name: idx_trades_gap_context; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_trades_gap_context ON public.trades USING gin (entry_gap_context) WHERE (entry_gap_context IS NOT NULL);
-
-
---
--- Name: idx_trades_level_distance; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_trades_level_distance ON public.trades USING btree (entry_nearest_level_distance) WHERE (entry_nearest_level_distance IS NOT NULL);
-
-
---
 -- Name: idx_trades_open; Type: INDEX; Schema: public; Owner: keryx
 --
 
 CREATE INDEX idx_trades_open ON public.trades USING btree (status, ticker) WHERE ((status)::text = 'open'::text);
-
-
---
--- Name: idx_trades_outcome; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_trades_outcome ON public.trades USING btree (outcome, closed_at DESC) WHERE (outcome IS NOT NULL);
 
 
 --
@@ -1149,13 +1255,6 @@ CREATE INDEX idx_trades_target_mode ON public.trades USING btree (target_mode, s
 --
 
 CREATE INDEX idx_trades_time ON public.trades USING btree (opened_at DESC);
-
-
---
--- Name: idx_trades_time_of_day; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_trades_time_of_day ON public.trades USING btree (entry_time_of_day, outcome) WHERE (entry_time_of_day IS NOT NULL);
 
 
 --
@@ -1199,5 +1298,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict LCVq9yoWsvctEv4TLOdUaVmLadYPZVs5h9Nt6LPLJb1fe1WJOMKfLvaM76TJJwH
+\unrestrict xKGxRnVjTf1Lqk24XJBw2inDBJ56nuGcES13fHFfcoXGTfMkpw4Agr2dskrDDz1
 

@@ -37,8 +37,7 @@ class ConditionsRepository(BaseRepository):
                 price_structure,
                 time_multiplier,
                 session_progress,
-                source,
-                version
+                source
             FROM market_conditions
             WHERE ticker = $1
             ORDER BY created_at DESC
