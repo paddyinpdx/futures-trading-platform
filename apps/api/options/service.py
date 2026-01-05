@@ -238,6 +238,8 @@ class OptionsService:
             if not self.db_pool:
                 return
             async with self.db_pool.acquire() as conn:
+                # Normalize option_type to single-char lowercase ('c' or 'p')
+                normalized_type = price.option_type.lower()[0]
                 await conn.execute(
                     """
                                    INSERT INTO option_quotes
@@ -247,7 +249,7 @@ class OptionsService:
                                    """,
                     price.timestamp,
                     price.symbol,
-                    price.option_type,
+                    normalized_type,
                     float(price.strike),
                     float(price.underlying_price),
                     float(price.bid) if price.bid else None,

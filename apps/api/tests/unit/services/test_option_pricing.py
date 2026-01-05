@@ -93,7 +93,7 @@ class TestGetHistoricalQuote:
                 quote_time, option_type, strike, underlying_price,
                 bid, ask, mid, delta, gamma, iv
             )
-            VALUES ($1, 'CALL', 6000.00, 6005.00, 3.40, 3.60, 3.50, 0.52, 0.015, 0.25)
+            VALUES ($1, 'c', 6000.00, 6005.00, 3.40, 3.60, 3.50, 0.52, 0.015, 0.25)
         """,
             timestamp,
         )
@@ -142,7 +142,7 @@ class TestGetHistoricalQuote:
                 quote_time, option_type, strike, underlying_price,
                 bid, ask, mid, delta
             )
-            VALUES ($1, 'CALL', 6000.00, 6005.00, 3.00, 4.00, 3.50, 0.50)
+            VALUES ($1, 'c', 6000.00, 6005.00, 3.00, 4.00, 3.50, 0.50)
         """,
             timestamp,
         )
@@ -168,7 +168,7 @@ class TestGetHistoricalQuote:
                 quote_time, option_type, strike, underlying_price,
                 bid, ask, mid, delta
             )
-            VALUES ($1, 'CALL', 6000.00, 6005.00, 3.00, 4.00, NULL, 0.50)
+            VALUES ($1, 'c', 6000.00, 6005.00, 3.00, 4.00, NULL, 0.50)
         """,
             timestamp,
         )
@@ -198,7 +198,7 @@ class TestGetOptionQuote:
                 quote_time, option_type, strike, underlying_price,
                 bid, ask, mid, delta
             )
-            VALUES ($1, 'CALL', 6000.00, 6005.00, 3.40, 3.60, 3.50, 0.52)
+            VALUES ($1, 'c', 6000.00, 6005.00, 3.40, 3.60, 3.50, 0.52)
         """,
             timestamp,
         )
@@ -262,14 +262,15 @@ class TestGetAtmQuote:
         service = OptionPricingService(db_pool=db)
 
         timestamp = datetime.now(pytz.UTC)
-        # Insert ATM-ish quote (delta near 0.50)
+        # Insert ATM quote at strike 6005 (ATM for underlying 6005)
+        # ATM strike is calculated as nearest 5-point increment
         await db.execute(
             """
             INSERT INTO option_quotes (
                 quote_time, option_type, strike, underlying_price,
                 bid, ask, mid, delta, gamma, iv
             )
-            VALUES ($1, 'CALL', 6000.00, 6005.00, 4.00, 4.20, 4.10, 0.51, 0.02, 0.28)
+            VALUES ($1, 'c', 6005.00, 6005.00, 4.00, 4.20, 4.10, 0.50, 0.02, 0.28)
         """,
             timestamp,
         )
@@ -284,7 +285,7 @@ class TestGetAtmQuote:
         assert quote is not None
         assert symbol is None  # Historical doesn't have symbol
         assert quote.option_type == "call"
-        assert abs(float(quote.delta) - 0.51) < 0.01
+        assert abs(float(quote.delta) - 0.50) < 0.01
 
     @pytest.mark.asyncio
     async def test_returns_live_atm_quote(self, db):

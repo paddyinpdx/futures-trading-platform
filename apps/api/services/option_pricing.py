@@ -4,7 +4,8 @@ Option Pricing Service
 Handles option quote retrieval from multiple sources:
 - Live quotes from Schwab API
 - Historical quotes from option_quotes table
-- Intrinsic value calculations
+- Historical quotes from ThetaData Terminal (lazy fetch)
+- Black-Scholes calculations (last resort fallback)
 
 Extracted from TradeManager to provide clean, testable pricing logic.
 """
@@ -15,27 +16,33 @@ from typing import Optional, Tuple
 
 import asyncpg
 
+from brokers.thetadata.client import get_theta_client
+from core.greeks_calculator import black_scholes_call, calculate_gamma, calculate_iv
 from options.types import OptionQuote
-from utils.logger import log_debug, log_error, log_warning
+from utils.logger import log_debug, log_error, log_info, log_warning
 
 
 class OptionPricingService:
     """
     Service for retrieving option quotes from various sources.
 
-    Supports three modes:
+    Supports multiple modes with fallback chain:
     1. Live: Real-time quotes from Schwab API
     2. Historical: Quotes from option_quotes database table
-    3. Fallback: Intrinsic value calculation when no data available
+    3. ThetaData: Lazy fetch from ThetaData Terminal for historical quotes
+    4. Black-Scholes: Calculated price with estimated IV (last resort)
     """
+
+    # Default IV for Black-Scholes fallback (typical 0DTE ATM IV)
+    DEFAULT_IV = 0.15  # 15%
 
     @staticmethod
     def _normalize_option_type(option_type: str) -> str:
         """
         Normalize option_type to single-char lowercase for database queries.
 
-        The option_quotes table stores 'c' and 'p', but callers may pass
-        'call', 'put', 'CALL', 'PUT', etc.
+        The option_quotes table stores 'c' or 'p' (enforced by constraint).
+        This normalizes any input format ('call', 'PUT', etc.) to 'c' or 'p'.
         """
         return option_type.lower()[0]  # 'call' -> 'c', 'PUT' -> 'p'
 
@@ -73,7 +80,12 @@ class OptionPricingService:
         self, underlying: Decimal, strike: Decimal, option_type: str, timestamp: datetime
     ) -> OptionQuote:
         """
-        Get historical option quote from option_quotes table.
+        Get historical option quote with fallback chain.
+
+        Fallback order:
+        1. option_quotes table (local DB)
+        2. ThetaData Terminal (historical API)
+        3. Black-Scholes calculation (with estimated IV)
 
         Args:
             underlying: Current SPX price
@@ -82,11 +94,29 @@ class OptionPricingService:
             timestamp: Timestamp to query (from replay)
 
         Returns:
-            OptionQuote from historical data
-
-        Raises:
-            ValueError: If no historical data found (returns fallback quote)
+            OptionQuote from historical data or calculated fallback
         """
+        # Step 1: Try option_quotes table
+        quote = await self._query_option_quotes_table(underlying, strike, option_type, timestamp)
+        if quote:
+            return quote
+
+        # Step 2: Try ThetaData Terminal
+        quote = await self._fetch_from_thetadata(underlying, strike, option_type, timestamp)
+        if quote:
+            return quote
+
+        # Step 3: Fall back to Black-Scholes calculation
+        log_warning(
+            f"No historical data found for {option_type.upper()} {strike} "
+            f"at {timestamp.isoformat()}. Using Black-Scholes fallback."
+        )
+        return await self._create_black_scholes_quote(underlying, strike, option_type, timestamp)
+
+    async def _query_option_quotes_table(
+        self, underlying: Decimal, strike: Decimal, option_type: str, timestamp: datetime
+    ) -> Optional[OptionQuote]:
+        """Query local option_quotes table for historical quote."""
         time_window = timedelta(minutes=1)
         strike_tolerance = Decimal("2.5")
 
@@ -116,26 +146,18 @@ class OptionPricingService:
         )
 
         if not quote_data:
-            log_warning(
-                f"No historical option data found for {option_type.upper()} {strike} "
-                f"at {timestamp.isoformat()}. Using intrinsic value fallback."
-            )
-            return self._create_fallback_quote(underlying, strike, option_type)
+            return None
 
         price = self._extract_price(quote_data)
         if price is None:
-            log_warning(
-                f"No valid price data (mid/bid/ask/last) for {option_type.upper()} "
-                f"{strike} at {timestamp.isoformat()}. Using intrinsic value."
-            )
-            return self._create_fallback_quote(underlying, strike, option_type)
+            return None
 
         price = Decimal(str(price))
         intrinsic = self.calc_intrinsic(underlying, strike, option_type)
         extrinsic = price - intrinsic
 
         log_debug(
-            f"Using HISTORICAL quote: {strike} {option_type} @ ${price:.2f} "
+            f"Using DB quote: {strike} {option_type} @ ${price:.2f} "
             f"(from {quote_data['timestamp'].isoformat()})"
         )
 
@@ -151,6 +173,208 @@ class OptionPricingService:
             iv=Decimal(str(quote_data["iv"])) if quote_data["iv"] else None,
             minutes_to_expiry=0,
         )
+
+    async def _fetch_from_thetadata(
+        self, underlying: Decimal, strike: Decimal, option_type: str, timestamp: datetime
+    ) -> Optional[OptionQuote]:
+        """Fetch historical quote from ThetaData Terminal."""
+        try:
+            theta_client = get_theta_client()
+
+            # Check if ThetaData Terminal is available
+            if not await theta_client.health_check():
+                log_debug("ThetaData Terminal not available, skipping")
+                return None
+
+            # For 0DTE, expiration is the same day as the timestamp
+            expiration = timestamp.date()
+            right = "C" if option_type.lower() == "call" else "P"
+
+            quote_data = await theta_client.get_quote_at_time(
+                root="SPX",
+                expiration=expiration,
+                strike=float(strike),
+                right=right,
+                target_datetime=timestamp,
+            )
+
+            if not quote_data or not quote_data.get("mid"):
+                return None
+
+            price = Decimal(str(quote_data["mid"]))
+            intrinsic = self.calc_intrinsic(underlying, strike, option_type)
+            extrinsic = price - intrinsic
+
+            log_info(
+                f"Using THETADATA quote: {strike} {option_type} @ ${price:.2f} "
+                f"(fetched for {timestamp.isoformat()})"
+            )
+
+            # ThetaData quotes don't include greeks, estimate them
+            minutes_to_expiry = self._calc_minutes_to_expiry(timestamp)
+            iv, gamma = self._estimate_greeks(
+                float(underlying), float(strike), float(price), option_type, minutes_to_expiry
+            )
+
+            return OptionQuote(
+                option_type=option_type,
+                strike=strike,
+                underlying_price=underlying,
+                price=price,
+                intrinsic=intrinsic,
+                extrinsic=extrinsic,
+                delta=self._estimate_delta(underlying, strike, option_type),
+                gamma=Decimal(str(gamma)) if gamma else None,
+                iv=Decimal(str(iv)) if iv else None,
+                minutes_to_expiry=minutes_to_expiry,
+            )
+
+        except Exception as e:
+            log_error(f"ThetaData fetch failed: {e}")
+            return None
+
+    async def _create_black_scholes_quote(
+        self, underlying: Decimal, strike: Decimal, option_type: str, timestamp: datetime
+    ) -> OptionQuote:
+        """
+        Create a quote using Black-Scholes calculation.
+
+        Uses estimated IV from recent option_quotes or default value.
+        """
+        # Try to get recent IV from database
+        estimated_iv = await self._get_estimated_iv(option_type, timestamp)
+        if not estimated_iv:
+            estimated_iv = self.DEFAULT_IV
+            log_debug(f"Using default IV: {estimated_iv:.1%}")
+
+        # Calculate time to expiry (0DTE expires at 4pm ET / 1pm PT)
+        minutes_to_expiry = self._calc_minutes_to_expiry(timestamp)
+        T = minutes_to_expiry / (365 * 24 * 60)  # Convert to years
+
+        S = float(underlying)
+        K = float(strike)
+        r = 0.0  # Risk-free rate
+
+        # Calculate price using Black-Scholes
+        if option_type.lower() == "call":
+            price = black_scholes_call(S, K, T, r, estimated_iv)
+        else:
+            # Put price via put-call parity
+            call_price = black_scholes_call(S, K, T, r, estimated_iv)
+            import math
+
+            price = call_price - S + K * math.exp(-r * T)
+
+        price = max(price, 0.01)  # Minimum price
+        price = Decimal(str(round(price, 2)))
+
+        intrinsic = self.calc_intrinsic(underlying, strike, option_type)
+        extrinsic = max(price - intrinsic, Decimal("0"))
+
+        # Calculate greeks
+        gamma = calculate_gamma(S, K, T, r, estimated_iv)
+        delta = self._estimate_delta(underlying, strike, option_type)
+
+        log_info(
+            f"Using BLACK-SCHOLES quote: {strike} {option_type} @ ${price:.2f} "
+            f"(IV={estimated_iv:.1%}, {minutes_to_expiry}min to expiry)"
+        )
+
+        return OptionQuote(
+            option_type=option_type,
+            strike=strike,
+            underlying_price=underlying,
+            price=price,
+            intrinsic=intrinsic,
+            extrinsic=extrinsic,
+            delta=delta,
+            gamma=Decimal(str(gamma)) if gamma else None,
+            iv=Decimal(str(estimated_iv)),
+            minutes_to_expiry=minutes_to_expiry,
+        )
+
+    async def _get_estimated_iv(self, option_type: str, timestamp: datetime) -> Optional[float]:
+        """Get estimated IV from recent option quotes in database."""
+        try:
+            # Look for recent ATM quotes within the last hour
+            result = await self.db.fetchrow(
+                """
+                SELECT AVG(iv) as avg_iv
+                FROM option_quotes
+                WHERE option_type = $1
+                AND quote_time >= $2
+                AND quote_time <= $3
+                AND iv IS NOT NULL
+                AND iv > 0
+                AND ABS(delta) BETWEEN 0.4 AND 0.6
+            """,
+                self._normalize_option_type(option_type),
+                timestamp - timedelta(hours=1),
+                timestamp + timedelta(hours=1),
+            )
+
+            if result and result["avg_iv"]:
+                iv = float(result["avg_iv"])
+                log_debug(f"Estimated IV from recent quotes: {iv:.1%}")
+                return iv
+
+        except Exception as e:
+            log_error(f"Failed to get estimated IV: {e}")
+
+        return None
+
+    def _calc_minutes_to_expiry(self, timestamp: datetime) -> int:
+        """Calculate minutes until 0DTE expiry (4pm ET / 1pm PT)."""
+        # SPX 0DTE expires at 4pm ET = 1pm PT = 13:00 PT
+        expiry_hour = 13  # 1pm PT
+        expiry_minute = 0
+
+        current_minutes = timestamp.hour * 60 + timestamp.minute
+        expiry_minutes = expiry_hour * 60 + expiry_minute
+
+        minutes_remaining = expiry_minutes - current_minutes
+        return max(minutes_remaining, 1)  # At least 1 minute
+
+    def _estimate_delta(self, underlying: Decimal, strike: Decimal, option_type: str) -> Decimal:
+        """Estimate delta based on moneyness (rough approximation)."""
+        moneyness = float(underlying - strike) / float(underlying)
+
+        if option_type.lower() == "call":
+            # ATM call delta ~0.50, ITM higher, OTM lower
+            if moneyness > 0.01:  # ITM
+                return Decimal("0.65")
+            elif moneyness < -0.01:  # OTM
+                return Decimal("0.35")
+            else:  # ATM
+                return Decimal("0.50")
+        else:
+            # ATM put delta ~-0.50, ITM more negative, OTM less negative
+            if moneyness < -0.01:  # ITM put
+                return Decimal("-0.65")
+            elif moneyness > 0.01:  # OTM put
+                return Decimal("-0.35")
+            else:  # ATM
+                return Decimal("-0.50")
+
+    def _estimate_greeks(
+        self,
+        underlying: float,
+        strike: float,
+        price: float,
+        option_type: str,
+        minutes_to_expiry: int,
+    ) -> tuple:
+        """Estimate IV and Gamma from price using Newton-Raphson."""
+        T = minutes_to_expiry / (365 * 24 * 60)
+        r = 0.0
+
+        iv = calculate_iv(price, underlying, strike, T, r, option_type)
+        gamma = None
+
+        if iv and iv > 0:
+            gamma = calculate_gamma(underlying, strike, T, r, iv)
+
+        return iv, gamma
 
     async def get_option_quote(
         self,
@@ -265,61 +489,17 @@ class OptionPricingService:
     async def _get_historical_atm_quote(
         self, underlying: Decimal, option_type: str, timestamp: datetime
     ) -> OptionQuote:
-        """Get ATM quote from historical option_quotes table."""
-        time_window = timedelta(minutes=1)
+        """
+        Get ATM quote from historical data with fallback chain.
 
-        quote_data = await self.db.fetchrow(
-            """
-            SELECT
-                strike, option_type, bid, ask, mid, last,
-                delta, gamma, theta, vega, iv, quote_time as timestamp
-            FROM option_quotes
-            WHERE quote_time >= $1
-            AND quote_time <= $2
-            AND option_type = $3
-            AND ABS(delta - 0.5) < 0.15
-            ORDER BY
-                ABS(EXTRACT(EPOCH FROM (quote_time - $4))) ASC,
-                ABS(delta - 0.5) ASC,
-                ABS(strike - $5) ASC
-            LIMIT 1
-        """,
-            timestamp - time_window,
-            timestamp + time_window,
-            self._normalize_option_type(option_type),
-            timestamp,
-            underlying,
-        )
+        For ATM, we calculate strike as nearest 5-point increment to underlying.
+        Then use the standard fallback chain: DB -> ThetaData -> Black-Scholes.
+        """
+        # Calculate ATM strike (nearest 5-point increment for SPX)
+        atm_strike = Decimal(str(round(float(underlying) / 5) * 5))
 
-        if not quote_data:
-            raise ValueError(
-                f"No historical ATM {option_type.upper()} found near ${underlying} "
-                f"at {timestamp.isoformat()}"
-            )
-
-        price = self._extract_price(quote_data)
-        if price is None:
-            raise ValueError(f"No valid price data for ATM {option_type.upper()}")
-
-        price = Decimal(str(price))
-        strike = Decimal(str(quote_data["strike"]))
-        intrinsic = self.calc_intrinsic(underlying, strike, option_type)
-        extrinsic = price - intrinsic
-
-        log_debug(f"Using HISTORICAL ATM quote: {strike} {option_type} @ ${price:.2f}")
-
-        return OptionQuote(
-            option_type=option_type,
-            strike=strike,
-            underlying_price=underlying,
-            price=price,
-            intrinsic=intrinsic,
-            extrinsic=extrinsic,
-            delta=Decimal(str(quote_data["delta"])) if quote_data["delta"] else Decimal("0.50"),
-            gamma=Decimal(str(quote_data["gamma"])) if quote_data["gamma"] else Decimal("0"),
-            iv=Decimal(str(quote_data["iv"])) if quote_data["iv"] else Decimal("0"),
-            minutes_to_expiry=0,
-        )
+        # Use the standard historical quote method with fallback chain
+        return await self.get_historical_quote(underlying, atm_strike, option_type, timestamp)
 
     async def _get_live_atm_quote(
         self, underlying: Decimal, direction: str, option_type: str, schwab_client
@@ -357,26 +537,6 @@ class OptionPricingService:
             raise ValueError(f"Failed to get live ATM {direction} quote: {e}")
 
         raise ValueError(f"No live ATM quote available for {direction}")
-
-    def _create_fallback_quote(
-        self, underlying: Decimal, strike: Decimal, option_type: str
-    ) -> OptionQuote:
-        """Create a fallback quote using intrinsic value."""
-        intrinsic = self.calc_intrinsic(underlying, strike, option_type)
-        price = max(intrinsic, Decimal("0.01"))
-
-        return OptionQuote(
-            option_type=option_type,
-            strike=strike,
-            underlying_price=underlying,
-            price=price,
-            intrinsic=intrinsic,
-            extrinsic=Decimal("0"),
-            delta=Decimal("0"),
-            gamma=None,
-            iv=None,
-            minutes_to_expiry=0,
-        )
 
     def _extract_price(self, quote_data: dict) -> Optional[Decimal]:
         """Extract best available price from quote data."""

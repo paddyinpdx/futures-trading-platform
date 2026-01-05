@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict CpDvxexlpPDZIEVNcluYzg6EYd0PcEQTheReiF2qQ4fmdgl5MvRVV9l76KHiryO
+\restrict Ssshvc6MAyzHjXogu7Sb5nLnTeaFmFcsnz1q5Disuq4ewf57wwiT2Vd7yhLMoAH
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -234,7 +234,8 @@ CREATE TABLE public.option_quotes (
     created_at timestamp with time zone DEFAULT now(),
     ticker character varying(20),
     volume integer,
-    source character varying(20) DEFAULT 'schwab'::character varying
+    source character varying(20) DEFAULT 'schwab'::character varying,
+    CONSTRAINT option_type_format CHECK (((option_type)::text = ANY ((ARRAY['c'::character varying, 'p'::character varying])::text[])))
 );
 
 
@@ -1306,5 +1307,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict CpDvxexlpPDZIEVNcluYzg6EYd0PcEQTheReiF2qQ4fmdgl5MvRVV9l76KHiryO
+\unrestrict Ssshvc6MAyzHjXogu7Sb5nLnTeaFmFcsnz1q5Disuq4ewf57wwiT2Vd7yhLMoAH
 
