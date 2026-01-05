@@ -114,7 +114,7 @@ class TestStoreLevelAlert:
             current_price=6045.0,
             distance=5.0,
             proximity_type="near",
-            message="Approaching PrevHigh",
+            tv_alert_message="Approaching PrevHigh",
             source="KDL",
         )
 

@@ -1,0 +1,150 @@
+"""
+TradeAlert Domain Model
+
+Represents a trade alert from TradingView indicators.
+"""
+
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+from typing import Optional
+from uuid import UUID
+
+
+@dataclass
+class TradeAlert:
+    """
+    Domain model for a trade alert.
+
+    Trade alerts are actionable signals from TradingView indicators
+    (e.g., reversal alerts, pin bar alerts).
+    """
+
+    # Primary key
+    id: UUID
+
+    # Required fields
+    created_at: datetime
+    ticker: str
+    source: str  # Indicator name/version
+    direction: str  # "bullish" or "bearish"
+    price: Decimal
+    tv_alert_message: str
+
+    # Optional fields
+    icons: Optional[str] = None
+    traded: bool = False
+
+    # Joined confidence data (optional, from trade_alert_confidences)
+    raw_score: Optional[int] = None
+    qualified_score: Optional[int] = None
+    qualification_tags: Optional[str] = None
+    confidence_id: Optional[UUID] = None
+
+    # =========================================================================
+    # State Properties
+    # =========================================================================
+
+    @property
+    def is_bullish(self) -> bool:
+        """Alert direction is bullish."""
+        return self.direction == "bullish"
+
+    @property
+    def is_bearish(self) -> bool:
+        """Alert direction is bearish."""
+        return self.direction == "bearish"
+
+    @property
+    def was_traded(self) -> bool:
+        """Alert triggered a trade."""
+        return self.traded
+
+    @property
+    def has_confidence(self) -> bool:
+        """Alert has confidence qualification data."""
+        return self.raw_score is not None
+
+    # =========================================================================
+    # Confidence Properties
+    # =========================================================================
+
+    @property
+    def confidence_adjustment(self) -> Optional[int]:
+        """
+        Difference between qualified and raw confidence.
+
+        Positive means confidence was increased, negative means decreased.
+        """
+        if self.raw_score is None or self.qualified_score is None:
+            return None
+        return self.qualified_score - self.raw_score
+
+    @property
+    def was_upgraded(self) -> bool:
+        """Signal was upgraded (qualified > raw)."""
+        adj = self.confidence_adjustment
+        return adj is not None and adj > 0
+
+    @property
+    def was_downgraded(self) -> bool:
+        """Signal was downgraded (qualified < raw)."""
+        adj = self.confidence_adjustment
+        return adj is not None and adj < 0
+
+    @property
+    def tags_list(self) -> list[str]:
+        """Qualification tags as a list."""
+        if not self.qualification_tags:
+            return []
+        return [t.strip() for t in self.qualification_tags.split(",") if t.strip()]
+
+    # =========================================================================
+    # Factory Methods
+    # =========================================================================
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "TradeAlert":
+        """
+        Create a TradeAlert from a database row dict.
+
+        Handles type conversions and optional confidence join data.
+        """
+        return cls(
+            id=data["id"],
+            created_at=data["created_at"],
+            ticker=data["ticker"],
+            source=data["source"],
+            direction=data["direction"],
+            price=Decimal(str(data["price"])),
+            tv_alert_message=data["tv_alert_message"],
+            icons=data.get("icons"),
+            traded=data.get("traded", False),
+            raw_score=data.get("raw_score"),
+            qualified_score=data.get("qualified_score"),
+            qualification_tags=data.get("tags"),
+            confidence_id=data.get("confidence_id"),
+        )
+
+    def to_dict(self) -> dict:
+        """Convert to dictionary for API responses."""
+        result = {
+            "id": str(self.id),
+            "created_at": self.created_at.isoformat(),
+            "ticker": self.ticker,
+            "source": self.source,
+            "direction": self.direction,
+            "price": float(self.price),
+            "tv_alert_message": self.tv_alert_message,
+            "icons": self.icons,
+            "traded": self.traded,
+        }
+
+        # Include confidence data if available
+        if self.has_confidence:
+            result["raw_score"] = self.raw_score
+            result["qualified_score"] = self.qualified_score
+            result["qualification_tags"] = self.tags_list
+            result["confidence_adjustment"] = self.confidence_adjustment
+
+        return result
