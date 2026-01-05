@@ -139,6 +139,14 @@ export function Trades() {
 
   const qualificationTags = selectedTrade ? formatTags(selectedTrade.tags) : null
 
+  // Calculate daily P&L summary
+  const dailySummary = historicalTrades.length > 0 ? {
+    totalPnl: historicalTrades.reduce((sum, t) => sum + (t.pnl_dollars || 0), 0),
+    wins: historicalTrades.filter(t => (t.pnl_dollars || 0) > 0).length,
+    losses: historicalTrades.filter(t => (t.pnl_dollars || 0) < 0).length,
+    trades: historicalTrades.length,
+  } : null
+
   // Helper function to render trade list
   const renderTradeList = (trades: Position[], showEmpty: boolean = true) => {
     if (trades.length === 0 && showEmpty) {
@@ -228,7 +236,27 @@ export function Trades() {
     <div className="space-y-6">
       {/* Header */}
       <div className="flex items-center justify-between">
-        <h2 className="text-3xl font-bold">Historical Trades</h2>
+        <div className="flex items-center gap-6">
+          <h2 className="text-3xl font-bold">Historical Trades</h2>
+          {dailySummary && (
+            <div className="flex items-center gap-4 text-sm">
+              <div className={cn(
+                "text-2xl font-bold",
+                dailySummary.totalPnl >= 0 ? "text-green-500" : "text-red-500"
+              )}>
+                {dailySummary.totalPnl >= 0 ? '+' : ''}{dailySummary.totalPnl.toLocaleString('en-US', { style: 'currency', currency: 'USD' })}
+              </div>
+              <div className="text-muted-foreground border-l border-border pl-4">
+                <span className="text-green-500 font-medium">{dailySummary.wins}W</span>
+                {' / '}
+                <span className="text-red-500 font-medium">{dailySummary.losses}L</span>
+                <span className="ml-2 text-xs">
+                  ({dailySummary.trades > 0 ? Math.round((dailySummary.wins / dailySummary.trades) * 100) : 0}%)
+                </span>
+              </div>
+            </div>
+          )}
+        </div>
         <div className="flex items-center gap-2">
           <label htmlFor="trade-date" className="text-sm text-muted-foreground">
             Date:

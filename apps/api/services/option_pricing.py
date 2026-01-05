@@ -29,6 +29,16 @@ class OptionPricingService:
     3. Fallback: Intrinsic value calculation when no data available
     """
 
+    @staticmethod
+    def _normalize_option_type(option_type: str) -> str:
+        """
+        Normalize option_type to single-char lowercase for database queries.
+
+        The option_quotes table stores 'c' and 'p', but callers may pass
+        'call', 'put', 'CALL', 'PUT', etc.
+        """
+        return option_type.lower()[0]  # 'call' -> 'c', 'PUT' -> 'p'
+
     def __init__(self, db_pool: asyncpg.Pool, schwab_clients: dict = None):
         """
         Initialize the pricing service.
@@ -100,7 +110,7 @@ class OptionPricingService:
             timestamp + time_window,
             strike - strike_tolerance,
             strike + strike_tolerance,
-            option_type.upper(),
+            self._normalize_option_type(option_type),
             timestamp,
             strike,
         )
@@ -276,7 +286,7 @@ class OptionPricingService:
         """,
             timestamp - time_window,
             timestamp + time_window,
-            option_type.upper(),
+            self._normalize_option_type(option_type),
             timestamp,
             underlying,
         )
