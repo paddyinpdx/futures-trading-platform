@@ -14,11 +14,12 @@ export function formatCurrency(value: number): string {
   }).format(value)
 }
 
-export function formatPercent(value: number): string {
-  const sign = value >= 0 ? '+' : ''
-  return `${sign}${value.toFixed(2)}%`
+export function formatPercent(value: number | null | undefined): string {
+  const v = value ?? 0
+  const sign = v >= 0 ? '+' : ''
+  return `${sign}${v.toFixed(2)}%`
 }
 
-export function formatPrice(value: number): string {
-  return value.toFixed(2)
+export function formatPrice(value: number | null | undefined): string {
+  return (value ?? 0).toFixed(2)
 }
