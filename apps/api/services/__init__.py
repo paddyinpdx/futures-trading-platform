@@ -12,14 +12,14 @@ Usage:
     quote = await pricing.get_atm_quote(underlying, direction)
 """
 
+from .alert_processing import AlertProcessingService
 from .option_pricing import OptionPricingService
 from .reporting import ReportingService
-from .signal_processing import SignalProcessingService
 from .trade_monitoring import TradeMonitoringService
 
 __all__ = [
+    "AlertProcessingService",
     "OptionPricingService",
     "ReportingService",
-    "SignalProcessingService",
     "TradeMonitoringService",
 ]

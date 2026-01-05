@@ -442,22 +442,32 @@ async def open_manual_trade(
         }
 
     # Open the trade immediately (market order)
-    trade = await engine.open_trade(
-        alert_id,
-        {
-            "ticker": body.ticker,
-            "direction": body.direction,
-            "price": body.price,
-        },
-        confidence_id=confidence_id,
-        account_name=body.account,
-        ticker=body.ticker,
-        target_mode=body.target_mode,
-        spx_profit_target=body.spx_profit_target,
-        spx_stop_loss=body.spx_stop_loss,
-        breakeven_mode=body.breakeven_mode,
-        spx_breakeven_price=body.spx_breakeven_price,
-    )
+    try:
+        trade = await engine.open_trade(
+            alert_id,
+            {
+                "ticker": body.ticker,
+                "direction": body.direction,
+                "price": body.price,
+            },
+            confidence_id=confidence_id,
+            account_name=body.account,
+            ticker=body.ticker,
+            target_mode=body.target_mode,
+            spx_profit_target=body.spx_profit_target,
+            spx_stop_loss=body.spx_stop_loss,
+            breakeven_mode=body.breakeven_mode,
+            spx_breakeven_price=body.spx_breakeven_price,
+        )
+    except ValueError as e:
+        # Option pricing unavailable (no live quotes, Schwab auth, etc.)
+        raise ValidationError(
+            f"Cannot open trade: {e}",
+            code="OPTION_PRICING_UNAVAILABLE",
+        )
+    except Exception as e:
+        log_error(f"Failed to open manual trade: {e}")
+        raise ServiceUnavailableError(f"Failed to open trade: {e}", code="TRADE_OPEN_FAILED")
 
     # Announce via TTS
     msg = await engine.format_trade_open_for_tts(trade)

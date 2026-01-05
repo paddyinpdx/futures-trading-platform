@@ -192,8 +192,8 @@ class TestBacktestAPI:
         # Returns 200 with result
         assert response.status_code == 200
         data = response.json()
-        # Either error message (no data), message (no trades), or valid backtest result
-        assert "error" in data or "message" in data or "summary" in data
+        # Either error message (no data), message (no trades), or valid backtest result with alerts_found
+        assert "error" in data or "message" in data or "alerts_found" in data
 
     @pytest.mark.asyncio
     async def test_backtest_available_dates(self, client):

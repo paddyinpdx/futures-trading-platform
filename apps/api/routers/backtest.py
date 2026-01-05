@@ -31,7 +31,7 @@ async def backtest_day(
     config=Depends(get_config),
 ):
     """
-    Backtest a single day or date range with alternate trading/signal_qualification parameters.
+    Backtest a single day or date range with alternate trading/alert_qualification parameters.
     """
     # Convert Pydantic model to dict for backtester
     params = {}
@@ -43,8 +43,8 @@ async def backtest_day(
             "end": body.date_range.end.isoformat(),
         }
     params["persist"] = body.persist
-    if body.signal_qualification:
-        params["signal_qualification"] = body.signal_qualification
+    if body.alert_qualification:
+        params["alert_qualification"] = body.alert_qualification
     if body.mode:
         params["mode"] = body.mode
 

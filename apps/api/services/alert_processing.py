@@ -1,7 +1,7 @@
 """
-Signal Processing Service for Keryx
+Alert Processing Service for Keryx
 
-Handles trade alert processing, signal qualification, and trade decision logic.
+Handles trade alert processing, qualification, and trade decision logic.
 Extracted from TradeManager to follow Single Responsibility Principle.
 """
 
@@ -28,8 +28,8 @@ from utils.price_provider import PriceProvider
 
 
 @dataclass
-class SignalProcessingResult:
-    """Result of signal processing - determines what action to take."""
+class AlertProcessingResult:
+    """Result of alert processing - determines what action to take."""
 
     action: str  # "skip", "ready_to_trade", "requires_confirmation"
     alert_id: Optional[UUID] = None
@@ -60,13 +60,13 @@ class SignalProcessingResult:
         return result
 
 
-class SignalProcessingService:
+class AlertProcessingService:
     """
     Processes trade alerts and determines whether to open trades.
 
     Responsibilities:
     - Store incoming trade alerts
-    - Run signal qualification pipeline
+    - Run alert qualification pipeline
     - Apply trading rules (market hours, max trades, etc.)
     - Return decision (skip, ready_to_trade, requires_confirmation)
 
@@ -80,7 +80,7 @@ class SignalProcessingService:
         price_provider: PriceProvider = None,
     ):
         """
-        Initialize signal processing service.
+        Initialize alert processing service.
 
         Args:
             db_pool: asyncpg connection pool
@@ -95,7 +95,7 @@ class SignalProcessingService:
         self.alert_repo = AlertRepository(db_pool)
         self.trade_repo = TradeRepository(db_pool)
 
-        # Price provider for signal qualification
+        # Price provider for alert qualification
         self.price_provider = price_provider
 
         # Parse times
@@ -107,7 +107,7 @@ class SignalProcessingService:
         qualifier_config = config.get("trade_alert_qualification", {})
         self.qualifier = TradeAlertQualifier(qualifier_config, self.tz)
 
-        log_info("SignalProcessingService initialized")
+        log_info("AlertProcessingService initialized")
 
     def _parse_time(self, time_str: str) -> time:
         """Parse HH:MM string to time object."""
@@ -159,7 +159,7 @@ class SignalProcessingService:
         alert: dict,
         simulation_timestamp: datetime = None,
         require_approval: bool = False,
-    ) -> SignalProcessingResult:
+    ) -> AlertProcessingResult:
         """
         Process incoming trade alert and determine action.
 
@@ -169,7 +169,7 @@ class SignalProcessingService:
             require_approval: If True, always return requires_confirmation
 
         Returns:
-            SignalProcessingResult with action and metadata
+            AlertProcessingResult with action and metadata
         """
         # Store the alert first
         timezone = self.config.get("timezone", "America/Los_Angeles")
@@ -177,7 +177,7 @@ class SignalProcessingService:
 
         # Check trading enabled
         if not self.is_trading_enabled():
-            return SignalProcessingResult(
+            return AlertProcessingResult(
                 action="skip",
                 alert_id=alert_id,
                 reason="trading_disabled",
@@ -187,7 +187,7 @@ class SignalProcessingService:
         check_time = self._get_check_time(alert, simulation_timestamp)
 
         if not self.is_market_hours(check_time):
-            return SignalProcessingResult(
+            return AlertProcessingResult(
                 action="skip",
                 alert_id=alert_id,
                 reason="outside_market_hours",
@@ -197,7 +197,7 @@ class SignalProcessingService:
         ticker = alert.get("ticker", "")
         allowed = self.config.get("allowed_tickers", [])
         if allowed and ticker not in allowed:
-            return SignalProcessingResult(
+            return AlertProcessingResult(
                 action="skip",
                 alert_id=alert_id,
                 reason=f"ticker_{ticker}_not_allowed",
@@ -211,7 +211,7 @@ class SignalProcessingService:
         qualification_result = None
 
         if raw_confidence > 0:
-            qualification_result = await self._qualify_signal(alert, raw_confidence)
+            qualification_result = await self._qualify_alert(alert, raw_confidence)
 
             # Store confidence record
             confidence_id = await self.alert_repo.store_confidence(
@@ -224,7 +224,7 @@ class SignalProcessingService:
                     f"Signal skipped: {raw_confidence} → {qualification_result.confidence}, "
                     f"reason: {qualification_result.skip_reason}"
                 )
-                return SignalProcessingResult(
+                return AlertProcessingResult(
                     action="skip",
                     alert_id=alert_id,
                     confidence_id=confidence_id,
@@ -240,12 +240,12 @@ class SignalProcessingService:
             )
 
             # Check minimum confidence threshold
-            min_confidence = self.config.get("signal_qualification", {}).get("min_confidence", 0)
+            min_confidence = self.config.get("alert_qualification", {}).get("min_confidence", 0)
             if qualified_confidence < min_confidence:
                 log_debug(
-                    f"Signal below minimum confidence: {qualified_confidence} < {min_confidence}"
+                    f"Alert below minimum confidence: {qualified_confidence} < {min_confidence}"
                 )
-                return SignalProcessingResult(
+                return AlertProcessingResult(
                     action="skip",
                     alert_id=alert_id,
                     confidence_id=confidence_id,
@@ -257,7 +257,7 @@ class SignalProcessingService:
         open_trades = await self.trade_repo.get_open_trades_by_ticker(None, True)
         max_trades = self.config.get("max_open_trades", 1)
         if len(open_trades) >= max_trades:
-            return SignalProcessingResult(
+            return AlertProcessingResult(
                 action="skip",
                 alert_id=alert_id,
                 confidence_id=confidence_id,
@@ -266,7 +266,7 @@ class SignalProcessingService:
 
         # Check if past last entry time
         if self.is_past_last_entry():
-            return SignalProcessingResult(
+            return AlertProcessingResult(
                 action="requires_confirmation",
                 alert_id=alert_id,
                 confidence_id=confidence_id,
@@ -279,7 +279,7 @@ class SignalProcessingService:
 
         # If require_approval is enabled
         if require_approval:
-            return SignalProcessingResult(
+            return AlertProcessingResult(
                 action="requires_confirmation",
                 alert_id=alert_id,
                 confidence_id=confidence_id,
@@ -291,7 +291,7 @@ class SignalProcessingService:
             )
 
         # Ready to trade
-        return SignalProcessingResult(
+        return AlertProcessingResult(
             action="ready_to_trade",
             alert_id=alert_id,
             confidence_id=confidence_id,
@@ -317,10 +317,10 @@ class SignalProcessingService:
             return simulation_timestamp.time()
         return None
 
-    async def _qualify_signal(
+    async def _qualify_alert(
         self, alert: dict, raw_confidence: int
     ) -> TradeAlertQualificationResult:
-        """Run signal through qualification pipeline."""
+        """Run alert through qualification pipeline."""
         ticker = alert.get("ticker", "SPX")
         current_price = float(alert.get("price", 0))
 

@@ -37,9 +37,9 @@ class BacktestRequest(BaseModel):
         default="none",
         description="What to save to database after backtest.",
     )
-    signal_qualification: Optional[dict] = Field(
+    alert_qualification: Optional[dict] = Field(
         default=None,
-        description="Override signal qualification config for this backtest.",
+        description="Override alert qualification config for this backtest.",
     )
     mode: Optional[str] = Field(
         default=None,

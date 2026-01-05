@@ -152,12 +152,12 @@ trading:
   announce_trades: true
   announce_report: true
 
-# Trade alert qualification rules
-# All alerts from the reversals indicator are processed through the trade alert qualifier
-trade_alert_qualification:
+# Alert qualification rules
+# All alerts from the reversals indicator are processed through the alert qualifier
+alert_qualification:
   # Minimum confidence threshold for opening trades
   # Trades with qualified_confidence below this value will be skipped
-  # Set to 0 to disable threshold (all non-blocked signals will trade)
+  # Set to 0 to disable threshold (all non-blocked alerts will trade)
   min_confidence: 65
 
   # Level Context scoring (replaces directional bias + confluence)

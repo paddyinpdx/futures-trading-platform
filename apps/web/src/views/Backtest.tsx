@@ -15,8 +15,8 @@ interface BacktestResult {
   date?: string
   date_range?: { start: string; end: string; days: number }
   params: any
-  signals_found: number
-  signals_skipped: number
+  alerts_found: number
+  alerts_skipped: number
   trades: number
   wins: number
   losses: number
@@ -31,7 +31,7 @@ interface BacktestResult {
   daily_results?: Array<{ date: string; trades: number; pnl: number; win_rate: number }>
   trade_log?: string[]
   trades_detail?: any[]
-  skipped_signals?: any[]
+  skipped_alerts?: any[]
 }
 
 // Helper function to colorize trade log entries
@@ -1245,7 +1245,7 @@ export function Backtest() {
                     <div className="text-sm text-muted-foreground">Trades</div>
                     <div className="text-2xl font-bold">{result.trades}</div>
                     <div className="text-xs text-muted-foreground">
-                      {result.signals_found} signals
+                      {result.alerts_found} alerts
                     </div>
                   </CardContent>
                 </Card>

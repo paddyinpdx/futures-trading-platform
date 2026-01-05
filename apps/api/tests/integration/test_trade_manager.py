@@ -33,7 +33,7 @@ def trading_config():
             }
         ],
         "active_account": "Demo",
-        "signal_qualification": {
+        "alert_qualification": {
             "enabled": True,
             "rules": [],
         },

@@ -207,7 +207,7 @@ async def run_date_range(
             continue
 
         all_trades.extend(result.get("trades_detail", []))
-        all_skipped.extend(result.get("skipped_signals", []))
+        all_skipped.extend(result.get("skipped_alerts", []))
 
         daily_results.append(
             {
@@ -268,8 +268,8 @@ async def run_date_range(
             "days": len(dates_to_test),
         },
         "params": params,
-        "signals_found": len(all_trades) + len(all_skipped),
-        "signals_skipped": len(all_skipped),
+        "alerts_found": len(all_trades) + len(all_skipped),
+        "alerts_skipped": len(all_skipped),
         "trades": len(all_trades),
         "wins": len(wins),
         "losses": len(losses),
@@ -285,19 +285,19 @@ async def run_date_range(
         "time_of_day_analysis": time_of_day_analysis,
         "daily_results": daily_results,
         "trades_detail": all_trades[:100],
-        "skipped_signals": all_skipped[:50],
+        "skipped_alerts": all_skipped[:50],
     }
 
 
 async def run_single_day(params: dict, db_pool, trading_engine, config: dict) -> dict:
     """
-    Backtest a single day with alternate trading/signal_qualification parameters.
+    Backtest a single day with alternate trading/alert_qualification parameters.
 
     Params:
         date: Single date (YYYY-MM-DD)
         date_range: {"start": "YYYY-MM-DD", "end": "YYYY-MM-DD"}
         persist: What to save to database - "none" (default), "confidences", "trades", "all"
-        signal_qualification: Override qualification config
+        alert_qualification: Override qualification config
         mode: Trading mode (scalper, runner, trailing, aggressive)
     """
     # Check if date range or single date
@@ -327,8 +327,8 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
         return {"error": f"Invalid date format: {date_str}"}
 
     # Build signal qualifier config with overrides
-    base_qualifier_config = config.get("signal_qualification", {})
-    qualifier_override = params.get("signal_qualification", {})
+    base_qualifier_config = config.get("alert_qualification", {})
+    qualifier_override = params.get("alert_qualification", {})
     qualifier_config = deep_merge(base_qualifier_config, qualifier_override)
 
     # Select mode
@@ -493,7 +493,7 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
     open_trades = []
     closed_trades = []
     trade_log = []
-    skipped_signals = []
+    skipped_alerts = []
     qualification_results = []
 
     # Process signals
@@ -551,7 +551,7 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
         )
 
         if qualification_result.action == "skip":
-            skipped_signals.append(
+            skipped_alerts.append(
                 {
                     "time": signal_time.isoformat(),
                     "direction": direction,
@@ -571,7 +571,7 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
         if tag_whitelist:
             has_whitelisted_tag = any(tag in tag_whitelist for tag in qualification_result.tags)
             if not has_whitelisted_tag:
-                skipped_signals.append(
+                skipped_alerts.append(
                     {
                         "time": signal_time.isoformat(),
                         "direction": direction,
@@ -594,7 +594,7 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
                 blacklisted_tags = [
                     tag for tag in qualification_result.tags if tag in tag_blacklist
                 ]
-                skipped_signals.append(
+                skipped_alerts.append(
                     {
                         "time": signal_time.isoformat(),
                         "direction": direction,
@@ -612,7 +612,7 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
         # Check minimum confidence threshold
         min_confidence = qualifier_config.get("min_confidence", 0)
         if qualification_result.confidence < min_confidence:
-            skipped_signals.append(
+            skipped_alerts.append(
                 {
                     "time": signal_time.isoformat(),
                     "direction": direction,
@@ -837,11 +837,11 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
         return {
             "date": date_str,
             "params": params,
-            "signals_found": len(signals),
-            "signals_skipped": len(skipped_signals),
+            "alerts_found": len(signals),
+            "alerts_skipped": len(skipped_alerts),
             "trades": 0,
             "message": "No trades generated",
-            "skipped_signals": skipped_signals[:20],
+            "skipped_alerts": skipped_alerts[:20],
             "trade_log": trade_log,
         }
 
@@ -885,7 +885,7 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
         "date": date_str,
         "params": {
             "mode": mode_name,
-            "signal_qualification": qualifier_config,
+            "alert_qualification": qualifier_config,
             "profit_target_pct": profit_target,
             "stop_loss_pct": stop_loss,
             "max_open_trades": max_open,
@@ -894,8 +894,8 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
         },
         "persist": persist_mode,
         "persisted": persisted,
-        "signals_found": len(signals),
-        "signals_skipped": len(skipped_signals),
+        "alerts_found": len(signals),
+        "alerts_skipped": len(skipped_alerts),
         "trades": len(closed_trades),
         "wins": len(wins),
         "losses": len(losses),
@@ -910,7 +910,7 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
         "tag_analysis": tag_stats,
         "trade_log": trade_log,
         "trades_detail": closed_trades,
-        "skipped_signals": skipped_signals[:20],
+        "skipped_alerts": skipped_alerts[:20],
     }
 
 

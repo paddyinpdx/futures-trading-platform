@@ -49,8 +49,8 @@ class TestBacktestRunAPI:
 
         assert response.status_code == 200
         data = response.json()
-        # Either error (no data), message (no trades), or valid result
-        assert "error" in data or "message" in data or "summary" in data
+        # Either error (no data), message (no trades), or valid result with alerts_found
+        assert "error" in data or "message" in data or "alerts_found" in data
 
     @pytest.mark.asyncio
     async def test_backtest_with_date(self, client):
@@ -111,14 +111,14 @@ class TestBacktestRunAPI:
         assert response.json() is not None
 
     @pytest.mark.asyncio
-    async def test_backtest_with_signal_qualification_override(self, client):
-        """POST backtest - with signal_qualification config override"""
+    async def test_backtest_with_alert_qualification_override(self, client):
+        """POST backtest - with alert_qualification config override"""
         yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
         response = await client.post(
             "backtest",
             json={
                 "date": yesterday,
-                "signal_qualification": {"min_confidence": 80},
+                "alert_qualification": {"min_confidence": 80},
             },
         )
 

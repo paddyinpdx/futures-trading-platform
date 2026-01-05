@@ -206,9 +206,9 @@ class TestSignalQualifierIntegration:
     @pytest.mark.asyncio
     async def test_min_confidence_filter_works(self):
         """
-        Signals below min_confidence should be skipped.
+        Alerts below min_confidence should be skipped.
 
-        Expected: skipped_signals count > 0 when min_confidence is set
+        Expected: skipped_alerts count > 0 when min_confidence is set
         """
         from main import backtest_day
 
@@ -225,8 +225,8 @@ class TestSignalQualifierIntegration:
 
         assert "error" not in result
 
-        # Should have some skipped signals due to low confidence
-        assert "signals_skipped" in result
+        # Should have some skipped alerts due to low confidence
+        assert "alerts_skipped" in result
         # Can't assert > 0 because it depends on the data, but field should exist
 
 

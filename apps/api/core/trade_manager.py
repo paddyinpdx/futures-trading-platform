@@ -1,7 +1,7 @@
 """
 Trade Manager for Keryx
 
-Manages simulated 0DTE option trades based on indicator signals.
+Manages simulated 0DTE option trades based on indicator alerts.
 Handles trade entry, exit logic, P&L tracking, and daily reporting.
 
 Now supports live Schwab data via options_service with simulator fallback.
@@ -20,7 +20,7 @@ from repositories.alerts import AlertRepository
 from repositories.trades import TradeRepository
 from services.option_pricing import OptionPricingService
 from services.reporting import ReportingService
-from services.signal_processing import SignalProcessingService
+from services.alert_processing import AlertProcessingService
 from services.trade_monitoring import TradeMonitoringService
 from utils.logger import log_error, log_info, log_warning
 from utils.price_provider import PriceProvider
@@ -69,7 +69,7 @@ class TradeManager:
         self.schwab_clients = schwab_clients or {}
         self.live_trading = config.get("live_trading", False)
 
-        # Price provider for signal qualification
+        # Price provider for alert qualification
         self.price_provider = price_provider
 
         # Parse times
@@ -81,8 +81,8 @@ class TradeManager:
         self.default_mode = config.get("default_mode", "runner")
         self.modes = config.get("modes", {})
 
-        # Initialize signal processing service (handles qualification pipeline)
-        self.signal_service = SignalProcessingService(db_pool, config, price_provider)
+        # Initialize alert processing service (handles qualification pipeline)
+        self.alert_service = AlertProcessingService(db_pool, config, price_provider)
 
         # Initialize option pricing service
         self.pricing_service = OptionPricingService(db_pool, schwab_clients)
@@ -225,8 +225,8 @@ class TradeManager:
     # =========================================================================
 
     async def store_trade_alert(self, alert: dict) -> UUID:
-        """Delegate to signal processing service."""
-        return await self.signal_service.store_trade_alert(alert)
+        """Delegate to alert processing service."""
+        return await self.alert_service.store_trade_alert(alert)
 
     async def store_level_alert(
         self,
@@ -240,8 +240,8 @@ class TradeManager:
         tv_alert_message: str,
         icons: str = None,
     ) -> UUID:
-        """Delegate to signal processing service."""
-        return await self.signal_service.store_level_alert(
+        """Delegate to alert processing service."""
+        return await self.alert_service.store_level_alert(
             ticker,
             source,
             level_name,
@@ -254,8 +254,8 @@ class TradeManager:
         )
 
     async def store_confidence(self, alert_id: UUID, raw_score: int, qualification_result) -> UUID:
-        """Delegate to signal processing service."""
-        return await self.signal_service.store_confidence(alert_id, raw_score, qualification_result)
+        """Delegate to alert processing service."""
+        return await self.alert_service.store_confidence(alert_id, raw_score, qualification_result)
 
     async def store_level(
         self,
@@ -266,8 +266,8 @@ class TradeManager:
         display_name: str = None,
         tv_alert_message: str = None,
     ):
-        """Delegate to signal processing service."""
-        return await self.signal_service.store_level(
+        """Delegate to alert processing service."""
+        return await self.alert_service.store_level(
             ticker, name, price, source, display_name, tv_alert_message
         )
 
@@ -280,14 +280,14 @@ class TradeManager:
         source: str = None,
         tv_alert_message: str = None,
     ):
-        """Delegate to signal processing service."""
-        return await self.signal_service.store_zone(
+        """Delegate to alert processing service."""
+        return await self.alert_service.store_zone(
             ticker, zone_type, top, bottom, source, tv_alert_message
         )
 
     async def check_zone_fills(self, ticker: str, price: float):
-        """Delegate to signal processing service."""
-        return await self.signal_service.check_zone_fills(ticker, price)
+        """Delegate to alert processing service."""
+        return await self.alert_service.check_zone_fills(ticker, price)
 
     async def store_gap(
         self,
@@ -297,14 +297,14 @@ class TradeManager:
         fill_price: float,
         tv_alert_message: str = None,
     ):
-        """Delegate to signal processing service."""
-        return await self.signal_service.store_gap(
+        """Delegate to alert processing service."""
+        return await self.alert_service.store_gap(
             ticker, distance, direction, fill_price, tv_alert_message
         )
 
     async def check_gap_fill(self, ticker: str, price: float):
-        """Delegate to signal processing service."""
-        return await self.signal_service.check_gap_fill(ticker, price)
+        """Delegate to alert processing service."""
+        return await self.alert_service.check_gap_fill(ticker, price)
 
     async def get_open_trades(self, ticker: str = None, include_live: bool = True) -> list:
         """Delegate to trade repository."""
@@ -327,7 +327,7 @@ class TradeManager:
         """
         Process incoming trade alert and potentially open trade.
 
-        Delegates signal processing to SignalProcessingService, then handles
+        Delegates alert processing to AlertProcessingService, then handles
         trade opening/pending based on the result.
 
         Args:
@@ -335,8 +335,8 @@ class TradeManager:
             simulation_timestamp: Timestamp for historical simulation (if in simulation mode)
             require_approval: If True, create pending order instead of opening immediately
         """
-        # Delegate signal processing to service
-        result = await self.signal_service.process_trade_alert(
+        # Delegate alert processing to service
+        result = await self.alert_service.process_trade_alert(
             alert, simulation_timestamp, require_approval
         )
 
@@ -405,7 +405,7 @@ class TradeManager:
             }
 
         # Unexpected action - log and return error
-        log_error(f"Unexpected signal processing action: {result.action}")
+        log_error(f"Unexpected alert processing action: {result.action}")
         return {
             "action": "error",
             "reason": f"unexpected action: {result.action}",
@@ -685,7 +685,7 @@ class TradeManager:
             "mode_config": mode_config,
             "breakeven": self.config.get("breakeven"),
             "eod_risk_close": self.config.get("eod_risk_close"),
-            "signal_qualification": self.config.get("signal_qualification", {}),
+            "alert_qualification": self.config.get("alert_qualification", {}),
         }
 
         import json
