@@ -5,7 +5,7 @@ LAYOUT_WITH_LEGEND()
 
 title Container Diagram for Keryx Trading System
 
-Person(trader, "Trader", "User who monitors signals and manages trades")
+Person(trader, "Trader", "User who monitors alerts and manages trades")
 
 System_Ext(tradingview, "TradingView", "Pine Script indicators")
 System_Ext(schwab, "Schwab API", "Quotes and order execution")
@@ -14,7 +14,7 @@ System_Ext(thetadata, "ThetaData API", "Historical options data")
 System_Boundary(keryx, "Keryx Trading System") {
     Container(web_ui, "Web UI", "React/TypeScript/Vite", "Trading dashboard with positions, alerts, zones, gaps, manual trade entry, and real-time updates")
 
-    Container(api_service, "API Service", "Python/FastAPI", "Core trading engine with signal processing, trade monitoring, option pricing, and reporting services")
+    Container(api_service, "API Service", "Python/FastAPI", "Core trading engine with trade alert processing, trade monitoring, option pricing, and reporting services")
 
     Container(ws_server, "WebSocket Server", "Python/websockets", "Real-time push notifications for alerts, price updates, and position changes")
 

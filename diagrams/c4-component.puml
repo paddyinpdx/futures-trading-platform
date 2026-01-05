@@ -18,7 +18,7 @@ Container_Boundary(api_service, "API Service") {
 
     Component(trade_manager, "Trade Manager", "Python", "Orchestrates trading: delegates to services, manages multi-account positions")
 
-    Component(signal_processing, "Signal Processing Service", "Python", "Handles alert parsing, signal qualification, and confidence scoring")
+    Component(trade_alert_processing, "Trade Alert Processing Service", "Python", "Handles trade alert qualification and confidence scoring")
 
     Component(trade_monitoring, "Trade Monitoring Service", "Python", "Monitors open trades, checks exit conditions, manages P&L calculations")
 
@@ -51,9 +51,9 @@ Container_Boundary(api_service, "API Service") {
 Rel(trader, api, "Opens manual trades, adjusts targets, closes positions", "JSON/HTTPS")
 
 ' TradingView interactions
-Rel(tradingview, api, "Sends signal webhooks", "JSON/HTTPS")
-Rel(api, signal_processing, "Routes webhook to signal processing")
-Rel(signal_processing, trade_manager, "Qualified signal with context")
+Rel(tradingview, api, "Sends alert webhooks", "JSON/HTTPS")
+Rel(api, trade_alert_processing, "Routes trade alerts to processing")
+Rel(trade_alert_processing, trade_manager, "Qualified alert with context")
 
 ' Trade Manager interactions
 Rel(trade_manager, trade_monitoring, "Delegates exit checks")
@@ -62,7 +62,7 @@ Rel(trade_manager, schwab_client, "Places orders")
 Rel(trade_manager, repositories, "Persists trades")
 
 ' Service interactions
-Rel(signal_processing, repositories, "Reads levels for qualification")
+Rel(trade_alert_processing, repositories, "Reads levels for qualification")
 Rel(trade_monitoring, option_pricing, "Gets current prices for P&L")
 Rel(trade_monitoring, repositories, "Updates trade status")
 Rel(option_pricing, schwab_client, "Fetches option chains")

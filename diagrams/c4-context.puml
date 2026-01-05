@@ -5,16 +5,16 @@ LAYOUT_WITH_LEGEND()
 
 title System Context Diagram for Keryx Trading System
 
-Person(trader, "Trader", "User who monitors signals and manages trades via web dashboard")
+Person(trader, "Trader", "User who monitors alerts and manages trades via web dashboard")
 
-System(keryx, "Keryx Trading System", "0DTE SPX/SPY options trading platform with signal qualification, multi-account support, backtesting, and voice announcements")
+System(keryx, "Keryx Trading System", "0DTE SPX/SPY options trading platform with trade alert qualification, multi-account support, backtesting, and voice announcements")
 
-System_Ext(tradingview, "TradingView", "Sends webhooks with trade signals, price alerts, and market levels from Pine Script indicators")
+System_Ext(tradingview, "TradingView", "Sends webhooks with trade alerts, level alerts, and market data from Pine Script indicators")
 System_Ext(schwab, "Schwab API", "Provides live option quotes, underlying prices, account data, and order execution")
 System_Ext(thetadata, "ThetaData API", "Historical options data for backtesting and data gap filling")
 
 Rel(trader, keryx, "Monitors positions, opens manual trades, adjusts targets, runs backtests", "HTTPS/WebSocket")
-Rel(tradingview, keryx, "Sends signals, levels, zones, gaps", "Webhook/HTTPS")
+Rel(tradingview, keryx, "Sends alerts, levels, zones, gaps", "Webhook/HTTPS")
 Rel(keryx, schwab, "Fetches quotes, places orders", "REST API")
 Rel(keryx, thetadata, "Fetches historical data", "REST API")
 
