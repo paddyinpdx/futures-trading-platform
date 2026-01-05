@@ -24,7 +24,7 @@ export function AlertCard({ alert }: AlertCardProps) {
 
   const isBullish = alert.direction === 'bullish'
   const isBearish = alert.direction === 'bearish'
-  const msg = alert.message.toLowerCase()
+  const msg = (alert.message || '').toLowerCase()
 
   // Parse qualification_details if it's a JSON string
   const qualificationDetails = alert.qualification_details
