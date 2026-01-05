@@ -6,6 +6,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { PnLDisplay } from './PnLDisplay'
 import { DirectionBadge } from './DirectionBadge'
 import { SPXTargetStopEditor } from './SPXTargetStopEditor'
+import { PriceSourceTooltip } from './PriceSourceTooltip'
 import { formatPrice } from '@/lib/utils'
 import type { Position } from '@/api/types'
 import { api } from '@/api/client'
@@ -352,12 +353,34 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
               <p className="font-medium">${formatPrice(position.strike)}</p>
             </div>
             <div>
-              <p className="text-muted-foreground">Entry</p>
-              <p className="font-medium">${formatPrice(position.entry_option_price)}</p>
+              <p className="text-muted-foreground flex items-center">
+                Entry
+                <PriceSourceTooltip
+                  source={position.entry_quote_source}
+                  price={position.entry_option_price}
+                  label="Entry"
+                />
+              </p>
+              <p className={`font-medium ${
+                position.entry_quote_source?.price_source === 'calculated' ? 'text-amber-500' : ''
+              }`}>
+                ${formatPrice(position.entry_option_price)}
+              </p>
             </div>
             <div>
-              <p className="text-muted-foreground">{isClosed ? 'Exit' : 'Current'}</p>
-              <p className="font-medium">
+              <p className="text-muted-foreground flex items-center">
+                {isClosed ? 'Exit' : 'Current'}
+                <PriceSourceTooltip
+                  source={isClosed ? position.exit_quote_source : position.current_quote_source}
+                  price={isClosed ? (position.exit_option_price ?? 0) : (position.current_option_price ?? 0)}
+                  label={isClosed ? 'Exit' : 'Current'}
+                />
+              </p>
+              <p className={`font-medium ${
+                (isClosed ? position.exit_quote_source : position.current_quote_source)?.price_source === 'calculated'
+                  ? 'text-amber-500'
+                  : ''
+              }`}>
                 ${formatPrice(isClosed ? (position.exit_option_price ?? 0) : (position.current_option_price ?? 0))}
               </p>
             </div>

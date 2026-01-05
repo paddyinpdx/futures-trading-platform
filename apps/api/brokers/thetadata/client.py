@@ -39,12 +39,18 @@ class ThetaDataClient:
         """
         Check if Theta Terminal is running and accessible.
 
+        ThetaData Terminal doesn't have a dedicated status endpoint, so we
+        check connectivity by making a lightweight request. Any response
+        (even 404) indicates the server is running.
+
         Returns:
             True if terminal is healthy
         """
         try:
-            response = await self.client.get(f"{self.base_url}/v2/system/status")
-            return response.status_code == 200
+            # Just check if we can connect - any HTTP response means it's alive
+            response = await self.client.get(f"{self.base_url}/", timeout=5.0)
+            # Even a 404 means the server is running
+            return response.status_code in (200, 404)
         except Exception as e:
             log_error(f"Theta Terminal health check failed: {e}")
             return False

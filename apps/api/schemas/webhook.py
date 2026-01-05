@@ -14,6 +14,7 @@ class WebhookPayload(BaseModel):
     """TradingView webhook payload."""
 
     message: str = Field(..., max_length=MAX_WEBHOOK_MESSAGE_LENGTH)
+    timestamp: Optional[str] = Field(None, description="Optional timestamp for historical alerts")
 
 
 class WebhookResponse(BaseModel):

@@ -89,6 +89,7 @@ class TradeRepository(BaseRepository):
                 t.profit_target_pct, t.stop_loss_pct,
                 t.stop_loss_option_price, t.profit_target_option_price,
                 t.target_mode, t.spx_profit_target, t.spx_stop_loss, t.breakeven_mode, t.spx_breakeven_price,
+                t.entry_quote_source, t.exit_quote_source,
                 c.raw_score, c.qualified_score, c.qualification_details
             FROM trades t
             LEFT JOIN trade_alert_confidences c ON t.trade_alert_confidence_id = c.id
@@ -119,6 +120,7 @@ class TradeRepository(BaseRepository):
                 t.option_pnl_pct, t.option_pnl_dollars, t.exit_reason, t.management_mode,
                 t.live, t.tags, t.manual, t.breakeven_triggered,
                 t.peak_pnl_pct, t.max_drawdown_pct, t.price_source,
+                t.entry_quote_source, t.exit_quote_source,
                 c.raw_score, c.qualified_score, c.qualification_details
             FROM trades t
             LEFT JOIN trade_alert_confidences c ON t.trade_alert_confidence_id = c.id
@@ -462,7 +464,7 @@ class TradeRepository(BaseRepository):
                 profit_target_pct, stop_loss_pct, management_mode,
                 option_symbol, entry_order_id, live, tags, price_source,
                 config_snapshot, target_mode, spx_profit_target, spx_stop_loss,
-                breakeven_mode, spx_breakeven_price, status
+                breakeven_mode, spx_breakeven_price, entry_quote_source, status
             ) VALUES (
                 $1, $2, $3, $4,
                 $5, $6, $7, $8, $9,
@@ -470,7 +472,7 @@ class TradeRepository(BaseRepository):
                 $14, $15, $16,
                 $17, $18, $19, $20, $21,
                 $22, $23, $24, $25,
-                $26, $27, 'open'
+                $26, $27, $28, 'open'
             ) RETURNING *
         """,
             trade_data.get("ticker"),
@@ -500,6 +502,7 @@ class TradeRepository(BaseRepository):
             trade_data.get("spx_stop_loss"),
             trade_data.get("breakeven_mode"),
             trade_data.get("spx_breakeven_price"),
+            trade_data.get("entry_quote_source"),  # JSONB with quote source metadata
         )
         return dict(trade) if trade else None
 
@@ -588,8 +591,9 @@ class TradeRepository(BaseRepository):
                 option_pnl_dollars = $8,
                 exit_order_id = $9,
                 max_drawdown_pct = $10,
+                exit_quote_source = $11,
                 status = 'closed'
-            WHERE id = $11
+            WHERE id = $12
             RETURNING *
         """,
             exit_data.get("exit_price"),
@@ -602,6 +606,7 @@ class TradeRepository(BaseRepository):
             exit_data.get("option_pnl_dollars"),
             exit_data.get("exit_order_id"),
             exit_data.get("max_drawdown_pct"),
+            exit_data.get("exit_quote_source"),  # JSONB with quote source metadata
             trade_id,
         )
         return dict(updated) if updated else None

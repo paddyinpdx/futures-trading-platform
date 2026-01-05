@@ -150,9 +150,10 @@ class TradeAlertProcessingService:
         current = check_time if check_time else self._current_time()
         return self.market_open <= current < self.market_close
 
-    def is_past_last_entry(self) -> bool:
+    def is_past_last_entry(self, check_time: time = None) -> bool:
         """Check if past last entry time (no new trades)."""
-        return self._current_time() >= self.last_entry_time
+        current = check_time if check_time else self._current_time()
+        return current >= self.last_entry_time
 
     async def process_trade_alert(
         self,
@@ -175,35 +176,13 @@ class TradeAlertProcessingService:
         timezone = self.config.get("timezone", "America/Los_Angeles")
         alert_id = await self.alert_repo.store_trade_alert(alert, timezone)
 
-        # Check trading enabled
-        if not self.is_trading_enabled():
-            return TradeAlertProcessingResult(
-                action="skip",
-                alert_id=alert_id,
-                reason="trading_disabled",
-            )
-
-        # Determine check time for market hours
+        # Determine check time for market hours (used by both qualification and execution)
         check_time = self._get_check_time(alert, simulation_timestamp)
 
-        if not self.is_market_hours(check_time):
-            return TradeAlertProcessingResult(
-                action="skip",
-                alert_id=alert_id,
-                reason="outside_market_hours",
-            )
-
-        # Check allowed tickers
-        ticker = alert.get("ticker", "")
-        allowed = self.config.get("allowed_tickers", [])
-        if allowed and ticker not in allowed:
-            return TradeAlertProcessingResult(
-                action="skip",
-                alert_id=alert_id,
-                reason=f"ticker_{ticker}_not_allowed",
-            )
-
-        # Process confidence qualification
+        # =======================================================================
+        # QUALIFICATION: Always qualify trade alerts with confidence > 0
+        # This creates a confidence record regardless of execution decisions
+        # =======================================================================
         raw_confidence = alert.get("confidence", 0) or 0
         confidence_id = None
         qualified_confidence = raw_confidence
@@ -213,24 +192,10 @@ class TradeAlertProcessingService:
         if raw_confidence > 0:
             qualification_result = await self._qualify_alert(alert, raw_confidence)
 
-            # Store confidence record
+            # Store confidence record (ALWAYS, regardless of execution decisions)
             confidence_id = await self.alert_repo.store_confidence(
                 alert_id, raw_confidence, qualification_result
             )
-
-            # Check if qualifier says skip
-            if qualification_result.action == "skip":
-                log_debug(
-                    f"Signal skipped: {raw_confidence} → {qualification_result.confidence}, "
-                    f"reason: {qualification_result.skip_reason}"
-                )
-                return TradeAlertProcessingResult(
-                    action="skip",
-                    alert_id=alert_id,
-                    confidence_id=confidence_id,
-                    reason=qualification_result.skip_reason,
-                    qualification_result=qualification_result,
-                )
 
             qualified_confidence = qualification_result.confidence
             qualification_tags = qualification_result.tags
@@ -239,7 +204,65 @@ class TradeAlertProcessingService:
                 f"tags: {qualification_tags}"
             )
 
-            # Check minimum confidence threshold
+        # =======================================================================
+        # EXECUTION DECISIONS: Determine whether to act on the qualified alert
+        # These checks happen AFTER qualification so we always have a record
+        # =======================================================================
+
+        # Check trading enabled
+        if not self.is_trading_enabled():
+            return TradeAlertProcessingResult(
+                action="skip",
+                alert_id=alert_id,
+                confidence_id=confidence_id,
+                reason="trading_disabled",
+                qualified_confidence=qualified_confidence,
+                qualification_tags=qualification_tags,
+                qualification_result=qualification_result,
+            )
+
+        # Check market hours
+        if not self.is_market_hours(check_time):
+            return TradeAlertProcessingResult(
+                action="skip",
+                alert_id=alert_id,
+                confidence_id=confidence_id,
+                reason="outside_market_hours",
+                qualified_confidence=qualified_confidence,
+                qualification_tags=qualification_tags,
+                qualification_result=qualification_result,
+            )
+
+        # Check allowed tickers
+        ticker = alert.get("ticker", "")
+        allowed = self.config.get("allowed_tickers", [])
+        if allowed and ticker not in allowed:
+            return TradeAlertProcessingResult(
+                action="skip",
+                alert_id=alert_id,
+                confidence_id=confidence_id,
+                reason=f"ticker_{ticker}_not_allowed",
+                qualified_confidence=qualified_confidence,
+                qualification_tags=qualification_tags,
+                qualification_result=qualification_result,
+            )
+
+        # Check if qualifier says skip (e.g., hard rejections)
+        if qualification_result and qualification_result.action == "skip":
+            log_debug(
+                f"Signal skipped: {raw_confidence} → {qualification_result.confidence}, "
+                f"reason: {qualification_result.skip_reason}"
+            )
+            return TradeAlertProcessingResult(
+                action="skip",
+                alert_id=alert_id,
+                confidence_id=confidence_id,
+                reason=qualification_result.skip_reason,
+                qualification_result=qualification_result,
+            )
+
+        # Check minimum confidence threshold
+        if raw_confidence > 0:
             min_confidence = self.config.get("trade_alert_qualification", {}).get(
                 "min_confidence", 0
             )
@@ -267,7 +290,7 @@ class TradeAlertProcessingService:
             )
 
         # Check if past last entry time
-        if self.is_past_last_entry():
+        if self.is_past_last_entry(check_time):
             return TradeAlertProcessingResult(
                 action="requires_confirmation",
                 alert_id=alert_id,
@@ -337,6 +360,20 @@ class TradeAlertProcessingService:
         if self.price_provider:
             get_price_func = self.price_provider.get_price
 
+        # Parse alert timestamp if provided (for historical alerts)
+        alert_time = None
+        if alert.get("timestamp"):
+            from dateutil import parser as dt_parser
+
+            try:
+                alert_time = dt_parser.parse(alert["timestamp"])
+                if alert_time.tzinfo is None:
+                    alert_time = self.tz.localize(alert_time)
+                else:
+                    alert_time = alert_time.astimezone(self.tz)
+            except Exception:
+                pass  # Use current time if parsing fails
+
         # Process through qualifier
         return self.qualifier.process(
             alert={
@@ -350,6 +387,7 @@ class TradeAlertProcessingService:
             market_conditions=market_conditions,
             level_ticker=level_ticker,
             get_price_func=get_price_func,
+            alert_time=alert_time,
         )
 
     # =========================================================================

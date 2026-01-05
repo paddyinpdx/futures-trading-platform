@@ -1,3 +1,25 @@
+/**
+ * Quote source metadata for price transparency.
+ * Shows where price/Greeks data came from in the waterfall:
+ * schwab -> db -> thetadata -> calculated
+ */
+export interface QuoteSourceMetadata {
+  /** Primary price source: "schwab", "db", "thetadata", "calculated", or "unknown" */
+  price_source: 'schwab' | 'db' | 'thetadata' | 'calculated' | 'unknown'
+  /** Timestamp when the quote was captured */
+  price_source_timestamp?: string
+  /** Greeks source: "live" (from broker), "stored" (from DB), "estimated" (calculated) */
+  greeks_source: 'live' | 'stored' | 'estimated' | 'unknown'
+  /** IV source: "market" (live), "stored" (from DB), "estimated" (calculated), "default" (hardcoded) */
+  iv_source: 'market' | 'stored' | 'estimated' | 'default' | 'unknown'
+  /** Fallback chain showing which sources were tried */
+  fallback_chain?: Array<{
+    source: string
+    status: 'success' | 'failed' | 'skipped'
+    reason?: string
+  }>
+}
+
 export interface Position {
   id: string
   opened_at: string
@@ -48,6 +70,10 @@ export interface Position {
   spx_stop_loss?: number | null
   breakeven_mode: 'spx_price' | 'option_pct'
   spx_breakeven_price?: number | null
+  // Quote source metadata for transparency
+  entry_quote_source?: QuoteSourceMetadata
+  exit_quote_source?: QuoteSourceMetadata
+  current_quote_source?: QuoteSourceMetadata
 }
 
 export interface PositionsPnL {

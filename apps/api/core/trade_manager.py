@@ -24,6 +24,7 @@ from services.alert_processing import TradeAlertProcessingService
 from services.trade_monitoring import TradeMonitoringService
 from utils.logger import log_error, log_info, log_warning
 from utils.price_provider import PriceProvider
+from utils.transformers import build_quote_source_metadata
 
 
 class TradeManager:
@@ -701,6 +702,8 @@ class TradeManager:
         is_manual = confidence_id is None
 
         # Create trade via repository
+        import json as json_module
+
         trade = await self.trade_repo.create_trade(
             {
                 "ticker": ticker,
@@ -734,6 +737,8 @@ class TradeManager:
                 "spx_breakeven_price": Decimal(str(spx_breakeven_price))
                 if spx_breakeven_price is not None
                 else None,
+                # Quote source metadata for transparency
+                "entry_quote_source": json_module.dumps(build_quote_source_metadata(quote)),
             }
         )
 
@@ -934,6 +939,8 @@ class TradeManager:
                 log_error(f"Failed to place live exit order: {e}")
 
         # Close trade via repository
+        import json as json_module
+
         updated = await self.trade_repo.close_trade(
             trade_id,
             {
@@ -947,6 +954,8 @@ class TradeManager:
                 "option_pnl_dollars": option_pnl_dollars,
                 "exit_order_id": exit_order_id,
                 "max_drawdown_pct": Decimal(str(max_drawdown_pct)),
+                # Quote source metadata for transparency
+                "exit_quote_source": json_module.dumps(build_quote_source_metadata(exit_quote)),
             },
         )
 

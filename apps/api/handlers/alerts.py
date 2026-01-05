@@ -327,19 +327,25 @@ async def handle_trade_alert(
     # Parse trade alert
     parsed = parse_trade_alert(message)
 
-    # Extract optional fields from payload if it's a dict (for backward compatibility)
-    # WebhookPayload only has 'message' field, so these overrides won't apply for standard payloads
-    if payload is not None and isinstance(payload, dict):
-        if payload.get("ticker"):
-            parsed["ticker"] = payload["ticker"]
-        if payload.get("direction"):
-            parsed["direction"] = payload["direction"]
-        if payload.get("confidence"):
-            parsed["confidence"] = int(payload["confidence"])
-        if payload.get("price"):
-            parsed["price"] = float(payload["price"])
-        if payload.get("timestamp"):
-            parsed["timestamp"] = payload["timestamp"]
+    # Extract optional fields from payload
+    # Handle both dict payloads (backward compatibility) and WebhookPayload Pydantic models
+    if payload is not None:
+        if isinstance(payload, dict):
+            # Dict payload - extract all optional fields
+            if payload.get("ticker"):
+                parsed["ticker"] = payload["ticker"]
+            if payload.get("direction"):
+                parsed["direction"] = payload["direction"]
+            if payload.get("confidence"):
+                parsed["confidence"] = int(payload["confidence"])
+            if payload.get("price"):
+                parsed["price"] = float(payload["price"])
+            if payload.get("timestamp"):
+                parsed["timestamp"] = payload["timestamp"]
+        else:
+            # WebhookPayload Pydantic model - extract timestamp if present
+            if hasattr(payload, "timestamp") and payload.timestamp:
+                parsed["timestamp"] = payload.timestamp
 
     if not parsed.get("price"):
         parsed["price"] = extract_price_from_message(message)

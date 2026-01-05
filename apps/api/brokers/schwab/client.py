@@ -137,7 +137,7 @@ class SchwabClient:
     # OPTIONS PRICING
     # =========================================================================
 
-    def get_underlying_price(self, symbol: str = "$SPX") -> float:
+    def get_underlying_price(self, symbol: str = "$SPX") -> Optional[float]:
         """
         Get current price of underlying (SPX, futures, etc).
 
@@ -145,7 +145,7 @@ class SchwabClient:
             symbol: Symbol to quote (e.g., $SPX, /MES, /MNQ)
 
         Returns:
-            Current price as float
+            Current price as float, or None if unavailable
         """
         self._ensure_client()
 
@@ -170,12 +170,14 @@ class SchwabClient:
                 return self._last_underlying_price
 
             logger.warning(f"Could not get price for {symbol}, response data: {data}")
-            logger.warning(f"Using cached: {self._last_underlying_price}")
-            return self._last_underlying_price or 6000.0
+            if self._last_underlying_price:
+                logger.warning(f"Using cached: {self._last_underlying_price}")
+                return self._last_underlying_price
+            return None
 
         except Exception as e:
             logger.error(f"Error fetching {symbol} price: {e}", exc_info=True)
-            return self._last_underlying_price or 6000.0
+            return self._last_underlying_price  # Returns None if no cache
 
     def get_underlying_open_price(self, symbol: str = "$SPX") -> float:
         """

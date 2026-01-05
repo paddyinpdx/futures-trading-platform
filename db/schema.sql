@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict Ssshvc6MAyzHjXogu7Sb5nLnTeaFmFcsnz1q5Disuq4ewf57wwiT2Vd7yhLMoAH
+\restrict FfT0XTPDJUkjTEWoTxc34ye0fyPYVC9QHGK7YWeeg66ZV3pWbOzXaY3nV79H9p9
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -459,6 +459,8 @@ CREATE TABLE public.trades (
     limit_price numeric(10,2),
     stop_loss_option_price numeric(10,2),
     profit_target_option_price numeric(10,2),
+    entry_quote_source jsonb,
+    exit_quote_source jsonb,
     CONSTRAINT check_breakeven_mode CHECK (((breakeven_mode)::text = ANY ((ARRAY['option_pct'::character varying, 'spx_price'::character varying])::text[]))),
     CONSTRAINT check_target_mode CHECK (((target_mode)::text = ANY ((ARRAY['option_pct'::character varying, 'spx_price'::character varying])::text[]))),
     CONSTRAINT trades_status_check CHECK (((status)::text = ANY ((ARRAY['open'::character varying, 'closed'::character varying, 'pending'::character varying])::text[])))
@@ -794,6 +796,20 @@ COMMENT ON COLUMN public.trades.stop_loss_option_price IS '[Exit Config] Stop lo
 --
 
 COMMENT ON COLUMN public.trades.profit_target_option_price IS '[Exit Config] Profit target at specific option price';
+
+
+--
+-- Name: COLUMN trades.entry_quote_source; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.entry_quote_source IS 'Metadata about entry quote source (price, Greeks, IV sources and fallback chain)';
+
+
+--
+-- Name: COLUMN trades.exit_quote_source; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.exit_quote_source IS 'Metadata about exit quote source (price, Greeks, IV sources and fallback chain)';
 
 
 --
@@ -1307,5 +1323,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict Ssshvc6MAyzHjXogu7Sb5nLnTeaFmFcsnz1q5Disuq4ewf57wwiT2Vd7yhLMoAH
+\unrestrict FfT0XTPDJUkjTEWoTxc34ye0fyPYVC9QHGK7YWeeg66ZV3pWbOzXaY3nV79H9p9
 

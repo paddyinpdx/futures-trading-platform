@@ -15,6 +15,7 @@ from decimal import Decimal
 from typing import Optional, Tuple
 
 import asyncpg
+import pytz
 
 from brokers.thetadata.client import get_theta_client
 from core.greeks_calculator import black_scholes_call, calculate_gamma, calculate_iv
@@ -96,13 +97,19 @@ class OptionPricingService:
         Returns:
             OptionQuote from historical data or calculated fallback
         """
+        fallback_chain = []
+
         # Step 1: Try option_quotes table
         quote = await self._query_option_quotes_table(underlying, strike, option_type, timestamp)
         if quote:
+            quote.fallback_chain = [{"source": "db", "status": "success"}]
             return quote
+        fallback_chain.append({"source": "db", "status": "failed", "reason": "no data"})
 
         # Step 2: Try ThetaData Terminal
-        quote = await self._fetch_from_thetadata(underlying, strike, option_type, timestamp)
+        quote = await self._fetch_from_thetadata(
+            underlying, strike, option_type, timestamp, fallback_chain
+        )
         if quote:
             return quote
 
@@ -111,7 +118,9 @@ class OptionPricingService:
             f"No historical data found for {option_type.upper()} {strike} "
             f"at {timestamp.isoformat()}. Using Black-Scholes fallback."
         )
-        return await self._create_black_scholes_quote(underlying, strike, option_type, timestamp)
+        return await self._create_black_scholes_quote(
+            underlying, strike, option_type, timestamp, fallback_chain
+        )
 
     async def _query_option_quotes_table(
         self, underlying: Decimal, strike: Decimal, option_type: str, timestamp: datetime
@@ -161,6 +170,10 @@ class OptionPricingService:
             f"(from {quote_data['timestamp'].isoformat()})"
         )
 
+        # Determine greeks/IV source based on what's available in DB
+        has_greeks = quote_data["delta"] is not None
+        has_iv = quote_data["iv"] is not None
+
         return OptionQuote(
             option_type=option_type,
             strike=Decimal(str(quote_data["strike"])),
@@ -172,18 +185,34 @@ class OptionPricingService:
             gamma=Decimal(str(quote_data["gamma"])) if quote_data["gamma"] else None,
             iv=Decimal(str(quote_data["iv"])) if quote_data["iv"] else None,
             minutes_to_expiry=0,
+            # Source metadata
+            source="db",
+            source_timestamp=quote_data["timestamp"],
+            greeks_source="stored" if has_greeks else "unknown",
+            iv_source="stored" if has_iv else "unknown",
         )
 
     async def _fetch_from_thetadata(
-        self, underlying: Decimal, strike: Decimal, option_type: str, timestamp: datetime
+        self,
+        underlying: Decimal,
+        strike: Decimal,
+        option_type: str,
+        timestamp: datetime,
+        fallback_chain: list = None,
     ) -> Optional[OptionQuote]:
         """Fetch historical quote from ThetaData Terminal."""
+        if fallback_chain is None:
+            fallback_chain = []
+
         try:
             theta_client = get_theta_client()
 
             # Check if ThetaData Terminal is available
             if not await theta_client.health_check():
                 log_debug("ThetaData Terminal not available, skipping")
+                fallback_chain.append(
+                    {"source": "thetadata", "status": "failed", "reason": "service unavailable"}
+                )
                 return None
 
             # For 0DTE, expiration is the same day as the timestamp
@@ -199,6 +228,9 @@ class OptionPricingService:
             )
 
             if not quote_data or not quote_data.get("mid"):
+                fallback_chain.append(
+                    {"source": "thetadata", "status": "failed", "reason": "no data"}
+                )
                 return None
 
             price = Decimal(str(quote_data["mid"]))
@@ -216,6 +248,9 @@ class OptionPricingService:
                 float(underlying), float(strike), float(price), option_type, minutes_to_expiry
             )
 
+            # Build fallback chain showing success at ThetaData
+            fallback_chain.append({"source": "thetadata", "status": "success"})
+
             return OptionQuote(
                 option_type=option_type,
                 strike=strike,
@@ -227,24 +262,41 @@ class OptionPricingService:
                 gamma=Decimal(str(gamma)) if gamma else None,
                 iv=Decimal(str(iv)) if iv else None,
                 minutes_to_expiry=minutes_to_expiry,
+                # Source metadata - price from ThetaData, Greeks estimated
+                source="thetadata",
+                source_timestamp=timestamp,
+                greeks_source="estimated",
+                iv_source="estimated",
+                fallback_chain=fallback_chain,
             )
 
         except Exception as e:
             log_error(f"ThetaData fetch failed: {e}")
+            fallback_chain.append({"source": "thetadata", "status": "failed", "reason": str(e)})
             return None
 
     async def _create_black_scholes_quote(
-        self, underlying: Decimal, strike: Decimal, option_type: str, timestamp: datetime
+        self,
+        underlying: Decimal,
+        strike: Decimal,
+        option_type: str,
+        timestamp: datetime,
+        fallback_chain: list = None,
     ) -> OptionQuote:
         """
         Create a quote using Black-Scholes calculation.
 
         Uses estimated IV from recent option_quotes or default value.
         """
+        if fallback_chain is None:
+            fallback_chain = []
+
         # Try to get recent IV from database
         estimated_iv = await self._get_estimated_iv(option_type, timestamp)
+        iv_source = "estimated"  # IV came from recent quotes in DB
         if not estimated_iv:
             estimated_iv = self.DEFAULT_IV
+            iv_source = "default"  # Using hardcoded default
             log_debug(f"Using default IV: {estimated_iv:.1%}")
 
         # Calculate time to expiry (0DTE expires at 4pm ET / 1pm PT)
@@ -280,6 +332,9 @@ class OptionPricingService:
             f"(IV={estimated_iv:.1%}, {minutes_to_expiry}min to expiry)"
         )
 
+        # Complete the fallback chain
+        fallback_chain.append({"source": "calculated", "status": "success"})
+
         return OptionQuote(
             option_type=option_type,
             strike=strike,
@@ -291,6 +346,12 @@ class OptionPricingService:
             gamma=Decimal(str(gamma)) if gamma else None,
             iv=Decimal(str(estimated_iv)),
             minutes_to_expiry=minutes_to_expiry,
+            # Source metadata - everything is calculated/estimated
+            source="calculated",
+            source_timestamp=datetime.now(pytz.UTC),
+            greeks_source="estimated",
+            iv_source=iv_source,
+            fallback_chain=fallback_chain,
         )
 
     async def _get_estimated_iv(self, option_type: str, timestamp: datetime) -> Optional[float]:
@@ -432,6 +493,12 @@ class OptionPricingService:
                         gamma=Decimal(str(quote.gamma)) if quote.gamma else None,
                         iv=Decimal(str(quote.iv)) if quote.iv else None,
                         minutes_to_expiry=0,
+                        # Source metadata - all live from Schwab
+                        source="schwab",
+                        source_timestamp=datetime.now(pytz.UTC),
+                        greeks_source="live",
+                        iv_source="market",
+                        fallback_chain=[{"source": "schwab", "status": "success"}],
                     )
             except Exception as e:
                 log_error(f"Live quote failed: {e}")
@@ -528,6 +595,12 @@ class OptionPricingService:
                     gamma=Decimal(str(quote.gamma)) if quote.gamma else Decimal("0"),
                     iv=Decimal(str(quote.iv)) if quote.iv else Decimal("0"),
                     minutes_to_expiry=0,
+                    # Source metadata - all live from Schwab
+                    source="schwab",
+                    source_timestamp=datetime.now(pytz.UTC),
+                    greeks_source="live",
+                    iv_source="market",
+                    fallback_chain=[{"source": "schwab", "status": "success"}],
                 )
 
                 return opt_quote, symbol

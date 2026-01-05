@@ -19,6 +19,22 @@ from core.exit_checker import check_exit_conditions
 from core.pnl_calculator import calculate_pnl
 from core.trade_alert_qualifier import TradeAlertQualifier, map_ticker_for_levels
 from utils.logger import log_info
+from utils.transformers import build_quote_source_metadata
+
+
+def _extract_confidence_from_message(message: str) -> int | None:
+    """Extract confidence from alert message if present."""
+    if not message:
+        return None
+    # Try "(XX%)" format first (e.g., "Pinbar (78%)")
+    pct_match = re.search(r"\((\d+)%\)", message)
+    if pct_match:
+        return int(pct_match.group(1))
+    # Try "confidence: XX" format
+    conf_match = re.search(r"confidence[:\s]+(\d+)", message.lower())
+    if conf_match:
+        return int(conf_match.group(1))
+    return None
 
 
 def deep_merge(base: dict, override: dict) -> dict:
@@ -372,11 +388,11 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
     if custom_signals_csv:
         signals = _parse_custom_signals(custom_signals_csv, backtest_date, tz)
     else:
-        signals = await db_pool.fetch(
+        raw_signals = await db_pool.fetch(
             """
             SELECT a.id, a.ticker, a.direction, a.price,
                    a.source, a.tv_alert_message, a.created_at as timestamp,
-                   COALESCE(c.raw_score, 50) as confidence
+                   c.raw_score as stored_confidence
             FROM trade_alerts a
             LEFT JOIN trade_alert_confidences c ON c.alert_id = a.id
             WHERE a.ticker = 'SPX'
@@ -387,6 +403,18 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
             str(tz),
             backtest_date,
         )
+
+        # Convert to dicts and extract confidence from message if not stored
+        signals = []
+        for row in raw_signals:
+            signal = dict(row)
+            # Use stored confidence if available, otherwise parse from message
+            if signal.get("stored_confidence") is not None:
+                signal["confidence"] = signal["stored_confidence"]
+            else:
+                parsed_conf = _extract_confidence_from_message(signal.get("tv_alert_message"))
+                signal["confidence"] = parsed_conf if parsed_conf else 50
+            signals.append(signal)
 
     # Load price snapshots
     prices = await db_pool.fetch(
@@ -679,6 +707,7 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
             "entry_gamma": float(entry_quote.gamma)
             if hasattr(entry_quote, "gamma") and entry_quote.gamma
             else None,
+            "entry_quote_source": build_quote_source_metadata(entry_quote),
             "original_confidence": qualification_result.original_confidence,
             "qualified_confidence": qualification_result.confidence,
             "stop_loss_pct": qualification_result.stop_loss_pct,
@@ -1104,8 +1133,9 @@ async def _persist_trades(
                 option_pnl_pct, option_pnl_dollars,
                 opened_at, closed_at,
                 profit_target_pct, stop_loss_pct, management_mode,
-                status, tags, price_source
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
+                status, tags, price_source,
+                entry_quote_source, exit_quote_source
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
         """,
             trade_alert_confidence_id,
             "SPX",
@@ -1133,6 +1163,8 @@ async def _persist_trades(
             "closed",
             json.dumps(trade.get("tags", [])),
             "backtest",
+            json.dumps(trade.get("entry_quote_source")),
+            json.dumps(trade.get("exit_quote_source")),
         )
         count += 1
 

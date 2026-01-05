@@ -28,6 +28,7 @@ from utils.prices import (
     get_ticker_price,
 )
 from utils.transformers import (
+    build_quote_source_metadata,
     transform_base_trade_fields,
     transform_closed_position,
     transform_history_position,
@@ -134,6 +135,11 @@ async def get_open_positions(
         position["current_gamma"] = current_gamma
         position["exit_iv"] = None
         position["exit_gamma"] = None
+
+        # Quote source metadata
+        position["current_quote_source"] = build_quote_source_metadata(quote)
+        position["entry_quote_source"] = trade.get("entry_quote_source")
+        position["exit_quote_source"] = None  # Open positions don't have exit
 
         # Calculated P&L fields
         position["pnl_pct"] = round(pnl_pct)

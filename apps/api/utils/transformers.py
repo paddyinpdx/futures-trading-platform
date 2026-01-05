@@ -5,7 +5,27 @@ Transforms database trade records to API response format with consistent
 field handling and null-safe conversions.
 """
 
+import json
 from typing import Any, Optional
+
+
+def safe_jsonb(value: Any) -> Optional[dict]:
+    """
+    Safely parse JSONB value from database.
+
+    asyncpg returns JSONB as strings by default (without codec registration).
+    This helper handles both string and dict inputs.
+    """
+    if value is None:
+        return None
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except (json.JSONDecodeError, TypeError):
+            return None
+    return None
 
 
 def safe_float(value: Any) -> Optional[float]:
@@ -98,6 +118,8 @@ def transform_base_trade_fields(trade: dict) -> dict:
         "qualified_confidence": safe_int(trade.get("qualified_score")),
         "qualification_details": trade.get("qualification_details"),
         "price_source": trade.get("price_source", "live"),
+        # Quote source metadata (JSONB from database)
+        "entry_quote_source": safe_jsonb(trade.get("entry_quote_source")),
     }
 
 
@@ -110,6 +132,8 @@ def transform_exit_fields(trade: dict) -> dict:
         "exit_iv": safe_float(trade.get("exit_iv")),
         "exit_gamma": safe_float(trade.get("exit_gamma")),
         "exit_reason": trade.get("exit_reason", ""),
+        # Quote source metadata (JSONB from database)
+        "exit_quote_source": safe_jsonb(trade.get("exit_quote_source")),
     }
 
 
@@ -191,3 +215,27 @@ def transform_history_position(
     result["max_drawdown_dollars"] = round(max_drawdown_dollars, 2)
 
     return result
+
+
+def build_quote_source_metadata(quote) -> Optional[dict]:
+    """
+    Build source metadata dict from an OptionQuote for API response.
+
+    Args:
+        quote: OptionQuote object with source metadata fields
+
+    Returns:
+        Dict with source metadata, or None if quote is None
+    """
+    if quote is None:
+        return None
+
+    return {
+        "price_source": getattr(quote, "source", "unknown"),
+        "price_source_timestamp": (
+            quote.source_timestamp.isoformat() if getattr(quote, "source_timestamp", None) else None
+        ),
+        "greeks_source": getattr(quote, "greeks_source", "unknown"),
+        "iv_source": getattr(quote, "iv_source", "unknown"),
+        "fallback_chain": getattr(quote, "fallback_chain", None),
+    }
