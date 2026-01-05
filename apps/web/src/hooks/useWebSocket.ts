@@ -85,12 +85,18 @@ export function useWebSocket() {
         console.log('[App] Positions snapshot received')
         // Update all position data from snapshot
         const positionsStore = usePositionsStore.getState()
-        positionsStore.setOpenPositions(data.open_positions)
-        positionsStore.setClosedPositions(data.closed_positions)
+        if (data.open_positions) {
+          positionsStore.setOpenPositions(data.open_positions)
+        }
+        if (data.closed_positions) {
+          positionsStore.setClosedPositions(data.closed_positions)
+        }
         if (data.pending_orders) {
           positionsStore.setPendingOrders(data.pending_orders)
         }
-        positionsStore.setSummary(data.summary)
+        if (data.summary) {
+          positionsStore.setSummary(data.summary)
+        }
 
         // Update system store with prices
         if (data.current_price) {

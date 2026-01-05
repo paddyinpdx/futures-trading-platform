@@ -31,7 +31,7 @@ class LevelRepository(BaseRepository):
                 display_name,
                 price,
                 source,
-                created_at
+                created_at AS timestamp
             FROM levels
             WHERE ticker = $1
             ORDER BY name, created_at DESC
@@ -52,7 +52,7 @@ class LevelRepository(BaseRepository):
         ticker = self.normalize_ticker(ticker)
 
         query = """
-            SELECT name, display_name, price, source, created_at
+            SELECT name, display_name, price, source, created_at AS timestamp
             FROM levels
             WHERE ticker = $1 AND name = $2
             ORDER BY created_at DESC
@@ -84,7 +84,7 @@ class LevelRepository(BaseRepository):
                     display_name,
                     price,
                     source,
-                    created_at
+                    created_at AS timestamp
                 FROM levels
                 WHERE ticker = $1
                 ORDER BY name, created_at DESC

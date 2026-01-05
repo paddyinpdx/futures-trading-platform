@@ -27,7 +27,7 @@ class ConditionsRepository(BaseRepository):
             SELECT
                 id,
                 ticker,
-                created_at,
+                created_at AS timestamp,
                 opinion_score,
                 overextension,
                 momentum_state,

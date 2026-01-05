@@ -38,6 +38,32 @@ def safe_round(value: Any, decimals: int = 0) -> Optional[float]:
         return None
 
 
+def format_tags(tags: Any) -> str:
+    """
+    Convert tags to comma-separated string for frontend compatibility.
+
+    Tags in DB are stored as JSON array strings like '["tag1", "tag2"]'.
+    Frontend expects comma-separated strings like 'tag1,tag2'.
+    """
+    if not tags:
+        return ""
+    if isinstance(tags, str):
+        # Try to parse as JSON array
+        try:
+            import json
+
+            parsed = json.loads(tags)
+            if isinstance(parsed, list):
+                return ",".join(str(t) for t in parsed)
+        except (json.JSONDecodeError, TypeError):
+            pass
+        # Already a string, return as-is
+        return tags
+    if isinstance(tags, list):
+        return ",".join(str(t) for t in tags)
+    return str(tags)
+
+
 def get_direction(trade: dict) -> str:
     """Get trade direction, deriving from option_type if not present."""
     if trade.get("direction"):
@@ -65,8 +91,8 @@ def transform_base_trade_fields(trade: dict) -> dict:
         "entry_gamma": safe_float(trade.get("entry_gamma")),
         "breakeven_triggered": trade.get("breakeven_triggered", False),
         "management_mode": trade.get("management_mode"),
-        "live": trade.get("live", False),
-        "tags": trade.get("tags", ""),
+        "is_live": trade.get("live", False),
+        "tags": format_tags(trade.get("tags")),
         "manual": trade.get("manual", False),
         "raw_confidence": safe_int(trade.get("raw_score")),
         "qualified_confidence": safe_int(trade.get("qualified_score")),

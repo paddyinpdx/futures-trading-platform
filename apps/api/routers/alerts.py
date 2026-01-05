@@ -24,6 +24,9 @@ def _format_trade_alert(alert: dict) -> dict:
     # Map 'traded' to 'has_trade' for frontend compatibility
     if "traded" in alert_dict:
         alert_dict["has_trade"] = alert_dict.pop("traded")
+    # Map tv_alert_message to message for frontend compatibility
+    if "tv_alert_message" in alert_dict:
+        alert_dict["message"] = alert_dict.pop("tv_alert_message")
     alert_dict["alert_type"] = "trade"
     return alert_dict
 
@@ -32,6 +35,9 @@ def _format_level_alert(alert: dict) -> dict:
     """Format a level alert for frontend compatibility."""
     alert_dict = dict(alert)
     alert_dict["alert_type"] = "level"
+    # Map tv_alert_message to message for frontend compatibility
+    if "tv_alert_message" in alert_dict:
+        alert_dict["message"] = alert_dict.pop("tv_alert_message")
     return alert_dict
 
 

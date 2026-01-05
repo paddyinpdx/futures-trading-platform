@@ -337,7 +337,7 @@ class SignalProcessingService:
 
         # Process through qualifier
         return self.qualifier.process(
-            signal={
+            alert={
                 "direction": alert.get("direction"),
                 "confidence": raw_confidence,
                 "price": current_price,

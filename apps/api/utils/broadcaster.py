@@ -16,6 +16,7 @@ from websockets import WebSocketServerProtocol
 
 from core.pnl_calculator import calculate_pnl
 from utils.prices import get_current_spx_price
+from utils.transformers import format_tags
 
 # Active WebSocket connections
 _active_websockets: Set[WebSocketServerProtocol] = set()
@@ -298,8 +299,8 @@ async def broadcast_positions_snapshot(db_pool, trading_engine) -> None:
                     else None,
                     "breakeven_triggered": trade.get("breakeven_triggered", False),
                     "management_mode": trade.get("management_mode"),
-                    "live": trade.get("live", False),
-                    "tags": trade.get("tags", ""),
+                    "is_live": trade.get("live", False),
+                    "tags": format_tags(trade.get("tags")),
                     "manual": trade.get("manual", False),
                     "raw_confidence": int(trade.get("raw_score"))
                     if trade.get("raw_score") is not None

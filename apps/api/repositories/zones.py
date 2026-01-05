@@ -46,7 +46,7 @@ class ZoneRepository(BaseRepository):
                 name as direction,
                 top_price as top,
                 bottom_price as bottom,
-                created_at,
+                created_at AS timestamp,
                 'zones' as source
             FROM zones
             WHERE {where_clause}
@@ -74,7 +74,7 @@ class ZoneRepository(BaseRepository):
                 name as direction,
                 top_price as top,
                 bottom_price as bottom,
-                created_at
+                created_at AS timestamp
             FROM zones
             WHERE ticker = $1
               AND invalidated_at IS NULL
