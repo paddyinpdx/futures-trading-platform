@@ -398,6 +398,14 @@ async def handle_trade_alert(
                     # Log but don't store alerts with unknown source (likely manual TV alerts)
                     log_info(f"Skipping storage for alert with unknown source: {message}", "ℹ️")
                     trade_result = {"action": "skipped", "reason": "unknown source (not stored)"}
+                elif source.upper() in ("REV", "REVM"):
+                    # REV/REVM are reversal trade signals - if they got here, they're malformed
+                    # (missing direction, price, or confidence). Don't store as level alerts.
+                    log_info(
+                        f"Skipping malformed reversal alert (missing required fields): {message}",
+                        "⚠️",
+                    )
+                    trade_result = {"action": "skipped", "reason": "malformed reversal alert"}
                 else:
                     # Store informational alert to level_alerts
                     # Extract level name from message (e.g., "Golden Cross", "Death Cross", "Settlement", etc.)
