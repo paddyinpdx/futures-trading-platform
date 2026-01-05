@@ -132,8 +132,8 @@ export function Alerts() {
   const tradeableAlerts = alerts.filter((alert) =>
     // Include alerts that went through qualification (have raw_score)
     (alert.raw_score != null && alert.raw_score > 0) ||
-    // Also include trade alerts with raw_confidence (e.g., REVM alerts submitted outside market hours)
-    (alert.raw_confidence != null && alert.raw_confidence > 0 && alert.alert_type === 'trade')
+    // Also include trade alerts with confidence (e.g., REVM alerts submitted outside market hours)
+    (alert.confidence != null && alert.confidence > 0 && alert.alert_type === 'trade')
   )
   const levelAlerts = alerts.filter((alert) =>
     alert.alert_type === 'level'

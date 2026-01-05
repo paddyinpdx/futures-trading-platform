@@ -7,7 +7,7 @@ export interface Alert {
   direction: 'bullish' | 'bearish' | null
   confidence: number | null  // Legacy field, deprecated
   price: number | null
-  alert_type: 'signal' | 'level' | 'zone' | 'price'
+  alert_type: 'trade' | 'level' | 'zone' | 'price'
   icons?: string
   // New confidence tracking fields
   raw_score?: number | null
