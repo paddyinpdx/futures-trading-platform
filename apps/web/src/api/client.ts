@@ -353,12 +353,12 @@ class KeryxAPI {
   }
 
   async getReport(date?: string): Promise<DailyReport> {
-    const path = date ? `/report?report_date=${date}` : '/report'
+    const path = date ? `/reports/daily?report_date=${date}` : '/reports/daily'
     return this.request(path)
   }
 
   async triggerEOD(): Promise<DailyReport> {
-    return this.request('/eod', { method: 'POST' })
+    return this.request('/reports/eod', { method: 'POST' })
   }
 
   // Backtest
