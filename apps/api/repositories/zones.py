@@ -30,25 +30,14 @@ class ZoneRepository(BaseRepository):
         """
         ticker = self.normalize_ticker(ticker)
 
-        # Build WHERE clause dynamically
+        # Build WHERE clause with date range
         where_conditions = ["ticker = $1", "invalidated_at IS NULL"]
         params = [ticker]
-        param_idx = 2
-
-        if start_date:
-            where_conditions.append(
-                f"DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= ${param_idx}"
-            )
-            params.append(start_date)
-            param_idx += 1
-
-        if end_date:
-            where_conditions.append(
-                f"DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= ${param_idx}"
-            )
-            params.append(end_date)
-            param_idx += 1
-
+        date_conditions, date_params, _ = self.build_date_range_conditions(
+            "created_at", start_date, end_date, param_idx=2
+        )
+        where_conditions.extend(date_conditions)
+        params.extend(date_params)
         where_clause = " AND ".join(where_conditions)
 
         query = f"""

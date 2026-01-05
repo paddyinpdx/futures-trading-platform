@@ -190,8 +190,8 @@ class TestFormatTradeOpenForTts:
         alert_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, confidence, price, tv_alert_message)
-            VALUES ($1, 'SPX', 'REV', 'bullish', 75, 6000.00, 'test')
+            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message)
+            VALUES ($1, 'SPX', 'REV', 'bullish', 6000.00, 'test')
         """,
             alert_id,
         )
@@ -211,7 +211,7 @@ class TestFormatTradeOpenForTts:
             "strike": Decimal("6000"),
             "entry_option_price": Decimal("3.50"),
             "management_mode": "runner",
-            "confidence_id": confidence_id,
+            "trade_alert_confidence_id": confidence_id,
         }
 
         result = await service.format_trade_open_for_tts(trade)

@@ -152,7 +152,7 @@ CREATE TABLE IF NOT EXISTS underlying_prices (
 -- Option quotes table
 CREATE TABLE IF NOT EXISTS option_quotes (
     id SERIAL PRIMARY KEY,
-    "timestamp" TIMESTAMPTZ NOT NULL,
+    quote_time TIMESTAMPTZ NOT NULL,
     symbol VARCHAR(50),
     option_type VARCHAR(4) NOT NULL,
     strike NUMERIC(10,2) NOT NULL,

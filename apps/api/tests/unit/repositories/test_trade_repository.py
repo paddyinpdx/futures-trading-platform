@@ -60,7 +60,8 @@ async def db_with_trades(db):
         pending_id,
     )
 
-    # Insert closed trades
+    # Insert closed trades - use explicit today timestamps to avoid midnight boundary issues
+    today_start = datetime.now(pytz.UTC).replace(hour=0, minute=0, second=0, microsecond=0)
     closed1_id = uuid4()
     closed2_id = uuid4()
     await db.execute(
@@ -72,9 +73,11 @@ async def db_with_trades(db):
         )
         VALUES ($1, 'SPX', 'Demo', 'bullish', 'call', 5980.00,
                 5975.00, 3.00, 6010.00, 4.50,
-                'closed', NOW() - INTERVAL '2 hours', NOW() - INTERVAL '1 hour', 50.0, 150.0, 'target')
+                'closed', $2, $3, 50.0, 150.0, 'target')
     """,
         closed1_id,
+        today_start + timedelta(hours=8),  # opened at 8am UTC today
+        today_start + timedelta(hours=10),  # closed at 10am UTC today
     )
     await db.execute(
         """
@@ -85,9 +88,11 @@ async def db_with_trades(db):
         )
         VALUES ($1, 'SPX', 'Demo', 'bearish', 'put', 6020.00,
                 6025.00, 2.50, 6000.00, 1.50,
-                'closed', NOW() - INTERVAL '3 hours', NOW() - INTERVAL '30 minutes', -40.0, -100.0, 'stop')
+                'closed', $2, $3, -40.0, -100.0, 'stop')
     """,
         closed2_id,
+        today_start + timedelta(hours=9),  # opened at 9am UTC today
+        today_start + timedelta(hours=11),  # closed at 11am UTC today
     )
 
     yield db

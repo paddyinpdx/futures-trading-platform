@@ -4,7 +4,10 @@ Base Repository
 Provides common functionality for all repositories.
 """
 
-from typing import Any, List, Optional
+from datetime import date
+from typing import Any, List, Optional, Tuple
+
+from utils.ticker import normalize_ticker as _normalize_ticker
 
 
 class BaseRepository:
@@ -40,4 +43,47 @@ class BaseRepository:
     @staticmethod
     def normalize_ticker(ticker: str) -> str:
         """Strip '!' from ticker for consistent storage."""
-        return ticker.replace("!", "")
+        return _normalize_ticker(ticker)
+
+    @staticmethod
+    def build_date_range_conditions(
+        column: str,
+        start_date: Optional[date],
+        end_date: Optional[date],
+        param_idx: int = 1,
+        timezone: str = "America/Los_Angeles",
+    ) -> Tuple[List[str], List[date], int]:
+        """
+        Build WHERE conditions for date range filtering.
+
+        Args:
+            column: Column name to filter on (e.g., 'created_at' or 'a.created_at')
+            start_date: Optional start date (inclusive)
+            end_date: Optional end date (inclusive)
+            param_idx: Starting parameter index for query placeholders
+            timezone: Timezone for date conversion (default: PT)
+
+        Returns:
+            Tuple of (conditions list, params list, next param index)
+
+        Example:
+            conditions, params, next_idx = self.build_date_range_conditions(
+                "created_at", start_date, end_date, param_idx=2
+            )
+            where_conditions.extend(conditions)
+            query_params.extend(params)
+        """
+        conditions = []
+        params = []
+
+        if start_date:
+            conditions.append(f"DATE({column} AT TIME ZONE '{timezone}') >= ${param_idx}")
+            params.append(start_date)
+            param_idx += 1
+
+        if end_date:
+            conditions.append(f"DATE({column} AT TIME ZONE '{timezone}') <= ${param_idx}")
+            params.append(end_date)
+            param_idx += 1
+
+        return conditions, params, param_idx

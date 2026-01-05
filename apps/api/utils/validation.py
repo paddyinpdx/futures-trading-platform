@@ -4,11 +4,14 @@ Request Validation Utilities
 Common validation functions for API endpoints. Raises HTTPException on validation errors.
 """
 
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Optional
 from uuid import UUID
 
 from fastapi import HTTPException
+
+from utils.exceptions import ValidationError
 
 
 def parse_uuid(value: str, field_name: str = "id") -> UUID:
@@ -106,3 +109,30 @@ def safe_int(value) -> Optional[int]:
         return int(value)
     except (ValueError, TypeError):
         return None
+
+
+def parse_date_param(value: Optional[str], param_name: str) -> Optional[date]:
+    """
+    Parse a YYYY-MM-DD date string parameter.
+
+    Args:
+        value: Date string in YYYY-MM-DD format, or None
+        param_name: Parameter name for error messages (e.g., "start_date")
+
+    Returns:
+        Parsed date or None if value was None
+
+    Raises:
+        ValidationError: If format is invalid
+    """
+    if not value:
+        return None
+
+    try:
+        return datetime.strptime(value, "%Y-%m-%d").date()
+    except ValueError:
+        raise ValidationError(
+            f"Invalid {param_name} format: {value}. Expected YYYY-MM-DD.",
+            code="INVALID_DATE_FORMAT",
+            details={"field": param_name, "value": value},
+        )

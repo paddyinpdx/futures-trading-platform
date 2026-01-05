@@ -8,13 +8,9 @@ from fastapi import APIRouter, Depends, Request
 
 from repositories import Repositories
 from utils.dependencies import get_repositories
+from utils.ticker import normalize_ticker
 
 router = APIRouter(prefix="/conditions", tags=["Conditions"])
-
-
-def normalize_ticker(ticker: str) -> str:
-    """Strip '!' from ticker for consistent storage."""
-    return ticker.replace("!", "")
 
 
 @router.get("/current")

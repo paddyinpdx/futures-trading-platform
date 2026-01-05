@@ -16,11 +16,11 @@ async def db_with_alerts(db):
     """Database connection with sample alert data."""
     # Insert sample trade alerts
     await db.execute("""
-        INSERT INTO trade_alerts (ticker, source, direction, confidence, price, tv_alert_message, traded, created_at)
+        INSERT INTO trade_alerts (ticker, source, direction, price, tv_alert_message, traded, created_at)
         VALUES
-            ('SPX', 'REV', 'bullish', 75, 6000.00, 'Bullish pin bar', FALSE, NOW()),
-            ('SPX', 'REV', 'bearish', 65, 6010.00, 'Bearish engulfing', TRUE, NOW() - INTERVAL '1 hour'),
-            ('SPY', 'REV', 'bullish', 80, 600.00, 'Bullish hammer', FALSE, NOW())
+            ('SPX', 'REV', 'bullish', 6000.00, 'Bullish pin bar', FALSE, NOW()),
+            ('SPX', 'REV', 'bearish', 6010.00, 'Bearish engulfing', TRUE, NOW() - INTERVAL '1 hour'),
+            ('SPY', 'REV', 'bullish', 600.00, 'Bullish hammer', FALSE, NOW())
     """)
 
     # Insert sample level alerts
@@ -49,8 +49,8 @@ class TestGetTradeAlerts:
         alert = alerts[0]
         assert "ticker" in alert
         assert "direction" in alert
-        assert "raw_confidence" in alert
         assert "timestamp" in alert
+        # raw_score comes from LEFT JOIN with trade_alert_confidences (may be None)
 
     @pytest.mark.asyncio
     async def test_respects_limit(self, db_with_alerts):
@@ -148,11 +148,10 @@ class TestGetSkippedAlerts:
         conf_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, confidence, price, tv_alert_message, confidence_id, created_at)
-            VALUES ($1, 'SPX', 'REV', 'bullish', 50, 6000.00, 'Low confidence alert', $2, NOW())
+            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message, created_at)
+            VALUES ($1, 'SPX', 'REV', 'bullish', 6000.00, 'Low confidence alert', NOW())
         """,
             alert_id,
-            conf_id,
         )
 
         await db.execute(
@@ -179,11 +178,10 @@ class TestGetSkippedAlerts:
         conf_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, confidence, price, tv_alert_message, confidence_id, created_at)
-            VALUES ($1, 'SPX', 'REV', 'bullish', 80, 6000.00, 'High confidence', $2, NOW())
+            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message, created_at)
+            VALUES ($1, 'SPX', 'REV', 'bullish', 6000.00, 'High confidence', NOW())
         """,
             alert_id,
-            conf_id,
         )
 
         await db.execute(
@@ -276,7 +274,6 @@ class TestStoreTradeAlert:
             "ticker": "SPX",
             "source": "REV",
             "direction": "bullish",
-            "confidence": 75,
             "price": 6000.00,
             "message": "Bullish signal",
             "icons": "🔥",
@@ -289,7 +286,7 @@ class TestStoreTradeAlert:
         # Verify alert was stored
         row = await db.fetchrow("SELECT * FROM trade_alerts WHERE id = $1", alert_id)
         assert row["ticker"] == "SPX"
-        assert row["confidence"] == 75
+        assert row["direction"] == "bullish"
 
     @pytest.mark.asyncio
     async def test_deduplicates_recent_alerts(self, db):
@@ -300,7 +297,6 @@ class TestStoreTradeAlert:
             "ticker": "SPX",
             "source": "REV",
             "direction": "bullish",
-            "confidence": 75,
             "price": 6000.00,
             "message": "Bullish signal",
         }
@@ -319,7 +315,6 @@ class TestStoreTradeAlert:
             "ticker": "SPX",
             "source": "REV",
             "direction": "bullish",
-            "confidence": 75,
             "price": 6000.00,
             "message": "Bullish signal",
             "timestamp": "2025-01-02T10:30:00-08:00",
@@ -372,7 +367,6 @@ class TestStoreConfidence:
                 "ticker": "SPX",
                 "source": "REV",
                 "direction": "bullish",
-                "confidence": 75,
                 "price": 6000.00,
             }
         )
@@ -400,42 +394,6 @@ class TestStoreConfidence:
         row = await db.fetchrow("SELECT * FROM trade_alert_confidences WHERE id = $1", conf_id)
         assert row["raw_score"] == 75
         assert row["qualified_score"] == 80
-
-
-class TestLinkAlertToConfidence:
-    """Tests for link_alert_to_confidence method."""
-
-    @pytest.mark.asyncio
-    async def test_links_alert_to_confidence(self, db):
-        """Should update alert with confidence ID."""
-        repo = AlertRepository(db)
-
-        # Create alert
-        alert_id = await repo.store_trade_alert(
-            {
-                "ticker": "SPX",
-                "source": "REV",
-                "direction": "bullish",
-                "confidence": 75,
-                "price": 6000.00,
-            }
-        )
-
-        # Create confidence record directly
-        conf_id = uuid4()
-        await db.execute(
-            """
-            INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score, created_at)
-            VALUES ($1, $2, 75, 80, NOW())
-        """,
-            conf_id,
-            alert_id,
-        )
-
-        await repo.link_alert_to_confidence(alert_id, conf_id)
-
-        row = await db.fetchrow("SELECT confidence_id FROM trade_alerts WHERE id = $1", alert_id)
-        assert row["confidence_id"] == conf_id
 
 
 class TestStoreLevel:

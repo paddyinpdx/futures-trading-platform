@@ -8,13 +8,9 @@ from fastapi import APIRouter, Depends
 
 from utils.dependencies import get_option_quotes_cache
 from utils.exceptions import QuoteNotAvailableError
+from utils.ticker import normalize_ticker
 
 router = APIRouter(prefix="/options", tags=["Options"])
-
-
-def normalize_ticker(ticker: str) -> str:
-    """Strip '!' from ticker for consistent storage."""
-    return ticker.replace("!", "")
 
 
 @router.get("/quotes")

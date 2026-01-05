@@ -90,7 +90,7 @@ class TestGetHistoricalQuote:
         await db.execute(
             """
             INSERT INTO option_quotes (
-                timestamp, option_type, strike, underlying_price,
+                quote_time, option_type, strike, underlying_price,
                 bid, ask, mid, delta, gamma, iv
             )
             VALUES ($1, 'CALL', 6000.00, 6005.00, 3.40, 3.60, 3.50, 0.52, 0.015, 0.25)
@@ -139,7 +139,7 @@ class TestGetHistoricalQuote:
         await db.execute(
             """
             INSERT INTO option_quotes (
-                timestamp, option_type, strike, underlying_price,
+                quote_time, option_type, strike, underlying_price,
                 bid, ask, mid, delta
             )
             VALUES ($1, 'CALL', 6000.00, 6005.00, 3.00, 4.00, 3.50, 0.50)
@@ -165,7 +165,7 @@ class TestGetHistoricalQuote:
         await db.execute(
             """
             INSERT INTO option_quotes (
-                timestamp, option_type, strike, underlying_price,
+                quote_time, option_type, strike, underlying_price,
                 bid, ask, mid, delta
             )
             VALUES ($1, 'CALL', 6000.00, 6005.00, 3.00, 4.00, NULL, 0.50)
@@ -195,7 +195,7 @@ class TestGetOptionQuote:
         await db.execute(
             """
             INSERT INTO option_quotes (
-                timestamp, option_type, strike, underlying_price,
+                quote_time, option_type, strike, underlying_price,
                 bid, ask, mid, delta
             )
             VALUES ($1, 'CALL', 6000.00, 6005.00, 3.40, 3.60, 3.50, 0.52)
@@ -266,7 +266,7 @@ class TestGetAtmQuote:
         await db.execute(
             """
             INSERT INTO option_quotes (
-                timestamp, option_type, strike, underlying_price,
+                quote_time, option_type, strike, underlying_price,
                 bid, ask, mid, delta, gamma, iv
             )
             VALUES ($1, 'CALL', 6000.00, 6005.00, 4.00, 4.20, 4.10, 0.51, 0.02, 0.28)

@@ -39,26 +39,11 @@ class AlertRepository(BaseRepository):
         Returns:
             List of trade alert dicts with confidence info
         """
-        # Build WHERE clause dynamically
-        where_conditions = []
-        params = []
-        param_idx = 1
-
-        if start_date:
-            where_conditions.append(
-                f"DATE(a.created_at AT TIME ZONE 'America/Los_Angeles') >= ${param_idx}"
-            )
-            params.append(start_date)
-            param_idx += 1
-
-        if end_date:
-            where_conditions.append(
-                f"DATE(a.created_at AT TIME ZONE 'America/Los_Angeles') <= ${param_idx}"
-            )
-            params.append(end_date)
-            param_idx += 1
-
-        where_clause = f"WHERE {' AND '.join(where_conditions)}" if where_conditions else ""
+        # Build date range conditions
+        date_conditions, params, param_idx = self.build_date_range_conditions(
+            "a.created_at", start_date, end_date, param_idx=1
+        )
+        where_clause = f"WHERE {' AND '.join(date_conditions)}" if date_conditions else ""
 
         query = f"""
             SELECT
@@ -104,26 +89,11 @@ class AlertRepository(BaseRepository):
         Returns:
             List of level alert dicts
         """
-        # Build WHERE clause dynamically
-        where_conditions = []
-        params = []
-        param_idx = 1
-
-        if start_date:
-            where_conditions.append(
-                f"DATE(a.created_at AT TIME ZONE 'America/Los_Angeles') >= ${param_idx}"
-            )
-            params.append(start_date)
-            param_idx += 1
-
-        if end_date:
-            where_conditions.append(
-                f"DATE(a.created_at AT TIME ZONE 'America/Los_Angeles') <= ${param_idx}"
-            )
-            params.append(end_date)
-            param_idx += 1
-
-        where_clause = f"WHERE {' AND '.join(where_conditions)}" if where_conditions else ""
+        # Build date range conditions
+        date_conditions, params, param_idx = self.build_date_range_conditions(
+            "a.created_at", start_date, end_date, param_idx=1
+        )
+        where_clause = f"WHERE {' AND '.join(date_conditions)}" if date_conditions else ""
 
         query = f"""
             SELECT
