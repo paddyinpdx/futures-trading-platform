@@ -4,9 +4,12 @@ Pydantic models for API responses.
 These provide OpenAPI documentation and type safety for response data.
 """
 
-from typing import Any, Optional
+from typing import Any, Generic, Optional, TypeVar
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+T = TypeVar("T")
+
 
 # --- Common Responses ---
 
@@ -24,6 +27,19 @@ class ErrorResponse(BaseModel):
     error: str
     message: Optional[str] = None
     details: Optional[dict[str, Any]] = None
+
+
+# --- List/Collection Responses ---
+
+
+class ListResponse(BaseModel, Generic[T]):
+    """Generic paginated list response."""
+
+    items: list[Any] = Field(description="List of items")
+    count: int = Field(description="Number of items in this response")
+    total: Optional[int] = Field(default=None, description="Total items available (for pagination)")
+    limit: Optional[int] = Field(default=None, description="Limit used for this request")
+    offset: Optional[int] = Field(default=None, description="Offset used for this request")
 
 
 # --- Trade Responses ---

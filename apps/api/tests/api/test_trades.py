@@ -164,9 +164,10 @@ class TestManualTradeAPI:
         fake_id = str(uuid4())
         response = await client.post(f"trades/from-alert/{fake_id}")
 
-        assert response.status_code == 200  # Returns error in body
+        # Returns 404 for nonexistent alert
+        assert response.status_code == 404
         data = response.json()
-        assert "error" in data
+        assert data["error"] == "alert_error"
 
     @pytest.mark.asyncio
     async def test_confirm_trade_missing_params(self, client):

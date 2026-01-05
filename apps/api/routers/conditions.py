@@ -4,7 +4,7 @@ Conditions Router
 Handles market conditions queries and criteria.
 """
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 
 from repositories import Repositories
 from utils.dependencies import get_repositories
@@ -15,7 +15,9 @@ router = APIRouter(prefix="/conditions", tags=["Conditions"])
 
 @router.get("/current")
 async def get_conditions(
-    ticker: str = "SPX", limit: int = 100, repos: Repositories = Depends(get_repositories)
+    ticker: str = Query(default="SPX", description="Ticker symbol"),
+    limit: int = Query(default=100, ge=1, le=1000, description="Maximum conditions to return"),
+    repos: Repositories = Depends(get_repositories),
 ):
     """
     Get market conditions for a given ticker.
@@ -23,7 +25,8 @@ async def get_conditions(
     """
     ticker = normalize_ticker(ticker)
     conditions = await repos.conditions.get_conditions(ticker, limit)
-    return [dict(c) for c in conditions]
+    items = [dict(c) for c in conditions]
+    return {"items": items, "count": len(items), "limit": limit}
 
 
 @router.get("/criteria")

@@ -6,8 +6,20 @@ This module provides:
 - Database fixtures for integration tests
 - Mock fixtures for unit tests
 
-IMPORTANT: These tests require the API server to be running.
-Start the server with: docker-compose up
+IMPORTANT: Tests MUST run against the TEST infrastructure, NOT production.
+
+To run tests:
+    1. Start test containers: docker-compose -f docker-compose.test.yml up -d
+    2. Run tests: cd apps/api && python -m pytest tests/api/ -v
+    3. Stop test containers: docker-compose -f docker-compose.test.yml down -v
+
+Test infrastructure (docker-compose.test.yml):
+    - API: localhost:8100 (NOT 8000)
+    - Postgres: localhost:5441 (NOT 5440)
+    - Database: keryx_test (NOT keryx)
+    - No TTS, no Schwab credentials
+
+NEVER run tests against production (port 8000/5440). Production data is sacrosanct.
 """
 
 import asyncio
@@ -23,8 +35,9 @@ from httpx import AsyncClient
 
 # ============= Configuration =============
 
-# API base URL - defaults to local Docker setup
-API_BASE_URL = os.environ.get("KERYX_API_URL", "http://localhost:8000")
+# API base URL - defaults to TEST container (port 8100), NOT production (8000)
+# Tests MUST run against docker-compose.test.yml infrastructure
+API_BASE_URL = os.environ.get("KERYX_API_URL", "http://localhost:8100")
 
 
 # ============= Event Loop =============
@@ -143,12 +156,13 @@ def sample_level():
 
 # ============= Database Fixtures =============
 
-# Database connection settings
+# Database connection settings - defaults to TEST database (port 5441), NOT production (5440)
+# Tests MUST run against docker-compose.test.yml infrastructure
 DB_HOST = os.environ.get("KERYX_DB_HOST", "localhost")
-DB_PORT = int(os.environ.get("KERYX_DB_PORT", "5440"))
-DB_NAME = os.environ.get("KERYX_DB_NAME", "keryx")
+DB_PORT = int(os.environ.get("KERYX_DB_PORT", "5441"))  # TEST port, not 5440
+DB_NAME = os.environ.get("KERYX_DB_NAME", "keryx_test")  # TEST database
 DB_USER = os.environ.get("KERYX_DB_USER", "keryx")
-DB_PASSWORD = os.environ.get("KERYX_DB_PASSWORD", "keryx_dev")
+DB_PASSWORD = os.environ.get("KERYX_DB_PASSWORD", "keryx_test")  # TEST password
 
 
 @pytest.fixture

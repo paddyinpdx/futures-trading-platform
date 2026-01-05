@@ -208,6 +208,36 @@ class QuoteNotAvailableError(QuoteError, ServiceUnavailableError):
         )
 
 
+class SimulationError(KeryxError):
+    """Base class for simulation/replay errors."""
+
+    error_type = "simulation_error"
+
+
+class NoActiveSessionError(SimulationError, ConflictError):
+    """No active simulation session."""
+
+    def __init__(self, **kwargs):
+        super().__init__(
+            message="No replay session active",
+            code="NO_ACTIVE_SESSION",
+            **kwargs,
+        )
+
+
+class SessionAlreadyActiveError(SimulationError, ConflictError):
+    """Simulation session already active."""
+
+    def __init__(self, session_id: str = None, **kwargs):
+        details = {"session_id": session_id} if session_id else {}
+        super().__init__(
+            message="A replay session is already active",
+            code="SESSION_ALREADY_ACTIVE",
+            details=details,
+            **kwargs,
+        )
+
+
 class ConfigurationError(KeryxError):
     """
     Configuration error.

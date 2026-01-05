@@ -4,7 +4,9 @@ Options Router
 Handles option quotes and related queries.
 """
 
-from fastapi import APIRouter, Depends
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Query
 
 from utils.dependencies import get_option_quotes_cache
 from utils.exceptions import QuoteNotAvailableError
@@ -15,9 +17,11 @@ router = APIRouter(prefix="/options", tags=["Options"])
 
 @router.get("/quotes")
 async def get_option_quotes(
-    ticker: str = "SPX",
-    price: float = None,
-    direction: str = "bullish",
+    ticker: str = Query(default="SPX", description="Ticker symbol (SPX, SPY)"),
+    price: float = Query(default=None, description="Current underlying price (optional)"),
+    direction: Literal["bullish", "bearish"] = Query(
+        default="bullish", description="Trade direction"
+    ),
     cache=Depends(get_option_quotes_cache),
 ):
     """

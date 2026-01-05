@@ -10,8 +10,8 @@ class TestSystemAPI:
 
     @pytest.mark.asyncio
     async def test_get_status(self, client):
-        """GET /status - system status"""
-        response = await client.get("/status")
+        """GET /health - system status"""
+        response = await client.get("/health")
 
         assert response.status_code == 200
         data = response.json()
@@ -25,8 +25,8 @@ class TestSystemAPI:
 
     @pytest.mark.asyncio
     async def test_get_options_status(self, client):
-        """GET /options/status - options trading status"""
-        response = await client.get("/options/status")
+        """GET /health/options - options trading status"""
+        response = await client.get("/health/options")
 
         assert response.status_code == 200
         data = response.json()
@@ -47,11 +47,12 @@ class TestReportsAPI:
         assert response.status_code == 200
         data = response.json()
 
-        assert isinstance(data, list)
+        assert "items" in data
+        assert isinstance(data["items"], list)
 
         # If there are reports, check structure
-        if len(data) > 0:
-            report = data[0]
+        if len(data["items"]) > 0:
+            report = data["items"][0]
             assert "report_date" in report
             assert "total_trades" in report
             assert "win_rate" in report
@@ -149,9 +150,10 @@ class TestFlowchartsAPI:
         """GET alerts/{id}/flowchart - invalid UUID format"""
         response = await client.get("alerts/not-a-uuid/flowchart")
 
-        assert response.status_code == 200  # Returns error in body
+        # Now returns 400 for invalid UUID format
+        assert response.status_code == 400
         data = response.json()
-        assert "error" in data
+        assert "detail" in data or "error" in data
 
 
 class TestDataAPI:
@@ -159,9 +161,9 @@ class TestDataAPI:
 
     @pytest.mark.asyncio
     async def test_get_data_gaps(self, client):
-        """GET data/gaps - data gaps detection"""
+        """GET data/gap-analysis - data gaps detection"""
         response = await client.get(
-            "data/gaps",
+            "data/gap-analysis",
             params={"start_date": "2025-01-01", "end_date": "2025-01-02", "ticker": "SPX"},
         )
 
@@ -172,8 +174,8 @@ class TestDataAPI:
 
     @pytest.mark.asyncio
     async def test_get_data_gaps_missing_params(self, client):
-        """GET data/gaps - missing required params should return 422"""
-        response = await client.get("data/gaps")
+        """GET data/gap-analysis - missing required params should return 422"""
+        response = await client.get("data/gap-analysis")
 
         # FastAPI returns 422 for missing required query params
         assert response.status_code == 422

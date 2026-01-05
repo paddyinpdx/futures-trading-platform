@@ -19,12 +19,14 @@ class TestLevelsAPI:
         assert response.status_code == 200
         data = response.json()
 
-        # Should return a list
-        assert isinstance(data, list)
+        # Should return wrapped response
+        assert "items" in data
+        assert "count" in data
+        assert isinstance(data["items"], list)
 
         # If there are levels, check structure
-        if len(data) > 0:
-            level = data[0]
+        if len(data["items"]) > 0:
+            level = data["items"][0]
             assert "name" in level
             assert "price" in level
             assert "source" in level
@@ -37,7 +39,8 @@ class TestLevelsAPI:
 
         assert response.status_code == 200
         data = response.json()
-        assert isinstance(data, list)
+        assert "items" in data
+        assert isinstance(data["items"], list)
 
     @pytest.mark.asyncio
     async def test_get_current_levels_ticker_with_bang(self, client):
@@ -46,7 +49,8 @@ class TestLevelsAPI:
 
         assert response.status_code == 200
         data = response.json()
-        assert isinstance(data, list)
+        assert "items" in data
+        assert isinstance(data["items"], list)
 
     @pytest.mark.asyncio
     async def test_get_current_levels_unknown_ticker(self, client):
@@ -55,5 +59,6 @@ class TestLevelsAPI:
 
         assert response.status_code == 200
         data = response.json()
-        assert isinstance(data, list)
+        assert "items" in data
+        assert isinstance(data["items"], list)
         # Unknown ticker should return empty or minimal data

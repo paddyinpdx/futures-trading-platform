@@ -17,7 +17,8 @@ class TestConditionsCurrentAPI:
 
         assert response.status_code == 200
         data = response.json()
-        assert isinstance(data, list)
+        assert "items" in data
+        assert isinstance(data["items"], list)
 
     @pytest.mark.asyncio
     async def test_get_current_conditions_spx(self, client):
@@ -26,7 +27,8 @@ class TestConditionsCurrentAPI:
 
         assert response.status_code == 200
         data = response.json()
-        assert isinstance(data, list)
+        assert "items" in data
+        assert isinstance(data["items"], list)
 
     @pytest.mark.asyncio
     async def test_get_current_conditions_spy(self, client):
@@ -35,7 +37,8 @@ class TestConditionsCurrentAPI:
 
         assert response.status_code == 200
         data = response.json()
-        assert isinstance(data, list)
+        assert "items" in data
+        assert isinstance(data["items"], list)
 
     @pytest.mark.asyncio
     async def test_get_current_conditions_with_limit(self, client):
@@ -44,8 +47,9 @@ class TestConditionsCurrentAPI:
 
         assert response.status_code == 200
         data = response.json()
-        assert isinstance(data, list)
-        assert len(data) <= 10
+        assert "items" in data
+        assert isinstance(data["items"], list)
+        assert len(data["items"]) <= 10
 
     @pytest.mark.asyncio
     async def test_get_current_conditions_normalizes_ticker(self, client):
@@ -54,7 +58,8 @@ class TestConditionsCurrentAPI:
 
         assert response.status_code == 200
         data = response.json()
-        assert isinstance(data, list)
+        assert "items" in data
+        assert isinstance(data["items"], list)
 
     @pytest.mark.asyncio
     async def test_get_current_conditions_structure(self, client):
@@ -63,9 +68,10 @@ class TestConditionsCurrentAPI:
 
         assert response.status_code == 200
         data = response.json()
+        assert "items" in data
 
-        if len(data) > 0:
-            condition = data[0]
+        if len(data["items"]) > 0:
+            condition = data["items"][0]
             # Check for expected fields based on schema
             assert isinstance(condition, dict)
 

@@ -21,12 +21,14 @@ class TestAlertsAPI:
         assert response.status_code == 200
         data = response.json()
 
-        # Should return a list
-        assert isinstance(data, list)
+        # Should return wrapped response
+        assert "items" in data
+        assert "count" in data
+        assert isinstance(data["items"], list)
 
         # If there are alerts, check structure
-        if len(data) > 0:
-            alert = data[0]
+        if len(data["items"]) > 0:
+            alert = data["items"][0]
             assert "id" in alert
             assert "timestamp" in alert
             assert "ticker" in alert
@@ -40,10 +42,11 @@ class TestAlertsAPI:
 
         assert response.status_code == 200
         data = response.json()
-        assert isinstance(data, list)
+        assert "items" in data
+        assert isinstance(data["items"], list)
 
         # All alerts should be trade type
-        for alert in data:
+        for alert in data["items"]:
             assert alert.get("alert_type") == "trade"
 
     @pytest.mark.asyncio
@@ -53,10 +56,11 @@ class TestAlertsAPI:
 
         assert response.status_code == 200
         data = response.json()
-        assert isinstance(data, list)
+        assert "items" in data
+        assert isinstance(data["items"], list)
 
         # All alerts should be level type
-        for alert in data:
+        for alert in data["items"]:
             assert alert.get("alert_type") == "level"
 
     @pytest.mark.asyncio
@@ -66,8 +70,9 @@ class TestAlertsAPI:
 
         assert response.status_code == 200
         data = response.json()
-        assert isinstance(data, list)
-        assert len(data) <= 5
+        assert "items" in data
+        assert isinstance(data["items"], list)
+        assert len(data["items"]) <= 5
 
     @pytest.mark.asyncio
     async def test_get_alerts_with_date_range(self, client):
@@ -81,7 +86,8 @@ class TestAlertsAPI:
 
         assert response.status_code == 200
         data = response.json()
-        assert isinstance(data, list)
+        assert "items" in data
+        assert isinstance(data["items"], list)
 
     @pytest.mark.asyncio
     async def test_get_indicator_versions(self, client):
@@ -90,11 +96,12 @@ class TestAlertsAPI:
 
         assert response.status_code == 200
         data = response.json()
-        assert isinstance(data, list)
+        assert "items" in data
+        assert isinstance(data["items"], list)
 
         # If there are versions, check structure
-        if len(data) > 0:
-            version = data[0]
+        if len(data["items"]) > 0:
+            version = data["items"][0]
             assert "source" in version
             assert "count" in version
 
@@ -105,7 +112,8 @@ class TestAlertsAPI:
 
         assert response.status_code == 200
         data = response.json()
-        assert isinstance(data, list)
+        assert "items" in data
+        assert isinstance(data["items"], list)
 
 
 class TestSkippedAlertsAPI:

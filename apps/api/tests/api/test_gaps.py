@@ -67,8 +67,9 @@ class TestGapsAPI:
         assert response.status_code == 200
         data = response.json()
 
-        # Should return a list
-        assert isinstance(data, list)
+        # Should return wrapped response
+        assert "items" in data
+        assert isinstance(data["items"], list)
 
     @pytest.mark.asyncio
     async def test_get_gap_history_with_limit(self, client):
@@ -78,8 +79,9 @@ class TestGapsAPI:
         assert response.status_code == 200
         data = response.json()
 
-        assert isinstance(data, list)
-        assert len(data) <= 5
+        assert "items" in data
+        assert isinstance(data["items"], list)
+        assert len(data["items"]) <= 5
 
     @pytest.mark.asyncio
     async def test_get_gap_history_with_date_range(self, client):
@@ -93,4 +95,5 @@ class TestGapsAPI:
 
         assert response.status_code == 200
         data = response.json()
-        assert isinstance(data, list)
+        assert "items" in data
+        assert isinstance(data["items"], list)

@@ -41,13 +41,13 @@ class KeryxAPI {
     }
   }
 
-  // System Status
+  // Health Status
   async getStatus(): Promise<SystemStatus> {
-    return this.request('/status')
+    return this.request('/health')
   }
 
   async getOptionsStatus(): Promise<OptionsStatus> {
-    return this.request('/options/status')
+    return this.request('/health/options')
   }
 
   // Positions
@@ -299,11 +299,13 @@ class KeryxAPI {
     if (endDate) {
       path += `&end_date=${endDate}`
     }
-    return this.request(path)
+    const response = await this.request<{ items: Alert[], count: number }>(path)
+    return response.items
   }
 
   async getIndicatorVersions(source = 'reversals'): Promise<Array<{ indicator_version: string; indicator_settings: string; count: number }>> {
-    return this.request(`/alerts/indicator-versions?source=${source}`)
+    const response = await this.request<{ items: Array<{ indicator_version: string; indicator_settings: string; count: number }>, count: number }>(`/alerts/indicator-versions?source=${source}`)
+    return response.items
   }
 
   async getAlertFlowchart(alertId: string, format: 'json' | 'mermaid' = 'mermaid'): Promise<{
@@ -320,7 +322,8 @@ class KeryxAPI {
 
   // Levels
   async getLevels(ticker = 'SPX'): Promise<Level[]> {
-    return this.request(`/levels/current?ticker=${ticker}`)
+    const response = await this.request<{ items: Level[], count: number }>(`/levels/current?ticker=${ticker}`)
+    return response.items
   }
 
   async getZones(ticker = 'SPX', startDate?: string, endDate?: string): Promise<Zone[]> {
@@ -331,11 +334,13 @@ class KeryxAPI {
     if (endDate) {
       path += `&end_date=${endDate}`
     }
-    return this.request(path)
+    const response = await this.request<{ items: Zone[], count: number }>(path)
+    return response.items
   }
 
   async getConditions(ticker = 'SPX', limit = 100): Promise<Condition[]> {
-    return this.request(`/conditions/current?ticker=${ticker}&limit=${limit}`)
+    const response = await this.request<{ items: Condition[], count: number }>(`/conditions/current?ticker=${ticker}&limit=${limit}`)
+    return response.items
   }
 
   async getConditionsCriteria(): Promise<{
@@ -348,8 +353,9 @@ class KeryxAPI {
   }
 
   // Reports
-  async getReports(): Promise<Array<{ report_date: string; total_trades: number; win_rate: number; total_pnl_dollars: number }>> {
-    return this.request('/reports')
+  async getReports(limit = 30, offset = 0): Promise<Array<{ report_date: string; total_trades: number; win_rate: number; total_pnl_dollars: number }>> {
+    const response = await this.request<{ items: Array<{ report_date: string; total_trades: number; win_rate: number; total_pnl_dollars: number }>, count: number }>(`/reports?limit=${limit}&offset=${offset}`)
+    return response.items
   }
 
   async getReport(date?: string): Promise<DailyReport> {
@@ -388,17 +394,17 @@ class KeryxAPI {
   }
 
   async pauseReplay(): Promise<void> {
-    await this.request('/simulation/pause', { method: 'POST' }, true)
+    await this.request('/simulation/pause', { method: 'PATCH' }, true)
     toast.success('Replay paused')
   }
 
   async resumeReplay(): Promise<void> {
-    await this.request('/simulation/resume', { method: 'POST' }, true)
+    await this.request('/simulation/resume', { method: 'PATCH' }, true)
     toast.success('Replay resumed')
   }
 
   async stopReplay(): Promise<void> {
-    await this.request('/simulation/stop', { method: 'POST' }, true)
+    await this.request('/simulation/stop', { method: 'PATCH' }, true)
     toast.success('Replay stopped')
   }
 
@@ -415,7 +421,7 @@ class KeryxAPI {
   }
 
   async checkDataGaps(startDate: string, endDate: string, ticker = 'SPX'): Promise<any> {
-    return this.request(`/data/gaps?start_date=${startDate}&end_date=${endDate}&ticker=${ticker}`)
+    return this.request(`/data/gap-analysis?start_date=${startDate}&end_date=${endDate}&ticker=${ticker}`)
   }
 
   async submitManualAlert(params: {

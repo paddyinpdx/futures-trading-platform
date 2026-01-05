@@ -38,7 +38,15 @@ from utils.dependencies import (
     get_trading_engine,
     get_tts,
 )
-from utils.exceptions import InvalidTradeOperationError, TradeNotFoundError
+from utils.exceptions import (
+    AlertNotFoundError,
+    ConflictError,
+    InvalidTradeOperationError,
+    QuoteNotAvailableError,
+    ServiceUnavailableError,
+    TradeNotFoundError,
+    ValidationError,
+)
 from utils.logger import log_error, log_info
 from utils.prices import get_current_spx_price
 from utils.speech import process_and_broadcast_alert, select_icons, select_voice
@@ -262,7 +270,7 @@ async def update_pending_trade(
         updates["spx_breakeven_price"] = body.spx_breakeven_price
 
     if not updates:
-        return {"error": "No updates provided"}
+        raise ValidationError("No updates provided", code="NO_UPDATES")
 
     updated_trade = await repos.trades.update_pending_trade_fields(trade_uuid, updates)
 
@@ -291,13 +299,17 @@ async def open_trade_from_alert(
     alert = await repos.alerts.get_alert_by_id(alert_uuid)
 
     if not alert:
-        return {"error": "Alert not found"}
+        raise AlertNotFoundError(alert_id)
 
     # Check if trade already exists for this alert (via confidence record)
     existing = await repos.trades.get_trade_by_alert_id(alert_uuid)
 
     if existing:
-        return {"error": "Trade already exists for this alert", "trade_id": str(existing["id"])}
+        raise ConflictError(
+            "Trade already exists for this alert",
+            code="TRADE_EXISTS",
+            details={"trade_id": str(existing["id"])},
+        )
 
     try:
         # Open the trade
@@ -326,7 +338,7 @@ async def open_trade_from_alert(
         }
     except Exception as e:
         log_error(f"Failed to open trade from alert {alert_id}: {e}")
-        return {"error": str(e)}
+        raise ServiceUnavailableError(f"Failed to open trade: {e}", code="TRADE_OPEN_FAILED")
 
 
 @router.post("/manual")
@@ -344,10 +356,10 @@ async def open_manual_trade(
     """
     # Check if market is open
     if not engine.is_market_hours():
-        return {
-            "error": "Market is closed",
-            "message": "Cannot open trades outside market hours (9:30 AM - 4:00 PM ET)",
-        }
+        raise ValidationError(
+            "Cannot open trades outside market hours (9:30 AM - 4:00 PM ET)",
+            code="MARKET_CLOSED",
+        )
 
     # SPX level validation is handled by Pydantic model validator
 
@@ -355,14 +367,26 @@ async def open_manual_trade(
     if body.account:
         account = engine.trading_config.get_account(body.account)
         if not account:
-            return {"error": f"Unknown account: {body.account}"}
+            raise ValidationError(
+                f"Unknown account: {body.account}",
+                code="INVALID_ACCOUNT",
+                details={"account": body.account},
+            )
         if not account.enabled:
-            return {"error": f"Account disabled: {body.account}"}
+            raise ValidationError(
+                f"Account disabled: {body.account}",
+                code="ACCOUNT_DISABLED",
+                details={"account": body.account},
+            )
 
     # Validate ticker
     allowed_tickers = engine.config.get("allowed_tickers", [])
     if body.ticker not in allowed_tickers:
-        return {"error": f"Ticker {body.ticker} not in allowed list: {allowed_tickers}"}
+        raise ValidationError(
+            f"Ticker {body.ticker} not in allowed list",
+            code="INVALID_TICKER",
+            details={"ticker": body.ticker, "allowed": allowed_tickers},
+        )
 
     # Manual trades don't create alert entries or confidence records
     alert_id = None
@@ -481,7 +505,7 @@ async def confirm_trade(
     if not alert:
         db_alert = await repos.alerts.get_alert_by_id(alert_uuid)
         if not db_alert:
-            return {"error": f"Alert not found: {body.alert_id}"}
+            raise AlertNotFoundError(body.alert_id)
         alert = {
             "ticker": db_alert["ticker"],
             "direction": db_alert["direction"],
@@ -510,7 +534,9 @@ async def confirm_trade(
         return {"status": "confirmed", "trade_id": str(trade["id"]), "alert_id": body.alert_id}
     except Exception as e:
         log_error(f"Failed to open confirmed trade: {e}")
-        return {"error": str(e)}
+        raise ServiceUnavailableError(
+            f"Failed to open confirmed trade: {e}", code="TRADE_CONFIRM_FAILED"
+        )
 
 
 @router.patch("/{trade_id}/mode", response_model=TradeModeResponse)
@@ -524,9 +550,13 @@ async def update_trade_mode(
     trade_uuid = parse_uuid(trade_id, "trade_id")
 
     # Validate mode exists in config
-    available_modes = config.get("trading", {}).get("modes", {}).keys()
+    available_modes = list(config.get("trading", {}).get("modes", {}).keys())
     if body.mode not in available_modes:
-        return {"error": f"Invalid mode. Available: {list(available_modes)}"}
+        raise ValidationError(
+            f"Invalid mode: {body.mode}",
+            code="INVALID_MODE",
+            details={"mode": body.mode, "available": available_modes},
+        )
 
     trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
 
@@ -560,7 +590,7 @@ async def close_trade_manually(
     try:
         current_price = Decimal(str(await get_current_spx_price(db, engine)))
     except ValueError as e:
-        return {"error": str(e)}
+        raise QuoteNotAvailableError(symbol="SPX", reason=str(e))
 
     current_time = engine._current_time()
 
@@ -586,7 +616,9 @@ async def close_trade_manually(
             )
     except (ValueError, Exception) as e:
         log_error(f"Failed to get exit quote for manual close: {e}")
-        return {"error": f"Cannot get exit price: {str(e)}. Check Schwab authentication."}
+        raise QuoteNotAvailableError(
+            symbol=trade.get("option_symbol"), reason=f"{e}. Check Schwab authentication."
+        )
 
     # Close the trade
     closed = await engine.close_trade(trade_uuid, current_price, exit_quote, "manual")
@@ -619,23 +651,23 @@ async def close_all_trades_manually(
     try:
         current_price = Decimal(str(await get_current_spx_price(db, engine)))
     except ValueError as e:
-        return {"error": str(e)}
+        raise QuoteNotAvailableError(symbol="SPX", reason=str(e))
 
-    try:
-        current_time = engine._current_time()
+    current_time = engine._current_time()
 
-        # Get all open trades
-        trades = await engine.get_open_trades()
+    # Get all open trades
+    trades = await engine.get_open_trades()
 
-        if not trades:
-            return {"status": "ok", "message": "No open trades", "closed": 0}
+    if not trades:
+        return {"status": "ok", "message": "No open trades", "closed": 0}
 
-        closed_trades = []
+    closed_trades = []
 
-        for trade in trades:
-            trade_client = engine.schwab_clients.get(trade.get("schwab_account"))
+    for trade in trades:
+        trade_client = engine.schwab_clients.get(trade.get("schwab_account"))
 
-            # Get exit quote with appropriate parameters based on trade type
+        # Get exit quote with appropriate parameters based on trade type
+        try:
             if trade.get("price_source") == "simulated":
                 exit_quote = await engine._get_option_quote(
                     current_price,
@@ -653,38 +685,40 @@ async def close_all_trades_manually(
                     option_symbol=trade.get("option_symbol"),
                     schwab_client=trade_client,
                 )
-
-            # Close the trade
-            closed = await engine.close_trade(trade["id"], current_price, exit_quote, "manual")
-
-            await broadcast_trade_update(closed)
-
-            closed_trades.append(
-                {
-                    "trade_id": str(trade["id"]),
-                    "option_type": trade["option_type"],
-                    "strike": float(trade["strike"]),
-                    "pnl_pct": float(closed["option_pnl_pct"]),
-                    "pnl_dollars": float(closed["option_pnl_dollars"]),
-                }
+        except (ValueError, Exception) as e:
+            log_error(f"Failed to get exit quote for trade {trade['id']}: {e}")
+            raise QuoteNotAvailableError(
+                symbol=trade.get("option_symbol"), reason=f"{e}. Check Schwab authentication."
             )
 
-            # Announce via TTS
-            msg = engine.format_trade_close_for_tts(closed)
-            voice = select_voice(msg)
-            asyncio.create_task(process_and_broadcast_alert(tts, msg, voice, select_icons(msg)))
+        # Close the trade
+        closed = await engine.close_trade(trade["id"], current_price, exit_quote, "manual")
 
-        # Broadcast complete positions snapshot after all trades closed
-        await broadcast_positions_snapshot(db, engine)
+        await broadcast_trade_update(closed)
 
-        total_pnl = sum(t["pnl_dollars"] for t in closed_trades)
+        closed_trades.append(
+            {
+                "trade_id": str(trade["id"]),
+                "option_type": trade["option_type"],
+                "strike": float(trade["strike"]),
+                "pnl_pct": float(closed["option_pnl_pct"]),
+                "pnl_dollars": float(closed["option_pnl_dollars"]),
+            }
+        )
 
-        return {
-            "status": "closed",
-            "count": len(closed_trades),
-            "total_pnl_dollars": round(total_pnl, 2),
-            "trades": closed_trades,
-        }
-    except Exception as e:
-        log_error(f"Failed to close all trades: {e}")
-        return {"error": str(e)}
+        # Announce via TTS
+        msg = engine.format_trade_close_for_tts(closed)
+        voice = select_voice(msg)
+        asyncio.create_task(process_and_broadcast_alert(tts, msg, voice, select_icons(msg)))
+
+    # Broadcast complete positions snapshot after all trades closed
+    await broadcast_positions_snapshot(db, engine)
+
+    total_pnl = sum(t["pnl_dollars"] for t in closed_trades)
+
+    return {
+        "status": "closed",
+        "count": len(closed_trades),
+        "total_pnl_dollars": round(total_pnl, 2),
+        "trades": closed_trades,
+    }

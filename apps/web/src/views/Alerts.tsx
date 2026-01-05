@@ -402,7 +402,7 @@ export function Alerts() {
                   } else if (hasActiveFilters) {
                     return 'No trade alerts from today match your filters'
                   } else {
-                    return 'There are no trade alerts (yet) today.'
+                    return 'There are no trade alerts today.'
                   }
                 })()}
               </p>
@@ -460,7 +460,7 @@ export function Alerts() {
                   ? 'No level alerts match your search'
                   : hasDateRange
                   ? 'No level alerts from your selected date range'
-                  : 'There are no level alerts (yet) today.'}
+                  : 'There are no level alerts today.'}
               </p>
             </CardContent>
           </Card>

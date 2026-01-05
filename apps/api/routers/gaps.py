@@ -4,7 +4,7 @@ Gaps Router
 Handles gap (Open and Gap) queries.
 """
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from repositories import Repositories
 from utils.dependencies import get_repositories
@@ -14,7 +14,10 @@ router = APIRouter(prefix="/gaps", tags=["Gaps"])
 
 
 @router.get("/current")
-async def get_current_gap(ticker: str = "SPX", repos: Repositories = Depends(get_repositories)):
+async def get_current_gap(
+    ticker: str = Query(default="SPX", description="Ticker symbol"),
+    repos: Repositories = Depends(get_repositories),
+):
     """
     Get the current (unfilled) gap for a given ticker.
     Returns the most recent gap that hasn't been filled yet.
@@ -23,7 +26,10 @@ async def get_current_gap(ticker: str = "SPX", repos: Repositories = Depends(get
 
 
 @router.get("/today")
-async def get_today_gap(ticker: str = "SPX", repos: Repositories = Depends(get_repositories)):
+async def get_today_gap(
+    ticker: str = Query(default="SPX", description="Ticker symbol"),
+    repos: Repositories = Depends(get_repositories),
+):
     """
     Get today's gap for a given ticker (filled or unfilled).
     """
@@ -32,10 +38,10 @@ async def get_today_gap(ticker: str = "SPX", repos: Repositories = Depends(get_r
 
 @router.get("/history")
 async def get_gap_history(
-    ticker: str = "SPX",
-    start_date: str = None,
-    end_date: str = None,
-    limit: int = 30,
+    ticker: str = Query(default="SPX", description="Ticker symbol"),
+    start_date: str = Query(default=None, description="Start date (YYYY-MM-DD) in PT"),
+    end_date: str = Query(default=None, description="End date (YYYY-MM-DD) in PT"),
+    limit: int = Query(default=30, ge=1, le=365, description="Maximum gaps to return"),
     repos: Repositories = Depends(get_repositories),
 ):
     """
@@ -45,4 +51,5 @@ async def get_gap_history(
     parsed_start = parse_date_param(start_date, "start_date")
     parsed_end = parse_date_param(end_date, "end_date")
 
-    return await repos.gaps.get_history(ticker, parsed_start, parsed_end, limit)
+    gaps = await repos.gaps.get_history(ticker, parsed_start, parsed_end, limit)
+    return {"items": gaps, "count": len(gaps), "limit": limit}

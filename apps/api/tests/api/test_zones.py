@@ -20,12 +20,14 @@ class TestZonesAPI:
         assert response.status_code == 200
         data = response.json()
 
-        # Should return a list
-        assert isinstance(data, list)
+        # Should return wrapped response
+        assert "items" in data
+        assert "count" in data
+        assert isinstance(data["items"], list)
 
         # If there are zones, check structure
-        if len(data) > 0:
-            zone = data[0]
+        if len(data["items"]) > 0:
+            zone = data["items"][0]
             assert "zone_type" in zone
             assert "top" in zone
             assert "bottom" in zone
@@ -38,7 +40,8 @@ class TestZonesAPI:
 
         assert response.status_code == 200
         data = response.json()
-        assert isinstance(data, list)
+        assert "items" in data
+        assert isinstance(data["items"], list)
 
     @pytest.mark.asyncio
     async def test_get_current_zones_with_date_range(self, client):
@@ -52,7 +55,8 @@ class TestZonesAPI:
 
         assert response.status_code == 200
         data = response.json()
-        assert isinstance(data, list)
+        assert "items" in data
+        assert isinstance(data["items"], list)
 
     @pytest.mark.asyncio
     async def test_get_current_zones_invalid_date(self, client):

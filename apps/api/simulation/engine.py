@@ -836,10 +836,11 @@ class SimulationEngine:
             Status dict with session info
         """
         if self.status == "stopped" or not self.session_id:
-            return {"active": False}
+            return {"active": False, "replay_mode": False}
 
         return {
             "active": True,
+            "replay_mode": True,
             "session_id": str(self.session_id),
             "simulation_time": self.simulation_clock.isoformat() if self.simulation_clock else None,
             "speed": self.speed,

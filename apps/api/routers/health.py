@@ -1,7 +1,7 @@
 """
-System Router
+Health Router
 
-Handles system status and health check endpoints.
+Handles system health and status endpoints.
 """
 
 from fastapi import APIRouter, Depends, Request
@@ -13,12 +13,13 @@ from utils.dependencies import (
     get_trading_engine_optional,
     get_tts,
 )
+from utils.logger import log_warning
 
-router = APIRouter(tags=["System"])
+router = APIRouter(prefix="/health", tags=["Health"])
 
 
-@router.get("/status")
-async def status(
+@router.get("")
+async def health(
     request: Request,
     repos=Depends(get_repositories_optional),
     engine=Depends(get_trading_engine_optional),
@@ -67,9 +68,9 @@ async def status(
     return result
 
 
-@router.get("/options/status")
-async def options_status(request: Request, config=Depends(get_config)):
-    """Get options trading status."""
+@router.get("/options")
+async def options_health(request: Request, config=Depends(get_config)):
+    """Get options trading health status."""
     # Get schwab_client from app.state if available
     schwab_client = getattr(request.app.state, "schwab_client", None)
 
@@ -77,8 +78,8 @@ async def options_status(request: Request, config=Depends(get_config)):
     if schwab_client:
         try:
             underlying_price = schwab_client.get_underlying_price()
-        except:
-            pass
+        except Exception as e:
+            log_warning(f"Failed to get underlying price: {e}")
 
     return {
         "client": "schwab_rest" if schwab_client else "none",

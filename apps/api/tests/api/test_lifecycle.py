@@ -62,10 +62,10 @@ class TestTradeLifecycle:
         """POST trades/{id}/close on a real trade."""
         response = await client.post(f"trades/{test_trade}/close")
 
-        # May succeed or fail based on price availability
-        assert response.status_code == 200
+        # May succeed (200), or fail (503) if price/options provider unavailable
+        assert response.status_code in [200, 503]
         data = response.json()
-        # Either success or error in body
+        # Either success or error
         assert "status" in data or "error" in data
 
     @pytest.mark.asyncio
@@ -115,7 +115,8 @@ class TestAlertToTradeFlow:
 
         assert response.status_code == 200
         data = response.json()
-        alert_ids = [a["id"] for a in data]
+        # Response is now wrapped with items/count
+        alert_ids = [a["id"] for a in data["items"]]
         assert test_alert in alert_ids
 
     @pytest.mark.asyncio
@@ -123,12 +124,11 @@ class TestAlertToTradeFlow:
         """POST trades/from-alert/{id} with a real alert."""
         response = await client.post(f"trades/from-alert/{test_alert}")
 
-        # Should return 200 with result (or error in body if no price)
-        assert response.status_code == 200
-        if response.status_code == 200:
-            data = response.json()
-            # May succeed or return error (depends on market hours, price, etc.)
-            assert isinstance(data, dict)
+        # May succeed (200), or fail (503) if price/options provider unavailable
+        assert response.status_code in [200, 503]
+        data = response.json()
+        # May succeed or return error (depends on market hours, price, etc.)
+        assert isinstance(data, dict)
 
 
 class TestMultipleTradesLifecycle:
@@ -158,11 +158,10 @@ class TestMultipleTradesLifecycle:
         for _ in range(2):
             await test_data.create_trade()
 
-        # Close all - should return 200 (with error in body if no price)
+        # Close all - may succeed (200) or fail (503) if no price available
         response = await client.post("trades/close-all")
-        assert response.status_code == 200
+        assert response.status_code in [200, 503]
 
-        if response.status_code == 200:
-            data = response.json()
-            # Either closed or error if no price
-            assert "status" in data or "error" in data
+        data = response.json()
+        # Either closed or error if no price
+        assert "status" in data or "error" in data

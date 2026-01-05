@@ -29,7 +29,7 @@ export function useWebSocket() {
       ? 'http://localhost:8000'
       : `http://${window.location.host}`
 
-    fetch(`${apiUrl}/status`)
+    fetch(`${apiUrl}/health`)
       .then((res) => res.json())
       .then((data) => {
         if (data.mock_time_enabled) {

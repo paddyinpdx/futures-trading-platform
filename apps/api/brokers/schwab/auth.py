@@ -20,9 +20,10 @@ from typing import Optional
 
 import pytz
 import requests
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Query
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from utils.exceptions import ConfigurationError, ExternalServiceError, ValidationError
 from utils.notify import notify
 
 logger = logging.getLogger("keryx.schwab")
@@ -165,8 +166,9 @@ async def schwab_login():
     Redirects to Schwab's login page.
     """
     if not SCHWAB_CLIENT_ID:
-        raise HTTPException(
-            status_code=500, detail="SCHWAB_CLIENT_ID not configured. Add it to your .env file."
+        raise ConfigurationError(
+            "SCHWAB_CLIENT_ID not configured. Add it to your .env file.",
+            code="SCHWAB_NOT_CONFIGURED",
         )
 
     params = {
@@ -208,10 +210,10 @@ async def schwab_callback(
         )
 
     if not code:
-        raise HTTPException(status_code=400, detail="No authorization code provided")
+        raise ValidationError("No authorization code provided", code="MISSING_AUTH_CODE")
 
     if not SCHWAB_CLIENT_ID or not SCHWAB_CLIENT_SECRET:
-        raise HTTPException(status_code=500, detail="Schwab credentials not configured")
+        raise ConfigurationError("Schwab credentials not configured", code="SCHWAB_NOT_CONFIGURED")
 
     # Exchange code for tokens
     credentials = f"{SCHWAB_CLIENT_ID}:{SCHWAB_CLIENT_SECRET}"
@@ -269,7 +271,7 @@ async def schwab_callback(
 
     except Exception as e:
         logger.error(f"Token exchange error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise ExternalServiceError(f"Token exchange failed: {e}", code="TOKEN_EXCHANGE_FAILED")
 
 
 @router.get("/status")
@@ -378,21 +380,22 @@ async def schwab_refresh():
     token_file = load_tokens()
 
     if not token_file:
-        raise HTTPException(
-            status_code=400, detail="No tokens found. Visit /schwab/login to authenticate."
+        raise ValidationError(
+            "No tokens found. Visit /schwab/login to authenticate.",
+            code="NO_TOKENS",
         )
 
     tokens = token_file.get("token", {})
     if "refresh_token" not in tokens:
-        raise HTTPException(
-            status_code=400,
-            detail="No refresh token available. Visit /schwab/login to authenticate.",
+        raise ValidationError(
+            "No refresh token available. Visit /schwab/login to authenticate.",
+            code="NO_REFRESH_TOKEN",
         )
 
     new_token_file = refresh_tokens(tokens["refresh_token"])
 
     if not new_token_file:
-        raise HTTPException(status_code=500, detail="Token refresh failed")
+        raise ExternalServiceError("Token refresh failed", code="TOKEN_REFRESH_FAILED")
 
     return {
         "success": True,

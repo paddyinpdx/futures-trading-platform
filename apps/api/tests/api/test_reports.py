@@ -19,11 +19,12 @@ class TestReportsListAPI:
 
         assert response.status_code == 200
         data = response.json()
-        assert isinstance(data, list)
+        assert "items" in data
+        assert isinstance(data["items"], list)
 
         # If there are reports, check structure
-        if len(data) > 0:
-            report = data[0]
+        if len(data["items"]) > 0:
+            report = data["items"][0]
             assert "report_date" in report
 
 

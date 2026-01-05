@@ -95,10 +95,10 @@ class TestBacktestRunAPI:
         """POST backtest - invalid date format"""
         response = await client.post("backtest", json={"date": "not-a-date"})
 
-        assert response.status_code == 200
+        # Now returns 422 for Pydantic validation error
+        assert response.status_code == 422
         data = response.json()
-        # Should return error in body
-        assert "error" in data
+        assert "detail" in data
 
     @pytest.mark.asyncio
     async def test_backtest_future_date(self, client):

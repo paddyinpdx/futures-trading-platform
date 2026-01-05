@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends
 from schemas.simulation import ReplaySpeedUpdate, ReplayStartRequest
 from utils.broadcaster import broadcast_replay_message
 from utils.dependencies import get_db, get_trading_engine, get_tts
+from utils.exceptions import NoActiveSessionError, ValidationError
 from utils.logger import log_error, log_info
 from utils.speech import process_and_broadcast_alert
 
@@ -43,7 +44,7 @@ async def start_replay(
     try:
         # Create simulation engine if needed
         if not _simulation_engine:
-            from simulation_engine import SimulationEngine
+            from simulation.engine import SimulationEngine
 
             # Create wrapper to pass kokoro_tts to process_and_broadcast_alert
             async def tts_wrapper(text, voice, icons):
@@ -69,70 +70,70 @@ async def start_replay(
         }
 
     except ValueError as e:
-        return {"error": str(e)}
+        raise ValidationError(str(e), code="INVALID_REPLAY_PARAMS")
     except Exception as e:
         log_error(f"Failed to start replay: {e}")
-        return {"error": f"Failed to start replay: {str(e)}"}
+        raise
 
 
-@router.post("/pause")
+@router.patch("/pause")
 async def pause_replay():
     """Pause the current replay session."""
-    if not _simulation_engine:
-        return {"error": "No replay session active"}
+    if not _simulation_engine or not _simulation_engine.session_id:
+        raise NoActiveSessionError()
 
     try:
         await _simulation_engine.pause()
         return {"status": "paused"}
     except RuntimeError as e:
-        return {"error": str(e)}
+        raise ValidationError(str(e), code="INVALID_STATE")
     except Exception as e:
         log_error(f"Failed to pause replay: {e}")
-        return {"error": f"Failed to pause: {str(e)}"}
+        raise
 
 
-@router.post("/resume")
+@router.patch("/resume")
 async def resume_replay():
     """Resume the current replay session."""
-    if not _simulation_engine:
-        return {"error": "No replay session active"}
+    if not _simulation_engine or not _simulation_engine.session_id:
+        raise NoActiveSessionError()
 
     try:
         await _simulation_engine.resume()
         return {"status": "resumed"}
     except RuntimeError as e:
-        return {"error": str(e)}
+        raise ValidationError(str(e), code="INVALID_STATE")
     except Exception as e:
         log_error(f"Failed to resume replay: {e}")
-        return {"error": f"Failed to resume: {str(e)}"}
+        raise
 
 
-@router.post("/stop")
+@router.patch("/stop")
 async def stop_replay():
     """Stop the current replay session."""
-    if not _simulation_engine:
-        return {"error": "No replay session active"}
+    if not _simulation_engine or not _simulation_engine.session_id:
+        raise NoActiveSessionError()
 
     try:
         await _simulation_engine.stop()
         return {"status": "stopped"}
     except Exception as e:
         log_error(f"Failed to stop replay: {e}")
-        return {"error": f"Failed to stop: {str(e)}"}
+        raise
 
 
 @router.patch("/speed")
 async def update_replay_speed(body: ReplaySpeedUpdate):
     """Update replay playback speed."""
-    if not _simulation_engine:
-        return {"error": "No replay session active"}
+    if not _simulation_engine or not _simulation_engine.session_id:
+        raise NoActiveSessionError()
 
     try:
         await _simulation_engine.set_speed(body.speed)
         return {"status": "ok", "speed": body.speed}
     except Exception as e:
         log_error(f"Failed to update speed: {e}")
-        return {"error": f"Failed to update speed: {str(e)}"}
+        raise
 
 
 @router.get("/status")

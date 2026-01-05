@@ -26,7 +26,6 @@ from routers.alerts import router as alerts_router
 from routers.backtest import router as backtest_router
 from routers.conditions import router as conditions_router
 from routers.data import router as data_router
-from routers.flowcharts import router as flowcharts_router
 from routers.gaps import router as gaps_router
 from routers.levels import router as levels_router
 from routers.options import router as options_router
@@ -35,7 +34,7 @@ from routers.reports import router as reports_router
 from routers.settings import is_approval_required
 from routers.settings import router as settings_router
 from routers.simulation import router as simulation_router
-from routers.system import router as system_router
+from routers.health import router as health_router
 from routers.trading import router as trading_router
 from routers.zones import router as zones_router
 from schedulers import (
@@ -370,13 +369,12 @@ app.include_router(gaps_router)
 app.include_router(conditions_router)
 app.include_router(options_router)
 app.include_router(accounts_router)
-app.include_router(system_router)
+app.include_router(health_router)
 app.include_router(positions_router)
 app.include_router(reports_router)
 app.include_router(data_router)
 app.include_router(backtest_router)
 app.include_router(simulation_router)
-app.include_router(flowcharts_router)
 
 schwab_client: SchwabClient = None
 schwab_clients: dict = {}  # Dictionary of account_name -> SchwabClient
