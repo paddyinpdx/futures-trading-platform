@@ -15,6 +15,7 @@ Usage:
 from .alerts import AlertRepository
 from .base import BaseRepository as BaseRepository  # Re-exported
 from .conditions import ConditionsRepository
+from .data import DataRepository
 from .gaps import GapRepository
 from .levels import LevelRepository
 from .reports import ReportsRepository
@@ -34,6 +35,7 @@ class Repositories:
         self._trades = None
         self._conditions = None
         self._reports = None
+        self._data = None
 
     @property
     def levels(self) -> LevelRepository:
@@ -76,6 +78,12 @@ class Repositories:
         if self._reports is None:
             self._reports = ReportsRepository(self.db)
         return self._reports
+
+    @property
+    def data(self) -> DataRepository:
+        if self._data is None:
+            self._data = DataRepository(self.db)
+        return self._data
 
     @classmethod
     def create(cls, db) -> "Repositories":

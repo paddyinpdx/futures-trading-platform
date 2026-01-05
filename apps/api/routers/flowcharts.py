@@ -9,7 +9,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends
 
-from utils.dependencies import get_db, get_price_cache, get_trading_engine
+from repositories import Repositories
+from utils.dependencies import get_db, get_price_cache, get_repositories, get_trading_engine
 from utils.logger import log_info
 
 router = APIRouter(prefix="/alerts", tags=["Alerts"])
@@ -183,6 +184,7 @@ async def get_alert_confidence_flowchart(
     db=Depends(get_db),
     engine=Depends(get_trading_engine),
     price_cache=Depends(get_price_cache),
+    repos: Repositories = Depends(get_repositories),
 ):
     """
     Get signal qualification flowchart for a trade alert.
@@ -202,22 +204,8 @@ async def get_alert_confidence_flowchart(
     except ValueError:
         return {"error": "Invalid alert_id format"}
 
-    # Fetch confidence record and alert data by alert_id
-    row = await db.fetchrow(
-        """
-        SELECT
-            c.*,
-            a.ticker,
-            a.direction,
-            a.tv_alert_message,
-            a.price,
-            a.created_at
-        FROM trade_alert_confidences c
-        JOIN trade_alerts a ON c.alert_id = a.id
-        WHERE a.id = $1
-    """,
-        alert_uuid,
-    )
+    # Fetch confidence record and alert data via repository
+    row = await repos.alerts.get_confidence_with_alert(alert_uuid)
 
     if not row:
         return {"error": "No confidence record found for this alert"}
@@ -237,16 +225,8 @@ async def get_alert_confidence_flowchart(
         if not trace:
             return {"error": "Failed to regenerate flowchart trace"}
 
-        # Save regenerated trace back to database
-        await db.execute(
-            """
-            UPDATE trade_alert_confidences
-            SET qualification_trace = $1
-            WHERE alert_id = $2
-        """,
-            json.dumps(trace),
-            alert_uuid,
-        )
+        # Save regenerated trace via repository
+        await repos.alerts.update_qualification_trace(alert_uuid, json.dumps(trace))
 
         log_info(f"Successfully regenerated and saved trace for alert {alert_id}")
 

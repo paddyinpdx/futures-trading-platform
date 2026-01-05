@@ -633,3 +633,48 @@ class AlertRepository(BaseRepository):
             )
 
         return [dict(g) for g in filled_gaps]
+
+    async def get_confidence_with_alert(self, alert_id: UUID) -> Optional[dict]:
+        """
+        Get confidence record with associated alert data.
+
+        Args:
+            alert_id: UUID of the trade alert
+
+        Returns:
+            Dict with confidence and alert fields, or None if not found
+        """
+        row = await self.fetchrow(
+            """
+            SELECT
+                c.*,
+                a.ticker,
+                a.direction,
+                a.tv_alert_message,
+                a.price,
+                a.created_at
+            FROM trade_alert_confidences c
+            JOIN trade_alerts a ON c.alert_id = a.id
+            WHERE a.id = $1
+            """,
+            alert_id,
+        )
+        return dict(row) if row else None
+
+    async def update_qualification_trace(self, alert_id: UUID, trace: str) -> None:
+        """
+        Update the qualification trace for an alert's confidence record.
+
+        Args:
+            alert_id: UUID of the trade alert
+            trace: JSON string of the qualification trace
+        """
+        await self.execute(
+            """
+            UPDATE trade_alert_confidences
+            SET qualification_trace = $1
+            WHERE alert_id = $2
+            """,
+            trace,
+            alert_id,
+        )

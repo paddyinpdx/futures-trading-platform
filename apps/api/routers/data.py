@@ -7,11 +7,11 @@ Handles data quality checks, gap detection, and data management operations.
 import time
 import traceback
 from datetime import date as dt_date
-from datetime import datetime
 
 from fastapi import APIRouter, Depends
 
-from utils.dependencies import get_db, get_trading_engine
+from repositories import Repositories
+from utils.dependencies import get_db, get_repositories, get_trading_engine
 from utils.logger import log_error
 
 router = APIRouter(prefix="/data", tags=["Data"])
@@ -60,7 +60,11 @@ async def check_data_gaps(start_date: str, end_date: str, ticker: str = "SPX", d
 
 
 @router.post("/reset")
-async def reset_daily_data(timestamp: int, db=Depends(get_db), engine=Depends(get_trading_engine)):
+async def reset_daily_data(
+    timestamp: int,
+    repos: Repositories = Depends(get_repositories),
+    engine=Depends(get_trading_engine),
+):
     """
     Reset all trading data for today.
 
@@ -76,73 +80,10 @@ async def reset_daily_data(timestamp: int, db=Depends(get_db), engine=Depends(ge
             "hint": f"Use current timestamp: {current_time}",
         }
 
-    # Get today's date in trading timezone
-    tz = engine.tz
-    today = datetime.now(tz).date()
-
-    # Delete in order respecting foreign keys
-    trades_deleted = await db.execute(
-        """
-        DELETE FROM trades
-        WHERE DATE(opened_at AT TIME ZONE $1) = $2
-    """,
-        str(tz),
-        today,
-    )
-
-    trade_alerts_deleted = await db.execute(
-        """
-        DELETE FROM trade_alerts
-        WHERE DATE(created_at AT TIME ZONE $1) = $2
-    """,
-        str(tz),
-        today,
-    )
-
-    level_alerts_deleted = await db.execute(
-        """
-        DELETE FROM level_alerts
-        WHERE DATE(created_at AT TIME ZONE $1) = $2
-    """,
-        str(tz),
-        today,
-    )
-
-    prices_deleted = await db.execute(
-        """
-        DELETE FROM underlying_prices
-        WHERE DATE(created_at AT TIME ZONE $1) = $2
-    """,
-        str(tz),
-        today,
-    )
-
-    levels_deleted = await db.execute(
-        """
-        DELETE FROM levels
-        WHERE DATE(created_at AT TIME ZONE $1) = $2
-    """,
-        str(tz),
-        today,
-    )
-
-    reports_deleted = await db.execute(
-        """
-        DELETE FROM daily_reports
-        WHERE report_date = $1
-    """,
-        today,
-    )
+    # Delegate to repository
+    result = await repos.data.reset_today_data(str(engine.tz))
 
     return {
         "status": "reset complete",
-        "date": today.isoformat(),
-        "deleted": {
-            "trades": trades_deleted,
-            "trade_alerts": trade_alerts_deleted,
-            "level_alerts": level_alerts_deleted,
-            "prices": prices_deleted,
-            "levels": levels_deleted,
-            "reports": reports_deleted,
-        },
+        **result,
     }
