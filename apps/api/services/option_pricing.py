@@ -34,8 +34,10 @@ class OptionPricingService:
     4. Black-Scholes: Calculated price with estimated IV (last resort)
     """
 
-    # Default IV for Black-Scholes fallback (typical 0DTE ATM IV)
-    DEFAULT_IV = 0.15  # 15%
+    # Default IV for Black-Scholes fallback
+    # 0DTE ATM IV is typically 40-80% depending on time of day and market conditions
+    # Using 50% as a reasonable mid-day estimate for ATM options
+    DEFAULT_IV = 0.50  # 50%
 
     @staticmethod
     def _normalize_option_type(option_type: str) -> str:
@@ -306,9 +308,10 @@ class OptionPricingService:
         estimated_iv = await self._get_estimated_iv(option_type, timestamp)
         iv_source = "estimated"  # IV came from recent quotes in DB
         if not estimated_iv:
-            estimated_iv = self.DEFAULT_IV
-            iv_source = "default"  # Using hardcoded default
-            log_debug(f"Using default IV: {estimated_iv:.1%}")
+            # Use time-adjusted default IV for 0DTE
+            estimated_iv = self._get_time_adjusted_iv(timestamp)
+            iv_source = "default"  # Using time-adjusted default
+            log_debug(f"Using time-adjusted default IV: {estimated_iv:.1%}")
 
         # Calculate time to expiry (0DTE expires at 4pm ET / 1pm PT)
         minutes_to_expiry = self._calc_minutes_to_expiry(timestamp)
@@ -406,6 +409,32 @@ class OptionPricingService:
 
         minutes_remaining = expiry_minutes - current_minutes
         return max(minutes_remaining, 1)  # At least 1 minute
+
+    def _get_time_adjusted_iv(self, timestamp: datetime) -> float:
+        """
+        Get time-adjusted default IV for 0DTE options.
+
+        0DTE IV varies significantly throughout the day:
+        - Early session (6:30-8:00 AM PT): ~55% - morning volatility, more time value
+        - Mid-session (8:00-11:00 AM PT): ~45% - more stable
+        - Late session (11:00 AM-12:30 PM PT): ~55% - gamma starts increasing
+        - Power hour (12:30-1:00 PM PT): ~70%+ - gamma explosion risk
+
+        Returns:
+            Estimated IV as a decimal (e.g., 0.50 for 50%)
+        """
+        hour = timestamp.hour
+        minute = timestamp.minute
+        time_decimal = hour + minute / 60
+
+        if time_decimal < 8.0:  # Before 8:00 AM - early session
+            return 0.55
+        elif time_decimal < 11.0:  # 8:00 AM - 11:00 AM - mid session
+            return 0.45
+        elif time_decimal < 12.5:  # 11:00 AM - 12:30 PM - late session
+            return 0.55
+        else:  # 12:30 PM - 1:00 PM - power hour
+            return 0.70
 
     def _estimate_delta(self, underlying: Decimal, strike: Decimal, option_type: str) -> Decimal:
         """Estimate delta based on moneyness (rough approximation)."""

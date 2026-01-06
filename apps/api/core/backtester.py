@@ -522,21 +522,42 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
     # Price timeline for interleaved processing
     price_timeline = sim_context.prices  # List of (timestamp, price) tuples
 
-    # Helper for getting option quotes from trading engine
-    # Uses skip_external_apis=True to avoid slow ThetaData calls during backtesting
-    async def get_option_quote(underlying, strike, option_type, simulation_timestamp):
+    # =======================================================================
+    # OPTION PRICING HELPERS
+    # Optimization: Only call ThetaData at trade entry/exit, not on every
+    # price tick during P&L monitoring. This dramatically reduces API calls
+    # while maintaining accuracy for final P&L calculations.
+    # =======================================================================
+
+    # Entry/Exit: Use ThetaData for accurate real historical prices
+    async def get_option_quote_real(underlying, strike, option_type, simulation_timestamp):
+        """Get option quote with ThetaData - use for entry and exit only."""
         quote = await trading_engine._get_option_quote(
             Decimal(str(underlying)),
             Decimal(str(strike)),
             option_type,
             simulation_timestamp.time(),
             simulation_timestamp=simulation_timestamp,
-            skip_external_apis=True,  # Critical for fast backtesting
+            skip_external_apis=False,  # Use ThetaData for real historical prices
         )
         return quote
 
-    async def get_option_price(underlying, strike, option_type, simulation_timestamp):
-        quote = await get_option_quote(underlying, strike, option_type, simulation_timestamp)
+    # Monitoring: Use Black-Scholes for fast P&L estimation during trade
+    async def get_option_price_estimated(underlying, strike, option_type, simulation_timestamp):
+        """Get estimated option price with Black-Scholes - use for P&L monitoring."""
+        quote = await trading_engine._get_option_quote(
+            Decimal(str(underlying)),
+            Decimal(str(strike)),
+            option_type,
+            simulation_timestamp.time(),
+            simulation_timestamp=simulation_timestamp,
+            skip_external_apis=True,  # Fast Black-Scholes estimate
+        )
+        return float(quote.price)
+
+    async def get_option_price_real(underlying, strike, option_type, simulation_timestamp):
+        """Get real option price with ThetaData - use for entry and exit only."""
+        quote = await get_option_quote_real(underlying, strike, option_type, simulation_timestamp)
         return float(quote.price)
 
     # Simulation state
@@ -600,7 +621,9 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
                             itm_amount = strike - price
 
                         if itm_amount < eod_risk_min_itm:
-                            exit_option = await get_option_price(price, strike, opt_type, ts_tz)
+                            exit_option = await get_option_price_real(
+                                price, strike, opt_type, ts_tz
+                            )
                             _, pnl_pct, pnl_dollars = calculate_pnl(
                                 trade["entry_option"], exit_option, use_decimal=False
                             )
@@ -628,7 +651,7 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
                     if ts_tz < trade_entry_time:
                         continue
 
-                    exit_option = await get_option_price(
+                    exit_option = await get_option_price_real(
                         price, trade["strike"], trade["option_type"], ts_tz
                     )
                     _, pnl_pct, pnl_dollars = calculate_pnl(
@@ -663,11 +686,13 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
                 if ts_tz < trade_entry_time:
                     continue
 
-                current_option = await get_option_price(
+                # Use estimated price for P&L monitoring (fast Black-Scholes)
+                # Only fetch real ThetaData price when we actually exit
+                estimated_option = await get_option_price_estimated(
                     price, trade["strike"], trade["option_type"], ts_tz
                 )
                 _, pnl_pct, _ = calculate_pnl(
-                    trade["entry_option"], current_option, use_decimal=False
+                    trade["entry_option"], estimated_option, use_decimal=False
                 )
 
                 if pnl_pct < trade["max_drawdown_pct"]:
@@ -721,8 +746,12 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
                 )
 
                 if exit_result.should_exit or ema_exit_reason:
-                    _, _, pnl_dollars = calculate_pnl(
-                        trade["entry_option"], current_option, use_decimal=False
+                    # Exit triggered - now fetch real ThetaData price for accurate P&L
+                    exit_option = await get_option_price_real(
+                        price, trade["strike"], trade["option_type"], ts_tz
+                    )
+                    _, final_pnl_pct, pnl_dollars = calculate_pnl(
+                        trade["entry_option"], exit_option, use_decimal=False
                     )
 
                     closed_trades.append(
@@ -730,15 +759,15 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
                             **trade,
                             "exit_time": ts_tz.isoformat(),
                             "exit_price": price,
-                            "exit_option": round(current_option, 2),
+                            "exit_option": round(exit_option, 2),
                             "exit_reason": final_exit_reason,
-                            "pnl_pct": round(pnl_pct),
+                            "pnl_pct": round(final_pnl_pct),
                             "pnl_dollars": round(pnl_dollars),
                         }
                     )
                     open_trades.remove(trade)
                     trade_log.append(
-                        f"{ts_tz.strftime('%H:%M')} CLOSE {trade['option_type'].upper()} {trade['strike']} - {final_exit_reason} ({pnl_pct:+.0f}%)"
+                        f"{ts_tz.strftime('%H:%M')} CLOSE {trade['option_type'].upper()} {trade['strike']} - {final_exit_reason} ({final_pnl_pct:+.0f}%)"
                     )
 
             continue  # Done with price event
@@ -915,7 +944,8 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
                     )
 
                     if ema_exit_reason:
-                        exit_option = await get_option_price(
+                        # Exit triggered - fetch real ThetaData price for accurate P&L
+                        exit_option = await get_option_price_real(
                             price, trade["strike"], trade["option_type"], signal_time
                         )
                         _, pnl_pct, pnl_dollars = calculate_pnl(
@@ -947,7 +977,8 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
         opposite_type = "put" if option_type == "call" else "call"
         for trade in open_trades[:]:
             if trade["option_type"] == opposite_type:
-                exit_option = await get_option_price(
+                # Exit triggered - fetch real ThetaData price for accurate P&L
+                exit_option = await get_option_price_real(
                     price, trade["strike"], trade["option_type"], signal_time
                 )
                 _, pnl_pct, pnl_dollars = calculate_pnl(
@@ -970,9 +1001,9 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
                     f"{signal_time.strftime('%H:%M')} CLOSE {opposite_type.upper()} {trade['strike']} - direction_change ({pnl_pct:+.0f}%)"
                 )
 
-        # Open new trade
+        # Open new trade - use real ThetaData price for entry
         strike = round(price / 5) * 5
-        entry_quote = await get_option_quote(price, strike, option_type, signal_time)
+        entry_quote = await get_option_quote_real(price, strike, option_type, signal_time)
 
         trade = {
             "entry_time": signal_time.isoformat(),

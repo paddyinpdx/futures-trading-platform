@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 
-from utils.logger import log_debug, log_error, log_info
+from utils.logger import log_debug, log_error, log_info, log_warning
 
 
 class ThetaDataClient:
@@ -164,11 +164,13 @@ class ThetaDataClient:
             expiration: Option expiration
             strike: Strike price
             right: 'C' or 'P'
-            target_datetime: Target time to find quote
+            target_datetime: Target time to find quote (any timezone)
 
         Returns:
             Quote dict or None if not found
         """
+        import pytz
+
         target_date = target_datetime.date()
 
         # Fetch quotes for the target day
@@ -185,15 +187,53 @@ class ThetaDataClient:
         if not quotes:
             return None
 
-        # Find quote closest to target time
+        # CRITICAL: ThetaData stores ms_of_day in Eastern Time
+        # We must convert target_datetime to ET before calculating ms_of_day
+        eastern = pytz.timezone("US/Eastern")
+
+        if target_datetime.tzinfo is not None:
+            # Convert to Eastern Time
+            target_et = target_datetime.astimezone(eastern)
+        else:
+            # Assume naive datetime is already in the correct timezone
+            # (this shouldn't happen with properly constructed timestamps)
+            target_et = eastern.localize(target_datetime)
+
+        # Calculate ms_of_day in Eastern Time
         target_ms = (
-            target_datetime.hour * 3600000
-            + target_datetime.minute * 60000
-            + target_datetime.second * 1000
-            + target_datetime.microsecond // 1000
+            target_et.hour * 3600000
+            + target_et.minute * 60000
+            + target_et.second * 1000
+            + target_et.microsecond // 1000
+        )
+
+        log_debug(
+            f"ThetaData quote lookup: {target_datetime.isoformat()} -> ET {target_et.strftime('%H:%M:%S')} ({target_ms}ms)"
         )
 
         closest_quote = min(quotes, key=lambda q: abs(q["ms_of_day"] - target_ms))
+
+        # Log the found quote details
+        quote_time_ms = closest_quote["ms_of_day"]
+        quote_hours = quote_time_ms // 3600000
+        quote_mins = (quote_time_ms % 3600000) // 60000
+        time_diff_ms = abs(quote_time_ms - target_ms)
+        time_diff_minutes = time_diff_ms / 60000
+
+        log_debug(
+            f"ThetaData found quote at ET {quote_hours:02d}:{quote_mins:02d} "
+            f"(diff={time_diff_minutes:.1f}min), bid=${closest_quote.get('bid')}, ask=${closest_quote.get('ask')}, mid=${closest_quote.get('mid')}"
+        )
+
+        # SANITY CHECK: Reject quotes that are too far from target time
+        # A quote from 4 hours earlier is not valid for our use case
+        MAX_STALENESS_MINUTES = 5
+        if time_diff_minutes > MAX_STALENESS_MINUTES:
+            log_warning(
+                f"ThetaData quote too stale: {time_diff_minutes:.1f} min from target "
+                f"(max {MAX_STALENESS_MINUTES} min). Rejecting."
+            )
+            return None
 
         # Add timestamp for convenience
         closest_quote["timestamp"] = target_datetime
