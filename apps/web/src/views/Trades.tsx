@@ -67,8 +67,10 @@ export function Trades() {
       setLoadingHistorical(true)
       try {
         const trades = await api.getHistoricalPositions(historicalDate)
+        // Sort by opened_at ascending (earliest first) for left-to-right chronological display
+        trades.sort((a, b) => new Date(a.opened_at).getTime() - new Date(b.opened_at).getTime())
         setHistoricalTrades(trades)
-        // Auto-select first trade
+        // Auto-select first trade (now the earliest one)
         if (trades.length > 0) {
           setSelectedTrade(trades[0])
         }

@@ -157,6 +157,23 @@ class SchwabClient:
             else:
                 response = self._client.get_quote(symbol)
 
+            # Check response status before parsing JSON
+            if response.status_code != 200:
+                logger.warning(
+                    f"Schwab API returned status {response.status_code} for {symbol}. "
+                    "Token may be expired - re-authenticate at /schwab/login"
+                )
+                return self._last_underlying_price
+
+            # Verify we got JSON response (not HTML error page)
+            content_type = response.headers.get("Content-Type", "")
+            if "application/json" not in content_type:
+                logger.warning(
+                    f"Schwab API returned non-JSON response for {symbol}. "
+                    f"Content-Type: {content_type}. Token may be expired."
+                )
+                return self._last_underlying_price
+
             data = response.json()
 
             # Debug logging to see what we got
@@ -194,6 +211,24 @@ class SchwabClient:
 
         try:
             response = self._client.get_quote(symbol)
+
+            # Check response status before parsing JSON
+            if response.status_code != 200:
+                logger.warning(
+                    f"Schwab API returned status {response.status_code} for {symbol} open price. "
+                    "Token may be expired - re-authenticate at /schwab/login"
+                )
+                return None
+
+            # Verify we got JSON response (not HTML error page)
+            content_type = response.headers.get("Content-Type", "")
+            if "application/json" not in content_type:
+                logger.warning(
+                    f"Schwab API returned non-JSON response for {symbol} open price. "
+                    f"Content-Type: {content_type}. Token may be expired."
+                )
+                return None
+
             data = response.json()
 
             quote = data.get(symbol, {})
@@ -262,6 +297,23 @@ class SchwabClient:
                 to_date=to_date,
             )
 
+            # Check response status before parsing JSON
+            if response.status_code != 200:
+                logger.error(
+                    f"Schwab API returned status {response.status_code} for option chain. "
+                    "Token may be expired - re-authenticate at /schwab/login"
+                )
+                raise RuntimeError(f"Schwab API error: status {response.status_code}")
+
+            # Verify we got JSON response (not HTML error page)
+            content_type = response.headers.get("Content-Type", "")
+            if "application/json" not in content_type:
+                logger.error(
+                    f"Schwab API returned non-JSON response for option chain. "
+                    f"Content-Type: {content_type}. Token may be expired."
+                )
+                raise RuntimeError("Schwab API returned non-JSON response - token may be expired")
+
             return response.json()
 
         except Exception as e:
@@ -282,6 +334,24 @@ class SchwabClient:
 
         try:
             response = self._client.get_quote(option_symbol)
+
+            # Check response status before parsing JSON
+            if response.status_code != 200:
+                logger.warning(
+                    f"Schwab API returned status {response.status_code} for {option_symbol}. "
+                    "Token may be expired - re-authenticate at /schwab/login"
+                )
+                return None
+
+            # Verify we got JSON response (not HTML error page)
+            content_type = response.headers.get("Content-Type", "")
+            if "application/json" not in content_type:
+                logger.warning(
+                    f"Schwab API returned non-JSON response for {option_symbol}. "
+                    f"Content-Type: {content_type}. Token may be expired."
+                )
+                return None
+
             data = response.json()
 
             quote_data = data.get(option_symbol, {})

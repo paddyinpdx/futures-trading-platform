@@ -302,7 +302,12 @@ async def schwab_status():
     # Check if expired by timestamp
     if expires_at:
         if datetime.now() > datetime.fromisoformat(expires_at):
-            return False
+            return {
+                "authenticated": False,
+                "credentials_configured": True,
+                "expired": True,
+                "message": "Token expired based on timestamp. Re-authentication required.",
+            }
 
     # Actually test the token by trying to use schwab-py client
     # This will catch cases where the refresh token itself is invalid

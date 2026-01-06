@@ -74,6 +74,8 @@ export const usePositionsStore = create<PositionsStore>((set) => ({
   fetchClosedPositions: async () => {
     try {
       const closedPositions = await api.getClosedPositions()
+      // Sort by opened_at ascending (earliest first) for chronological display
+      closedPositions.sort((a, b) => new Date(a.opened_at).getTime() - new Date(b.opened_at).getTime())
       set({ closedPositions })
     } catch (error) {
       set({ error: (error as Error).message })
@@ -101,15 +103,17 @@ export const usePositionsStore = create<PositionsStore>((set) => ({
   fetchAll: async () => {
     set({ loading: true, error: null })
     try {
-      const [openPositionsData, closedPositions, pendingOrdersData, summary] = await Promise.all([
+      const [openPositionsData, closedPositionsData, pendingOrdersData, summary] = await Promise.all([
         api.getOpenPositions(),
         api.getClosedPositions(),
         api.getPendingOrders(),
         api.getPositionsSummary(),
       ])
+      // Sort closed positions by opened_at ascending (earliest first) for chronological display
+      closedPositionsData.sort((a, b) => new Date(a.opened_at).getTime() - new Date(b.opened_at).getTime())
       set({
         openPositions: openPositionsData.positions,
-        closedPositions,
+        closedPositions: closedPositionsData,
         pendingOrders: pendingOrdersData.pending_trades,
         summary,
         loading: false
