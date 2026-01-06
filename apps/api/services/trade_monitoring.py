@@ -22,7 +22,7 @@ from core.exit_checker import (
     check_spx_price_exit,
 )
 from core.pnl_calculator import calculate_pnl_pct
-from core.simulation_context import SimulatedTimeContext
+from core.simulation_context import HistoricalTimeContext
 from options.types import OptionQuote
 from repositories.trades import TradeRepository
 from services.option_pricing import OptionPricingService
@@ -144,22 +144,22 @@ class TradeMonitoringService:
         self,
         ticker: str,
         ema_name: str,
-        simulation_context: SimulatedTimeContext = None,
+        historical_context: HistoricalTimeContext = None,
     ) -> Optional[float]:
         """
-        Get current EMA level from levels table or simulation context.
+        Get current EMA level from levels table or historical context.
 
         Args:
             ticker: Ticker symbol (e.g., "SPX")
             ema_name: EMA name (e.g., "5m8EMA")
-            simulation_context: Optional context for historical lookups
+            historical_context: Optional context for historical lookups
 
         Returns:
             EMA price or None if not available
         """
-        # Use simulation context if provided (backtesting)
-        if simulation_context:
-            return simulation_context.get_level(ticker, ema_name)
+        # Use historical context if provided (backtesting/simulation)
+        if historical_context:
+            return historical_context.get_level(ticker, ema_name)
 
         # Otherwise query live data
         async with self.db.acquire() as conn:
@@ -179,8 +179,8 @@ class TradeMonitoringService:
         self,
         ticker: str,
         current_price: float,
-        simulation_timestamp: datetime = None,
-        simulation_context: SimulatedTimeContext = None,
+        historical_context: HistoricalTimeContext = None,
+        account_name: str = None,
     ) -> TradeMonitoringResult:
         """
         Check open trades against exit conditions.
@@ -190,18 +190,25 @@ class TradeMonitoringService:
         Args:
             ticker: Ticker symbol
             current_price: Current underlying price
-            simulation_timestamp: Timestamp for historical simulation
-            simulation_context: Optional context for historical data lookups (backtesting)
+            historical_context: Optional context for historical data lookups.
+                               When provided, context.current_time is the authority
+                               for all time-dependent operations.
+            account_name: Optional account filter (e.g., "Backtest" for backtesting)
         """
+        # Extract simulation timestamp from context if provided
+        simulation_timestamp = historical_context.current_time if historical_context else None
+
         log_debug(
             f"check_open_trades: ticker={ticker}, price={current_price}, "
-            f"simulation_timestamp={simulation_timestamp}"
+            f"historical_time={simulation_timestamp}, account_name={account_name}"
         )
 
         result = TradeMonitoringResult()
 
-        # Get all open trades
-        open_trades = await self.trade_repo.get_open_trades_by_ticker(ticker, include_live=True)
+        # Get all open trades (filtered by account if specified)
+        open_trades = await self.trade_repo.get_open_trades_by_ticker(
+            ticker, include_live=True, account_name=account_name
+        )
         log_debug(f"Found {len(open_trades)} open trades for {ticker}")
 
         if not open_trades:
@@ -343,7 +350,7 @@ class TradeMonitoringService:
 
                 if ema_period:
                     ema_name = f"5m{ema_period}EMA"  # e.g., "5m8EMA"
-                    ema_level = await self._get_ema_level(ticker, ema_name, simulation_context)
+                    ema_level = await self._get_ema_level(ticker, ema_name, historical_context)
 
                     if ema_level:
                         # Determine direction from option_type

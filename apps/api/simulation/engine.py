@@ -13,6 +13,7 @@ from uuid import UUID, uuid4
 
 import asyncpg
 
+from core.simulation_context import HistoricalTimeContext
 from utils.logger import log_debug, log_error, log_info, log_warning
 
 
@@ -410,9 +411,11 @@ class SimulationEngine:
             except Exception as e:
                 log_error(f"Failed to generate TTS audio for replay alert: {e}")
 
-        # Process through trading engine with replay timestamp
+        # Process through trading engine with historical context
+        # Create a minimal context with just current_time for simulation
+        historical_context = HistoricalTimeContext(current_time=self.simulation_clock)
         result = await self.trading_engine.process_trade_alert(
-            alert, simulation_timestamp=self.simulation_clock
+            alert, historical_context=historical_context
         )
 
         # If trade opened, mark it as replay and broadcast event
@@ -453,9 +456,10 @@ class SimulationEngine:
         ticker = price_data["ticker"]
         price = float(price_data["price"])
 
-        # Check open replay trades for exits with replay timestamp
+        # Check open replay trades for exits with historical context
+        historical_context = HistoricalTimeContext(current_time=self.simulation_clock)
         closed = await self.trading_engine.check_open_trades(
-            ticker, price, simulation_timestamp=self.simulation_clock
+            ticker, price, historical_context=historical_context
         )
 
         if closed:

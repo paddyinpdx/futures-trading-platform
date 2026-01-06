@@ -328,7 +328,7 @@ class TestUpdateTradeSpxProfitTarget:
 
         assert updated is not None
         assert float(updated["spx_profit_target"]) == 6100.00
-        assert updated["target_mode"] == "spx_level"
+        assert updated["target_mode"] == "spx_price"
 
 
 class TestUpdateTradeSpxStopLoss:
@@ -912,3 +912,316 @@ class TestCloseTrade:
         trade = await repo.close_trade(uuid4(), exit_data)
 
         assert trade is None
+
+
+# =========================================================================
+# Backtest Trade Upsert Tests
+# =========================================================================
+
+
+class TestUpsertBacktestTrade:
+    """
+    Tests for upsert_backtest_trade method.
+
+    This method ensures:
+    1. Backtest trades always have live=false
+    2. Re-running backtests updates existing backtest trades (same confidence_id)
+    3. Live trades (live=true) are NEVER touched
+    """
+
+    @pytest.mark.asyncio
+    async def test_creates_new_trade_when_none_exists(self, db):
+        """Should create a new trade when no existing backtest trade."""
+        repo = TradeRepository(db)
+
+        # Create dependencies
+        alert_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trade_alerts (id, tv_alert_message, direction, ticker, source, price)
+            VALUES ($1, 'Test alert', 'bullish', 'SPX', 'test', 6000.00)
+        """,
+            alert_id,
+        )
+
+        confidence_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score)
+            VALUES ($1, $2, 75, 80)
+        """,
+            confidence_id,
+            alert_id,
+        )
+
+        trade_data = {
+            "trade_alert_confidence_id": confidence_id,
+            "ticker": "SPX",
+            "schwab_account": "Backtest",
+            "direction": "bullish",
+            "entry_price": Decimal("6000.00"),
+            "option_type": "call",
+            "strike": Decimal("6005.00"),
+            "entry_option_price": Decimal("3.50"),
+            "profit_target_pct": Decimal("50.0"),
+            "stop_loss_pct": Decimal("30.0"),
+            "management_mode": "runner",
+            "price_source": "backtest",
+        }
+
+        trade = await repo.upsert_backtest_trade(trade_data)
+
+        assert trade is not None
+        assert trade["status"] == "open"
+        assert trade["live"] is False  # Backtest trades are never live
+        assert trade["trade_alert_confidence_id"] == confidence_id
+
+    @pytest.mark.asyncio
+    async def test_updates_existing_backtest_trade(self, db):
+        """Should UPDATE existing trade when re-running backtest (same confidence_id, live=false)."""
+        repo = TradeRepository(db)
+
+        # Create dependencies
+        alert_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trade_alerts (id, tv_alert_message, direction, ticker, source, price)
+            VALUES ($1, 'Test alert', 'bullish', 'SPX', 'test', 6000.00)
+        """,
+            alert_id,
+        )
+
+        confidence_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score)
+            VALUES ($1, $2, 75, 80)
+        """,
+            confidence_id,
+            alert_id,
+        )
+
+        # First backtest run - create initial trade
+        trade_data_v1 = {
+            "trade_alert_confidence_id": confidence_id,
+            "ticker": "SPX",
+            "schwab_account": "Backtest",
+            "direction": "bullish",
+            "entry_price": Decimal("6000.00"),
+            "option_type": "call",
+            "strike": Decimal("6005.00"),
+            "entry_option_price": Decimal("3.50"),
+            "profit_target_pct": Decimal("50.0"),
+            "stop_loss_pct": Decimal("30.0"),
+            "management_mode": "runner",
+            "price_source": "backtest",
+        }
+
+        trade_v1 = await repo.upsert_backtest_trade(trade_data_v1)
+        original_id = trade_v1["id"]
+
+        # Close the trade (simulate backtest completion)
+        await repo.close_trade(
+            original_id,
+            {
+                "exit_price": Decimal("6020.00"),
+                "exit_option_price": Decimal("5.00"),
+                "exit_reason": "target",
+                "option_pnl_pct": Decimal("42.8"),
+                "option_pnl_dollars": Decimal("150.00"),
+            },
+        )
+
+        # Second backtest run - should UPDATE the existing trade, not create new one
+        trade_data_v2 = {
+            "trade_alert_confidence_id": confidence_id,
+            "ticker": "SPX",
+            "schwab_account": "Backtest",
+            "direction": "bullish",
+            "entry_price": Decimal("6001.00"),  # Different entry price
+            "option_type": "call",
+            "strike": Decimal("6005.00"),
+            "entry_option_price": Decimal("3.60"),  # Different option price
+            "profit_target_pct": Decimal("100.0"),  # Different target
+            "stop_loss_pct": Decimal("25.0"),  # Different stop
+            "management_mode": "scalper",  # Different mode
+            "price_source": "backtest",
+        }
+
+        trade_v2 = await repo.upsert_backtest_trade(trade_data_v2)
+
+        # Should be same trade ID (updated, not created)
+        assert trade_v2["id"] == original_id
+
+        # Should have new values
+        assert float(trade_v2["entry_price"]) == 6001.00
+        assert float(trade_v2["entry_option_price"]) == 3.60
+        assert float(trade_v2["profit_target_pct"]) == 100.0
+        assert float(trade_v2["stop_loss_pct"]) == 25.0
+        assert trade_v2["management_mode"] == "scalper"
+
+        # Should be re-opened (exit fields cleared)
+        assert trade_v2["status"] == "open"
+        assert trade_v2["closed_at"] is None
+        assert trade_v2["exit_price"] is None
+        assert trade_v2["exit_option_price"] is None
+
+        # Verify only ONE trade exists for this confidence_id
+        count = await db.fetchval(
+            "SELECT COUNT(*) FROM trades WHERE trade_alert_confidence_id = $1",
+            confidence_id,
+        )
+        assert count == 1
+
+    @pytest.mark.asyncio
+    async def test_does_not_touch_live_trades(self, db):
+        """
+        Should NOT touch live trades.
+
+        If a live trade exists with the same confidence_id, the backtest
+        should create its own separate backtest trade (live=false).
+        """
+        repo = TradeRepository(db)
+
+        # Create dependencies
+        alert_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trade_alerts (id, tv_alert_message, direction, ticker, source, price)
+            VALUES ($1, 'Test alert', 'bullish', 'SPX', 'test', 6000.00)
+        """,
+            alert_id,
+        )
+
+        confidence_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score)
+            VALUES ($1, $2, 75, 80)
+        """,
+            confidence_id,
+            alert_id,
+        )
+
+        # Create a LIVE trade (real trading, not backtest)
+        live_trade_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trades (
+                id, trade_alert_confidence_id, ticker, schwab_account, direction, option_type, strike,
+                entry_price, entry_option_price, status, live, opened_at,
+                profit_target_pct, stop_loss_pct
+            )
+            VALUES ($1, $2, 'SPX', 'Brokerage', 'bullish', 'call', 6005.00,
+                    6000.00, 3.50, 'open', TRUE, NOW(), 50.0, 30.0)
+        """,
+            live_trade_id,
+            confidence_id,
+        )
+
+        # Run backtest - should create SEPARATE backtest trade, not touch the live one
+        trade_data = {
+            "trade_alert_confidence_id": confidence_id,
+            "ticker": "SPX",
+            "schwab_account": "Backtest",
+            "direction": "bullish",
+            "entry_price": Decimal("6001.00"),  # Different entry (backtest conditions)
+            "option_type": "call",
+            "strike": Decimal("6005.00"),
+            "entry_option_price": Decimal("3.40"),
+            "profit_target_pct": Decimal("100.0"),
+            "stop_loss_pct": Decimal("25.0"),
+            "management_mode": "scalper",
+            "price_source": "backtest",
+        }
+
+        backtest_trade = await repo.upsert_backtest_trade(trade_data)
+
+        # Should be a NEW trade (different ID from live trade)
+        assert backtest_trade["id"] != live_trade_id
+        assert backtest_trade["live"] is False
+
+        # Live trade should be untouched
+        live_trade = await repo.get_trade_by_id(live_trade_id)
+        assert live_trade["live"] is True
+        assert float(live_trade["entry_price"]) == 6000.00  # Original values
+        assert float(live_trade["entry_option_price"]) == 3.50
+
+        # Should now have TWO trades for this confidence_id (one live, one backtest)
+        count = await db.fetchval(
+            "SELECT COUNT(*) FROM trades WHERE trade_alert_confidence_id = $1",
+            confidence_id,
+        )
+        assert count == 2
+
+    @pytest.mark.asyncio
+    async def test_backtest_trade_always_has_live_false(self, db):
+        """Should always set live=false even if trade_data has live=True."""
+        repo = TradeRepository(db)
+
+        # Create dependencies
+        alert_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trade_alerts (id, tv_alert_message, direction, ticker, source, price)
+            VALUES ($1, 'Test alert', 'bullish', 'SPX', 'test', 6000.00)
+        """,
+            alert_id,
+        )
+
+        confidence_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score)
+            VALUES ($1, $2, 75, 80)
+        """,
+            confidence_id,
+            alert_id,
+        )
+
+        # Try to create a backtest trade with live=True (should be ignored)
+        trade_data = {
+            "trade_alert_confidence_id": confidence_id,
+            "ticker": "SPX",
+            "schwab_account": "Backtest",
+            "direction": "bullish",
+            "entry_price": Decimal("6000.00"),
+            "option_type": "call",
+            "strike": Decimal("6005.00"),
+            "entry_option_price": Decimal("3.50"),
+            "profit_target_pct": Decimal("50.0"),
+            "stop_loss_pct": Decimal("30.0"),
+            "management_mode": "runner",
+            "price_source": "backtest",
+            "live": True,  # This should be overridden to False
+        }
+
+        trade = await repo.upsert_backtest_trade(trade_data)
+
+        assert trade["live"] is False  # Should always be False for backtest
+
+    @pytest.mark.asyncio
+    async def test_creates_trade_without_confidence_id(self, db):
+        """Should create trade normally when no confidence_id provided."""
+        repo = TradeRepository(db)
+
+        trade_data = {
+            "ticker": "SPX",
+            "schwab_account": "Backtest",
+            "direction": "bullish",
+            "entry_price": Decimal("6000.00"),
+            "option_type": "call",
+            "strike": Decimal("6005.00"),
+            "entry_option_price": Decimal("3.50"),
+            "profit_target_pct": Decimal("50.0"),
+            "stop_loss_pct": Decimal("30.0"),
+            "management_mode": "runner",
+            "price_source": "backtest",
+            # No trade_alert_confidence_id
+        }
+
+        trade = await repo.upsert_backtest_trade(trade_data)
+
+        assert trade is not None
+        assert trade["live"] is False
+        assert trade["trade_alert_confidence_id"] is None

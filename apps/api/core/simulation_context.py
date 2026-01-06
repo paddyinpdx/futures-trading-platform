@@ -1,10 +1,10 @@
 """
-Simulation Context for Keryx Backtesting
+Historical Time Context for Keryx Backtesting and Simulation
 
-Provides time-aware historical data lookups for backtesting.
-Services can use this context to look up prices, levels, and zones
-as they existed at a specific historical timestamp, ensuring backtest
-behavior exactly matches live trading behavior.
+Provides time-aware historical data lookups for backtesting and replay.
+This context is the SINGLE SOURCE OF TRUTH for all timestamps when
+operating in historical mode. Services must use context.current_time
+for any time-dependent operations (DB writes, lookups, etc.).
 """
 
 from dataclasses import dataclass, field
@@ -13,17 +13,20 @@ from typing import Optional
 
 
 @dataclass
-class SimulatedTimeContext:
+class HistoricalTimeContext:
     """
     Provides historical data lookups at a specific point in time.
 
-    This context is passed to services during backtesting so they can
-    look up prices, levels, and zones as they existed at the simulation
-    timestamp, rather than querying live data.
+    This context is the AUTHORITY for all timestamps during backtesting
+    and simulation. When passed to a service/module, that module MUST use
+    context.current_time for any time-dependent operations:
+    - Database writes (opened_at, closed_at)
+    - Price/level/zone lookups
+    - Time-based calculations
 
     Usage:
         # Create context with pre-loaded historical data
-        context = SimulatedTimeContext(
+        context = HistoricalTimeContext(
             prices=[(ts1, 6900.0), (ts2, 6905.0), ...],
             levels=[{"name": "5m8EMA", "price": 6902.0, "timestamp": ts1}, ...],
             zones=[{"direction": "bullish", "top": 6910, "bottom": 6900, ...}, ...],
@@ -32,9 +35,10 @@ class SimulatedTimeContext:
         # Update current time as simulation progresses
         context.current_time = some_timestamp
 
-        # Services use context for lookups
+        # Services use context for ALL time-dependent operations
         ema_price = context.get_level("SPX", "5m8EMA")
         current_price = context.get_price("SPX")
+        db_timestamp = context.current_time  # For opened_at, closed_at
     """
 
     # Pre-loaded historical data (loaded once at backtest start)
@@ -306,15 +310,15 @@ class SimulatedTimeContext:
         return conditions
 
 
-async def load_simulation_context(
+async def load_historical_context(
     db_pool,
     backtest_date,
     ticker: str,
     tz,
     price_ticker: str = None,
-) -> SimulatedTimeContext:
+) -> HistoricalTimeContext:
     """
-    Load all historical data for a backtest date into a SimulatedTimeContext.
+    Load all historical data for a backtest date into a HistoricalTimeContext.
 
     Args:
         db_pool: asyncpg connection pool
@@ -324,7 +328,7 @@ async def load_simulation_context(
         price_ticker: Ticker for price lookups (defaults to 'SPX')
 
     Returns:
-        SimulatedTimeContext with all data pre-loaded
+        HistoricalTimeContext with all data pre-loaded
     """
     # Price ticker defaults to SPX (underlying_prices uses SPX for SPX options)
     price_ticker = price_ticker or "SPX"
@@ -429,7 +433,7 @@ async def load_simulation_context(
         for row in conditions_raw
     ]
 
-    return SimulatedTimeContext(
+    return HistoricalTimeContext(
         prices=prices,
         levels=levels,
         zones=zones,

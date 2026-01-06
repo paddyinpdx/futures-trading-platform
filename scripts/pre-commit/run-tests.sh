@@ -56,7 +56,21 @@ echo ""
 echo "Running API tests against isolated test stack..."
 cd apps/api
 
-# Run tests with test stack environment variables
+# Run unit tests first (fast, uses mocks/testcontainers)
+echo "Running unit tests..."
+python3 -m pytest tests/unit -q --tb=short
+
+UNIT_EXIT_CODE=$?
+if [ $UNIT_EXIT_CODE -ne 0 ]; then
+    echo ""
+    echo -e "${RED}ERROR: Unit tests failed. Fix the issues before committing.${NC}"
+    exit 1
+fi
+echo -e "${GREEN}Unit tests passed.${NC}"
+echo ""
+
+# Run API tests with test stack environment variables
+echo "Running API tests..."
 KERYX_API_URL="$TEST_API_URL" \
 KERYX_DB_HOST="localhost" \
 KERYX_DB_PORT="$TEST_DB_PORT" \

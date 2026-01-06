@@ -112,6 +112,7 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
   const direction = position.option_type.toLowerCase() === 'call' ? 'bullish' : 'bearish'
   const duration = isClosed ? formatDuration(position.opened_at, position.closed_at) : null
   const entryTime = formatTime(position.opened_at)
+  const exitTime = position.closed_at ? formatTime(position.closed_at) : null
 
   const handleClose = async () => {
     setClosing(true)
@@ -151,7 +152,7 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
             {position.ticker} {position.option_type.toUpperCase()}
           </CardTitle>
           <div className="text-xs text-muted-foreground">
-            {isClosed ? `${entryTime} • ${duration}` : entryTime}
+            {isClosed ? `${entryTime} - ${exitTime} • ${duration}` : `${entryTime} • ${formatDuration(position.opened_at)}`}
           </div>
           <div
             className="text-[10px] text-muted-foreground/60 cursor-pointer hover:text-muted-foreground transition-colors"

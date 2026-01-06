@@ -15,6 +15,7 @@ import asyncpg
 import pytz
 
 from core.pnl_calculator import calculate_pnl
+from core.simulation_context import HistoricalTimeContext
 from options.types import OptionQuote
 from repositories.alerts import AlertRepository
 from repositories.trades import TradeRepository
@@ -325,7 +326,10 @@ class TradeManager:
     # =========================================================================
 
     async def process_trade_alert(
-        self, alert: dict, simulation_timestamp: datetime = None, require_approval: bool = False
+        self,
+        alert: dict,
+        historical_context: HistoricalTimeContext = None,
+        require_approval: bool = False,
     ) -> dict:
         """
         Process incoming trade alert and potentially open trade.
@@ -335,12 +339,14 @@ class TradeManager:
 
         Args:
             alert: Alert data dictionary
-            simulation_timestamp: Timestamp for historical simulation (if in simulation mode)
+            historical_context: HistoricalTimeContext for backtesting/simulation.
+                               When provided, context.current_time is the authority
+                               for all time-dependent operations.
             require_approval: If True, create pending order instead of opening immediately
         """
         # Delegate alert processing to service
         result = await self.alert_service.process_trade_alert(
-            alert, simulation_timestamp, require_approval
+            alert, historical_context, require_approval
         )
 
         # Handle skip actions - return as-is with API-compatible format
@@ -397,7 +403,7 @@ class TradeManager:
                 alert,
                 confidence_id=result.confidence_id,
                 qualification_tags=result.qualification_tags,
-                simulation_timestamp=simulation_timestamp,
+                historical_context=historical_context,
             )
             return {
                 "action": "opened",
@@ -508,7 +514,7 @@ class TradeManager:
         spx_stop_loss: float = None,
         breakeven_mode: str = None,
         spx_breakeven_price: float = None,
-        simulation_timestamp: datetime = None,
+        historical_context: HistoricalTimeContext = None,
     ) -> dict:
         """
         Open a new trade (simulated or live).
@@ -523,26 +529,36 @@ class TradeManager:
             target_mode: "spx_price" or "option_pct" (overrides config default)
             spx_profit_target: SPX profit target price (overrides config calculation)
             spx_stop_loss: SPX stop loss price (overrides config calculation)
-            simulation_timestamp: Timestamp for historical simulation (if in simulation mode)
+            historical_context: HistoricalTimeContext for backtesting/simulation.
+                               When provided, context.current_time is the authority
+                               for all timestamps (opened_at, etc.)
             breakeven_mode: "spx_price" or "option_pct" (overrides config default)
             spx_breakeven_price: SPX breakeven price (overrides config calculation)
         """
+        # Extract timestamp from historical context if provided
+        simulation_timestamp = historical_context.current_time if historical_context else None
         # Determine account (use active if not specified)
-        if account_name is None:
+        # Special case: "Backtest" is a virtual account for simulation/backtesting
+        is_backtest = account_name == "Backtest"
+
+        if is_backtest:
+            account = None
+            # Use provided ticker or default to SPX for backtest
+            ticker = ticker or alert.get("ticker") or "SPX"
+            schwab_client = None
+        elif account_name is None:
             account = self.trading_config.get_active_account()
             account_name = account.name
+            ticker = ticker or alert.get("ticker") or account.default_ticker
+            schwab_client = self.schwab_clients.get(account_name)
         else:
             account = self.trading_config.get_account(account_name)
             if not account:
                 raise ValueError(f"Unknown account: {account_name}")
             if not account.enabled:
                 raise ValueError(f"Account disabled: {account_name}")
-
-        # Determine ticker (priority: parameter > alert > account default)
-        ticker = ticker or alert.get("ticker") or account.default_ticker
-
-        # Get Schwab client for this account
-        schwab_client = self.schwab_clients.get(account_name)
+            ticker = ticker or alert.get("ticker") or account.default_ticker
+            schwab_client = self.schwab_clients.get(account_name)
 
         direction = alert.get("direction", "bullish")
         entry_price = Decimal(str(alert["price"]))
@@ -573,7 +589,9 @@ class TradeManager:
                     trade_client,
                     simulation_timestamp,
                 )
-                await self.close_trade(trade["id"], entry_price, exit_quote, "direction_change")
+                await self.close_trade(
+                    trade["id"], entry_price, exit_quote, "direction_change", historical_context
+                )
                 log_info(f"Closed {opposite_type} trade due to direction change to {option_type}")
 
         # Get mode config
@@ -632,8 +650,10 @@ class TradeManager:
         entry_order_id = None
         live = False
 
-        # CRITICAL SAFETY CHECK: Demo accounts NEVER place real orders
-        if account.is_demo():
+        # CRITICAL SAFETY CHECK: Demo/Backtest accounts NEVER place real orders
+        if is_backtest:
+            can_place_orders = False
+        elif account and account.is_demo():
             if self.live_trading:
                 log_warning(
                     f"⚠️ SAFETY: Demo account '{account_name}' blocked from placing real orders"
@@ -656,11 +676,16 @@ class TradeManager:
                 log_error(f"Failed to place live order: {e}")
                 log_info("Falling back to simulated trade")
 
-        # Determine price source: 'live' if we have schwab_client and option_symbol, else 'simulated'
-        price_source = "live" if (schwab_client and option_symbol) else "simulated"
+        # Determine price source: 'backtest' for simulation, 'live' if we have schwab_client, else 'simulated'
+        if is_backtest:
+            price_source = "backtest"
+        elif schwab_client and option_symbol:
+            price_source = "live"
+        else:
+            price_source = "simulated"
 
-        # For simulated trades, calculate IV and Gamma if missing
-        if price_source == "simulated" and (
+        # For simulated/backtest trades, calculate IV and Gamma if missing
+        if price_source in ("simulated", "backtest") and (
             not hasattr(quote, "iv")
             or not hasattr(quote, "gamma")
             or quote.iv is None
@@ -703,46 +728,54 @@ class TradeManager:
         # Determine if this is a manual trade (no confidence_id means manually opened)
         is_manual = confidence_id is None
 
-        # Create trade via repository
+        # Build trade data dict
         import json as json_module
 
-        trade = await self.trade_repo.create_trade(
-            {
-                "ticker": ticker,
-                "schwab_account": account_name,
-                "direction": trade_direction,
-                "entry_price": entry_price,
-                "trade_alert_confidence_id": confidence_id,
-                "manual": is_manual,
-                "option_type": option_type,
-                "strike": quote.strike,
-                "entry_option_price": quote.price,
-                "entry_delta": quote.delta,
-                "entry_time_value": quote.extrinsic,
-                "entry_iv": quote.iv if hasattr(quote, "iv") else None,
-                "entry_gamma": quote.gamma if hasattr(quote, "gamma") else None,
-                "profit_target_pct": profit_target_pct,
-                "stop_loss_pct": stop_loss_pct,
-                "management_mode": mode_name,
-                "option_symbol": option_symbol,
-                "entry_order_id": entry_order_id,
-                "live": live,
-                "tags": tags,
-                "price_source": price_source,
-                "config_snapshot": config_json,
-                "target_mode": target_mode,
-                "spx_profit_target": Decimal(str(spx_profit_target))
-                if spx_profit_target is not None
-                else None,
-                "spx_stop_loss": Decimal(str(spx_stop_loss)) if spx_stop_loss is not None else None,
-                "breakeven_mode": breakeven_mode,
-                "spx_breakeven_price": Decimal(str(spx_breakeven_price))
-                if spx_breakeven_price is not None
-                else None,
-                # Quote source metadata for transparency
-                "entry_quote_source": json_module.dumps(build_quote_source_metadata(quote)),
-            }
-        )
+        trade_data = {
+            "ticker": ticker,
+            "schwab_account": account_name,
+            "direction": trade_direction,
+            "entry_price": entry_price,
+            "trade_alert_confidence_id": confidence_id,
+            "manual": is_manual,
+            "option_type": option_type,
+            "strike": quote.strike,
+            "entry_option_price": quote.price,
+            "entry_delta": quote.delta,
+            "entry_time_value": quote.extrinsic,
+            "entry_iv": quote.iv if hasattr(quote, "iv") else None,
+            "entry_gamma": quote.gamma if hasattr(quote, "gamma") else None,
+            "profit_target_pct": profit_target_pct,
+            "stop_loss_pct": stop_loss_pct,
+            "management_mode": mode_name,
+            "option_symbol": option_symbol,
+            "entry_order_id": entry_order_id,
+            "live": live,
+            "tags": tags,
+            "price_source": price_source,
+            "config_snapshot": config_json,
+            "target_mode": target_mode,
+            "spx_profit_target": Decimal(str(spx_profit_target))
+            if spx_profit_target is not None
+            else None,
+            "spx_stop_loss": Decimal(str(spx_stop_loss)) if spx_stop_loss is not None else None,
+            "breakeven_mode": breakeven_mode,
+            "spx_breakeven_price": Decimal(str(spx_breakeven_price))
+            if spx_breakeven_price is not None
+            else None,
+            # Quote source metadata for transparency
+            "entry_quote_source": json_module.dumps(build_quote_source_metadata(quote)),
+            # For backtesting, use simulation_timestamp as opened_at
+            "opened_at": simulation_timestamp,
+        }
+
+        # Create trade via repository
+        # For backtest trades, use upsert to avoid duplicates when re-running backtests.
+        # This ensures live trades (is_live=true) are never touched.
+        if is_backtest:
+            trade = await self.trade_repo.upsert_backtest_trade(trade_data)
+        else:
+            trade = await self.trade_repo.create_trade(trade_data)
 
         # Mark the alert as having triggered a trade
         if alert_id:
@@ -769,7 +802,11 @@ class TradeManager:
         return trade
 
     async def check_open_trades(
-        self, ticker: str, current_price: float, simulation_timestamp: datetime = None
+        self,
+        ticker: str,
+        current_price: float,
+        historical_context: HistoricalTimeContext = None,
+        account_name: str = None,
     ) -> list:
         """
         Check open trades against current price for stop/target based on management mode.
@@ -779,11 +816,17 @@ class TradeManager:
         Args:
             ticker: Ticker symbol
             current_price: Current underlying price
-            simulation_timestamp: Timestamp for historical simulation (if in simulation mode)
+            historical_context: HistoricalTimeContext for backtesting/simulation.
+                               When provided, context.current_time is the authority
+                               for all time-dependent operations.
+            account_name: Optional account filter (e.g., "Backtest" for backtesting)
         """
         # Delegate monitoring to service
         result = await self.monitoring_service.check_open_trades(
-            ticker, current_price, simulation_timestamp
+            ticker,
+            current_price,
+            historical_context=historical_context,
+            account_name=account_name,
         )
 
         # Apply peak P&L updates
@@ -882,9 +925,26 @@ class TradeManager:
         return await self.monitoring_service.check_live_trades(ticker)
 
     async def close_trade(
-        self, trade_id: UUID, exit_underlying: Decimal, exit_quote: OptionQuote, reason: str
+        self,
+        trade_id: UUID,
+        exit_underlying: Decimal,
+        exit_quote: OptionQuote,
+        reason: str,
+        historical_context: HistoricalTimeContext = None,
     ) -> dict:
-        """Close an open trade (simulated or live)."""
+        """Close an open trade (simulated or live).
+
+        Args:
+            trade_id: Trade UUID to close
+            exit_underlying: Underlying price at exit
+            exit_quote: Option quote at exit
+            reason: Exit reason (target, stop_loss, direction_change, etc.)
+            historical_context: HistoricalTimeContext for backtesting/simulation.
+                               When provided, context.current_time is used for closed_at.
+        """
+        # Extract timestamp from historical context if provided
+        simulation_timestamp = historical_context.current_time if historical_context else None
+
         trade = await self.trade_repo.get_trade_by_id(trade_id)
 
         underlying_pnl = exit_underlying - trade["entry_price"]
@@ -958,6 +1018,8 @@ class TradeManager:
                 "max_drawdown_pct": Decimal(str(max_drawdown_pct)),
                 # Quote source metadata for transparency
                 "exit_quote_source": json_module.dumps(build_quote_source_metadata(exit_quote)),
+                # For backtesting, use simulation_timestamp as closed_at
+                "closed_at": simulation_timestamp,
             },
         )
 

@@ -3,7 +3,7 @@ Pydantic models for backtest endpoints.
 """
 
 from datetime import date as DateType
-from typing import Literal, Optional
+from typing import Optional
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -32,10 +32,6 @@ class BacktestRequest(BaseModel):
     date_range: Optional[DateRange] = Field(
         default=None,
         description="Date range for multi-day backtest. Mutually exclusive with 'date'.",
-    )
-    persist: Literal["none", "confidences", "trades", "all"] = Field(
-        default="none",
-        description="What to save to database after backtest.",
     )
     trade_alert_qualification: Optional[dict] = Field(
         default=None,

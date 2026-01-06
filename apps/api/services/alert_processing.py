@@ -13,7 +13,7 @@ from uuid import UUID
 import asyncpg
 import pytz
 
-from core.simulation_context import SimulatedTimeContext
+from core.simulation_context import HistoricalTimeContext
 from core.trade_alert_qualifier import (
     TradeAlertQualifier,
     TradeAlertQualificationResult,
@@ -158,22 +158,25 @@ class TradeAlertProcessingService:
     async def process_trade_alert(
         self,
         alert: dict,
-        simulation_timestamp: datetime = None,
+        historical_context: HistoricalTimeContext = None,
         require_approval: bool = False,
-        simulation_context: SimulatedTimeContext = None,
     ) -> TradeAlertProcessingResult:
         """
         Process incoming trade alert and determine action.
 
         Args:
             alert: Alert data dictionary
-            simulation_timestamp: Timestamp for historical simulation
+            historical_context: HistoricalTimeContext for backtesting/simulation.
+                               When provided, context.current_time is the authority
+                               for all time-dependent operations.
             require_approval: If True, always return requires_confirmation
-            simulation_context: Optional context for historical data lookups (backtesting)
 
         Returns:
             TradeAlertProcessingResult with action and metadata
         """
+        # Extract timestamp from historical context if provided
+        simulation_timestamp = historical_context.current_time if historical_context else None
+
         # Store the alert first
         timezone = self.config.get("timezone", "America/Los_Angeles")
         alert_id = await self.alert_repo.store_trade_alert(alert, timezone)
@@ -193,7 +196,7 @@ class TradeAlertProcessingService:
 
         if raw_confidence > 0:
             qualification_result = await self._qualify_alert(
-                alert, raw_confidence, simulation_context
+                alert, raw_confidence, historical_context
             )
 
             # Store confidence record (ALWAYS, regardless of execution decisions)
@@ -350,17 +353,17 @@ class TradeAlertProcessingService:
         self,
         alert: dict,
         raw_confidence: int,
-        simulation_context: SimulatedTimeContext = None,
+        historical_context: HistoricalTimeContext = None,
     ) -> TradeAlertQualificationResult:
         """Run alert through qualification pipeline."""
         ticker = alert.get("ticker", "SPX")
         current_price = float(alert.get("price", 0))
 
-        # Get context data - use simulation_context if provided (backtesting)
-        if simulation_context:
-            levels = simulation_context.get_levels(ticker)
-            fvg_zones = simulation_context.get_active_zones(ticker)
-            market_conditions = simulation_context.get_market_conditions(ticker)
+        # Get context data - use historical_context if provided (backtesting/simulation)
+        if historical_context:
+            levels = historical_context.get_levels(ticker)
+            fvg_zones = historical_context.get_active_zones(ticker)
+            market_conditions = historical_context.get_market_conditions(ticker)
         else:
             # Live mode - query database
             levels = await get_latest_levels_async(self.db, ticker)

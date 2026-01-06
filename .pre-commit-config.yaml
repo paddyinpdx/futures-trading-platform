@@ -18,9 +18,9 @@ repos:
   # Local hooks for project-specific checks
   - repo: local
     hooks:
-      # Run API tests
+      # Run all tests (unit + API)
       - id: pytest
-        name: pytest (API tests)
+        name: pytest (unit + API tests)
         entry: scripts/pre-commit/run-tests.sh
         language: script
         files: ^apps/api/

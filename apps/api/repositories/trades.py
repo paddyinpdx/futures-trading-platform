@@ -125,9 +125,9 @@ class TradeRepository(BaseRepository):
             FROM trades t
             LEFT JOIN trade_alert_confidences c ON t.trade_alert_confidence_id = c.id
             WHERE t.status = 'closed'
-            AND t.closed_at >= $1
-            AND t.closed_at <= $2
-            ORDER BY t.closed_at DESC
+            AND t.opened_at >= $1
+            AND t.opened_at <= $2
+            ORDER BY t.opened_at DESC
         """
         return await self.fetch(query, start_date, end_date)
 
@@ -318,15 +318,16 @@ class TradeRepository(BaseRepository):
     # =========================================================================
 
     async def get_open_trades_by_ticker(
-        self, ticker: str = None, include_live: bool = True
+        self, ticker: str = None, include_live: bool = True, account_name: str = None
     ) -> List[dict]:
         """
-        Get open trades with optional ticker filter.
+        Get open trades with optional ticker and account filter.
 
         Args:
             ticker: Optional ticker filter
             include_live: If True (default), returns all open trades.
                           If False, excludes live trades (for price-based monitoring).
+            account_name: Optional account filter (e.g., "Backtest" for backtesting)
 
         Returns:
             List of open trade dicts with confidence info
@@ -341,17 +342,23 @@ class TradeRepository(BaseRepository):
             LEFT JOIN trade_alert_confidences c ON t.trade_alert_confidence_id = c.id
             WHERE t.status = 'open'
         """
+        params = []
+        param_idx = 1
 
         if not include_live:
             base_query += " AND t.live = FALSE"
 
+        if account_name:
+            base_query += f" AND t.schwab_account = ${param_idx}"
+            params.append(account_name)
+            param_idx += 1
+
         if ticker:
-            base_query += " AND t.ticker = $1"
-            base_query += " ORDER BY t.opened_at DESC"
-            return await self.fetch(base_query, ticker)
+            base_query += f" AND t.ticker = ${param_idx}"
+            params.append(ticker)
 
         base_query += " ORDER BY t.opened_at DESC"
-        return await self.fetch(base_query)
+        return await self.fetch(base_query, *params)
 
     async def get_pending_trades_by_ticker(self, ticker: str) -> List[dict]:
         """
@@ -438,6 +445,104 @@ class TradeRepository(BaseRepository):
         """
         return await self.fetch("SELECT * FROM trades WHERE status = 'open'")
 
+    async def upsert_backtest_trade(self, trade_data: dict) -> dict:
+        """
+        Create or update a backtest trade.
+
+        BACKTEST TRADE PROTECTION:
+        - Backtest trades always have live=false
+        - If a trade already exists with the same trade_alert_confidence_id AND live=false,
+          UPDATE that record instead of creating a new one
+        - This allows re-running backtests without creating duplicates
+        - Live trades (live=true) are NEVER touched - they are sacred production data
+
+        This upsert behavior ensures:
+        1. Re-running backtests updates existing backtest results
+        2. Live trades from actual trading are never overwritten
+        3. You can have both a live trade AND a backtest trade for the same signal
+
+        Args:
+            trade_data: Dict with trade fields (same as create_trade)
+
+        Returns:
+            Created or updated trade as dict
+        """
+        confidence_id = trade_data.get("trade_alert_confidence_id")
+
+        # Check for existing backtest trade with same confidence_id
+        existing = None
+        if confidence_id:
+            existing = await self.fetchrow(
+                """
+                SELECT id FROM trades
+                WHERE trade_alert_confidence_id = $1
+                  AND live = false
+                """,
+                confidence_id,
+            )
+
+        if existing:
+            # UPDATE existing backtest trade - replace all entry data
+            # This effectively "re-runs" the trade for this signal
+            opened_at = trade_data.get("opened_at")
+            trade = await self.fetchrow(
+                """
+                UPDATE trades SET
+                    ticker = $1, schwab_account = $2, direction = $3, entry_price = $4,
+                    manual = $5, option_type = $6, strike = $7, entry_option_price = $8,
+                    entry_delta = $9, entry_time_value = $10, entry_iv = $11, entry_gamma = $12,
+                    profit_target_pct = $13, stop_loss_pct = $14, management_mode = $15,
+                    option_symbol = $16, entry_order_id = $17, tags = $18, price_source = $19,
+                    config_snapshot = $20, target_mode = $21, spx_profit_target = $22,
+                    spx_stop_loss = $23, breakeven_mode = $24, spx_breakeven_price = $25,
+                    entry_quote_source = $26, status = 'open', opened_at = COALESCE($27, NOW()),
+                    -- Reset exit fields since we're "re-opening" this trade
+                    closed_at = NULL, exit_price = NULL, exit_option_price = NULL,
+                    exit_iv = NULL, exit_gamma = NULL, exit_reason = NULL,
+                    underlying_pnl = NULL, option_pnl_pct = NULL, option_pnl_dollars = NULL,
+                    exit_order_id = NULL, exit_quote_source = NULL,
+                    -- Reset tracking fields
+                    peak_pnl_pct = NULL, max_drawdown_pct = NULL,
+                    breakeven_triggered = false, ema_reclaim_start = NULL, ema_reclaimed = false
+                WHERE id = $28
+                RETURNING *
+                """,
+                trade_data.get("ticker"),
+                trade_data.get("schwab_account"),
+                trade_data.get("direction"),
+                trade_data.get("entry_price"),
+                trade_data.get("manual", False),
+                trade_data.get("option_type"),
+                trade_data.get("strike"),
+                trade_data.get("entry_option_price"),
+                trade_data.get("entry_delta"),
+                trade_data.get("entry_time_value"),
+                trade_data.get("entry_iv"),
+                trade_data.get("entry_gamma"),
+                trade_data.get("profit_target_pct"),
+                trade_data.get("stop_loss_pct"),
+                trade_data.get("management_mode"),
+                trade_data.get("option_symbol"),
+                trade_data.get("entry_order_id"),
+                trade_data.get("tags", ""),
+                trade_data.get("price_source", "backtest"),
+                trade_data.get("config_snapshot"),
+                trade_data.get("target_mode"),
+                trade_data.get("spx_profit_target"),
+                trade_data.get("spx_stop_loss"),
+                trade_data.get("breakeven_mode"),
+                trade_data.get("spx_breakeven_price"),
+                trade_data.get("entry_quote_source"),
+                opened_at,
+                existing["id"],
+            )
+            return dict(trade) if trade else None
+        else:
+            # No existing backtest trade - create new one via normal create_trade
+            # But ensure live=false for backtest trades
+            trade_data["live"] = False
+            return await self.create_trade(trade_data)
+
     async def create_trade(self, trade_data: dict) -> dict:
         """
         Create a new open trade.
@@ -455,6 +560,9 @@ class TradeRepository(BaseRepository):
         Returns:
             Created trade as dict
         """
+        # For backtesting, use simulation_timestamp as opened_at; otherwise defaults to NOW()
+        opened_at = trade_data.get("opened_at")
+
         trade = await self.fetchrow(
             """
             INSERT INTO trades (
@@ -464,7 +572,7 @@ class TradeRepository(BaseRepository):
                 profit_target_pct, stop_loss_pct, management_mode,
                 option_symbol, entry_order_id, live, tags, price_source,
                 config_snapshot, target_mode, spx_profit_target, spx_stop_loss,
-                breakeven_mode, spx_breakeven_price, entry_quote_source, status
+                breakeven_mode, spx_breakeven_price, entry_quote_source, status, opened_at
             ) VALUES (
                 $1, $2, $3, $4,
                 $5, $6, $7, $8, $9,
@@ -472,7 +580,7 @@ class TradeRepository(BaseRepository):
                 $14, $15, $16,
                 $17, $18, $19, $20, $21,
                 $22, $23, $24, $25,
-                $26, $27, $28, 'open'
+                $26, $27, $28, 'open', COALESCE($29, NOW())
             ) RETURNING *
         """,
             trade_data.get("ticker"),
@@ -503,6 +611,7 @@ class TradeRepository(BaseRepository):
             trade_data.get("breakeven_mode"),
             trade_data.get("spx_breakeven_price"),
             trade_data.get("entry_quote_source"),  # JSONB with quote source metadata
+            opened_at,  # For backtesting, uses simulation_timestamp
         )
         return dict(trade) if trade else None
 
@@ -572,15 +681,18 @@ class TradeRepository(BaseRepository):
                 - underlying_pnl: P&L in underlying points
                 - option_pnl_pct: Option P&L percentage
                 - option_pnl_dollars: Option P&L in dollars
-                - And optional: exit_iv, exit_gamma, exit_order_id, max_drawdown_pct
+                - And optional: exit_iv, exit_gamma, exit_order_id, max_drawdown_pct, closed_at
 
         Returns:
             Updated trade as dict
         """
+        # For backtesting, use simulation_timestamp as closed_at; otherwise defaults to NOW()
+        closed_at = exit_data.get("closed_at")
+
         updated = await self.fetchrow(
             """
             UPDATE trades
-            SET closed_at = NOW(),
+            SET closed_at = COALESCE($13, NOW()),
                 exit_price = $1,
                 exit_option_price = $2,
                 exit_iv = $3,
@@ -608,6 +720,7 @@ class TradeRepository(BaseRepository):
             exit_data.get("max_drawdown_pct"),
             exit_data.get("exit_quote_source"),  # JSONB with quote source metadata
             trade_id,
+            closed_at,
         )
         return dict(updated) if updated else None
 

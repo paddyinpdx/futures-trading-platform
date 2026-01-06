@@ -187,7 +187,11 @@ export function Trades() {
                     </span>
                   </div>
                   <div className="text-xs text-muted-foreground">
-                    {formatDateTime(trade.opened_at)} • {formatDuration(trade.opened_at, trade.closed_at)}
+                    {trade.closed_at ? (
+                      <>{formatDateTime(trade.opened_at)} - {formatDateTime(trade.closed_at)} • {formatDuration(trade.opened_at, trade.closed_at)}</>
+                    ) : (
+                      <>{formatDateTime(trade.opened_at)} • {formatDuration(trade.opened_at, trade.closed_at)}</>
+                    )}
                   </div>
                 </div>
               </div>

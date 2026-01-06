@@ -135,7 +135,11 @@ CREATE TABLE IF NOT EXISTS trades (
     entry_price_mode VARCHAR(20) DEFAULT 'market',
     limit_price NUMERIC(10,2),
     stop_loss_option_price NUMERIC(10,2),
-    profit_target_option_price NUMERIC(10,2)
+    profit_target_option_price NUMERIC(10,2),
+    entry_quote_source JSONB,
+    exit_quote_source JSONB,
+    ema_reclaim_start TIMESTAMPTZ,
+    ema_reclaimed BOOLEAN DEFAULT FALSE
 );
 
 -- Underlying prices table

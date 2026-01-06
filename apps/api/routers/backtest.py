@@ -42,7 +42,6 @@ async def backtest_day(
             "start": body.date_range.start.isoformat(),
             "end": body.date_range.end.isoformat(),
         }
-    params["persist"] = body.persist
     if body.trade_alert_qualification:
         params["trade_alert_qualification"] = body.trade_alert_qualification
     if body.mode:
