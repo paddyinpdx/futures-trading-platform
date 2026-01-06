@@ -221,7 +221,7 @@ class TradeRepository(BaseRepository):
         """
         query = """
             UPDATE trades
-            SET spx_profit_target = $1, target_mode = 'spx_level'
+            SET spx_profit_target = $1, target_mode = 'spx_price'
             WHERE id = $2
             RETURNING *
         """

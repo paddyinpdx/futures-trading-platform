@@ -35,7 +35,21 @@ async def get_option_quotes(
     cache_data = cache.get(ticker, {}).get(direction, {})
 
     if not cache_data or not cache_data.get("strikes"):
-        raise QuoteNotAvailableError(symbol=ticker, reason="No cached quotes available")
+        # Check status for specific error reason
+        status = cache.get("_status", {})
+        last_error = status.get("last_error")
+
+        # Schwab-related errors should trigger re-auth prompt in frontend
+        if last_error in ("schwab_unavailable", "schwab_no_price", "schwab_error"):
+            raise QuoteNotAvailableError(
+                symbol=ticker,
+                reason=f"Schwab API issue ({last_error}) - check authentication",
+                requires_reauth=True,
+            )
+        elif last_error == "outside_rth":
+            raise QuoteNotAvailableError(symbol=ticker, reason="Outside regular trading hours")
+        else:
+            raise QuoteNotAvailableError(symbol=ticker, reason="No cached quotes available")
 
     return {
         "ticker": ticker,

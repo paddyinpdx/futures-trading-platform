@@ -47,9 +47,13 @@ async def option_quotes_scheduler(
 
         # Only during market hours
         if not trading_engine or not trading_engine.is_market_hours():
+            option_quotes_cache["_status"]["last_error"] = "outside_rth"
+            option_quotes_cache["_status"]["last_error_time"] = datetime.now(pytz.UTC)
             continue
 
         if not schwab_client:
+            option_quotes_cache["_status"]["last_error"] = "schwab_unavailable"
+            option_quotes_cache["_status"]["last_error_time"] = datetime.now(pytz.UTC)
             continue
 
         try:
@@ -57,6 +61,8 @@ async def option_quotes_scheduler(
             current_price = schwab_client.get_underlying_price("$SPX")
             if not current_price:
                 log_debug("Option quotes scheduler: No SPX price available")
+                option_quotes_cache["_status"]["last_error"] = "schwab_no_price"
+                option_quotes_cache["_status"]["last_error_time"] = datetime.now(pytz.UTC)
                 continue
 
             # Update SPX in underlying prices cache
@@ -189,6 +195,10 @@ async def option_quotes_scheduler(
                 except Exception as e:
                     log_error(f"Error fetching {direction} quotes: {e}")
 
+            # Clear error status on success
+            option_quotes_cache["_status"]["last_error"] = None
+            option_quotes_cache["_status"]["last_success_time"] = datetime.now(pytz.UTC)
+
             log_debug(
                 f"Option quotes updated: {len(option_quotes_cache['SPX']['bullish']['strikes'])} calls, "
                 f"{len(option_quotes_cache['SPX']['bearish']['strikes'])} puts"
@@ -196,3 +206,5 @@ async def option_quotes_scheduler(
 
         except Exception as e:
             log_error(f"Option quotes scheduler error: {e}")
+            option_quotes_cache["_status"]["last_error"] = "schwab_error"
+            option_quotes_cache["_status"]["last_error_time"] = datetime.now(pytz.UTC)

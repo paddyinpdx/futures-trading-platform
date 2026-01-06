@@ -43,12 +43,18 @@ def create_option_quotes_cache() -> dict:
 
     Returns:
         Cache dict with ticker -> direction -> {strikes, last_update}
+        Also includes _status for tracking fetch errors
     """
     return {
         "SPX": {
             "bullish": {"strikes": [], "last_update": None},
             "bearish": {"strikes": [], "last_update": None},
-        }
+        },
+        "_status": {
+            "last_error": None,  # e.g., "schwab_unavailable", "outside_rth", "no_price"
+            "last_error_time": None,
+            "last_success_time": None,
+        },
     }
 
 

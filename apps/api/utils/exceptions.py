@@ -194,12 +194,16 @@ class QuoteError(KeryxError):
 class QuoteNotAvailableError(QuoteError, ServiceUnavailableError):
     """Quote not available."""
 
-    def __init__(self, symbol: str = None, reason: str = None, **kwargs):
+    def __init__(
+        self, symbol: str = None, reason: str = None, requires_reauth: bool = False, **kwargs
+    ):
         details = {}
         if symbol:
             details["symbol"] = symbol
         if reason:
             details["reason"] = reason
+        if requires_reauth:
+            details["requires_reauth"] = True
         super().__init__(
             message=f"Quote not available{': ' + symbol if symbol else ''}",
             code="QUOTE_NOT_AVAILABLE",
