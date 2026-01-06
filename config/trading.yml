@@ -105,6 +105,7 @@ trading:
     runner:
       profit_target_pct: null  # No fixed target - only closes on reversal or EOD
       stop_loss_pct: 30
+      exit_on_loss_of_ema: 8   # Exit on loss of 5m 8 EMA (null to disable)
       breakeven:
         enabled: true
         trigger_pct: 35        # Move to breakeven after 35% profit

@@ -16,11 +16,13 @@ import pytz
 
 from core.exit_checker import (
     ExitCheckResult,
+    check_ema_exit,
     check_exit_conditions,
     check_option_price_exit,
     check_spx_price_exit,
 )
 from core.pnl_calculator import calculate_pnl_pct
+from core.simulation_context import SimulatedTimeContext
 from options.types import OptionQuote
 from repositories.trades import TradeRepository
 from services.option_pricing import OptionPricingService
@@ -138,11 +140,47 @@ class TradeMonitoringService:
         mode = mode_name or self.default_mode
         return self.modes.get(mode, {})
 
+    async def _get_ema_level(
+        self,
+        ticker: str,
+        ema_name: str,
+        simulation_context: SimulatedTimeContext = None,
+    ) -> Optional[float]:
+        """
+        Get current EMA level from levels table or simulation context.
+
+        Args:
+            ticker: Ticker symbol (e.g., "SPX")
+            ema_name: EMA name (e.g., "5m8EMA")
+            simulation_context: Optional context for historical lookups
+
+        Returns:
+            EMA price or None if not available
+        """
+        # Use simulation context if provided (backtesting)
+        if simulation_context:
+            return simulation_context.get_level(ticker, ema_name)
+
+        # Otherwise query live data
+        async with self.db.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                SELECT price FROM levels
+                WHERE ticker = $1 AND name = $2
+                ORDER BY created_at DESC
+                LIMIT 1
+                """,
+                ticker,
+                ema_name,
+            )
+            return float(row["price"]) if row else None
+
     async def check_open_trades(
         self,
         ticker: str,
         current_price: float,
         simulation_timestamp: datetime = None,
+        simulation_context: SimulatedTimeContext = None,
     ) -> TradeMonitoringResult:
         """
         Check open trades against exit conditions.
@@ -153,6 +191,7 @@ class TradeMonitoringService:
             ticker: Ticker symbol
             current_price: Current underlying price
             simulation_timestamp: Timestamp for historical simulation
+            simulation_context: Optional context for historical data lookups (backtesting)
         """
         log_debug(
             f"check_open_trades: ticker={ticker}, price={current_price}, "
@@ -286,12 +325,37 @@ class TradeMonitoringService:
                     f"🔒 Break even triggered for {option_type.upper()} {strike} at {pnl_pct:.1f}%"
                 )
 
-            if exit_result.should_exit:
+            # Check EMA exit (if configured for this mode and no other exit triggered)
+            ema_exit_reason = None
+            if not exit_result.should_exit:
+                exit_on_loss_of_ema = mode_config.get("exit_on_loss_of_ema")
+                if exit_on_loss_of_ema:
+                    ema_name = f"5m{exit_on_loss_of_ema}EMA"  # e.g., "5m8EMA"
+                    ema_level = await self._get_ema_level(ticker, ema_name, simulation_context)
+
+                    # Determine direction from option_type
+                    direction = "bullish" if option_type == "call" else "bearish"
+
+                    ema_exit_reason = check_ema_exit(
+                        direction=direction,
+                        current_price=current_price,
+                        ema_price=ema_level,
+                    )
+                    if ema_exit_reason:
+                        ema_exit_reason = f"lost_5m{exit_on_loss_of_ema}ema"
+                        log_info(
+                            f"📉 EMA exit: {option_type.upper()} {strike} lost 5m{exit_on_loss_of_ema}EMA "
+                            f"(price={current_price:.2f}, EMA={ema_level:.2f})"
+                        )
+
+            if exit_result.should_exit or ema_exit_reason:
+                # Use EMA exit reason if that's what triggered, otherwise use normal exit reason
+                final_exit_reason = ema_exit_reason if ema_exit_reason else exit_result.exit_reason
                 result.exits.append(
                     TradeExitDecision(
                         trade_id=trade["id"],
                         trade=dict(trade),
-                        reason=exit_result.exit_reason,
+                        reason=final_exit_reason,
                         exit_quote=quote,
                         exit_underlying=Decimal(str(current_price)),
                     )

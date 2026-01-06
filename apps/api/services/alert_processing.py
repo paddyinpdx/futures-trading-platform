@@ -13,13 +13,13 @@ from uuid import UUID
 import asyncpg
 import pytz
 
+from core.simulation_context import SimulatedTimeContext
 from core.trade_alert_qualifier import (
     TradeAlertQualifier,
     TradeAlertQualificationResult,
     get_active_fvg_zones,
     get_latest_levels_async,
     get_latest_market_conditions,
-    map_ticker_for_levels,
 )
 from repositories.alerts import AlertRepository
 from repositories.trades import TradeRepository
@@ -160,6 +160,7 @@ class TradeAlertProcessingService:
         alert: dict,
         simulation_timestamp: datetime = None,
         require_approval: bool = False,
+        simulation_context: SimulatedTimeContext = None,
     ) -> TradeAlertProcessingResult:
         """
         Process incoming trade alert and determine action.
@@ -168,6 +169,7 @@ class TradeAlertProcessingService:
             alert: Alert data dictionary
             simulation_timestamp: Timestamp for historical simulation
             require_approval: If True, always return requires_confirmation
+            simulation_context: Optional context for historical data lookups (backtesting)
 
         Returns:
             TradeAlertProcessingResult with action and metadata
@@ -190,7 +192,9 @@ class TradeAlertProcessingService:
         qualification_result = None
 
         if raw_confidence > 0:
-            qualification_result = await self._qualify_alert(alert, raw_confidence)
+            qualification_result = await self._qualify_alert(
+                alert, raw_confidence, simulation_context
+            )
 
             # Store confidence record (ALWAYS, regardless of execution decisions)
             confidence_id = await self.alert_repo.store_confidence(
@@ -343,17 +347,25 @@ class TradeAlertProcessingService:
         return None
 
     async def _qualify_alert(
-        self, alert: dict, raw_confidence: int
+        self,
+        alert: dict,
+        raw_confidence: int,
+        simulation_context: SimulatedTimeContext = None,
     ) -> TradeAlertQualificationResult:
         """Run alert through qualification pipeline."""
         ticker = alert.get("ticker", "SPX")
         current_price = float(alert.get("price", 0))
 
-        # Get context data
-        levels = await get_latest_levels_async(self.db, ticker)
-        fvg_zones = await get_active_fvg_zones(self.db, ticker)
-        market_conditions = await get_latest_market_conditions(self.db, ticker)
-        level_ticker = map_ticker_for_levels(ticker)
+        # Get context data - use simulation_context if provided (backtesting)
+        if simulation_context:
+            levels = simulation_context.get_levels(ticker)
+            fvg_zones = simulation_context.get_active_zones(ticker)
+            market_conditions = simulation_context.get_market_conditions(ticker)
+        else:
+            # Live mode - query database
+            levels = await get_latest_levels_async(self.db, ticker)
+            fvg_zones = await get_active_fvg_zones(self.db, ticker)
+            market_conditions = await get_latest_market_conditions(self.db, ticker)
 
         # Create price lookup function
         get_price_func = None
@@ -385,7 +397,7 @@ class TradeAlertProcessingService:
             current_price=current_price,
             fvg_zones=fvg_zones,
             market_conditions=market_conditions,
-            level_ticker=level_ticker,
+            level_ticker=ticker,
             get_price_func=get_price_func,
             alert_time=alert_time,
         )

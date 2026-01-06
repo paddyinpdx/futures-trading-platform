@@ -272,9 +272,13 @@ async def receive_tradingview_alert(request: Request):
 
     Exception: Messages exceeding MAX_WEBHOOK_MESSAGE_LENGTH return 400 Bad Request
     without logging the content (to prevent log spam from malformed/malicious requests).
+
+    SPX alerts with timestamps outside regular trading hours (6:30 AM - 1:00 PM PT)
+    also return 400 Bad Request.
     """
     from fastapi.responses import JSONResponse
 
+    from handlers.alerts import RTHValidationError
     from schemas.webhook import MAX_WEBHOOK_MESSAGE_LENGTH
 
     try:
@@ -334,6 +338,14 @@ async def receive_tradingview_alert(request: Request):
                 is_approval_required_func=is_approval_required,
                 icon_info=ICON_INFO,
             )
+    except RTHValidationError as e:
+        # SPX alerts outside regular trading hours - return 400 Bad Request
+        # This is fine because manual alerts don't come from TradingView
+        log_info(f"RTH validation failed: {e}", "⚠️")
+        return JSONResponse(
+            status_code=400,
+            content={"error": "rth_validation", "message": str(e)},
+        )
     except Exception as e:
         # Log the error but NEVER return non-200 to TradingView
         log_error(f"Webhook error (returning 200 anyway): {type(e).__name__}: {e}")

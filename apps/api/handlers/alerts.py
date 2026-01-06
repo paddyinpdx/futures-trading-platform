@@ -5,9 +5,66 @@ Handles TradingView alerts for levels, zones, prices, and trade signals.
 """
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, time
 
 import pytz
+
+# SPX Regular Trading Hours (Pacific Time)
+SPX_RTH_OPEN = time(6, 30)  # 6:30 AM PT
+SPX_RTH_CLOSE = time(13, 0)  # 1:00 PM PT
+
+
+class RTHValidationError(Exception):
+    """Raised when an SPX alert has a timestamp outside regular trading hours."""
+
+    pass
+
+
+def validate_spx_rth(ticker: str, timestamp_str: str | None) -> None:
+    """
+    Validate that SPX alerts are within regular trading hours.
+
+    Args:
+        ticker: The ticker symbol
+        timestamp_str: ISO format timestamp string (optional)
+
+    Raises:
+        RTHValidationError: If SPX alert is outside RTH (6:30 AM - 1:00 PM PT)
+    """
+    if ticker != "SPX" or not timestamp_str:
+        return  # No validation needed
+
+    try:
+        # Parse the ISO timestamp
+        if isinstance(timestamp_str, str):
+            # Handle ISO format with or without timezone
+            if timestamp_str.endswith("Z"):
+                timestamp_str = timestamp_str[:-1] + "+00:00"
+            dt = datetime.fromisoformat(timestamp_str)
+        else:
+            dt = timestamp_str
+
+        # Convert to Pacific Time
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        if dt.tzinfo is None:
+            # Assume UTC if no timezone
+            dt = pytz.UTC.localize(dt)
+        dt_pt = dt.astimezone(pt_tz)
+
+        alert_time = dt_pt.time()
+
+        if alert_time < SPX_RTH_OPEN or alert_time >= SPX_RTH_CLOSE:
+            formatted_time = dt_pt.strftime("%I:%M %p PT")
+            raise RTHValidationError(
+                f"SPX alerts are only valid during regular trading hours "
+                f"(6:30 AM - 1:00 PM PT). Received: {formatted_time}"
+            )
+    except RTHValidationError:
+        raise
+    except Exception:
+        # If we can't parse the timestamp, skip validation
+        pass
+
 
 from core.alert_parser import (
     extract_price_from_message,
@@ -350,6 +407,14 @@ async def handle_trade_alert(
     if not parsed.get("price"):
         parsed["price"] = extract_price_from_message(message)
 
+    # Extract ticker early for RTH validation
+    # Strip "!" from ticker for consistent storage
+    ticker = (parsed.get("ticker") or "SPX").replace("!", "")
+
+    # Validate SPX alerts are within regular trading hours BEFORE TTS
+    # This raises RTHValidationError for SPX alerts outside 6:30 AM - 1:00 PM PT
+    validate_spx_rth(ticker, parsed.get("timestamp"))
+
     # Get voice from payload if available (only for dict payloads)
     requested_voice = None
     if payload is not None and isinstance(payload, dict):
@@ -364,11 +429,6 @@ async def handle_trade_alert(
 
     # Process for trading
     trade_result = {"action": "skipped", "reason": "trading disabled or missing data"}
-
-    # Always store the alert to database, even if it can't trigger a trade
-    # Use 'or' to handle None values, not just missing keys
-    # Strip "!" from ticker for consistent storage
-    ticker = (parsed.get("ticker") or "SPX").replace("!", "")
 
     alert = {
         "ticker": ticker,

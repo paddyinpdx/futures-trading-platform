@@ -1005,23 +1005,6 @@ class TradeAlertQualifier:
         return None
 
 
-def map_ticker_for_levels(alert_ticker: str) -> str:
-    """
-    Map alert ticker to the ticker used for levels/zones.
-
-    SPX uses MES1 levels (volume-based analysis on futures)
-    MNQ1/MES1 use their own levels
-    """
-    ticker_map = {
-        "SPX": "MES1",  # SPX options use MES levels
-        "MES1": "MES1",  # MES uses own levels
-        "MNQ1": "MNQ1",  # MNQ uses own levels
-        "ES": "MES1",  # ES maps to MES
-        "NQ": "MNQ1",  # NQ maps to MNQ
-    }
-    return ticker_map.get(alert_ticker, alert_ticker)
-
-
 def get_latest_levels(db_pool, ticker: str) -> dict:
     """
     Fetch the most recent value for each level from the database.
@@ -1032,8 +1015,6 @@ def get_latest_levels(db_pool, ticker: str) -> dict:
     import asyncio
 
     async def _fetch():
-        # Map ticker for level lookup (e.g., SPX -> MES1)
-        level_ticker = map_ticker_for_levels(ticker)
         rows = await db_pool.fetch(
             """
             SELECT DISTINCT ON (name) name, price, display_name
@@ -1041,7 +1022,7 @@ def get_latest_levels(db_pool, ticker: str) -> dict:
             WHERE ticker = $1
             ORDER BY name, created_at DESC
             """,
-            level_ticker,
+            ticker,
         )
         return {
             row["name"]: {
@@ -1061,8 +1042,6 @@ async def get_latest_levels_async(db_pool, ticker: str) -> dict:
     Returns:
         Dict mapping level name to {price, display_name}
     """
-    # Map ticker for level lookup (e.g., SPX -> MES1)
-    level_ticker = map_ticker_for_levels(ticker)
     rows = await db_pool.fetch(
         """
         SELECT DISTINCT ON (name) name, price, display_name
@@ -1070,7 +1049,7 @@ async def get_latest_levels_async(db_pool, ticker: str) -> dict:
         WHERE ticker = $1
         ORDER BY name, created_at DESC
         """,
-        level_ticker,
+        ticker,
     )
     return {
         row["name"]: {
@@ -1083,8 +1062,6 @@ async def get_latest_levels_async(db_pool, ticker: str) -> dict:
 
 async def get_active_fvg_zones(db_pool, ticker: str) -> list:
     """Fetch active (unfilled) FVG zones."""
-    # Map ticker for zone lookup (e.g., SPX -> MES1)
-    level_ticker = map_ticker_for_levels(ticker)
     rows = await db_pool.fetch(
         """
         SELECT name, top_price as top, bottom_price as bottom, created_at
@@ -1093,7 +1070,7 @@ async def get_active_fvg_zones(db_pool, ticker: str) -> list:
           AND invalidated_at IS NULL
         ORDER BY created_at DESC
     """,
-        level_ticker,
+        ticker,
     )
     return [dict(row) for row in rows]
 
@@ -1115,10 +1092,6 @@ async def get_latest_market_conditions(db_pool, ticker: str) -> Optional[dict]:
         "created_at": datetime
     }
     """
-    # Map ticker to get real volume data from futures
-    # SPX → MES1, MNQ1 → MNQ1, etc. (use futures for accurate volume metrics)
-    conditions_ticker = map_ticker_for_levels(ticker)
-
     row = await db_pool.fetchrow(
         """
         SELECT
@@ -1137,7 +1110,7 @@ async def get_latest_market_conditions(db_pool, ticker: str) -> Optional[dict]:
         ORDER BY created_at DESC
         LIMIT 1
     """,
-        conditions_ticker,
+        ticker,
     )
 
     if not row:
@@ -1154,7 +1127,6 @@ async def get_levels_at_timestamp(db_pool, ticker: str, timestamp) -> dict:
     Returns:
         Dict mapping level name to {price, display_name}
     """
-    level_ticker = map_ticker_for_levels(ticker)
     rows = await db_pool.fetch(
         """
         SELECT DISTINCT ON (name) name, price, display_name
@@ -1162,7 +1134,7 @@ async def get_levels_at_timestamp(db_pool, ticker: str, timestamp) -> dict:
         WHERE ticker = $1 AND created_at <= $2
         ORDER BY name, created_at DESC
     """,
-        level_ticker,
+        ticker,
         timestamp,
     )
     return {
@@ -1179,7 +1151,6 @@ async def get_fvg_zones_at_timestamp(db_pool, ticker: str, timestamp) -> list:
     Fetch FVG zones that were active at a specific timestamp.
     Returns zones that existed and were not yet invalidated at that time.
     """
-    level_ticker = map_ticker_for_levels(ticker)
     rows = await db_pool.fetch(
         """
         SELECT name, top_price as top, bottom_price as bottom, created_at
@@ -1189,7 +1160,7 @@ async def get_fvg_zones_at_timestamp(db_pool, ticker: str, timestamp) -> list:
           AND (invalidated_at IS NULL OR invalidated_at > $2)
         ORDER BY created_at DESC
     """,
-        level_ticker,
+        ticker,
         timestamp,
     )
     return [dict(row) for row in rows]
@@ -1200,8 +1171,6 @@ async def get_market_conditions_at_timestamp(db_pool, ticker: str, timestamp) ->
     Fetch market conditions as they existed at a specific timestamp.
     Returns the most recent conditions before or at the timestamp.
     """
-    conditions_ticker = map_ticker_for_levels(ticker)
-
     row = await db_pool.fetchrow(
         """
         SELECT
@@ -1220,7 +1189,7 @@ async def get_market_conditions_at_timestamp(db_pool, ticker: str, timestamp) ->
         ORDER BY created_at DESC
         LIMIT 1
     """,
-        conditions_ticker,
+        ticker,
         timestamp,
     )
 
