@@ -195,7 +195,7 @@ class TradeAlertQualifier:
         Returns a multiplier (0.5-1.3x) based on time of day:
         - Opening hour (9:30-10:00 ET): 1.2x boost
         - Power hour (3:00-4:00 ET): 1.3x boost
-        - Doldrums (12:00-1:30 ET): 0.6x penalty
+        - Doldrums (12:00-1:30 ET): configurable (default 0.85x)
         - Pre/post market: 0.5x penalty
         - Normal hours: 1.0x neutral
 
@@ -221,9 +221,10 @@ class TradeAlertQualifier:
         if et_time < market_open or et_time >= market_close:
             return 0.5
 
-        # Doldrums period (lunch hour) - significant penalty
+        # Doldrums period (lunch hour) - configurable multiplier
         if doldrums_start <= et_time < doldrums_end:
-            return 0.6
+            time_config = self.config.get("time_adjustments", {})
+            return time_config.get("lunch_doldrums_multiplier", 0.85)
 
         # Power hour - strong boost
         if et_time >= power_hour_start:
@@ -653,7 +654,8 @@ class TradeAlertQualifier:
                     value=f"{time_multiplier}x multiplier",
                     adjustment=time_adj,
                 )
-            elif time_multiplier == 0.6:
+            elif 0.5 < time_multiplier < 1.0:
+                # Lunch doldrums (configurable multiplier)
                 tags.append(f"time:doldrums:{time_multiplier}x:{time_adj:+d}")
                 builder.add_decision(
                     "time_adjustment",
@@ -671,7 +673,7 @@ class TradeAlertQualifier:
                     f"Time: {current_time.strftime('%H:%M')} ET\\n9:30-10:00 high volatility",
                     adjustment=time_adj,
                 )
-            elif time_multiplier == 1.3:
+            elif time_multiplier >= 1.3:
                 tags.append(f"time:power_hour:{time_multiplier}x:{time_adj:+d}")
                 builder.add_process(
                     "time_adjustment",

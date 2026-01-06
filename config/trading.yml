@@ -217,7 +217,8 @@ trade_alert_qualification:
     early_session_stop_modifier: 5 # Wider stop in early session
     lunch_session: -5              # 8:00-9:00 AM PT (low volume)
     late_session: -10              # 12:30-1:00 PM PT (theta decay)
-    unfavorable_stop_modifier: 5  # Optional: widen stops when time_multiplier < 1.0
+    unfavorable_stop_modifier: 5   # Optional: widen stops when time_multiplier < 1.0
+    lunch_doldrums_multiplier: 0.85  # 12:00-1:30 PM ET multiplier (0.85 = 15% reduction)
 
   # Hard rejections (automatic skip)
   hard_rejections:
