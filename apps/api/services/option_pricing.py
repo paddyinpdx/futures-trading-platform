@@ -362,7 +362,7 @@ class OptionPricingService:
             minutes_to_expiry=minutes_to_expiry,
             # Source metadata - everything is calculated/estimated
             source="calculated",
-            source_timestamp=datetime.now(pytz.UTC),
+            source_timestamp=timestamp,  # Use simulation timestamp, not current time
             greeks_source="estimated",
             iv_source=iv_source,
             fallback_chain=fallback_chain,
@@ -414,27 +414,27 @@ class OptionPricingService:
         """
         Get time-adjusted default IV for 0DTE options.
 
-        0DTE IV varies significantly throughout the day:
-        - Early session (6:30-8:00 AM PT): ~55% - morning volatility, more time value
-        - Mid-session (8:00-11:00 AM PT): ~45% - more stable
-        - Late session (11:00 AM-12:30 PM PT): ~55% - gamma starts increasing
-        - Power hour (12:30-1:00 PM PT): ~70%+ - gamma explosion risk
+        Based on typical 0DTE ATM pricing patterns:
+        - Early session (6:30-8:00 AM PT): ~40% - open volatility, ATM ~$15-25
+        - Mid-session (8:00-11:00 AM PT): ~35% - more stable, ATM ~$8-15
+        - Late session (11:00 AM-12:30 PM PT): ~40% - gamma increasing
+        - Power hour (12:30-1:00 PM PT): ~50%+ - gamma acceleration
 
         Returns:
-            Estimated IV as a decimal (e.g., 0.50 for 50%)
+            Estimated IV as a decimal (e.g., 0.40 for 40%)
         """
         hour = timestamp.hour
         minute = timestamp.minute
         time_decimal = hour + minute / 60
 
         if time_decimal < 8.0:  # Before 8:00 AM - early session
-            return 0.55
+            return 0.40
         elif time_decimal < 11.0:  # 8:00 AM - 11:00 AM - mid session
-            return 0.45
+            return 0.35
         elif time_decimal < 12.5:  # 11:00 AM - 12:30 PM - late session
-            return 0.55
+            return 0.40
         else:  # 12:30 PM - 1:00 PM - power hour
-            return 0.70
+            return 0.50
 
     def _estimate_delta(self, underlying: Decimal, strike: Decimal, option_type: str) -> Decimal:
         """Estimate delta based on moneyness (rough approximation)."""
