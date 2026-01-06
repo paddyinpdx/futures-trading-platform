@@ -12,10 +12,72 @@ from typing import Optional
 
 import pytz
 
-from core.flowchart_builder import FlowchartBuilder
+from core.trace_builder import QualificationTrace
 from utils.logger import log_debug, log_info
 
 logger = logging.getLogger(__name__)
+
+
+class QualificationConstants:
+    """Named constants for trade alert qualification thresholds."""
+
+    # === Time Boundaries (Eastern Time - internal use) ===
+    MARKET_OPEN = time(9, 30)  # 9:30 AM ET
+    MARKET_CLOSE = time(16, 0)  # 4:00 PM ET
+    OPENING_HOUR_END = time(10, 0)  # 10:00 AM ET
+    DOLDRUMS_START = time(12, 0)  # 12:00 PM ET (lunch)
+    DOLDRUMS_END = time(13, 30)  # 1:30 PM ET
+    POWER_HOUR_START = time(15, 0)  # 3:00 PM ET
+
+    # === Time Multipliers ===
+    MULTIPLIER_PRE_POST_MARKET = 0.5
+    MULTIPLIER_OPENING_HOUR = 1.2
+    MULTIPLIER_POWER_HOUR = 1.3
+    MULTIPLIER_NORMAL = 1.0
+    # Note: Doldrums multiplier is configurable via config["time_adjustments"]["lunch_doldrums_multiplier"]
+
+    # === Default Trade Parameters ===
+    DEFAULT_STOP_LOSS_PCT = 30
+    DEFAULT_PROFIT_TARGET_PCT = 50
+
+    # === Stop/Target Clamps ===
+    MIN_STOP_LOSS_PCT = 10
+    MAX_STOP_LOSS_PCT = 50
+    MIN_PROFIT_TARGET_PCT = 20
+    MAX_PROFIT_TARGET_PCT = 100
+
+    # === Level Context Defaults ===
+    LEVEL_CONTEXT_THRESHOLD = 5
+    LEVEL_CONTEXT_RESISTANCE_PENALTY = 0.5
+    LEVEL_CONTEXT_MAX_BONUS = 25
+    LEVEL_CONTEXT_MAX_PENALTY = -25
+    DEFAULT_LEVEL_WEIGHT = 1
+
+    # === Proximity Defaults ===
+    PROXIMITY_MAX_DISTANCE = 5
+
+    # === Opinion Thresholds ===
+    OPINION_PRIME_THRESHOLD = 8.0
+    OPINION_DEVELOPING_THRESHOLD = 6.0
+    OPINION_WEAK_THRESHOLD = 4.0
+
+    # === Overextension Thresholds ===
+    OVEREXTENSION_EXTREME = 2.0
+    OVEREXTENSION_HIGH = 1.5
+
+    # === Display Limits ===
+    LEVEL_BREAKDOWN_DISPLAY_LIMIT = 5
+
+
+# Alias for shorter access
+C = QualificationConstants
+
+
+def _format_time_pt(dt: datetime) -> str:
+    """Format datetime as 'HH:MM PT' for display."""
+    pt_tz = pytz.timezone("America/Los_Angeles")
+    pt_time = dt.astimezone(pt_tz)
+    return pt_time.strftime("%H:%M PT")
 
 
 @dataclass
@@ -37,8 +99,8 @@ class TradeAlertQualificationResult:
     directional_bias: Optional[str] = None  # Deprecated, kept for compatibility
     level_context_breakdown: list = field(default_factory=list)
 
-    # Flowchart trace for visualization
-    flowchart_trace: Optional[dict] = None
+    # Qualification trace for visualization (table format)
+    qualification_trace: Optional[dict] = None
 
     def to_dict(self) -> dict:
         return {
@@ -54,7 +116,7 @@ class TradeAlertQualificationResult:
             "confluence_count": self.confluence_count,
             "directional_bias": self.directional_bias,
             "level_context_breakdown": self.level_context_breakdown,
-            "flowchart_trace": self.flowchart_trace,
+            "qualification_trace": self.qualification_trace,
         }
 
 
@@ -209,33 +271,25 @@ class TradeAlertQualifier:
         et_tz = pytz.timezone("America/New_York")
         et_time = current_datetime.astimezone(et_tz).time()
 
-        # Market hours in ET
-        market_open = time(9, 30)  # 9:30 AM ET
-        market_close = time(16, 0)  # 4:00 PM ET
-        opening_hour_end = time(10, 0)  # 10:00 AM ET
-        doldrums_start = time(12, 0)  # 12:00 PM ET (lunch)
-        doldrums_end = time(13, 30)  # 1:30 PM ET
-        power_hour_start = time(15, 0)  # 3:00 PM ET
-
         # Pre/post market penalty
-        if et_time < market_open or et_time >= market_close:
-            return 0.5
+        if et_time < C.MARKET_OPEN or et_time >= C.MARKET_CLOSE:
+            return C.MULTIPLIER_PRE_POST_MARKET
 
         # Doldrums period (lunch hour) - configurable multiplier
-        if doldrums_start <= et_time < doldrums_end:
+        if C.DOLDRUMS_START <= et_time < C.DOLDRUMS_END:
             time_config = self.config.get("time_adjustments", {})
             return time_config.get("lunch_doldrums_multiplier", 0.85)
 
         # Power hour - strong boost
-        if et_time >= power_hour_start:
-            return 1.3
+        if et_time >= C.POWER_HOUR_START:
+            return C.MULTIPLIER_POWER_HOUR
 
         # Opening hour - moderate boost
-        if et_time < opening_hour_end:
-            return 1.2
+        if et_time < C.OPENING_HOUR_END:
+            return C.MULTIPLIER_OPENING_HOUR
 
         # Normal trading hours
-        return 1.0
+        return C.MULTIPLIER_NORMAL
 
     def process(
         self,
@@ -272,13 +326,12 @@ class TradeAlertQualifier:
         confidence = original_confidence
         tags = []
 
-        # Initialize flowchart builder
-        builder = FlowchartBuilder(direction, original_confidence)
-        builder.add_start()
+        # Initialize trace builder (simple table format)
+        trace = QualificationTrace(direction, original_confidence)
 
         # Base parameters (can be modified by rules)
-        stop_loss_pct = config.get("stop_loss_pct", 30)
-        profit_target_pct = config.get("profit_target_pct", 50)
+        stop_loss_pct = config.get("stop_loss_pct", C.DEFAULT_STOP_LOSS_PCT)
+        profit_target_pct = config.get("profit_target_pct", C.DEFAULT_PROFIT_TARGET_PCT)
 
         # Determine price to use for level evaluation
         # If levels are based on a different ticker (e.g., MES1! for SPX alerts),
@@ -311,39 +364,29 @@ class TradeAlertQualifier:
             confidence += level_context_score
             tags.append(f"level_context:{level_context_score:+d}:{confluence_count}_levels")
 
-            # Build detailed breakdown for flowchart
-            breakdown_lines = []
-            for item in level_context_breakdown[:5]:  # Show top 5 contributors
-                sign = "+" if item["contribution"] > 0 else ""
-                breakdown_lines.append(
-                    f"{item['name']}: {sign}{item['contribution']} ({item['role']}, {item['distance']:.1f}pts)"
-                )
+            # Build effect description for trace
+            if level_context_score > 0:
+                effect = f"+{level_context_score} ({confluence_count} supportive levels)"
+            else:
+                effect = f"{level_context_score} ({confluence_count} opposing levels)"
 
-            if len(level_context_breakdown) > 5:
-                breakdown_lines.append(f"... +{len(level_context_breakdown) - 5} more levels")
-
-            passed = level_context_score > 0
-            builder.add_decision(
-                "level_context",
-                "Level Context",
-                passed=passed,
-                condition=f"{confluence_count} levels within threshold",
-                value="\\n".join(breakdown_lines) if breakdown_lines else "No nearby levels",
-                adjustment=level_context_score,
-            )
+            trace.add_step("Level Context", effect, level_context_score)
         else:
-            builder.add_process(
-                "level_context",
-                "Level Context Check",
-                f"No significant level context ({confluence_count} levels nearby)",
-            )
+            trace.add_step("Level Context", f"No effect ({confluence_count} levels nearby)")
 
         # === Stage 2: Support/Resistance proximity ===
         nearest_support = self._find_nearest_level(level_price, levels, "support", direction)
         nearest_resistance = self._find_nearest_level(level_price, levels, "resistance", direction)
 
         proximity_config = config.get("proximity", {})
-        max_distance = proximity_config.get("max_distance", 5)
+        max_distance = proximity_config.get("max_distance", C.PROXIMITY_MAX_DISTANCE)
+
+        # Helper to get display name for levels
+        def get_level_display(name: str) -> str:
+            level_data = levels.get(name)
+            if isinstance(level_data, dict):
+                return level_data.get("display_name", name)
+            return name
 
         if direction == "bullish":
             # Bullish near support = good
@@ -356,16 +399,16 @@ class TradeAlertQualifier:
                         f"near_support:{nearest_support['name']}:{nearest_support['distance']:.1f}:+{adj}"
                     )
 
-                    builder.add_process(
-                        "support_proximity",
-                        "Near Support",
-                        f"Level: {nearest_support['name']}\\nDistance: {nearest_support['distance']:.1f} pts\\nWeight: {weight:.1f}x",
-                        adjustment=adj,
+                    display_name = get_level_display(nearest_support["name"])
+                    trace.add_step(
+                        f"Near Support: {display_name}",
+                        f"+{adj} ({nearest_support['distance']:.1f} pts away)",
+                        adj,
                     )
 
                     # Tighter stop when near support
                     stop_modifier = proximity_config.get("support_stop_modifier", -10)
-                    stop_loss_pct = max(10, stop_loss_pct + stop_modifier)
+                    stop_loss_pct = max(C.MIN_STOP_LOSS_PCT, stop_loss_pct + stop_modifier)
 
             # Bullish into resistance = bad
             if nearest_resistance and nearest_resistance["distance"] < max_distance:
@@ -377,13 +420,11 @@ class TradeAlertQualifier:
                         f"into_resistance:{nearest_resistance['name']}:{nearest_resistance['distance']:.1f}:{adj}"
                     )
 
-                    builder.add_decision(
-                        "resistance_proximity",
-                        "Into Resistance",
-                        passed=False,
-                        condition=f"Level: {nearest_resistance['name']}\\nDistance: {nearest_resistance['distance']:.1f} pts\\nWeight: {weight:.1f}x",
-                        value="PENALTY",
-                        adjustment=adj,
+                    display_name = get_level_display(nearest_resistance["name"])
+                    trace.add_step(
+                        f"Into Resistance: {display_name}",
+                        f"{adj} ({nearest_resistance['distance']:.1f} pts away)",
+                        adj,
                     )
 
         elif direction == "bearish":
@@ -397,15 +438,15 @@ class TradeAlertQualifier:
                         f"near_resistance:{nearest_resistance['name']}:{nearest_resistance['distance']:.1f}:+{adj}"
                     )
 
-                    builder.add_process(
-                        "resistance_proximity",
-                        "Near Resistance",
-                        f"Level: {nearest_resistance['name']}\\nDistance: {nearest_resistance['distance']:.1f} pts\\nWeight: {weight:.1f}x",
-                        adjustment=adj,
+                    display_name = get_level_display(nearest_resistance["name"])
+                    trace.add_step(
+                        f"Near Resistance: {display_name}",
+                        f"+{adj} ({nearest_resistance['distance']:.1f} pts away)",
+                        adj,
                     )
 
                     stop_modifier = proximity_config.get("resistance_stop_modifier", -10)
-                    stop_loss_pct = max(10, stop_loss_pct + stop_modifier)
+                    stop_loss_pct = max(C.MIN_STOP_LOSS_PCT, stop_loss_pct + stop_modifier)
 
             # Bearish into support = bad
             if nearest_support and nearest_support["distance"] < max_distance:
@@ -417,13 +458,11 @@ class TradeAlertQualifier:
                         f"into_support:{nearest_support['name']}:{nearest_support['distance']:.1f}:{adj}"
                     )
 
-                    builder.add_decision(
-                        "support_proximity",
-                        "Into Support",
-                        passed=False,
-                        condition=f"Level: {nearest_support['name']}\\nDistance: {nearest_support['distance']:.1f} pts\\nWeight: {weight:.1f}x",
-                        value="PENALTY",
-                        adjustment=adj,
+                    display_name = get_level_display(nearest_support["name"])
+                    trace.add_step(
+                        f"Into Support: {display_name}",
+                        f"{adj} ({nearest_support['distance']:.1f} pts away)",
+                        adj,
                     )
 
         # === Stage 3: Market Conditions (if available) ===
@@ -435,12 +474,10 @@ class TradeAlertQualifier:
             if market_conditions.get("volatility_percentile"):
                 vol_threshold = conditions_config.get("min_volatility_percentile", 25)
                 if market_conditions["volatility_percentile"] < vol_threshold:
-                    builder.add_blocker(
-                        "volatility_blocker",
-                        "Low Volatility",
-                        f"Volatility {market_conditions['volatility_percentile']}%ile < {vol_threshold}%ile threshold",
+                    trace.add_blocker(
+                        "Volatility Check",
+                        f"{market_conditions['volatility_percentile']}%ile < {vol_threshold}%ile threshold",
                     )
-                    builder.add_end("skip", confidence)
                     return TradeAlertQualificationResult(
                         action="skip",
                         confidence=confidence,
@@ -457,15 +494,12 @@ class TradeAlertQualifier:
                         confluence_count=confluence_count,
                         directional_bias=bias,
                         level_context_breakdown=level_context_breakdown,
-                        flowchart_trace=builder.build(),
+                        qualification_trace=trace.build("skip"),
                     )
                 else:
-                    builder.add_decision(
-                        "volatility_check",
+                    trace.add_step(
                         "Volatility Check",
-                        passed=True,
-                        condition=f"{market_conditions['volatility_percentile']}%ile >= {vol_threshold}%ile",
-                        value="PASS",
+                        f"Pass ({market_conditions['volatility_percentile']}%ile)",
                     )
 
             # 2. Freight train momentum (accelerating against reversal direction)
@@ -473,12 +507,7 @@ class TradeAlertQualifier:
             if mom_state and conditions_config.get("block_freight_train", True):
                 # Bullish reversal into strong bear acceleration = bad
                 if direction == "bullish" and mom_state == "BearAccel":
-                    builder.add_blocker(
-                        "freight_train_blocker",
-                        "Freight Train Momentum",
-                        f"Bullish alert into {mom_state}",
-                    )
-                    builder.add_end("skip", confidence)
+                    trace.add_blocker("Freight Train", f"Bullish into {mom_state}")
                     return TradeAlertQualificationResult(
                         action="skip",
                         confidence=confidence,
@@ -492,16 +521,11 @@ class TradeAlertQualifier:
                         confluence_count=confluence_count,
                         directional_bias=bias,
                         level_context_breakdown=level_context_breakdown,
-                        flowchart_trace=builder.build(),
+                        qualification_trace=trace.build("skip"),
                     )
                 # Bearish reversal into strong bull acceleration = bad
                 elif direction == "bearish" and mom_state == "BullAccel":
-                    builder.add_blocker(
-                        "freight_train_blocker",
-                        "Freight Train Momentum",
-                        f"Bearish alert into {mom_state}",
-                    )
-                    builder.add_end("skip", confidence)
+                    trace.add_blocker("Freight Train", f"Bearish into {mom_state}")
                     return TradeAlertQualificationResult(
                         action="skip",
                         confidence=confidence,
@@ -515,16 +539,10 @@ class TradeAlertQualifier:
                         confluence_count=confluence_count,
                         directional_bias=bias,
                         level_context_breakdown=level_context_breakdown,
-                        flowchart_trace=builder.build(),
+                        qualification_trace=trace.build("skip"),
                     )
                 else:
-                    builder.add_decision(
-                        "freight_train_check",
-                        "Freight Train Check",
-                        passed=True,
-                        condition=f"Momentum {mom_state} not blocking",
-                        value="PASS",
-                    )
+                    trace.add_step("Momentum Check", f"Pass ({mom_state})")
 
             # BOOSTERS (enhance confidence)
             # 1. Opinion score boost
@@ -532,64 +550,37 @@ class TradeAlertQualifier:
                 opinion = market_conditions["opinion_score"]
                 opinion_config = conditions_config.get("opinion_boost", {})
 
-                if opinion >= 8.0:
-                    adj = opinion_config.get("prime", 20)  # Prime conditions
+                if opinion >= C.OPINION_PRIME_THRESHOLD:
+                    adj = opinion_config.get("prime", 20)
                     confidence += adj
                     tags.append(f"conditions:prime:{opinion}:+{adj}")
-                    builder.add_process(
-                        "opinion_boost",
-                        "Prime Market Conditions",
-                        f"Opinion Score: {opinion:.1f}/10\\nExcellent setup quality",
-                        adjustment=adj,
-                    )
-                elif opinion >= 6.0:
-                    adj = opinion_config.get("developing", 10)  # Developing
+                    trace.add_step("Prime Conditions", f"+{adj} (opinion {opinion:.1f})", adj)
+                elif opinion >= C.OPINION_DEVELOPING_THRESHOLD:
+                    adj = opinion_config.get("developing", 10)
                     confidence += adj
                     tags.append(f"conditions:developing:{opinion}:+{adj}")
-                    builder.add_process(
-                        "opinion_boost",
-                        "Developing Conditions",
-                        f"Opinion Score: {opinion:.1f}/10\\nGood setup quality",
-                        adjustment=adj,
-                    )
-                elif opinion < 4.0:
-                    adj = opinion_config.get("weak", -15)  # Weak conditions
+                    trace.add_step("Developing Conditions", f"+{adj} (opinion {opinion:.1f})", adj)
+                elif opinion < C.OPINION_WEAK_THRESHOLD:
+                    adj = opinion_config.get("weak", -15)
                     confidence += adj
                     tags.append(f"conditions:weak:{opinion}:{adj}")
-                    builder.add_decision(
-                        "opinion_penalty",
-                        "Weak Market Conditions",
-                        passed=False,
-                        condition=f"Opinion Score: {opinion:.1f}/10",
-                        value="PENALTY",
-                        adjustment=adj,
-                    )
+                    trace.add_step("Weak Conditions", f"{adj} (opinion {opinion:.1f})", adj)
 
             # 2. Overextension boost (rubber band effect)
             if market_conditions.get("overextension"):
                 overext = market_conditions["overextension"]
                 overext_config = conditions_config.get("overextension_boost", {})
 
-                if overext >= 2.0:
+                if overext >= C.OVEREXTENSION_EXTREME:
                     adj = overext_config.get("extreme", 15)
                     confidence += adj
                     tags.append(f"overext:extreme:{overext:.1f}:+{adj}")
-                    builder.add_process(
-                        "overextension_boost",
-                        "Extreme Overextension",
-                        f"Overext: {overext:.1f}σ\\nRubber band snap likely",
-                        adjustment=adj,
-                    )
-                elif overext >= 1.5:
+                    trace.add_step("Extreme Overextension", f"+{adj} ({overext:.1f}σ)", adj)
+                elif overext >= C.OVEREXTENSION_HIGH:
                     adj = overext_config.get("high", 10)
                     confidence += adj
                     tags.append(f"overext:high:{overext:.1f}:+{adj}")
-                    builder.add_process(
-                        "overextension_boost",
-                        "High Overextension",
-                        f"Overext: {overext:.1f}σ\\nMean reversion setup",
-                        adjustment=adj,
-                    )
+                    trace.add_step("High Overextension", f"+{adj} ({overext:.1f}σ)", adj)
 
             # 3. Deceleration boost (trend fading)
             if mom_state:
@@ -599,11 +590,8 @@ class TradeAlertQualifier:
                 ):
                     confidence += decel_boost
                     tags.append(f"momentum:decel:{mom_state}:+{decel_boost}")
-                    builder.add_process(
-                        "deceleration_boost",
-                        "Trend Deceleration",
-                        f"Momentum: {mom_state}\\nTrend losing steam",
-                        adjustment=decel_boost,
+                    trace.add_step(
+                        "Trend Deceleration", f"+{decel_boost} ({mom_state})", decel_boost
                     )
 
         # === Stage 4: FVG zone check ===
@@ -614,92 +602,60 @@ class TradeAlertQualifier:
                 adj = fvg_config.get("in_zone_bonus", 10)
                 confidence += adj
                 tags.append(f"in_fvg:{fvg_result['direction']}:{adj}")
-
-                builder.add_process(
-                    "fvg_zone",
+                trace.add_step(
                     "In FVG Zone",
-                    f"Direction: {fvg_result['direction'].upper()}\\nZone: {fvg_result.get('bottom', 0):.1f} - {fvg_result.get('top', 0):.1f}",
-                    adjustment=adj,
+                    f"+{adj} ({fvg_result['direction']} zone)",
+                    adj,
                 )
-            else:
-                builder.add_process("fvg_check", "FVG Check", "Not in favorable FVG zone")
 
         # === Stage 5: Time-based adjustments ===
         current_datetime = alert_time if alert_time else datetime.now(self.tz)
-        current_time = current_datetime.time()
+        time_pt = _format_time_pt(current_datetime)
 
         # Apply time-of-day multiplier to confidence
-        # This replaces the old flat adjustments with a multiplicative approach
         time_multiplier = self.get_time_multiplier(current_datetime)
 
-        if time_multiplier != 1.0:
+        if time_multiplier != C.MULTIPLIER_NORMAL:
             # Apply multiplier to the accumulated confidence adjustments
-            # Store original for comparison
             pre_time_confidence = confidence
-
-            # Apply multiplier (e.g., 0.6x for doldrums, 1.3x for power hour)
             confidence = int(confidence * time_multiplier)
-
-            # Calculate effective adjustment for logging
             time_adj = confidence - pre_time_confidence
 
-            # Tag the time period and add flowchart node
-            if time_multiplier == 0.5:
+            # Tag the time period and add trace step
+            if time_multiplier == C.MULTIPLIER_PRE_POST_MARKET:
                 tags.append(f"time:pre_post_market:{time_multiplier}x:{time_adj:+d}")
-                builder.add_decision(
-                    "time_adjustment",
-                    "Pre/Post Market",
-                    passed=False,
-                    condition=f"Time: {current_time.strftime('%H:%M')} ET",
-                    value=f"{time_multiplier}x multiplier",
-                    adjustment=time_adj,
+                trace.add_step(
+                    f"Pre/Post Market ({time_pt})", f"{time_multiplier}x → {time_adj:+d}", time_adj
                 )
-            elif 0.5 < time_multiplier < 1.0:
+            elif time_multiplier < C.MULTIPLIER_NORMAL:
                 # Lunch doldrums (configurable multiplier)
                 tags.append(f"time:doldrums:{time_multiplier}x:{time_adj:+d}")
-                builder.add_decision(
-                    "time_adjustment",
-                    "Lunch Doldrums",
-                    passed=False,
-                    condition=f"Time: {current_time.strftime('%H:%M')} ET\\n12:00-13:30 low activity",
-                    value=f"{time_multiplier}x multiplier",
-                    adjustment=time_adj,
+                trace.add_step(
+                    f"Lunch Doldrums ({time_pt})", f"{time_multiplier}x → {time_adj:+d}", time_adj
                 )
-            elif time_multiplier == 1.2:
+            elif time_multiplier == C.MULTIPLIER_OPENING_HOUR:
                 tags.append(f"time:opening_hour:{time_multiplier}x:{time_adj:+d}")
-                builder.add_process(
-                    "time_adjustment",
-                    "Opening Hour Boost",
-                    f"Time: {current_time.strftime('%H:%M')} ET\\n9:30-10:00 high volatility",
-                    adjustment=time_adj,
+                trace.add_step(
+                    f"Opening Hour ({time_pt})", f"{time_multiplier}x → +{time_adj}", time_adj
                 )
-            elif time_multiplier >= 1.3:
+            elif time_multiplier >= C.MULTIPLIER_POWER_HOUR:
                 tags.append(f"time:power_hour:{time_multiplier}x:{time_adj:+d}")
-                builder.add_process(
-                    "time_adjustment",
-                    "Power Hour Boost",
-                    f"Time: {current_time.strftime('%H:%M')} ET\\n15:00-16:00 high activity",
-                    adjustment=time_adj,
+                trace.add_step(
+                    f"Power Hour ({time_pt})", f"{time_multiplier}x → +{time_adj}", time_adj
                 )
-        else:
-            builder.add_process(
-                "time_check",
-                "Time Check",
-                f"Time: {current_time.strftime('%H:%M')} ET\\nNormal trading hours (1.0x)",
-            )
 
         # Legacy time config for backwards compatibility (optional)
-        # Keep stop loss modifiers if configured
         time_config = config.get("time_adjustments", {})
-        if time_config and time_multiplier < 1.0:
-            # Widen stops during unfavorable times
+        if time_config and time_multiplier < C.MULTIPLIER_NORMAL:
             stop_mod = time_config.get("unfavorable_stop_modifier", 5)
             stop_loss_pct += stop_mod
 
         # === Stage 6: Custom rules from config ===
         custom_rules = config.get("custom_rules", [])
         for rule in custom_rules:
-            rule_result = self._apply_custom_rule(rule, alert, levels, level_price, current_time)
+            rule_result = self._apply_custom_rule(
+                rule, alert, levels, level_price, current_datetime.time()
+            )
             if rule_result:
                 adj = rule_result.get("adjustment", 0)
                 confidence += adj
@@ -710,22 +666,14 @@ class TradeAlertQualifier:
                 if rule_result.get("tag"):
                     tags.append(rule_result["tag"])
 
-                # Add flowchart node for custom rule
                 rule_name = rule.get("name", "custom")
                 if adj != 0:
-                    builder.add_process(
-                        "custom_rule",
-                        f"Custom Rule: {rule_name}",
-                        "Rule conditions met",
-                        adjustment=adj,
-                    )
+                    trace.add_step(f"Rule: {rule_name}", f"{adj:+d}", adj)
 
         # === Stage 7: Final gating ===
-        # Hard rejection rules
         rejection = self._check_hard_rejections(alert, levels, level_price, config)
         if rejection:
-            builder.add_blocker("hard_rejection", "Hard Rejection Rule", rejection)
-            builder.add_end("skip", confidence)
+            trace.add_blocker("Hard Rejection", rejection)
             return TradeAlertQualificationResult(
                 action="skip",
                 confidence=confidence,
@@ -739,15 +687,15 @@ class TradeAlertQualifier:
                 confluence_count=confluence_count,
                 directional_bias=bias,
                 level_context_breakdown=level_context_breakdown,
-                flowchart_trace=builder.build(),
+                qualification_trace=trace.build("skip"),
             )
 
         # Clamp values (no upper cap on confidence)
         confidence = max(0, confidence)
-        stop_loss_pct = max(10, min(50, stop_loss_pct))
-        profit_target_pct = max(20, min(100, profit_target_pct))
-
-        builder.add_end("trade", confidence)
+        stop_loss_pct = max(C.MIN_STOP_LOSS_PCT, min(C.MAX_STOP_LOSS_PCT, stop_loss_pct))
+        profit_target_pct = max(
+            C.MIN_PROFIT_TARGET_PCT, min(C.MAX_PROFIT_TARGET_PCT, profit_target_pct)
+        )
 
         return TradeAlertQualificationResult(
             action="trade",
@@ -761,7 +709,7 @@ class TradeAlertQualifier:
             confluence_count=confluence_count,
             directional_bias=bias,
             level_context_breakdown=level_context_breakdown,
-            flowchart_trace=builder.build(),
+            qualification_trace=trace.build("trade"),
         )
 
     def _calculate_directional_bias(self, price: float, levels: dict) -> Optional[str]:
@@ -814,16 +762,24 @@ class TradeAlertQualifier:
                 - nearby_count: total levels found nearby
         """
         level_context_config = self.config.get("level_context", {})
-        threshold = level_context_config.get("threshold", 5)
-        resistance_penalty = level_context_config.get("resistance_penalty", 0.5)
-        max_bonus = level_context_config.get("max_bonus", 25)
-        max_penalty = level_context_config.get("max_penalty", -25)
+        threshold = level_context_config.get("threshold", C.LEVEL_CONTEXT_THRESHOLD)
+        resistance_penalty = level_context_config.get(
+            "resistance_penalty", C.LEVEL_CONTEXT_RESISTANCE_PENALTY
+        )
+        max_bonus = level_context_config.get("max_bonus", C.LEVEL_CONTEXT_MAX_BONUS)
+        max_penalty = level_context_config.get("max_penalty", C.LEVEL_CONTEXT_MAX_PENALTY)
         weights = level_context_config.get("weights", {})
 
         breakdown = []
         raw_score = 0
 
-        for level_name, level_price in levels.items():
+        for level_name, level_data in levels.items():
+            # Handle both old format (price directly) and new format (dict with price/display_name)
+            if isinstance(level_data, dict):
+                level_price = level_data.get("price")
+            else:
+                level_price = level_data
+
             if level_price is None:
                 continue
 
@@ -832,7 +788,7 @@ class TradeAlertQualifier:
                 continue
 
             # Get weight for this level (default 1 if not configured)
-            weight = weights.get(level_name, 1)
+            weight = weights.get(level_name, C.DEFAULT_LEVEL_WEIGHT)
             if weight == 0:
                 continue
 
@@ -900,7 +856,7 @@ class TradeAlertQualifier:
 
         Args:
             price: Current price
-            levels: Levels dict
+            levels: Levels dict (can be {name: price} or {name: {price, display_name}})
             level_type: "support" or "resistance"
             direction: Trade direction
 
@@ -916,7 +872,14 @@ class TradeAlertQualifier:
         min_distance = float("inf")
 
         for name in level_names:
-            level_price = levels.get(name)
+            level_data = levels.get(name)
+            if not level_data:
+                continue
+            # Handle both old format (price directly) and new format (dict with price/display_name)
+            if isinstance(level_data, dict):
+                level_price = level_data.get("price")
+            else:
+                level_price = level_data
             if not level_price:
                 continue
 
@@ -1017,8 +980,11 @@ class TradeAlertQualifier:
         if direction == "bullish":
             reject_distance = rejections.get("bullish_at_resistance_distance", 2)
             for level_name in self.RESISTANCE_LEVELS:
-                level_price = levels.get(level_name)
-                if level_price:
+                level_data = levels.get(level_name)
+                if level_data:
+                    level_price = (
+                        level_data["price"] if isinstance(level_data, dict) else level_data
+                    )
                     distance = level_price - price
                     if 0 < distance < reject_distance:
                         return f"bullish_at_resistance:{level_name}:{distance:.1f}"
@@ -1027,8 +993,11 @@ class TradeAlertQualifier:
         if direction == "bearish":
             reject_distance = rejections.get("bearish_at_support_distance", 2)
             for level_name in self.SUPPORT_LEVELS:
-                level_price = levels.get(level_name)
-                if level_price:
+                level_data = levels.get(level_name)
+                if level_data:
+                    level_price = (
+                        level_data["price"] if isinstance(level_data, dict) else level_data
+                    )
                     distance = price - level_price
                     if 0 < distance < reject_distance:
                         return f"bearish_at_support:{level_name}:{distance:.1f}"
@@ -1057,7 +1026,8 @@ def get_latest_levels(db_pool, ticker: str) -> dict:
     """
     Fetch the most recent value for each level from the database.
 
-    Returns dict like: {"vwap": 6800.5, "poc": 6795.0, ...}
+    Returns:
+        Dict mapping level name to {price, display_name}
     """
     import asyncio
 
@@ -1066,32 +1036,49 @@ def get_latest_levels(db_pool, ticker: str) -> dict:
         level_ticker = map_ticker_for_levels(ticker)
         rows = await db_pool.fetch(
             """
-                                   SELECT DISTINCT ON (name) name, price
-                                   FROM levels
-                                   WHERE ticker = $1
-                                   ORDER BY name, created_at DESC
-                                   """,
+            SELECT DISTINCT ON (name) name, price, display_name
+            FROM levels
+            WHERE ticker = $1
+            ORDER BY name, created_at DESC
+            """,
             level_ticker,
         )
-        return {row["name"]: float(row["price"]) for row in rows}
+        return {
+            row["name"]: {
+                "price": float(row["price"]),
+                "display_name": row["display_name"] or row["name"],
+            }
+            for row in rows
+        }
 
     return asyncio.get_event_loop().run_until_complete(_fetch())
 
 
 async def get_latest_levels_async(db_pool, ticker: str) -> dict:
-    """Async version of get_latest_levels."""
+    """
+    Async version of get_latest_levels.
+
+    Returns:
+        Dict mapping level name to {price, display_name}
+    """
     # Map ticker for level lookup (e.g., SPX -> MES1)
     level_ticker = map_ticker_for_levels(ticker)
     rows = await db_pool.fetch(
         """
-                               SELECT DISTINCT ON (name) name, price
-                               FROM levels
-                               WHERE ticker = $1
-                               ORDER BY name, created_at DESC
-                               """,
+        SELECT DISTINCT ON (name) name, price, display_name
+        FROM levels
+        WHERE ticker = $1
+        ORDER BY name, created_at DESC
+        """,
         level_ticker,
     )
-    return {row["name"]: float(row["price"]) for row in rows}
+    return {
+        row["name"]: {
+            "price": float(row["price"]),
+            "display_name": row["display_name"] or row["name"],
+        }
+        for row in rows
+    }
 
 
 async def get_active_fvg_zones(db_pool, ticker: str) -> list:
@@ -1163,11 +1150,14 @@ async def get_levels_at_timestamp(db_pool, ticker: str, timestamp) -> dict:
     """
     Fetch levels as they existed at a specific timestamp.
     Returns the most recent level values before or at the timestamp.
+
+    Returns:
+        Dict mapping level name to {price, display_name}
     """
     level_ticker = map_ticker_for_levels(ticker)
     rows = await db_pool.fetch(
         """
-        SELECT DISTINCT ON (name) name, price
+        SELECT DISTINCT ON (name) name, price, display_name
         FROM levels
         WHERE ticker = $1 AND created_at <= $2
         ORDER BY name, created_at DESC
@@ -1175,7 +1165,13 @@ async def get_levels_at_timestamp(db_pool, ticker: str, timestamp) -> dict:
         level_ticker,
         timestamp,
     )
-    return {row["name"]: float(row["price"]) for row in rows}
+    return {
+        row["name"]: {
+            "price": float(row["price"]),
+            "display_name": row["display_name"] or row["name"],
+        }
+        for row in rows
+    }
 
 
 async def get_fvg_zones_at_timestamp(db_pool, ticker: str, timestamp) -> list:

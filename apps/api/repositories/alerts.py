@@ -60,7 +60,8 @@ class AlertRepository(BaseRepository):
                 c.id as trade_alert_confidence_id,
                 c.raw_score,
                 c.qualified_score,
-                c.qualification_details
+                c.qualification_details,
+                c.qualification_trace
             FROM trade_alerts a
             LEFT JOIN trade_alert_confidences c ON c.alert_id = a.id
             {where_clause}
@@ -394,8 +395,8 @@ class AlertRepository(BaseRepository):
             "directional_bias": qualification_result.directional_bias,
         }
 
-        # Extract flowchart trace if available
-        flowchart_trace = qualification_result.flowchart_trace
+        # Extract qualification trace if available
+        qualification_trace = qualification_result.qualification_trace
 
         row = await self.fetchrow(
             """
@@ -407,7 +408,7 @@ class AlertRepository(BaseRepository):
             raw_score,
             qualified_score,
             json.dumps(details),
-            json.dumps(flowchart_trace) if flowchart_trace else None,
+            json.dumps(qualification_trace) if qualification_trace else None,
         )
 
         return row["id"]

@@ -573,7 +573,7 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
                 "raw_confidence": signal["confidence"] or 50,
                 "qualified_confidence": qualification_result.confidence,
                 "tags": qualification_result.tags,
-                "flowchart_trace": getattr(qualification_result, "flowchart_trace", None),
+                "qualification_trace": getattr(qualification_result, "qualification_trace", None),
                 "levels": get_levels_at(signal_time) if not skip_qualification else {},
             }
         )
@@ -1046,7 +1046,7 @@ async def _persist_confidences(db_pool, qualification_results: list) -> int:
             continue
 
         details = {"tags": qr["tags"], "adjustments": [], "levels_nearby": qr["levels"]}
-        flowchart_trace = qr["flowchart_trace"]
+        qualification_trace = qr["qualification_trace"]
 
         existing = await db_pool.fetchrow(
             """
@@ -1066,7 +1066,7 @@ async def _persist_confidences(db_pool, qualification_results: list) -> int:
                 qr["raw_confidence"],
                 qr["qualified_confidence"],
                 json.dumps(details),
-                json.dumps(flowchart_trace) if flowchart_trace else None,
+                json.dumps(qualification_trace) if qualification_trace else None,
                 existing["id"],
             )
         else:
@@ -1079,7 +1079,7 @@ async def _persist_confidences(db_pool, qualification_results: list) -> int:
                 qr["raw_confidence"],
                 qr["qualified_confidence"],
                 json.dumps(details),
-                json.dumps(flowchart_trace) if flowchart_trace else None,
+                json.dumps(qualification_trace) if qualification_trace else None,
             )
 
         count += 1

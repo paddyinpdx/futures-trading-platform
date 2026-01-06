@@ -384,7 +384,7 @@ class TestStoreConfidence:
             nearest_resistance = 6010.0
             confluence_count = 2
             directional_bias = "bullish"
-            flowchart_trace = [{"step": "start", "result": "proceed"}]
+            qualification_trace = [{"step": "start", "result": "proceed"}]
 
         result = MockQualificationResult()
 

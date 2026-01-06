@@ -3,7 +3,7 @@ import type { Alert } from '@/api/types'
 import { cn } from '@/lib/utils'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { Info } from 'lucide-react'
-import { FlowchartDialog } from '@/components/FlowchartDialog'
+import { QualificationTable } from './QualificationTable'
 
 interface AlertCardProps {
   alert: Alert
@@ -16,7 +16,7 @@ interface AlertStyle {
 }
 
 export function AlertCard({ alert }: AlertCardProps) {
-  const [showFlowchart, setShowFlowchart] = useState(false)
+  const [showQualification, setShowQualification] = useState(false)
 
   const date = new Date(alert.timestamp)
   const dateStr = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
@@ -227,12 +227,12 @@ export function AlertCard({ alert }: AlertCardProps) {
               {alert.qualified_score ?? 0}%
             </span>
 
-            {/* Info Icon - Click to view flowchart */}
-            {(alert.raw_score != null || alert.qualified_score != null) && (
+            {/* Info Icon - Click to view qualification details */}
+            {qualificationDetails?.qualification_trace && (
               <button
-                onClick={() => setShowFlowchart(true)}
+                onClick={() => setShowQualification(true)}
                 className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-blue-500/20 text-blue-600 cursor-pointer hover:bg-blue-500/30 transition-colors"
-                title="View qualification flowchart"
+                title="View qualification details"
               >
                 <Info className="w-3 h-3" />
               </button>
@@ -241,14 +241,13 @@ export function AlertCard({ alert }: AlertCardProps) {
         </TooltipProvider>
       )}
 
-      {/* Flowchart Dialog */}
-      {(alert.raw_score != null || alert.qualified_score != null) && (
-        <FlowchartDialog
-          alertId={alert.id}
-          isOpen={showFlowchart}
-          onClose={() => setShowFlowchart(false)}
+      {/* Qualification Table Dialog */}
+      {qualificationDetails?.qualification_trace && (
+        <QualificationTable
+          trace={qualificationDetails.qualification_trace}
+          isOpen={showQualification}
+          onClose={() => setShowQualification(false)}
           ticker={alert.ticker}
-          direction={alert.direction || undefined}
         />
       )}
 

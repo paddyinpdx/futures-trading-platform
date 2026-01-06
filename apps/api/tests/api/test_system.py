@@ -142,20 +142,6 @@ class TestSimulationAPI:
         assert "replay_mode" in data
 
 
-class TestFlowchartsAPI:
-    """Tests for flowcharts endpoints."""
-
-    @pytest.mark.asyncio
-    async def test_get_alert_flowchart_invalid_uuid(self, client):
-        """GET alerts/{id}/flowchart - invalid UUID format"""
-        response = await client.get("alerts/not-a-uuid/flowchart")
-
-        # Now returns 400 for invalid UUID format
-        assert response.status_code == 400
-        data = response.json()
-        assert "detail" in data or "error" in data
-
-
 class TestDataAPI:
     """Tests for data endpoints."""
 
