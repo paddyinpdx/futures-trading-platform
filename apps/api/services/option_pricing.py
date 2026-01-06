@@ -231,7 +231,7 @@ class OptionPricingService:
             right = "C" if option_type.lower() == "call" else "P"
 
             quote_data = await theta_client.get_quote_at_time(
-                root="SPX",
+                root="SPXW",  # SPXW for 0DTE options (SPX only has monthly expirations)
                 expiration=expiration,
                 strike=float(strike),
                 right=right,

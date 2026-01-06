@@ -6,6 +6,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { PnLDisplay } from '@/components/trading/PnLDisplay'
 import { DirectionBadge } from '@/components/trading/DirectionBadge'
+import { PriceSourceTooltip } from '@/components/trading/PriceSourceTooltip'
 import { usePositionsStore } from '@/stores/usePositionsStore'
 import type { Position } from '@/api/types'
 import { api } from '@/api/client'
@@ -505,7 +506,14 @@ export function Trades() {
                       <div className="font-medium">${formatPrice(selectedTrade.entry_price)}</div>
                     </div>
                     <div>
-                      <div className="text-muted-foreground">Option Price</div>
+                      <div className="text-muted-foreground flex items-center">
+                        Option Price
+                        <PriceSourceTooltip
+                          source={selectedTrade.entry_quote_source}
+                          price={selectedTrade.entry_option_price}
+                          label="Entry"
+                        />
+                      </div>
                       <div className="font-medium">${formatPrice(selectedTrade.entry_option_price)}</div>
                     </div>
                     <div>
@@ -554,7 +562,14 @@ export function Trades() {
                     <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Exit</div>
                     <div className="grid grid-cols-2 gap-x-4 gap-y-3">
                       <div>
-                        <div className="text-muted-foreground">Option Price</div>
+                        <div className="text-muted-foreground flex items-center">
+                          Option Price
+                          <PriceSourceTooltip
+                            source={selectedTrade.exit_quote_source}
+                            price={selectedTrade.exit_option_price ?? 0}
+                            label="Exit"
+                          />
+                        </div>
                         <div className="font-medium">
                           {selectedTrade.exit_option_price && selectedTrade.entry_option_price ? (
                             <span className="flex items-center gap-1">
