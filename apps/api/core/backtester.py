@@ -538,7 +538,7 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
             option_type,
             simulation_timestamp.time(),
             simulation_timestamp=simulation_timestamp,
-            skip_external_apis=False,  # Use ThetaData for real historical prices
+            skip_external_apis=True,  # Skip ThetaData, use Black-Scholes with time-adjusted IV
         )
         return quote
 
