@@ -328,25 +328,78 @@ class TradeMonitoringService:
             # Check EMA exit (if configured for this mode and no other exit triggered)
             ema_exit_reason = None
             if not exit_result.should_exit:
-                exit_on_loss_of_ema = mode_config.get("exit_on_loss_of_ema")
-                if exit_on_loss_of_ema:
-                    ema_name = f"5m{exit_on_loss_of_ema}EMA"  # e.g., "5m8EMA"
+                ema_config = mode_config.get("exit_on_loss_of_ema")
+                # Support both old format (just number) and new format (dict)
+                if isinstance(ema_config, dict):
+                    ema_period = ema_config.get("ema")
+                    reclaim_minutes = ema_config.get("reclaim_minutes", 10)
+                elif ema_config:
+                    # Legacy: just the EMA period number
+                    ema_period = ema_config
+                    reclaim_minutes = 10  # Default
+                else:
+                    ema_period = None
+                    reclaim_minutes = 10
+
+                if ema_period:
+                    ema_name = f"5m{ema_period}EMA"  # e.g., "5m8EMA"
                     ema_level = await self._get_ema_level(ticker, ema_name, simulation_context)
 
-                    # Determine direction from option_type
-                    direction = "bullish" if option_type == "call" else "bearish"
+                    if ema_level:
+                        # Determine direction from option_type
+                        direction = "bullish" if option_type == "call" else "bearish"
 
-                    ema_exit_reason = check_ema_exit(
-                        direction=direction,
-                        current_price=current_price,
-                        ema_price=ema_level,
-                    )
-                    if ema_exit_reason:
-                        ema_exit_reason = f"lost_5m{exit_on_loss_of_ema}ema"
-                        log_info(
-                            f"📉 EMA exit: {option_type.upper()} {strike} lost 5m{exit_on_loss_of_ema}EMA "
-                            f"(price={current_price:.2f}, EMA={ema_level:.2f})"
-                        )
+                        # Check if price is on favorable side of EMA
+                        price_favorable = (
+                            direction == "bullish" and current_price > ema_level
+                        ) or (direction == "bearish" and current_price < ema_level)
+
+                        # Get EMA reclaim state from trade
+                        ema_reclaimed = trade.get("ema_reclaimed", False)
+                        ema_reclaim_start = trade.get("ema_reclaim_start")
+
+                        if price_favorable:
+                            # Price is on favorable side of EMA
+                            if not ema_reclaimed:
+                                if ema_reclaim_start is None:
+                                    # First time crossing to favorable side
+                                    await self.trade_repo.update_ema_reclaim_start(trade["id"], now)
+                                    log_debug(
+                                        f"EMA reclaim started for {option_type.upper()} {strike} "
+                                        f"(price={current_price:.2f} {'>' if direction == 'bullish' else '<'} EMA={ema_level:.2f})"
+                                    )
+                                else:
+                                    # Check if we've been favorable long enough
+                                    elapsed_minutes = (now - ema_reclaim_start).total_seconds() / 60
+                                    if elapsed_minutes >= reclaim_minutes:
+                                        await self.trade_repo.mark_ema_reclaimed(trade["id"])
+                                        log_info(
+                                            f"✅ EMA reclaimed for {option_type.upper()} {strike} "
+                                            f"after {elapsed_minutes:.1f} min"
+                                        )
+                        else:
+                            # Price is on unfavorable side of EMA
+                            if not ema_reclaimed:
+                                # Haven't reclaimed yet - reset the start time
+                                if ema_reclaim_start is not None:
+                                    await self.trade_repo.reset_ema_reclaim_start(trade["id"])
+                                    log_debug(
+                                        f"EMA reclaim reset for {option_type.upper()} {strike} "
+                                        f"(price crossed back before reclaim)"
+                                    )
+                            else:
+                                # HAD the EMA, now LOST it - trigger exit
+                                ema_exit_reason = check_ema_exit(
+                                    direction=direction,
+                                    current_price=current_price,
+                                    ema_price=ema_level,
+                                )
+                                if ema_exit_reason:
+                                    ema_exit_reason = f"lost_5m{ema_period}ema"
+                                    log_info(
+                                        f"📉 EMA exit: {option_type.upper()} {strike} lost 5m{ema_period}EMA "
+                                        f"(price={current_price:.2f}, EMA={ema_level:.2f})"
+                                    )
 
             if exit_result.should_exit or ema_exit_reason:
                 # Use EMA exit reason if that's what triggered, otherwise use normal exit reason

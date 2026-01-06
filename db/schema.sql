@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict FfT0XTPDJUkjTEWoTxc34ye0fyPYVC9QHGK7YWeeg66ZV3pWbOzXaY3nV79H9p9
+\restrict Cwd9PejzZWFaC8Lf25a5YYSc5cR7UuPy5AXVFGkTiueM8AglHMZvxkL5VUv0muv
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -461,6 +461,8 @@ CREATE TABLE public.trades (
     profit_target_option_price numeric(10,2),
     entry_quote_source jsonb,
     exit_quote_source jsonb,
+    ema_reclaimed boolean DEFAULT false,
+    ema_reclaim_start timestamp with time zone,
     CONSTRAINT check_breakeven_mode CHECK (((breakeven_mode)::text = ANY ((ARRAY['option_pct'::character varying, 'spx_price'::character varying])::text[]))),
     CONSTRAINT check_target_mode CHECK (((target_mode)::text = ANY ((ARRAY['option_pct'::character varying, 'spx_price'::character varying])::text[]))),
     CONSTRAINT trades_status_check CHECK (((status)::text = ANY ((ARRAY['open'::character varying, 'closed'::character varying, 'pending'::character varying])::text[])))
@@ -810,6 +812,20 @@ COMMENT ON COLUMN public.trades.entry_quote_source IS 'Metadata about entry quot
 --
 
 COMMENT ON COLUMN public.trades.exit_quote_source IS 'Metadata about exit quote source (price, Greeks, IV sources and fallback chain)';
+
+
+--
+-- Name: COLUMN trades.ema_reclaimed; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.ema_reclaimed IS 'True once price held on favorable side of EMA for reclaim_minutes';
+
+
+--
+-- Name: COLUMN trades.ema_reclaim_start; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.ema_reclaim_start IS 'When price first crossed to favorable side of EMA (NULL if not yet crossed)';
 
 
 --
@@ -1323,5 +1339,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict FfT0XTPDJUkjTEWoTxc34ye0fyPYVC9QHGK7YWeeg66ZV3pWbOzXaY3nV79H9p9
+\unrestrict Cwd9PejzZWFaC8Lf25a5YYSc5cR7UuPy5AXVFGkTiueM8AglHMZvxkL5VUv0muv
 

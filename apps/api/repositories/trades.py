@@ -633,6 +633,42 @@ class TradeRepository(BaseRepository):
         """
         return await self.fetchrow(query, alert_id)
 
+    async def update_ema_reclaim_start(self, trade_id: UUID, timestamp: datetime) -> None:
+        """
+        Set the EMA reclaim start timestamp.
+
+        Called when price first crosses to the favorable side of the EMA.
+
+        Args:
+            trade_id: The trade UUID
+            timestamp: When price crossed to favorable side
+        """
+        await self.execute(
+            "UPDATE trades SET ema_reclaim_start = $1 WHERE id = $2", timestamp, trade_id
+        )
+
+    async def reset_ema_reclaim_start(self, trade_id: UUID) -> None:
+        """
+        Reset the EMA reclaim start timestamp.
+
+        Called when price crosses back to unfavorable side before reclaim completes.
+
+        Args:
+            trade_id: The trade UUID
+        """
+        await self.execute("UPDATE trades SET ema_reclaim_start = NULL WHERE id = $1", trade_id)
+
+    async def mark_ema_reclaimed(self, trade_id: UUID) -> None:
+        """
+        Mark the trade as having reclaimed the EMA.
+
+        Called after price has held on favorable side for the configured duration.
+
+        Args:
+            trade_id: The trade UUID
+        """
+        await self.execute("UPDATE trades SET ema_reclaimed = TRUE WHERE id = $1", trade_id)
+
     async def update_pending_trade_fields(self, trade_id: UUID, updates: dict) -> Optional[dict]:
         """
         Update multiple fields on a pending trade.
