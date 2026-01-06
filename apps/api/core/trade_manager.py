@@ -189,7 +189,7 @@ class TradeManager:
         option_symbol: str = None,
         schwab_client=None,
         simulation_timestamp: datetime = None,
-        skip_external_apis: bool = False,
+        skip_thetadata: bool = False,
     ) -> OptionQuote:
         """Delegate to pricing service."""
         return await self.pricing_service.get_option_quote(
@@ -200,7 +200,7 @@ class TradeManager:
             option_symbol,
             schwab_client,
             simulation_timestamp,
-            skip_external_apis,
+            skip_thetadata,
         )
 
     async def _get_atm_quote(

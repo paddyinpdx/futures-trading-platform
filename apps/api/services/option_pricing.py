@@ -85,14 +85,14 @@ class OptionPricingService:
         strike: Decimal,
         option_type: str,
         timestamp: datetime,
-        skip_external_apis: bool = False,
+        skip_thetadata: bool = False,
     ) -> OptionQuote:
         """
         Get historical option quote with fallback chain.
 
         Fallback order:
-        1. option_quotes table (local DB)
-        2. ThetaData Terminal (historical API) - skipped if skip_external_apis=True
+        1. option_quotes table (local DB - includes Schwab streamed data)
+        2. ThetaData Terminal (historical API) - skipped if skip_thetadata=True
         3. Black-Scholes calculation (with estimated IV)
 
         Args:
@@ -100,7 +100,7 @@ class OptionPricingService:
             strike: Option strike
             option_type: "call" or "put"
             timestamp: Timestamp to query (from replay)
-            skip_external_apis: If True, skip slow external APIs (ThetaData) for fast backtesting
+            skip_thetadata: If True, skip ThetaData API (use for monitoring, not entry/exit)
 
         Returns:
             OptionQuote from historical data or calculated fallback
@@ -114,8 +114,8 @@ class OptionPricingService:
             return quote
         fallback_chain.append({"source": "db", "status": "failed", "reason": "no data"})
 
-        # Step 2: Try ThetaData Terminal (skip for fast backtesting)
-        if not skip_external_apis:
+        # Step 2: Try ThetaData Terminal (skip during monitoring for speed)
+        if not skip_thetadata:
             quote = await self._fetch_from_thetadata(
                 underlying, strike, option_type, timestamp, fallback_chain
             )
@@ -123,7 +123,7 @@ class OptionPricingService:
                 return quote
         else:
             fallback_chain.append(
-                {"source": "thetadata", "status": "skipped", "reason": "skip_external_apis=True"}
+                {"source": "thetadata", "status": "skipped", "reason": "skip_thetadata=True"}
             )
 
         # Step 3: Fall back to Black-Scholes calculation
@@ -559,7 +559,7 @@ class OptionPricingService:
         option_symbol: str = None,
         schwab_client=None,
         simulation_timestamp: datetime = None,
-        skip_external_apis: bool = False,
+        skip_thetadata: bool = False,
     ) -> OptionQuote:
         """
         Get option quote from Schwab API or historical data.
@@ -572,7 +572,7 @@ class OptionPricingService:
             option_symbol: Schwab option symbol (if available)
             schwab_client: Schwab client to use for live quotes
             simulation_timestamp: Timestamp for historical simulation
-            skip_external_apis: If True, skip slow external APIs for fast backtesting
+            skip_thetadata: If True, skip ThetaData API (use for monitoring, not entry/exit)
 
         Returns:
             OptionQuote from live API or historical data
@@ -583,7 +583,7 @@ class OptionPricingService:
         # Mode 1: Simulation with historical data
         if simulation_timestamp:
             return await self.get_historical_quote(
-                underlying, strike, option_type, simulation_timestamp, skip_external_apis
+                underlying, strike, option_type, simulation_timestamp, skip_thetadata
             )
 
         # Mode 2: Live trading with Schwab API

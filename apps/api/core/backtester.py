@@ -700,29 +700,29 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
     # while maintaining accuracy for final P&L calculations.
     # =======================================================================
 
-    # Entry/Exit: Use ThetaData for accurate real historical prices
+    # Entry/Exit: Use DB + ThetaData for accurate historical prices
     async def get_option_quote_real(underlying, strike, option_type, simulation_timestamp):
-        """Get option quote with ThetaData - use for entry and exit only."""
+        """Get option quote from DB/ThetaData - use for entry and exit only."""
         quote = await trading_engine._get_option_quote(
             Decimal(str(underlying)),
             Decimal(str(strike)),
             option_type,
             simulation_timestamp.time(),
             simulation_timestamp=simulation_timestamp,
-            skip_external_apis=True,  # Skip ThetaData, use Black-Scholes with time-adjusted IV
+            skip_thetadata=False,  # Allow ThetaData for accurate entry/exit prices
         )
         return quote
 
-    # Monitoring: Use Black-Scholes for fast P&L estimation during trade
+    # Monitoring: Use DB or Black-Scholes for fast P&L estimation during trade
     async def get_option_price_estimated(underlying, strike, option_type, simulation_timestamp):
-        """Get estimated option price with Black-Scholes - use for P&L monitoring."""
+        """Get estimated option price - use for P&L monitoring."""
         quote = await trading_engine._get_option_quote(
             Decimal(str(underlying)),
             Decimal(str(strike)),
             option_type,
             simulation_timestamp.time(),
             simulation_timestamp=simulation_timestamp,
-            skip_external_apis=True,  # Fast Black-Scholes estimate
+            skip_thetadata=True,  # Skip ThetaData during monitoring for speed
         )
         return float(quote.price)
 
