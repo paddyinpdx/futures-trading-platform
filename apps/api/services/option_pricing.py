@@ -324,9 +324,51 @@ class OptionPricingService:
         Create a quote using Black-Scholes calculation.
 
         Uses estimated IV from recent option_quotes or default value.
+        At expiry (settlement), returns intrinsic value only - no BS calculation.
         """
         if fallback_chain is None:
             fallback_chain = []
+
+        # Calculate time to expiry (0DTE expires at 4pm ET / 1pm PT)
+        minutes_to_expiry = self._calc_minutes_to_expiry(timestamp)
+
+        # At expiry (settlement), option value = intrinsic only
+        # No time value remains, so skip Black-Scholes entirely
+        if minutes_to_expiry <= 1:
+            intrinsic = self.calc_intrinsic(underlying, strike, option_type)
+            price = max(intrinsic, Decimal("0.01"))  # Minimum price
+
+            log_info(
+                f"Using SETTLEMENT price: {strike} {option_type} @ ${price:.2f} "
+                f"(intrinsic only, {minutes_to_expiry}min to expiry)"
+            )
+
+            fallback_chain.append({"source": "settlement", "status": "success"})
+
+            # Delta at expiry is 1.0 for ITM, 0.0 for OTM
+            is_itm = intrinsic > 0
+            if option_type.lower() == "call":
+                delta = Decimal("1.0") if is_itm else Decimal("0.0")
+            else:
+                delta = Decimal("-1.0") if is_itm else Decimal("0.0")
+
+            return OptionQuote(
+                option_type=option_type,
+                strike=strike,
+                underlying_price=underlying,
+                price=price,
+                intrinsic=intrinsic,
+                extrinsic=Decimal("0"),
+                delta=delta,
+                gamma=Decimal("0"),  # Gamma is 0 at expiry
+                iv=None,  # IV is meaningless at expiry
+                minutes_to_expiry=0,
+                source="settlement",
+                source_timestamp=timestamp,
+                greeks_source="expiry",
+                iv_source="n/a",
+                fallback_chain=fallback_chain,
+            )
 
         # Try to get recent IV from database
         estimated_iv = await self._get_estimated_iv(option_type, timestamp)
@@ -337,8 +379,6 @@ class OptionPricingService:
             iv_source = "default"  # Using time-adjusted default
             log_debug(f"Using time-adjusted default IV: {estimated_iv:.1%}")
 
-        # Calculate time to expiry (0DTE expires at 4pm ET / 1pm PT)
-        minutes_to_expiry = self._calc_minutes_to_expiry(timestamp)
         T = minutes_to_expiry / (365 * 24 * 60)  # Convert to years
 
         S = float(underlying)

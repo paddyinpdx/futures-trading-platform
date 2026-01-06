@@ -326,6 +326,99 @@ class TestGetAtmQuote:
             )
 
 
+class TestSettlementPricing:
+    """Tests for settlement (expiry) pricing behavior."""
+
+    @pytest.mark.asyncio
+    async def test_returns_intrinsic_only_at_settlement(self, db):
+        """At settlement, should return intrinsic value only - no time value."""
+        service = OptionPricingService(db_pool=db)
+
+        # Create timestamp at exactly 1:00 PM PT (settlement time)
+        tz = pytz.timezone("America/Los_Angeles")
+        settlement_time = tz.localize(datetime(2026, 1, 5, 13, 0, 0))
+
+        # ITM call: underlying 6050, strike 6000 = $50 intrinsic
+        quote = await service.get_historical_quote(
+            underlying=Decimal("6050"),
+            strike=Decimal("6000"),
+            option_type="call",
+            timestamp=settlement_time,
+        )
+
+        assert quote.price == Decimal("50")  # Intrinsic only
+        assert quote.intrinsic == Decimal("50")
+        assert quote.extrinsic == Decimal("0")  # No time value at expiry
+        assert quote.source == "settlement"
+
+    @pytest.mark.asyncio
+    async def test_otm_option_worth_minimum_at_settlement(self, db):
+        """OTM option at settlement should be worth minimum price."""
+        service = OptionPricingService(db_pool=db)
+
+        tz = pytz.timezone("America/Los_Angeles")
+        settlement_time = tz.localize(datetime(2026, 1, 5, 13, 0, 0))
+
+        # OTM call: underlying 5950, strike 6000 = $0 intrinsic
+        quote = await service.get_historical_quote(
+            underlying=Decimal("5950"),
+            strike=Decimal("6000"),
+            option_type="call",
+            timestamp=settlement_time,
+        )
+
+        assert quote.price == Decimal("0.01")  # Minimum price
+        assert quote.intrinsic == Decimal("0")
+        assert quote.extrinsic == Decimal("0")
+        assert quote.source == "settlement"
+
+    @pytest.mark.asyncio
+    async def test_itm_put_at_settlement(self, db):
+        """ITM put at settlement should return intrinsic value."""
+        service = OptionPricingService(db_pool=db)
+
+        tz = pytz.timezone("America/Los_Angeles")
+        settlement_time = tz.localize(datetime(2026, 1, 5, 13, 0, 0))
+
+        # ITM put: underlying 5950, strike 6000 = $50 intrinsic
+        quote = await service.get_historical_quote(
+            underlying=Decimal("5950"),
+            strike=Decimal("6000"),
+            option_type="put",
+            timestamp=settlement_time,
+        )
+
+        assert quote.price == Decimal("50")
+        assert quote.intrinsic == Decimal("50")
+        assert quote.source == "settlement"
+
+    @pytest.mark.asyncio
+    async def test_delta_is_binary_at_settlement(self, db):
+        """Delta should be 1.0 for ITM, 0.0 for OTM at settlement."""
+        service = OptionPricingService(db_pool=db)
+
+        tz = pytz.timezone("America/Los_Angeles")
+        settlement_time = tz.localize(datetime(2026, 1, 5, 13, 0, 0))
+
+        # ITM call
+        itm_quote = await service.get_historical_quote(
+            underlying=Decimal("6050"),
+            strike=Decimal("6000"),
+            option_type="call",
+            timestamp=settlement_time,
+        )
+        assert itm_quote.delta == Decimal("1.0")
+
+        # OTM call
+        otm_quote = await service.get_historical_quote(
+            underlying=Decimal("5950"),
+            strike=Decimal("6000"),
+            option_type="call",
+            timestamp=settlement_time,
+        )
+        assert otm_quote.delta == Decimal("0.0")
+
+
 class TestIsUsingLiveData:
     """Tests for is_using_live_data method."""
 
