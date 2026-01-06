@@ -139,7 +139,7 @@ class OptionPricingService:
         self, underlying: Decimal, strike: Decimal, option_type: str, timestamp: datetime
     ) -> Optional[OptionQuote]:
         """Query local option_quotes table for historical quote."""
-        time_window = timedelta(minutes=1)
+        time_window = timedelta(minutes=2)  # Wider window to handle gaps in quote data
         strike_tolerance = Decimal("2.5")
 
         quote_data = await self.db.fetchrow(
@@ -178,14 +178,38 @@ class OptionPricingService:
         intrinsic = self.calc_intrinsic(underlying, strike, option_type)
         extrinsic = price - intrinsic
 
-        log_debug(
-            f"Using DB quote: {strike} {option_type} @ ${price:.2f} "
-            f"(from {quote_data['timestamp'].isoformat()})"
-        )
-
         # Determine greeks/IV source based on what's available in DB
         has_greeks = quote_data["delta"] is not None
         has_iv = quote_data["iv"] is not None
+
+        # If IV not stored, derive it from price using Newton-Raphson
+        iv = None
+        gamma = None
+        iv_source = "unknown"
+
+        if has_iv:
+            iv = Decimal(str(quote_data["iv"]))
+            iv_source = "stored"
+        else:
+            # Derive IV from stored price
+            minutes_to_expiry = self._calc_minutes_to_expiry(timestamp)
+            derived_iv, derived_gamma = self._estimate_greeks(
+                float(underlying),
+                float(strike),
+                float(price),
+                option_type,
+                minutes_to_expiry,
+            )
+            if derived_iv:
+                iv = Decimal(str(derived_iv))
+                iv_source = "derived"
+            if derived_gamma and not quote_data["gamma"]:
+                gamma = Decimal(str(derived_gamma))
+
+        log_debug(
+            f"Using DB quote: {strike} {option_type} @ ${price:.2f} "
+            f"(from {quote_data['timestamp'].isoformat()}, iv_source={iv_source})"
+        )
 
         return OptionQuote(
             option_type=option_type,
@@ -195,14 +219,14 @@ class OptionPricingService:
             intrinsic=intrinsic,
             extrinsic=extrinsic,
             delta=Decimal(str(quote_data["delta"])) if quote_data["delta"] else Decimal("0"),
-            gamma=Decimal(str(quote_data["gamma"])) if quote_data["gamma"] else None,
-            iv=Decimal(str(quote_data["iv"])) if quote_data["iv"] else None,
-            minutes_to_expiry=0,
+            gamma=Decimal(str(quote_data["gamma"])) if quote_data["gamma"] else gamma,
+            iv=iv,
+            minutes_to_expiry=self._calc_minutes_to_expiry(timestamp) if not has_iv else 0,
             # Source metadata
             source="db",
             source_timestamp=quote_data["timestamp"],
-            greeks_source="stored" if has_greeks else "unknown",
-            iv_source="stored" if has_iv else "unknown",
+            greeks_source="stored" if has_greeks else "derived",
+            iv_source=iv_source,
         )
 
     async def _fetch_from_thetadata(
@@ -426,23 +450,24 @@ class OptionPricingService:
         minute = timestamp.minute
         time_decimal = hour + minute / 60
 
-        # IV decays through the day
+        # IV decays through the day (calibrated from real 0DTE data)
+        # 11:42 AM real ATM IV was ~8.6%
         if time_decimal < 7.0:  # 6:30-7:00 AM - first 30 min
             return 0.21
         elif time_decimal < 8.0:  # 7:00-8:00 AM
-            return 0.19
-        elif time_decimal < 9.0:  # 8:00-9:00 AM
             return 0.17
-        elif time_decimal < 10.0:  # 9:00-10:00 AM
-            return 0.16
-        elif time_decimal < 11.0:  # 10:00-11:00 AM
-            return 0.15
-        elif time_decimal < 12.0:  # 11:00 AM - 12:00 PM
+        elif time_decimal < 9.0:  # 8:00-9:00 AM
             return 0.14
+        elif time_decimal < 10.0:  # 9:00-10:00 AM
+            return 0.12
+        elif time_decimal < 11.0:  # 10:00-11:00 AM
+            return 0.10
+        elif time_decimal < 12.0:  # 11:00 AM - 12:00 PM
+            return 0.08
         elif time_decimal < 12.5:  # 12:00-12:30 PM
-            return 0.15
+            return 0.09
         else:  # 12:30-1:00 PM - power hour gamma bump
-            return 0.18
+            return 0.12
 
     def _estimate_delta(self, underlying: Decimal, strike: Decimal, option_type: str) -> Decimal:
         """Estimate delta based on moneyness (rough approximation)."""

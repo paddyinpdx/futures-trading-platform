@@ -148,7 +148,13 @@ async def option_quotes_scheduler(
                                     "ask": option.get("ask", 0),
                                     "mark": option.get("mark", 0),
                                     "last": option.get("last", 0),
-                                    "delta": option.get("delta", 0),
+                                    "delta": option.get("delta"),
+                                    "gamma": option.get("gamma"),
+                                    "theta": option.get("theta"),
+                                    "vega": option.get("vega"),
+                                    "iv": option.get(
+                                        "volatility"
+                                    ),  # Schwab returns IV as "volatility"
                                     "symbol": option.get("symbol", ""),
                                 }
                                 result_strikes.append(quote_data)
@@ -159,15 +165,20 @@ async def option_quotes_scheduler(
                                         """
                                         INSERT INTO option_quotes (
                                             quote_time, symbol, option_type, strike, underlying_price,
-                                            bid, ask, mid, last, delta, ticker, source
+                                            bid, ask, mid, last, delta, gamma, theta, vega, iv,
+                                            ticker, source
                                         )
-                                        VALUES (NOW(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                                        VALUES (NOW(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
                                         ON CONFLICT (quote_time, symbol) DO UPDATE SET
                                             bid = EXCLUDED.bid,
                                             ask = EXCLUDED.ask,
                                             mid = EXCLUDED.mid,
                                             last = EXCLUDED.last,
-                                            delta = EXCLUDED.delta
+                                            delta = EXCLUDED.delta,
+                                            gamma = EXCLUDED.gamma,
+                                            theta = EXCLUDED.theta,
+                                            vega = EXCLUDED.vega,
+                                            iv = EXCLUDED.iv
                                     """,
                                         quote_data["symbol"],
                                         "c" if direction == "bullish" else "p",
@@ -178,6 +189,10 @@ async def option_quotes_scheduler(
                                         quote_data["mark"],
                                         quote_data["last"],
                                         quote_data["delta"],
+                                        quote_data["gamma"],
+                                        quote_data["theta"],
+                                        quote_data["vega"],
+                                        quote_data["iv"],
                                         "SPX",
                                         "schwab",
                                     )
