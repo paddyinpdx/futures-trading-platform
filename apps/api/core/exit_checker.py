@@ -244,3 +244,33 @@ def check_exit_conditions(
         effective_stop=effective_stop,
         trailing_stop=trailing_stop,
     )
+
+
+def check_ema_exit(
+    direction: str,
+    current_price: float,
+    ema_price: Optional[float],
+) -> Optional[str]:
+    """
+    Check if price has lost the specified EMA.
+
+    For bullish (CALL): Exit if price < EMA (lost support)
+    For bearish (PUT): Exit if price > EMA (lost resistance)
+
+    Args:
+        direction: "bullish" or "bearish"
+        current_price: Current underlying price
+        ema_price: Current EMA level (None if not available)
+
+    Returns:
+        Exit reason string ("lost_ema") or None if no exit triggered
+    """
+    if ema_price is None:
+        return None
+
+    if direction == "bullish" and current_price < ema_price:
+        return "lost_ema"
+    elif direction == "bearish" and current_price > ema_price:
+        return "lost_ema"
+
+    return None

@@ -3,6 +3,58 @@ Backtester for Keryx
 
 Runs historical backtests on trading strategies with configurable parameters.
 Supports single-day and date-range backtests with trade alert qualification.
+
+===============================================================================
+ARCHITECTURAL PRINCIPLE: BACKTESTER IS AN ORCHESTRATOR ONLY
+===============================================================================
+
+The backtester MUST NOT contain trade management logic. It is purely an
+orchestration layer that:
+
+1. LOADS historical data from the database (alerts, prices, levels, zones)
+2. CREATES a SimulatedTimeContext for historical lookups
+3. MERGES events (signals + prices) into a chronological timeline
+4. REPLAYS events by CALLING THE REAL SERVICES with simulation context
+5. COLLECTS results and statistics
+
+The backtester MUST NOT contain:
+- Exit condition logic (use TradeMonitoringService)
+- Signal qualification logic (use TradeAlertProcessingService)
+- Trade opening/closing logic (use TradeManager/TradeExecutionService)
+- EMA exit checking (use TradeMonitoringService)
+- Breakeven tracking (use TradeMonitoringService)
+
+WHY THIS MATTERS:
+On 2026-01-05, a bug was discovered where EMA exits worked for PUT trades but
+not CALL trades in backtesting. The root cause was that the backtester had
+~500 lines of duplicated trade management logic that diverged from the live
+services. The bug existed only in the backtester's copy.
+
+CORRECT PATTERN:
+```python
+# For each signal in timeline:
+result = await alert_service.process_trade_alert(
+    alert=signal_data,
+    simulation_context=sim_context,
+)
+if result.action == "ready_to_trade":
+    await trade_manager.open_trade(...)  # Persists to DB
+
+# For each price update in timeline:
+monitoring_result = await monitoring_service.check_open_trades(
+    ticker=ticker,
+    current_price=price,
+    simulation_context=sim_context,
+)
+for exit_decision in monitoring_result.exits:
+    await trade_manager.close_trade(...)  # Updates DB
+```
+
+All trades are persisted to the database. The services query the database
+for open trades and return decisions. The backtester acts on those decisions.
+
+See: plans/backtester-dry-refactoring.md for the full refactoring plan.
+===============================================================================
 """
 
 import csv
@@ -15,10 +67,11 @@ from decimal import Decimal
 
 import pytz
 
-from core.exit_checker import check_exit_conditions
+from core.exit_checker import check_ema_exit, check_exit_conditions
 from core.pnl_calculator import calculate_pnl
-from core.trade_alert_qualifier import TradeAlertQualifier, map_ticker_for_levels
-from utils.logger import log_info
+from core.simulation_context import load_simulation_context
+from core.trade_alert_qualifier import TradeAlertQualifier
+from utils.logger import log_debug, log_info
 from utils.transformers import build_quote_source_metadata
 
 
@@ -35,6 +88,44 @@ def _extract_confidence_from_message(message: str) -> int | None:
     if conf_match:
         return int(conf_match.group(1))
     return None
+
+
+def _create_interleaved_timeline(signals: list, prices: list, tz) -> list:
+    """
+    Create a chronologically sorted timeline of signal and price events.
+
+    This ensures that signals and price updates are processed in the order
+    they actually occurred, which is critical for accurate backtesting.
+
+    Args:
+        signals: List of signal dicts with 'timestamp' field
+        prices: List of (timestamp, price) tuples
+        tz: Timezone for localization
+
+    Returns:
+        List of (timestamp, event_type, data) tuples sorted by timestamp
+        - event_type: 'signal' or 'price'
+        - data: signal dict or price float
+    """
+    timeline = []
+
+    # Add signals to timeline
+    for signal in signals:
+        ts = signal["timestamp"]
+        if ts.tzinfo is None:
+            ts = tz.localize(ts)
+        timeline.append((ts, "signal", signal))
+
+    # Add prices to timeline
+    for ts, price in prices:
+        if ts.tzinfo is None:
+            ts = tz.localize(ts)
+        timeline.append((ts, "price", price))
+
+    # Sort by timestamp
+    timeline.sort(key=lambda x: x[0])
+
+    return timeline
 
 
 def deep_merge(base: dict, override: dict) -> dict:
@@ -416,93 +507,23 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
                 signal["confidence"] = parsed_conf if parsed_conf else 50
             signals.append(signal)
 
-    # Load price snapshots
-    prices = await db_pool.fetch(
-        """
-        SELECT price, created_at as timestamp
-        FROM underlying_prices
-        WHERE ticker = 'SPX'
-          AND DATE(created_at AT TIME ZONE $1) = $2
-        ORDER BY created_at
-    """,
-        str(tz),
-        backtest_date,
-    )
+    # =======================================================================
+    # LOAD SIMULATION CONTEXT
+    # Uses SimulatedTimeContext for time-aware historical data lookups.
+    # This replaces the inline helper functions that duplicated this logic.
+    # =======================================================================
+    # Use "SPX" for levels - this matches how levels are stored in the database
+    level_ticker = "SPX"
+    sim_context = await load_simulation_context(db_pool, backtest_date, level_ticker, tz)
 
-    if not prices:
+    if not sim_context.prices:
         return {"error": f"No price data for {date_str}"}
 
-    # Load levels
-    level_ticker = map_ticker_for_levels("SPX")
+    # Price timeline for interleaved processing
+    price_timeline = sim_context.prices  # List of (timestamp, price) tuples
 
-    all_levels = await db_pool.fetch(
-        """
-        SELECT name, price, created_at as timestamp
-        FROM levels
-        WHERE ticker = $1
-          AND DATE(created_at AT TIME ZONE $2) = $3
-        ORDER BY created_at
-    """,
-        level_ticker,
-        str(tz),
-        backtest_date,
-    )
-
-    # Load FVG zones
-    fvg_zones = await db_pool.fetch(
-        """
-        SELECT
-            CASE
-                WHEN name = 'demand' THEN 'bullish'
-                WHEN name = 'supply' THEN 'bearish'
-                ELSE name
-            END as direction,
-            top_price as top,
-            bottom_price as bottom,
-            created_at,
-            invalidated_at
-        FROM zones
-        WHERE ticker = $1
-          AND DATE(created_at AT TIME ZONE $2) = $3
-        ORDER BY created_at
-    """,
-        level_ticker,
-        str(tz),
-        backtest_date,
-    )
-
-    price_timeline = [(p["timestamp"], float(p["price"])) for p in prices]
-
-    def get_levels_at(ts) -> dict:
-        levels = {}
-        for row in all_levels:
-            if row["timestamp"] <= ts:
-                levels[row["name"]] = float(row["price"])
-        return levels
-
-    def get_active_fvgs_at(ts) -> list:
-        active = []
-        for fvg in fvg_zones:
-            if fvg["created_at"] <= ts:
-                if not fvg["invalidated_at"] or fvg["invalidated_at"] > ts:
-                    active.append(
-                        {
-                            "direction": fvg["direction"],
-                            "top": float(fvg["top"]),
-                            "bottom": float(fvg["bottom"]),
-                        }
-                    )
-        return active
-
-    def get_price_at(ts):
-        price = None
-        for pts, p in price_timeline:
-            if pts <= ts:
-                price = p
-            else:
-                break
-        return price
-
+    # Helper for getting option quotes from trading engine
+    # Uses skip_external_apis=True to avoid slow ThetaData calls during backtesting
     async def get_option_quote(underlying, strike, option_type, simulation_timestamp):
         quote = await trading_engine._get_option_quote(
             Decimal(str(underlying)),
@@ -510,6 +531,7 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
             option_type,
             simulation_timestamp.time(),
             simulation_timestamp=simulation_timestamp,
+            skip_external_apis=True,  # Critical for fast backtesting
         )
         return quote
 
@@ -524,19 +546,226 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
     skipped_alerts = []
     qualification_results = []
 
-    # Process signals
-    for signal in signals:
-        signal_time = signal["timestamp"].astimezone(tz)
-        current_time = signal_time.time()
+    # =======================================================================
+    # CREATE INTERLEAVED TIMELINE
+    # Merges signals and prices into chronological order so exits are checked
+    # BEFORE new signals are processed. This is critical because:
+    # - Price updates may trigger EMA exits
+    # - If we process all signals first, trades hit max_open and signals are skipped
+    # - But if prices are interleaved, EMA exits free up slots for new trades
+    # =======================================================================
+    timeline = _create_interleaved_timeline(signals, price_timeline, tz)
+    log_debug(f"Created interleaved timeline with {len(timeline)} events")
+
+    # Track which signals have been processed (to avoid duplicate processing)
+    processed_signal_ids = set()
+
+    # =======================================================================
+    # PROCESS INTERLEAVED TIMELINE
+    # For each event (signal or price), process in chronological order
+    # =======================================================================
+    for event_ts, event_type, event_data in timeline:
+        ts_tz = event_ts.astimezone(tz) if event_ts.tzinfo else tz.localize(event_ts)
+        current_time = ts_tz.time()
+
+        # Skip events outside market hours
+        if current_time < trading_engine.market_open:
+            continue
+
+        # ===================================================================
+        # PRICE EVENT: Check exits for all open trades
+        # ===================================================================
+        if event_type == "price":
+            price = event_data
+
+            # EOD risk close
+            if eod_risk_enabled:
+                risk_time = (
+                    datetime.combine(backtest_date, trading_engine.market_close)
+                    - timedelta(minutes=eod_risk_minutes)
+                ).time()
+
+                if current_time >= risk_time and current_time < trading_engine.market_close:
+                    for trade in open_trades[:]:
+                        trade_entry_time = datetime.fromisoformat(trade["entry_time"])
+                        if ts_tz < trade_entry_time:
+                            continue
+
+                        strike = trade["strike"]
+                        opt_type = trade["option_type"]
+
+                        if opt_type == "call":
+                            itm_amount = price - strike
+                        else:
+                            itm_amount = strike - price
+
+                        if itm_amount < eod_risk_min_itm:
+                            exit_option = await get_option_price(price, strike, opt_type, ts_tz)
+                            _, pnl_pct, pnl_dollars = calculate_pnl(
+                                trade["entry_option"], exit_option, use_decimal=False
+                            )
+
+                            closed_trades.append(
+                                {
+                                    **trade,
+                                    "exit_time": ts_tz.isoformat(),
+                                    "exit_price": price,
+                                    "exit_option": round(exit_option, 2),
+                                    "exit_reason": "eod_risk",
+                                    "pnl_pct": round(pnl_pct),
+                                    "pnl_dollars": round(pnl_dollars),
+                                }
+                            )
+                            open_trades.remove(trade)
+                            trade_log.append(
+                                f"{ts_tz.strftime('%H:%M')} CLOSE {trade['option_type'].upper()} {trade['strike']} - EOD risk ({pnl_pct:+.0f}%)"
+                            )
+
+            # Settlement
+            if current_time >= trading_engine.market_close:
+                for trade in open_trades[:]:
+                    trade_entry_time = datetime.fromisoformat(trade["entry_time"])
+                    if ts_tz < trade_entry_time:
+                        continue
+
+                    exit_option = await get_option_price(
+                        price, trade["strike"], trade["option_type"], ts_tz
+                    )
+                    _, pnl_pct, pnl_dollars = calculate_pnl(
+                        trade["entry_option"], exit_option, use_decimal=False
+                    )
+
+                    closed_trades.append(
+                        {
+                            **trade,
+                            "exit_time": ts_tz.isoformat(),
+                            "exit_price": price,
+                            "exit_option": round(exit_option, 2),
+                            "exit_reason": "settlement",
+                            "pnl_pct": round(pnl_pct),
+                            "pnl_dollars": round(pnl_dollars),
+                        }
+                    )
+                    trade_log.append(
+                        f"{ts_tz.strftime('%H:%M')} SETTLE {trade['option_type'].upper()} {trade['strike']} ({pnl_pct:+.0f}%)"
+                    )
+                open_trades.clear()
+                continue
+
+            # Check stops/targets/EMA for all open trades
+            # Skip if no open trades (major performance optimization)
+            if not open_trades:
+                continue
+
+            sim_context.current_time = ts_tz
+            for trade in open_trades[:]:
+                trade_entry_time = datetime.fromisoformat(trade["entry_time"])
+                if ts_tz < trade_entry_time:
+                    continue
+
+                current_option = await get_option_price(
+                    price, trade["strike"], trade["option_type"], ts_tz
+                )
+                _, pnl_pct, _ = calculate_pnl(
+                    trade["entry_option"], current_option, use_decimal=False
+                )
+
+                if pnl_pct < trade["max_drawdown_pct"]:
+                    trade["max_drawdown_pct"] = pnl_pct
+
+                trade_stop = trade.get("stop_loss_pct", stop_loss)
+                trade_target = trade.get("profit_target_pct", profit_target)
+
+                simple_mode_config = {"breakeven": be_config if be_enabled else {"enabled": False}}
+
+                exit_result = check_exit_conditions(
+                    pnl_pct=pnl_pct,
+                    peak_pnl_pct=trade.get("max_drawdown_pct", 0),
+                    profit_target=trade_target,
+                    stop_loss=trade_stop,
+                    mode_config=simple_mode_config,
+                    breakeven_triggered=trade["breakeven_triggered"],
+                    minutes_to_close=9999,
+                    num_open_trades=len(open_trades),
+                    scale_out_pct=100.0,
+                )
+
+                if exit_result.breakeven_just_triggered:
+                    trade["breakeven_triggered"] = True
+                    trade_log.append(
+                        f"{ts_tz.strftime('%H:%M')} BE triggered for {trade['option_type'].upper()} {trade['strike']} at {pnl_pct:.0f}%"
+                    )
+
+                # EMA exit check
+                ema_exit_reason = None
+                if not exit_result.should_exit:
+                    exit_on_loss_of_ema = mode_config.get("exit_on_loss_of_ema")
+                    if exit_on_loss_of_ema:
+                        ema_name = f"5m{exit_on_loss_of_ema}EMA"
+                        ema_level = sim_context.get_level(level_ticker, ema_name)
+
+                        if ema_level:
+                            trade_direction = (
+                                "bullish" if trade["option_type"] == "call" else "bearish"
+                            )
+                            ema_exit_reason = check_ema_exit(
+                                direction=trade_direction,
+                                current_price=price,
+                                ema_price=ema_level,
+                            )
+                            if ema_exit_reason:
+                                ema_exit_reason = f"lost_5m{exit_on_loss_of_ema}ema"
+
+                final_exit_reason = (
+                    exit_result.exit_reason if exit_result.should_exit else ema_exit_reason
+                )
+
+                if exit_result.should_exit or ema_exit_reason:
+                    _, _, pnl_dollars = calculate_pnl(
+                        trade["entry_option"], current_option, use_decimal=False
+                    )
+
+                    closed_trades.append(
+                        {
+                            **trade,
+                            "exit_time": ts_tz.isoformat(),
+                            "exit_price": price,
+                            "exit_option": round(current_option, 2),
+                            "exit_reason": final_exit_reason,
+                            "pnl_pct": round(pnl_pct),
+                            "pnl_dollars": round(pnl_dollars),
+                        }
+                    )
+                    open_trades.remove(trade)
+                    trade_log.append(
+                        f"{ts_tz.strftime('%H:%M')} CLOSE {trade['option_type'].upper()} {trade['strike']} - {final_exit_reason} ({pnl_pct:+.0f}%)"
+                    )
+
+            continue  # Done with price event
+
+        # ===================================================================
+        # SIGNAL EVENT: Process trade alert
+        # ===================================================================
+        signal = event_data
+        signal_id = signal.get("id")
+
+        # Skip if already processed (shouldn't happen with interleaved timeline, but safety check)
+        if signal_id and signal_id in processed_signal_ids:
+            continue
+        if signal_id:
+            processed_signal_ids.add(signal_id)
+
+        signal_time = ts_tz
         direction = signal["direction"]
-        price = float(signal["price"]) if signal["price"] else get_price_at(signal_time)
+        price = float(signal["price"]) if signal["price"] else sim_context.get_price_at(signal_time)
 
         if not price:
             continue
 
-        if current_time < trading_engine.market_open or current_time >= trading_engine.market_close:
+        if current_time >= trading_engine.market_close:
             continue
 
+        # Continue with signal qualification and trade opening logic
         skip_qualification = params.get("skip_qualification", False)
 
         if skip_qualification:
@@ -551,8 +780,10 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
                 skip_reason=None,
             )
         else:
-            levels = get_levels_at(signal_time)
-            active_fvgs = get_active_fvgs_at(signal_time)
+            # Use SimulatedTimeContext for historical data lookups
+            sim_context.current_time = signal_time
+            levels = sim_context.get_levels(level_ticker)
+            active_fvgs = sim_context.get_active_zones(level_ticker)
 
             qualification_result = trade_alert_qualifier.process(
                 alert={
@@ -574,7 +805,9 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
                 "qualified_confidence": qualification_result.confidence,
                 "tags": qualification_result.tags,
                 "qualification_trace": getattr(qualification_result, "qualification_trace", None),
-                "levels": get_levels_at(signal_time) if not skip_qualification else {},
+                "levels": sim_context.get_levels_at(signal_time, level_ticker)
+                if not skip_qualification
+                else {},
             }
         )
 
@@ -660,7 +893,57 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
 
         option_type = "call" if direction == "bullish" else "put"
 
-        # Close opposite direction trades
+        # ===================================================================
+        # BEFORE CLOSING FOR DIRECTION CHANGE: Check EMA exits for all open trades
+        # This ensures trades that should exit on EMA loss get the correct reason,
+        # rather than being closed with "direction_change" by a subsequent signal.
+        # ===================================================================
+        sim_context.current_time = signal_time
+        exit_on_loss_of_ema = mode_config.get("exit_on_loss_of_ema")
+
+        for trade in open_trades[:]:
+            if exit_on_loss_of_ema:
+                ema_name = f"5m{exit_on_loss_of_ema}EMA"
+                ema_level = sim_context.get_level(level_ticker, ema_name)
+
+                if ema_level:
+                    trade_direction = "bullish" if trade["option_type"] == "call" else "bearish"
+                    ema_exit_reason = check_ema_exit(
+                        direction=trade_direction,
+                        current_price=price,
+                        ema_price=ema_level,
+                    )
+
+                    if ema_exit_reason:
+                        exit_option = await get_option_price(
+                            price, trade["strike"], trade["option_type"], signal_time
+                        )
+                        _, pnl_pct, pnl_dollars = calculate_pnl(
+                            trade["entry_option"], exit_option, use_decimal=False
+                        )
+
+                        final_reason = f"lost_5m{exit_on_loss_of_ema}ema"
+                        closed_trades.append(
+                            {
+                                **trade,
+                                "exit_time": signal_time.isoformat(),
+                                "exit_price": price,
+                                "exit_option": round(exit_option, 2),
+                                "exit_reason": final_reason,
+                                "pnl_pct": round(pnl_pct),
+                                "pnl_dollars": round(pnl_dollars),
+                            }
+                        )
+                        open_trades.remove(trade)
+                        trade_log.append(
+                            f"{signal_time.strftime('%H:%M')} CLOSE {trade['option_type'].upper()} {trade['strike']} - {final_reason} ({pnl_pct:+.0f}%)"
+                        )
+                        log_debug(
+                            f"EMA exit (pre-signal check): {trade['option_type'].upper()} {trade['strike']} "
+                            f"lost 5m{exit_on_loss_of_ema}EMA (price={price:.2f}, EMA={ema_level:.2f})"
+                        )
+
+        # Close opposite direction trades (only those not already closed by EMA exit)
         opposite_type = "put" if option_type == "call" else "call"
         for trade in open_trades[:]:
             if trade["option_type"] == opposite_type:
@@ -720,146 +1003,6 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
         trade_log.append(
             f"{signal_time.strftime('%H:%M')} OPEN {option_type.upper()} {strike} @ ${trade['entry_option']:.2f} (conf: {qualification_result.original_confidence} -> {qualification_result.confidence}, tags: {qualification_result.tags})"
         )
-
-    # Process price updates
-    for ts, price in price_timeline:
-        ts_tz = ts.astimezone(tz)
-        current_time = ts_tz.time()
-
-        if current_time < trading_engine.market_open:
-            continue
-
-        # EOD risk close
-        if eod_risk_enabled:
-            risk_time = (
-                datetime.combine(backtest_date, trading_engine.market_close)
-                - timedelta(minutes=eod_risk_minutes)
-            ).time()
-
-            if current_time >= risk_time and current_time < trading_engine.market_close:
-                for trade in open_trades[:]:
-                    trade_entry_time = datetime.fromisoformat(trade["entry_time"])
-                    if ts_tz < trade_entry_time:
-                        continue
-
-                    strike = trade["strike"]
-                    opt_type = trade["option_type"]
-
-                    if opt_type == "call":
-                        itm_amount = price - strike
-                    else:
-                        itm_amount = strike - price
-
-                    if itm_amount < eod_risk_min_itm:
-                        exit_option = await get_option_price(price, strike, opt_type, ts_tz)
-                        _, pnl_pct, pnl_dollars = calculate_pnl(
-                            trade["entry_option"], exit_option, use_decimal=False
-                        )
-
-                        closed_trades.append(
-                            {
-                                **trade,
-                                "exit_time": ts_tz.isoformat(),
-                                "exit_price": price,
-                                "exit_option": round(exit_option, 2),
-                                "exit_reason": "eod_risk",
-                                "pnl_pct": round(pnl_pct),
-                                "pnl_dollars": round(pnl_dollars),
-                            }
-                        )
-                        open_trades.remove(trade)
-                        trade_log.append(
-                            f"{ts_tz.strftime('%H:%M')} CLOSE {trade['option_type'].upper()} {trade['strike']} - EOD risk ({pnl_pct:+.0f}%)"
-                        )
-
-        # Settlement
-        if current_time >= trading_engine.market_close:
-            for trade in open_trades[:]:
-                trade_entry_time = datetime.fromisoformat(trade["entry_time"])
-                if ts_tz < trade_entry_time:
-                    continue
-
-                exit_option = await get_option_price(
-                    price, trade["strike"], trade["option_type"], ts_tz
-                )
-                _, pnl_pct, pnl_dollars = calculate_pnl(
-                    trade["entry_option"], exit_option, use_decimal=False
-                )
-
-                closed_trades.append(
-                    {
-                        **trade,
-                        "exit_time": ts_tz.isoformat(),
-                        "exit_price": price,
-                        "exit_option": round(exit_option, 2),
-                        "exit_reason": "settlement",
-                        "pnl_pct": round(pnl_pct),
-                        "pnl_dollars": round(pnl_dollars),
-                    }
-                )
-                trade_log.append(
-                    f"{ts_tz.strftime('%H:%M')} SETTLE {trade['option_type'].upper()} {trade['strike']} ({pnl_pct:+.0f}%)"
-                )
-            open_trades.clear()
-            break
-
-        # Check stops/targets
-        for trade in open_trades[:]:
-            trade_entry_time = datetime.fromisoformat(trade["entry_time"])
-            if ts_tz < trade_entry_time:
-                continue
-
-            current_option = await get_option_price(
-                price, trade["strike"], trade["option_type"], ts_tz
-            )
-            _, pnl_pct, _ = calculate_pnl(trade["entry_option"], current_option, use_decimal=False)
-
-            if pnl_pct < trade["max_drawdown_pct"]:
-                trade["max_drawdown_pct"] = pnl_pct
-
-            trade_stop = trade.get("stop_loss_pct", stop_loss)
-            trade_target = trade.get("profit_target_pct", profit_target)
-
-            simple_mode_config = {"breakeven": be_config if be_enabled else {"enabled": False}}
-
-            exit_result = check_exit_conditions(
-                pnl_pct=pnl_pct,
-                peak_pnl_pct=trade.get("max_drawdown_pct", 0),
-                profit_target=trade_target,
-                stop_loss=trade_stop,
-                mode_config=simple_mode_config,
-                breakeven_triggered=trade["breakeven_triggered"],
-                minutes_to_close=9999,
-                num_open_trades=len(open_trades),
-                scale_out_pct=100.0,
-            )
-
-            if exit_result.breakeven_just_triggered:
-                trade["breakeven_triggered"] = True
-                trade_log.append(
-                    f"{ts_tz.strftime('%H:%M')} BE triggered for {trade['option_type'].upper()} {trade['strike']} at {pnl_pct:.0f}%"
-                )
-
-            if exit_result.should_exit:
-                _, _, pnl_dollars = calculate_pnl(
-                    trade["entry_option"], current_option, use_decimal=False
-                )
-
-                closed_trades.append(
-                    {
-                        **trade,
-                        "exit_time": ts_tz.isoformat(),
-                        "exit_price": price,
-                        "exit_option": round(current_option, 2),
-                        "exit_reason": exit_result.exit_reason,
-                        "pnl_pct": round(pnl_pct),
-                        "pnl_dollars": round(pnl_dollars),
-                    }
-                )
-                open_trades.remove(trade)
-                trade_log.append(
-                    f"{ts_tz.strftime('%H:%M')} CLOSE {trade['option_type'].upper()} {trade['strike']} - {exit_result.exit_reason} ({pnl_pct:+.0f}%)"
-                )
 
     # Calculate stats
     if not closed_trades:

@@ -1,0 +1,438 @@
+"""
+Simulation Context for Keryx Backtesting
+
+Provides time-aware historical data lookups for backtesting.
+Services can use this context to look up prices, levels, and zones
+as they existed at a specific historical timestamp, ensuring backtest
+behavior exactly matches live trading behavior.
+"""
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Optional
+
+
+@dataclass
+class SimulatedTimeContext:
+    """
+    Provides historical data lookups at a specific point in time.
+
+    This context is passed to services during backtesting so they can
+    look up prices, levels, and zones as they existed at the simulation
+    timestamp, rather than querying live data.
+
+    Usage:
+        # Create context with pre-loaded historical data
+        context = SimulatedTimeContext(
+            prices=[(ts1, 6900.0), (ts2, 6905.0), ...],
+            levels=[{"name": "5m8EMA", "price": 6902.0, "timestamp": ts1}, ...],
+            zones=[{"direction": "bullish", "top": 6910, "bottom": 6900, ...}, ...],
+        )
+
+        # Update current time as simulation progresses
+        context.current_time = some_timestamp
+
+        # Services use context for lookups
+        ema_price = context.get_level("SPX", "5m8EMA")
+        current_price = context.get_price("SPX")
+    """
+
+    # Pre-loaded historical data (loaded once at backtest start)
+    prices: list[tuple[datetime, float]] = field(default_factory=list)
+    levels: list[dict] = field(default_factory=list)
+    zones: list[dict] = field(default_factory=list)
+    market_conditions: list[dict] = field(default_factory=list)
+
+    # Current simulation time (updated as backtest progresses)
+    current_time: Optional[datetime] = None
+
+    # Ticker for this simulation (for validation)
+    ticker: str = "SPX"
+
+    def get_price(self, ticker: str = None) -> Optional[float]:
+        """
+        Get the most recent price at or before current simulation time.
+
+        Args:
+            ticker: Ticker symbol (validated against context ticker)
+
+        Returns:
+            Price as float, or None if no price available
+        """
+        if ticker and ticker != self.ticker:
+            return None
+
+        if not self.current_time or not self.prices:
+            return None
+
+        price = None
+        for ts, p in self.prices:
+            if ts <= self.current_time:
+                price = p
+            else:
+                break
+        return price
+
+    def get_price_at(self, ts: datetime, ticker: str = None) -> Optional[float]:
+        """
+        Get the most recent price at or before a specific timestamp.
+
+        Args:
+            ts: Timestamp to look up
+            ticker: Ticker symbol (validated against context ticker)
+
+        Returns:
+            Price as float, or None if no price available
+        """
+        if ticker and ticker != self.ticker:
+            return None
+
+        if not self.prices:
+            return None
+
+        price = None
+        for pts, p in self.prices:
+            if pts <= ts:
+                price = p
+            else:
+                break
+        return price
+
+    def get_level(self, ticker: str, name: str) -> Optional[float]:
+        """
+        Get a level value (e.g., EMA, support, resistance) at current simulation time.
+
+        Args:
+            ticker: Ticker symbol
+            name: Level name (e.g., "5m8EMA", "prior_rth_high")
+
+        Returns:
+            Level price as float, or None if not available
+        """
+        if ticker != self.ticker:
+            return None
+
+        if not self.current_time or not self.levels:
+            return None
+
+        level_price = None
+        for level in self.levels:
+            if level["name"] == name and level["timestamp"] <= self.current_time:
+                level_price = float(level["price"])
+        return level_price
+
+    def get_level_at(self, ts: datetime, ticker: str, name: str) -> Optional[float]:
+        """
+        Get a level value at a specific timestamp.
+
+        Args:
+            ts: Timestamp to look up
+            ticker: Ticker symbol
+            name: Level name
+
+        Returns:
+            Level price as float, or None if not available
+        """
+        if ticker != self.ticker:
+            return None
+
+        if not self.levels:
+            return None
+
+        level_price = None
+        for level in self.levels:
+            if level["name"] == name and level["timestamp"] <= ts:
+                level_price = float(level["price"])
+        return level_price
+
+    def get_levels(self, ticker: str) -> dict[str, float]:
+        """
+        Get all levels as a dictionary at current simulation time.
+
+        Args:
+            ticker: Ticker symbol
+
+        Returns:
+            Dict mapping level name to price
+        """
+        if ticker != self.ticker:
+            return {}
+
+        if not self.current_time or not self.levels:
+            return {}
+
+        # Get most recent value for each level name
+        result = {}
+        for level in self.levels:
+            if level["timestamp"] <= self.current_time:
+                result[level["name"]] = float(level["price"])
+        return result
+
+    def get_levels_at(self, ts: datetime, ticker: str) -> dict[str, float]:
+        """
+        Get all levels as a dictionary at a specific timestamp.
+
+        Args:
+            ts: Timestamp to look up
+            ticker: Ticker symbol
+
+        Returns:
+            Dict mapping level name to price
+        """
+        if ticker != self.ticker:
+            return {}
+
+        if not self.levels:
+            return {}
+
+        result = {}
+        for level in self.levels:
+            if level["timestamp"] <= ts:
+                result[level["name"]] = float(level["price"])
+        return result
+
+    def get_active_zones(self, ticker: str) -> list[dict]:
+        """
+        Get active FVG zones at current simulation time.
+
+        A zone is active if:
+        - It was created before current_time
+        - It has not been invalidated, OR was invalidated after current_time
+
+        Args:
+            ticker: Ticker symbol
+
+        Returns:
+            List of active zone dicts with direction, top, bottom
+        """
+        if ticker != self.ticker:
+            return []
+
+        if not self.current_time or not self.zones:
+            return []
+
+        active = []
+        for zone in self.zones:
+            created = zone.get("created_at")
+            invalidated = zone.get("invalidated_at")
+
+            if created and created <= self.current_time:
+                if not invalidated or invalidated > self.current_time:
+                    active.append(
+                        {
+                            "direction": zone.get("direction"),
+                            "top": float(zone.get("top", 0)),
+                            "bottom": float(zone.get("bottom", 0)),
+                        }
+                    )
+        return active
+
+    def get_active_zones_at(self, ts: datetime, ticker: str) -> list[dict]:
+        """
+        Get active FVG zones at a specific timestamp.
+
+        Args:
+            ts: Timestamp to look up
+            ticker: Ticker symbol
+
+        Returns:
+            List of active zone dicts
+        """
+        if ticker != self.ticker:
+            return []
+
+        if not self.zones:
+            return []
+
+        active = []
+        for zone in self.zones:
+            created = zone.get("created_at")
+            invalidated = zone.get("invalidated_at")
+
+            if created and created <= ts:
+                if not invalidated or invalidated > ts:
+                    active.append(
+                        {
+                            "direction": zone.get("direction"),
+                            "top": float(zone.get("top", 0)),
+                            "bottom": float(zone.get("bottom", 0)),
+                        }
+                    )
+        return active
+
+    def get_market_conditions(self, ticker: str) -> Optional[dict]:
+        """
+        Get market conditions at current simulation time.
+
+        Args:
+            ticker: Ticker symbol
+
+        Returns:
+            Market conditions dict or None
+        """
+        if ticker != self.ticker:
+            return None
+
+        if not self.current_time or not self.market_conditions:
+            return None
+
+        conditions = None
+        for mc in self.market_conditions:
+            if mc.get("timestamp") and mc["timestamp"] <= self.current_time:
+                conditions = mc
+        return conditions
+
+    def get_market_conditions_at(self, ts: datetime, ticker: str) -> Optional[dict]:
+        """
+        Get market conditions at a specific timestamp.
+
+        Args:
+            ts: Timestamp to look up
+            ticker: Ticker symbol
+
+        Returns:
+            Market conditions dict or None
+        """
+        if ticker != self.ticker:
+            return None
+
+        if not self.market_conditions:
+            return None
+
+        conditions = None
+        for mc in self.market_conditions:
+            if mc.get("timestamp") and mc["timestamp"] <= ts:
+                conditions = mc
+        return conditions
+
+
+async def load_simulation_context(
+    db_pool,
+    backtest_date,
+    ticker: str,
+    tz,
+    price_ticker: str = None,
+) -> SimulatedTimeContext:
+    """
+    Load all historical data for a backtest date into a SimulatedTimeContext.
+
+    Args:
+        db_pool: asyncpg connection pool
+        backtest_date: Date to load data for
+        ticker: Ticker symbol for levels/zones
+        tz: Timezone
+        price_ticker: Ticker for price lookups (defaults to 'SPX')
+
+    Returns:
+        SimulatedTimeContext with all data pre-loaded
+    """
+    # Price ticker defaults to SPX (underlying_prices uses SPX for SPX options)
+    price_ticker = price_ticker or "SPX"
+
+    # Load prices (TV-PRICE source only to avoid stale Schwab data)
+    prices_raw = await db_pool.fetch(
+        """
+        SELECT price, created_at as timestamp
+        FROM underlying_prices
+        WHERE ticker = $1
+          AND DATE(created_at AT TIME ZONE $2) = $3
+          AND source = 'TV-PRICE'
+        ORDER BY created_at
+        """,
+        price_ticker,
+        str(tz),
+        backtest_date,
+    )
+    prices = [(row["timestamp"], float(row["price"])) for row in prices_raw]
+
+    # Load levels (uses level_ticker which may differ from price_ticker)
+    levels_raw = await db_pool.fetch(
+        """
+        SELECT name, price, created_at as timestamp
+        FROM levels
+        WHERE ticker = $1
+          AND DATE(created_at AT TIME ZONE $2) = $3
+        ORDER BY created_at
+        """,
+        ticker,
+        str(tz),
+        backtest_date,
+    )
+    levels = [
+        {
+            "name": row["name"],
+            "price": float(row["price"]),
+            "timestamp": row["timestamp"],
+        }
+        for row in levels_raw
+    ]
+
+    # Load zones
+    zones_raw = await db_pool.fetch(
+        """
+        SELECT
+            CASE
+                WHEN name = 'demand' THEN 'bullish'
+                WHEN name = 'supply' THEN 'bearish'
+                ELSE name
+            END as direction,
+            top_price as top,
+            bottom_price as bottom,
+            created_at,
+            invalidated_at
+        FROM zones
+        WHERE ticker = $1
+          AND DATE(created_at AT TIME ZONE $2) = $3
+        ORDER BY created_at
+        """,
+        ticker,
+        str(tz),
+        backtest_date,
+    )
+    zones = [
+        {
+            "direction": row["direction"],
+            "top": float(row["top"]),
+            "bottom": float(row["bottom"]),
+            "created_at": row["created_at"],
+            "invalidated_at": row["invalidated_at"],
+        }
+        for row in zones_raw
+    ]
+
+    # Load market conditions
+    conditions_raw = await db_pool.fetch(
+        """
+        SELECT
+            created_at as timestamp,
+            volatility_percentile,
+            opinion_score,
+            overextension,
+            momentum_state
+        FROM market_conditions
+        WHERE ticker = $1
+          AND DATE(created_at AT TIME ZONE $2) = $3
+        ORDER BY created_at
+        """,
+        ticker,
+        str(tz),
+        backtest_date,
+    )
+    market_conditions = [
+        {
+            "timestamp": row["timestamp"],
+            "volatility_percentile": row["volatility_percentile"],
+            "opinion_score": float(row["opinion_score"]) if row["opinion_score"] else None,
+            "overextension": float(row["overextension"]) if row["overextension"] else None,
+            "momentum_state": row["momentum_state"],
+        }
+        for row in conditions_raw
+    ]
+
+    return SimulatedTimeContext(
+        prices=prices,
+        levels=levels,
+        zones=zones,
+        market_conditions=market_conditions,
+        ticker=ticker,
+    )

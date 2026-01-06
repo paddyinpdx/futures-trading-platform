@@ -78,14 +78,19 @@ class OptionPricingService:
             return max(Decimal("0"), strike - underlying)
 
     async def get_historical_quote(
-        self, underlying: Decimal, strike: Decimal, option_type: str, timestamp: datetime
+        self,
+        underlying: Decimal,
+        strike: Decimal,
+        option_type: str,
+        timestamp: datetime,
+        skip_external_apis: bool = False,
     ) -> OptionQuote:
         """
         Get historical option quote with fallback chain.
 
         Fallback order:
         1. option_quotes table (local DB)
-        2. ThetaData Terminal (historical API)
+        2. ThetaData Terminal (historical API) - skipped if skip_external_apis=True
         3. Black-Scholes calculation (with estimated IV)
 
         Args:
@@ -93,6 +98,7 @@ class OptionPricingService:
             strike: Option strike
             option_type: "call" or "put"
             timestamp: Timestamp to query (from replay)
+            skip_external_apis: If True, skip slow external APIs (ThetaData) for fast backtesting
 
         Returns:
             OptionQuote from historical data or calculated fallback
@@ -106,12 +112,17 @@ class OptionPricingService:
             return quote
         fallback_chain.append({"source": "db", "status": "failed", "reason": "no data"})
 
-        # Step 2: Try ThetaData Terminal
-        quote = await self._fetch_from_thetadata(
-            underlying, strike, option_type, timestamp, fallback_chain
-        )
-        if quote:
-            return quote
+        # Step 2: Try ThetaData Terminal (skip for fast backtesting)
+        if not skip_external_apis:
+            quote = await self._fetch_from_thetadata(
+                underlying, strike, option_type, timestamp, fallback_chain
+            )
+            if quote:
+                return quote
+        else:
+            fallback_chain.append(
+                {"source": "thetadata", "status": "skipped", "reason": "skip_external_apis=True"}
+            )
 
         # Step 3: Fall back to Black-Scholes calculation
         log_warning(
@@ -446,6 +457,7 @@ class OptionPricingService:
         option_symbol: str = None,
         schwab_client=None,
         simulation_timestamp: datetime = None,
+        skip_external_apis: bool = False,
     ) -> OptionQuote:
         """
         Get option quote from Schwab API or historical data.
@@ -458,6 +470,7 @@ class OptionPricingService:
             option_symbol: Schwab option symbol (if available)
             schwab_client: Schwab client to use for live quotes
             simulation_timestamp: Timestamp for historical simulation
+            skip_external_apis: If True, skip slow external APIs for fast backtesting
 
         Returns:
             OptionQuote from live API or historical data
@@ -468,7 +481,7 @@ class OptionPricingService:
         # Mode 1: Simulation with historical data
         if simulation_timestamp:
             return await self.get_historical_quote(
-                underlying, strike, option_type, simulation_timestamp
+                underlying, strike, option_type, simulation_timestamp, skip_external_apis
             )
 
         # Mode 2: Live trading with Schwab API
