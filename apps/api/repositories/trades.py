@@ -319,7 +319,11 @@ class TradeRepository(BaseRepository):
     # =========================================================================
 
     async def get_open_trades_by_ticker(
-        self, ticker: str = None, include_live: bool = True, account_name: str = None
+        self,
+        ticker: str = None,
+        include_live: bool = True,
+        account_name: str = None,
+        include_backtest: bool = False,
     ) -> List[dict]:
         """
         Get open trades with optional ticker and account filter.
@@ -328,7 +332,9 @@ class TradeRepository(BaseRepository):
             ticker: Optional ticker filter
             include_live: If True (default), returns all open trades.
                           If False, excludes live trades (for price-based monitoring).
-            account_name: Optional account filter (e.g., "Backtest" for backtesting)
+            account_name: Optional account filter (e.g., "Brokerage" for specific account)
+            include_backtest: If False (default), excludes backtest trades (schwab_account='Backtest').
+                              Set to True when querying specifically for backtest runs.
 
         Returns:
             List of open trade dicts with confidence info
@@ -348,6 +354,10 @@ class TradeRepository(BaseRepository):
 
         if not include_live:
             base_query += " AND t.live = FALSE"
+
+        # Exclude backtest trades by default (they shouldn't appear in Dashboard)
+        if not include_backtest:
+            base_query += " AND t.schwab_account != 'Backtest'"
 
         if account_name:
             base_query += f" AND t.schwab_account = ${param_idx}"

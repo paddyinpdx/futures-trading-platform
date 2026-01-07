@@ -46,8 +46,10 @@ class AlertRepository(BaseRepository):
         )
         where_clause = f"WHERE {' AND '.join(date_conditions)}" if date_conditions else ""
 
+        # Use DISTINCT ON to get only ONE confidence record per alert
+        # Ordered by c.created_at ASC to get the FIRST (live) confidence, not backtest re-qualifications
         query = f"""
-            SELECT
+            SELECT DISTINCT ON (a.id)
                 a.id,
                 a.created_at as timestamp,
                 a.ticker,
@@ -65,7 +67,12 @@ class AlertRepository(BaseRepository):
             FROM trade_alerts a
             LEFT JOIN trade_alert_confidences c ON c.alert_id = a.id
             {where_clause}
-            ORDER BY a.created_at DESC
+            ORDER BY a.id, c.created_at ASC NULLS LAST
+        """
+        # Wrap in subquery to apply desired final ordering
+        query = f"""
+            SELECT * FROM ({query}) sub
+            ORDER BY timestamp DESC
             LIMIT ${param_idx} OFFSET ${param_idx + 1}
         """
 

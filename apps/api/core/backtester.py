@@ -1120,14 +1120,22 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
         alert_id = signal.get("id")
 
         # Store confidence record via trading_engine if not already done
+        # For backtests, check if alert already has a confidence record (from live processing)
+        # If so, reuse that ID to avoid duplicate confidence records
         confidence_id = None
         if alert_id:
             try:
-                confidence_id = await trading_engine.store_confidence(
-                    alert_id,
-                    qualification_result.original_confidence,
-                    qualification_result,
-                )
+                # Check if confidence already exists for this alert
+                existing = await trading_engine.alerts_repo.get_confidence_with_alert(alert_id)
+                if existing:
+                    confidence_id = existing.get("id")
+                    log_debug(f"Reusing existing confidence {confidence_id} for alert {alert_id}")
+                else:
+                    confidence_id = await trading_engine.store_confidence(
+                        alert_id,
+                        qualification_result.original_confidence,
+                        qualification_result,
+                    )
             except Exception as e:
                 log_error(f"Failed to store confidence for alert {alert_id}: {e}")
 
