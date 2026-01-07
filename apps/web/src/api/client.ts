@@ -1,4 +1,4 @@
-import type { Position, PositionsPnL, Trade, Alert, Level, Condition, SystemStatus, OptionsStatus, DailyReport, SimulationStatus } from './types'
+import type { Position, PositionsPnL, Trade, Alert, Level, Condition, SystemStatus, OptionsStatus, DailyReport, SimulationStatus, TradingProfile, TradingProfileCreate, TradingProfileUpdate, TradingProfileDuplicate, BacktestRun, BacktestRunListResponse, BacktestRequest } from './types'
 import { toast } from 'sonner'
 
 class KeryxAPI {
@@ -440,6 +440,112 @@ class KeryxAPI {
     return this.request('/settings/require-approval', {
       method: 'PATCH',
       body: JSON.stringify({ enabled }),
+    })
+  }
+
+  // Trading Profiles
+  async getTradingProfiles(): Promise<{ profiles: TradingProfile[]; total: number }> {
+    return this.request('/trading-profiles')
+  }
+
+  async getActiveProfile(): Promise<TradingProfile> {
+    return this.request('/trading-profiles/active')
+  }
+
+  async getTradingProfile(name: string): Promise<TradingProfile> {
+    return this.request(`/trading-profiles/${encodeURIComponent(name)}`)
+  }
+
+  async createTradingProfile(profile: TradingProfileCreate): Promise<TradingProfile> {
+    const result = await this.request<TradingProfile>('/trading-profiles', {
+      method: 'POST',
+      body: JSON.stringify(profile),
+    }, true)
+    toast.success(`Profile "${profile.name}" created`)
+    return result
+  }
+
+  async updateTradingProfile(name: string, updates: TradingProfileUpdate): Promise<TradingProfile> {
+    const result = await this.request<TradingProfile>(`/trading-profiles/${encodeURIComponent(name)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(updates),
+    }, true)
+    toast.success(`Profile "${name}" updated`)
+    return result
+  }
+
+  async deleteTradingProfile(name: string): Promise<void> {
+    await this.request(`/trading-profiles/${encodeURIComponent(name)}`, {
+      method: 'DELETE',
+    }, true)
+    toast.success(`Profile "${name}" deleted`)
+  }
+
+  async activateTradingProfile(name: string): Promise<TradingProfile> {
+    const result = await this.request<TradingProfile>(`/trading-profiles/${encodeURIComponent(name)}/activate`, {
+      method: 'POST',
+    }, true)
+    toast.success(`Profile "${name}" activated for live trading`)
+    return result
+  }
+
+  async duplicateTradingProfile(name: string, duplicate: TradingProfileDuplicate): Promise<TradingProfile> {
+    const result = await this.request<TradingProfile>(`/trading-profiles/${encodeURIComponent(name)}/duplicate`, {
+      method: 'POST',
+      body: JSON.stringify(duplicate),
+    }, true)
+    toast.success(`Profile "${duplicate.new_name}" created from "${name}"`)
+    return result
+  }
+
+  // Backtest Runs
+  async getBacktestRuns(limit = 50, offset = 0, status?: string): Promise<BacktestRunListResponse> {
+    let path = `/backtest/runs?limit=${limit}&offset=${offset}`
+    if (status) {
+      path += `&status=${status}`
+    }
+    return this.request(path)
+  }
+
+  async getBacktestRun(runId: string): Promise<BacktestRun> {
+    return this.request(`/backtest/runs/${runId}`)
+  }
+
+  async getBacktestRunTrades(runId: string): Promise<{ trades: Trade[]; total: number }> {
+    return this.request(`/backtest/runs/${runId}/trades`)
+  }
+
+  async deleteBacktestRun(runId: string): Promise<void> {
+    await this.request(`/backtest/runs/${runId}`, {
+      method: 'DELETE',
+    }, true)
+    toast.success('Backtest run deleted')
+  }
+
+  async compareBacktestRuns(runIds: string[]): Promise<{ runs: Array<{
+    id: string
+    name: string
+    profile_name: string | null
+    date_range: string
+    total_trades: number
+    wins: number
+    losses: number
+    win_rate: number
+    total_pnl_dollars: number
+    profit_factor: number
+    max_drawdown_pct: number
+  }> }> {
+    return this.request('/backtest/compare', {
+      method: 'POST',
+      body: JSON.stringify({ run_ids: runIds }),
+    })
+  }
+
+  // Updated runBacktest to use new types
+  async runBacktestWithProfile(config: BacktestRequest): Promise<any> {
+    return this.request('/backtest', {
+      method: 'POST',
+      body: JSON.stringify(config),
     })
   }
 }

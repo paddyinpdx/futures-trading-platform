@@ -96,16 +96,21 @@ def transform_base_trade_fields(trade: dict) -> dict:
     Transform common trade fields shared by all endpoints.
 
     Returns base fields that appear in open, closed, and history responses.
+    Handles both options (with strike, option_type) and futures (without).
     """
+    instrument_type = trade.get("instrument_type", "option")
+
     return {
         "id": str(trade["id"]),
         "opened_at": trade["opened_at"].isoformat(),
         "ticker": trade.get("ticker", "SPX"),
         "schwab_account": trade.get("schwab_account", "Demo"),
         "direction": get_direction(trade),
-        "option_type": trade["option_type"],
-        "strike": float(trade["strike"]),
+        # Option-specific fields (None for futures)
+        "option_type": trade.get("option_type"),
+        "strike": safe_float(trade.get("strike")),
         "entry_price": float(trade["entry_price"]),
+        # Greeks (None for futures/stocks)
         "entry_delta": safe_float(trade.get("entry_delta")),
         "entry_iv": safe_float(trade.get("entry_iv")),
         "entry_gamma": safe_float(trade.get("entry_gamma")),
@@ -118,6 +123,9 @@ def transform_base_trade_fields(trade: dict) -> dict:
         "qualified_confidence": safe_int(trade.get("qualified_score")),
         "qualification_details": trade.get("qualification_details"),
         "price_source": trade.get("price_source", "live"),
+        # Instrument type and contract multiplier (for futures P&L)
+        "instrument_type": instrument_type,
+        "contract_multiplier": trade.get("contract_multiplier", 100),
         # Quote source metadata (JSONB from database)
         "entry_quote_source": safe_jsonb(trade.get("entry_quote_source")),
     }
@@ -173,9 +181,11 @@ def transform_closed_position(trade: dict) -> dict:
     Transform a closed trade record to API response format.
 
     Use for /positions/closed endpoint.
+    Handles both options (with entry_option_price) and futures (without).
     """
     result = transform_base_trade_fields(trade)
-    result["entry_option_price"] = float(trade["entry_option_price"])
+    # entry_option_price is None for futures
+    result["entry_option_price"] = safe_float(trade.get("entry_option_price"))
     result.update(transform_exit_fields(trade))
     result.update(transform_pnl_from_trade(trade))
     result.update(transform_target_fields(trade))
@@ -194,6 +204,7 @@ def transform_history_position(
     Transform a historical trade record to API response format.
 
     Use for /positions/history endpoint.
+    Handles both options (with entry_option_price) and futures (without).
 
     Args:
         trade: Trade record from database
@@ -203,7 +214,8 @@ def transform_history_position(
         max_drawdown_dollars: Calculated max drawdown in dollars
     """
     result = transform_base_trade_fields(trade)
-    result["entry_option_price"] = float(trade["entry_option_price"])
+    # entry_option_price is None for futures
+    result["entry_option_price"] = safe_float(trade.get("entry_option_price"))
     result.update(transform_exit_fields(trade))
 
     # Use calculated P&L values

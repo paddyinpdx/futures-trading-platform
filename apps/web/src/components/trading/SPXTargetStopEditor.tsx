@@ -17,6 +17,7 @@ interface SPXTargetStopEditorProps {
   initialMode?: 'target' | 'stop'
   onUpdate: () => void
   entryOptionPrice: number
+  isOption?: boolean  // Whether this is an option trade (default true for backwards compatibility)
 }
 
 export function SPXTargetStopEditor({
@@ -29,7 +30,8 @@ export function SPXTargetStopEditor({
   currentStop,
   initialMode = 'target',
   onUpdate,
-  entryOptionPrice
+  entryOptionPrice,
+  isOption = true
 }: SPXTargetStopEditorProps) {
   const [mode, setMode] = useState<'target' | 'stop'>(initialMode)
   const [priceMode, setPriceMode] = useState<'spx' | 'option'>('spx')
@@ -48,7 +50,7 @@ export function SPXTargetStopEditor({
   useEffect(() => {
     if (isOpen) {
       setMode(initialMode)
-      setPriceMode('spx') // Default to SPX mode
+      setPriceMode('spx') // Always SPX for non-options, default for options
       setOptionInputMode('percentage')
       loadData()
       setSelectedValue(null)
@@ -56,7 +58,7 @@ export function SPXTargetStopEditor({
       setOptionPrice('')
       setOptionPercentage('')
     }
-  }, [isOpen, initialMode])
+  }, [isOpen, initialMode, isOption])
 
   // Reload data when mode changes
   useEffect(() => {
@@ -289,29 +291,31 @@ export function SPXTargetStopEditor({
           </div>
         </DialogHeader>
 
-        {/* Price Mode Toggle */}
-        <div className="flex gap-2 mb-4">
-          <button
-            onClick={() => setPriceMode('spx')}
-            className={`flex-1 px-4 py-2 rounded-lg border-2 transition-all font-medium ${
-              priceMode === 'spx'
-                ? 'border-blue-500 bg-blue-500 text-white'
-                : 'border-border hover:bg-muted/50'
-            }`}
-          >
-            SPX Price Level
-          </button>
-          <button
-            onClick={() => setPriceMode('option')}
-            className={`flex-1 px-4 py-2 rounded-lg border-2 transition-all font-medium ${
-              priceMode === 'option'
-                ? 'border-blue-500 bg-blue-500 text-white'
-                : 'border-border hover:bg-muted/50'
-            }`}
-          >
-            Set Option Price
-          </button>
-        </div>
+        {/* Price Mode Toggle - only for options */}
+        {isOption && (
+          <div className="flex gap-2 mb-4">
+            <button
+              onClick={() => setPriceMode('spx')}
+              className={`flex-1 px-4 py-2 rounded-lg border-2 transition-all font-medium ${
+                priceMode === 'spx'
+                  ? 'border-blue-500 bg-blue-500 text-white'
+                  : 'border-border hover:bg-muted/50'
+              }`}
+            >
+              SPX Price Level
+            </button>
+            <button
+              onClick={() => setPriceMode('option')}
+              className={`flex-1 px-4 py-2 rounded-lg border-2 transition-all font-medium ${
+                priceMode === 'option'
+                  ? 'border-blue-500 bg-blue-500 text-white'
+                  : 'border-border hover:bg-muted/50'
+              }`}
+            >
+              Set Option Price
+            </button>
+          </div>
+        )}
 
         <div className="flex-1 overflow-y-auto space-y-4">
 

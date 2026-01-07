@@ -16,23 +16,30 @@ class Trade:
     """
     Domain model for a trade.
 
+    Supports both options (SPX, SPY) and direct instruments (futures like MES1, MNQ1).
     Provides type safety and helper properties for trade state and P&L.
     """
 
     # Primary key
     id: UUID
 
-    # Required fields
+    # Required fields (all instrument types)
     opened_at: datetime
     ticker: str
-    direction: str  # "long" or "short"
+    direction: str  # "bullish" or "bearish" (or "long"/"short")
     entry_price: Decimal
-    option_type: str  # "call" or "put"
-    strike: Decimal
-    entry_option_price: Decimal
     schwab_account: str
 
-    # Entry greeks (optional)
+    # Instrument type discriminator
+    instrument_type: str = "option"  # "option", "future", "stock"
+    contract_multiplier: int = 100  # Options=100, MES=5, MNQ=2, stocks=1
+
+    # Option-specific fields (None for futures/stocks)
+    option_type: Optional[str] = None  # "call" or "put"
+    strike: Optional[Decimal] = None
+    entry_option_price: Optional[Decimal] = None
+
+    # Entry greeks (optional, options only)
     entry_delta: Optional[Decimal] = None
     entry_time_value: Optional[Decimal] = None
     entry_iv: Optional[Decimal] = None
@@ -155,28 +162,53 @@ class Trade:
         return self.option_pnl_dollars
 
     # =========================================================================
-    # Option Properties
+    # Instrument Type Properties
+    # =========================================================================
+
+    @property
+    def is_option(self) -> bool:
+        """Trade is an option (SPX, SPY)."""
+        return self.instrument_type == "option"
+
+    @property
+    def is_future(self) -> bool:
+        """Trade is a futures contract (MES1, MNQ1)."""
+        return self.instrument_type == "future"
+
+    @property
+    def is_stock(self) -> bool:
+        """Trade is a direct stock position."""
+        return self.instrument_type == "stock"
+
+    # =========================================================================
+    # Option Properties (only meaningful for options)
     # =========================================================================
 
     @property
     def is_call(self) -> bool:
-        """Trade is a call option."""
-        return self.option_type == "call"
+        """Trade is a call option (only for options)."""
+        return self.option_type == "call" if self.option_type else False
 
     @property
     def is_put(self) -> bool:
-        """Trade is a put option."""
-        return self.option_type == "put"
+        """Trade is a put option (only for options)."""
+        return self.option_type == "put" if self.option_type else False
 
     @property
     def is_bullish(self) -> bool:
         """Trade direction is bullish."""
-        return self.direction == "long" and self.is_call
+        if self.is_option:
+            return self.direction == "long" and self.is_call
+        # For futures/stocks, check direction directly
+        return self.direction in ("bullish", "long")
 
     @property
     def is_bearish(self) -> bool:
         """Trade direction is bearish."""
-        return self.direction == "long" and self.is_put
+        if self.is_option:
+            return self.direction == "long" and self.is_put
+        # For futures/stocks, check direction directly
+        return self.direction in ("bearish", "short")
 
     # =========================================================================
     # Factory Methods
@@ -188,6 +220,7 @@ class Trade:
         Create a Trade from a database row dict.
 
         Handles type conversions and None values.
+        Supports both options and direct instruments (futures/stocks).
         """
         return cls(
             id=data["id"],
@@ -195,10 +228,16 @@ class Trade:
             ticker=data["ticker"],
             direction=data["direction"],
             entry_price=Decimal(str(data["entry_price"])),
-            option_type=data["option_type"],
-            strike=Decimal(str(data["strike"])),
-            entry_option_price=Decimal(str(data["entry_option_price"])),
             schwab_account=data["schwab_account"],
+            # Instrument type fields
+            instrument_type=data.get("instrument_type", "option"),
+            contract_multiplier=data.get("contract_multiplier", 100),
+            # Option-specific fields (nullable for non-options)
+            option_type=data.get("option_type"),
+            strike=Decimal(str(data["strike"])) if data.get("strike") else None,
+            entry_option_price=Decimal(str(data["entry_option_price"]))
+            if data.get("entry_option_price")
+            else None,
             entry_delta=Decimal(str(data["entry_delta"])) if data.get("entry_delta") else None,
             entry_time_value=Decimal(str(data["entry_time_value"]))
             if data.get("entry_time_value")
@@ -271,10 +310,16 @@ class Trade:
             "ticker": self.ticker,
             "direction": self.direction,
             "entry_price": float(self.entry_price),
-            "option_type": self.option_type,
-            "strike": float(self.strike),
-            "entry_option_price": float(self.entry_option_price),
             "schwab_account": self.schwab_account,
+            # Instrument type fields
+            "instrument_type": self.instrument_type,
+            "contract_multiplier": self.contract_multiplier,
+            # Option-specific fields (null for non-options)
+            "option_type": self.option_type,
+            "strike": float(self.strike) if self.strike else None,
+            "entry_option_price": float(self.entry_option_price)
+            if self.entry_option_price
+            else None,
             "entry_delta": float(self.entry_delta) if self.entry_delta else None,
             "entry_time_value": float(self.entry_time_value) if self.entry_time_value else None,
             "entry_iv": float(self.entry_iv) if self.entry_iv else None,

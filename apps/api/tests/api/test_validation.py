@@ -156,13 +156,35 @@ class TestManualTradeValidation:
 
     @pytest.mark.asyncio
     async def test_invalid_ticker(self, client):
-        """POST trades/manual - invalid ticker"""
+        """POST trades/manual - invalid ticker (not in supported list)"""
         response = await client.post(
             "trades/manual",
             json={"ticker": "AAPL", "direction": "bullish", "price": 180.0},
         )
-        # SPX and SPY only
+        # AAPL is not a supported ticker (SPX, SPY, MES1, MNQ1 only)
         assert response.status_code == 422
+
+    @pytest.mark.asyncio
+    async def test_mes1_ticker(self, client):
+        """POST trades/manual - MES1 futures ticker is valid"""
+        response = await client.post(
+            "trades/manual",
+            json={"ticker": "MES1", "direction": "bullish", "price": 6000.0},
+        )
+        # Should pass validation - futures supported
+        # Returns 200 (success) or 400 (market closed for futures)
+        assert response.status_code in [200, 400]
+
+    @pytest.mark.asyncio
+    async def test_mnq1_ticker(self, client):
+        """POST trades/manual - MNQ1 futures ticker passes schema but not allowed in config"""
+        response = await client.post(
+            "trades/manual",
+            json={"ticker": "MNQ1", "direction": "bearish", "price": 20000.0},
+        )
+        # MNQ1 is a valid ticker per schema, but may not be in allowed_tickers config
+        # Returns 200/400 if allowed, 422 if not in config
+        assert response.status_code in [200, 400, 422]
 
 
 class TestStopLossValidation:

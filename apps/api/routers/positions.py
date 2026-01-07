@@ -60,9 +60,7 @@ async def get_open_positions(
     total_pnl_dollars = 0
 
     for trade in trades:
-        entry_option = float(trade["entry_option_price"])
-        strike = Decimal(str(trade["strike"]))
-        option_type = trade["option_type"]
+        instrument_type = trade.get("instrument_type", "option")
 
         # Get Schwab client for this trade's account
         trade_client = engine.schwab_clients.get(trade.get("schwab_account"))
@@ -73,30 +71,52 @@ async def get_open_positions(
         # Initialize quote to None
         quote = None
 
-        # For simulated/demo trades, just use entry option price (shows at entry state)
-        if trade.get("price_source") == "simulated":
-            # Demo/historical trade: show at entry state with P&L = 0
-            current_option = entry_option
-            price_updated_at = None  # Don't show age for simulated trades
+        # Branch on instrument type for P&L calculation
+        if instrument_type == "future":
+            # Futures: P&L from underlying price change
+            entry_price = float(trade["entry_price"])
+            ticker = trade.get("ticker", "MES1")
+            ticker_current_price = await get_ticker_price(db, ticker) or entry_price
+            entry_option = entry_price  # Use entry_price for P&L calculation base
+            current_option = ticker_current_price
+            # P&L calculation: (current - entry) / entry * 100
+            pnl_pct = ((ticker_current_price - entry_price) / entry_price) * 100
+            if trade.get("direction") == "bearish":
+                pnl_pct = -pnl_pct  # Reverse for shorts
+            contract_multiplier = trade.get("contract_multiplier", 5)
+            pnl_dollars = (ticker_current_price - entry_price) * contract_multiplier
+            if trade.get("direction") == "bearish":
+                pnl_dollars = -pnl_dollars
         else:
-            # Live trade: get current option price from live data
-            try:
-                quote = await engine._get_option_quote(
-                    Decimal(str(current_price)),
-                    strike,
-                    option_type,
-                    current_time,
-                    trade.get("option_symbol"),
-                    trade_client,
-                )
-                current_option = float(quote.price)
-                price_updated_at = datetime.now(pytz.UTC)
-            except (ValueError, Exception) as e:
-                log_warning(f"Failed to get live option price for trade {trade['id']}: {e}")
-                current_option = entry_option
-                price_updated_at = None
+            # Options: original logic
+            entry_option = float(trade["entry_option_price"])
+            strike = Decimal(str(trade["strike"]))
+            option_type = trade["option_type"]
 
-        _, pnl_pct, pnl_dollars = calculate_pnl(entry_option, current_option, use_decimal=False)
+            # For simulated/demo trades, just use entry option price (shows at entry state)
+            if trade.get("price_source") == "simulated":
+                # Demo/historical trade: show at entry state with P&L = 0
+                current_option = entry_option
+                price_updated_at = None  # Don't show age for simulated trades
+            else:
+                # Live trade: get current option price from live data
+                try:
+                    quote = await engine._get_option_quote(
+                        Decimal(str(current_price)),
+                        strike,
+                        option_type,
+                        current_time,
+                        trade.get("option_symbol"),
+                        trade_client,
+                    )
+                    current_option = float(quote.price)
+                    price_updated_at = datetime.now(pytz.UTC)
+                except (ValueError, Exception) as e:
+                    log_warning(f"Failed to get live option price for trade {trade['id']}: {e}")
+                    current_option = entry_option
+                    price_updated_at = None
+
+            _, pnl_pct, pnl_dollars = calculate_pnl(entry_option, current_option, use_decimal=False)
 
         total_pnl_pct += pnl_pct
         total_pnl_dollars += pnl_dollars
@@ -234,13 +254,22 @@ async def get_position_history(
 
     positions = []
     for trade in closed_trades:
-        entry_option = float(trade["entry_option_price"])
+        instrument_type = trade.get("instrument_type", "option")
         peak_pnl_pct = float(trade["peak_pnl_pct"]) if trade["peak_pnl_pct"] else 0
         max_drawdown_pct = float(trade["max_drawdown_pct"]) if trade["max_drawdown_pct"] else 0
 
-        # Calculate dollar values from percentages
-        peak_pnl_dollars = (peak_pnl_pct / 100) * entry_option * 100
-        max_drawdown_dollars = (max_drawdown_pct / 100) * entry_option * 100
+        # Calculate dollar values from percentages based on instrument type
+        if instrument_type == "future":
+            # Futures: use entry_price and contract_multiplier
+            entry_price = float(trade["entry_price"])
+            contract_multiplier = trade.get("contract_multiplier", 5)
+            peak_pnl_dollars = (peak_pnl_pct / 100) * entry_price * contract_multiplier
+            max_drawdown_dollars = (max_drawdown_pct / 100) * entry_price * contract_multiplier
+        else:
+            # Options: use entry_option_price * 100 (contract size)
+            entry_option = float(trade["entry_option_price"])
+            peak_pnl_dollars = (peak_pnl_pct / 100) * entry_option * 100
+            max_drawdown_dollars = (max_drawdown_pct / 100) * entry_option * 100
 
         positions.append(
             transform_history_position(
@@ -275,37 +304,52 @@ async def get_positions_summary(
 
     # Calculate P&L for open positions
     for trade in trades:
-        entry_option = float(trade["entry_option_price"])
-        strike = Decimal(str(trade["strike"]))
-        option_type = trade["option_type"]
+        instrument_type = trade.get("instrument_type", "option")
 
         if trade.get("breakeven_triggered", False):
             breakeven_count += 1
 
-        # For simulated/demo trades, use entry price (P&L = 0)
-        if trade.get("price_source") == "simulated":
-            current_option = entry_option
+        # Branch on instrument type for P&L calculation
+        if instrument_type == "future":
+            # Futures: P&L from underlying price change
+            entry_price = float(trade["entry_price"])
+            ticker = trade.get("ticker", "MES1")
+            ticker_current_price = await get_ticker_price(db, ticker) or entry_price
+            contract_multiplier = trade.get("contract_multiplier", 5)
+            pnl_dollars = (ticker_current_price - entry_price) * contract_multiplier
+            if trade.get("direction") == "bearish":
+                pnl_dollars = -pnl_dollars
         else:
-            # Get the Schwab client for this trade's account
-            account_name = trade.get("schwab_account", "Demo")
-            trade_client = schwab_clients.get(account_name)
+            # Options: original logic
+            entry_option = float(trade["entry_option_price"])
+            strike = Decimal(str(trade["strike"]))
+            option_type = trade["option_type"]
 
-            try:
-                quote = await engine._get_option_quote(
-                    Decimal(str(current_price)),
-                    strike,
-                    option_type,
-                    current_time,
-                    option_symbol=trade.get("option_symbol"),
-                    schwab_client=trade_client,
-                )
-                current_option = float(quote.price)
-            except (ValueError, Exception) as e:
-                # If we can't get live price (e.g., Schwab auth error), use entry price
-                log_warning(f"Failed to get live option price for summary: {e}")
+            # For simulated/demo trades, use entry price (P&L = 0)
+            if trade.get("price_source") == "simulated":
                 current_option = entry_option
+            else:
+                # Get the Schwab client for this trade's account
+                account_name = trade.get("schwab_account", "Demo")
+                trade_client = schwab_clients.get(account_name)
 
-        pnl_dollars = (current_option - entry_option) * 100
+                try:
+                    quote = await engine._get_option_quote(
+                        Decimal(str(current_price)),
+                        strike,
+                        option_type,
+                        current_time,
+                        option_symbol=trade.get("option_symbol"),
+                        schwab_client=trade_client,
+                    )
+                    current_option = float(quote.price)
+                except (ValueError, Exception) as e:
+                    # If we can't get live price (e.g., Schwab auth error), use entry price
+                    log_warning(f"Failed to get live option price for summary: {e}")
+                    current_option = entry_option
+
+            pnl_dollars = (current_option - entry_option) * 100
+
         total_pnl_dollars += pnl_dollars
 
     # Add P&L from closed trades today

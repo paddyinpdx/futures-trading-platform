@@ -1154,6 +1154,7 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
                 account_name=BACKTEST_ACCOUNT,
                 ticker="SPX",
                 historical_context=historical_context,
+                backtest_run_id=params.get("backtest_run_id"),
             )
 
             strike = float(db_trade["strike"])

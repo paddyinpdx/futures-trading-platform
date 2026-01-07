@@ -30,6 +30,7 @@ from schemas.trading import (
     TradeModeUpdate,
 )
 from utils.broadcaster import broadcast_positions_snapshot, broadcast_trade_update
+from utils.instruments import is_market_hours_for_ticker, normalize_ticker
 from utils.dependencies import (
     get_config,
     get_db,
@@ -48,7 +49,7 @@ from utils.exceptions import (
     ValidationError,
 )
 from utils.logger import log_error, log_info
-from utils.prices import get_current_spx_price
+from utils.prices import get_current_spx_price, get_ticker_price
 from utils.speech import process_and_broadcast_alert, select_icons, select_voice
 from utils.validation import parse_uuid, safe_float
 
@@ -354,10 +355,10 @@ async def open_manual_trade(
     Bypasses confidence threshold and max trades check.
     Does not create alert or confidence entries.
     """
-    # Check if market is open
-    if not engine.is_market_hours():
+    # Check if market is open (ticker-aware: futures have extended hours)
+    if not is_market_hours_for_ticker(body.ticker):
         raise ValidationError(
-            "Cannot open trades outside market hours (9:30 AM - 4:00 PM ET)",
+            "Cannot open trades outside market hours",
             code="MARKET_CLOSED",
         )
 
@@ -379,9 +380,11 @@ async def open_manual_trade(
                 details={"account": body.account},
             )
 
-    # Validate ticker
+    # Validate ticker (normalize to handle MES1 vs MES1! variants)
     allowed_tickers = engine.config.get("allowed_tickers", [])
-    if body.ticker not in allowed_tickers:
+    normalized_allowed = [normalize_ticker(t) for t in allowed_tickers]
+    normalized_ticker = normalize_ticker(body.ticker)
+    if normalized_ticker not in normalized_allowed:
         raise ValidationError(
             f"Ticker {body.ticker} not in allowed list",
             code="INVALID_TICKER",
@@ -474,12 +477,21 @@ async def open_manual_trade(
     voice = select_voice(msg)
     asyncio.create_task(process_and_broadcast_alert(tts, msg, voice, "🎯"))
 
+    # Handle both options (with strike, entry_option_price) and futures (without)
+    instrument_type = trade.get("instrument_type", "option")
+    strike = float(trade["strike"]) if trade.get("strike") else None
+    entry_option_price = (
+        float(trade["entry_option_price"]) if trade.get("entry_option_price") else None
+    )
+
     return {
         "status": "opened",
         "trade_id": str(trade["id"]),
         "direction": body.direction,
-        "strike": float(trade["strike"]),
-        "entry_option_price": float(trade["entry_option_price"]),
+        "instrument_type": instrument_type,
+        "strike": strike,
+        "entry_option_price": entry_option_price,
+        "entry_price": float(trade["entry_price"]),
         "ticker": body.ticker,
         "target_mode": body.target_mode,
         "spx_profit_target": body.spx_profit_target,
@@ -596,39 +608,49 @@ async def close_trade_manually(
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
 
-    # Get current price from Schwab (not stale price_snapshots)
-    try:
-        current_price = Decimal(str(await get_current_spx_price(db, engine)))
-    except ValueError as e:
-        raise QuoteNotAvailableError(symbol="SPX", reason=str(e))
-
+    instrument_type = trade.get("instrument_type", "option")
     current_time = engine._current_time()
 
-    # Get exit quote - handle both simulated and live trades
-    try:
-        if trade.get("price_source") == "simulated":
-            exit_quote = await engine._get_option_quote(
-                current_price,
-                trade["strike"],
-                trade["option_type"],
-                current_time,
-                simulation_timestamp=datetime.now(engine.tz),
+    if instrument_type == "future":
+        # Futures: get current ticker price, no option quote needed
+        ticker = trade.get("ticker", "MES1")
+        ticker_price = await get_ticker_price(db, ticker)
+        if not ticker_price:
+            raise QuoteNotAvailableError(symbol=ticker, reason="No price available")
+        current_price = Decimal(str(ticker_price))
+        exit_quote = None  # No option quote for futures
+    else:
+        # Options: get SPX price and option quote
+        try:
+            current_price = Decimal(str(await get_current_spx_price(db, engine)))
+        except ValueError as e:
+            raise QuoteNotAvailableError(symbol="SPX", reason=str(e))
+
+        # Get exit quote - handle both simulated and live trades
+        try:
+            if trade.get("price_source") == "simulated":
+                exit_quote = await engine._get_option_quote(
+                    current_price,
+                    trade["strike"],
+                    trade["option_type"],
+                    current_time,
+                    simulation_timestamp=datetime.now(engine.tz),
+                )
+            else:
+                trade_client = engine.schwab_clients.get(trade.get("schwab_account"))
+                exit_quote = await engine._get_option_quote(
+                    current_price,
+                    trade["strike"],
+                    trade["option_type"],
+                    current_time,
+                    option_symbol=trade.get("option_symbol"),
+                    schwab_client=trade_client,
+                )
+        except (ValueError, Exception) as e:
+            log_error(f"Failed to get exit quote for manual close: {e}")
+            raise QuoteNotAvailableError(
+                symbol=trade.get("option_symbol"), reason=f"{e}. Check Schwab authentication."
             )
-        else:
-            trade_client = engine.schwab_clients.get(trade.get("schwab_account"))
-            exit_quote = await engine._get_option_quote(
-                current_price,
-                trade["strike"],
-                trade["option_type"],
-                current_time,
-                option_symbol=trade.get("option_symbol"),
-                schwab_client=trade_client,
-            )
-    except (ValueError, Exception) as e:
-        log_error(f"Failed to get exit quote for manual close: {e}")
-        raise QuoteNotAvailableError(
-            symbol=trade.get("option_symbol"), reason=f"{e}. Check Schwab authentication."
-        )
 
     # Close the trade
     closed = await engine.close_trade(trade_uuid, current_price, exit_quote, "manual")
@@ -641,12 +663,13 @@ async def close_trade_manually(
     voice = select_voice(msg)
     asyncio.create_task(process_and_broadcast_alert(tts, msg, voice, select_icons(msg)))
 
+    exit_option_price = float(exit_quote.price) if exit_quote else None
     return {
         "status": "closed",
         "trade_id": trade_id,
         "exit_reason": "manual",
         "exit_price": float(current_price),
-        "exit_option_price": float(exit_quote.price),
+        "exit_option_price": exit_option_price,
         "pnl_pct": float(closed["option_pnl_pct"]),
         "pnl_dollars": float(closed["option_pnl_dollars"]),
     }

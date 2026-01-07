@@ -818,7 +818,8 @@ class TestCreatePendingTrade:
         trade = await repo.create_pending_trade(trade_data)
 
         assert trade is not None
-        assert float(trade["strike"]) == 0  # Placeholder
+        # Strike can be None (futures/pending) or 0 (options placeholder)
+        assert trade["strike"] is None or float(trade["strike"]) == 0
 
 
 class TestCloseTrade:

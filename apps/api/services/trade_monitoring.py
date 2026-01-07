@@ -36,7 +36,7 @@ class TradeExitDecision:
     trade_id: UUID
     trade: dict
     reason: str
-    exit_quote: OptionQuote
+    exit_quote: Optional[OptionQuote]  # None for futures/stocks
     exit_underlying: Decimal
 
 
@@ -224,9 +224,6 @@ class TradeMonitoringService:
         scale_out_pct = self.config.get("scale_out_pct", 100)
 
         for trade in open_trades:
-            entry_option_price = float(trade["entry_option_price"])
-            strike = Decimal(str(trade["strike"]))
-            option_type = trade["option_type"]
             breakeven_triggered = trade.get("breakeven_triggered", False)
             peak_pnl = float(trade.get("peak_pnl_pct", 0) or 0)
 
@@ -240,18 +237,33 @@ class TradeMonitoringService:
             )
             stop_loss = float(trade["stop_loss_pct"])
 
-            # Get current option price
-            trade_client = self.schwab_clients.get(trade.get("schwab_account"))
-            quote = await self.pricing_service.get_option_quote(
-                Decimal(str(current_price)),
-                strike,
-                option_type,
-                current_time,
-                trade.get("option_symbol"),
-                trade_client,
-                simulation_timestamp,
-            )
-            current_option_price = float(quote.price)
+            # Check instrument type - futures/stocks have different P&L calculation
+            instrument_type = trade.get("instrument_type", "option")
+
+            if instrument_type == "option":
+                # Options: Get current option price and calculate P&L from option price change
+                entry_option_price = float(trade["entry_option_price"])
+                strike = Decimal(str(trade["strike"]))
+                option_type = trade["option_type"]
+
+                trade_client = self.schwab_clients.get(trade.get("schwab_account"))
+                quote = await self.pricing_service.get_option_quote(
+                    Decimal(str(current_price)),
+                    strike,
+                    option_type,
+                    current_time,
+                    trade.get("option_symbol"),
+                    trade_client,
+                    simulation_timestamp,
+                )
+                current_option_price = float(quote.price)
+            else:
+                # Futures/stocks: P&L from underlying price change
+                entry_option_price = float(trade["entry_price"])  # Use entry_price
+                current_option_price = current_price  # Current underlying price
+                option_type = None
+                strike = None
+                quote = None  # No option quote for futures
 
             # Calculate P&L
             pnl_pct = calculate_pnl_pct(entry_option_price, current_option_price)
@@ -328,9 +340,15 @@ class TradeMonitoringService:
             # Track breakeven triggers
             if exit_result.breakeven_just_triggered:
                 result.breakeven_triggers.append(trade["id"])
-                log_info(
-                    f"🔒 Break even triggered for {option_type.upper()} {strike} at {pnl_pct:.1f}%"
-                )
+                # Log with appropriate format based on instrument type
+                if instrument_type == "option":
+                    log_info(
+                        f"🔒 Break even triggered for {option_type.upper()} {strike} at {pnl_pct:.1f}%"
+                    )
+                else:
+                    log_info(
+                        f"🔒 Break even triggered for {trade['ticker']} {trade['direction']} at {pnl_pct:.1f}%"
+                    )
 
             # Check EMA exit (if configured for this mode and no other exit triggered)
             ema_exit_reason = None
@@ -353,8 +371,11 @@ class TradeMonitoringService:
                     ema_level = await self._get_ema_level(ticker, ema_name, historical_context)
 
                     if ema_level:
-                        # Determine direction from option_type
-                        direction = "bullish" if option_type == "call" else "bearish"
+                        # Determine direction - from option_type for options, direction field for futures
+                        if instrument_type == "option":
+                            direction = "bullish" if option_type == "call" else "bearish"
+                        else:
+                            direction = trade["direction"]  # "bullish" or "bearish" directly
 
                         # Check if price is on favorable side of EMA
                         price_favorable = (
@@ -371,8 +392,13 @@ class TradeMonitoringService:
                                 if ema_reclaim_start is None:
                                     # First time crossing to favorable side
                                     await self.trade_repo.update_ema_reclaim_start(trade["id"], now)
+                                    trade_label = (
+                                        f"{option_type.upper()} {strike}"
+                                        if instrument_type == "option"
+                                        else f"{trade['ticker']} {direction}"
+                                    )
                                     log_debug(
-                                        f"EMA reclaim started for {option_type.upper()} {strike} "
+                                        f"EMA reclaim started for {trade_label} "
                                         f"(price={current_price:.2f} {'>' if direction == 'bullish' else '<'} EMA={ema_level:.2f})"
                                     )
                                 else:
@@ -380,8 +406,13 @@ class TradeMonitoringService:
                                     elapsed_minutes = (now - ema_reclaim_start).total_seconds() / 60
                                     if elapsed_minutes >= reclaim_minutes:
                                         await self.trade_repo.mark_ema_reclaimed(trade["id"])
+                                        trade_label = (
+                                            f"{option_type.upper()} {strike}"
+                                            if instrument_type == "option"
+                                            else f"{trade['ticker']} {direction}"
+                                        )
                                         log_info(
-                                            f"✅ EMA reclaimed for {option_type.upper()} {strike} "
+                                            f"✅ EMA reclaimed for {trade_label} "
                                             f"after {elapsed_minutes:.1f} min"
                                         )
                         else:
@@ -390,8 +421,13 @@ class TradeMonitoringService:
                                 # Haven't reclaimed yet - reset the start time
                                 if ema_reclaim_start is not None:
                                     await self.trade_repo.reset_ema_reclaim_start(trade["id"])
+                                    trade_label = (
+                                        f"{option_type.upper()} {strike}"
+                                        if instrument_type == "option"
+                                        else f"{trade['ticker']} {direction}"
+                                    )
                                     log_debug(
-                                        f"EMA reclaim reset for {option_type.upper()} {strike} "
+                                        f"EMA reclaim reset for {trade_label} "
                                         f"(price crossed back before reclaim)"
                                     )
                             else:
@@ -403,8 +439,13 @@ class TradeMonitoringService:
                                 )
                                 if ema_exit_reason:
                                     ema_exit_reason = f"lost_5m{ema_period}ema"
+                                    trade_label = (
+                                        f"{option_type.upper()} {strike}"
+                                        if instrument_type == "option"
+                                        else f"{trade['ticker']} {direction}"
+                                    )
                                     log_info(
-                                        f"📉 EMA exit: {option_type.upper()} {strike} lost 5m{ema_period}EMA "
+                                        f"📉 EMA exit: {trade_label} lost 5m{ema_period}EMA "
                                         f"(price={current_price:.2f}, EMA={ema_level:.2f})"
                                     )
 
@@ -433,7 +474,20 @@ class TradeMonitoringService:
         mode_config: dict,
     ) -> ExitCheckResult:
         """Check SPX price-based exit conditions."""
-        option_type = trade["option_type"]
+        instrument_type = trade.get("instrument_type", "option")
+
+        # Determine option_type for exit logic:
+        # - Options: use actual option_type (call/put)
+        # - Futures: map direction to call/put equivalent
+        if instrument_type == "option":
+            option_type = trade["option_type"]
+            trade_label = f"{option_type.upper()}"
+        else:
+            # Futures: bullish = call-like, bearish = put-like
+            direction = trade["direction"]
+            option_type = "call" if direction == "bullish" else "put"
+            trade_label = f"{trade['ticker']} {direction}"
+
         spx_profit_target = (
             float(trade["spx_profit_target"]) if trade.get("spx_profit_target") else None
         )
@@ -445,7 +499,7 @@ class TradeMonitoringService:
         )
 
         log_debug(
-            f"SPX exit check: {option_type.upper()} @ SPX {current_spx_price:.2f}, "
+            f"SPX exit check: {trade_label} @ SPX {current_spx_price:.2f}, "
             f"stop={spx_stop_loss}, target={spx_profit_target}, BE={breakeven_triggered}"
         )
 
@@ -465,12 +519,12 @@ class TradeMonitoringService:
         if result.should_exit:
             if result.exit_reason == "spx_target":
                 log_info(
-                    f"🎯 SPX target hit: {option_type.upper()} target {spx_profit_target} "
+                    f"🎯 SPX target hit: {trade_label} target {spx_profit_target} "
                     f"reached at SPX {current_spx_price:.2f}"
                 )
             elif result.exit_reason in ("spx_stop", "spx_breakeven"):
                 log_info(
-                    f"🛑 SPX stop hit: {option_type.upper()} stop {result.effective_stop} "
+                    f"🛑 SPX stop hit: {trade_label} stop {result.effective_stop} "
                     f"triggered at SPX {current_spx_price:.2f}"
                 )
 

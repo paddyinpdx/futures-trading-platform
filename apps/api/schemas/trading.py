@@ -5,7 +5,9 @@ Pydantic models for trading endpoints.
 from decimal import Decimal
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from utils.instruments import get_valid_tickers
 
 
 class StopLossUpdate(BaseModel):
@@ -57,7 +59,7 @@ class PendingTradeUpdate(BaseModel):
 class ManualTradeRequest(BaseModel):
     """Request to open a manual trade."""
 
-    ticker: Literal["SPX", "SPY"] = "SPX"
+    ticker: str = "SPX"
     account: Optional[str] = None
     direction: Literal["bullish", "bearish"]
     price: float
@@ -67,6 +69,15 @@ class ManualTradeRequest(BaseModel):
     spx_stop_loss: Optional[float] = None
     breakeven_mode: Literal["option_pct", "spx_price"] = "option_pct"
     spx_breakeven_price: Optional[float] = None
+
+    @field_validator("ticker")
+    @classmethod
+    def validate_ticker(cls, v: str) -> str:
+        """Validate ticker is supported (SPX, SPY, MES1, MNQ1)."""
+        valid_tickers = get_valid_tickers()
+        if v not in valid_tickers:
+            raise ValueError(f"Invalid ticker '{v}'. Must be one of: {', '.join(valid_tickers)}")
+        return v
 
     @model_validator(mode="after")
     def validate_spx_levels(self):
@@ -79,14 +90,14 @@ class ManualTradeRequest(BaseModel):
 
         if self.direction == "bullish":
             if self.spx_stop_loss >= self.price:
-                raise ValueError("For calls, spx_stop_loss must be below current price")
+                raise ValueError("For bullish, stop_loss must be below current price")
             if self.spx_profit_target and self.spx_profit_target <= self.price:
-                raise ValueError("For calls, spx_profit_target must be above current price")
+                raise ValueError("For bullish, profit_target must be above current price")
         else:
             if self.spx_stop_loss <= self.price:
-                raise ValueError("For puts, spx_stop_loss must be above current price")
+                raise ValueError("For bearish, stop_loss must be above current price")
             if self.spx_profit_target and self.spx_profit_target >= self.price:
-                raise ValueError("For puts, spx_profit_target must be below current price")
+                raise ValueError("For bearish, profit_target must be below current price")
 
         return self
 

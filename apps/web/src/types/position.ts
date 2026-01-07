@@ -27,22 +27,26 @@ export interface Position {
   ticker: string
   schwab_account: string
   direction: 'bullish' | 'bearish'
-  option_type: 'call' | 'put'
-  strike: number
+  // Instrument type: 'option' for SPX/SPY, 'future' for MES1/MNQ1, 'stock' for future equities
+  instrument_type: 'option' | 'future' | 'stock'
+  contract_multiplier: number
+  // Option-specific fields (null/undefined for futures/stocks)
+  option_type?: 'call' | 'put' | null
+  strike?: number | null
   entry_price: number
   exit_price?: number
-  entry_option_price: number
-  entry_delta: number
-  entry_iv: number | null
-  entry_gamma: number | null
+  entry_option_price?: number | null  // Null for futures/stocks
+  entry_delta?: number | null
+  entry_iv?: number | null
+  entry_gamma?: number | null
   current_price?: number
-  current_option_price?: number
+  current_option_price?: number | null
   current_delta?: number | null
   current_iv?: number | null
   current_gamma?: number | null
-  exit_option_price?: number
-  exit_iv: number | null
-  exit_gamma: number | null
+  exit_option_price?: number | null
+  exit_iv?: number | null
+  exit_gamma?: number | null
   pnl_pct: number
   pnl_dollars: number
   peak_pnl_pct: number

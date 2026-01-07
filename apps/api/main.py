@@ -36,6 +36,7 @@ from routers.settings import router as settings_router
 from routers.simulation import router as simulation_router
 from routers.health import router as health_router
 from routers.trading import router as trading_router
+from routers.trading_profiles import router as trading_profiles_router
 from routers.zones import router as zones_router
 from schedulers import (
     announcement_scheduler,
@@ -181,11 +182,19 @@ async def get_db_pool():
             # Create price provider for TradeManager (breaks circular import)
             price_provider = CachePriceProvider(underlying_prices_cache, TICKER_MAP)
 
-            # Initialize trade manager with all Schwab clients
-            engine_config = {
+            # Initialize ProfileConfigService and load active profile
+            from services.profile_config import ProfileConfigService, set_profile_config_service
+
+            system_config = {
                 **config.get("trading", {}),
                 "trade_alert_qualification": config.get("trade_alert_qualification", {}),
             }
+            profile_config_service = ProfileConfigService(db_pool, system_config)
+            await profile_config_service.load_active_profile()
+            set_profile_config_service(profile_config_service)
+
+            # Initialize trade manager with profile-merged config
+            engine_config = profile_config_service.get_config()
             trading_engine = TradeManager(db_pool, engine_config, schwab_clients, price_provider)
 
             # Store in app.state for dependency injection in routers
@@ -194,8 +203,10 @@ async def get_db_pool():
             app.state.config = config
             app.state.schwab_client = schwab_client
             app.state.schwab_clients = schwab_clients
+            app.state.profile_config_service = profile_config_service
 
-            log_info("Database connected, trade manager initialized with multi-account support")
+            profile_name = profile_config_service.get_active_profile_name() or "system defaults"
+            log_info(f"Database connected, trade manager initialized with profile: {profile_name}")
             return db_pool
         except Exception as e:
             log_error(f"Database connection failed: {e}")
@@ -387,6 +398,7 @@ app.include_router(reports_router)
 app.include_router(data_router)
 app.include_router(backtest_router)
 app.include_router(simulation_router)
+app.include_router(trading_profiles_router)
 
 schwab_client: SchwabClient = None
 schwab_clients: dict = {}  # Dictionary of account_name -> SchwabClient

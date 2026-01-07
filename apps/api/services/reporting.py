@@ -206,6 +206,7 @@ class ReportingService:
         Args:
             trade: Trade dict with keys: option_type, strike, entry_option_price,
                    management_mode, trade_alert_confidence_id
+                   For futures: ticker, direction, entry_price
 
         Returns:
             TTS-friendly string
@@ -224,11 +225,22 @@ class ReportingService:
             if confidence_row:
                 confidence_text = f"Confidence {confidence_row['qualified_score']}. "
 
-        return (
-            f"Opened {trade['option_type']} at {trade['strike']:.0f} strike "
-            f"for {trade['entry_option_price']:.2f} dollars. "
-            f"{confidence_text}Mode {mode}."
-        )
+        # Branch on instrument type for TTS formatting
+        instrument_type = trade.get("instrument_type", "option")
+        if instrument_type == "future":
+            ticker = trade.get("ticker", "futures")
+            direction = trade.get("direction", "")
+            entry_price = trade.get("entry_price", 0)
+            return (
+                f"Opened {ticker} {direction} at {entry_price:.2f}. {confidence_text}Mode {mode}."
+            )
+        else:
+            # Options formatting (original)
+            return (
+                f"Opened {trade['option_type']} at {trade['strike']:.0f} strike "
+                f"for {trade['entry_option_price']:.2f} dollars. "
+                f"{confidence_text}Mode {mode}."
+            )
 
     def format_trade_close_for_tts(self, trade: dict) -> str:
         """
@@ -237,6 +249,7 @@ class ReportingService:
         Args:
             trade: Trade dict with keys: option_type, strike, exit_reason,
                    option_pnl_pct, option_pnl_dollars
+                   For futures: ticker, direction
 
         Returns:
             TTS-friendly string
@@ -261,9 +274,22 @@ class ReportingService:
         }
         reason_text = reason_map.get(trade["exit_reason"], trade["exit_reason"])
 
-        return (
-            f"Closed {trade['option_type']} at {trade['strike']:.0f}. "
-            f"{reason_text}. "
-            f"{abs(trade['option_pnl_pct']):.0f} percent {pnl_word}. "
-            f"{abs(trade['option_pnl_dollars']):.0f} dollars."
-        )
+        # Branch on instrument type for TTS formatting
+        instrument_type = trade.get("instrument_type", "option")
+        if instrument_type == "future":
+            ticker = trade.get("ticker", "futures")
+            direction = trade.get("direction", "")
+            return (
+                f"Closed {ticker} {direction}. "
+                f"{reason_text}. "
+                f"{abs(trade['option_pnl_pct']):.0f} percent {pnl_word}. "
+                f"{abs(trade['option_pnl_dollars']):.0f} dollars."
+            )
+        else:
+            # Options formatting (original)
+            return (
+                f"Closed {trade['option_type']} at {trade['strike']:.0f}. "
+                f"{reason_text}. "
+                f"{abs(trade['option_pnl_pct']):.0f} percent {pnl_word}. "
+                f"{abs(trade['option_pnl_dollars']):.0f} dollars."
+            )

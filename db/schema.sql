@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict Cwd9PejzZWFaC8Lf25a5YYSc5cR7UuPy5AXVFGkTiueM8AglHMZvxkL5VUv0muv
+\restrict 6CqKCoYezgOLf0CBbQxKfRJmcAxqN5cFQwwfEkHVvZKQuh9j5JgHEEKkZGgHKZJ
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -18,9 +18,128 @@ SET xmloption = content;
 SET client_min_messages = warning;
 SET row_security = off;
 
+--
+-- Name: update_updated_at_column(); Type: FUNCTION; Schema: public; Owner: keryx
+--
+
+CREATE FUNCTION public.update_updated_at_column() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    NEW.updated_at = NOW();
+    RETURN NEW;
+END;
+$$;
+
+
+ALTER FUNCTION public.update_updated_at_column() OWNER TO keryx;
+
 SET default_tablespace = '';
 
 SET default_table_access_method = heap;
+
+--
+-- Name: backtest_runs; Type: TABLE; Schema: public; Owner: keryx
+--
+
+CREATE TABLE public.backtest_runs (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    name character varying(200),
+    profile_name character varying(100),
+    config_snapshot jsonb NOT NULL,
+    date_range_start date NOT NULL,
+    date_range_end date NOT NULL,
+    ticker character varying(20) DEFAULT 'SPX'::character varying,
+    instrument_type character varying(20) DEFAULT 'option'::character varying,
+    quantity integer DEFAULT 1,
+    status character varying(20) DEFAULT 'running'::character varying,
+    started_at timestamp with time zone DEFAULT now(),
+    completed_at timestamp with time zone,
+    error_message text,
+    results jsonb,
+    CONSTRAINT check_backtest_instrument_type CHECK (((instrument_type)::text = ANY ((ARRAY['option'::character varying, 'stock'::character varying, 'future'::character varying])::text[]))),
+    CONSTRAINT check_backtest_status CHECK (((status)::text = ANY ((ARRAY['running'::character varying, 'completed'::character varying, 'failed'::character varying, 'cancelled'::character varying])::text[])))
+);
+
+
+ALTER TABLE public.backtest_runs OWNER TO keryx;
+
+--
+-- Name: TABLE backtest_runs; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON TABLE public.backtest_runs IS 'Historical backtest runs with configuration snapshots and results';
+
+
+--
+-- Name: COLUMN backtest_runs.name; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.backtest_runs.name IS 'Optional user-friendly name for this run';
+
+
+--
+-- Name: COLUMN backtest_runs.profile_name; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.backtest_runs.profile_name IS 'Reference to trading profile used (NULL if custom settings)';
+
+
+--
+-- Name: COLUMN backtest_runs.config_snapshot; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.backtest_runs.config_snapshot IS 'Full configuration used for this run (preserved even if profile changes)';
+
+
+--
+-- Name: COLUMN backtest_runs.date_range_start; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.backtest_runs.date_range_start IS 'First date of backtest period';
+
+
+--
+-- Name: COLUMN backtest_runs.date_range_end; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.backtest_runs.date_range_end IS 'Last date of backtest period';
+
+
+--
+-- Name: COLUMN backtest_runs.ticker; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.backtest_runs.ticker IS 'Ticker symbol (SPX, SPY, MES1, etc.)';
+
+
+--
+-- Name: COLUMN backtest_runs.instrument_type; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.backtest_runs.instrument_type IS 'Type of instrument traded (option, stock, future)';
+
+
+--
+-- Name: COLUMN backtest_runs.quantity; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.backtest_runs.quantity IS 'Number of contracts/shares per trade';
+
+
+--
+-- Name: COLUMN backtest_runs.status; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.backtest_runs.status IS 'Run status: running, completed, failed, cancelled';
+
+
+--
+-- Name: COLUMN backtest_runs.results; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.backtest_runs.results IS 'JSONB containing metrics, analysis, and statistics';
+
 
 --
 -- Name: daily_reports; Type: TABLE; Schema: public; Owner: keryx
@@ -417,9 +536,9 @@ CREATE TABLE public.trades (
     ticker character varying(20) NOT NULL,
     direction character varying(10) NOT NULL,
     entry_price numeric(10,2) NOT NULL,
-    option_type character varying(4) NOT NULL,
-    strike numeric(10,2) NOT NULL,
-    entry_option_price numeric(10,2) NOT NULL,
+    option_type character varying(4),
+    strike numeric(10,2),
+    entry_option_price numeric(10,2),
     entry_delta numeric(5,3),
     entry_time_value numeric(10,2),
     profit_target_pct numeric(5,2),
@@ -463,8 +582,13 @@ CREATE TABLE public.trades (
     exit_quote_source jsonb,
     ema_reclaimed boolean DEFAULT false,
     ema_reclaim_start timestamp with time zone,
+    instrument_type character varying(20) DEFAULT 'option'::character varying NOT NULL,
+    contract_multiplier integer DEFAULT 100,
+    backtest_run_id uuid,
     CONSTRAINT check_breakeven_mode CHECK (((breakeven_mode)::text = ANY ((ARRAY['option_pct'::character varying, 'spx_price'::character varying])::text[]))),
-    CONSTRAINT check_target_mode CHECK (((target_mode)::text = ANY ((ARRAY['option_pct'::character varying, 'spx_price'::character varying])::text[]))),
+    CONSTRAINT check_instrument_type CHECK (((instrument_type)::text = ANY ((ARRAY['option'::character varying, 'stock'::character varying, 'future'::character varying])::text[]))),
+    CONSTRAINT check_option_fields_for_options CHECK (((((instrument_type)::text = 'option'::text) AND (option_type IS NOT NULL) AND (strike IS NOT NULL) AND (entry_option_price IS NOT NULL)) OR ((instrument_type)::text <> 'option'::text))),
+    CONSTRAINT check_target_mode CHECK (((target_mode)::text = ANY ((ARRAY['option_pct'::character varying, 'spx_price'::character varying, 'price_pct'::character varying])::text[]))),
     CONSTRAINT trades_status_check CHECK (((status)::text = ANY ((ARRAY['open'::character varying, 'closed'::character varying, 'pending'::character varying])::text[])))
 );
 
@@ -829,6 +953,86 @@ COMMENT ON COLUMN public.trades.ema_reclaim_start IS 'When price first crossed t
 
 
 --
+-- Name: COLUMN trades.instrument_type; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.instrument_type IS '[Setup] Instrument type: option, stock, or future';
+
+
+--
+-- Name: COLUMN trades.contract_multiplier; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.contract_multiplier IS '[Setup] Contract multiplier for P&L (options=100, MES=5, MNQ=2)';
+
+
+--
+-- Name: COLUMN trades.backtest_run_id; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.backtest_run_id IS 'Reference to backtest run that generated this trade (NULL for live trades)';
+
+
+--
+-- Name: trading_profiles; Type: TABLE; Schema: public; Owner: keryx
+--
+
+CREATE TABLE public.trading_profiles (
+    name character varying(100) NOT NULL,
+    settings jsonb NOT NULL,
+    is_active boolean DEFAULT false,
+    is_system boolean DEFAULT false,
+    description text,
+    created_at timestamp with time zone DEFAULT now(),
+    updated_at timestamp with time zone DEFAULT now()
+);
+
+
+ALTER TABLE public.trading_profiles OWNER TO keryx;
+
+--
+-- Name: TABLE trading_profiles; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON TABLE public.trading_profiles IS 'Named trading configurations containing qualification and management settings';
+
+
+--
+-- Name: COLUMN trading_profiles.name; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trading_profiles.name IS 'Profile name (primary key), e.g., DEFAULT, Aggressive, Conservative';
+
+
+--
+-- Name: COLUMN trading_profiles.settings; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trading_profiles.settings IS 'JSONB containing qualification and management settings';
+
+
+--
+-- Name: COLUMN trading_profiles.is_active; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trading_profiles.is_active IS 'Whether this profile is currently active for live trading (only one can be true)';
+
+
+--
+-- Name: COLUMN trading_profiles.is_system; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trading_profiles.is_system IS 'System profiles (like DEFAULT) cannot be modified or deleted';
+
+
+--
+-- Name: COLUMN trading_profiles.description; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trading_profiles.description IS 'Optional description of this profile';
+
+
+--
 -- Name: underlying_prices; Type: TABLE; Schema: public; Owner: keryx
 --
 
@@ -970,6 +1174,14 @@ ALTER TABLE ONLY public.zones ALTER COLUMN id SET DEFAULT nextval('public.zones_
 
 
 --
+-- Name: backtest_runs backtest_runs_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.backtest_runs
+    ADD CONSTRAINT backtest_runs_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: daily_reports daily_reports_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -1058,6 +1270,14 @@ ALTER TABLE ONLY public.trades
 
 
 --
+-- Name: trading_profiles trading_profiles_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.trading_profiles
+    ADD CONSTRAINT trading_profiles_pkey PRIMARY KEY (name);
+
+
+--
 -- Name: underlying_prices underlying_prices_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -1079,6 +1299,27 @@ ALTER TABLE ONLY public.underlying_prices
 
 ALTER TABLE ONLY public.zones
     ADD CONSTRAINT zones_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: idx_backtest_runs_profile; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_backtest_runs_profile ON public.backtest_runs USING btree (profile_name);
+
+
+--
+-- Name: idx_backtest_runs_started_at; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_backtest_runs_started_at ON public.backtest_runs USING btree (started_at DESC);
+
+
+--
+-- Name: idx_backtest_runs_status; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_backtest_runs_status ON public.backtest_runs USING btree (status);
 
 
 --
@@ -1264,6 +1505,13 @@ CREATE INDEX idx_trades_account ON public.trades USING btree (schwab_account, st
 
 
 --
+-- Name: idx_trades_backtest_run; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trades_backtest_run ON public.trades USING btree (backtest_run_id) WHERE (backtest_run_id IS NOT NULL);
+
+
+--
 -- Name: idx_trades_confidence_id; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1275,6 +1523,13 @@ CREATE INDEX idx_trades_confidence_id ON public.trades USING btree (trade_alert_
 --
 
 CREATE INDEX idx_trades_config_snapshot ON public.trades USING gin (config_snapshot);
+
+
+--
+-- Name: idx_trades_instrument_type; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trades_instrument_type ON public.trades USING btree (instrument_type, status);
 
 
 --
@@ -1299,6 +1554,13 @@ CREATE INDEX idx_trades_time ON public.trades USING btree (opened_at DESC);
 
 
 --
+-- Name: idx_trading_profiles_active; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE UNIQUE INDEX idx_trading_profiles_active ON public.trading_profiles USING btree (is_active) WHERE (is_active = true);
+
+
+--
 -- Name: idx_underlying_prices_latest; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1320,11 +1582,34 @@ CREATE INDEX idx_zones_lookup ON public.zones USING btree (ticker, name, created
 
 
 --
+-- Name: trading_profiles update_trading_profiles_updated_at; Type: TRIGGER; Schema: public; Owner: keryx
+--
+
+CREATE TRIGGER update_trading_profiles_updated_at BEFORE UPDATE ON public.trading_profiles FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column();
+
+
+--
+-- Name: backtest_runs backtest_runs_profile_name_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.backtest_runs
+    ADD CONSTRAINT backtest_runs_profile_name_fkey FOREIGN KEY (profile_name) REFERENCES public.trading_profiles(name) ON DELETE SET NULL;
+
+
+--
 -- Name: trade_alert_confidences trade_alert_confidences_alert_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
 --
 
 ALTER TABLE ONLY public.trade_alert_confidences
     ADD CONSTRAINT trade_alert_confidences_alert_id_fkey FOREIGN KEY (alert_id) REFERENCES public.trade_alerts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: trades trades_backtest_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.trades
+    ADD CONSTRAINT trades_backtest_run_id_fkey FOREIGN KEY (backtest_run_id) REFERENCES public.backtest_runs(id) ON DELETE CASCADE;
 
 
 --
@@ -1339,5 +1624,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict Cwd9PejzZWFaC8Lf25a5YYSc5cR7UuPy5AXVFGkTiueM8AglHMZvxkL5VUv0muv
+\unrestrict 6CqKCoYezgOLf0CBbQxKfRJmcAxqN5cFQwwfEkHVvZKQuh9j5JgHEEKkZGgHKZJ
 

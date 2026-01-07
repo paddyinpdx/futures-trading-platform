@@ -121,6 +121,7 @@ class TradeRepository(BaseRepository):
                 t.live, t.tags, t.manual, t.breakeven_triggered,
                 t.peak_pnl_pct, t.max_drawdown_pct, t.price_source,
                 t.entry_quote_source, t.exit_quote_source,
+                t.instrument_type, t.contract_multiplier,
                 c.raw_score, c.qualified_score, c.qualification_details
             FROM trades t
             LEFT JOIN trade_alert_confidences c ON t.trade_alert_confidence_id = c.id
@@ -496,6 +497,7 @@ class TradeRepository(BaseRepository):
                     config_snapshot = $20, target_mode = $21, spx_profit_target = $22,
                     spx_stop_loss = $23, breakeven_mode = $24, spx_breakeven_price = $25,
                     entry_quote_source = $26, status = 'open', opened_at = COALESCE($27, NOW()),
+                    backtest_run_id = $28,
                     -- Reset exit fields since we're "re-opening" this trade
                     closed_at = NULL, exit_price = NULL, exit_option_price = NULL,
                     exit_iv = NULL, exit_gamma = NULL, exit_reason = NULL,
@@ -504,7 +506,7 @@ class TradeRepository(BaseRepository):
                     -- Reset tracking fields
                     peak_pnl_pct = NULL, max_drawdown_pct = NULL,
                     breakeven_triggered = false, ema_reclaim_start = NULL, ema_reclaimed = false
-                WHERE id = $28
+                WHERE id = $29
                 RETURNING *
                 """,
                 trade_data.get("ticker"),
@@ -534,6 +536,7 @@ class TradeRepository(BaseRepository):
                 trade_data.get("spx_breakeven_price"),
                 trade_data.get("entry_quote_source"),
                 opened_at,
+                trade_data.get("backtest_run_id"),
                 existing["id"],
             )
             return dict(trade) if trade else None
@@ -547,10 +550,13 @@ class TradeRepository(BaseRepository):
         """
         Create a new open trade.
 
+        Supports both options (SPX, SPY) and direct instruments (futures like MES1, MNQ1).
+
         Args:
             trade_data: Dict with trade fields:
                 - ticker, schwab_account, direction, entry_price
-                - option_type, strike, entry_option_price, entry_delta
+                - instrument_type (option, future, stock), contract_multiplier
+                - option_type, strike, entry_option_price, entry_delta (nullable for non-options)
                 - profit_target_pct, stop_loss_pct, management_mode
                 - And optional: trade_alert_confidence_id, entry_iv, entry_gamma, option_symbol,
                   entry_order_id, live, tags, price_source, config_snapshot,
@@ -567,31 +573,37 @@ class TradeRepository(BaseRepository):
             """
             INSERT INTO trades (
                 ticker, schwab_account, direction, entry_price,
+                instrument_type, contract_multiplier,
                 trade_alert_confidence_id, manual, option_type, strike, entry_option_price,
                 entry_delta, entry_time_value, entry_iv, entry_gamma,
                 profit_target_pct, stop_loss_pct, management_mode,
                 option_symbol, entry_order_id, live, tags, price_source,
                 config_snapshot, target_mode, spx_profit_target, spx_stop_loss,
-                breakeven_mode, spx_breakeven_price, entry_quote_source, status, opened_at
+                breakeven_mode, spx_breakeven_price, entry_quote_source, status, opened_at,
+                backtest_run_id
             ) VALUES (
                 $1, $2, $3, $4,
-                $5, $6, $7, $8, $9,
-                $10, $11, $12, $13,
-                $14, $15, $16,
-                $17, $18, $19, $20, $21,
-                $22, $23, $24, $25,
-                $26, $27, $28, 'open', COALESCE($29, NOW())
+                $5, $6,
+                $7, $8, $9, $10, $11,
+                $12, $13, $14, $15,
+                $16, $17, $18,
+                $19, $20, $21, $22, $23,
+                $24, $25, $26, $27,
+                $28, $29, $30, 'open', COALESCE($31, NOW()),
+                $32
             ) RETURNING *
         """,
             trade_data.get("ticker"),
             trade_data.get("schwab_account"),
             trade_data.get("direction"),
             trade_data.get("entry_price"),
+            trade_data.get("instrument_type", "option"),
+            trade_data.get("contract_multiplier", 100),
             trade_data.get("trade_alert_confidence_id"),
             trade_data.get("manual", False),
-            trade_data.get("option_type"),
-            trade_data.get("strike"),
-            trade_data.get("entry_option_price"),
+            trade_data.get("option_type"),  # None for futures/stocks
+            trade_data.get("strike"),  # None for futures/stocks
+            trade_data.get("entry_option_price"),  # None for futures/stocks
             trade_data.get("entry_delta"),
             trade_data.get("entry_time_value"),
             trade_data.get("entry_iv"),
@@ -612,6 +624,7 @@ class TradeRepository(BaseRepository):
             trade_data.get("spx_breakeven_price"),
             trade_data.get("entry_quote_source"),  # JSONB with quote source metadata
             opened_at,  # For backtesting, uses simulation_timestamp
+            trade_data.get("backtest_run_id"),  # Link to backtest run
         )
         return dict(trade) if trade else None
 
@@ -619,9 +632,13 @@ class TradeRepository(BaseRepository):
         """
         Create a pending (limit order) trade.
 
+        Supports both options (SPX, SPY) and direct instruments (futures like MES1, MNQ1).
+
         Args:
             trade_data: Dict with trade fields:
-                - trade_alert_confidence_id, ticker, direction, option_type
+                - trade_alert_confidence_id, ticker, direction
+                - instrument_type, contract_multiplier
+                - option_type (nullable for non-options)
                 - entry_price (limit price), entry_price_mode, limit_price
                 - schwab_account, target_mode, breakeven_mode
                 - And optional: spx_profit_target, spx_stop_loss, spx_breakeven_price
@@ -632,28 +649,32 @@ class TradeRepository(BaseRepository):
         trade_id = await self.fetchval(
             """
             INSERT INTO trades (
-                trade_alert_confidence_id, ticker, direction, option_type,
+                trade_alert_confidence_id, ticker, direction,
+                instrument_type, contract_multiplier, option_type,
                 entry_price, strike, entry_option_price,
                 status, entry_price_mode, limit_price,
                 schwab_account, target_mode, breakeven_mode,
                 spx_profit_target, spx_stop_loss, spx_breakeven_price,
                 profit_target_pct, stop_loss_pct
             ) VALUES (
-                $1, $2, $3, $4,
-                $5, $6, $7,
-                'pending', $8, $9,
-                $10, $11, $12,
-                $13, $14, $15,
+                $1, $2, $3,
+                $4, $5, $6,
+                $7, $8, $9,
+                'pending', $10, $11,
+                $12, $13, $14,
+                $15, $16, $17,
                 NULL, NULL
             ) RETURNING id
         """,
             trade_data.get("trade_alert_confidence_id"),
             trade_data.get("ticker"),
             trade_data.get("direction"),
-            trade_data.get("option_type"),
+            trade_data.get("instrument_type", "option"),
+            trade_data.get("contract_multiplier", 100),
+            trade_data.get("option_type"),  # None for futures/stocks
             trade_data.get("entry_price"),
-            trade_data.get("strike", 0),  # Placeholder until filled
-            trade_data.get("entry_option_price", 0),  # Placeholder until filled
+            trade_data.get("strike"),  # None for futures/stocks
+            trade_data.get("entry_option_price"),  # None for futures/stocks
             trade_data.get("entry_price_mode", "limit"),
             trade_data.get("limit_price"),
             trade_data.get("schwab_account"),

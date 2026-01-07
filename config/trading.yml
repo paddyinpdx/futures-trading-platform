@@ -87,10 +87,15 @@ trading:
   # mock_rth_start_time: 1930
 
   # Default management mode (can be overridden per-trade)
+  # NOTE: This section is now managed via Trading Profiles in the database.
+  # The DEFAULT profile was seeded with these values. These settings remain
+  # as fallbacks when no profile is active. Once the profile system is
+  # fully tested, these can be removed.
   default_mode: "runner"
 
   # Management modes (all use option % based management)
   # SPX price stops/targets can still be set manually per-trade
+  # DEPRECATED: Use Trading Profiles instead (see /trading-profiles endpoint)
   modes:
     # Quick scalps - fixed target/stop
     scalper:
@@ -157,6 +162,9 @@ trading:
 
 # Trade alert qualification rules
 # All trade alerts from the reversals indicator are processed through the qualifier
+# DEPRECATED: Now managed via Trading Profiles in the database.
+# The DEFAULT profile was seeded with these values.
+# These remain as system fallbacks - can be removed once profiles are tested.
 trade_alert_qualification:
   # Minimum confidence threshold for opening trades
   # Trades with qualified_confidence below this value will be skipped

@@ -16,6 +16,8 @@ import { Conditions } from './Conditions'
 import { Report } from './Report'
 import { Backtest } from './Backtest'
 import { Simulator } from './Simulator'
+import { TradingProfiles } from './TradingProfiles'
+import { BacktestHistory } from './BacktestHistory'
 import { ManualTradeDialog } from '@/components/trading/ManualTradeDialog'
 
 // Format date for tab titles
@@ -208,6 +210,18 @@ export function MainView() {
             >
               Simulator
             </TabsTrigger>
+            <TabsTrigger
+              active={activeTab === 'profiles'}
+              onClick={() => setActiveTab('profiles')}
+            >
+              Profiles
+            </TabsTrigger>
+            <TabsTrigger
+              active={activeTab === 'history'}
+              onClick={() => setActiveTab('history')}
+            >
+              History
+            </TabsTrigger>
           </TabsList>
         </Tabs>
       </div>
@@ -271,6 +285,8 @@ export function MainView() {
       {activeTab === 'reports' && <Report />}
       {activeTab === 'backtest' && <Backtest />}
       {activeTab === 'simulator' && <Simulator />}
+      {activeTab === 'profiles' && <TradingProfiles />}
+      {activeTab === 'history' && <BacktestHistory />}
 
       <ManualTradeDialog
         open={showManualTrade}

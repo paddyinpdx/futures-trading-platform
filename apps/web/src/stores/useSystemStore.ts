@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 
-type TabType = 'dashboard' | 'trades' | 'alerts' | 'levels' | 'zones' | 'conditions' | 'reports' | 'backtest' | 'simulator'
+type TabType = 'dashboard' | 'trades' | 'alerts' | 'levels' | 'zones' | 'conditions' | 'reports' | 'backtest' | 'simulator' | 'profiles' | 'history'
 
 // Get today's date in YYYY-MM-DD format (local timezone)
 const getTodayDate = (): string => {

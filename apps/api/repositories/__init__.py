@@ -13,6 +13,7 @@ Usage:
 """
 
 from .alerts import AlertRepository
+from .backtest_runs import BacktestRunRepository
 from .base import BaseRepository as BaseRepository  # Re-exported
 from .conditions import ConditionsRepository
 from .data import DataRepository
@@ -20,6 +21,7 @@ from .gaps import GapRepository
 from .levels import LevelRepository
 from .reports import ReportsRepository
 from .trades import TradeRepository
+from .trading_profiles import TradingProfileRepository
 from .zones import ZoneRepository
 
 
@@ -36,6 +38,8 @@ class Repositories:
         self._conditions = None
         self._reports = None
         self._data = None
+        self._trading_profiles = None
+        self._backtest_runs = None
 
     @property
     def levels(self) -> LevelRepository:
@@ -84,6 +88,18 @@ class Repositories:
         if self._data is None:
             self._data = DataRepository(self.db)
         return self._data
+
+    @property
+    def trading_profiles(self) -> TradingProfileRepository:
+        if self._trading_profiles is None:
+            self._trading_profiles = TradingProfileRepository(self.db)
+        return self._trading_profiles
+
+    @property
+    def backtest_runs(self) -> BacktestRunRepository:
+        if self._backtest_runs is None:
+            self._backtest_runs = BacktestRunRepository(self.db)
+        return self._backtest_runs
 
     @classmethod
     def create(cls, db) -> "Repositories":

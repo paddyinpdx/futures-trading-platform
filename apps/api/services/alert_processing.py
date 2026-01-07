@@ -23,6 +23,7 @@ from core.trade_alert_qualifier import (
 )
 from repositories.alerts import AlertRepository
 from repositories.trades import TradeRepository
+from utils.instruments import is_market_hours_for_ticker
 from utils.logger import log_debug, log_info
 from utils.price_provider import PriceProvider
 
@@ -228,8 +229,12 @@ class TradeAlertProcessingService:
                 qualification_result=qualification_result,
             )
 
-        # Check market hours
-        if not self.is_market_hours(check_time):
+        # Check market hours (ticker-aware: futures have extended hours)
+        ticker = alert.get("ticker", "")
+        check_datetime = self._get_check_datetime(alert, simulation_timestamp)
+        timezone = self.config.get("timezone", "America/Los_Angeles")
+
+        if not is_market_hours_for_ticker(ticker, check_datetime, timezone):
             return TradeAlertProcessingResult(
                 action="skip",
                 alert_id=alert_id,
@@ -241,7 +246,6 @@ class TradeAlertProcessingService:
             )
 
         # Check allowed tickers
-        ticker = alert.get("ticker", "")
         allowed = self.config.get("allowed_tickers", [])
         if allowed and ticker not in allowed:
             return TradeAlertProcessingResult(
@@ -347,6 +351,24 @@ class TradeAlertProcessingService:
                 pass
         elif simulation_timestamp:
             return simulation_timestamp.time()
+        return None
+
+    def _get_check_datetime(
+        self, alert: dict, simulation_timestamp: datetime = None
+    ) -> Optional[datetime]:
+        """Extract full datetime for market hours check (includes weekday info)."""
+        if alert.get("timestamp"):
+            from dateutil import parser as dt_parser
+
+            try:
+                ts = dt_parser.parse(alert["timestamp"])
+                if ts.tzinfo is None:
+                    ts = self.tz.localize(ts)
+                return ts.astimezone(self.tz)
+            except Exception:
+                pass
+        elif simulation_timestamp:
+            return simulation_timestamp
         return None
 
     async def _qualify_alert(

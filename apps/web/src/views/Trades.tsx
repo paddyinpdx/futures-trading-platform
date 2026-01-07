@@ -156,7 +156,10 @@ export function Trades() {
     }
 
     return trades.map((trade) => {
-      const direction = trade.option_type.toLowerCase() === 'call' ? 'bullish' : 'bearish'
+      const isOption = trade.instrument_type === 'option' || !trade.instrument_type
+      const direction = isOption && trade.option_type
+        ? (trade.option_type.toLowerCase() === 'call' ? 'bullish' : 'bearish')
+        : trade.direction
       const isOpen = !trade.closed_at
       const isSelected = selectedTrade?.id === trade.id
 
@@ -175,9 +178,15 @@ export function Trades() {
                 <div>
                   <div className="font-semibold">
                     {trade.ticker}{' '}
-                    <span className={trade.option_type.toLowerCase() === 'put' ? 'text-red-500' : 'text-green-500'}>
-                      {trade.option_type.toUpperCase()}
-                    </span>
+                    {isOption && trade.option_type ? (
+                      <span className={trade.option_type.toLowerCase() === 'put' ? 'text-red-500' : 'text-green-500'}>
+                        {trade.option_type.toUpperCase()}
+                      </span>
+                    ) : (
+                      <span className={direction === 'bullish' ? 'text-green-500' : 'text-red-500'}>
+                        {direction === 'bullish' ? 'LONG' : 'SHORT'}
+                      </span>
+                    )}
                   </div>
                   <div className="text-xs text-muted-foreground">
                     {trade.closed_at ? (
@@ -321,7 +330,7 @@ export function Trades() {
                       </Badge>
                     )}
                     <DirectionBadge
-                      direction={selectedTrade.option_type.toLowerCase() === 'call' ? 'bullish' : 'bearish'}
+                      direction={selectedTrade.option_type?.toLowerCase() === 'call' ? 'bullish' : (selectedTrade.option_type?.toLowerCase() === 'put' ? 'bearish' : selectedTrade.direction)}
                     />
                   </div>
                 </div>
@@ -440,7 +449,7 @@ export function Trades() {
                       <div className="text-muted-foreground">Direction</div>
                       <div className="font-medium">
                         <DirectionBadge
-                          direction={selectedTrade.option_type.toLowerCase() === 'call' ? 'bullish' : 'bearish'}
+                          direction={selectedTrade.option_type?.toLowerCase() === 'call' ? 'bullish' : (selectedTrade.option_type?.toLowerCase() === 'put' ? 'bearish' : selectedTrade.direction)}
                         />
                       </div>
                     </div>
@@ -457,29 +466,39 @@ export function Trades() {
                     </div>
                     <div>
                       <div className="text-muted-foreground">Type</div>
-                      <div className={`font-medium ${selectedTrade.option_type.toLowerCase() === 'put' ? 'text-red-500' : 'text-green-500'}`}>
-                        {selectedTrade.option_type.toUpperCase()}
+                      {selectedTrade.option_type ? (
+                        <div className={`font-medium ${selectedTrade.option_type.toLowerCase() === 'put' ? 'text-red-500' : 'text-green-500'}`}>
+                          {selectedTrade.option_type.toUpperCase()}
+                        </div>
+                      ) : (
+                        <div className={`font-medium ${selectedTrade.direction === 'bullish' ? 'text-green-500' : 'text-red-500'}`}>
+                          {selectedTrade.direction === 'bullish' ? 'LONG' : 'SHORT'}
+                        </div>
+                      )}
+                    </div>
+                    {selectedTrade.strike && (
+                      <div>
+                        <div className="text-muted-foreground">Strike</div>
+                        <div className="font-medium">${formatPrice(selectedTrade.strike)}</div>
                       </div>
-                    </div>
+                    )}
                     <div>
-                      <div className="text-muted-foreground">Strike</div>
-                      <div className="font-medium">${formatPrice(selectedTrade.strike)}</div>
-                    </div>
-                    <div>
-                      <div className="text-muted-foreground">Underlying Price</div>
+                      <div className="text-muted-foreground">{selectedTrade.option_type ? 'Underlying Price' : 'Entry Price'}</div>
                       <div className="font-medium">${formatPrice(selectedTrade.entry_price)}</div>
                     </div>
-                    <div>
-                      <div className="text-muted-foreground flex items-center">
-                        Option Price
-                        <PriceSourceTooltip
-                          source={selectedTrade.entry_quote_source}
-                          price={selectedTrade.entry_option_price}
-                          label="Entry"
-                        />
+                    {selectedTrade.entry_option_price && (
+                      <div>
+                        <div className="text-muted-foreground flex items-center">
+                          Option Price
+                          <PriceSourceTooltip
+                            source={selectedTrade.entry_quote_source}
+                            price={selectedTrade.entry_option_price ?? 0}
+                            label="Entry"
+                          />
+                        </div>
+                        <div className="font-medium">${formatPrice(selectedTrade.entry_option_price)}</div>
                       </div>
-                      <div className="font-medium">${formatPrice(selectedTrade.entry_option_price)}</div>
-                    </div>
+                    )}
                     <div>
                       <div className="text-muted-foreground">Time</div>
                       <div className="font-medium">{formatDateTime(selectedTrade.opened_at)}</div>
@@ -705,7 +724,7 @@ export function Trades() {
           open={showCloseConfirm}
           onOpenChange={setShowCloseConfirm}
           title="Close Position"
-          description={`Are you sure you want to close this ${selectedTrade.option_type.toUpperCase()} position? Current P&L: ${
+          description={`Are you sure you want to close this ${selectedTrade.ticker} ${selectedTrade.option_type ? selectedTrade.option_type.toUpperCase() : (selectedTrade.direction === 'bullish' ? 'LONG' : 'SHORT')} position? Current P&L: ${
             selectedTrade.pnl_pct > 0 ? '+' : ''
           }${selectedTrade.pnl_pct.toFixed(1)}%`}
           confirmText="Close Position"
