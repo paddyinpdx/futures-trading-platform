@@ -109,7 +109,7 @@ export function MainView() {
       spx_stop_loss: order.spx_stop_loss,
       spx_profit_target: order.spx_profit_target,
       spx_breakeven_price: order.spx_breakeven_price,
-      schwab_account: order.schwab_account,
+      trading_account: order.trading_account,
     })
     setShowManualTrade(true)
   }

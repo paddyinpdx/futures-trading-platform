@@ -143,12 +143,14 @@ class TestHistoricalTimeContextLevels:
         assert context_with_levels.get_level("SPY", "5m8EMA") is None
 
     def test_get_levels_dict(self, context_with_levels):
-        """get_levels() returns dict of all levels at current_time."""
+        """get_levels() returns dict of all levels at current_time with metadata."""
         tz = pytz.timezone("America/Los_Angeles")
         context_with_levels.current_time = tz.localize(datetime(2026, 1, 5, 7, 30, 0))
         levels = context_with_levels.get_levels("SPX")
-        assert levels["5m8EMA"] == 6905.0
-        assert levels["5m21EMA"] == 6890.0
+        # New format returns dict with price, display_name, created_at, ticker
+        assert levels["5m8EMA"]["price"] == 6905.0
+        assert levels["5m8EMA"]["ticker"] == "SPX"
+        assert levels["5m21EMA"]["price"] == 6890.0
 
 
 class TestHistoricalTimeContextZones:

@@ -23,11 +23,11 @@ async def db_with_closed_trades(db):
     await db.execute(
         """
         INSERT INTO trades (
-            id, ticker, schwab_account, direction, option_type, strike,
+            id, ticker, trading_account, direction, option_type, strike,
             entry_price, entry_option_price, exit_price, exit_option_price,
             status, opened_at, closed_at, option_pnl_pct, option_pnl_dollars, exit_reason
         )
-        VALUES ($1, 'SPX', 'Demo', 'bullish', 'call', 6000.00,
+        VALUES ($1, 'SPX', 'Test', 'bullish', 'call', 6000.00,
                 5995.00, 3.00, 6010.00, 4.50,
                 'closed', NOW(), NOW(), 50.0, 150.0, 'target')
     """,
@@ -38,11 +38,11 @@ async def db_with_closed_trades(db):
     await db.execute(
         """
         INSERT INTO trades (
-            id, ticker, schwab_account, direction, option_type, strike,
+            id, ticker, trading_account, direction, option_type, strike,
             entry_price, entry_option_price, exit_price, exit_option_price,
             status, opened_at, closed_at, option_pnl_pct, option_pnl_dollars, exit_reason
         )
-        VALUES ($1, 'SPX', 'Demo', 'bearish', 'put', 6050.00,
+        VALUES ($1, 'SPX', 'Test', 'bearish', 'put', 6050.00,
                 6055.00, 2.50, 6000.00, 1.50,
                 'closed', NOW(), NOW(), -40.0, -100.0, 'stop_loss')
     """,
@@ -53,11 +53,11 @@ async def db_with_closed_trades(db):
     await db.execute(
         """
         INSERT INTO trades (
-            id, ticker, schwab_account, direction, option_type, strike,
+            id, ticker, trading_account, direction, option_type, strike,
             entry_price, entry_option_price, exit_price, exit_option_price,
             status, opened_at, closed_at, option_pnl_pct, option_pnl_dollars, exit_reason
         )
-        VALUES ($1, 'SPX', 'Demo', 'bullish', 'call', 6020.00,
+        VALUES ($1, 'SPX', 'Test', 'bullish', 'call', 6020.00,
                 6018.00, 3.00, 6020.00, 3.05,
                 'closed', NOW(), NOW(), 1.7, 5.0, 'breakeven')
     """,

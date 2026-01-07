@@ -42,7 +42,7 @@ def base_config():
         "live_trading": False,
         "accounts": [
             {
-                "name": "Demo",
+                "name": "Test",
                 "type": "demo",
                 "account_hash": None,
                 "default_ticker": "SPX",
@@ -56,7 +56,7 @@ def base_config():
                 "enabled": True,
             },
         ],
-        "active_account": "Demo",
+        "active_account": "Test",
         "trade_alert_qualification": {
             "enabled": True,
             "rules": [],
@@ -501,7 +501,7 @@ class TestOpenTradeBacktestBehavior:
         assert trade_data["price_source"] == "backtest"
 
 
-class TestOpenTradeDemoAccountSafety:
+class TestOpenTradeTestAccountSafety:
     """Tests for demo account safety in open_trade()."""
 
     @pytest.mark.asyncio
@@ -515,7 +515,7 @@ class TestOpenTradeDemoAccountSafety:
         mock_alert_service,
         mock_monitoring_service,
     ):
-        """Demo accounts should NEVER place real orders even if live_trading=True."""
+        """Test accounts should NEVER place real orders even if live_trading=True."""
         config = base_config.copy()
         config["live_trading"] = True
 
@@ -530,7 +530,7 @@ class TestOpenTradeDemoAccountSafety:
             mock_pricing_service,
             mock_alert_service,
             mock_monitoring_service,
-            schwab_clients={"Demo": mock_schwab},
+            schwab_clients={"Test": mock_schwab},
         )
 
         created_trade = {"id": uuid4(), "status": "open", "live": False}
@@ -540,7 +540,7 @@ class TestOpenTradeDemoAccountSafety:
             await manager.open_trade(
                 alert_id=uuid4(),
                 alert={"ticker": "SPX", "direction": "bullish", "price": 6000.0},
-                account_name="Demo",
+                account_name="Test",
             )
 
         mock_schwab.place_option_order.assert_not_called()

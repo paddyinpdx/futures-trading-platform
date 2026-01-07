@@ -28,7 +28,7 @@ class Trade:
     ticker: str
     direction: str  # "bullish" or "bearish" (or "long"/"short")
     entry_price: Decimal
-    schwab_account: str
+    trading_account: str
 
     # Instrument type discriminator
     instrument_type: str = "option"  # "option", "future", "stock"
@@ -228,7 +228,7 @@ class Trade:
             ticker=data["ticker"],
             direction=data["direction"],
             entry_price=Decimal(str(data["entry_price"])),
-            schwab_account=data["schwab_account"],
+            trading_account=data["trading_account"],
             # Instrument type fields
             instrument_type=data.get("instrument_type", "option"),
             contract_multiplier=data.get("contract_multiplier", 100),
@@ -310,7 +310,7 @@ class Trade:
             "ticker": self.ticker,
             "direction": self.direction,
             "entry_price": float(self.entry_price),
-            "schwab_account": self.schwab_account,
+            "trading_account": self.trading_account,
             # Instrument type fields
             "instrument_type": self.instrument_type,
             "contract_multiplier": self.contract_multiplier,

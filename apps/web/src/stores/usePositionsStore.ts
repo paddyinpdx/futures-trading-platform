@@ -12,7 +12,7 @@ export interface PendingOrder {
   strike: number
   limit_price: number
   entry_price_mode: string
-  schwab_account?: string
+  trading_account?: string
   target_mode?: string
   spx_profit_target?: number
   spx_stop_loss?: number

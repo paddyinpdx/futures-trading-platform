@@ -63,7 +63,7 @@ async def get_open_positions(
         instrument_type = trade.get("instrument_type", "option")
 
         # Get Schwab client for this trade's account
-        trade_client = engine.schwab_clients.get(trade.get("schwab_account"))
+        trade_client = engine.schwab_clients.get(trade.get("trading_account"))
 
         # Track when the price was updated
         price_updated_at = None
@@ -330,7 +330,7 @@ async def get_positions_summary(
                 current_option = entry_option
             else:
                 # Get the Schwab client for this trade's account
-                account_name = trade.get("schwab_account", "Demo")
+                account_name = trade["trading_account"]
                 trade_client = schwab_clients.get(account_name)
 
                 try:

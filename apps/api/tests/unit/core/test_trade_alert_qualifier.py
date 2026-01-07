@@ -58,7 +58,7 @@ def base_config():
         "fvg": {"in_zone_bonus": 10},
         "conditions": {
             "min_volatility_percentile": 25,
-            "block_freight_train": True,
+            "freight_train_penalty": -25,
             "opinion_boost": {"prime": 20, "developing": 10, "weak": -15},
             "overextension_boost": {"extreme": 15, "high": 10},
             "deceleration_boost": 10,
@@ -528,10 +528,13 @@ class TestHardRejections:
         # prior_rth_high is at 6050, price at 6049 is within 2 pts
         price = 6049.0
 
-        result = qualifier._check_hard_rejections(alert, sample_levels, price, qualifier.config)
+        reason, level = qualifier._check_hard_rejections(
+            alert, sample_levels, price, qualifier.config
+        )
 
-        assert result is not None
-        assert "bullish_at_resistance" in result
+        assert reason is not None
+        assert "bullish_at_resistance" in reason
+        assert level == "prior_rth_high"
 
     def test_bullish_with_room_not_rejected(self, qualifier, sample_levels):
         """Bullish with room to resistance should not be rejected."""
@@ -539,9 +542,12 @@ class TestHardRejections:
         # prior_rth_high is at 6050, price at 6000 has 50 pts room
         price = 6000.0
 
-        result = qualifier._check_hard_rejections(alert, sample_levels, price, qualifier.config)
+        reason, level = qualifier._check_hard_rejections(
+            alert, sample_levels, price, qualifier.config
+        )
 
-        assert result is None
+        assert reason is None
+        assert level is None
 
     def test_bearish_at_support_rejected(self, qualifier, sample_levels):
         """Bearish very close to support should be rejected."""
@@ -549,19 +555,25 @@ class TestHardRejections:
         # prior_rth_low is at 5950, price at 5951 is within 2 pts
         price = 5951.0
 
-        result = qualifier._check_hard_rejections(alert, sample_levels, price, qualifier.config)
+        reason, level = qualifier._check_hard_rejections(
+            alert, sample_levels, price, qualifier.config
+        )
 
-        assert result is not None
-        assert "bearish_at_support" in result
+        assert reason is not None
+        assert "bearish_at_support" in reason
+        assert level == "prior_rth_low"
 
     def test_bearish_with_room_not_rejected(self, qualifier, sample_levels):
         """Bearish with room to support should not be rejected."""
         alert = {"direction": "bearish"}
         price = 6000.0  # 50 pts above prior_rth_low
 
-        result = qualifier._check_hard_rejections(alert, sample_levels, price, qualifier.config)
+        reason, level = qualifier._check_hard_rejections(
+            alert, sample_levels, price, qualifier.config
+        )
 
-        assert result is None
+        assert reason is None
+        assert level is None
 
 
 class TestMarketConditions:
@@ -579,29 +591,76 @@ class TestMarketConditions:
         assert result.action == "skip"
         assert "low_volatility" in str(result.tags) or "volatility" in result.skip_reason
 
-    def test_freight_train_blocks_bullish(self, qualifier, sample_levels):
-        """Bullish into bear acceleration should be blocked."""
+    def test_freight_train_penalizes_bullish(self, qualifier, sample_levels):
+        """Bullish into bear acceleration should apply penalty."""
         alert = {"direction": "bullish", "confidence": 75}
         market_conditions = {"momentum_state": "BearAccel", "volatility_percentile": 50}
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
         result = qualifier.process(
-            alert, sample_levels, 6000.0, market_conditions=market_conditions
+            alert, sample_levels, 6000.0, market_conditions=market_conditions, alert_time=alert_time
         )
 
-        assert result.action == "skip"
-        assert "freight_train" in result.skip_reason
+        # Should apply penalty (not block), trade may still proceed
+        assert "freight_train" in str(result.tags).lower()
+        # Default penalty is -25
+        assert "freight_train:BearAccel:-25" in result.tags
 
-    def test_freight_train_blocks_bearish(self, qualifier, sample_levels):
-        """Bearish into bull acceleration should be blocked."""
+    def test_freight_train_penalizes_bearish(self, qualifier, sample_levels):
+        """Bearish into bull acceleration should apply penalty."""
         alert = {"direction": "bearish", "confidence": 75}
         market_conditions = {"momentum_state": "BullAccel", "volatility_percentile": 50}
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
         result = qualifier.process(
-            alert, sample_levels, 6000.0, market_conditions=market_conditions
+            alert, sample_levels, 6000.0, market_conditions=market_conditions, alert_time=alert_time
         )
 
-        assert result.action == "skip"
-        assert "freight_train" in result.skip_reason
+        # Should apply penalty (not block), trade may still proceed
+        assert "freight_train" in str(result.tags).lower()
+        assert "freight_train:BullAccel:-25" in result.tags
+
+    def test_freight_train_penalty_configurable(self, sample_levels):
+        """Freight train penalty should be configurable."""
+        config = {
+            "min_confidence": 65,
+            "stop_loss_pct": 30,
+            "profit_target_pct": 50,
+            "conditions": {
+                "freight_train_penalty": -15,  # Custom penalty
+                "min_volatility_percentile": 25,
+            },
+        }
+        tz = pytz.timezone("America/Los_Angeles")
+        qualifier = TradeAlertQualifier(config, tz)
+
+        alert = {"direction": "bullish", "confidence": 75}
+        market_conditions = {"momentum_state": "BearAccel", "volatility_percentile": 50}
+        alert_time = tz.localize(datetime(2026, 1, 6, 8, 0))
+
+        result = qualifier.process(
+            alert, {}, 6000.0, market_conditions=market_conditions, alert_time=alert_time
+        )
+
+        # Should use custom penalty value
+        assert "freight_train:BearAccel:-15" in result.tags
+
+    def test_freight_train_pass_no_penalty(self, qualifier, sample_levels):
+        """Aligned momentum state should pass without penalty."""
+        alert = {"direction": "bullish", "confidence": 75}
+        # BullAccel aligns with bullish direction
+        market_conditions = {"momentum_state": "BullAccel", "volatility_percentile": 50}
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
+
+        result = qualifier.process(
+            alert, sample_levels, 6000.0, market_conditions=market_conditions, alert_time=alert_time
+        )
+
+        # Should not have freight_train penalty
+        assert "freight_train" not in str(result.tags).lower()
 
     def test_prime_conditions_boost_confidence(self, qualifier, sample_levels):
         """Prime opinion score should boost confidence."""

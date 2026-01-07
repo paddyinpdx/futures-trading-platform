@@ -599,7 +599,7 @@ async def close_trade_manually(
                     simulation_timestamp=datetime.now(engine.tz),
                 )
             else:
-                trade_client = engine.schwab_clients.get(trade.get("schwab_account"))
+                trade_client = engine.schwab_clients.get(trade.get("trading_account"))
                 exit_quote = await engine._get_option_quote(
                     current_price,
                     trade["strike"],
@@ -659,7 +659,7 @@ async def close_all_trades_manually(
     closed_trades = []
 
     for trade in trades:
-        trade_client = engine.schwab_clients.get(trade.get("schwab_account"))
+        trade_client = engine.schwab_clients.get(trade.get("trading_account"))
 
         # Get exit quote with appropriate parameters based on trade type
         try:

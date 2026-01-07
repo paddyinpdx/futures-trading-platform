@@ -56,24 +56,24 @@ class TradingConfig:
             config_dict: Trading configuration from trading.yml
         """
         self.accounts: Dict[str, AccountConfig] = {}
-        self.active_account_name: str = config_dict.get("active_account", "Demo")
         self.ticker_config: dict = config_dict.get("ticker_config", {})
         self.allowed_tickers: List[str] = config_dict.get("allowed_tickers", ["SPX"])
 
-        # Parse accounts section
+        # Parse accounts section - accounts MUST be explicitly configured
         accounts_list = config_dict.get("accounts", [])
         if not accounts_list:
-            # Backward compatibility: create default Demo account if no accounts defined
-            logger.warning("No accounts configured, creating default Demo account")
-            accounts_list = [
-                {
-                    "name": "Demo",
-                    "type": "demo",
-                    "account_hash": None,
-                    "default_ticker": "SPX",
-                    "enabled": True,
-                }
-            ]
+            raise ValueError(
+                "No accounts configured in trading.yml. "
+                "Add an 'accounts' section with at least one account."
+            )
+
+        # active_account MUST be explicitly configured
+        if "active_account" not in config_dict:
+            raise ValueError(
+                "No active_account configured in trading.yml. "
+                "Set 'active_account' to one of your configured account names."
+            )
+        self.active_account_name: str = config_dict["active_account"]
 
         for acc in accounts_list:
             account = AccountConfig(

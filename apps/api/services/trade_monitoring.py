@@ -100,6 +100,12 @@ class TradeMonitoringService:
         # Parse times
         self.market_close = self._parse_time(config.get("market_close", "13:00"))
 
+        # EOD risk close config - close near-OTM options before market close
+        eod_config = config.get("eod_risk_close", {})
+        self.eod_risk_enabled = eod_config.get("enabled", True)
+        self.eod_risk_minutes = eod_config.get("minutes_before_close", 1)
+        self.eod_risk_min_itm = eod_config.get("min_itm_points", 5.0)
+
         log_info("TradeMonitoringService initialized")
 
     def _parse_time(self, time_str: str) -> time:
@@ -208,11 +214,105 @@ class TradeMonitoringService:
         current_time = self._current_time()
         now = self._now()
 
+        # Use simulation timestamp for time-based decisions in backtesting
+        check_time = simulation_timestamp if simulation_timestamp else now
+        check_time_of_day = check_time.time() if hasattr(check_time, "time") else current_time
+
+        # Determine the date for market close calculation
+        check_date = check_time.date() if hasattr(check_time, "date") else date.today()
+
         # Calculate minutes to close for time decay
-        market_close_dt = datetime.combine(date.today(), self.market_close)
+        market_close_dt = datetime.combine(check_date, self.market_close)
         market_close_dt = self.tz.localize(market_close_dt)
-        minutes_to_close = (market_close_dt - now).total_seconds() / 60
+        minutes_to_close = (market_close_dt - check_time).total_seconds() / 60
         scale_out_pct = self.config.get("scale_out_pct", 100)
+
+        # =====================================================================
+        # SETTLEMENT: Close all trades at/after market close
+        # =====================================================================
+        if check_time_of_day >= self.market_close:
+            log_info(
+                f"Settlement time reached ({check_time_of_day}), closing all {len(open_trades)} open trades"
+            )
+            for trade in open_trades:
+                # Get exit quote using same pattern as regular exit checks
+                if trade.get("instrument_type", "option") == "option":
+                    strike = Decimal(str(trade["strike"]))
+                    option_type = trade["option_type"]
+                    trade_client = self.schwab_clients.get(trade.get("trading_account"))
+                    quote = await self.pricing_service.get_option_quote(
+                        Decimal(str(current_price)),
+                        strike,
+                        option_type,
+                        current_time,
+                        trade.get("option_symbol"),
+                        trade_client,
+                        simulation_timestamp,
+                    )
+                else:
+                    quote = None  # Futures/stocks don't need option quote
+
+                result.exits.append(
+                    TradeExitDecision(
+                        trade_id=trade["id"],
+                        trade=dict(trade),
+                        reason="settlement",
+                        exit_quote=quote,
+                        exit_underlying=Decimal(str(current_price)),
+                    )
+                )
+            return result  # All trades settled, no need for further checks
+
+        # =====================================================================
+        # EOD RISK CLOSE: Close near-OTM options before market close
+        # =====================================================================
+        if self.eod_risk_enabled and minutes_to_close <= self.eod_risk_minutes:
+            eod_closed_ids = set()
+            for trade in open_trades:
+                # Only applies to options
+                if trade.get("instrument_type", "option") != "option":
+                    continue
+
+                strike = float(trade["strike"])
+                opt_type = trade["option_type"]
+
+                # Calculate ITM amount
+                if opt_type == "call":
+                    itm_amount = current_price - strike
+                else:
+                    itm_amount = strike - current_price
+
+                # Close if not sufficiently ITM
+                if itm_amount < self.eod_risk_min_itm:
+                    trade_client = self.schwab_clients.get(trade.get("trading_account"))
+                    quote = await self.pricing_service.get_option_quote(
+                        Decimal(str(current_price)),
+                        Decimal(str(strike)),
+                        opt_type,
+                        current_time,
+                        trade.get("option_symbol"),
+                        trade_client,
+                        simulation_timestamp,
+                    )
+                    result.exits.append(
+                        TradeExitDecision(
+                            trade_id=trade["id"],
+                            trade=dict(trade),
+                            reason="eod_risk",
+                            exit_quote=quote,
+                            exit_underlying=Decimal(str(current_price)),
+                        )
+                    )
+                    eod_closed_ids.add(trade["id"])
+                    log_info(
+                        f"EOD risk close: {opt_type.upper()} {strike} "
+                        f"(ITM={itm_amount:.1f}, min={self.eod_risk_min_itm})"
+                    )
+
+            # Remove EOD-closed trades from further processing
+            open_trades = [t for t in open_trades if t["id"] not in eod_closed_ids]
+            if not open_trades:
+                return result
 
         for trade in open_trades:
             breakeven_triggered = trade.get("breakeven_triggered", False)
@@ -233,7 +333,7 @@ class TradeMonitoringService:
                 strike = Decimal(str(trade["strike"]))
                 option_type = trade["option_type"]
 
-                trade_client = self.schwab_clients.get(trade.get("schwab_account"))
+                trade_client = self.schwab_clients.get(trade.get("trading_account"))
                 quote = await self.pricing_service.get_option_quote(
                     Decimal(str(current_price)),
                     strike,

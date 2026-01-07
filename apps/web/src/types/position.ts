@@ -25,7 +25,7 @@ export interface Position {
   opened_at: string
   closed_at?: string
   ticker: string
-  schwab_account: string
+  trading_account: string
   direction: 'bullish' | 'bearish'
   // Instrument type: 'option' for SPX/SPY, 'future' for MES1/MNQ1, 'stock' for future equities
   instrument_type: 'option' | 'future' | 'stock'

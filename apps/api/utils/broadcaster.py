@@ -212,7 +212,7 @@ async def broadcast_positions_snapshot(db_pool, trading_engine) -> None:
             strike = Decimal(str(trade["strike"]))
             option_type = trade["option_type"]
 
-            trade_client = trading_engine.schwab_clients.get(trade.get("schwab_account"))
+            trade_client = trading_engine.schwab_clients.get(trade.get("trading_account"))
             price_updated_at = None
             quote = None
 
@@ -265,7 +265,7 @@ async def broadcast_positions_snapshot(db_pool, trading_engine) -> None:
                     "opened_at": trade["opened_at"].isoformat(),
                     "price_updated_at": price_updated_at.isoformat() if price_updated_at else None,
                     "ticker": trade.get("ticker", "SPX"),
-                    "schwab_account": trade.get("schwab_account", "Demo"),
+                    "trading_account": trade["trading_account"],
                     "direction": trade.get(
                         "direction", "bullish" if trade["option_type"] == "call" else "bearish"
                     ),
@@ -345,7 +345,7 @@ async def broadcast_positions_snapshot(db_pool, trading_engine) -> None:
                     "strike": float(order["strike"]) if order.get("strike") else 0,
                     "limit_price": float(order["limit_price"]) if order.get("limit_price") else 0,
                     "entry_price_mode": order.get("entry_price_mode", "limit_spx"),
-                    "schwab_account": order.get("schwab_account", "Demo"),
+                    "trading_account": order["trading_account"],
                     "target_mode": order.get("target_mode"),
                     "spx_profit_target": float(order["spx_profit_target"])
                     if order.get("spx_profit_target")

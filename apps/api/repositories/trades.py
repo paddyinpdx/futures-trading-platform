@@ -80,7 +80,7 @@ class TradeRepository(BaseRepository):
         """
         query = """
             SELECT
-                t.id, t.opened_at, t.closed_at, t.ticker, t.schwab_account, t.direction, t.option_type,
+                t.id, t.opened_at, t.closed_at, t.ticker, t.trading_account, t.direction, t.option_type,
                 t.strike, t.entry_price, t.exit_price, t.entry_option_price, t.exit_option_price,
                 t.entry_delta, t.entry_iv, t.entry_gamma, t.exit_iv, t.exit_gamma,
                 t.option_pnl_pct, t.option_pnl_dollars, t.exit_reason, t.management_mode,
@@ -114,7 +114,7 @@ class TradeRepository(BaseRepository):
         """
         query = """
             SELECT
-                t.id, t.opened_at, t.closed_at, t.ticker, t.schwab_account, t.direction, t.option_type,
+                t.id, t.opened_at, t.closed_at, t.ticker, t.trading_account, t.direction, t.option_type,
                 t.strike, t.entry_price, t.exit_price, t.entry_option_price, t.exit_option_price,
                 t.entry_delta, t.entry_iv, t.entry_gamma, t.exit_iv, t.exit_gamma,
                 t.option_pnl_pct, t.option_pnl_dollars, t.exit_reason, t.management_mode,
@@ -323,7 +323,6 @@ class TradeRepository(BaseRepository):
         ticker: str = None,
         include_live: bool = True,
         account_name: str = None,
-        include_backtest: bool = False,
     ) -> List[dict]:
         """
         Get open trades with optional ticker and account filter.
@@ -333,8 +332,6 @@ class TradeRepository(BaseRepository):
             include_live: If True (default), returns all open trades.
                           If False, excludes live trades (for price-based monitoring).
             account_name: Optional account filter (e.g., "Brokerage" for specific account)
-            include_backtest: If False (default), excludes backtest trades (schwab_account='Backtest').
-                              Set to True when querying specifically for backtest runs.
 
         Returns:
             List of open trade dicts with confidence info
@@ -355,12 +352,8 @@ class TradeRepository(BaseRepository):
         if not include_live:
             base_query += " AND t.live = FALSE"
 
-        # Exclude backtest trades by default (they shouldn't appear in Dashboard)
-        if not include_backtest:
-            base_query += " AND t.schwab_account != 'Backtest'"
-
         if account_name:
-            base_query += f" AND t.schwab_account = ${param_idx}"
+            base_query += f" AND t.trading_account = ${param_idx}"
             params.append(account_name)
             param_idx += 1
 
@@ -499,7 +492,7 @@ class TradeRepository(BaseRepository):
             trade = await self.fetchrow(
                 """
                 UPDATE trades SET
-                    ticker = $1, schwab_account = $2, direction = $3, entry_price = $4,
+                    ticker = $1, trading_account = $2, direction = $3, entry_price = $4,
                     manual = $5, option_type = $6, strike = $7, entry_option_price = $8,
                     entry_delta = $9, entry_time_value = $10, entry_iv = $11, entry_gamma = $12,
                     profit_target_pct = $13, stop_loss_pct = $14, management_mode = $15,
@@ -520,7 +513,7 @@ class TradeRepository(BaseRepository):
                 RETURNING *
                 """,
                 trade_data.get("ticker"),
-                trade_data.get("schwab_account"),
+                trade_data.get("trading_account"),
                 trade_data.get("direction"),
                 trade_data.get("entry_price"),
                 trade_data.get("manual", False),
@@ -564,7 +557,7 @@ class TradeRepository(BaseRepository):
 
         Args:
             trade_data: Dict with trade fields:
-                - ticker, schwab_account, direction, entry_price
+                - ticker, trading_account, direction, entry_price
                 - instrument_type (option, future, stock), contract_multiplier
                 - option_type, strike, entry_option_price, entry_delta (nullable for non-options)
                 - profit_target_pct, stop_loss_pct, management_mode
@@ -582,7 +575,7 @@ class TradeRepository(BaseRepository):
         trade = await self.fetchrow(
             """
             INSERT INTO trades (
-                ticker, schwab_account, direction, entry_price,
+                ticker, trading_account, direction, entry_price,
                 instrument_type, contract_multiplier,
                 trade_alert_confidence_id, manual, option_type, strike, entry_option_price,
                 entry_delta, entry_time_value, entry_iv, entry_gamma,
@@ -604,7 +597,7 @@ class TradeRepository(BaseRepository):
             ) RETURNING *
         """,
             trade_data.get("ticker"),
-            trade_data.get("schwab_account"),
+            trade_data.get("trading_account"),
             trade_data.get("direction"),
             trade_data.get("entry_price"),
             trade_data.get("instrument_type", "option"),
@@ -650,7 +643,7 @@ class TradeRepository(BaseRepository):
                 - instrument_type, contract_multiplier
                 - option_type (nullable for non-options)
                 - entry_price (limit price), entry_price_mode, limit_price
-                - schwab_account, target_mode, breakeven_mode
+                - trading_account, target_mode, breakeven_mode
                 - And optional: spx_profit_target, spx_stop_loss, spx_breakeven_price
 
         Returns:
@@ -663,7 +656,7 @@ class TradeRepository(BaseRepository):
                 instrument_type, contract_multiplier, option_type,
                 entry_price, strike, entry_option_price,
                 status, entry_price_mode, limit_price,
-                schwab_account, target_mode, breakeven_mode,
+                trading_account, target_mode, breakeven_mode,
                 spx_profit_target, spx_stop_loss, spx_breakeven_price,
                 profit_target_pct, stop_loss_pct
             ) VALUES (
@@ -687,7 +680,7 @@ class TradeRepository(BaseRepository):
             trade_data.get("entry_option_price"),  # None for futures/stocks
             trade_data.get("entry_price_mode", "limit"),
             trade_data.get("limit_price"),
-            trade_data.get("schwab_account"),
+            trade_data.get("trading_account"),
             trade_data.get("target_mode"),
             trade_data.get("breakeven_mode"),
             trade_data.get("spx_profit_target"),

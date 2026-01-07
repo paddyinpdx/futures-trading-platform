@@ -104,7 +104,7 @@ def transform_base_trade_fields(trade: dict) -> dict:
         "id": str(trade["id"]),
         "opened_at": trade["opened_at"].isoformat(),
         "ticker": trade.get("ticker", "SPX"),
-        "schwab_account": trade.get("schwab_account", "Demo"),
+        "trading_account": trade["trading_account"],
         "direction": get_direction(trade),
         # Option-specific fields (None for futures)
         "option_type": trade.get("option_type"),

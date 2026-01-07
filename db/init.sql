@@ -2,6 +2,22 @@
 -- PostgreSQL database dump
 --
 
+-- ============================================================================
+-- WARNING: DO NOT MODIFY THIS FILE!
+-- ============================================================================
+-- This is the BASE SCHEMA against which migrations are applied.
+-- Migrations in db/migrations/ expect this exact schema as their starting point.
+--
+-- To change the schema:
+--   1. Create a new migration file in db/migrations/ (e.g., 024_your_change.sql)
+--   2. The migration will be applied on top of this base schema
+--
+-- If you modify this file, migrations may fail because they expect the
+-- original column names, types, and structure.
+--
+-- After migrations are applied, db/schema.sql reflects the CURRENT state.
+-- ============================================================================
+
 \restrict 20ej4FUIBoNroh9IzrA4x7SOtwveRXQtcRYVcLgldYgS4SagwKNh2fRTqwb1cfd
 
 -- Dumped from database version 16.11

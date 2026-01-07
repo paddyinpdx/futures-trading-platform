@@ -207,16 +207,12 @@ export function Trades() {
                     LIVE
                   </Badge>
                 )}
-                {trade.is_live && trade.schwab_account && (
+                {trade.is_live && trade.trading_account && (
                   <Badge
                     variant="default"
-                    className={
-                      trade.schwab_account === 'Demo'
-                        ? 'bg-yellow-500/20 text-yellow-600 border-yellow-500/30'
-                        : 'bg-blue-500/20 text-blue-600 border-blue-500/30'
-                    }
+                    className="bg-blue-500/20 text-blue-600 border-blue-500/30"
                   >
-                    {trade.schwab_account}
+                    {trade.trading_account}
                   </Badge>
                 )}
                 {isOpen && (
@@ -302,16 +298,12 @@ export function Trades() {
                         LIVE
                       </Badge>
                     )}
-                    {selectedTrade.is_live && selectedTrade.schwab_account && (
+                    {selectedTrade.is_live && selectedTrade.trading_account && (
                       <Badge
                         variant="default"
-                        className={
-                          selectedTrade.schwab_account === 'Demo'
-                            ? 'bg-yellow-500/20 text-yellow-600 border-yellow-500/30'
-                            : 'bg-blue-500/20 text-blue-600 border-blue-500/30'
-                        }
+                        className="bg-blue-500/20 text-blue-600 border-blue-500/30"
                       >
-                        {selectedTrade.schwab_account}
+                        {selectedTrade.trading_account}
                       </Badge>
                     )}
                     {!selectedTrade.closed_at && (

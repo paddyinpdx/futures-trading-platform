@@ -20,16 +20,16 @@ async def get_accounts(engine=Depends(get_trading_engine)):
         {
             "accounts": [
                 {
-                    "name": "Demo",
-                    "type": "demo",
+                    "name": "Brokerage",
+                    "type": "brokerage",
                     "default_ticker": "SPX",
                     "enabled": true,
-                    "is_demo": true,
-                    "can_place_orders": false
+                    "is_demo": false,
+                    "can_place_orders": true
                 },
                 ...
             ],
-            "active_account": "Demo"
+            "active_account": "Brokerage"
         }
     """
     return {

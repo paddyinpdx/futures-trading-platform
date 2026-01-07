@@ -460,7 +460,7 @@ class TradeManager:
                 "entry_price": Decimal(str(limit_price)),
                 "entry_price_mode": entry_price_mode,
                 "limit_price": Decimal(str(limit_price)),
-                "schwab_account": account_name,
+                "trading_account": account_name,
                 "target_mode": target_mode,
                 "breakeven_mode": breakeven_mode,
                 "spx_profit_target": Decimal(str(spx_profit_target)) if spx_profit_target else None,
@@ -569,7 +569,7 @@ class TradeManager:
             opposite_type = "put" if option_type == "call" else "call"
             for trade in open_trades:
                 if trade.get("option_type") == opposite_type:
-                    trade_client = self.schwab_clients.get(trade.get("schwab_account"))
+                    trade_client = self.schwab_clients.get(trade.get("trading_account"))
                     exit_quote = await self._get_option_quote(
                         entry_price,
                         trade["strike"],
@@ -718,7 +718,7 @@ class TradeManager:
 
         trade_data = {
             "ticker": ticker,
-            "schwab_account": account_name,
+            "trading_account": account_name,
             "direction": trade_direction,
             "entry_price": entry_price,
             # Instrument type fields
@@ -885,7 +885,7 @@ class TradeManager:
                     "price": decision.trigger_price,
                 },
                 confidence_id=decision.confidence_id,
-                account_name=pending.get("schwab_account"),
+                account_name=pending.get("trading_account"),
                 ticker=ticker,
                 target_mode=pending.get("target_mode"),
                 spx_profit_target=float(pending["spx_profit_target"])
@@ -992,7 +992,7 @@ class TradeManager:
             exit_option_price = None
 
         # Get Schwab client for this trade's account
-        trade_client = self.schwab_clients.get(trade.get("schwab_account"))
+        trade_client = self.schwab_clients.get(trade.get("trading_account"))
 
         # Update max drawdown if final P&L is worse than previous drawdown
         current_drawdown = float(trade.get("max_drawdown_pct") or 0)
@@ -1104,7 +1104,7 @@ class TradeManager:
                 exit_quote = None
             else:
                 # Options: get settlement quote
-                trade_client = self.schwab_clients.get(trade.get("schwab_account"))
+                trade_client = self.schwab_clients.get(trade.get("trading_account"))
                 exit_quote = await self._get_option_quote(
                     underlying=current_price,
                     strike=trade["strike"],
@@ -1167,7 +1167,7 @@ class TradeManager:
                 itm_amount = strike - current_price_dec
 
             if itm_amount < min_itm:
-                trade_client = self.schwab_clients.get(trade.get("schwab_account"))
+                trade_client = self.schwab_clients.get(trade.get("trading_account"))
                 exit_quote = await self._get_option_quote(
                     current_price_dec,
                     strike,

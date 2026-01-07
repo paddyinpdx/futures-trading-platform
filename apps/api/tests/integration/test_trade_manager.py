@@ -25,14 +25,14 @@ def trading_config():
         "min_confidence": 70,
         "accounts": [
             {
-                "name": "Demo",
+                "name": "Test",
                 "type": "demo",
                 "account_hash": None,
                 "default_ticker": "SPX",
                 "enabled": True,
             }
         ],
-        "active_account": "Demo",
+        "active_account": "Test",
         "trade_alert_qualification": {
             "enabled": True,
             "rules": [],
@@ -206,10 +206,10 @@ class TestGetOpenTrades:
         # Insert a test trade
         await db.execute("""
             INSERT INTO trades (
-                ticker, schwab_account, direction, option_type, strike,
+                ticker, trading_account, direction, option_type, strike,
                 entry_price, entry_option_price, status
             ) VALUES (
-                'SPX', 'Demo', 'bullish', 'call', 6000,
+                'SPX', 'Test', 'bullish', 'call', 6000,
                 5995, 2.50, 'open'
             )
         """)
@@ -251,10 +251,10 @@ class TestRepositoryDelegation:
         # Insert test trade
         await db.execute("""
             INSERT INTO trades (
-                ticker, schwab_account, direction, option_type, strike,
+                ticker, trading_account, direction, option_type, strike,
                 entry_price, entry_option_price, status, management_mode
             ) VALUES (
-                'SPX', 'Demo', 'bullish', 'call', 6000,
+                'SPX', 'Test', 'bullish', 'call', 6000,
                 5995, 2.50, 'open', 'runner'
             )
         """)

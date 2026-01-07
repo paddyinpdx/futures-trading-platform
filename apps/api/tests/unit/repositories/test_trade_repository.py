@@ -24,11 +24,11 @@ async def db_with_trades(db):
     await db.execute(
         """
         INSERT INTO trades (
-            id, ticker, schwab_account, direction, option_type, strike,
+            id, ticker, trading_account, direction, option_type, strike,
             entry_price, entry_option_price, status, opened_at,
             profit_target_pct, stop_loss_pct
         )
-        VALUES ($1, 'SPX', 'Demo', 'bullish', 'call', 6000.00,
+        VALUES ($1, 'SPX', 'Test', 'bullish', 'call', 6000.00,
                 5995.00, 3.50, 'open', NOW(), 50.0, 30.0)
     """,
         trade1_id,
@@ -36,11 +36,11 @@ async def db_with_trades(db):
     await db.execute(
         """
         INSERT INTO trades (
-            id, ticker, schwab_account, direction, option_type, strike,
+            id, ticker, trading_account, direction, option_type, strike,
             entry_price, entry_option_price, status, opened_at,
             profit_target_pct, stop_loss_pct
         )
-        VALUES ($1, 'SPX', 'Demo', 'bearish', 'put', 6050.00,
+        VALUES ($1, 'SPX', 'Test', 'bearish', 'put', 6050.00,
                 6055.00, 2.80, 'open', NOW() - INTERVAL '1 hour', 50.0, 30.0)
     """,
         trade2_id,
@@ -51,10 +51,10 @@ async def db_with_trades(db):
     await db.execute(
         """
         INSERT INTO trades (
-            id, ticker, schwab_account, direction, option_type, strike,
+            id, ticker, trading_account, direction, option_type, strike,
             entry_price, entry_option_price, status, opened_at, limit_price
         )
-        VALUES ($1, 'SPX', 'Demo', 'bullish', 'call', 6010.00,
+        VALUES ($1, 'SPX', 'Test', 'bullish', 'call', 6010.00,
                 6008.00, 2.50, 'pending', NOW(), 6008.00)
     """,
         pending_id,
@@ -67,11 +67,11 @@ async def db_with_trades(db):
     await db.execute(
         """
         INSERT INTO trades (
-            id, ticker, schwab_account, direction, option_type, strike,
+            id, ticker, trading_account, direction, option_type, strike,
             entry_price, entry_option_price, exit_price, exit_option_price,
             status, opened_at, closed_at, option_pnl_pct, option_pnl_dollars, exit_reason
         )
-        VALUES ($1, 'SPX', 'Demo', 'bullish', 'call', 5980.00,
+        VALUES ($1, 'SPX', 'Test', 'bullish', 'call', 5980.00,
                 5975.00, 3.00, 6010.00, 4.50,
                 'closed', $2, $3, 50.0, 150.0, 'target')
     """,
@@ -82,11 +82,11 @@ async def db_with_trades(db):
     await db.execute(
         """
         INSERT INTO trades (
-            id, ticker, schwab_account, direction, option_type, strike,
+            id, ticker, trading_account, direction, option_type, strike,
             entry_price, entry_option_price, exit_price, exit_option_price,
             status, opened_at, closed_at, option_pnl_pct, option_pnl_dollars, exit_reason
         )
-        VALUES ($1, 'SPX', 'Demo', 'bearish', 'put', 6020.00,
+        VALUES ($1, 'SPX', 'Test', 'bearish', 'put', 6020.00,
                 6025.00, 2.50, 6000.00, 1.50,
                 'closed', $2, $3, -40.0, -100.0, 'stop')
     """,
@@ -217,11 +217,11 @@ class TestGetClosedTradesByDateRange:
         await db.execute(
             """
             INSERT INTO trades (
-                id, ticker, schwab_account, direction, option_type, strike,
+                id, ticker, trading_account, direction, option_type, strike,
                 entry_price, entry_option_price, exit_price, exit_option_price,
                 status, opened_at, closed_at, option_pnl_dollars
             )
-            VALUES ($1, 'SPX', 'Demo', 'bullish', 'call', 6000.00,
+            VALUES ($1, 'SPX', 'Test', 'bullish', 'call', 6000.00,
                     5995.00, 3.50, 6010.00, 4.00,
                     'closed', NOW() - INTERVAL '2 days', NOW() - INTERVAL '2 days', 50.0)
         """,
@@ -400,10 +400,10 @@ class TestGetTradeByAlertId:
         await db.execute(
             """
             INSERT INTO trades (
-                id, trade_alert_confidence_id, ticker, schwab_account, direction, option_type, strike,
+                id, trade_alert_confidence_id, ticker, trading_account, direction, option_type, strike,
                 entry_price, entry_option_price, status, opened_at
             )
-            VALUES ($1, $2, 'SPX', 'Demo', 'bullish', 'call', 6000.00, 5995.00, 3.50, 'open', NOW())
+            VALUES ($1, $2, 'SPX', 'Test', 'bullish', 'call', 6000.00, 5995.00, 3.50, 'open', NOW())
         """,
             trade_id,
             confidence_id,
@@ -460,11 +460,11 @@ class TestGetOpenTradesByTicker:
 
         # Insert one live and one simulated trade
         await db.execute("""
-            INSERT INTO trades (ticker, schwab_account, direction, option_type, strike,
+            INSERT INTO trades (ticker, trading_account, direction, option_type, strike,
                 entry_price, entry_option_price, status, live, opened_at)
             VALUES
-                ('SPX', 'Demo', 'bullish', 'call', 6000.00, 5995.00, 3.50, 'open', TRUE, NOW()),
-                ('SPX', 'Demo', 'bullish', 'call', 6000.00, 5995.00, 3.50, 'open', FALSE, NOW())
+                ('SPX', 'Test', 'bullish', 'call', 6000.00, 5995.00, 3.50, 'open', TRUE, NOW()),
+                ('SPX', 'Test', 'bullish', 'call', 6000.00, 5995.00, 3.50, 'open', FALSE, NOW())
         """)
 
         trades = await repo.get_open_trades_by_ticker(include_live=False)
@@ -482,9 +482,9 @@ class TestGetPendingTradesByTicker:
         repo = TradeRepository(db)
 
         await db.execute("""
-            INSERT INTO trades (ticker, schwab_account, direction, option_type, strike,
+            INSERT INTO trades (ticker, trading_account, direction, option_type, strike,
                 entry_price, entry_option_price, status, opened_at)
-            VALUES ('SPX', 'Demo', 'bullish', 'call', 6000.00, 5995.00, 3.50, 'pending', NOW())
+            VALUES ('SPX', 'Test', 'bullish', 'call', 6000.00, 5995.00, 3.50, 'pending', NOW())
         """)
 
         trades = await repo.get_pending_trades_by_ticker("SPX")
@@ -511,9 +511,9 @@ class TestGetLiveTradesByTicker:
         repo = TradeRepository(db)
 
         await db.execute("""
-            INSERT INTO trades (ticker, schwab_account, direction, option_type, strike,
+            INSERT INTO trades (ticker, trading_account, direction, option_type, strike,
                 entry_price, entry_option_price, status, live, opened_at)
-            VALUES ('SPX', 'Demo', 'bullish', 'call', 6000.00, 5995.00, 3.50, 'open', TRUE, NOW())
+            VALUES ('SPX', 'Test', 'bullish', 'call', 6000.00, 5995.00, 3.50, 'open', TRUE, NOW())
         """)
 
         trades = await repo.get_live_trades_by_ticker("SPX")
@@ -586,9 +586,9 @@ class TestDeletePendingTrade:
 
         # Insert a pending trade
         row = await db.fetchrow("""
-            INSERT INTO trades (ticker, schwab_account, direction, option_type, strike,
+            INSERT INTO trades (ticker, trading_account, direction, option_type, strike,
                 entry_price, entry_option_price, status, opened_at)
-            VALUES ('SPX', 'Demo', 'bullish', 'call', 6000.00, 5995.00, 3.50, 'pending', NOW())
+            VALUES ('SPX', 'Test', 'bullish', 'call', 6000.00, 5995.00, 3.50, 'pending', NOW())
             RETURNING id
         """)
 
@@ -628,7 +628,7 @@ class TestCreateTrade:
 
         trade_data = {
             "ticker": "SPX",
-            "schwab_account": "Demo",
+            "trading_account": "Test",
             "direction": "bullish",
             "entry_price": Decimal("6000.00"),
             "option_type": "call",
@@ -679,7 +679,7 @@ class TestCreateTrade:
         trade_data = {
             "trade_alert_confidence_id": confidence_id,
             "ticker": "SPX",
-            "schwab_account": "Demo",
+            "trading_account": "Test",
             "direction": "bullish",
             "entry_price": Decimal("6000.00"),
             "option_type": "call",
@@ -722,7 +722,7 @@ class TestCreateTrade:
 
         trade_data = {
             "ticker": "SPX",
-            "schwab_account": "Demo",
+            "trading_account": "Test",
             "direction": "bearish",
             "entry_price": Decimal("6050.00"),
             "option_type": "put",
@@ -779,7 +779,7 @@ class TestCreatePendingTrade:
             "entry_option_price": Decimal("5.00"),
             "entry_price_mode": "limit",
             "limit_price": Decimal("6000.00"),
-            "schwab_account": "Demo",
+            "trading_account": "Test",
             "target_mode": "spx_price",
             "breakeven_mode": "spx_price",
             "spx_profit_target": Decimal("6025.00"),
@@ -817,7 +817,7 @@ class TestCreatePendingTrade:
             "option_type": None,
             "entry_price": Decimal("5995.00"),
             "limit_price": Decimal("5995.00"),
-            "schwab_account": "Demo",
+            "trading_account": "Test",
         }
 
         trade = await repo.create_pending_trade(trade_data)
@@ -840,11 +840,11 @@ class TestCloseTrade:
         # First create an open trade
         row = await db.fetchrow("""
             INSERT INTO trades (
-                ticker, schwab_account, direction, option_type, strike,
+                ticker, trading_account, direction, option_type, strike,
                 entry_price, entry_option_price, status, opened_at,
                 profit_target_pct, stop_loss_pct
             )
-            VALUES ('SPX', 'Demo', 'bullish', 'call', 6005.00,
+            VALUES ('SPX', 'Test', 'bullish', 'call', 6005.00,
                     6000.00, 3.50, 'open', NOW(), 50.0, 30.0)
             RETURNING id
         """)
@@ -881,10 +881,10 @@ class TestCloseTrade:
 
         row = await db.fetchrow("""
             INSERT INTO trades (
-                ticker, schwab_account, direction, option_type, strike,
+                ticker, trading_account, direction, option_type, strike,
                 entry_price, entry_option_price, status, opened_at
             )
-            VALUES ('SPX', 'Demo', 'bearish', 'put', 6045.00,
+            VALUES ('SPX', 'Test', 'bearish', 'put', 6045.00,
                     6050.00, 2.80, 'open', NOW())
             RETURNING id
         """)
@@ -965,7 +965,7 @@ class TestUpsertBacktestTrade:
         trade_data = {
             "trade_alert_confidence_id": confidence_id,
             "ticker": "SPX",
-            "schwab_account": "Backtest",
+            "trading_account": "Backtest",
             "direction": "bullish",
             "entry_price": Decimal("6000.00"),
             "option_type": "call",
@@ -1013,7 +1013,7 @@ class TestUpsertBacktestTrade:
         trade_data_v1 = {
             "trade_alert_confidence_id": confidence_id,
             "ticker": "SPX",
-            "schwab_account": "Backtest",
+            "trading_account": "Backtest",
             "direction": "bullish",
             "entry_price": Decimal("6000.00"),
             "option_type": "call",
@@ -1044,7 +1044,7 @@ class TestUpsertBacktestTrade:
         trade_data_v2 = {
             "trade_alert_confidence_id": confidence_id,
             "ticker": "SPX",
-            "schwab_account": "Backtest",
+            "trading_account": "Backtest",
             "direction": "bullish",
             "entry_price": Decimal("6001.00"),  # Different entry price
             "option_type": "call",
@@ -1116,7 +1116,7 @@ class TestUpsertBacktestTrade:
         await db.execute(
             """
             INSERT INTO trades (
-                id, trade_alert_confidence_id, ticker, schwab_account, direction, option_type, strike,
+                id, trade_alert_confidence_id, ticker, trading_account, direction, option_type, strike,
                 entry_price, entry_option_price, status, live, opened_at,
                 profit_target_pct, stop_loss_pct
             )
@@ -1131,7 +1131,7 @@ class TestUpsertBacktestTrade:
         trade_data = {
             "trade_alert_confidence_id": confidence_id,
             "ticker": "SPX",
-            "schwab_account": "Backtest",
+            "trading_account": "Backtest",
             "direction": "bullish",
             "entry_price": Decimal("6001.00"),  # Different entry (backtest conditions)
             "option_type": "call",
@@ -1191,7 +1191,7 @@ class TestUpsertBacktestTrade:
         trade_data = {
             "trade_alert_confidence_id": confidence_id,
             "ticker": "SPX",
-            "schwab_account": "Backtest",
+            "trading_account": "Backtest",
             "direction": "bullish",
             "entry_price": Decimal("6000.00"),
             "option_type": "call",
@@ -1215,7 +1215,7 @@ class TestUpsertBacktestTrade:
 
         trade_data = {
             "ticker": "SPX",
-            "schwab_account": "Backtest",
+            "trading_account": "Backtest",
             "direction": "bullish",
             "entry_price": Decimal("6000.00"),
             "option_type": "call",

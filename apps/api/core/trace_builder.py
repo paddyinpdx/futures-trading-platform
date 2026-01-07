@@ -2,10 +2,12 @@
 Simple trace builder for qualification pipeline.
 
 Replaces the complex FlowchartBuilder with a simple table-based format
-showing Check | Effect for each qualification step.
+showing Check | Effect | Against | Reported At for each qualification step.
 """
 
 from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Optional
 
 
 @dataclass
@@ -17,8 +19,20 @@ class QualificationTrace:
     {
         "signal": {"direction": "bullish", "original_confidence": 75},
         "steps": [
-            {"check": "Level Context", "effect": "+12 (4 levels)", "score_after": 87},
-            {"check": "Near Support: Previous Day Low", "effect": "+15 (2.3 pts)", "score_after": 102},
+            {
+                "check": "Level Context",
+                "effect": "+12 (4 levels)",
+                "score_after": 87,
+                "against": None,
+                "reported_at": None
+            },
+            {
+                "check": "Near Support: Previous Day Low",
+                "effect": "+15 (2.3 pts)",
+                "score_after": 102,
+                "against": "SPX:PrevLow",
+                "reported_at": "2026-01-07T14:30:00Z"
+            },
         ],
         "result": {"action": "trade", "final_confidence": 146, "change": "+71"},
     }
@@ -32,7 +46,14 @@ class QualificationTrace:
     def __post_init__(self):
         self.current_confidence = self.original_confidence
 
-    def add_step(self, check: str, effect: str, adjustment: int = 0):
+    def add_step(
+        self,
+        check: str,
+        effect: str,
+        adjustment: int = 0,
+        against: Optional[str] = None,
+        reported_at: Optional[datetime] = None,
+    ):
         """
         Add a qualification step.
 
@@ -40,6 +61,8 @@ class QualificationTrace:
             check: Description of what was checked (e.g., "Level Context")
             effect: Description of the effect (e.g., "+12 (4 levels)")
             adjustment: Confidence adjustment applied
+            against: The metric being checked in format "ticker:name" (e.g., "SPX:VWAP")
+            reported_at: When the metric was last updated
         """
         self.current_confidence += adjustment
         self.steps.append(
@@ -47,22 +70,34 @@ class QualificationTrace:
                 "check": check,
                 "effect": effect,
                 "score_after": self.current_confidence,
+                "against": against,
+                "reported_at": reported_at.isoformat() if reported_at else None,
             }
         )
 
-    def add_blocker(self, check: str, reason: str):
+    def add_blocker(
+        self,
+        check: str,
+        reason: str,
+        against: Optional[str] = None,
+        reported_at: Optional[datetime] = None,
+    ):
         """
         Add a blocking step (trade rejected).
 
         Args:
             check: Description of what blocked the trade
             reason: Why it was blocked
+            against: The metric being checked in format "ticker:name"
+            reported_at: When the metric was last updated
         """
         self.steps.append(
             {
                 "check": check,
                 "effect": f"BLOCKED: {reason}",
                 "score_after": self.current_confidence,
+                "against": against,
+                "reported_at": reported_at.isoformat() if reported_at else None,
             }
         )
 

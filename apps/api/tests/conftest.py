@@ -107,7 +107,7 @@ def sample_trade():
         "id": uuid4(),
         "trade_alert_confidence_id": uuid4(),
         "ticker": "SPX",
-        "schwab_account": "Demo",
+        "trading_account": "Test",
         "direction": "bullish",
         "option_type": "call",
         "strike": Decimal("6000"),
@@ -246,7 +246,7 @@ class TestDataHelper:
         await self.pool.execute(
             """
             INSERT INTO trades (
-                id, trade_alert_confidence_id, ticker, schwab_account, direction, option_type,
+                id, trade_alert_confidence_id, ticker, trading_account, direction, option_type,
                 strike, entry_price, entry_option_price, entry_delta,
                 profit_target_pct, stop_loss_pct, status, management_mode,
                 peak_pnl_pct, max_drawdown_pct, breakeven_triggered, price_source
@@ -260,7 +260,7 @@ class TestDataHelper:
             trade_id,
             confidence_id,
             ticker,
-            "Demo",
+            "Test",
             direction,
             option_type,
             Decimal(str(strike)),

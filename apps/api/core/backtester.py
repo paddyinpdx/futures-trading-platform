@@ -63,10 +63,10 @@ import json
 import re
 from collections import defaultdict
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 
 import pytz
 
-from core.pnl_calculator import calculate_pnl
 from core.simulation_context import load_historical_context
 from core.trade_alert_qualifier import TradeAlertQualifier
 from utils.logger import log_debug, log_error, log_info
@@ -98,7 +98,7 @@ async def _cleanup_backtest_data(db_pool, backtest_date: date, tz) -> dict:
     result = await db_pool.execute(
         """
         DELETE FROM trades
-        WHERE schwab_account = $3
+        WHERE trading_account = $3
           AND ticker = 'SPX'
           AND (
               DATE(opened_at AT TIME ZONE $1) = $2
@@ -129,7 +129,7 @@ async def _cleanup_backtest_data(db_pool, backtest_date: date, tz) -> dict:
         AND NOT EXISTS (
             SELECT 1 FROM trades t
             WHERE t.trade_alert_confidence_id = trade_alert_confidences.id
-              AND t.schwab_account != $3
+              AND t.trading_account != $3
         )
         """,
         str(tz),
@@ -151,7 +151,7 @@ async def _cleanup_backtest_data(db_pool, backtest_date: date, tz) -> dict:
               SELECT 1 FROM trade_alert_confidences c
               JOIN trades t ON t.trade_alert_confidence_id = c.id
               WHERE c.alert_id = trade_alerts.id
-                AND t.schwab_account != $3
+                AND t.trading_account != $3
           )
         """,
         str(tz),
@@ -192,7 +192,7 @@ async def _get_closed_backtest_trades(db_pool, backtest_date: date, tz) -> list:
         LEFT JOIN trade_alert_confidences tac ON t.trade_alert_confidence_id = tac.id
         LEFT JOIN trade_alerts ta ON tac.alert_id = ta.id
         WHERE DATE(t.opened_at AT TIME ZONE $1) = $2
-          AND t.schwab_account = $3
+          AND t.trading_account = $3
           AND t.ticker = 'SPX'
           AND t.status = 'closed'
         ORDER BY t.opened_at
@@ -632,10 +632,8 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
 
     ema_exit_config = config.get("exit_on_loss_of_ema", {})
 
-    eod_risk = params.get("eod_risk_close", config.get("eod_risk_close", {}))
-    eod_risk_enabled = eod_risk.get("enabled", False)
-    eod_risk_minutes = eod_risk.get("minutes_before_close", 1)
-    eod_risk_min_itm = eod_risk.get("min_itm_points", 5)
+    # EOD risk close config is now handled by TradeMonitoringService
+    # These variables are no longer needed in the backtester
 
     tz = trading_engine.tz
 
@@ -767,182 +765,30 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
 
         # ===================================================================
         # PRICE EVENT: Check exits via TradeManager (per architectural principle)
+        # The backtester ONLY orchestrates - all trade logic is in TradeMonitoringService
         # ===================================================================
         if event_type == "price":
             price = event_data
             historical_context.current_time = ts_tz
 
-            # Query current open trades from DB
-            db_open_trades = await trading_engine.trade_repo.get_open_trades_by_ticker(
-                "SPX", include_live=True, account_name=BACKTEST_ACCOUNT
+            # Delegate ALL trade monitoring to TradeManager -> TradeMonitoringService
+            # This handles: stop/target, breakeven, trailing, EMA exit, EOD risk, settlement
+            closed_trades = await trading_engine.check_open_trades(
+                "SPX",
+                price,
+                historical_context=historical_context,
+                account_name=BACKTEST_ACCOUNT,
             )
 
-            # Skip if no open trades (major performance optimization)
-            if not db_open_trades:
-                continue
-
-            # EOD risk close - close near-OTM options before market close
-            if eod_risk_enabled:
-                risk_time = (
-                    datetime.combine(backtest_date, trading_engine.market_close)
-                    - timedelta(minutes=eod_risk_minutes)
-                ).time()
-
-                if current_time >= risk_time and current_time < trading_engine.market_close:
-                    for trade in db_open_trades:
-                        strike = float(trade["strike"])
-                        opt_type = trade["option_type"]
-
-                        if opt_type == "call":
-                            itm_amount = price - strike
-                        else:
-                            itm_amount = strike - price
-
-                        if itm_amount < eod_risk_min_itm:
-                            # Get exit quote and close via TradeManager
-                            exit_quote = await get_option_quote_real(price, strike, opt_type, ts_tz)
-                            from decimal import Decimal
-
-                            await trading_engine.close_trade(
-                                trade["id"],
-                                Decimal(str(price)),
-                                exit_quote,
-                                "eod_risk",
-                                historical_context,
-                            )
-                            _, pnl_pct, _ = calculate_pnl(
-                                float(trade["entry_option_price"]),
-                                float(exit_quote.price),
-                                use_decimal=False,
-                            )
-                            trade_log.append(
-                                f"{ts_tz.strftime('%H:%M')} CLOSE {opt_type.upper()} {strike} - EOD risk ({pnl_pct:+.0f}%)"
-                            )
-
-            # Settlement - close all trades at market close
-            if current_time >= trading_engine.market_close:
-                # Re-query in case EOD risk closed some
-                db_open_trades = await trading_engine.trade_repo.get_open_trades_by_ticker(
-                    "SPX", include_live=True, account_name=BACKTEST_ACCOUNT
+            # Log any closed trades
+            for closed_trade in closed_trades:
+                opt_type = closed_trade.get("option_type", "").upper()
+                strike = closed_trade.get("strike", "")
+                exit_reason = closed_trade.get("exit_reason", "unknown")
+                pnl_pct = float(closed_trade.get("option_pnl_pct") or 0)
+                trade_log.append(
+                    f"{ts_tz.strftime('%H:%M')} CLOSE {opt_type} {strike} - {exit_reason} ({pnl_pct:+.0f}%)"
                 )
-                for trade in db_open_trades:
-                    strike = float(trade["strike"])
-                    opt_type = trade["option_type"]
-                    exit_quote = await get_option_quote_real(price, strike, opt_type, ts_tz)
-                    from decimal import Decimal
-
-                    await trading_engine.close_trade(
-                        trade["id"],
-                        Decimal(str(price)),
-                        exit_quote,
-                        "settlement",
-                        historical_context,
-                    )
-                    _, pnl_pct, _ = calculate_pnl(
-                        float(trade["entry_option_price"]),
-                        float(exit_quote.price),
-                        use_decimal=False,
-                    )
-                    trade_log.append(
-                        f"{ts_tz.strftime('%H:%M')} SETTLE {opt_type.upper()} {strike} ({pnl_pct:+.0f}%)"
-                    )
-                continue
-
-            # Normal exit monitoring - use FAST Black-Scholes estimation
-            # Only fetch real ThetaData price when we actually exit
-            from core.exit_checker import check_ema_exit, check_exit_conditions
-            from decimal import Decimal
-
-            for trade in db_open_trades:
-                strike = float(trade["strike"])
-                opt_type = trade["option_type"]
-                entry_option = float(trade["entry_option_price"])
-
-                # Use estimated price for P&L monitoring (fast Black-Scholes, no API call)
-                estimated_option = await get_option_price_estimated(price, strike, opt_type, ts_tz)
-                _, pnl_pct, _ = calculate_pnl(entry_option, estimated_option, use_decimal=False)
-
-                # Track peak and drawdown in DB
-                peak_pnl = float(trade.get("peak_pnl_pct") or 0)
-                max_dd = float(trade.get("max_drawdown_pct") or 0)
-                if pnl_pct > peak_pnl:
-                    await trading_engine.trade_repo.update_peak_pnl(
-                        trade["id"], Decimal(str(pnl_pct))
-                    )
-                if pnl_pct < max_dd:
-                    await trading_engine.trade_repo.update_max_drawdown(
-                        trade["id"], Decimal(str(pnl_pct))
-                    )
-
-                # Get stop/target from trade
-                trade_stop = float(trade.get("stop_loss_pct") or stop_loss)
-                trade_target = (
-                    float(trade["profit_target_pct"])
-                    if trade.get("profit_target_pct")
-                    else profit_target
-                )
-                breakeven_triggered = trade.get("breakeven_triggered", False)
-
-                exit_result = check_exit_conditions(
-                    pnl_pct=pnl_pct,
-                    peak_pnl_pct=max(peak_pnl, pnl_pct),
-                    profit_target=trade_target,
-                    stop_loss=trade_stop,
-                    breakeven_config=be_config if be_enabled else {"enabled": False},
-                    trailing_config=trail_config,
-                    breakeven_triggered=breakeven_triggered,
-                    minutes_to_close=9999,
-                    num_open_trades=len(db_open_trades),
-                    scale_out_pct=100.0,
-                )
-
-                if exit_result.breakeven_just_triggered:
-                    await trading_engine.trade_repo.update_breakeven_triggered(trade["id"])
-                    trade_log.append(
-                        f"{ts_tz.strftime('%H:%M')} BE triggered for {opt_type.upper()} {strike} at {pnl_pct:.0f}%"
-                    )
-
-                # EMA exit check
-                ema_exit_reason = None
-                if not exit_result.should_exit and ema_exit_config:
-                    # Support both old format (just number) and new format (dict)
-                    if isinstance(ema_exit_config, dict):
-                        ema_period = ema_exit_config.get("ema")
-                    else:
-                        ema_period = ema_exit_config
-                    if ema_period:
-                        ema_name = f"5m{ema_period}EMA"
-                        ema_level = historical_context.get_level(level_ticker, ema_name)
-                        if ema_level:
-                            trade_direction = "bullish" if opt_type == "call" else "bearish"
-                            ema_exit_reason = check_ema_exit(
-                                direction=trade_direction,
-                                current_price=price,
-                                ema_price=ema_level,
-                            )
-                            if ema_exit_reason:
-                                ema_exit_reason = f"lost_5m{ema_period}ema"
-
-                final_exit_reason = (
-                    exit_result.exit_reason if exit_result.should_exit else ema_exit_reason
-                )
-
-                if exit_result.should_exit or ema_exit_reason:
-                    # Exit triggered - NOW fetch real ThetaData price for accurate P&L
-                    exit_quote = await get_option_quote_real(price, strike, opt_type, ts_tz)
-                    await trading_engine.close_trade(
-                        trade["id"],
-                        Decimal(str(price)),
-                        exit_quote,
-                        final_exit_reason,
-                        historical_context,
-                    )
-                    _, final_pnl_pct, _ = calculate_pnl(
-                        entry_option, float(exit_quote.price), use_decimal=False
-                    )
-                    trade_log.append(
-                        f"{ts_tz.strftime('%H:%M')} CLOSE {opt_type.upper()} {strike} - {final_exit_reason} ({final_pnl_pct:+.0f}%)"
-                    )
 
             continue  # Done with price event
 
@@ -1126,7 +972,7 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
         if alert_id:
             try:
                 # Check if confidence already exists for this alert
-                existing = await trading_engine.alerts_repo.get_confidence_with_alert(alert_id)
+                existing = await trading_engine.alert_repo.get_confidence_with_alert(alert_id)
                 if existing:
                     confidence_id = existing.get("id")
                     log_debug(f"Reusing existing confidence {confidence_id} for alert {alert_id}")
@@ -1177,6 +1023,42 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
             log_error(f"Failed to open trade via TradeManager: {e}")
             trade_log.append(
                 f"{signal_time.strftime('%H:%M')} FAILED TO OPEN {option_type.upper()} - {e}"
+            )
+
+    # =======================================================================
+    # FORCE SETTLEMENT: Close any remaining open trades at market close
+    # This handles the case where no price events occurred at/after market close
+    # =======================================================================
+    remaining_open = await trading_engine.trade_repo.get_open_trades_by_ticker(
+        "SPX", include_live=True, account_name=BACKTEST_ACCOUNT
+    )
+    if remaining_open:
+        # Use market close time and last known price for settlement
+        settlement_time = tz.localize(datetime.combine(backtest_date, trading_engine.market_close))
+        historical_context.current_time = settlement_time
+
+        # Get last price from the timeline (or use 0 if none)
+        last_price = price_timeline[-1][1] if price_timeline else 0
+
+        log_info(
+            f"Forcing settlement of {len(remaining_open)} open trades at market close "
+            f"(price={last_price})"
+        )
+
+        # Call check_open_trades - monitoring service will detect settlement time
+        settled_trades = await trading_engine.check_open_trades(
+            "SPX",
+            last_price,
+            historical_context=historical_context,
+            account_name=BACKTEST_ACCOUNT,
+        )
+
+        for trade in settled_trades:
+            opt_type = trade.get("option_type", "").upper()
+            strike = trade.get("strike", "")
+            pnl_pct = float(trade.get("option_pnl_pct") or 0)
+            trade_log.append(
+                f"{settlement_time.strftime('%H:%M')} SETTLE {opt_type} {strike} ({pnl_pct:+.0f}%)"
             )
 
     # =======================================================================
@@ -1231,7 +1113,7 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
             "breakeven": be_config if be_enabled else None,
             "trailing": trail_config if trail_config.get("enabled") else None,
             "exit_on_loss_of_ema": ema_exit_config if ema_exit_config else None,
-            "eod_risk_close": eod_risk if eod_risk_enabled else None,
+            "eod_risk_close": params.get("eod_risk_close", config.get("eod_risk_close", {})),
         },
         "alerts_found": len(signals),
         "alerts_skipped": len(skipped_alerts),

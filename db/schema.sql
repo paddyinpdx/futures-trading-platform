@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict 6CqKCoYezgOLf0CBbQxKfRJmcAxqN5cFQwwfEkHVvZKQuh9j5JgHEEKkZGgHKZJ
+\restrict fg5sKTcxOhBomuT7RLOYIVpsN83mdqc1kBL5Du4Z6cCvhNcreeOoxzNGDkTEcLW
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -561,7 +561,7 @@ CREATE TABLE public.trades (
     exit_order_id character varying(50),
     live boolean DEFAULT false,
     price_source character varying(20) DEFAULT 'live'::character varying,
-    schwab_account character varying(50) NOT NULL,
+    trading_account character varying(50) NOT NULL,
     config_snapshot jsonb,
     entry_iv numeric(6,3),
     entry_gamma numeric(8,5),
@@ -806,10 +806,10 @@ COMMENT ON COLUMN public.trades.price_source IS '[Execution] Option price source
 
 
 --
--- Name: COLUMN trades.schwab_account; Type: COMMENT; Schema: public; Owner: keryx
+-- Name: COLUMN trades.trading_account; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trades.schwab_account IS '[Identity] Account name: Demo, Brokerage, Roth IRA';
+COMMENT ON COLUMN public.trades.trading_account IS '[Identity] Account context: Brokerage, Roth IRA, Backtest, etc.';
 
 
 --
@@ -1501,7 +1501,7 @@ CREATE INDEX idx_trade_alerts_traded ON public.trade_alerts USING btree (traded,
 -- Name: idx_trades_account; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE INDEX idx_trades_account ON public.trades USING btree (schwab_account, status);
+CREATE INDEX idx_trades_account ON public.trades USING btree (trading_account, status);
 
 
 --
@@ -1624,5 +1624,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict 6CqKCoYezgOLf0CBbQxKfRJmcAxqN5cFQwwfEkHVvZKQuh9j5JgHEEKkZGgHKZJ
+\unrestrict fg5sKTcxOhBomuT7RLOYIVpsN83mdqc1kBL5Du4Z6cCvhNcreeOoxzNGDkTEcLW
 

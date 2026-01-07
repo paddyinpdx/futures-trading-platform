@@ -24,7 +24,7 @@ interface PendingOrderValues {
   spx_stop_loss?: number | null
   spx_profit_target?: number | null
   spx_breakeven_price?: number | null
-  schwab_account?: string
+  trading_account?: string
 }
 
 interface ManualTradeDialogProps {
@@ -47,7 +47,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
 
   // Multi-account and ticker support
   const [ticker, setTicker] = useState<'SPX' | 'SPY'>('SPX')
-  const [account, setAccount] = useState<string>('Demo')
+  const [account, setAccount] = useState<string>('')
   const [accounts, setAccounts] = useState<any[]>([])
   const [loadingAccounts, setLoadingAccounts] = useState(false)
 
@@ -99,8 +99,8 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
       setSpxStopLoss(editingOrder.spx_stop_loss?.toString() || '')
       setSpxProfitTarget(editingOrder.spx_profit_target?.toString() || '')
       setSpxBreakevenPrice(editingOrder.spx_breakeven_price?.toString() || '')
-      if (editingOrder.schwab_account) {
-        setAccount(editingOrder.schwab_account)
+      if (editingOrder.trading_account) {
+        setAccount(editingOrder.trading_account)
       }
     }
   }, [editingOrder, open])
@@ -208,10 +208,9 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
       }
       onOpenChange(false)
       setShowConfirmation(false)
-      // Reset form
+      // Reset form (keep account - it comes from API)
       setDirection('bullish')
       setTicker('SPX')
-      setAccount('Demo')
       setTargetMode('spx_price')
       setSpxProfitTarget('')
       setSpxStopLoss('')

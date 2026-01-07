@@ -149,7 +149,7 @@ class HistoricalTimeContext:
                 level_price = float(level["price"])
         return level_price
 
-    def get_levels(self, ticker: str) -> dict[str, float]:
+    def get_levels(self, ticker: str) -> dict[str, dict]:
         """
         Get all levels as a dictionary at current simulation time.
 
@@ -157,7 +157,7 @@ class HistoricalTimeContext:
             ticker: Ticker symbol
 
         Returns:
-            Dict mapping level name to price
+            Dict mapping level name to {price, display_name, created_at, ticker}
         """
         if ticker != self.ticker:
             return {}
@@ -169,10 +169,15 @@ class HistoricalTimeContext:
         result = {}
         for level in self.levels:
             if level["timestamp"] <= self.current_time:
-                result[level["name"]] = float(level["price"])
+                result[level["name"]] = {
+                    "price": float(level["price"]),
+                    "display_name": level.get("display_name", level["name"]),
+                    "created_at": level["timestamp"],
+                    "ticker": ticker,
+                }
         return result
 
-    def get_levels_at(self, ts: datetime, ticker: str) -> dict[str, float]:
+    def get_levels_at(self, ts: datetime, ticker: str) -> dict[str, dict]:
         """
         Get all levels as a dictionary at a specific timestamp.
 
@@ -181,7 +186,7 @@ class HistoricalTimeContext:
             ticker: Ticker symbol
 
         Returns:
-            Dict mapping level name to price
+            Dict mapping level name to {price, display_name, created_at, ticker}
         """
         if ticker != self.ticker:
             return {}
@@ -192,7 +197,12 @@ class HistoricalTimeContext:
         result = {}
         for level in self.levels:
             if level["timestamp"] <= ts:
-                result[level["name"]] = float(level["price"])
+                result[level["name"]] = {
+                    "price": float(level["price"]),
+                    "display_name": level.get("display_name", level["name"]),
+                    "created_at": level["timestamp"],
+                    "ticker": ticker,
+                }
         return result
 
     def get_active_zones(self, ticker: str) -> list[dict]:
