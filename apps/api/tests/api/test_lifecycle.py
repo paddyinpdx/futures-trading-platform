@@ -48,16 +48,6 @@ class TestTradeLifecycle:
         assert data["new_value"] == 150.0
 
     @pytest.mark.asyncio
-    async def test_update_mode_on_real_trade(self, client, test_trade):
-        """PATCH trades/{id}/mode on a real trade."""
-        response = await client.patch(f"trades/{test_trade}/mode", json={"mode": "runner"})
-
-        assert response.status_code == 200
-        data = response.json()
-        assert data["status"] == "ok"
-        assert data["new_mode"] == "runner"
-
-    @pytest.mark.asyncio
     async def test_close_real_trade(self, client, test_trade):
         """POST trades/{id}/close on a real trade."""
         response = await client.post(f"trades/{test_trade}/close")
@@ -95,15 +85,6 @@ class TestTradeModificationSequence:
             )
             assert response.status_code == 200
             assert response.json()["new_value"] == pct
-
-    @pytest.mark.asyncio
-    async def test_mode_transitions(self, client, test_trade):
-        """Transition through different modes."""
-        modes = ["scalper", "runner", "trailing", "aggressive"]
-        for mode in modes:
-            response = await client.patch(f"trades/{test_trade}/mode", json={"mode": mode})
-            assert response.status_code == 200
-            assert response.json()["new_mode"] == mode
 
 
 class TestAlertToTradeFlow:

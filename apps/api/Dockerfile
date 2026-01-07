@@ -14,10 +14,14 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY main.py .
 COPY brokers/ ./brokers/
 COPY core/ ./core/
+COPY domain/ ./domain/
 COPY handlers/ ./handlers/
 COPY options/ ./options/
+COPY repositories/ ./repositories/
 COPY routers/ ./routers/
 COPY schedulers/ ./schedulers/
+COPY schemas/ ./schemas/
+COPY services/ ./services/
 COPY simulation/ ./simulation/
 COPY utils/ ./utils/
 COPY data/ ./data/
