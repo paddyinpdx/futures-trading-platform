@@ -100,10 +100,6 @@ class TradeMonitoringService:
         # Parse times
         self.market_close = self._parse_time(config.get("market_close", "13:00"))
 
-        # Management modes
-        self.default_mode = config.get("default_mode", "runner")
-        self.modes = config.get("modes", {})
-
         log_info("TradeMonitoringService initialized")
 
     def _parse_time(self, time_str: str) -> time:
@@ -134,11 +130,6 @@ class TradeMonitoringService:
     def _current_time(self) -> time:
         """Get current time (just time component)."""
         return self._now().time()
-
-    def get_mode_config(self, mode_name: str = None) -> dict:
-        """Get configuration for a management mode."""
-        mode = mode_name or self.default_mode
-        return self.modes.get(mode, {})
 
     async def _get_ema_level(
         self,
@@ -227,11 +218,7 @@ class TradeMonitoringService:
             breakeven_triggered = trade.get("breakeven_triggered", False)
             peak_pnl = float(trade.get("peak_pnl_pct", 0) or 0)
 
-            # Get mode config for this trade
-            trade_mode = trade.get("management_mode") or self.default_mode
-            mode_config = self.get_mode_config(trade_mode)
-
-            # Get stop/target from trade or mode
+            # Get stop/target from trade
             profit_target = (
                 float(trade["profit_target_pct"]) if trade["profit_target_pct"] else None
             )
@@ -322,7 +309,6 @@ class TradeMonitoringService:
                     pnl_pct=pnl_pct,
                     peak_pnl_pct=peak_pnl,
                     minutes_to_close=minutes_to_close,
-                    mode_config=mode_config,
                 )
             else:
                 exit_result = check_exit_conditions(
@@ -330,7 +316,8 @@ class TradeMonitoringService:
                     peak_pnl_pct=peak_pnl,
                     profit_target=profit_target,
                     stop_loss=stop_loss,
-                    mode_config=mode_config,
+                    breakeven_config=self.config.get("breakeven", {}),
+                    trailing_config=self.config.get("trailing", {}),
                     breakeven_triggered=breakeven_triggered,
                     minutes_to_close=minutes_to_close,
                     num_open_trades=len(open_trades),
@@ -350,10 +337,10 @@ class TradeMonitoringService:
                         f"🔒 Break even triggered for {trade['ticker']} {trade['direction']} at {pnl_pct:.1f}%"
                     )
 
-            # Check EMA exit (if configured for this mode and no other exit triggered)
+            # Check EMA exit (if configured and no other exit triggered)
             ema_exit_reason = None
             if not exit_result.should_exit:
-                ema_config = mode_config.get("exit_on_loss_of_ema")
+                ema_config = self.config.get("exit_on_loss_of_ema")
                 # Support both old format (just number) and new format (dict)
                 if isinstance(ema_config, dict):
                     ema_period = ema_config.get("ema")
@@ -471,7 +458,6 @@ class TradeMonitoringService:
         pnl_pct: float,
         peak_pnl_pct: float,
         minutes_to_close: float,
-        mode_config: dict,
     ) -> ExitCheckResult:
         """Check SPX price-based exit conditions."""
         instrument_type = trade.get("instrument_type", "option")
@@ -513,7 +499,8 @@ class TradeMonitoringService:
             breakeven_triggered=breakeven_triggered,
             breakeven_mode=breakeven_mode,
             spx_breakeven_price=spx_breakeven_price,
-            mode_config=mode_config,
+            breakeven_config=self.config.get("breakeven", {}),
+            trailing_config=self.config.get("trailing", {}),
         )
 
         if result.should_exit:

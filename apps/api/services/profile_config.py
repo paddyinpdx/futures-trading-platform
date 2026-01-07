@@ -24,7 +24,6 @@ class ProfileConfigService:
     - Load active profile from database on startup
     - Provide merged config (system + profile) to trading components
     - Reload configuration when profile is activated
-    - Convert profile settings to legacy config format for backward compatibility
     """
 
     def __init__(self, db_pool: asyncpg.Pool, system_config: dict):
@@ -54,7 +53,7 @@ class ProfileConfigService:
             log_info(f"Loaded active profile: {self._active_profile['name']}")
             self._merged_config = self._merge_config()
         else:
-            log_warning("No active profile found, using system defaults")
+            log_warning("No active profile found, using hardcoded defaults")
             self._merged_config = self._build_default_config()
         return self._active_profile
 
@@ -63,7 +62,7 @@ class ProfileConfigService:
         Merge system config with active profile settings.
 
         Returns:
-            Merged configuration dict compatible with TradeManager
+            Merged configuration dict for trading components
         """
         if not self._active_profile:
             return self._build_default_config()
@@ -72,26 +71,21 @@ class ProfileConfigService:
         qualification = settings.get("qualification", {})
         management = settings.get("management", {})
 
-        # Start with system config
+        # Start with system config (timezone, accounts, etc.)
         merged = dict(self.system_config)
 
-        # Add trade_alert_qualification from profile
+        # Add qualification settings from profile
         merged["trade_alert_qualification"] = self._build_qualification_config(qualification)
 
-        # Build management mode from profile settings
-        # Create a single "profile" mode with the profile's management settings
-        profile_mode = self._build_management_mode(management)
-        merged["modes"] = {
-            "profile": profile_mode,
-            # Keep existing modes for backward compatibility during transition
-            **self.system_config.get("modes", {}),
-        }
-        merged["default_mode"] = "profile"
-
-        # Override max_open_trades from profile
+        # Add management settings directly (no modes abstraction)
+        merged["profit_target_pct"] = management.get("profit_target_pct")
+        merged["stop_loss_pct"] = management.get("stop_loss_pct", 30)
         merged["max_open_trades"] = management.get("max_open_trades", 3)
+        merged["breakeven"] = management.get("breakeven", {"enabled": False})
+        merged["trailing"] = management.get("trailing", {"enabled": False})
+        merged["exit_on_loss_of_ema"] = management.get("exit_on_loss_of_ema", {})
 
-        # Override EOD risk close from profile
+        # EOD risk close settings
         eod_config = management.get("eod_risk_close", {})
         merged["eod_risk_close"] = {
             "enabled": eod_config.get("enabled", True),
@@ -110,25 +104,26 @@ class ProfileConfigService:
             "time_adjustments": qualification.get("time_adjustments", {}),
             "hard_rejections": qualification.get("hard_rejections", {}),
             "conditions": qualification.get("conditions", {}),
-            # Note: alert_types is stored but not yet used by qualifier
-            # Will be used when we add alert type filtering
-        }
-
-    def _build_management_mode(self, management: dict) -> dict:
-        """Convert profile management settings to mode format."""
-        return {
-            "profit_target_pct": management.get("profit_target_pct"),
-            "stop_loss_pct": management.get("stop_loss_pct", 30),
-            "breakeven": management.get("breakeven", {"enabled": False}),
-            "trailing": management.get("trailing", {"enabled": False}),
-            "exit_on_loss_of_ema": management.get("exit_on_loss_of_ema", {}),
         }
 
     def _build_default_config(self) -> dict:
-        """Build config using only system defaults (no profile)."""
+        """Build config with hardcoded defaults when no profile is active."""
         merged = dict(self.system_config)
-        # Use system defaults - this maintains backward compatibility
-        # when no profile is active
+
+        # Hardcoded defaults (should rarely be used - always have a profile active)
+        merged["trade_alert_qualification"] = {"min_confidence": 65}
+        merged["profit_target_pct"] = None
+        merged["stop_loss_pct"] = 30
+        merged["max_open_trades"] = 3
+        merged["breakeven"] = {"enabled": True, "trigger_pct": 35, "lock_pct": 5}
+        merged["trailing"] = {"enabled": False}
+        merged["exit_on_loss_of_ema"] = {"ema": 8, "reclaim_minutes": 10}
+        merged["eod_risk_close"] = {
+            "enabled": True,
+            "minutes_before_close": 1,
+            "min_itm_points": 5.0,
+        }
+
         return merged
 
     def get_config(self) -> dict:
@@ -136,7 +131,7 @@ class ProfileConfigService:
         Get the current merged configuration.
 
         Returns:
-            Merged config dict for TradeManager initialization
+            Merged config dict for trading components
         """
         if self._merged_config is None:
             return self._build_default_config()
@@ -163,19 +158,31 @@ class ProfileConfigService:
         return self.get_config()
 
     def get_qualification_settings(self) -> dict:
-        """Get just the qualification settings for the active profile."""
+        """Get the qualification settings from active profile."""
         if self._active_profile:
-            return self._active_profile["settings"].get("qualification", {})
-        return self.system_config.get("trade_alert_qualification", {})
+            return self._build_qualification_config(
+                self._active_profile["settings"].get("qualification", {})
+            )
+        return {"min_confidence": 65}
 
     def get_management_settings(self) -> dict:
-        """Get just the management settings for the active profile."""
+        """Get the management settings from active profile."""
         if self._active_profile:
             return self._active_profile["settings"].get("management", {})
-        # Fall back to default mode settings
-        default_mode = self.system_config.get("default_mode", "runner")
-        modes = self.system_config.get("modes", {})
-        return modes.get(default_mode, {})
+        # Hardcoded defaults
+        return {
+            "profit_target_pct": None,
+            "stop_loss_pct": 30,
+            "max_open_trades": 3,
+            "breakeven": {"enabled": True, "trigger_pct": 35, "lock_pct": 5},
+            "trailing": {"enabled": False},
+            "exit_on_loss_of_ema": {"ema": 8, "reclaim_minutes": 10},
+            "eod_risk_close": {
+                "enabled": True,
+                "minutes_before_close": 1,
+                "min_itm_points": 5.0,
+            },
+        }
 
 
 # Global instance (set during startup)

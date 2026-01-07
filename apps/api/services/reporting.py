@@ -28,7 +28,6 @@ class ReportingService:
         self,
         db_pool: asyncpg.Pool,
         timezone: str = "America/Los_Angeles",
-        default_mode: str = "runner",
     ):
         """
         Initialize the reporting service.
@@ -36,11 +35,9 @@ class ReportingService:
         Args:
             db_pool: asyncpg connection pool for database queries
             timezone: Timezone for date calculations
-            default_mode: Default management mode for TTS formatting
         """
         self.db = db_pool
         self.tz = pytz.timezone(timezone)
-        self.default_mode = default_mode
 
     async def generate_daily_report(self, report_date: date = None) -> dict:
         """
@@ -205,14 +202,12 @@ class ReportingService:
 
         Args:
             trade: Trade dict with keys: option_type, strike, entry_option_price,
-                   management_mode, trade_alert_confidence_id
+                   trade_alert_confidence_id
                    For futures: ticker, direction, entry_price
 
         Returns:
             TTS-friendly string
         """
-        mode = trade.get("management_mode", self.default_mode)
-
         # Fetch confidence if this trade has a trade_alert_confidence_id
         confidence_text = ""
         if trade.get("trade_alert_confidence_id"):
@@ -231,15 +226,13 @@ class ReportingService:
             ticker = trade.get("ticker", "futures")
             direction = trade.get("direction", "")
             entry_price = trade.get("entry_price", 0)
-            return (
-                f"Opened {ticker} {direction} at {entry_price:.2f}. {confidence_text}Mode {mode}."
-            )
+            return f"Opened {ticker} {direction} at {entry_price:.2f}. {confidence_text}"
         else:
-            # Options formatting (original)
+            # Options formatting
             return (
                 f"Opened {trade['option_type']} at {trade['strike']:.0f} strike "
                 f"for {trade['entry_option_price']:.2f} dollars. "
-                f"{confidence_text}Mode {mode}."
+                f"{confidence_text}"
             )
 
     def format_trade_close_for_tts(self, trade: dict) -> str:

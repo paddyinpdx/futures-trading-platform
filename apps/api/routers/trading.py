@@ -14,7 +14,6 @@ from fastapi import APIRouter, Depends
 
 from repositories import Repositories
 from schemas.responses import (
-    TradeModeResponse,
     TradeUpdateResponse,
 )
 from schemas.trading import (
@@ -27,12 +26,10 @@ from schemas.trading import (
     SpxProfitTargetUpdate,
     SpxStopLossUpdate,
     StopLossUpdate,
-    TradeModeUpdate,
 )
 from utils.broadcaster import broadcast_positions_snapshot, broadcast_trade_update
 from utils.instruments import is_market_hours_for_ticker, normalize_ticker
 from utils.dependencies import (
-    get_config,
     get_db,
     get_price_cache,
     get_repositories,
@@ -559,41 +556,6 @@ async def confirm_trade(
         raise ServiceUnavailableError(
             f"Failed to open confirmed trade: {e}", code="TRADE_CONFIRM_FAILED"
         )
-
-
-@router.patch("/{trade_id}/mode", response_model=TradeModeResponse)
-async def update_trade_mode(
-    trade_id: str,
-    body: TradeModeUpdate,
-    config=Depends(get_config),
-    repos: Repositories = Depends(get_repositories),
-):
-    """Change management mode of an open trade."""
-    trade_uuid = parse_uuid(trade_id, "trade_id")
-
-    # Validate mode exists in config
-    available_modes = list(config.get("trading", {}).get("modes", {}).keys())
-    if body.mode not in available_modes:
-        raise ValidationError(
-            f"Invalid mode: {body.mode}",
-            code="INVALID_MODE",
-            details={"mode": body.mode, "available": available_modes},
-        )
-
-    trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
-
-    # Update mode
-    updated = await repos.trades.update_trade_mode(trade_uuid, body.mode)
-    await broadcast_trade_update(updated)
-
-    log_info(f"Trade {trade_id} mode changed to {body.mode}")
-
-    return {
-        "status": "ok",
-        "trade_id": trade_id,
-        "previous_mode": trade.get("management_mode"),
-        "new_mode": body.mode,
-    }
 
 
 @router.post("/{trade_id}/close")

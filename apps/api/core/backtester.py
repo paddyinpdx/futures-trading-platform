@@ -609,18 +609,10 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
     qualifier_override = params.get("trade_alert_qualification", {})
     qualifier_config = deep_merge(base_qualifier_config, qualifier_override)
 
-    # Select mode
-    trading_config = config.get("trading", {})
-    mode_name = params.get("mode", trading_config.get("default_mode", "runner"))
-    modes = trading_config.get("modes", {})
-    mode_config = modes.get(mode_name, {})
-
-    log_info(f"Backtest mode={mode_name}, mode_config keys={list(mode_config.keys())}")
-
-    # Build trading config with mode defaults + overrides
-    profit_target = params.get("profit_target_pct", mode_config.get("profit_target_pct", 50))
-    stop_loss = params.get("stop_loss_pct", mode_config.get("stop_loss_pct", 30))
-    max_open = params.get("max_open_trades", trading_config.get("max_open_trades", 10))
+    # Build trading config from params or config (no more modes)
+    profit_target = params.get("profit_target_pct", config.get("profit_target_pct", 50))
+    stop_loss = params.get("stop_loss_pct", config.get("stop_loss_pct", 30))
+    max_open = params.get("max_open_trades", config.get("max_open_trades", 10))
 
     if "profit_target_pct" not in qualifier_override:
         qualifier_config["profit_target_pct"] = profit_target if profit_target is not None else 500
@@ -631,11 +623,16 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
         f"Backtest profit_target={qualifier_config.get('profit_target_pct')}%, stop_loss={qualifier_config.get('stop_loss_pct')}%"
     )
 
-    be_config_base = mode_config.get("breakeven", trading_config.get("breakeven", {}))
+    be_config_base = config.get("breakeven", {})
     be_config = params.get("breakeven", be_config_base)
     be_enabled = be_config.get("enabled", False)
 
-    eod_risk = params.get("eod_risk_close", trading_config.get("eod_risk_close", {}))
+    trail_config_base = config.get("trailing", {})
+    trail_config = params.get("trailing", trail_config_base)
+
+    ema_exit_config = config.get("exit_on_loss_of_ema", {})
+
+    eod_risk = params.get("eod_risk_close", config.get("eod_risk_close", {}))
     eod_risk_enabled = eod_risk.get("enabled", False)
     eod_risk_minutes = eod_risk.get("minutes_before_close", 1)
     eod_risk_min_itm = eod_risk.get("min_itm_points", 5)
@@ -886,14 +883,13 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
                 )
                 breakeven_triggered = trade.get("breakeven_triggered", False)
 
-                simple_mode_config = {"breakeven": be_config if be_enabled else {"enabled": False}}
-
                 exit_result = check_exit_conditions(
                     pnl_pct=pnl_pct,
                     peak_pnl_pct=max(peak_pnl, pnl_pct),
                     profit_target=trade_target,
                     stop_loss=trade_stop,
-                    mode_config=simple_mode_config,
+                    breakeven_config=be_config if be_enabled else {"enabled": False},
+                    trailing_config=trail_config,
                     breakeven_triggered=breakeven_triggered,
                     minutes_to_close=9999,
                     num_open_trades=len(db_open_trades),
@@ -908,10 +904,14 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
 
                 # EMA exit check
                 ema_exit_reason = None
-                if not exit_result.should_exit:
-                    exit_on_loss_of_ema = mode_config.get("exit_on_loss_of_ema")
-                    if exit_on_loss_of_ema:
-                        ema_name = f"5m{exit_on_loss_of_ema}EMA"
+                if not exit_result.should_exit and ema_exit_config:
+                    # Support both old format (just number) and new format (dict)
+                    if isinstance(ema_exit_config, dict):
+                        ema_period = ema_exit_config.get("ema")
+                    else:
+                        ema_period = ema_exit_config
+                    if ema_period:
+                        ema_name = f"5m{ema_period}EMA"
                         ema_level = historical_context.get_level(level_ticker, ema_name)
                         if ema_level:
                             trade_direction = "bullish" if opt_type == "call" else "bearish"
@@ -921,7 +921,7 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
                                 ema_price=ema_level,
                             )
                             if ema_exit_reason:
-                                ema_exit_reason = f"lost_5m{exit_on_loss_of_ema}ema"
+                                ema_exit_reason = f"lost_5m{ema_period}ema"
 
                 final_exit_reason = (
                     exit_result.exit_reason if exit_result.should_exit else ema_exit_reason
@@ -1224,12 +1224,13 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
     return {
         "date": date_str,
         "params": {
-            "mode": mode_name,
             "trade_alert_qualification": qualifier_config,
             "profit_target_pct": profit_target,
             "stop_loss_pct": stop_loss,
             "max_open_trades": max_open,
             "breakeven": be_config if be_enabled else None,
+            "trailing": trail_config if trail_config.get("enabled") else None,
+            "exit_on_loss_of_ema": ema_exit_config if ema_exit_config else None,
             "eod_risk_close": eod_risk if eod_risk_enabled else None,
         },
         "alerts_found": len(signals),

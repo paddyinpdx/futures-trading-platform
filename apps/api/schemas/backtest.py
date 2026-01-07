@@ -46,14 +46,10 @@ class BacktestRequest(BaseModel):
         description="Custom settings to override profile settings.",
     )
 
-    # Legacy parameters (for backward compatibility)
+    # Legacy parameter (for backward compatibility)
     trade_alert_qualification: Optional[dict] = Field(
         default=None,
         description="Override trade alert qualification config (legacy - prefer settings_override).",
-    )
-    mode: Optional[str] = Field(
-        default=None,
-        description="Trading mode (legacy - prefer profile_name).",
     )
 
     # Trade parameters

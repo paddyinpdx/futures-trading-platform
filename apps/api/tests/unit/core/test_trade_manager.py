@@ -333,10 +333,10 @@ class TestOpenTradeHappyPath:
         call_args = mock_trade_repo.create_trade.call_args
         trade_data = call_args[0][0]
 
-        # Runner mode has profit_target_pct=None, stop_loss_pct=30
+        # Default config has profit_target_pct=None, stop_loss_pct=30
         assert trade_data["profit_target_pct"] is None
         assert float(trade_data["stop_loss_pct"]) == 30.0
-        assert trade_data["management_mode"] == "runner"
+        assert trade_data["management_mode"] is None  # Deprecated - set to None
 
 
 class TestOpenTradeBacktestBehavior:
@@ -1399,32 +1399,6 @@ class TestTradeManagerConfigValidation:
 
         assert manager.market_open == time(6, 30)  # Default
         assert manager.market_close == time(13, 0)  # Default
-        assert manager.default_mode == "runner"  # Default
-
-    @pytest.mark.asyncio
-    async def test_get_mode_config_returns_empty_for_unknown_mode(
-        self,
-        base_config,
-        mock_db_pool,
-        mock_trade_repo,
-        mock_alert_repo,
-        mock_pricing_service,
-        mock_alert_service,
-        mock_monitoring_service,
-    ):
-        """Should return empty dict for unknown mode."""
-        manager = create_trade_manager_with_mocks(
-            base_config,
-            mock_db_pool,
-            mock_trade_repo,
-            mock_alert_repo,
-            mock_pricing_service,
-            mock_alert_service,
-            mock_monitoring_service,
-        )
-
-        result = manager.get_mode_config("nonexistent_mode")
-        assert result == {}
 
 
 class TestMarketHoursChecks:

@@ -86,170 +86,17 @@ trading:
   # When set, system treats current time as if RTH just started (06:30 PT weekday)
   # mock_rth_start_time: 1930
 
-  # Default management mode (can be overridden per-trade)
-  # NOTE: This section is now managed via Trading Profiles in the database.
-  # The DEFAULT profile was seeded with these values. These settings remain
-  # as fallbacks when no profile is active. Once the profile system is
-  # fully tested, these can be removed.
-  default_mode: "runner"
-
-  # Management modes (all use option % based management)
-  # SPX price stops/targets can still be set manually per-trade
-  # DEPRECATED: Use Trading Profiles instead (see /trading-profiles endpoint)
-  modes:
-    # Quick scalps - fixed target/stop
-    scalper:
-      profit_target_pct: 100
-      stop_loss_pct: 50
-      breakeven:
-        enabled: false
-      trailing:
-        enabled: false
-
-    # Let winners run - no fixed target, breakeven protection
-    runner:
-      profit_target_pct: null  # No fixed target - only closes on reversal or EOD
-      stop_loss_pct: 30
-      exit_on_loss_of_ema:
-        ema: 8                   # Exit on loss of 5m 8 EMA (null to disable entire feature)
-        reclaim_minutes: 10      # Must hold above EMA for this long before "loss" counts
-      breakeven:
-        enabled: true
-        trigger_pct: 35        # Move to breakeven after 35% profit
-        lock_pct: 5            # Lock in 5% profit at breakeven
-      trailing:
-        enabled: false
-
-    # Trail profits - lock in gains as they grow
-    trailing:
-      profit_target_pct: null
-      stop_loss_pct: 30
-      breakeven:
-        enabled: true
-        trigger_pct: 35
-        lock_pct: 2
-      trailing:
-        enabled: true
-        trigger_pct: 30   # Start trailing after 30% profit
-        trail_pct: 15     # Always trail 15% behind peak
-
-    # Aggressive - tight stops, trail everything
-    aggressive:
-      profit_target_pct: null
-      stop_loss_pct: 20
-      breakeven:
-        enabled: true
-        trigger_pct: 35
-        lock_pct: 5
-      trailing:
-        enabled: true
-        trigger_pct: 25
-        trail_pct: 10
-
-  # Risk management
-  eod_risk_close:
-    enabled: true
-    minutes_before_close: 1
-    min_itm_points: 5.0
-
-# Limits
-  max_open_trades: 3
-  scale_out_pct: 100  # Take profit on one when multiple positions open
-
   # TTS announcements
   announce_trades: true
   announce_report: true
 
-# Trade alert qualification rules
-# All trade alerts from the reversals indicator are processed through the qualifier
-# DEPRECATED: Now managed via Trading Profiles in the database.
-# The DEFAULT profile was seeded with these values.
-# These remain as system fallbacks - can be removed once profiles are tested.
-trade_alert_qualification:
-  # Minimum confidence threshold for opening trades
-  # Trades with qualified_confidence below this value will be skipped
-  # Set to 0 to disable threshold (all non-blocked alerts will trade)
-  min_confidence: 65
-
-  # Level Context scoring (replaces directional bias + confluence)
-  # Direction-aware: support below for bullish = good, resistance above = bad
-  level_context:
-    threshold: 5          # Points to consider "nearby"
-    resistance_penalty: 0.5   # Multiplier when level is on wrong side
-    max_bonus: 25
-    max_penalty: -25
-
-    # Level weights by importance
-    weights:
-      # Tier 1 - Most important (weight: 10)
-      prior_rth_high: 10
-      prior_rth_low: 10
-
-      # Tier 2 - Very important (weight: 8)
-      settlement: 8
-      top_sp1: 8
-      top_sp2: 8
-      top_sp3: 8
-      bottom_sp1: 8
-      bottom_sp2: 8
-      bottom_sp3: 8
-
-      # Tier 3 - Important (weight: 6)
-      poc: 6
-      vwap: 6
-      vpoc1: 6
-      vpoc2: 6
-      vpoc3: 6
-      vpoc4: 6
-      on_halfback: 6
-      prior_halfback: 6
-      dvw_2d: 6
-
-      # Tier 4 - Moderate (weight: 4)
-      vah: 4
-      val: 4
-      D8EMA: 4
-      D21EMA: 4
-      D50EMA: 4
-      D200EMA: 4
-      rvw_y: 4
-      rvw_d: 4
-      rvw_w: 4
-      5m200SMA: 4
-      1m200SMA: 4
-
-  # FVG zones
-  fvg:
-    in_zone_bonus: 10     # Bonus when price in aligned FVG
-
-  # Time-based adjustments
-  time_adjustments:
-    early_session: -5              # 6:30-8:00 AM PT (choppy)
-    early_session_stop_modifier: 5 # Wider stop in early session
-    lunch_session: -5              # 8:00-9:00 AM PT (low volume)
-    late_session: -10              # 12:30-1:00 PM PT (theta decay)
-    unfavorable_stop_modifier: 5   # Optional: widen stops when time_multiplier < 1.0
-    lunch_doldrums_multiplier: 0.85  # 12:00-1:30 PM ET multiplier (0.85 = 15% reduction)
-
-  # Hard rejections (automatic skip)
-  hard_rejections:
-    bullish_at_resistance_distance: 2  # Skip bullish within 2pts of resistance
-    bearish_at_support_distance: 2     # Skip bearish within 2pts of support
-
-  conditions:
-    min_volatility_percentile: 25  # Block if vol < 25%ile
-    block_freight_train: true      # Block momentum accelerating against reversal
-
-    opinion_boost:
-      prime: 20        # Opinion >= 8.0
-      developing: 10   # Opinion >= 6.0
-      weak: -15        # Opinion < 4.0
-
-    overextension_boost:
-      extreme: 15      # Overext >= 2.0 ATR
-      high: 10         # Overext >= 1.5 ATR
-
-    deceleration_boost: 10  # Momentum decelerating (trend fading)
+# NOTE: Trade management settings (profit_target, stop_loss, breakeven, trailing,
+# exit_on_loss_of_ema, max_open_trades) are now managed via Trading Profiles in
+# the database. See /trading-profiles endpoint.
+#
+# NOTE: Trade alert qualification rules (min_confidence, level_context, fvg,
+# time_adjustments, hard_rejections, conditions) are also managed via Trading
+# Profiles.
 
 # Logging
 logging:

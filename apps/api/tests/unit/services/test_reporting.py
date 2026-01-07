@@ -171,7 +171,6 @@ class TestFormatTradeOpenForTts:
             "option_type": "call",
             "strike": Decimal("6000"),
             "entry_option_price": Decimal("3.50"),
-            "management_mode": "scalper",
         }
 
         result = await service.format_trade_open_for_tts(trade)
@@ -179,7 +178,6 @@ class TestFormatTradeOpenForTts:
         assert "call" in result
         assert "6000" in result
         assert "3.50" in result
-        assert "scalper" in result
 
     @pytest.mark.asyncio
     async def test_includes_confidence_when_available(self, db):
@@ -210,27 +208,12 @@ class TestFormatTradeOpenForTts:
             "option_type": "call",
             "strike": Decimal("6000"),
             "entry_option_price": Decimal("3.50"),
-            "management_mode": "runner",
             "trade_alert_confidence_id": confidence_id,
         }
 
         result = await service.format_trade_open_for_tts(trade)
 
         assert "Confidence 85" in result
-
-    @pytest.mark.asyncio
-    async def test_uses_default_mode(self, db):
-        """Should use default mode when not specified."""
-        service = ReportingService(db, default_mode="runner")
-        trade = {
-            "option_type": "put",
-            "strike": Decimal("6050"),
-            "entry_option_price": Decimal("2.80"),
-        }
-
-        result = await service.format_trade_open_for_tts(trade)
-
-        assert "runner" in result
 
 
 class TestFormatTradeCloseForTts:

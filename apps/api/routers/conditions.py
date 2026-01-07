@@ -4,9 +4,10 @@ Conditions Router
 Handles market conditions queries and criteria.
 """
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query
 
 from repositories import Repositories
+from services.profile_config import get_profile_config_service
 from utils.dependencies import get_repositories
 from utils.ticker import normalize_ticker
 
@@ -30,13 +31,17 @@ async def get_conditions(
 
 
 @router.get("/criteria")
-async def get_conditions_criteria(request: Request):
+async def get_conditions_criteria():
     """
-    Get the "good for trading" criteria from trade_alert_qualification config.
+    Get the "good for trading" criteria from active profile's trade_alert_qualification config.
     Single source of truth for condition thresholds used in qualification logic.
     """
-    config = request.app.state.config
-    qual_config = config.get("trade_alert_qualification", {})
+    profile_service = get_profile_config_service()
+    if profile_service:
+        config = profile_service.get_config()
+        qual_config = config.get("trade_alert_qualification", {})
+    else:
+        qual_config = {}
     conditions_config = qual_config.get("conditions", {})
 
     return {

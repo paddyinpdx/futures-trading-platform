@@ -47,7 +47,6 @@ async def run_backtest(
 
     If profile_name is provided, uses that profile's settings.
     If settings_override is provided, merges with profile settings.
-    Legacy parameters (trade_alert_qualification, mode) still supported.
     """
     # Determine date range
     if body.date_range:
@@ -159,15 +158,15 @@ def _build_legacy_params(body: BacktestRequest, run_config: dict) -> dict:
     if "qualification" in run_config:
         params["trade_alert_qualification"] = run_config["qualification"]
 
-    # Extract management mode name or use profile settings
-    if body.mode:
-        params["mode"] = body.mode
-    elif "management" in run_config:
-        # Pass management settings directly
+    # Extract management settings from profile
+    if "management" in run_config:
         management = run_config["management"]
         params["profit_target_pct"] = management.get("profit_target_pct")
         params["stop_loss_pct"] = management.get("stop_loss_pct", 30)
+        params["max_open_trades"] = management.get("max_open_trades", 10)
         params["breakeven"] = management.get("breakeven", {})
+        params["trailing"] = management.get("trailing", {})
+        params["exit_on_loss_of_ema"] = management.get("exit_on_loss_of_ema", {})
         params["eod_risk_close"] = management.get("eod_risk_close", {})
 
     return params

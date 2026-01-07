@@ -80,10 +80,6 @@ class TradeManager:
         self.market_close = self._parse_time(config.get("market_close", "13:00"))
         self.last_entry_time = self._parse_time(config.get("last_entry_time", "12:30"))
 
-        # Management modes
-        self.default_mode = config.get("default_mode", "runner")
-        self.modes = config.get("modes", {})
-
         # Initialize trade alert processing service (handles qualification pipeline)
         self.alert_service = TradeAlertProcessingService(db_pool, config, price_provider)
 
@@ -95,7 +91,7 @@ class TradeManager:
 
         # Initialize reporting service
         timezone = config.get("timezone", "America/Los_Angeles")
-        self.reporting_service = ReportingService(db_pool, timezone, self.default_mode)
+        self.reporting_service = ReportingService(db_pool, timezone)
 
         # Initialize repositories
         self.alert_repo = AlertRepository(db_pool)
@@ -106,8 +102,7 @@ class TradeManager:
         account_count = len(self.schwab_clients)
         log_info(
             f"TradeManager initialized: {data_source} pricing, {trading_mode}, "
-            f"accounts={account_count}, active={self.trading_config.active_account_name}, "
-            f"default_mode={self.default_mode}, trade_alert_qualifier=ON"
+            f"accounts={account_count}, active={self.trading_config.active_account_name}"
         )
 
     def _parse_time(self, time_str: str) -> time:
@@ -159,15 +154,6 @@ class TradeManager:
     def is_past_last_entry(self) -> bool:
         """Check if past last entry time (no new trades)."""
         return self._current_time() >= self.last_entry_time
-
-    def get_mode_config(self, mode_name: str = None) -> dict:
-        """Get configuration for a management mode."""
-        mode = mode_name or self.default_mode
-        return self.modes.get(mode, {})
-
-    def get_available_modes(self) -> list:
-        """Get list of available management modes."""
-        return list(self.modes.keys())
 
     # =========================================================================
     # Option Quote Helpers (delegated to OptionPricingService)
@@ -315,13 +301,6 @@ class TradeManager:
         """Delegate to trade repository."""
         return await self.trade_repo.get_open_trades_by_ticker(ticker, include_live)
 
-    async def update_trade_mode(self, trade_id: UUID, mode: str) -> bool:
-        """Update management mode for a trade."""
-        if mode not in self.modes:
-            return False
-        await self.trade_repo.update_trade_mode(trade_id, mode)
-        return True
-
     # =========================================================================
     # Trade Alert Processing (delegated to TradeAlertProcessingService)
     # =========================================================================
@@ -462,18 +441,13 @@ class TradeManager:
         direction = alert.get("direction", "bullish")
         option_type = "call" if direction == "bullish" else "put"
 
-        # Get mode config for defaults
-        mode_name = self.config.get("default_mode", "scalper")
-        modes = self.config.get("modes", {})
-        mode_config = modes.get(mode_name, {})
-
-        # Determine target_mode
+        # Determine target_mode (default to option_pct)
         if target_mode is None:
-            target_mode = mode_config.get("target_mode", "option_pct")
+            target_mode = "option_pct"
 
-        # Determine breakeven_mode
+        # Determine breakeven_mode from config
         if breakeven_mode is None:
-            be_config = mode_config.get("breakeven", {})
+            be_config = self.config.get("breakeven", {})
             breakeven_mode = be_config.get("mode", "option_pct")
 
         # Create pending trade via repository
@@ -626,51 +600,26 @@ class TradeManager:
                         f"Closed {trade.get('direction')} trade due to direction change to {direction}"
                     )
 
-        # Get mode config
-        mode_name = self.config.get("default_mode", "scalper")
-        modes = self.config.get("modes", {})
-        mode_config = modes.get(mode_name, {})
+        # Get management settings directly from config (set by ProfileConfigService)
+        profit_target = self.config.get("profit_target_pct")
+        stop_loss = self.config.get("stop_loss_pct", 30.0)
 
-        # Get targets from mode config
-        profit_target = mode_config.get("profit_target_pct")
-        stop_loss = mode_config.get("stop_loss_pct", 30.0)
-
-        # profit_target can be None for runner mode (no fixed target)
+        # profit_target can be None (no fixed target - let it run)
         profit_target_pct = Decimal(str(profit_target)) if profit_target is not None else None
         stop_loss_pct = Decimal(str(stop_loss))
 
-        # Determine target_mode (manual override or config default)
+        # Determine target_mode (manual override or default to option_pct)
         if target_mode is None:
-            target_mode = mode_config.get("target_mode", "option_pct")
-
-        # Calculate SPX targets if in spx_price mode and not manually provided
-        if target_mode == "spx_price":
-            if spx_profit_target is None:
-                # Calculate from config offset
-                profit_offset = mode_config.get("spx_profit_offset")
-                if profit_offset is not None:
-                    if direction == "bullish":
-                        spx_profit_target = float(entry_price) + profit_offset
-                    else:
-                        spx_profit_target = float(entry_price) - profit_offset
-                # else: None (runner mode - no fixed target)
-
-            if spx_stop_loss is None:
-                # Calculate from config offset
-                stop_offset = mode_config.get("spx_stop_offset", -30)  # Default -30
-                if direction == "bullish":
-                    spx_stop_loss = float(entry_price) + stop_offset
-                else:
-                    spx_stop_loss = float(entry_price) - stop_offset
+            target_mode = "option_pct"
 
         # Determine breakeven mode (manual override or config default)
         if breakeven_mode is None:
-            be_config = mode_config.get("breakeven", {})
+            be_config = self.config.get("breakeven", {})
             breakeven_mode = be_config.get("mode", "option_pct")
 
         # Calculate SPX breakeven price if in spx_price mode and not manually provided
         if breakeven_mode == "spx_price" and spx_breakeven_price is None:
-            be_config = mode_config.get("breakeven", {})
+            be_config = self.config.get("breakeven", {})
             if be_config.get("enabled"):
                 trigger_offset = be_config.get("trigger_offset", 20)
                 if direction == "bullish":
@@ -750,22 +699,16 @@ class TradeManager:
         config_snapshot = {
             "profit_target_pct": float(profit_target_pct) if profit_target_pct else None,
             "stop_loss_pct": float(stop_loss_pct),
-            "max_open_trades": self.config.get("max_open_trades", 10),
-            "default_mode": mode_name,
-            "mode_config": mode_config,
+            "max_open_trades": self.config.get("max_open_trades", 3),
             "breakeven": self.config.get("breakeven"),
+            "trailing": self.config.get("trailing"),
+            "exit_on_loss_of_ema": self.config.get("exit_on_loss_of_ema"),
             "eod_risk_close": self.config.get("eod_risk_close"),
-            "trade_alert_qualification": self.config.get("trade_alert_qualification", {}),
         }
 
         import json
 
         config_json = json.dumps(config_snapshot)
-
-        # Fetch qualified confidence score from confidence record (for backward compatibility with TTS)
-        qualified_confidence = None
-        if confidence_id:
-            qualified_confidence = await self.alert_repo.get_confidence_score(confidence_id)
 
         # Determine if this is a manual trade (no confidence_id means manually opened)
         is_manual = confidence_id is None
@@ -793,7 +736,7 @@ class TradeManager:
             "entry_gamma": (quote.gamma if hasattr(quote, "gamma") else None) if quote else None,
             "profit_target_pct": profit_target_pct,
             "stop_loss_pct": stop_loss_pct,
-            "management_mode": mode_name,
+            "management_mode": None,  # Deprecated - settings come from profile
             "option_symbol": option_symbol,
             "entry_order_id": entry_order_id,
             "live": live,
@@ -835,27 +778,19 @@ class TradeManager:
         trading_mode = "🔴 REAL" if live else "SIM"
 
         # Build log message based on instrument type
+        target_str = f"{profit_target_pct}%" if profit_target_pct else "runner"
+        stop_str = f"{stop_loss_pct}%"
+
         if instrument_type == "option":
-            if target_mode == "spx_price":
-                target_str = f"${spx_profit_target:.2f}" if spx_profit_target else "runner"
-                stop_str = f"${spx_stop_loss:.2f}" if spx_stop_loss else "N/A"
-                log_info(
-                    f"[{data_source}/{trading_mode}] Opened trade: {option_type.upper()} {quote.strike} @ ${quote.price:.2f} "
-                    f"(underlying: {entry_price}, mode: {mode_name}, target_mode: spx_price, "
-                    f"target: {target_str}, stop: {stop_str})"
-                )
-            else:
-                log_info(
-                    f"[{data_source}/{trading_mode}] Opened trade: {option_type.upper()} {quote.strike} @ ${quote.price:.2f} "
-                    f"(underlying: {entry_price}, confidence: {qualified_confidence}, mode: {mode_name})"
-                )
+            log_info(
+                f"[{data_source}/{trading_mode}] Opened trade: {option_type.upper()} {quote.strike} @ ${quote.price:.2f} "
+                f"(underlying: {entry_price}, target: {target_str}, stop: {stop_str})"
+            )
         else:
             # Futures/stocks: simpler log message
-            target_str = f"${spx_profit_target:.2f}" if spx_profit_target else "runner"
-            stop_str = f"${spx_stop_loss:.2f}" if spx_stop_loss else "N/A"
             log_info(
                 f"[SIM] Opened {instrument_type} trade: {ticker} {direction} @ ${entry_price:.2f} "
-                f"(mode: {mode_name}, target: {target_str}, stop: {stop_str})"
+                f"(target: {target_str}, stop: {stop_str})"
             )
 
         return trade

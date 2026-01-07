@@ -61,7 +61,8 @@ def check_spx_price_exit(
     breakeven_triggered: bool,
     breakeven_mode: str,
     spx_breakeven_price: Optional[float],
-    mode_config: Dict[str, Any],
+    breakeven_config: Dict[str, Any],
+    trailing_config: Dict[str, Any],
 ) -> ExitCheckResult:
     """
     Check exit using SPX price levels (direction-aware).
@@ -79,7 +80,8 @@ def check_spx_price_exit(
         breakeven_triggered: Whether breakeven has been triggered
         breakeven_mode: "option_pct" or "spx_price"
         spx_breakeven_price: SPX price for breakeven (if spx_price mode)
-        mode_config: Mode configuration dict with breakeven, trailing settings
+        breakeven_config: Breakeven settings (enabled, trigger_pct, lock_pct)
+        trailing_config: Trailing stop settings (enabled, trigger_pct, trail_pct)
 
     Returns:
         ExitCheckResult with exit decision and details
@@ -87,7 +89,7 @@ def check_spx_price_exit(
     # Check breakeven trigger (can be % or SPX price)
     breakeven_just_triggered = False
     if not breakeven_triggered:
-        be_config = mode_config.get("breakeven", {})
+        be_config = breakeven_config
         if be_config.get("enabled"):
             if breakeven_mode == "spx_price" and spx_breakeven_price:
                 # SPX price-based breakeven
@@ -128,15 +130,13 @@ def check_spx_price_exit(
 
     # Check option % based breakeven stop (when breakeven_mode is "option_pct")
     if exit_reason is None and breakeven_triggered and breakeven_mode == "option_pct":
-        be_config = mode_config.get("breakeven", {})
-        lock_pct = be_config.get("lock_pct", 2.0)
+        lock_pct = breakeven_config.get("lock_pct", 2.0)
         # Exit when P&L drops to lock_pct (e.g., lock in +2% profit)
         if pnl_pct <= lock_pct:
             exit_reason = "breakeven"
 
     # Trailing stops still use option % (protect against decay)
     if exit_reason is None:
-        trailing_config = mode_config.get("trailing", {})
         if trailing_config.get("enabled"):
             trigger_pct = trailing_config.get("trigger_pct", 30)
             trail_pct = trailing_config.get("trail_pct", 15)
@@ -160,7 +160,8 @@ def check_exit_conditions(
     peak_pnl_pct: float,
     profit_target: Optional[float],
     stop_loss: float,
-    mode_config: Dict[str, Any],
+    breakeven_config: Dict[str, Any],
+    trailing_config: Dict[str, Any],
     breakeven_triggered: bool,
     minutes_to_close: float,
     num_open_trades: int = 1,
@@ -174,7 +175,8 @@ def check_exit_conditions(
         peak_pnl_pct: Peak P&L percentage achieved
         profit_target: Target profit percentage (None = no fixed target)
         stop_loss: Stop loss percentage
-        mode_config: Mode configuration dict with breakeven, trailing settings
+        breakeven_config: Breakeven settings (enabled, trigger_pct, lock_pct)
+        trailing_config: Trailing stop settings (enabled, trigger_pct, trail_pct)
         breakeven_triggered: Whether breakeven has already been triggered
         minutes_to_close: Minutes until market close
         num_open_trades: Number of open trades (for scale out logic)
@@ -186,7 +188,7 @@ def check_exit_conditions(
     breakeven_just_triggered = False
 
     # === BREAKEVEN LOGIC ===
-    be_config = mode_config.get("breakeven", {})
+    be_config = breakeven_config
     be_enabled = be_config.get("enabled", False)
     be_trigger = be_config.get("trigger_pct", 25.0)
     be_lock = be_config.get("lock_pct", 2.0)
@@ -196,7 +198,7 @@ def check_exit_conditions(
         breakeven_triggered = True
 
     # === TRAILING STOP LOGIC ===
-    trail_config = mode_config.get("trailing", {})
+    trail_config = trailing_config
     trail_enabled = trail_config.get("enabled", False)
     trail_trigger = trail_config.get("trigger_pct", 30.0)
     trail_pct = trail_config.get("trail_pct", 15.0)
