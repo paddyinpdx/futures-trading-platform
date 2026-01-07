@@ -429,9 +429,10 @@ def _parse_ma_alert(ticker: str, parts: list, message: str = "") -> Optional[dic
     """
     Parse MA (Moving Average) alert.
 
-    Two formats supported:
+    Formats supported:
     1. Level update: MA|MES1!|5m8EMA|6048.75
-    2. Approach alert: MA|SPX||approaching 8d EMA|6885
+    2. Approach alert: MA|SPX||approaching 8d EMA|6885 (skipped)
+    3. Cross signal: MA|MES1!|bearish|Death Cross|6939.25 (skipped - signal, not level)
     """
     if len(parts) < 2:
         log_warning(f"Skipping invalid MA alert: missing parts. Message: {message}")
@@ -443,6 +444,14 @@ def _parse_ma_alert(ticker: str, parts: list, message: str = "") -> Optional[dic
         # This is an approach alert, not a level update
         # These are more like signal alerts - skip for now
         log_debug(f"Skipping MA approach alert (not a level update): {message}")
+        return None
+
+    # Check if this is a cross signal alert (format: MA|ticker|direction|Cross Name|price)
+    # Direction will be "bullish" or "bearish", and parts[1] will be non-numeric (e.g., "Death Cross")
+    if parts[0].lower() in ("bullish", "bearish"):
+        # This is a MA crossover signal (Death Cross, Golden Cross, etc.)
+        # Not a level update - skip gracefully
+        log_debug(f"Skipping MA cross signal (not a level update): {message}")
         return None
 
     # Standard level update format

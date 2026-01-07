@@ -112,7 +112,7 @@ class TestGetHistoricalQuote:
 
     @pytest.mark.asyncio
     async def test_returns_fallback_when_no_data(self, db):
-        """Should return fallback quote when no historical data exists."""
+        """Should return Black-Scholes fallback quote when no historical data exists."""
         service = OptionPricingService(db_pool=db)
 
         timestamp = datetime.now(pytz.UTC)
@@ -124,11 +124,13 @@ class TestGetHistoricalQuote:
             timestamp=timestamp,
         )
 
-        # Should return intrinsic-based fallback
+        # Should return Black-Scholes calculated fallback (includes time value)
         assert quote is not None
-        assert quote.price == Decimal("50")  # ITM by 50 points
-        assert quote.intrinsic == Decimal("50")
-        assert quote.extrinsic == Decimal("0")
+        assert quote.source == "calculated"
+        assert quote.intrinsic == Decimal("50")  # ITM by 50 points
+        # Price includes time value, so it's greater than intrinsic
+        assert quote.price >= quote.intrinsic
+        assert quote.extrinsic >= Decimal("0")
 
     @pytest.mark.asyncio
     async def test_uses_mid_price_when_available(self, db):
