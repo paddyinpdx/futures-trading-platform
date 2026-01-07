@@ -21,5 +21,3 @@ apps/api/models/
 apps/api/data/
 venv-client/
 
-# Generated test files
-db/test-init.sql
