@@ -24,10 +24,6 @@ cleanup() {
 # Set trap to cleanup on exit (success or failure)
 trap cleanup EXIT
 
-# Regenerate test schema from production schema (strip psql-specific commands)
-echo "Regenerating test schema..."
-grep -v '\\restrict' db/schema.sql | grep -v '\\unrestrict' > db/test-init.sql
-
 echo "Starting isolated test stack..."
 docker-compose -f "$COMPOSE_FILE" up -d --build --quiet-pull 2>/dev/null
 
