@@ -61,7 +61,7 @@ export function PendingOrderCard({ order, onCancel, onEdit }: PendingOrderCardPr
           </div>
         </div>
         <div className="flex items-center gap-2">
-          {order.schwab_account && (
+          {order.is_live && order.schwab_account && (
             <span className={`text-xs px-2 py-0.5 rounded-full border font-semibold ${
               order.schwab_account === 'Demo'
                 ? 'bg-yellow-500/10 border-yellow-500/30 text-yellow-600'

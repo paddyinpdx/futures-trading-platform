@@ -171,13 +171,15 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
               SIM
             </span>
           )}
-          <span className={`text-xs px-2 py-0.5 rounded-full border font-semibold ${
-            position.schwab_account === 'Demo'
-              ? 'bg-yellow-500/10 border-yellow-500/30 text-yellow-600'
-              : 'bg-blue-500/10 border-blue-500/30 text-blue-600'
-          }`}>
-            {position.schwab_account}
-          </span>
+          {position.is_live && position.schwab_account && (
+            <span className={`text-xs px-2 py-0.5 rounded-full border font-semibold ${
+              position.schwab_account === 'Demo'
+                ? 'bg-yellow-500/10 border-yellow-500/30 text-yellow-600'
+                : 'bg-blue-500/10 border-blue-500/30 text-blue-600'
+            }`}>
+              {position.schwab_account}
+            </span>
+          )}
           {position.is_live && (
             <span className="text-xs px-2 py-0.5 rounded-full bg-orange-500/10 text-orange-500 border border-orange-500/20 font-semibold">
               LIVE
