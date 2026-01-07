@@ -10,7 +10,10 @@ services:
     ports:
       - "5441:5432"  # Different port from production (5440)
     volumes:
-      - ./db/test-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      # Init script runs first (00- prefix), applies init.sql then migrations
+      - ./infrastructure/postgres/init-with-migrations.sh:/docker-entrypoint-initdb.d/00-init-with-migrations.sh:ro
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ./db/migrations:/docker-entrypoint-initdb.d/migrations:ro
       # No persistent volume - test data is ephemeral
     environment:
       POSTGRES_USER: keryx

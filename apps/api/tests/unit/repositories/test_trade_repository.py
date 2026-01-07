@@ -273,11 +273,12 @@ class TestCancelTrade:
 
         assert result == "UPDATE 1"
 
-        # Verify it's cancelled
+        # Verify it's cancelled (status=closed with exit_reason=cancelled)
         updated = await db_with_trades.fetchrow(
-            "SELECT status, closed_at FROM trades WHERE id = $1", row["id"]
+            "SELECT status, exit_reason, closed_at FROM trades WHERE id = $1", row["id"]
         )
-        assert updated["status"] == "cancelled"
+        assert updated["status"] == "closed"
+        assert updated["exit_reason"] == "cancelled"
         assert updated["closed_at"] is not None
 
 
@@ -697,10 +698,10 @@ class TestCreateTrade:
             "tags": "reversal,key-level",
             "price_source": "schwab",
             "config_snapshot": '{"trailing_stop": true}',
-            "target_mode": "spx_level",
+            "target_mode": "spx_price",
             "spx_profit_target": Decimal("6020.00"),
             "spx_stop_loss": Decimal("5980.00"),
-            "breakeven_mode": "entry",
+            "breakeven_mode": "spx_price",
             "spx_breakeven_price": Decimal("6005.00"),
             "manual": False,
         }
@@ -711,7 +712,7 @@ class TestCreateTrade:
         assert trade["trade_alert_confidence_id"] == confidence_id
         assert trade["live"] is True
         assert trade["tags"] == "reversal,key-level"
-        assert trade["target_mode"] == "spx_level"
+        assert trade["target_mode"] == "spx_price"
         assert float(trade["spx_profit_target"]) == 6020.00
 
     @pytest.mark.asyncio
@@ -773,12 +774,14 @@ class TestCreatePendingTrade:
             "ticker": "SPX",
             "direction": "bullish",
             "option_type": "call",
+            "strike": Decimal("6000.00"),
             "entry_price": Decimal("6000.00"),
+            "entry_option_price": Decimal("5.00"),
             "entry_price_mode": "limit",
             "limit_price": Decimal("6000.00"),
             "schwab_account": "Demo",
-            "target_mode": "spx_level",
-            "breakeven_mode": "entry",
+            "target_mode": "spx_price",
+            "breakeven_mode": "spx_price",
             "spx_profit_target": Decimal("6025.00"),
             "spx_stop_loss": Decimal("5980.00"),
             "spx_breakeven_price": Decimal("6005.00"),
@@ -793,23 +796,25 @@ class TestCreatePendingTrade:
         assert trade["entry_price_mode"] == "limit"
 
     @pytest.mark.asyncio
-    async def test_pending_trade_has_placeholder_strike(self, db):
-        """Should set placeholder strike until filled."""
+    async def test_pending_future_trade_has_no_strike(self, db):
+        """Futures don't require strike or option price fields."""
         repo = TradeRepository(db)
 
         alert_id = uuid4()
         await db.execute(
             """
             INSERT INTO trade_alerts (id, tv_alert_message, direction, ticker, source, price)
-            VALUES ($1, 'Test', 'bullish', 'SPX', 'test', 5995.00)
+            VALUES ($1, 'Test', 'bullish', 'MES1', 'test', 5995.00)
         """,
             alert_id,
         )
 
         trade_data = {
-            "ticker": "SPX",
+            "ticker": "MES1",
             "direction": "bullish",
-            "option_type": "call",
+            "instrument_type": "future",
+            "contract_multiplier": 5,
+            "option_type": None,
             "entry_price": Decimal("5995.00"),
             "limit_price": Decimal("5995.00"),
             "schwab_account": "Demo",
@@ -818,8 +823,10 @@ class TestCreatePendingTrade:
         trade = await repo.create_pending_trade(trade_data)
 
         assert trade is not None
-        # Strike can be None (futures/pending) or 0 (options placeholder)
-        assert trade["strike"] is None or float(trade["strike"]) == 0
+        # Futures don't have strike or option price
+        assert trade["strike"] is None
+        assert trade["entry_option_price"] is None
+        assert trade["instrument_type"] == "future"
 
 
 class TestCloseTrade:

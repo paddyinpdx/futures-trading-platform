@@ -115,7 +115,9 @@ class TestGetHistoricalQuote:
         """Should return Black-Scholes fallback quote when no historical data exists."""
         service = OptionPricingService(db_pool=db)
 
-        timestamp = datetime.now(pytz.UTC)
+        # Use a fixed morning timestamp to ensure time value calculation (not settlement)
+        # The code uses timestamp.hour directly, so 10:00 ensures minutes_to_expiry > 1
+        timestamp = datetime.now(pytz.UTC).replace(hour=10, minute=0, second=0)
 
         quote = await service.get_historical_quote(
             underlying=Decimal("6050"),

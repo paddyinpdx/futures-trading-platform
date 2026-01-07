@@ -162,7 +162,7 @@ class TradeRepository(BaseRepository):
         """
         query = """
             UPDATE trades
-            SET status = 'cancelled', closed_at = NOW()
+            SET status = 'closed', exit_reason = 'cancelled', closed_at = NOW()
             WHERE id = $1
         """
         return await self.execute(query, trade_id)
