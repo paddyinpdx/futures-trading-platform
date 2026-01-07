@@ -4,7 +4,17 @@ import { api } from '@/api/client'
 import type { Level } from '@/api/types'
 import { cn } from '@/lib/utils'
 import { useLevelsFiltersStore } from '@/stores/useLevelsFiltersStore'
+import { useSystemStore } from '@/stores/useSystemStore'
 import { X } from 'lucide-react'
+
+// Format date for view title
+function formatDateForTitle(dateStr: string): string {
+  const today = new Date()
+  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+  if (dateStr === todayStr) return 'Today'
+  const date = new Date(dateStr + 'T12:00:00')
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+}
 
 // Source acronym mapping
 const SOURCE_NAMES: Record<string, string> = {
@@ -31,13 +41,11 @@ export function Levels() {
     selectedTickers,
     toggleTicker,
   } = useLevelsFiltersStore()
+  const { globalDate } = useSystemStore()
 
   // Non-persisted state
   const [levels, setLevels] = useState<Level[]>([])
   const [loading, setLoading] = useState(true)
-  const [startDate, setStartDate] = useState('')
-  const [endDate, setEndDate] = useState('')
-  const [dateRange, setDateRange] = useState<{ start: string; end: string } | null>(null)
 
   useEffect(() => {
     const fetchData = async () => {
@@ -60,19 +68,7 @@ export function Levels() {
     }
 
     fetchData()
-  }, [selectedTickers])
-
-  const handleLoadDateRange = () => {
-    if (startDate && endDate) {
-      setDateRange({ start: startDate, end: endDate })
-    }
-  }
-
-  const handleClearDateRange = () => {
-    setStartDate('')
-    setEndDate('')
-    setDateRange(null)
-  }
+  }, [selectedTickers, globalDate])
 
   const getLevelStyle = (level: Level) => {
     const name = level.name.toLowerCase()
@@ -216,16 +212,14 @@ export function Levels() {
     }
   }
 
-  const hasDateRange = dateRange !== null
-
-  // Helper to check if item is from today
-  const isToday = (timestamp: string) => {
+  // Helper to check if item matches the selected global date
+  const isSelectedDate = (timestamp: string) => {
     const itemDate = new Date(timestamp)
-    const today = new Date()
+    const selectedDate = new Date(globalDate + 'T12:00:00') // Add time to avoid timezone issues
     return (
-      itemDate.getDate() === today.getDate() &&
-      itemDate.getMonth() === today.getMonth() &&
-      itemDate.getFullYear() === today.getFullYear()
+      itemDate.getDate() === selectedDate.getDate() &&
+      itemDate.getMonth() === selectedDate.getMonth() &&
+      itemDate.getFullYear() === selectedDate.getFullYear()
     )
   }
 
@@ -234,16 +228,8 @@ export function Levels() {
     // Filter out gap_fill - it should only show on Zones & Gaps page
     if (level.name === 'gap_fill') return false
 
-    // Filter by date range
-    if (dateRange) {
-      const start = new Date(dateRange.start + 'T00:00:00Z')
-      const end = new Date(dateRange.end + 'T23:59:59.999Z')
-      const levelDate = new Date(level.timestamp)
-      if (levelDate < start || levelDate > end) return false
-    } else {
-      // Default: only show today's levels
-      if (!isToday(level.timestamp)) return false
-    }
+    // Filter by global date
+    if (!isSelectedDate(level.timestamp)) return false
 
     // Filter by search text
     if (searchText) {
@@ -263,44 +249,7 @@ export function Levels() {
     <div className="space-y-4">
       {/* Header */}
       <div className="flex items-center justify-between">
-        <h2 className="text-2xl font-bold">{hasDateRange ? 'Historical Levels' : "Today's Levels"}</h2>
-
-        {/* Historical Date Range */}
-        <div className="flex items-center gap-3">
-          <span className="text-sm font-medium text-muted-foreground">Historical:</span>
-          <input
-            type="date"
-            value={startDate}
-            onChange={(e) => setStartDate(e.target.value)}
-            placeholder="From"
-            className="px-3 py-1.5 text-sm bg-card border border-border rounded cursor-pointer w-40"
-            style={{ colorScheme: 'dark' }}
-          />
-          <span className="text-sm text-muted-foreground">to</span>
-          <input
-            type="date"
-            value={endDate}
-            onChange={(e) => setEndDate(e.target.value)}
-            placeholder="To"
-            className="px-3 py-1.5 text-sm bg-card border border-border rounded cursor-pointer w-40"
-            style={{ colorScheme: 'dark' }}
-          />
-          <button
-            onClick={handleLoadDateRange}
-            disabled={!startDate || !endDate}
-            className="px-3 py-1.5 text-sm bg-primary text-primary-foreground rounded hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-          >
-            Load
-          </button>
-          {(startDate || endDate) && (
-            <button
-              onClick={handleClearDateRange}
-              className="px-3 py-1.5 text-sm bg-card border border-border rounded hover:bg-muted transition-colors"
-            >
-              Clear
-            </button>
-          )}
-        </div>
+        <h2 className="text-2xl font-bold">Levels for {formatDateForTitle(globalDate)}</h2>
       </div>
 
       {/* Filter Row */}

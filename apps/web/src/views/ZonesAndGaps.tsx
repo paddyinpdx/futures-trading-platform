@@ -11,6 +11,15 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 
+// Format date for view title
+function formatDateForTitle(dateStr: string): string {
+  const today = new Date()
+  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+  if (dateStr === todayStr) return 'Today'
+  const date = new Date(dateStr + 'T12:00:00')
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+}
+
 const ZONE_DAYS_OPTIONS = [7, 14, 30, 60, 90]
 const GAP_DAYS_OPTIONS = [30, 60, 90, 180, 365]
 
@@ -20,7 +29,7 @@ const getStoredValue = (key: string, defaultValue: number): number => {
 }
 
 export function ZonesAndGaps() {
-  const { gaps, currentPrice } = useSystemStore()
+  const { gaps, currentPrice, globalDate } = useSystemStore()
 
   const [zones, setZones] = useState<Zone[]>([])
   const [loading, setLoading] = useState(true)
@@ -42,9 +51,9 @@ export function ZonesAndGaps() {
     const fetchData = async () => {
       setLoading(true)
       try {
-        // Calculate date range based on days back
-        const today = new Date()
-        const startDate = new Date(today)
+        // Calculate date range based on days back from the global date
+        const endDate = new Date(globalDate + 'T12:00:00')
+        const startDate = new Date(endDate)
         startDate.setDate(startDate.getDate() - zoneDaysBack)
 
         const formatDate = (d: Date) => {
@@ -58,7 +67,7 @@ export function ZonesAndGaps() {
         const tickers = ['SPX', 'MES1', 'MNQ1']
 
         const startDateParam = formatDate(startDate)
-        const endDateParam = formatDate(today)
+        const endDateParam = globalDate
 
         for (const ticker of tickers) {
           const zonesData = await api.getZones(ticker, startDateParam, endDateParam)
@@ -74,7 +83,7 @@ export function ZonesAndGaps() {
     }
 
     fetchData()
-  }, [zoneDaysBack])
+  }, [zoneDaysBack, globalDate])
 
   const getZoneStyle = (zone: Zone) => {
     const type = zone.zone_type.toLowerCase()
@@ -209,7 +218,7 @@ export function ZonesAndGaps() {
     <div className="space-y-4">
       {/* Header */}
       <div className="flex items-center justify-between">
-        <h2 className="text-2xl font-bold">Zones & Gaps</h2>
+        <h2 className="text-2xl font-bold">Zones & Gaps for {formatDateForTitle(globalDate)}</h2>
 
         {/* Lookback Controls */}
         <div className="flex items-center gap-4">

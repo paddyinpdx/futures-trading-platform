@@ -2,11 +2,21 @@ import { useEffect, useState } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import { useSystemStore } from '@/stores/useSystemStore'
 import { api } from '@/api/client'
 import type { Condition } from '@/api/types'
 import { cn } from '@/lib/utils'
 import { X, Info, Star } from 'lucide-react'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as ChartTooltip, Legend, ResponsiveContainer } from 'recharts'
+
+// Format date for view title
+function formatDateForTitle(dateStr: string): string {
+  const today = new Date()
+  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+  if (dateStr === todayStr) return 'Today'
+  const date = new Date(dateStr + 'T12:00:00')
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+}
 
 interface ConditionsCriteria {
   volatility: { min_percentile: number; excellent_threshold: number }
@@ -16,13 +26,11 @@ interface ConditionsCriteria {
 }
 
 export function Conditions() {
+  const { globalDate } = useSystemStore()
   const [conditions, setConditions] = useState<Condition[]>([])
   const [loading, setLoading] = useState(true)
   const [criteria, setCriteria] = useState<ConditionsCriteria | null>(null)
   const [searchText, setSearchText] = useState('')
-  const [startDate, setStartDate] = useState('')
-  const [endDate, setEndDate] = useState('')
-  const [dateRange, setDateRange] = useState<{ start: string; end: string } | null>(null)
   const [activeView, setActiveView] = useState<'chart' | 'data'>('data')
   const [visibleLines, setVisibleLines] = useState({
     opinion: true,
@@ -48,9 +56,8 @@ export function Conditions() {
     const fetchData = async () => {
       setLoading(true)
       try {
-        // Always fetch MES1 conditions (used for SPX signal qualification)
-        const limit = dateRange ? 1000 : 100
-        const conditionsData = await api.getConditions('MES1', limit)
+        // Fetch MES1 conditions (used for SPX signal qualification)
+        const conditionsData = await api.getConditions('MES1', 1000)
         setConditions(conditionsData.map(c => ({ ...c, ticker: 'MES1' })))
       } catch (error) {
         console.error('Failed to fetch conditions:', error)
@@ -60,28 +67,16 @@ export function Conditions() {
     }
 
     fetchData()
-  }, [dateRange])
+  }, [globalDate])
 
-  const handleLoadDateRange = () => {
-    if (startDate && endDate) {
-      setDateRange({ start: startDate, end: endDate })
-    }
-  }
-
-  const handleClearDateRange = () => {
-    setStartDate('')
-    setEndDate('')
-    setDateRange(null)
-  }
-
-  // Helper to check if item is from today
-  const isToday = (timestamp: string) => {
+  // Helper to check if item matches the selected global date
+  const isSelectedDate = (timestamp: string) => {
     const itemDate = new Date(timestamp)
-    const today = new Date()
+    const selectedDate = new Date(globalDate + 'T12:00:00') // Add time to avoid timezone issues
     return (
-      itemDate.getDate() === today.getDate() &&
-      itemDate.getMonth() === today.getMonth() &&
-      itemDate.getFullYear() === today.getFullYear()
+      itemDate.getDate() === selectedDate.getDate() &&
+      itemDate.getMonth() === selectedDate.getMonth() &&
+      itemDate.getFullYear() === selectedDate.getFullYear()
     )
   }
 
@@ -239,20 +234,10 @@ export function Conditions() {
     }))
   }
 
-  const hasDateRange = dateRange !== null
-
-  // Filter conditions
+  // Filter conditions to selected global date
   const filteredConditions = conditions.filter((condition) => {
-    // Filter by date range
-    if (dateRange) {
-      const start = new Date(dateRange.start + 'T00:00:00Z')
-      const end = new Date(dateRange.end + 'T23:59:59.999Z')
-      const conditionDate = new Date(condition.timestamp)
-      if (conditionDate < start || conditionDate > end) return false
-    } else {
-      // Default: only show today's conditions
-      if (!isToday(condition.timestamp)) return false
-    }
+    // Filter by global date
+    if (!isSelectedDate(condition.timestamp)) return false
 
     // Filter by search text
     if (searchText) {
@@ -292,45 +277,8 @@ export function Conditions() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-2xl font-bold">{hasDateRange ? 'Historical Conditions' : "Today's Conditions"}</h2>
+          <h2 className="text-2xl font-bold">Conditions for {formatDateForTitle(globalDate)}</h2>
           <p className="text-sm text-muted-foreground mt-1">Conditions from the 5m MES1 chart for trading 0DTE SPX options</p>
-        </div>
-
-        {/* Historical Date Range */}
-        <div className="flex items-center gap-3">
-          <span className="text-sm font-medium text-muted-foreground">Historical:</span>
-          <input
-            type="date"
-            value={startDate}
-            onChange={(e) => setStartDate(e.target.value)}
-            placeholder="From"
-            className="px-3 py-1.5 text-sm bg-card border border-border rounded cursor-pointer w-40"
-            style={{ colorScheme: 'dark' }}
-          />
-          <span className="text-sm text-muted-foreground">to</span>
-          <input
-            type="date"
-            value={endDate}
-            onChange={(e) => setEndDate(e.target.value)}
-            placeholder="To"
-            className="px-3 py-1.5 text-sm bg-card border border-border rounded cursor-pointer w-40"
-            style={{ colorScheme: 'dark' }}
-          />
-          <button
-            onClick={handleLoadDateRange}
-            disabled={!startDate || !endDate}
-            className="px-3 py-1.5 text-sm bg-primary text-primary-foreground rounded hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-          >
-            Load
-          </button>
-          {(startDate || endDate) && (
-            <button
-              onClick={handleClearDateRange}
-              className="px-3 py-1.5 text-sm bg-card border border-border rounded hover:bg-muted transition-colors"
-            >
-              Clear
-            </button>
-          )}
         </div>
       </div>
 

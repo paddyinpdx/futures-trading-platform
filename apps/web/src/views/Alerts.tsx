@@ -9,9 +9,18 @@ import { api } from '@/api/client'
 import { Info, X, Send } from 'lucide-react'
 import { toast } from 'sonner'
 
+// Format date for view title
+function formatDateForTitle(dateStr: string): string {
+  const today = new Date()
+  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+  if (dateStr === todayStr) return 'Today'
+  const date = new Date(dateStr + 'T12:00:00')
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+}
+
 export function Alerts() {
-  const { alerts, loading, dateRange, fetchAlerts } = useAlertsStore()
-  const { currentPrice } = useSystemStore()
+  const { alerts, loading, fetchAlerts } = useAlertsStore()
+  const { currentPrice, globalDate, isGlobalDateToday } = useSystemStore()
 
   // Persisted filter state
   const {
@@ -23,9 +32,7 @@ export function Alerts() {
     setSelectedVersion,
   } = useAlertsFiltersStore()
 
-  // Non-persisted state (date range and version data)
-  const [startDate, setStartDate] = useState('')
-  const [endDate, setEndDate] = useState('')
+  // Non-persisted state (version data)
   const [indicatorVersions, setIndicatorVersions] = useState<Array<{ indicator_version: string; indicator_settings: string; count: number }>>([])
 
   // Helper to get current local time in datetime-local format
@@ -81,9 +88,11 @@ export function Alerts() {
     return null
   }
 
+  // Fetch alerts when global date changes
   useEffect(() => {
-    fetchAlerts()
-  }, [fetchAlerts])
+    // Use globalDate for both start and end to get a single day's alerts
+    fetchAlerts(globalDate, globalDate)
+  }, [fetchAlerts, globalDate])
 
   useEffect(() => {
     // Fetch indicator versions
@@ -97,23 +106,9 @@ export function Alerts() {
   // Refetch alerts when version changes
   useEffect(() => {
     if (selectedVersion && selectedVersion !== 'all') {
-      fetchAlerts(startDate || undefined, endDate || undefined)
+      fetchAlerts(globalDate, globalDate)
     }
-  }, [selectedVersion])
-
-  const hasDateRange = dateRange !== null
-
-  const handleLoadDateRange = () => {
-    if (startDate && endDate) {
-      fetchAlerts(startDate, endDate)
-    }
-  }
-
-  const handleClearDateRange = () => {
-    setStartDate('')
-    setEndDate('')
-    fetchAlerts() // Resets to today's alerts
-  }
+  }, [selectedVersion, globalDate, fetchAlerts])
 
   const handleSubmitManualAlert = async () => {
     if (!manualPattern.trim()) {
@@ -210,53 +205,14 @@ export function Alerts() {
 
   return (
     <div className="space-y-6">
-      {/* Header with Date Range Controls */}
+      {/* Header */}
       <div className="flex items-center justify-between">
-        <h2 className="text-2xl font-bold">Alerts</h2>
-
-        {/* Historical Alerts Date Range */}
-        <div className="flex items-center gap-3">
-          <span className="text-sm font-medium text-muted-foreground">Historical Alerts:</span>
-          <input
-            type="date"
-            value={startDate}
-            onChange={(e) => setStartDate(e.target.value)}
-            placeholder="From"
-            className="px-3 py-1.5 text-sm bg-card border border-border rounded cursor-pointer w-40"
-            style={{ colorScheme: 'dark' }}
-          />
-          <span className="text-sm text-muted-foreground">to</span>
-          <input
-            type="date"
-            value={endDate}
-            onChange={(e) => setEndDate(e.target.value)}
-            placeholder="To"
-            className="px-3 py-1.5 text-sm bg-card border border-border rounded cursor-pointer w-40"
-            style={{ colorScheme: 'dark' }}
-          />
-          <button
-            onClick={handleLoadDateRange}
-            disabled={!startDate || !endDate}
-            className="px-3 py-1.5 text-sm bg-primary text-primary-foreground rounded hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-          >
-            Load
-          </button>
-          {(startDate || endDate) && (
-            <button
-              onClick={handleClearDateRange}
-              className="px-3 py-1.5 text-sm bg-card border border-border rounded hover:bg-muted transition-colors"
-            >
-              Clear
-            </button>
-          )}
-        </div>
+        <h2 className="text-2xl font-bold">Alerts for {formatDateForTitle(globalDate)}</h2>
       </div>
 
       {/* SECTION 1: Trade Alerts */}
       <div className="space-y-4">
-        <h3 className="text-xl font-semibold">
-          {hasDateRange ? 'Historical' : "Today's"} Trade Alerts
-        </h3>
+        <h3 className="text-xl font-semibold">Trade Alerts</h3>
 
         {/* Manual Alert Submission */}
         <Card className="bg-card/50">
@@ -426,10 +382,11 @@ export function Alerts() {
             <CardContent className="flex flex-col items-center justify-center h-32 gap-2">
               <p className="text-lg text-muted-foreground text-center">
                 {(() => {
-                  if (hasDateRange && hasActiveFilters) {
-                    return 'No trade alerts from your selected date range match your filters'
-                  } else if (hasDateRange) {
-                    return 'No trade alerts from your selected date range'
+                  const isHistorical = !isGlobalDateToday()
+                  if (isHistorical && hasActiveFilters) {
+                    return 'No trade alerts from your selected date match your filters'
+                  } else if (isHistorical) {
+                    return 'No trade alerts from your selected date'
                   } else if (hasActiveFilters) {
                     return 'No trade alerts from today match your filters'
                   } else {
@@ -450,9 +407,7 @@ export function Alerts() {
 
       {/* SECTION 2: Level Alerts */}
       <div className="space-y-4 border-t pt-6">
-        <h3 className="text-xl font-semibold">
-          {hasDateRange ? 'Historical' : "Today's"} Level Alerts
-        </h3>
+        <h3 className="text-xl font-semibold">Level Alerts</h3>
 
         {/* Filter Row for Level Alerts (just search) */}
         <div className="flex items-center gap-4">
@@ -489,8 +444,8 @@ export function Alerts() {
               <p className="text-lg text-muted-foreground text-center">
                 {informationalSearchText.trim() !== ''
                   ? 'No level alerts match your search'
-                  : hasDateRange
-                  ? 'No level alerts from your selected date range'
+                  : !isGlobalDateToday()
+                  ? 'No level alerts from your selected date'
                   : 'There are no level alerts today.'}
               </p>
             </CardContent>

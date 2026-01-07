@@ -1,6 +1,15 @@
 import { create } from 'zustand'
 
-type TabType = 'dashboard' | 'trades' | 'alerts' | 'levels' | 'zones' | 'reports' | 'backtest' | 'simulator'
+type TabType = 'dashboard' | 'trades' | 'alerts' | 'levels' | 'zones' | 'conditions' | 'reports' | 'backtest' | 'simulator'
+
+// Get today's date in YYYY-MM-DD format (local timezone)
+const getTodayDate = (): string => {
+  const now = new Date()
+  const year = now.getFullYear()
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
 
 interface Gap {
   ticker: string
@@ -30,6 +39,7 @@ interface SystemStore {
   mockTime: string | null
   gaps: Gap[]
   requireApproval: boolean
+  globalDate: string  // YYYY-MM-DD format, used by tabs that show historical data
 
   setConnected: (connected: boolean) => void
   updatePrice: (ticker: string, price: number, openPrice?: number, openPriceTimestamp?: string) => void
@@ -39,9 +49,12 @@ interface SystemStore {
   setMockTime: (enabled: boolean, time: string | null) => void
   setGaps: (gaps: Gap[]) => void
   setRequireApproval: (enabled: boolean) => void
+  setGlobalDate: (date: string) => void
+  resetGlobalDate: () => void
+  isGlobalDateToday: () => boolean
 }
 
-export const useSystemStore = create<SystemStore>((set) => ({
+export const useSystemStore = create<SystemStore>((set, get) => ({
   connected: false,
   currentPrice: null,
   openPrice: null,
@@ -54,6 +67,7 @@ export const useSystemStore = create<SystemStore>((set) => ({
   mockTime: null,
   gaps: [],
   requireApproval: false,
+  globalDate: getTodayDate(),
 
   setConnected: (connected) => {
     set({ connected })
@@ -127,5 +141,17 @@ export const useSystemStore = create<SystemStore>((set) => ({
 
   setRequireApproval: (enabled) => {
     set({ requireApproval: enabled })
+  },
+
+  setGlobalDate: (date) => {
+    set({ globalDate: date })
+  },
+
+  resetGlobalDate: () => {
+    set({ globalDate: getTodayDate() })
+  },
+
+  isGlobalDateToday: () => {
+    return get().globalDate === getTodayDate()
   },
 }))

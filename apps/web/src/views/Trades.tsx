@@ -8,10 +8,20 @@ import { PnLDisplay } from '@/components/trading/PnLDisplay'
 import { DirectionBadge } from '@/components/trading/DirectionBadge'
 import { PriceSourceTooltip } from '@/components/trading/PriceSourceTooltip'
 import { usePositionsStore } from '@/stores/usePositionsStore'
+import { useSystemStore } from '@/stores/useSystemStore'
 import type { Position } from '@/api/types'
 import { api } from '@/api/client'
 import { formatPrice, cn } from '@/lib/utils'
 import { Info } from 'lucide-react'
+
+// Format date for view title
+function formatDateForTitle(dateStr: string): string {
+  const today = new Date()
+  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+  if (dateStr === todayStr) return 'Today'
+  const date = new Date(dateStr + 'T12:00:00')
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+}
 
 // Format tags for tooltip display
 const formatTags = (tags: string | null | undefined) => {
@@ -30,61 +40,44 @@ const formatTags = (tags: string | null | undefined) => {
 
 export function Trades() {
   const { fetchAll } = usePositionsStore()
+  const { globalDate } = useSystemStore()
   const [selectedTrade, setSelectedTrade] = useState<Position | null>(null)
   const [showCloseConfirm, setShowCloseConfirm] = useState(false)
   const [closing, setClosing] = useState(false)
-  const [historicalDate, setHistoricalDate] = useState<string>('')
   const [historicalTrades, setHistoricalTrades] = useState<Position[]>([])
   const [loadingHistorical, setLoadingHistorical] = useState(false)
 
-  useEffect(() => {
-    // Load most recent date with closed trades
-    const loadRecentDate = async () => {
-      try {
-        // Get recent closed positions (last 30 days)
-        const positions = await api.getHistoricalPositions()
-        if (positions.length > 0) {
-          // Extract the most recent date from closed_at timestamps
-          const mostRecentDate = positions[0].closed_at?.split('T')[0]
-          if (mostRecentDate) {
-            setHistoricalDate(mostRecentDate)
-          }
-        }
-      } catch (error) {
-        console.error('Failed to load recent date:', error)
-      }
-    }
-    loadRecentDate()
-  }, [])
-
-  // Load historical trades when date changes
+  // Load historical trades when global date changes
   useEffect(() => {
     const loadHistorical = async () => {
-      if (!historicalDate) {
+      if (!globalDate) {
         setHistoricalTrades([])
         return
       }
 
       setLoadingHistorical(true)
       try {
-        const trades = await api.getHistoricalPositions(historicalDate)
+        const trades = await api.getHistoricalPositions(globalDate)
         // Sort by opened_at ascending (earliest first) for left-to-right chronological display
         trades.sort((a, b) => new Date(a.opened_at).getTime() - new Date(b.opened_at).getTime())
         setHistoricalTrades(trades)
         // Auto-select first trade (now the earliest one)
         if (trades.length > 0) {
           setSelectedTrade(trades[0])
+        } else {
+          setSelectedTrade(null)
         }
       } catch (error) {
         console.error('Failed to load historical trades:', error)
         setHistoricalTrades([])
+        setSelectedTrade(null)
       } finally {
         setLoadingHistorical(false)
       }
     }
 
     loadHistorical()
-  }, [historicalDate])
+  }, [globalDate])
 
   const handleClose = async (tradeId: string) => {
     setClosing(true)
@@ -242,57 +235,26 @@ export function Trades() {
     <TooltipProvider>
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-6">
-          <h2 className="text-3xl font-bold">Historical Trades</h2>
-          {dailySummary && (
-            <div className="flex items-center gap-4 text-sm">
-              <div className={cn(
-                "text-2xl font-bold",
-                dailySummary.totalPnl >= 0 ? "text-green-500" : "text-red-500"
-              )}>
-                {dailySummary.totalPnl >= 0 ? '+' : ''}{dailySummary.totalPnl.toLocaleString('en-US', { style: 'currency', currency: 'USD' })}
-              </div>
-              <div className="text-muted-foreground border-l border-border pl-4">
-                <span className="text-green-500 font-medium">{dailySummary.wins}W</span>
-                {' / '}
-                <span className="text-red-500 font-medium">{dailySummary.losses}L</span>
-                <span className="ml-2 text-xs">
-                  ({dailySummary.trades > 0 ? Math.round((dailySummary.wins / dailySummary.trades) * 100) : 0}%)
-                </span>
-              </div>
+      <div className="flex items-center gap-6">
+        <h2 className="text-3xl font-bold">Trades for {formatDateForTitle(globalDate)}</h2>
+        {dailySummary && (
+          <div className="flex items-center gap-4 text-sm">
+            <div className={cn(
+              "text-2xl font-bold",
+              dailySummary.totalPnl >= 0 ? "text-green-500" : "text-red-500"
+            )}>
+              {dailySummary.totalPnl >= 0 ? '+' : ''}{dailySummary.totalPnl.toLocaleString('en-US', { style: 'currency', currency: 'USD' })}
             </div>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          <label htmlFor="trade-date" className="text-sm text-muted-foreground">
-            Date:
-          </label>
-          <div className="relative">
-            <input
-              id="trade-date"
-              type="date"
-              value={historicalDate}
-              onChange={(e) => setHistoricalDate(e.target.value)}
-              max={new Date().toISOString().split('T')[0]}
-              className="px-3 py-1.5 pr-8 border border-border rounded-md bg-background text-sm w-40 cursor-pointer"
-              placeholder="Select date"
-            />
-            <svg
-              className="absolute right-2 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"
-              />
-            </svg>
+            <div className="text-muted-foreground border-l border-border pl-4">
+              <span className="text-green-500 font-medium">{dailySummary.wins}W</span>
+              {' / '}
+              <span className="text-red-500 font-medium">{dailySummary.losses}L</span>
+              <span className="ml-2 text-xs">
+                ({dailySummary.trades > 0 ? Math.round((dailySummary.wins / dailySummary.trades) * 100) : 0}%)
+              </span>
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Trades List */}
@@ -306,14 +268,8 @@ export function Trades() {
                   <p className="text-muted-foreground">Loading...</p>
                 </CardContent>
               </Card>
-            ) : historicalDate ? (
-              renderTradeList(historicalTrades)
             ) : (
-              <Card>
-                <CardContent className="flex items-center justify-center h-32">
-                  <p className="text-muted-foreground">Select a date to view trades</p>
-                </CardContent>
-              </Card>
+              renderTradeList(historicalTrades)
             )}
           </div>
         </div>
