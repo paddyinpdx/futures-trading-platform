@@ -17,9 +17,9 @@ from typing import Optional, Tuple
 import asyncpg
 import pytz
 
-from brokers.thetadata.client import get_theta_client
 from core.greeks_calculator import black_scholes_call, calculate_gamma, calculate_iv
 from options.types import OptionQuote
+from services.thetadata_quotes import ThetaDataQuoteService
 from utils.logger import log_debug, log_error, log_info, log_warning
 
 
@@ -59,6 +59,7 @@ class OptionPricingService:
         """
         self.db = db_pool
         self.schwab_clients = schwab_clients or {}
+        self._thetadata_service = ThetaDataQuoteService(db_pool)
 
     def calc_intrinsic(self, underlying: Decimal, strike: Decimal, option_type: str) -> Decimal:
         """
@@ -237,75 +238,41 @@ class OptionPricingService:
         timestamp: datetime,
         fallback_chain: list = None,
     ) -> Optional[OptionQuote]:
-        """Fetch historical quote from ThetaData Terminal."""
+        """
+        Fetch historical quote from ThetaData Terminal.
+
+        Uses ThetaDataQuoteService which:
+        1. Fetches the quote from ThetaData API
+        2. Stores it in option_quotes table for future cache hits
+        3. Returns the OptionQuote for immediate use
+        """
         if fallback_chain is None:
             fallback_chain = []
 
         try:
-            theta_client = get_theta_client()
-
-            # Check if ThetaData Terminal is available
-            if not await theta_client.health_check():
-                log_debug("ThetaData Terminal not available, skipping")
-                fallback_chain.append(
-                    {"source": "thetadata", "status": "failed", "reason": "service unavailable"}
-                )
-                return None
-
-            # For 0DTE, expiration is the same day as the timestamp
-            expiration = timestamp.date()
-            right = "C" if option_type.lower() == "call" else "P"
-
-            quote_data = await theta_client.get_quote_at_time(
-                root="SPXW",  # SPXW for 0DTE options (SPX only has monthly expirations)
-                expiration=expiration,
+            quote = await self._thetadata_service.get_quote_at_time(
                 strike=float(strike),
-                right=right,
-                target_datetime=timestamp,
+                option_type=option_type,
+                timestamp=timestamp,
+                underlying_price=underlying,
+                ticker="SPX",
             )
 
-            if not quote_data or not quote_data.get("mid"):
+            if quote is None:
                 fallback_chain.append(
-                    {"source": "thetadata", "status": "failed", "reason": "no data"}
+                    {
+                        "source": "thetadata",
+                        "status": "failed",
+                        "reason": "no data or service unavailable",
+                    }
                 )
                 return None
 
-            price = Decimal(str(quote_data["mid"]))
-            intrinsic = self.calc_intrinsic(underlying, strike, option_type)
-            extrinsic = price - intrinsic
-
-            log_info(
-                f"Using THETADATA quote: {strike} {option_type} @ ${price:.2f} "
-                f"(fetched for {timestamp.isoformat()})"
-            )
-
-            # ThetaData quotes don't include greeks, estimate them
-            minutes_to_expiry = self._calc_minutes_to_expiry(timestamp)
-            iv, gamma = self._estimate_greeks(
-                float(underlying), float(strike), float(price), option_type, minutes_to_expiry
-            )
-
-            # Build fallback chain showing success at ThetaData
+            # Add fallback chain to the quote
             fallback_chain.append({"source": "thetadata", "status": "success"})
+            quote.fallback_chain = fallback_chain
 
-            return OptionQuote(
-                option_type=option_type,
-                strike=strike,
-                underlying_price=underlying,
-                price=price,
-                intrinsic=intrinsic,
-                extrinsic=extrinsic,
-                delta=self._estimate_delta(underlying, strike, option_type),
-                gamma=Decimal(str(gamma)) if gamma else None,
-                iv=Decimal(str(iv)) if iv else None,
-                minutes_to_expiry=minutes_to_expiry,
-                # Source metadata - price from ThetaData, Greeks estimated
-                source="thetadata",
-                source_timestamp=timestamp,
-                greeks_source="estimated",
-                iv_source="estimated",
-                fallback_chain=fallback_chain,
-            )
+            return quote
 
         except Exception as e:
             log_error(f"ThetaData fetch failed: {e}")
