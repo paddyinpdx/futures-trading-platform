@@ -1,12 +1,21 @@
 //@version=6
 indicator("PB Key Daily Levels", overlay=true)
 
-import paddyinpdx/PBUtilsLib/19 as utils
+import paddyinpdx/PBUtilsLib/20 as utils
 import paddyinpdx/PBLevelAlertsLib/5 as LA
 
 // Version tracking
 indicator_version = input.string("v1.2", "Indicator Version",
     tooltip="Version tag for this indicator configuration")
+
+// CSV Logging
+group_csv = "CSV Logging"
+use_csv_logging = input.bool(false, "Generate CSV for Backfill", group=group_csv,
+    tooltip="Enable to generate downloadable CSV from Pine Logs")
+csv_mode = input.string("All", "CSV Mode", options=["All", "Date Range"], group=group_csv,
+    tooltip="'All' logs entire chart history, 'Date Range' logs specific period")
+csv_start_date = input.time(timestamp("2024-12-01 00:00"), "Start Date", group=group_csv)
+csv_end_date = input.time(timestamp("2024-12-31 23:59"), "End Date", group=group_csv)
 
 // Display options
 var session_values = input.bool(true, "Show Session OHLC", group="Session Analysis")
@@ -665,6 +674,17 @@ if _minute_tz % CLEAR_MAP_EVERY_N_MIN == 0
 // ============================================================================
 if timeframe.period == "5" and barstate.isconfirmed and is_rth and not staticAlertSent
     staticAlertSent := true
+
+    // CSV Logging for backfill
+    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "prior_rth_close", nz((rth[1]).close_final, 0), "Prior RTH Close", "KDL")
+    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "settlement", nz((rth[1]).settlement, 0), "Settlement", "KDL")
+    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "prior_rth_high", nz((rth[1]).high_final, 0), "Prior RTH High", "KDL")
+    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "prior_rth_low", nz((rth[1]).low_final, 0), "Prior RTH Low", "KDL")
+    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "prior_halfback", nz((rth[1]).hb_final, 0), "Prior Halfback", "KDL")
+    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "on_high", nz(on.high_curr, 0), "ON High", "KDL")
+    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "on_low", nz(on.low_curr, 0), "ON Low", "KDL")
+
+    // Webhook alert
     staticMsg = "KDL|" + syminfo.ticker
     staticMsg += "|prior_rth_close:" + str.tostring(nz((rth[1]).close_final, 0))
     staticMsg += "|settlement:" + str.tostring(nz((rth[1]).settlement, 0))

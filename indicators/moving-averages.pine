@@ -8,6 +8,15 @@ time_zone = "America/Los_Angeles"
 indicator_version = input.string("v1.0", "Indicator Version", group="Settings",
     tooltip="Version tag for this indicator configuration")
 
+// CSV Logging
+group_csv = "CSV Logging"
+use_csv_logging = input.bool(false, "Generate CSV for Backfill", group=group_csv,
+    tooltip="Enable to generate downloadable CSV from Pine Logs")
+csv_mode = input.string("All", "CSV Mode", options=["All", "Date Range"], group=group_csv,
+    tooltip="'All' logs entire chart history, 'Date Range' logs specific period")
+csv_start_date = input.time(timestamp("2024-12-01 00:00"), "Start Date", group=group_csv)
+csv_end_date = input.time(timestamp("2024-12-31 23:59"), "End Date", group=group_csv)
+
 var input_show_1m_50sma = input.bool(false, "Show 1m 50 SMA")
 var slope_sensitivity = input.float(defval=0.05, title="Slope Sensitivity (for flat)", minval=0.0)
 
@@ -203,32 +212,43 @@ if barstate.isconfirmed
 // KERYX DYNAMIC LEVEL ALERTS (5m timeframe only)
 // ============================================================================
 if barstate.isconfirmed and is_5m_timeframe
+    // CSV Logging for backfill
     if input_show_1m_50sma and not na(sma_1m_50)
+        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "1m50SMA", sma_1m_50, "1m 50 SMA", "MA")
         alert("MA|" + syminfo.ticker + "|1m50SMA|" + str.tostring(sma_1m_50), alert.freq_once_per_bar)
 
     if not na(sma_1m_200)
+        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "1m200SMA", sma_1m_200, "1m 200 SMA", "MA")
         alert("MA|" + syminfo.ticker + "|1m200SMA|" + str.tostring(sma_1m_200), alert.freq_once_per_bar)
 
     if not na(ema_5m_8)
+        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "5m8EMA", ema_5m_8, "5m 8 EMA", "MA")
         alert("MA|" + syminfo.ticker + "|5m8EMA|" + str.tostring(ema_5m_8), alert.freq_once_per_bar)
 
     if not na(ema_5m_21)
+        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "5m21EMA", ema_5m_21, "5m 21 EMA", "MA")
         alert("MA|" + syminfo.ticker + "|5m21EMA|" + str.tostring(ema_5m_21), alert.freq_once_per_bar)
 
     if not na(ema_15m_800)
+        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "15m800EMA", ema_15m_800, "15m 800 EMA", "MA")
         alert("MA|" + syminfo.ticker + "|15m800EMA|" + str.tostring(ema_15m_800), alert.freq_once_per_bar)
 
     if not na(sma_15m_150)
+        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "15m150SMA", sma_15m_150, "15m 150 SMA", "MA")
         alert("MA|" + syminfo.ticker + "|15m150SMA|" + str.tostring(sma_15m_150), alert.freq_once_per_bar)
 
     if not na(ema_daily_8)
+        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "D8EMA", ema_daily_8, "Daily 8 EMA", "MA")
         alert("MA|" + syminfo.ticker + "|D8EMA|" + str.tostring(ema_daily_8), alert.freq_once_per_bar)
 
     if not na(ema_daily_21)
+        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "D21EMA", ema_daily_21, "Daily 21 EMA", "MA")
         alert("MA|" + syminfo.ticker + "|D21EMA|" + str.tostring(ema_daily_21), alert.freq_once_per_bar)
 
     if not na(ema_daily_50)
+        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "D50EMA", ema_daily_50, "Daily 50 EMA", "MA")
         alert("MA|" + syminfo.ticker + "|D50EMA|" + str.tostring(ema_daily_50), alert.freq_once_per_bar)
 
     if not na(ema_daily_200)
+        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "D200EMA", ema_daily_200, "Daily 200 EMA", "MA")
         alert("MA|" + syminfo.ticker + "|D200EMA|" + str.tostring(ema_daily_200), alert.freq_once_per_bar)

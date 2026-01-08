@@ -10,6 +10,15 @@
     indicator_version = input.string("v1.0", "Indicator Version",
         tooltip="Version tag for this indicator configuration")
 
+    // CSV Logging
+    group_csv = "CSV Logging"
+    use_csv_logging = input.bool(false, "Generate CSV for Backfill", group=group_csv,
+        tooltip="Enable to generate downloadable CSV from Pine Logs")
+    csv_mode = input.string("All", "CSV Mode", options=["All", "Date Range"], group=group_csv,
+        tooltip="'All' logs entire chart history, 'Date Range' logs specific period")
+    csv_start_date = input.time(timestamp("2024-12-01 00:00"), "Start Date", group=group_csv)
+    csv_end_date = input.time(timestamp("2024-12-31 23:59"), "End Date", group=group_csv)
+
     var color_poly_1d_vwap_upper = color.red
     var color_poly_1d_vwap_upper2 = color.new(color_poly_1d_vwap_upper, 30)
     var color_poly_1d_vwap_upper1 = color.new(color_poly_1d_vwap_upper, 50)
@@ -275,38 +284,50 @@
     if barstate.isconfirmed and is_5m_timeframe
         // Daily VWAPs
         if not na(price_1d_vwap)
+            utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "D", price_1d_vwap, "Daily VWAP", "RVW")
             alert("RVW|" + syminfo.ticker + "|D|" + str.tostring(price_1d_vwap), alert.freq_once_per_bar)
 
         if input_show_1d_alternate_vwap and not na(price_1d_alternate_vwap)
+            utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "DAlt", price_1d_alternate_vwap, "Daily Alt VWAP", "RVW")
             alert("RVW|" + syminfo.ticker + "|DAlt|" + str.tostring(price_1d_alternate_vwap), alert.freq_once_per_bar)
 
         // Deviation bands (only if enabled)
         if input_show_1d_vwap_deviation_lines
             if not na(price_1d_vwap_upper_dev1)
+                utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "D+1", price_1d_vwap_upper_dev1, "Daily VWAP +1", "RVW")
                 alert("RVW|" + syminfo.ticker + "|D+1|" + str.tostring(price_1d_vwap_upper_dev1), alert.freq_once_per_bar)
             if not na(price_1d_vwap_upper_dev2)
+                utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "D+2", price_1d_vwap_upper_dev2, "Daily VWAP +2", "RVW")
                 alert("RVW|" + syminfo.ticker + "|D+2|" + str.tostring(price_1d_vwap_upper_dev2), alert.freq_once_per_bar)
             if not na(price_1d_vwap_upper_dev3)
+                utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "D+3", price_1d_vwap_upper_dev3, "Daily VWAP +3", "RVW")
                 alert("RVW|" + syminfo.ticker + "|D+3|" + str.tostring(price_1d_vwap_upper_dev3), alert.freq_once_per_bar)
             if not na(price_1d_vwap_lower_dev1)
+                utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "D-1", price_1d_vwap_lower_dev1, "Daily VWAP -1", "RVW")
                 alert("RVW|" + syminfo.ticker + "|D-1|" + str.tostring(price_1d_vwap_lower_dev1), alert.freq_once_per_bar)
             if not na(price_1d_vwap_lower_dev2)
+                utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "D-2", price_1d_vwap_lower_dev2, "Daily VWAP -2", "RVW")
                 alert("RVW|" + syminfo.ticker + "|D-2|" + str.tostring(price_1d_vwap_lower_dev2), alert.freq_once_per_bar)
             if not na(price_1d_vwap_lower_dev3)
+                utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "D-3", price_1d_vwap_lower_dev3, "Daily VWAP -3", "RVW")
                 alert("RVW|" + syminfo.ticker + "|D-3|" + str.tostring(price_1d_vwap_lower_dev3), alert.freq_once_per_bar)
 
         // Weekly VWAP
         if not na(price_weekly_vwap)
+            utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "W", price_weekly_vwap, "Weekly VWAP", "RVW")
             alert("RVW|" + syminfo.ticker + "|W|" + str.tostring(price_weekly_vwap), alert.freq_once_per_bar)
 
         // Monthly VWAP
         if not na(price_monthly_vwap)
+            utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "M", price_monthly_vwap, "Monthly VWAP", "RVW")
             alert("RVW|" + syminfo.ticker + "|M|" + str.tostring(price_monthly_vwap), alert.freq_once_per_bar)
 
         // Quarterly VWAP
         if not na(price_quarterly_vwap)
+            utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "Q", price_quarterly_vwap, "Quarterly VWAP", "RVW")
             alert("RVW|" + syminfo.ticker + "|Q|" + str.tostring(price_quarterly_vwap), alert.freq_once_per_bar)
 
         // Yearly VWAP
         if not na(price_yearly_vwap)
+            utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "Y", price_yearly_vwap, "Yearly VWAP", "RVW")
             alert("RVW|" + syminfo.ticker + "|Y|" + str.tostring(price_yearly_vwap), alert.freq_once_per_bar)
