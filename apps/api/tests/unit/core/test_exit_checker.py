@@ -8,6 +8,7 @@ Tests exit condition checking logic for various exit modes:
 """
 
 from core.exit_checker import (
+    check_ema_exit,
     check_exit_conditions,
     check_option_price_exit,
     check_spx_price_exit,
@@ -381,3 +382,88 @@ class TestCheckExitConditions:
         assert result.should_exit is True
         assert result.exit_reason == "trailing_stop"
         assert result.trailing_stop == 30.0  # 45 - 15
+
+
+class TestCheckEmaExit:
+    """Tests for check_ema_exit function."""
+
+    def test_bullish_below_ema_triggers_exit(self):
+        """Bullish trade below EMA should trigger exit."""
+        result = check_ema_exit(
+            direction="bullish",
+            current_price=5995.0,
+            ema_price=6000.0,  # Price is below EMA
+        )
+        assert result == "lost_ema"
+
+    def test_bullish_above_ema_no_exit(self):
+        """Bullish trade above EMA should not exit."""
+        result = check_ema_exit(
+            direction="bullish",
+            current_price=6005.0,
+            ema_price=6000.0,  # Price is above EMA
+        )
+        assert result is None
+
+    def test_bullish_at_ema_no_exit(self):
+        """Bullish trade at exactly EMA should not exit."""
+        result = check_ema_exit(
+            direction="bullish",
+            current_price=6000.0,
+            ema_price=6000.0,  # Price equals EMA
+        )
+        assert result is None
+
+    def test_bearish_above_ema_triggers_exit(self):
+        """Bearish trade above EMA should trigger exit."""
+        result = check_ema_exit(
+            direction="bearish",
+            current_price=6005.0,
+            ema_price=6000.0,  # Price is above EMA
+        )
+        assert result == "lost_ema"
+
+    def test_bearish_below_ema_no_exit(self):
+        """Bearish trade below EMA should not exit."""
+        result = check_ema_exit(
+            direction="bearish",
+            current_price=5995.0,
+            ema_price=6000.0,  # Price is below EMA
+        )
+        assert result is None
+
+    def test_bearish_at_ema_no_exit(self):
+        """Bearish trade at exactly EMA should not exit."""
+        result = check_ema_exit(
+            direction="bearish",
+            current_price=6000.0,
+            ema_price=6000.0,  # Price equals EMA
+        )
+        assert result is None
+
+    def test_returns_none_when_ema_missing(self):
+        """Should return None when EMA price is None."""
+        result = check_ema_exit(
+            direction="bullish",
+            current_price=5995.0,
+            ema_price=None,  # EMA not available
+        )
+        assert result is None
+
+    def test_handles_large_deviation(self):
+        """Should handle large price deviation from EMA."""
+        result = check_ema_exit(
+            direction="bullish",
+            current_price=5900.0,  # Far below EMA
+            ema_price=6000.0,
+        )
+        assert result == "lost_ema"
+
+    def test_handles_unknown_direction(self):
+        """Should not exit for unknown direction."""
+        result = check_ema_exit(
+            direction="unknown",
+            current_price=5995.0,
+            ema_price=6000.0,
+        )
+        assert result is None

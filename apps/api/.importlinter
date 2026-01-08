@@ -7,6 +7,10 @@ root_packages =
     repositories
     utils
 
+# =============================================================================
+# Backtester Encapsulation
+# =============================================================================
+
 [importlinter:contract:backtester-encapsulation]
 name = Backtester cannot import internal TradeManager modules
 type = forbidden
@@ -14,6 +18,7 @@ source_modules =
     core.backtester
 forbidden_modules =
     core.trade_alert_qualifier
+    core.exit_checker
     services.alert_processing
     services.trade_monitoring
 
@@ -26,3 +31,51 @@ forbidden_modules =
     repositories.trades
     repositories.alerts
     repositories.levels
+
+# =============================================================================
+# Router/Handler Encapsulation
+# Routers and handlers must use TradeManager facade, not internal services
+# =============================================================================
+
+[importlinter:contract:routers-use-facade]
+name = Routers cannot import internal trading services
+type = forbidden
+source_modules =
+    routers
+forbidden_modules =
+    core.trade_alert_qualifier
+    core.exit_checker
+    services.alert_processing
+    services.trade_monitoring
+
+[importlinter:contract:handlers-use-facade]
+name = Handlers cannot import internal trading services
+type = forbidden
+source_modules =
+    handlers
+forbidden_modules =
+    core.trade_alert_qualifier
+    core.exit_checker
+    services.alert_processing
+    services.trade_monitoring
+
+# =============================================================================
+# Internal Service Boundaries
+# Enforce that internal modules are only used by their parent service
+# =============================================================================
+
+[importlinter:contract:exit-checker-boundary]
+name = ExitChecker should only be used by TradeMonitoringService
+type = forbidden
+source_modules =
+    services.alert_processing
+forbidden_modules =
+    core.exit_checker
+
+[importlinter:contract:qualifier-boundary]
+name = TradeAlertQualifier should only be used by AlertProcessingService
+type = forbidden
+source_modules =
+    services.trade_monitoring
+forbidden_modules =
+    core.trade_alert_qualifier
