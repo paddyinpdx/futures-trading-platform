@@ -97,11 +97,11 @@ class TradeManager:
         self.alert_repo = AlertRepository(db_pool)
         self.trade_repo = TradeRepository(db_pool)
 
-        data_source = "LIVE" if self.schwab_clients else "SIM"
-        trading_mode = "REAL ORDERS" if self.live_trading else "SIMULATED"
+        execution_mode = "LIVE" if self.live_trading else "PAPER"
+        schwab_status = "connected" if self.schwab_clients else "not connected"
         account_count = len(self.schwab_clients)
         log_info(
-            f"TradeManager initialized: {data_source} pricing, {trading_mode}, "
+            f"TradeManager initialized: execution={execution_mode}, schwab={schwab_status}, "
             f"accounts={account_count}, active={self.trading_config.active_account_name}"
         )
 
@@ -841,8 +841,7 @@ class TradeManager:
         if alert_id:
             await self.alert_repo.mark_alert_traded(alert_id)
 
-        data_source = "LIVE" if schwab_client else "SIM"
-        trading_mode = "🔴 REAL" if live else "SIM"
+        execution_mode = "LIVE" if live else "PAPER"
 
         # Build log message based on instrument type
         target_str = f"{profit_target_pct}%" if profit_target_pct else "runner"
@@ -850,13 +849,13 @@ class TradeManager:
 
         if instrument_type == "option":
             log_info(
-                f"[{data_source}/{trading_mode}] Opened trade: {option_type.upper()} {quote.strike} @ ${quote.price:.2f} "
+                f"[{execution_mode}] Opened trade: {option_type.upper()} {quote.strike} @ ${quote.price:.2f} "
                 f"(underlying: {entry_price}, target: {target_str}, stop: {stop_str})"
             )
         else:
             # Futures/stocks: simpler log message
             log_info(
-                f"[SIM] Opened {instrument_type} trade: {ticker} {direction} @ ${entry_price:.2f} "
+                f"[{execution_mode}] Opened {instrument_type} trade: {ticker} {direction} @ ${entry_price:.2f} "
                 f"(target: {target_str}, stop: {stop_str})"
             )
 
@@ -1121,18 +1120,17 @@ class TradeManager:
         )
 
         # Log message based on instrument type
-        data_source = "LIVE" if trade_client else "SIM"
-        trading_mode = "🔴 REAL" if trade.get("live") else "SIM"
+        execution_mode = "LIVE" if trade.get("live") else "PAPER"
 
         if instrument_type == "option" and exit_quote:
             log_info(
-                f"[{data_source}/{trading_mode}] Closed trade ({reason}): {trade['option_type'].upper()} {trade['strike']} "
+                f"[{execution_mode}] Closed trade ({reason}): {trade['option_type'].upper()} {trade['strike']} "
                 f"@ ${exit_quote.price:.2f} (P&L: {option_pnl_pct:+.1f}%, ${option_pnl_dollars:+.2f})",
                 "💰" if option_pnl_pct > 0 else "📉",
             )
         else:
             log_info(
-                f"[SIM] Closed {instrument_type} trade ({reason}): {trade['ticker']} "
+                f"[{execution_mode}] Closed {instrument_type} trade ({reason}): {trade['ticker']} "
                 f"@ ${exit_underlying:.2f} (P&L: {option_pnl_pct:+.1f}%, ${option_pnl_dollars:+.2f})",
                 "💰" if option_pnl_pct > 0 else "📉",
             )
