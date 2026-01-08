@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
 import { api } from '@/api/client'
 import type { Zone } from '@/api/types'
 import { cn } from '@/lib/utils'
@@ -10,6 +11,8 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { Upload } from 'lucide-react'
+import { UploadModal } from '@/components/common/UploadModal'
 
 // Format date for view title
 function formatDateForTitle(dateStr: string): string {
@@ -21,31 +24,26 @@ function formatDateForTitle(dateStr: string): string {
 }
 
 const ZONE_DAYS_OPTIONS = [7, 14, 30, 60, 90]
-const GAP_DAYS_OPTIONS = [30, 60, 90, 180, 365]
 
 const getStoredValue = (key: string, defaultValue: number): number => {
   const stored = localStorage.getItem(key)
   return stored ? parseInt(stored, 10) : defaultValue
 }
 
-export function ZonesAndGaps() {
-  const { gaps, currentPrice, globalDate } = useSystemStore()
+export function Zones() {
+  const { currentPrice, globalDate, setGlobalDate } = useSystemStore()
 
   const [zones, setZones] = useState<Zone[]>([])
   const [loading, setLoading] = useState(true)
   const [zoneDaysBack, setZoneDaysBack] = useState(() => getStoredValue('zones-days-back', 30))
-  const [gapDaysBack, setGapDaysBack] = useState(() => getStoredValue('gaps-days-back', 90))
   const [supplyFilter, setSupplyFilter] = useState<'relevant' | 'all'>('relevant')
   const [demandFilter, setDemandFilter] = useState<'relevant' | 'all'>('relevant')
+  const [showUpload, setShowUpload] = useState(false)
 
   // Persist settings to localStorage
   useEffect(() => {
     localStorage.setItem('zones-days-back', zoneDaysBack.toString())
   }, [zoneDaysBack])
-
-  useEffect(() => {
-    localStorage.setItem('gaps-days-back', gapDaysBack.toString())
-  }, [gapDaysBack])
 
   useEffect(() => {
     const fetchData = async () => {
@@ -94,7 +92,7 @@ export function ZonesAndGaps() {
     if (isSupply || isDemand) {
       return {
         badge: {
-          icon: '📦',
+          icon: '',
           label: isDemand ? 'Demand Zone' : 'Supply Zone',
           color: isDemand ? 'bg-green-500/20 text-green-700 dark:text-green-400 border-green-500/30' : 'bg-red-500/20 text-red-700 dark:text-red-400 border-red-500/30'
         },
@@ -104,7 +102,7 @@ export function ZonesAndGaps() {
     }
 
     return {
-      badge: { icon: '📦', label: 'Zone', color: 'bg-yellow-500/20 text-yellow-700 dark:text-yellow-400 border-yellow-500/30' },
+      badge: { icon: '', label: 'Zone', color: 'bg-yellow-500/20 text-yellow-700 dark:text-yellow-400 border-yellow-500/30' },
       borderColor: 'border-l-yellow-500',
       bgColor: 'bg-yellow-500/5'
     }
@@ -157,14 +155,6 @@ export function ZonesAndGaps() {
     return true
   })
 
-  // Filter gaps by age (client-side)
-  const cutoffDate = new Date()
-  cutoffDate.setDate(cutoffDate.getDate() - gapDaysBack)
-  const filteredGaps = gaps.filter((gap) => {
-    const gapDate = new Date(gap.created_at)
-    return gapDate >= cutoffDate
-  })
-
   // Helper to classify zone type (handles bull_fvg, bear_fvg, supply, demand, etc.)
   const isSupplyZone = (zone: Zone) => {
     const type = zone.zone_type.toLowerCase()
@@ -211,19 +201,24 @@ export function ZonesAndGaps() {
       ? relevantDemandZones
       : allDemandZones
 
-  // Active gaps (filtered by age)
-  const activeGaps = filteredGaps
-
   return (
     <div className="space-y-4">
       {/* Header */}
       <div className="flex items-center justify-between">
-        <h2 className="text-2xl font-bold">Zones & Gaps for {formatDateForTitle(globalDate)}</h2>
+        <h2 className="text-2xl font-bold">Zones for {formatDateForTitle(globalDate)}</h2>
 
-        {/* Lookback Controls */}
+        {/* Controls */}
         <div className="flex items-center gap-4">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setShowUpload(true)}
+            title="Upload CSV"
+          >
+            <Upload className="w-4 h-4" />
+          </Button>
           <div className="flex items-center gap-2">
-            <span className="text-sm font-medium text-muted-foreground">Zones:</span>
+            <span className="text-sm font-medium text-muted-foreground">Lookback:</span>
             <select
               value={zoneDaysBack}
               onChange={(e) => setZoneDaysBack(parseInt(e.target.value, 10))}
@@ -237,92 +232,8 @@ export function ZonesAndGaps() {
               ))}
             </select>
           </div>
-          <div className="flex items-center gap-2">
-            <span className="text-sm font-medium text-muted-foreground">Gaps:</span>
-            <select
-              value={gapDaysBack}
-              onChange={(e) => setGapDaysBack(parseInt(e.target.value, 10))}
-              className="px-3 py-1.5 text-sm bg-card border border-border rounded cursor-pointer"
-              style={{ colorScheme: 'dark' }}
-            >
-              {GAP_DAYS_OPTIONS.map((days) => (
-                <option key={days} value={days}>
-                  {days} days
-                </option>
-              ))}
-            </select>
-          </div>
         </div>
       </div>
-
-      {/* Active Gaps Section */}
-        <Card>
-          <CardContent className="pt-6">
-            <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
-              <span>⚡</span>
-              <span>Active Gaps</span>
-            </h3>
-            {activeGaps.length === 0 ? (
-              <div className="flex items-center justify-center h-24">
-                <p className="text-muted-foreground">No unfilled gaps in the last {gapDaysBack} days</p>
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {activeGaps.map((gap) => {
-                  const isGapUp = gap.direction === 'up'
-                  const borderColor = isGapUp ? 'border-l-green-500' : 'border-l-red-500'
-                  const bgColor = isGapUp ? 'bg-green-500/5' : 'bg-red-500/5'
-                  const badgeColor = isGapUp
-                    ? 'bg-green-500/20 text-green-700 dark:text-green-400 border-green-500/30'
-                    : 'bg-red-500/20 text-red-700 dark:text-red-400 border-red-500/30'
-
-                  return (
-                    <div
-                      key={gap.created_at}
-                      className={cn(
-                        "flex items-center gap-3 px-3 py-2.5 bg-card border-l-4 border-y border-r rounded-md text-sm hover:bg-accent transition-all",
-                        borderColor,
-                        bgColor
-                      )}
-                    >
-                      {/* DateTime */}
-                      <span className="text-xs text-muted-foreground font-mono whitespace-nowrap">
-                        {new Date(gap.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}{' '}
-                        {new Date(gap.created_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
-                      </span>
-
-                      {/* Ticker Badge */}
-                      <span className={cn(
-                        "px-2 py-0.5 rounded-md border text-xs font-bold whitespace-nowrap",
-                        getTickerStyle(gap.ticker)
-                      )}>
-                        {gap.ticker}
-                      </span>
-
-                      {/* Type Badge */}
-                      <span className={cn(
-                        "px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border",
-                        badgeColor
-                      )}>
-                        <span className="text-yellow-500">⚡</span> Gap {gap.direction.charAt(0).toUpperCase() + gap.direction.slice(1)}
-                      </span>
-
-                      {/* Distance */}
-                      <span className="flex-1 min-w-0 font-medium">
-                        {gap.distance.toFixed(1)} points
-                      </span>
-
-                      {/* Fill Price */}
-                      <span className="px-2.5 py-1 rounded-full bg-indigo-500/20 border border-indigo-500/30 text-xs font-mono font-bold whitespace-nowrap text-white">
-                        Fill @ ${gap.fill_price.toFixed(2)}
-                      </span>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </CardContent>
-        </Card>
 
       {/* Zones Section */}
       {loading && zones.length === 0 ? (
@@ -331,11 +242,11 @@ export function ZonesAndGaps() {
             <p className="text-muted-foreground">Loading zones...</p>
           </CardContent>
         </Card>
-      ) : filteredZones.length === 0 && activeGaps.length === 0 ? (
+      ) : filteredZones.length === 0 ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center h-40 gap-2">
             <p className="text-lg text-muted-foreground text-center">
-              No zones or gaps match your filters
+              No zones match your filters
             </p>
           </CardContent>
         </Card>
@@ -346,9 +257,8 @@ export function ZonesAndGaps() {
         <CardContent className="pt-6">
           <div className="flex items-center justify-between mb-4">
             <h3 className="text-lg font-semibold flex items-center gap-2">
-              <span>📦</span>
               <span>Supply Zones</span>
-              <span className="text-2xl text-red-500">↓</span>
+              <span className="text-2xl text-red-500">&#8595;</span>
             </h3>
             <div className="flex items-center gap-2">
               <TooltipProvider>
@@ -432,7 +342,7 @@ export function ZonesAndGaps() {
                       <TooltipProvider>
                         <Tooltip>
                           <TooltipTrigger asChild>
-                            <span className="text-lg cursor-pointer">🧲</span>
+                            <span className="text-lg cursor-pointer">&#129522;</span>
                           </TooltipTrigger>
                           <TooltipContent className="bg-blue-600 text-white border-blue-600">
                             All zones can act as a price magnet, but this one is noteworthy because it is at least 4 points tall or within 20 points of current price.
@@ -466,9 +376,8 @@ export function ZonesAndGaps() {
         <CardContent className="pt-6">
           <div className="flex items-center justify-between mb-4">
             <h3 className="text-lg font-semibold flex items-center gap-2">
-              <span>📦</span>
               <span>Demand Zones</span>
-              <span className="text-2xl text-green-500">↑</span>
+              <span className="text-2xl text-green-500">&#8593;</span>
             </h3>
             <div className="flex items-center gap-2">
               <TooltipProvider>
@@ -552,7 +461,7 @@ export function ZonesAndGaps() {
                       <TooltipProvider>
                         <Tooltip>
                           <TooltipTrigger asChild>
-                            <span className="text-lg cursor-pointer">🧲</span>
+                            <span className="text-lg cursor-pointer">&#129522;</span>
                           </TooltipTrigger>
                           <TooltipContent className="bg-blue-600 text-white border-blue-600">
                             All zones can act as a price magnet, but this one is noteworthy because it is at least 4 points tall or within 20 points of current price.
@@ -580,6 +489,17 @@ export function ZonesAndGaps() {
           )}
         </CardContent>
       </Card>
+
+      {/* Upload Modal */}
+      <UploadModal
+        open={showUpload}
+        onOpenChange={setShowUpload}
+        dataType="zones"
+        onSuccess={(dateRange) => {
+          // Set the date picker to the start of the uploaded range
+          setGlobalDate(dateRange.start)
+        }}
+      />
     </div>
   )
 }

@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { api } from '@/api/client'
 import type { Condition } from '@/api/types'
 import { cn } from '@/lib/utils'
-import { X, Info, Star } from 'lucide-react'
+import { X, Info, Star, Upload } from 'lucide-react'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as ChartTooltip, Legend, ResponsiveContainer } from 'recharts'
+import { UploadModal } from '@/components/common/UploadModal'
 
 // Format date for view title
 function formatDateForTitle(dateStr: string): string {
@@ -26,12 +28,13 @@ interface ConditionsCriteria {
 }
 
 export function Conditions() {
-  const { globalDate } = useSystemStore()
+  const { globalDate, setGlobalDate } = useSystemStore()
   const [conditions, setConditions] = useState<Condition[]>([])
   const [loading, setLoading] = useState(true)
   const [criteria, setCriteria] = useState<ConditionsCriteria | null>(null)
   const [searchText, setSearchText] = useState('')
   const [activeView, setActiveView] = useState<'chart' | 'data'>('data')
+  const [showUpload, setShowUpload] = useState(false)
   const [visibleLines, setVisibleLines] = useState({
     opinion: true,
     overextension: true,
@@ -280,6 +283,14 @@ export function Conditions() {
           <h2 className="text-2xl font-bold">Conditions for {formatDateForTitle(globalDate)}</h2>
           <p className="text-sm text-muted-foreground mt-1">Conditions from the 5m MES1 chart for trading 0DTE SPX options</p>
         </div>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => setShowUpload(true)}
+          title="Upload CSV"
+        >
+          <Upload className="w-4 h-4" />
+        </Button>
       </div>
 
       {/* View Tabs */}
@@ -626,6 +637,17 @@ export function Conditions() {
           })}
         </div>
       )}
+
+      {/* Upload Modal */}
+      <UploadModal
+        open={showUpload}
+        onOpenChange={setShowUpload}
+        dataType="conditions"
+        onSuccess={(dateRange) => {
+          // Set the date picker to the start of the uploaded range
+          setGlobalDate(dateRange.start)
+        }}
+      />
     </div>
   )
 }

@@ -6,8 +6,9 @@ import { useAlertsStore } from '@/stores/useAlertsStore'
 import { useAlertsFiltersStore } from '@/stores/useAlertsFiltersStore'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { api } from '@/api/client'
-import { Info, X, Send } from 'lucide-react'
+import { Info, X, Send, Upload } from 'lucide-react'
 import { toast } from 'sonner'
+import { UploadModal } from '@/components/common/UploadModal'
 
 // Format date for view title
 function formatDateForTitle(dateStr: string): string {
@@ -20,7 +21,7 @@ function formatDateForTitle(dateStr: string): string {
 
 export function Alerts() {
   const { alerts, loading, fetchAlerts } = useAlertsStore()
-  const { currentPrice, globalDate, isGlobalDateToday } = useSystemStore()
+  const { currentPrice, globalDate, isGlobalDateToday, setGlobalDate } = useSystemStore()
 
   // Persisted filter state
   const {
@@ -54,6 +55,8 @@ export function Alerts() {
   const [manualPrice, setManualPrice] = useState('')
   const [manualTimestamp, setManualTimestamp] = useState(getCurrentLocalDatetime)
   const [submittingManual, setSubmittingManual] = useState(false)
+  const [showTradeAlertsUpload, setShowTradeAlertsUpload] = useState(false)
+  const [showLevelAlertsUpload, setShowLevelAlertsUpload] = useState(false)
 
   // Helper to format timestamp for API (converts local time to UTC ISO string)
   const formatTimestampForApi = (localDatetime: string): string => {
@@ -212,7 +215,17 @@ export function Alerts() {
 
       {/* SECTION 1: Trade Alerts */}
       <div className="space-y-4">
-        <h3 className="text-xl font-semibold">Trade Alerts</h3>
+        <div className="flex items-center justify-between">
+          <h3 className="text-xl font-semibold">Trade Alerts</h3>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setShowTradeAlertsUpload(true)}
+            title="Upload Trade Alerts CSV"
+          >
+            <Upload className="w-4 h-4" />
+          </Button>
+        </div>
 
         {/* Manual Alert Submission */}
         <Card className="bg-card/50">
@@ -407,7 +420,17 @@ export function Alerts() {
 
       {/* SECTION 2: Level Alerts */}
       <div className="space-y-4 border-t pt-6">
-        <h3 className="text-xl font-semibold">Level Alerts</h3>
+        <div className="flex items-center justify-between">
+          <h3 className="text-xl font-semibold">Level Alerts</h3>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setShowLevelAlertsUpload(true)}
+            title="Upload Level Alerts CSV"
+          >
+            <Upload className="w-4 h-4" />
+          </Button>
+        </div>
 
         {/* Filter Row for Level Alerts (just search) */}
         <div className="flex items-center gap-4">
@@ -458,6 +481,26 @@ export function Alerts() {
           </div>
         )}
       </div>
+
+      {/* Upload Modals */}
+      <UploadModal
+        open={showTradeAlertsUpload}
+        onOpenChange={setShowTradeAlertsUpload}
+        dataType="trade_alerts"
+        onSuccess={(dateRange) => {
+          // Set the date picker to the start of the uploaded range
+          setGlobalDate(dateRange.start)
+        }}
+      />
+      <UploadModal
+        open={showLevelAlertsUpload}
+        onOpenChange={setShowLevelAlertsUpload}
+        dataType="level_alerts"
+        onSuccess={(dateRange) => {
+          // Set the date picker to the start of the uploaded range
+          setGlobalDate(dateRange.start)
+        }}
+      />
     </div>
   )
 }

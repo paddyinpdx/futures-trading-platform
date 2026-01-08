@@ -1,5 +1,6 @@
 # apps/api/requirements.txt
 fastapi
+python-multipart
 uvicorn[standard]
 websockets
 requests

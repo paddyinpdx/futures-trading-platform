@@ -23,6 +23,7 @@ from core.trade_manager import TradeManager
 from handlers.alerts import handle_level_alert, handle_trade_alert
 from routers.accounts import router as accounts_router
 from routers.alerts import router as alerts_router
+from routers.backfill import router as backfill_router
 from routers.backtest import router as backtest_router
 from routers.conditions import router as conditions_router
 from routers.data import router as data_router
@@ -397,6 +398,7 @@ app.include_router(positions_router)
 app.include_router(reports_router)
 app.include_router(data_router)
 app.include_router(backtest_router)
+app.include_router(backfill_router)
 app.include_router(simulation_router)
 app.include_router(trading_profiles_router)
 

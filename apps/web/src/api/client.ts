@@ -548,6 +548,65 @@ class KeryxAPI {
       body: JSON.stringify(config),
     })
   }
+
+  // Backfill - CSV Upload
+  async previewBackfillUpload(file: File, dataType?: string): Promise<{
+    filename: string
+    data_type: string
+    total_rows: number
+    date_range: { start: string; end: string }
+    sample_rows: Record<string, string>[]
+    settings: Record<string, string> | null
+  }> {
+    const formData = new FormData()
+    formData.append('file', file)
+
+    const url = dataType
+      ? `${this.baseURL}/backfill/preview?data_type=${dataType}`
+      : `${this.baseURL}/backfill/preview`
+
+    const response = await fetch(url, {
+      method: 'POST',
+      body: formData,
+    })
+
+    if (!response.ok) {
+      const error = await response.json()
+      throw new Error(error.detail || `HTTP ${response.status}`)
+    }
+
+    return response.json()
+  }
+
+  async uploadBackfill(file: File, dataType?: string): Promise<{
+    filename: string
+    data_type: string
+    total_rows: number
+    inserted: number
+    skipped_duplicates: number
+    skipped_zero_price: number
+    errors: number
+    date_range: { start: string; end: string }
+  }> {
+    const formData = new FormData()
+    formData.append('file', file)
+
+    const url = dataType
+      ? `${this.baseURL}/backfill/upload?data_type=${dataType}`
+      : `${this.baseURL}/backfill/upload`
+
+    const response = await fetch(url, {
+      method: 'POST',
+      body: formData,
+    })
+
+    if (!response.ok) {
+      const error = await response.json()
+      throw new Error(error.detail || `HTTP ${response.status}`)
+    }
+
+    return response.json()
+  }
 }
 
 export const api = new KeryxAPI()

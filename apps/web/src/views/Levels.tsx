@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
 import { api } from '@/api/client'
 import type { Level } from '@/api/types'
 import { cn } from '@/lib/utils'
 import { useLevelsFiltersStore } from '@/stores/useLevelsFiltersStore'
 import { useSystemStore } from '@/stores/useSystemStore'
-import { X } from 'lucide-react'
+import { X, Upload } from 'lucide-react'
+import { UploadModal } from '@/components/common/UploadModal'
 
 // Format date for view title
 function formatDateForTitle(dateStr: string): string {
@@ -41,11 +43,12 @@ export function Levels() {
     selectedTickers,
     toggleTicker,
   } = useLevelsFiltersStore()
-  const { globalDate } = useSystemStore()
+  const { globalDate, setGlobalDate } = useSystemStore()
 
   // Non-persisted state
   const [levels, setLevels] = useState<Level[]>([])
   const [loading, setLoading] = useState(true)
+  const [showUpload, setShowUpload] = useState(false)
 
   useEffect(() => {
     const fetchData = async () => {
@@ -250,6 +253,14 @@ export function Levels() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <h2 className="text-2xl font-bold">Levels for {formatDateForTitle(globalDate)}</h2>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => setShowUpload(true)}
+          title="Upload CSV"
+        >
+          <Upload className="w-4 h-4" />
+        </Button>
       </div>
 
       {/* Filter Row */}
@@ -361,6 +372,17 @@ export function Levels() {
           })}
         </div>
       )}
+
+      {/* Upload Modal */}
+      <UploadModal
+        open={showUpload}
+        onOpenChange={setShowUpload}
+        dataType="levels"
+        onSuccess={(dateRange) => {
+          // Set the date picker to the start of the uploaded range
+          setGlobalDate(dateRange.start)
+        }}
+      />
     </div>
   )
 }
