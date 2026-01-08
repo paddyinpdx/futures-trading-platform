@@ -32,7 +32,7 @@ Container_Boundary(api_service, "API Service") {
 
     Component(backtester, "Backtester", "Python", "ORCHESTRATOR ONLY: Loads historical data, replays through TradeManager. Cannot import internal modules (enforced by import-linter).")
 
-    Component(simulation_context, "Historical Time Context", "Python", "Provides time-aware historical data lookups for backtesting")
+    Component(historical_time_context, "Historical Time Context", "Python", "Provides time-aware historical data lookups for backtesting")
 
     Component(reporting, "Reporting Service", "Python", "Generates daily reports, trade summaries, and performance metrics")
 
@@ -80,8 +80,8 @@ Rel(trade_monitoring, repositories, "Updates trade status", "internal")
 
 ' Backtester as orchestrator (uses only public TradeManager API)
 Rel(backtester, trade_manager, "process_trade_alert()\ncheck_open_trades()\nopen_trade()", "public API only")
-Rel(backtester, simulation_context, "Loads historical data")
-Rel(simulation_context, repositories, "Queries historical prices, levels, zones")
+Rel(backtester, historical_time_context, "Loads historical data")
+Rel(historical_time_context, repositories, "Queries historical prices, levels, zones")
 
 ' Option pricing
 Rel(option_pricing, schwab_client, "Fetches option chains")
