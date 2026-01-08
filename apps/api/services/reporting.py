@@ -264,8 +264,17 @@ class ReportingService:
             "spx_breakeven": "S P X break even stop",
             "option_price_target": "option price target",
             "option_price_stop": "option price stop",
+            # EMA exit reasons (dynamically generated as lost_5m{period}ema)
+            "lost_5m8ema": "lost the 5 minute 8 E M A",
+            "lost_5m21ema": "lost the 5 minute 21 E M A",
+            "lost_ema": "lost the E M A",
         }
         reason_text = reason_map.get(trade["exit_reason"], trade["exit_reason"])
+
+        # Fallback for any EMA exit reason not in map (e.g., lost_5m13ema)
+        if reason_text == trade["exit_reason"] and trade["exit_reason"].startswith("lost_"):
+            if "ema" in trade["exit_reason"].lower():
+                reason_text = "lost the 5 minute E M A"
 
         # Branch on instrument type for TTS formatting
         instrument_type = trade.get("instrument_type", "option")
