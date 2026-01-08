@@ -415,26 +415,40 @@ async def load_historical_context(
     ]
 
     # Load market conditions
-    conditions_raw = await db_pool.fetch(
-        """
-        SELECT
-            created_at as timestamp,
-            volatility_percentile,
-            opinion_score,
-            overextension,
-            momentum_state
-        FROM market_conditions
-        WHERE ticker = $1
-          AND DATE(created_at AT TIME ZONE $2) = $3
-        ORDER BY created_at
-        """,
-        ticker,
-        str(tz),
-        backtest_date,
-    )
+    # SPX has no volume data, so conditions are reported under MES1 (ES futures proxy)
+    # Try SPX first, fall back to MES1
+    conditions_tickers = [ticker]
+    if ticker == "SPX":
+        conditions_tickers = ["SPX", "MES1"]
+
+    conditions_raw = []
+    conditions_ticker = ticker
+    for ct in conditions_tickers:
+        conditions_raw = await db_pool.fetch(
+            """
+            SELECT
+                created_at as timestamp,
+                volatility_percentile,
+                opinion_score,
+                overextension,
+                momentum_state
+            FROM market_conditions
+            WHERE ticker = $1
+              AND DATE(created_at AT TIME ZONE $2) = $3
+            ORDER BY created_at
+            """,
+            ct,
+            str(tz),
+            backtest_date,
+        )
+        if conditions_raw:
+            conditions_ticker = ct
+            break
+
     market_conditions = [
         {
             "timestamp": row["timestamp"],
+            "ticker": conditions_ticker,
             "volatility_percentile": row["volatility_percentile"],
             "opinion_score": float(row["opinion_score"]) if row["opinion_score"] else None,
             "overextension": float(row["overextension"]) if row["overextension"] else None,

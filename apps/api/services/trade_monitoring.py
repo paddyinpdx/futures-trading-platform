@@ -3,6 +3,16 @@ Trade Monitoring Service for Keryx
 
 Monitors open trades and determines exit conditions.
 Returns decisions for TradeManager to act upon (doesn't close trades directly).
+
+===============================================================================
+INTERNAL MODULE - Access only through TradeManager
+===============================================================================
+DO NOT import directly from backtester or other external code.
+This is enforced by import-linter. Run `lint-imports` to check.
+
+External code should use:
+- TradeManager.check_open_trades() for trade monitoring
+===============================================================================
 """
 
 from dataclasses import dataclass, field

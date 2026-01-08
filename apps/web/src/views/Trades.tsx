@@ -129,7 +129,8 @@ export function Trades() {
     return `${minutes}m`
   }
 
-  const toTitleCase = (str: string) => {
+  const toTitleCase = (str: string | null | undefined) => {
+    if (!str) return ''
     return str.replace(/_/g, ' ').replace(/\w\S*/g, (txt) => txt.charAt(0).toUpperCase() + txt.slice(1).toLowerCase())
   }
 
@@ -641,7 +642,7 @@ export function Trades() {
                   <div className="grid grid-cols-2 gap-x-4 gap-y-3">
                     <div>
                       <div className="text-muted-foreground">Mode</div>
-                      <div className="font-medium">{toTitleCase(selectedTrade.management_mode)}</div>
+                      <div className="font-medium">{selectedTrade.management_mode ? toTitleCase(selectedTrade.management_mode) : 'Default'}</div>
                     </div>
                     <div>
                       <div className="text-muted-foreground">Profit Target</div>

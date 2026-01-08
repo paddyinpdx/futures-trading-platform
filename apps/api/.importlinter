@@ -1,0 +1,28 @@
+[importlinter]
+root_packages =
+    core
+    services
+    routers
+    handlers
+    repositories
+    utils
+
+[importlinter:contract:backtester-encapsulation]
+name = Backtester cannot import internal TradeManager modules
+type = forbidden
+source_modules =
+    core.backtester
+forbidden_modules =
+    core.trade_alert_qualifier
+    services.alert_processing
+    services.trade_monitoring
+
+[importlinter:contract:backtester-no-direct-repos]
+name = Backtester cannot import repositories directly
+type = forbidden
+source_modules =
+    core.backtester
+forbidden_modules =
+    repositories.trades
+    repositories.alerts
+    repositories.levels

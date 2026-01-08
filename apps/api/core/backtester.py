@@ -63,12 +63,10 @@ import json
 import re
 from collections import defaultdict
 from datetime import date, datetime, timedelta
-from decimal import Decimal
 
 import pytz
 
 from core.simulation_context import load_historical_context
-from core.trade_alert_qualifier import TradeAlertQualifier
 from utils.logger import log_debug, log_error, log_info
 
 # Constants for backtest
@@ -637,8 +635,6 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
 
     tz = trading_engine.tz
 
-    trade_alert_qualifier = TradeAlertQualifier(qualifier_config, tz)
-
     # Load signals
     custom_signals_csv = params.get("custom_signals")
 
@@ -689,42 +685,11 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
     price_timeline = historical_context.prices  # List of (timestamp, price) tuples
 
     # =======================================================================
-    # OPTION PRICING HELPERS
-    # Optimization: Only call ThetaData at trade entry/exit, not on every
-    # price tick during P&L monitoring. This dramatically reduces API calls
-    # while maintaining accuracy for final P&L calculations.
+    # NOTE: Option pricing is now handled by TradeManager/TradeMonitoringService
+    # The backtester no longer needs direct access to option pricing functions.
+    # Trade entry pricing: handled by TradeManager.open_trade()
+    # Trade exit pricing: handled by TradeMonitoringService.check_open_trades()
     # =======================================================================
-
-    # Entry/Exit: Use DB + ThetaData for accurate historical prices
-    async def get_option_quote_real(underlying, strike, option_type, simulation_timestamp):
-        """Get option quote from DB/ThetaData - use for entry and exit only."""
-        quote = await trading_engine._get_option_quote(
-            Decimal(str(underlying)),
-            Decimal(str(strike)),
-            option_type,
-            simulation_timestamp.time(),
-            simulation_timestamp=simulation_timestamp,
-            skip_thetadata=False,  # Allow ThetaData for accurate entry/exit prices
-        )
-        return quote
-
-    # Monitoring: Use DB or Black-Scholes for fast P&L estimation during trade
-    async def get_option_price_estimated(underlying, strike, option_type, simulation_timestamp):
-        """Get estimated option price - use for P&L monitoring."""
-        quote = await trading_engine._get_option_quote(
-            Decimal(str(underlying)),
-            Decimal(str(strike)),
-            option_type,
-            simulation_timestamp.time(),
-            simulation_timestamp=simulation_timestamp,
-            skip_thetadata=True,  # Skip ThetaData during monitoring for speed
-        )
-        return float(quote.price)
-
-    async def get_option_price_real(underlying, strike, option_type, simulation_timestamp):
-        """Get real option price with ThetaData - use for entry and exit only."""
-        quote = await get_option_quote_real(underlying, strike, option_type, simulation_timestamp)
-        return float(quote.price)
 
     # =======================================================================
     # CLEANUP: Delete existing backtest data for this date
@@ -818,193 +783,164 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
         if current_time >= trading_engine.market_close:
             continue
 
-        # Continue with signal qualification and trade opening logic
-        skip_qualification = params.get("skip_qualification", False)
+        # ===================================================================
+        # PROCESS TRADE ALERT VIA TRADEMANAGER (per architectural principle)
+        # TradeManager handles ALL qualification logic internally. The backtester
+        # treats it as a black box and only acts on the returned decision.
+        # ===================================================================
+        historical_context.current_time = signal_time
+        alert_id = signal.get("id")
+        raw_confidence = signal["confidence"] or 50
 
-        if skip_qualification:
-            from core.trade_alert_qualifier import TradeAlertQualificationResult
+        # Build alert dict for process_trade_alert
+        alert_for_processing = {
+            "ticker": "SPX",
+            "direction": direction,
+            "price": price,
+            "confidence": raw_confidence,
+            "timestamp": signal_time.isoformat(),
+        }
 
-            raw_confidence = signal["confidence"] or 50
-            qualification_result = TradeAlertQualificationResult(
-                action="accept",
-                confidence=raw_confidence,
-                original_confidence=raw_confidence,
-                tags=["raw_signal"],
-                skip_reason=None,
-            )
-        else:
-            # Use HistoricalTimeContext for historical data lookups
-            historical_context.current_time = signal_time
-            levels = historical_context.get_levels(level_ticker)
-            active_fvgs = historical_context.get_active_zones(level_ticker)
+        # Call TradeManager.process_trade_alert() - this handles:
+        # - Storing confidence records
+        # - Running full qualification pipeline (including market conditions)
+        # - Checking trading rules (market hours, max trades, min confidence)
+        process_result = await trading_engine.process_trade_alert(
+            alert=alert_for_processing,
+            historical_context=historical_context,
+            require_approval=False,
+            account_name=BACKTEST_ACCOUNT,
+            backtest_run_id=params.get("backtest_run_id"),
+            existing_alert_id=str(alert_id) if alert_id else None,
+        )
 
-            qualification_result = trade_alert_qualifier.process(
-                alert={
-                    "direction": direction,
-                    "confidence": signal["confidence"] or 50,
-                    "price": price,
-                },
-                levels=levels,
-                current_price=price,
-                fvg_zones=active_fvgs,
-                alert_time=signal_time,
-            )
+        # Extract qualification info from result
+        qualified_confidence = process_result.get("qualified_confidence", raw_confidence)
+        qualification_tags = process_result.get("qualification_tags", [])
+        qualification_info = process_result.get("qualification", {})
+        action = process_result.get("action", "skip")
+        reason = process_result.get("reason")
+        confidence_id = process_result.get("confidence_id")
+        original_confidence = qualification_info.get("original_confidence", raw_confidence)
 
+        # Record qualification result for analysis
         qualification_results.append(
             {
-                "signal_id": signal.get("id"),
+                "signal_id": alert_id,
                 "direction": direction,
-                "raw_confidence": signal["confidence"] or 50,
-                "qualified_confidence": qualification_result.confidence,
-                "tags": qualification_result.tags,
-                "qualification_trace": getattr(qualification_result, "qualification_trace", None),
-                "levels": historical_context.get_levels_at(signal_time, level_ticker)
-                if not skip_qualification
-                else {},
+                "raw_confidence": raw_confidence,
+                "qualified_confidence": qualified_confidence,
+                "tags": qualification_tags,
+                "qualification_trace": qualification_info.get("qualification_trace"),
+                "levels": historical_context.get_levels_at(signal_time, level_ticker),
             }
         )
 
-        if qualification_result.action == "skip":
+        # Handle skip actions (qualification hard rejections, min confidence, etc.)
+        if action == "skip":
             skipped_alerts.append(
                 {
                     "time": signal_time.isoformat(),
                     "direction": direction,
-                    "original_confidence": qualification_result.original_confidence,
-                    "qualified_confidence": qualification_result.confidence,
-                    "reason": qualification_result.skip_reason,
-                    "tags": qualification_result.tags,
+                    "original_confidence": original_confidence,
+                    "qualified_confidence": qualified_confidence,
+                    "reason": reason,
+                    "tags": qualification_tags,
                 }
             )
             trade_log.append(
-                f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - {qualification_result.skip_reason} (conf: {qualification_result.original_confidence} -> {qualification_result.confidence})"
+                f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - {reason} "
+                f"(conf: {original_confidence} -> {qualified_confidence})"
             )
             continue
 
-        # Apply tag whitelist filter
+        # Apply backtester-specific tag filters (not part of live trading config)
+        # Tag whitelist filter
         tag_whitelist = params.get("tag_whitelist", [])
         if tag_whitelist:
-            has_whitelisted_tag = any(tag in tag_whitelist for tag in qualification_result.tags)
+            has_whitelisted_tag = any(tag in tag_whitelist for tag in qualification_tags)
             if not has_whitelisted_tag:
                 skipped_alerts.append(
                     {
                         "time": signal_time.isoformat(),
                         "direction": direction,
-                        "original_confidence": qualification_result.original_confidence,
-                        "qualified_confidence": qualification_result.confidence,
+                        "original_confidence": original_confidence,
+                        "qualified_confidence": qualified_confidence,
                         "reason": "tag whitelist filter (no whitelisted tags)",
-                        "tags": qualification_result.tags,
+                        "tags": qualification_tags,
                     }
                 )
                 trade_log.append(
-                    f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - tag whitelist filter (tags: {qualification_result.tags})"
+                    f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - "
+                    f"tag whitelist filter (tags: {qualification_tags})"
                 )
                 continue
 
-        # Apply tag blacklist filter
+        # Tag blacklist filter
         tag_blacklist = params.get("tag_blacklist", [])
         if tag_blacklist:
-            has_blacklisted_tag = any(tag in tag_blacklist for tag in qualification_result.tags)
+            has_blacklisted_tag = any(tag in tag_blacklist for tag in qualification_tags)
             if has_blacklisted_tag:
-                blacklisted_tags = [
-                    tag for tag in qualification_result.tags if tag in tag_blacklist
-                ]
+                blacklisted_tags = [tag for tag in qualification_tags if tag in tag_blacklist]
                 skipped_alerts.append(
                     {
                         "time": signal_time.isoformat(),
                         "direction": direction,
-                        "original_confidence": qualification_result.original_confidence,
-                        "qualified_confidence": qualification_result.confidence,
+                        "original_confidence": original_confidence,
+                        "qualified_confidence": qualified_confidence,
                         "reason": f"tag blacklist filter ({', '.join(blacklisted_tags)})",
-                        "tags": qualification_result.tags,
+                        "tags": qualification_tags,
                     }
                 )
                 trade_log.append(
-                    f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - tag blacklist filter ({', '.join(blacklisted_tags)})"
+                    f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - "
+                    f"tag blacklist filter ({', '.join(blacklisted_tags)})"
                 )
                 continue
 
-        # Check minimum confidence threshold
-        min_confidence = qualifier_config.get("min_confidence", 0)
-        if qualification_result.confidence < min_confidence:
+        # Check max open trades using public API
+        db_open_trades = await trading_engine.get_open_trades(
+            ticker="SPX", account_name=BACKTEST_ACCOUNT
+        )
+        if len(db_open_trades) >= max_open:
             skipped_alerts.append(
                 {
                     "time": signal_time.isoformat(),
                     "direction": direction,
-                    "original_confidence": qualification_result.original_confidence,
-                    "qualified_confidence": qualification_result.confidence,
-                    "reason": f"qualified_confidence ({qualification_result.confidence}) below minimum ({min_confidence})",
-                    "tags": qualification_result.tags,
+                    "original_confidence": original_confidence,
+                    "qualified_confidence": qualified_confidence,
+                    "reason": f"max_open_trades ({max_open}) reached",
+                    "tags": qualification_tags,
                 }
             )
             trade_log.append(
-                f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - below min_confidence {min_confidence} (conf: {qualification_result.original_confidence} -> {qualification_result.confidence})"
+                f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - "
+                f"max open trades ({max_open}) reached"
             )
             continue
 
-        # Check max open trades from DB
-        db_open_trades = await trading_engine.trade_repo.get_open_trades_by_ticker(
-            "SPX", include_live=True, account_name=BACKTEST_ACCOUNT
-        )
-        if len(db_open_trades) >= max_open:
-            continue
-
         option_type = "call" if direction == "bullish" else "put"
-        historical_context.current_time = signal_time
 
         # NOTE: EMA exits are now handled by check_open_trades() on price events
         # NOTE: Direction change closing is handled by TradeManager.open_trade()
 
         # ===================================================================
         # OPEN TRADE VIA TRADEMANAGER (per architectural principle)
-        # This ensures:
-        # - Trade is persisted to DB
-        # - Alert is marked as traded
-        # - Direction change closing is handled
+        # The confidence record was already stored by process_trade_alert
         # ===================================================================
-
-        # Get the alert_id for this signal (it's already stored in DB)
-        alert_id = signal.get("id")
-
-        # Store confidence record via trading_engine if not already done
-        # For backtests, check if alert already has a confidence record (from live processing)
-        # If so, reuse that ID to avoid duplicate confidence records
-        confidence_id = None
-        if alert_id:
-            try:
-                # Check if confidence already exists for this alert
-                existing = await trading_engine.alert_repo.get_confidence_with_alert(alert_id)
-                if existing:
-                    confidence_id = existing.get("id")
-                    log_debug(f"Reusing existing confidence {confidence_id} for alert {alert_id}")
-                else:
-                    confidence_id = await trading_engine.store_confidence(
-                        alert_id,
-                        qualification_result.original_confidence,
-                        qualification_result,
-                    )
-            except Exception as e:
-                log_error(f"Failed to store confidence for alert {alert_id}: {e}")
-
-        # Build alert dict for open_trade
         alert_dict = {
             "ticker": "SPX",
             "direction": direction,
             "price": price,
-            "confidence": qualification_result.original_confidence,
+            "confidence": original_confidence,
         }
 
         try:
-            # Open trade via TradeManager - this:
-            # 1. Creates trade in DB
-            # 2. Marks alert as traded
-            # 3. Handles direction change closing
-            # Set the historical context time for this trade
-            historical_context.current_time = signal_time
             db_trade = await trading_engine.open_trade(
                 alert_id=alert_id,
                 alert=alert_dict,
                 confidence_id=confidence_id,
-                qualification_tags=qualification_result.tags,
+                qualification_tags=qualification_tags,
                 account_name=BACKTEST_ACCOUNT,
                 ticker="SPX",
                 historical_context=historical_context,
@@ -1015,8 +951,7 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
             entry_option = float(db_trade["entry_option_price"])
             trade_log.append(
                 f"{signal_time.strftime('%H:%M')} OPEN {option_type.upper()} {strike} @ ${entry_option:.2f} "
-                f"(conf: {qualification_result.original_confidence} -> {qualification_result.confidence}, "
-                f"tags: {qualification_result.tags})"
+                f"(conf: {original_confidence} -> {qualified_confidence}, tags: {qualification_tags})"
             )
 
         except Exception as e:
@@ -1029,8 +964,8 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
     # FORCE SETTLEMENT: Close any remaining open trades at market close
     # This handles the case where no price events occurred at/after market close
     # =======================================================================
-    remaining_open = await trading_engine.trade_repo.get_open_trades_by_ticker(
-        "SPX", include_live=True, account_name=BACKTEST_ACCOUNT
+    remaining_open = await trading_engine.get_open_trades(
+        ticker="SPX", account_name=BACKTEST_ACCOUNT
     )
     if remaining_open:
         # Use market close time and last known price for settlement

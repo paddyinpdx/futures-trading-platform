@@ -12,18 +12,18 @@ System_Ext(schwab, "Schwab API", "Quotes and order execution")
 System_Ext(thetadata, "ThetaData API", "Historical options data")
 
 System_Boundary(keryx, "Keryx Trading System") {
-    Container(web_ui, "Web UI", "React/TypeScript/Vite", "Trading dashboard with positions, alerts, zones, gaps, manual trade entry, and real-time updates")
+    Container(web_ui, "Web UI", "React/TypeScript/Vite", "Trading dashboard with positions, alerts, zones, gaps, manual trade entry, trading profiles, backtest history, and real-time updates")
 
-    Container(api_service, "API Service", "Python/FastAPI", "Core trading engine with trade alert processing, trade monitoring, option pricing, and reporting services")
+    Container(api_service, "API Service", "Python/FastAPI", "Core trading engine with trade alert processing, trade monitoring, option pricing, backtesting, and reporting services. Architecture enforced via import-linter.")
 
     Container(ws_server, "WebSocket Server", "Python/websockets", "Real-time push notifications for alerts, price updates, and position changes")
 
-    ContainerDb(postgres, "Database", "PostgreSQL", "Stores alerts, trades, confidences, levels, zones, gaps, option quotes, and price history")
+    ContainerDb(postgres, "Database", "PostgreSQL", "Stores alerts, trades, confidences, levels, zones, gaps, market conditions, option quotes, trading profiles, backtest runs, and price history")
 
     Container(tts_model, "TTS Model", "Kokoro ONNX", "Text-to-speech engine for voice announcements")
 }
 
-Rel(trader, web_ui, "Views positions, opens trades, adjusts targets", "HTTPS")
+Rel(trader, web_ui, "Views positions, opens trades, adjusts targets, configures profiles", "HTTPS")
 Rel(trader, ws_server, "Receives real-time updates", "WebSocket")
 
 Rel(web_ui, api_service, "Makes API calls", "JSON/HTTPS")

@@ -3,6 +3,16 @@ Trade Alert Processing Service for Keryx
 
 Handles trade alert processing, qualification, and trade decision logic.
 Extracted from TradeManager to follow Single Responsibility Principle.
+
+===============================================================================
+INTERNAL MODULE - Access only through TradeManager
+===============================================================================
+DO NOT import directly from backtester or other external code.
+This is enforced by import-linter. Run `lint-imports` to check.
+
+External code should use:
+- TradeManager.process_trade_alert() for alert processing
+===============================================================================
 """
 
 from dataclasses import dataclass, field
@@ -161,6 +171,7 @@ class TradeAlertProcessingService:
         alert: dict,
         historical_context: HistoricalTimeContext = None,
         require_approval: bool = False,
+        existing_alert_id: str = None,
     ) -> TradeAlertProcessingResult:
         """
         Process incoming trade alert and determine action.
@@ -171,6 +182,8 @@ class TradeAlertProcessingService:
                                When provided, context.current_time is the authority
                                for all time-dependent operations.
             require_approval: If True, always return requires_confirmation
+            existing_alert_id: If provided, use this alert ID instead of storing a new alert.
+                              Used for backtesting with historical alerts already in DB.
 
         Returns:
             TradeAlertProcessingResult with action and metadata
@@ -178,9 +191,16 @@ class TradeAlertProcessingService:
         # Extract timestamp from historical context if provided
         simulation_timestamp = historical_context.current_time if historical_context else None
 
-        # Store the alert first
-        timezone = self.config.get("timezone", "America/Los_Angeles")
-        alert_id = await self.alert_repo.store_trade_alert(alert, timezone)
+        # Store the alert (or use existing ID for backtesting)
+        if existing_alert_id:
+            from uuid import UUID
+
+            alert_id = (
+                UUID(existing_alert_id) if isinstance(existing_alert_id, str) else existing_alert_id
+            )
+        else:
+            timezone = self.config.get("timezone", "America/Los_Angeles")
+            alert_id = await self.alert_repo.store_trade_alert(alert, timezone)
 
         # Determine check time for market hours (used by both qualification and execution)
         check_time = self._get_check_time(alert, simulation_timestamp)

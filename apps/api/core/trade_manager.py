@@ -297,9 +297,67 @@ class TradeManager:
         """Delegate to alert processing service."""
         return await self.alert_service.check_gap_fill(ticker, price)
 
-    async def get_open_trades(self, ticker: str = None, include_live: bool = True) -> list:
-        """Delegate to trade repository."""
-        return await self.trade_repo.get_open_trades_by_ticker(ticker, include_live)
+    async def get_open_trades(
+        self, ticker: str = None, include_live: bool = True, account_name: str = None
+    ) -> list:
+        """
+        Get open trades, optionally filtered by ticker and account.
+
+        Args:
+            ticker: Filter by ticker symbol
+            include_live: Include live trades
+            account_name: Filter by account (e.g., "Backtest" for backtest trades)
+        """
+        return await self.trade_repo.get_open_trades_by_ticker(
+            ticker, include_live, account_name=account_name
+        )
+
+    async def get_option_quote(
+        self,
+        underlying: Decimal,
+        strike: Decimal,
+        option_type: str,
+        current_time: time = None,
+        simulation_timestamp: datetime = None,
+    ) -> dict:
+        """
+        Get option quote for pricing.
+
+        Public wrapper around internal pricing service.
+
+        Args:
+            underlying: Underlying price
+            strike: Strike price
+            option_type: "call" or "put"
+            current_time: Time of day (defaults to market_close for historical)
+            simulation_timestamp: Historical timestamp for backtesting
+
+        Returns:
+            Dict with bid, ask, mid, intrinsic, time_value, etc.
+        """
+        if current_time is None:
+            current_time = self.market_close
+
+        quote = await self._get_option_quote(
+            underlying=underlying,
+            strike=strike,
+            option_type=option_type,
+            current_time=current_time,
+            simulation_timestamp=simulation_timestamp,
+        )
+        return quote.to_dict() if quote else None
+
+    async def get_alert_confidence(self, alert_id: str) -> tuple | None:
+        """
+        Get existing confidence record for an alert.
+
+        Args:
+            alert_id: Alert ID (string UUID)
+
+        Returns:
+            Tuple of (confidence_id, alert_dict) or None if not found
+        """
+        return await self.alert_repo.get_confidence_with_alert(alert_id)
 
     # =========================================================================
     # Trade Alert Processing (delegated to TradeAlertProcessingService)
@@ -310,6 +368,10 @@ class TradeManager:
         alert: dict,
         historical_context: HistoricalTimeContext = None,
         require_approval: bool = False,
+        # Backtest-specific parameters
+        account_name: str = None,
+        backtest_run_id: str = None,
+        existing_alert_id: str = None,
     ) -> dict:
         """
         Process incoming trade alert and potentially open trade.
@@ -323,10 +385,13 @@ class TradeManager:
                                When provided, context.current_time is the authority
                                for all time-dependent operations.
             require_approval: If True, create pending order instead of opening immediately
+            account_name: Account to use (e.g., "Backtest" for backtesting)
+            backtest_run_id: UUID of backtest run (for linking trades to runs)
+            existing_alert_id: Use existing alert ID instead of storing new (for backtesting)
         """
         # Delegate alert processing to service
         result = await self.alert_service.process_trade_alert(
-            alert, historical_context, require_approval
+            alert, historical_context, require_approval, existing_alert_id
         )
 
         # Handle skip actions - return as-is with API-compatible format
@@ -384,6 +449,8 @@ class TradeManager:
                 confidence_id=result.confidence_id,
                 qualification_tags=result.qualification_tags,
                 historical_context=historical_context,
+                account_name=account_name,
+                backtest_run_id=backtest_run_id,
             )
             return {
                 "action": "opened",

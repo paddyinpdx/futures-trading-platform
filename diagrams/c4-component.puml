@@ -14,15 +14,25 @@ ContainerDb(postgres, "Database")
 Container(ws_server, "WebSocket Server")
 
 Container_Boundary(api_service, "API Service") {
-    Component(api, "REST API", "FastAPI", "Routers: health, alerts, trading, positions, levels, zones, gaps, conditions, options, reports, backtest, simulation, settings, accounts, data")
+    Component(api, "REST API", "FastAPI", "Routers: health, alerts, trading, positions, levels, zones, gaps, conditions, options, reports, backtest, simulation, settings, accounts, data, trading-profiles")
 
-    Component(trade_manager, "Trade Manager", "Python", "Orchestrates trading: delegates to services, manages multi-account positions")
+    Component(alert_handler, "Alert Handler", "Python", "Routes webhooks to trade or level handlers, validates RTH, triggers TTS")
 
-    Component(trade_alert_processing, "Trade Alert Processing Service", "Python", "Handles trade alert qualification and confidence scoring")
+    Component(trade_manager, "Trade Manager", "Python", "Orchestrates trading lifecycle: delegates to internal services, manages multi-account positions. Exposes public API for external consumers.")
 
-    Component(trade_monitoring, "Trade Monitoring Service", "Python", "Monitors open trades, checks exit conditions, manages P&L calculations")
+    Component(trade_alert_processing, "Trade Alert Processing Service", "Python", "INTERNAL: Handles trade alert qualification and confidence scoring. Access only via TradeManager.")
+
+    Component(trade_alert_qualifier, "Trade Alert Qualifier", "Python", "INTERNAL: Applies qualification rules (levels, conditions, time). Access only via AlertProcessingService.")
+
+    Component(trade_monitoring, "Trade Monitoring Service", "Python", "INTERNAL: Monitors open trades, checks exit conditions. Access only via TradeManager.")
+
+    Component(exit_checker, "Exit Checker", "Python", "Shared exit condition functions: stop/target, breakeven, trailing, EMA exit")
 
     Component(option_pricing, "Option Pricing Service", "Python", "Fetches quotes from Schwab, calculates greeks, manages price cache")
+
+    Component(backtester, "Backtester", "Python", "ORCHESTRATOR ONLY: Loads historical data, replays through TradeManager. Cannot import internal modules (enforced by import-linter).")
+
+    Component(simulation_context, "Historical Time Context", "Python", "Provides time-aware historical data lookups for backtesting")
 
     Component(reporting, "Reporting Service", "Python", "Generates daily reports, trade summaries, and performance metrics")
 
@@ -30,9 +40,9 @@ Container_Boundary(api_service, "API Service") {
 
     Component(thetadata_client, "ThetaData Client", "Python/requests", "Fetches historical option quotes and greeks for backtesting")
 
-    Component(repositories, "Repositories", "Python/asyncpg", "Data access layer: trades, alerts, levels, zones, gaps, conditions, reports")
+    Component(repositories, "Repositories", "Python/asyncpg", "Data access layer: trades, alerts, levels, zones, gaps, conditions, trading_profiles, backtest_runs")
 
-    Component(option_quotes_scheduler, "Option Quotes Scheduler", "asyncio", "Background task: fetches ATM ±2 strikes every 30s during RTH")
+    Component(option_quotes_scheduler, "Option Quotes Scheduler", "asyncio", "Background task: fetches ATM +/-2 strikes every 30s during RTH")
 
     Component(trade_monitor_scheduler, "Trade Monitor Scheduler", "asyncio", "Background task: checks open trades every 60s for exit conditions")
 
@@ -43,34 +53,45 @@ Container_Boundary(api_service, "API Service") {
     Component(ws_broadcaster, "WebSocket Broadcaster", "Python/asyncio", "Sends real-time updates to connected clients")
 
     Component(tts_engine, "TTS Engine", "Kokoro/ONNX", "Text-to-speech processing for voice announcements")
-
-    Component(simulation_engine, "Simulation Engine", "Python", "Replays historical data for backtesting with configurable speed")
 }
 
 ' Trader interactions
-Rel(trader, api, "Opens manual trades, adjusts targets, closes positions", "JSON/HTTPS")
+Rel(trader, api, "Opens manual trades, adjusts targets, runs backtests", "JSON/HTTPS")
 
 ' TradingView interactions
 Rel(tradingview, api, "Sends alert webhooks", "JSON/HTTPS")
-Rel(api, trade_alert_processing, "Routes trade alerts to processing")
-Rel(trade_alert_processing, trade_manager, "Qualified alert with context")
+Rel(api, alert_handler, "Routes webhooks")
+Rel(alert_handler, trade_manager, "process_trade_alert()")
+Rel(alert_handler, tts_engine, "Triggers voice announcement")
 
-' Trade Manager interactions
-Rel(trade_manager, trade_monitoring, "Delegates exit checks")
+' TradeManager as orchestrator (public API)
+Rel(trade_manager, trade_alert_processing, "Delegates qualification", "internal")
+Rel(trade_manager, trade_monitoring, "Delegates exit checks", "internal")
 Rel(trade_manager, option_pricing, "Gets option quotes")
 Rel(trade_manager, schwab_client, "Places orders")
 Rel(trade_manager, repositories, "Persists trades")
 
-' Service interactions
-Rel(trade_alert_processing, repositories, "Reads levels for qualification")
-Rel(trade_monitoring, option_pricing, "Gets current prices for P&L")
-Rel(trade_monitoring, repositories, "Updates trade status")
+' Internal service dependencies (hidden from external code)
+Rel(trade_alert_processing, trade_alert_qualifier, "Runs qualification pipeline", "internal")
+Rel(trade_alert_processing, repositories, "Reads levels, stores confidences", "internal")
+Rel(trade_monitoring, exit_checker, "Checks exit conditions", "internal")
+Rel(trade_monitoring, option_pricing, "Gets current prices for P&L", "internal")
+Rel(trade_monitoring, repositories, "Updates trade status", "internal")
+
+' Backtester as orchestrator (uses only public TradeManager API)
+Rel(backtester, trade_manager, "process_trade_alert()\ncheck_open_trades()\nopen_trade()", "public API only")
+Rel(backtester, simulation_context, "Loads historical data")
+Rel(simulation_context, repositories, "Queries historical prices, levels, zones")
+
+' Option pricing
 Rel(option_pricing, schwab_client, "Fetches option chains")
+
+' Reporting
 Rel(reporting, repositories, "Reads trade history")
 
 ' Scheduler interactions
 Rel(option_quotes_scheduler, option_pricing, "Triggers quote refresh")
-Rel(trade_monitor_scheduler, trade_monitoring, "Triggers exit checks")
+Rel(trade_monitor_scheduler, trade_manager, "Triggers check_open_trades()")
 Rel(announcement_scheduler, ws_broadcaster, "Sends scheduled announcements")
 Rel(schwab_auth_monitor, schwab_client, "Checks token status")
 
@@ -82,12 +103,25 @@ Rel(schwab_client, schwab, "REST API calls")
 Rel(thetadata_client, thetadata, "REST API calls")
 
 ' TTS and WebSocket
-Rel(api, tts_engine, "Generates voice for alerts")
 Rel(api, ws_broadcaster, "Broadcasts updates")
 Rel(ws_broadcaster, ws_server, "Pushes to clients")
 
-' Simulation
-Rel(api, simulation_engine, "Controls replay sessions")
-Rel(simulation_engine, repositories, "Reads historical data")
+note right of backtester
+  **Architectural Boundary**
+  Backtester cannot import:
+  - trade_alert_qualifier
+  - alert_processing
+  - trade_monitoring
+  - repositories (direct)
+
+  Enforced by import-linter
+end note
+
+note right of trade_alert_processing
+  **Internal Modules**
+  These are accessed ONLY
+  through TradeManager.
+  Direct imports are forbidden.
+end note
 
 @enduml

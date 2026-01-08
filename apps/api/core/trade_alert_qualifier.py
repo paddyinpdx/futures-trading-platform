@@ -3,6 +3,17 @@ Trade Alert Qualifier for Keryx
 
 Processes trade alerts through a configurable pipeline of rules
 to adjust confidence, modify trade parameters, and filter trades.
+
+===============================================================================
+INTERNAL MODULE - Access only through TradeManager/AlertProcessingService
+===============================================================================
+DO NOT import directly from backtester or other external code.
+This is enforced by import-linter. Run `lint-imports` to check.
+
+External code should use:
+- TradeManager.process_trade_alert() for qualification
+- The returned dict contains all qualification info
+===============================================================================
 """
 
 import logging
@@ -421,6 +432,10 @@ class TradeAlertQualifier:
             display_name, _, _ = get_level_info(name)
             return display_name
 
+        # Track whether proximity adjustments were applied
+        support_proximity_applied = False
+        resistance_proximity_applied = False
+
         if direction == "bullish":
             # Bullish near support = good
             if nearest_support and nearest_support["distance"] < max_distance:
@@ -440,6 +455,7 @@ class TradeAlertQualifier:
                         against=f"{lvl_ticker}:{nearest_support['name']}",
                         reported_at=lvl_created,
                     )
+                    support_proximity_applied = True
 
                     # Tighter stop when near support
                     stop_modifier = proximity_config.get("support_stop_modifier", -10)
@@ -465,6 +481,7 @@ class TradeAlertQualifier:
                         against=f"{lvl_ticker}:{nearest_resistance['name']}",
                         reported_at=lvl_created,
                     )
+                    resistance_proximity_applied = True
 
         elif direction == "bearish":
             # Bearish near resistance = good
@@ -487,6 +504,7 @@ class TradeAlertQualifier:
                         against=f"{lvl_ticker}:{nearest_resistance['name']}",
                         reported_at=lvl_created,
                     )
+                    resistance_proximity_applied = True
 
                     stop_modifier = proximity_config.get("resistance_stop_modifier", -10)
                     stop_loss_pct = max(C.MIN_STOP_LOSS_PCT, stop_loss_pct + stop_modifier)
@@ -509,9 +527,42 @@ class TradeAlertQualifier:
                         against=f"{lvl_ticker}:{nearest_support['name']}",
                         reported_at=lvl_created,
                     )
+                    support_proximity_applied = True
+
+        # Add trace steps for proximity checks that didn't apply
+        if not support_proximity_applied:
+            if nearest_support:
+                display_name, lvl_ticker, _ = get_level_info(nearest_support["name"])
+                trace.add_step(
+                    "Support Proximity",
+                    f"No effect ({display_name} {nearest_support['distance']:.1f} pts away)",
+                )
+            else:
+                trace.add_step(
+                    "Support Proximity",
+                    "N/A (no support levels)",
+                )
+
+        if not resistance_proximity_applied:
+            if nearest_resistance:
+                display_name, lvl_ticker, _ = get_level_info(nearest_resistance["name"])
+                trace.add_step(
+                    "Resistance Proximity",
+                    f"No effect ({display_name} {nearest_resistance['distance']:.1f} pts away)",
+                )
+            else:
+                trace.add_step(
+                    "Resistance Proximity",
+                    "N/A (no resistance levels)",
+                )
 
         # === Stage 3: Market Conditions (if available) ===
-        if market_conditions:
+        if not market_conditions:
+            trace.add_step(
+                "Market Conditions",
+                "Not available",
+            )
+        else:
             conditions_config = config.get("conditions", {})
 
             # Extract conditions ticker and timestamp for traceability
@@ -522,7 +573,7 @@ class TradeAlertQualifier:
 
             # BLOCKERS (immediate rejection)
             # 1. Low volatility - need movement for 0DTE to pay
-            if market_conditions.get("volatility_percentile"):
+            if market_conditions.get("volatility_percentile") is not None:
                 vol_threshold = conditions_config.get("min_volatility_percentile", 25)
                 if market_conditions["volatility_percentile"] < vol_threshold:
                     trace.add_blocker(
@@ -556,6 +607,13 @@ class TradeAlertQualifier:
                         against=f"{conditions_ticker}:volatility",
                         reported_at=conditions_reported_at,
                     )
+            else:
+                trace.add_step(
+                    "Volatility Check",
+                    "N/A (not reported)",
+                    against=f"{conditions_ticker}:volatility",
+                    reported_at=conditions_reported_at,
+                )
 
             # 2. Freight train momentum (accelerating against reversal direction)
             # Now applies a confidence penalty instead of blocking outright
@@ -591,10 +649,17 @@ class TradeAlertQualifier:
                         against=f"{conditions_ticker}:{mom_state}",
                         reported_at=conditions_reported_at,
                     )
+            else:
+                trace.add_step(
+                    "Momentum Check",
+                    "N/A (not reported)",
+                    against=f"{conditions_ticker}:momentum",
+                    reported_at=conditions_reported_at,
+                )
 
             # BOOSTERS (enhance confidence)
             # 1. Opinion score boost
-            if market_conditions.get("opinion_score"):
+            if market_conditions.get("opinion_score") is not None:
                 opinion = market_conditions["opinion_score"]
                 opinion_config = conditions_config.get("opinion_boost", {})
 
@@ -631,9 +696,24 @@ class TradeAlertQualifier:
                         against=f"{conditions_ticker}:opinion",
                         reported_at=conditions_reported_at,
                     )
+                else:
+                    # Neutral opinion - no effect
+                    trace.add_step(
+                        "Opinion Score",
+                        f"Neutral ({opinion:.1f})",
+                        against=f"{conditions_ticker}:opinion",
+                        reported_at=conditions_reported_at,
+                    )
+            else:
+                trace.add_step(
+                    "Opinion Score",
+                    "N/A (not reported)",
+                    against=f"{conditions_ticker}:opinion",
+                    reported_at=conditions_reported_at,
+                )
 
             # 2. Overextension boost (rubber band effect)
-            if market_conditions.get("overextension"):
+            if market_conditions.get("overextension") is not None:
                 overext = market_conditions["overextension"]
                 overext_config = conditions_config.get("overextension_boost", {})
 
@@ -659,6 +739,21 @@ class TradeAlertQualifier:
                         against=f"{conditions_ticker}:overextension",
                         reported_at=conditions_reported_at,
                     )
+                else:
+                    # Normal overextension - no effect
+                    trace.add_step(
+                        "Overextension",
+                        f"Normal ({overext:.1f}σ)",
+                        against=f"{conditions_ticker}:overextension",
+                        reported_at=conditions_reported_at,
+                    )
+            else:
+                trace.add_step(
+                    "Overextension",
+                    "N/A (not reported)",
+                    against=f"{conditions_ticker}:overextension",
+                    reported_at=conditions_reported_at,
+                )
 
             # 3. Deceleration boost (trend fading)
             if mom_state:
@@ -675,8 +770,24 @@ class TradeAlertQualifier:
                         against=f"{conditions_ticker}:{mom_state}",
                         reported_at=conditions_reported_at,
                     )
+                else:
+                    # No favorable deceleration
+                    trace.add_step(
+                        "Trend Deceleration",
+                        f"N/A ({mom_state})",
+                        against=f"{conditions_ticker}:{mom_state}",
+                        reported_at=conditions_reported_at,
+                    )
+            else:
+                trace.add_step(
+                    "Trend Deceleration",
+                    "N/A (no momentum data)",
+                    against=f"{conditions_ticker}:momentum",
+                    reported_at=conditions_reported_at,
+                )
 
         # === Stage 4: FVG zone check ===
+        fvg_applied = False
         if fvg_zones:
             fvg_result = self._check_fvg_zones(level_price, direction, fvg_zones)
             if fvg_result:
@@ -694,6 +805,19 @@ class TradeAlertQualifier:
                     against=f"{fvg_ticker}:FVG",
                     reported_at=fvg_created,
                 )
+                fvg_applied = True
+            else:
+                trace.add_step(
+                    "FVG Zone",
+                    f"Not in aligned zone ({len(fvg_zones)} zones active)",
+                )
+                fvg_applied = True
+
+        if not fvg_applied:
+            trace.add_step(
+                "FVG Zone",
+                "N/A (no active zones)",
+            )
 
         # === Stage 5: Time-based adjustments ===
         current_datetime = alert_time if alert_time else datetime.now(self.tz)
@@ -747,6 +871,14 @@ class TradeAlertQualifier:
                     against="time:session",
                     reported_at=current_datetime,
                 )
+        else:
+            # Normal session - no multiplier applied
+            trace.add_step(
+                f"Session Time ({time_pt})",
+                "Normal session (1.0x)",
+                against="time:session",
+                reported_at=current_datetime,
+            )
 
         # Legacy time config for backwards compatibility (optional)
         time_config = config.get("time_adjustments", {})

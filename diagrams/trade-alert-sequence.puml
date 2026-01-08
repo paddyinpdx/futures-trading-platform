@@ -1,0 +1,144 @@
+@startuml trade_alert_sequence
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam sequenceArrowThickness 2
+skinparam roundcorner 10
+skinparam maxmessagesize 200
+
+title Trade Alert Lifecycle: TradingView Alert to Trade Closure
+
+actor "TradingView" as TV
+participant "Webhook\n/webhook/alert" as Webhook
+participant "Alert Handler\nhandle_trade_alert()" as AlertHandler
+participant "TradeManager" as TM
+participant "AlertProcessing\nService" as APS
+participant "TradeAlert\nQualifier" as TAQ
+participant "TradeMonitoring\nService" as TMS
+participant "Exit Checker" as EC
+participant "Option Pricing\nService" as OPS
+database "PostgreSQL" as DB
+participant "WebSocket\nBroadcaster" as WS
+participant "TTS Engine\n(Kokoro)" as TTS
+
+== 1. Alert Reception ==
+
+TV -> Webhook: POST /webhook/alert\n{"message": "REV|SPX|bullish|6945.50|75|Pinbar"}
+activate Webhook
+
+Webhook -> AlertHandler: handle_trade_alert(message, payload, ...)
+activate AlertHandler
+
+AlertHandler -> AlertHandler: parse_trade_alert(message)
+note right: Extract ticker, direction,\nconfidence, price, source
+
+AlertHandler ->> TTS: process_and_broadcast_alert()\n(async - announces alert)
+AlertHandler ->> WS: broadcast_alert_update()\n(async)
+
+== 2. Trade Decision ==
+
+AlertHandler -> TM: process_trade_alert(alert, require_approval)
+activate TM
+
+TM -> APS: process_trade_alert(alert, historical_context)
+activate APS
+
+APS -> DB: store_trade_alert(alert)
+DB --> APS: alert_id
+
+APS -> TAQ: qualify_alert(alert, levels, zones, conditions)
+activate TAQ
+
+TAQ -> TAQ: Apply qualification rules:\n- Level proximity\n- Market conditions\n- Time adjustments\n- Hard rejections
+TAQ --> APS: TradeAlertQualificationResult\n{confidence: 80, tags: [...], action: "accept"}
+deactivate TAQ
+
+APS -> DB: store_confidence(alert_id, result)
+DB --> APS: confidence_id
+
+APS -> APS: Check trading rules:\n- Market hours\n- Max open trades\n- Min confidence
+APS --> TM: {action: "ready_to_trade", alert_id, confidence_id, ...}
+deactivate APS
+
+== 3. Trade Execution ==
+
+TM -> OPS: get_option_quote(price, strike, type)
+activate OPS
+OPS -> OPS: Fetch from Schwab API\nor calculate via Black-Scholes
+OPS --> TM: OptionQuote {bid, ask, mid, greeks}
+deactivate OPS
+
+TM -> TM: Calculate strike (ATM)\nDetermine entry price
+
+TM -> DB: INSERT INTO trades\n(ticker, direction, strike, entry_price, ...)
+DB --> TM: trade_id
+
+TM -> DB: UPDATE trade_alerts SET traded = true
+
+TM --> AlertHandler: {action: "opened", trade: {...}}
+deactivate TM
+
+AlertHandler -> WS: broadcast_trade_update(trade)
+AlertHandler -> WS: broadcast_positions_snapshot()
+AlertHandler ->> TTS: format_trade_open_for_tts()\n"Opened SPX call at 6950"
+
+AlertHandler --> Webhook: {status: "ok", parsed: {...}, trade: {...}}
+deactivate AlertHandler
+
+Webhook --> TV: 200 OK
+deactivate Webhook
+
+== 4. Trade Monitoring (Every 60s or on Price Update) ==
+
+loop Every 60 seconds (background scheduler)
+    TMS -> TM: check_open_trades(ticker, price, historical_context)
+    activate TM
+
+    TM -> TMS: check_open_trades(ticker, price)
+    activate TMS
+
+    TMS -> DB: get_open_trades(ticker)
+    DB --> TMS: [open trades]
+
+    loop For each open trade
+        TMS -> OPS: get_option_quote()\n(current price)
+        OPS --> TMS: current_option_price
+
+        TMS -> TMS: calculate_pnl_pct()
+
+        TMS -> EC: check_exit_conditions(trade, pnl, config)
+        activate EC
+        EC -> EC: Check stop loss\nCheck profit target\nCheck breakeven\nCheck trailing stop
+        EC --> TMS: ExitCheckResult {should_exit, reason}
+        deactivate EC
+
+        TMS -> EC: check_ema_exit(trade, price, ema_level)
+        EC --> TMS: {should_exit, reason}
+
+        TMS -> TMS: check_eod_risk_close()\ncheck_settlement_close()
+    end
+
+    TMS --> TM: TradeMonitoringResult\n{exits: [...], updates: [...]}
+    deactivate TMS
+    deactivate TM
+end
+
+== 5. Trade Closure ==
+
+note over TMS: Exit condition triggered\n(e.g., profit_target_hit)
+
+TMS -> TM: Exit decision returned
+activate TM
+
+TM -> OPS: get_option_quote()\n(exit price)
+OPS --> TM: exit_option_price
+
+TM -> DB: UPDATE trades SET\nstatus='closed',\nexit_price, exit_option_price,\noption_pnl_pct, option_pnl_dollars,\nexit_reason, closed_at
+
+TM -> WS: broadcast_trade_update(closed_trade)
+TM -> WS: broadcast_positions_snapshot()
+
+TM ->> TTS: format_trade_close_for_tts()\n"Closed SPX call +45% profit target"
+
+deactivate TM
+
+@enduml
