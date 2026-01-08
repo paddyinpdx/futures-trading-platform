@@ -49,6 +49,7 @@ services:
       - SCHWAB_CLIENT_ID=${SCHWAB_CLIENT_ID}
       - SCHWAB_CLIENT_SECRET=${SCHWAB_CLIENT_SECRET}
       - SCHWAB_CALLBACK_URL=${SCHWAB_CALLBACK_URL}
+      - TUNNEL_PUBLIC_URL=${TUNNEL_PUBLIC_URL:-https://alerts.keryx.io}
     volumes:
       - ./tts_models:/app/models # To store the Kokoro-82M model files
       - ./apps/api:/app

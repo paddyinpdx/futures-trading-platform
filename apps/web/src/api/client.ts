@@ -1,4 +1,4 @@
-import type { Position, PositionsPnL, Trade, Alert, Level, Condition, SystemStatus, OptionsStatus, DailyReport, SimulationStatus, TradingProfile, TradingProfileCreate, TradingProfileUpdate, TradingProfileDuplicate, BacktestRun, BacktestRunListResponse, BacktestRequest } from './types'
+import type { Position, PositionsPnL, Trade, Alert, Level, Condition, SystemStatus, DailyReport, SimulationStatus, TradingProfile, TradingProfileCreate, TradingProfileUpdate, TradingProfileDuplicate, BacktestRun, BacktestRunListResponse, BacktestRequest } from './types'
 import { toast } from 'sonner'
 
 class KeryxAPI {
@@ -46,9 +46,6 @@ class KeryxAPI {
     return this.request('/health')
   }
 
-  async getOptionsStatus(): Promise<OptionsStatus> {
-    return this.request('/health/options')
-  }
 
   // Positions
   async getOpenPositions(): Promise<{

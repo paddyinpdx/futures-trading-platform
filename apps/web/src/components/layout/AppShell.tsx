@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Header } from './Header'
 import { SchwabAuthBanner } from '@/components/common/SchwabAuthBanner'
+import { TunnelStatusBanner } from '@/components/common/TunnelStatusBanner'
 
 interface AppShellProps {
   children: ReactNode
@@ -9,6 +10,7 @@ interface AppShellProps {
 export function AppShell({ children }: AppShellProps) {
   return (
     <div className="min-h-screen bg-background">
+      <TunnelStatusBanner />
       <SchwabAuthBanner />
       <Header />
       <main className="px-6 py-6">

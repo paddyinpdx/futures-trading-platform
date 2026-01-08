@@ -27,6 +27,12 @@ from utils.prices import (
     get_spx_open_price_timestamp,
     get_ticker_price,
 )
+from schemas.responses import (
+    ClosedPositionsResponse,
+    OpenPositionsResponse,
+    PositionHistoryResponse,
+    PositionsSummaryResponse,
+)
 from utils.transformers import (
     build_quote_source_metadata,
     transform_base_trade_fields,
@@ -38,7 +44,7 @@ from utils.transformers import (
 router = APIRouter(prefix="/positions", tags=["Positions"])
 
 
-@router.get("/open")
+@router.get("/open", response_model=OpenPositionsResponse)
 async def get_open_positions(
     db=Depends(get_db),
     engine=Depends(get_trading_engine),
@@ -202,7 +208,7 @@ async def get_open_positions(
     }
 
 
-@router.get("/closed")
+@router.get("/closed", response_model=ClosedPositionsResponse)
 async def get_closed_positions(
     engine=Depends(get_trading_engine),
     repos: Repositories = Depends(get_repositories),
@@ -218,7 +224,7 @@ async def get_closed_positions(
     return {"positions": positions, "count": len(positions)}
 
 
-@router.get("/history")
+@router.get("/history", response_model=PositionHistoryResponse)
 async def get_position_history(
     date: str = None,
     engine=Depends(get_trading_engine),
@@ -280,7 +286,7 @@ async def get_position_history(
     return {"positions": positions, "count": len(positions)}
 
 
-@router.get("/summary")
+@router.get("/summary", response_model=PositionsSummaryResponse)
 async def get_positions_summary(
     db=Depends(get_db),
     engine=Depends(get_trading_engine),

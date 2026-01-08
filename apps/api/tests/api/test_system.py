@@ -23,18 +23,6 @@ class TestSystemAPI:
         assert "trading_enabled" in data
         assert "connected_clients" in data
 
-    @pytest.mark.asyncio
-    async def test_get_options_status(self, client):
-        """GET /health/options - options trading status"""
-        response = await client.get("/health/options")
-
-        assert response.status_code == 200
-        data = response.json()
-
-        assert "client" in data
-        assert "live_trading" in data
-        assert "underlying_price" in data
-
 
 class TestReportsAPI:
     """Tests for reports endpoints."""

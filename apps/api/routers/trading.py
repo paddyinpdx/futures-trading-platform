@@ -14,6 +14,12 @@ from fastapi import APIRouter, Depends
 
 from repositories import Repositories
 from schemas.responses import (
+    CancelTradeResponse,
+    CloseAllResponse,
+    ConfirmTradeResponse,
+    OpenTradesResponse,
+    PendingTradesResponse,
+    TradeClosedResponse,
     TradeUpdateResponse,
 )
 from schemas.trading import (
@@ -81,22 +87,26 @@ async def get_trade_or_error(
 # --- Endpoints ---
 
 
-@router.get("")
-async def get_trades(engine=Depends(get_trading_engine)):
+@router.get("", response_model=OpenTradesResponse)
+async def get_trades(engine=Depends(get_trading_engine)) -> OpenTradesResponse:
     """Get open trades."""
     trades = await engine.get_open_trades()
     return {"open_trades": [dict(t) for t in trades], "count": len(trades)}
 
 
-@router.get("/pending")
-async def get_pending_trades(repos: Repositories = Depends(get_repositories)):
+@router.get("/pending", response_model=PendingTradesResponse)
+async def get_pending_trades(
+    repos: Repositories = Depends(get_repositories),
+) -> PendingTradesResponse:
     """Get pending limit orders."""
     pending = await repos.trades.get_pending_trades()
     return {"pending_trades": pending, "count": len(pending)}
 
 
-@router.post("/{trade_id}/cancel")
-async def cancel_pending_trade(trade_id: str, repos: Repositories = Depends(get_repositories)):
+@router.post("/{trade_id}/cancel", response_model=CancelTradeResponse)
+async def cancel_pending_trade(
+    trade_id: str, repos: Repositories = Depends(get_repositories)
+) -> CancelTradeResponse:
     """Cancel a pending limit order."""
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade_or_error(repos, trade_uuid, required_status="pending")
@@ -498,7 +508,7 @@ async def open_manual_trade(
     }
 
 
-@router.post("/confirm")
+@router.post("/confirm", response_model=ConfirmTradeResponse)
 async def confirm_trade(
     body: ConfirmTradeRequest,
     db=Depends(get_db),
@@ -558,7 +568,7 @@ async def confirm_trade(
         )
 
 
-@router.post("/{trade_id}/close")
+@router.post("/{trade_id}/close", response_model=TradeClosedResponse)
 async def close_trade_manually(
     trade_id: str,
     db=Depends(get_db),
@@ -637,7 +647,7 @@ async def close_trade_manually(
     }
 
 
-@router.post("/close-all")
+@router.post("/close-all", response_model=CloseAllResponse)
 async def close_all_trades_manually(
     db=Depends(get_db), engine=Depends(get_trading_engine), tts=Depends(get_tts)
 ):

@@ -4,27 +4,66 @@ Health Router
 Handles system health and status endpoints.
 """
 
-from fastapi import APIRouter, Depends, Request
+import os
+
+import httpx
+from fastapi import APIRouter, Depends, Query, Request
 
 from utils.broadcaster import websocket_count
 from utils.dependencies import (
-    get_config,
     get_repositories_optional,
     get_trading_engine_optional,
     get_tts,
 )
-from utils.logger import log_warning
+from schemas.responses import HealthResponse, TunnelHealth
+from utils.logger import log_debug, log_warning
 
-router = APIRouter(prefix="/health", tags=["Health"])
+router = APIRouter(prefix="/health", tags=["System"])
 
 
-@router.get("")
+async def _check_tunnel_health() -> TunnelHealth:
+    """Check if the Cloudflare tunnel is reachable."""
+    tunnel_url = os.environ.get("TUNNEL_PUBLIC_URL")
+
+    if not tunnel_url:
+        return {"healthy": False, "configured": False, "error": "Not configured"}
+
+    # Ping /health?internal=true through the tunnel (internal=true skips tunnel check)
+    ping_url = f"{tunnel_url.rstrip('/')}/health?internal=true"
+
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            response = await client.get(ping_url)
+
+            if response.status_code == 200:
+                log_debug(f"Tunnel health check passed: {ping_url}")
+                return {"healthy": True, "configured": True}
+            else:
+                log_warning(f"Tunnel health check failed: HTTP {response.status_code}")
+                return {
+                    "healthy": False,
+                    "configured": True,
+                    "error": f"HTTP {response.status_code}",
+                }
+    except httpx.TimeoutException:
+        log_warning(f"Tunnel health check timed out: {ping_url}")
+        return {"healthy": False, "configured": True, "error": "Connection timed out"}
+    except httpx.ConnectError:
+        log_warning("Tunnel health check connection failed")
+        return {"healthy": False, "configured": True, "error": "Connection failed"}
+    except Exception as e:
+        log_warning(f"Tunnel health check error: {e}")
+        return {"healthy": False, "configured": True, "error": str(e)}
+
+
+@router.get("", response_model=HealthResponse)
 async def health(
     request: Request,
     repos=Depends(get_repositories_optional),
     engine=Depends(get_trading_engine_optional),
     tts=Depends(get_tts),
-):
+    internal: bool = Query(False, description="Internal call - skip tunnel check"),
+) -> HealthResponse:
     """Get the current service status and health information."""
     result = {
         "status": "running",
@@ -65,24 +104,8 @@ async def health(
     else:
         result["gaps"] = []
 
+    # Check tunnel health (skip if this is an internal call to avoid infinite loop)
+    if not internal:
+        result["tunnel"] = await _check_tunnel_health()
+
     return result
-
-
-@router.get("/options")
-async def options_health(request: Request, config=Depends(get_config)):
-    """Get options trading health status."""
-    # Get schwab_client from app.state if available
-    schwab_client = getattr(request.app.state, "schwab_client", None)
-
-    underlying_price = 0
-    if schwab_client:
-        try:
-            underlying_price = schwab_client.get_underlying_price()
-        except Exception as e:
-            log_warning(f"Failed to get underlying price: {e}")
-
-    return {
-        "client": "schwab_rest" if schwab_client else "none",
-        "live_trading": config.get("trading", {}).get("live_trading", False),
-        "underlying_price": underlying_price,
-    }
