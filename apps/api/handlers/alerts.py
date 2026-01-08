@@ -388,7 +388,9 @@ async def handle_level_alert(
                                 process_and_broadcast_alert(kokoro_tts, msg, voice, icons)
                             )
 
-                    # Broadcast updated positions
+                # Broadcast position updates on SPX price changes (for live position tracking)
+                # This ensures the frontend gets real-time P&L updates
+                if ticker == "SPX":
                     await broadcast_positions_snapshot(db_pool, trading_engine)
 
             return {"status": "ok", "type": "price", "ticker": ticker, "price": price}

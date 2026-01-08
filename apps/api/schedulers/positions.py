@@ -103,6 +103,8 @@ async def positions_update_scheduler(get_trading_engine, get_schwab_client, get_
                         trade["strike"],
                         trade["option_type"],
                         trading_engine._current_time(),
+                        option_symbol=trade.get("option_symbol"),
+                        schwab_client=schwab_client,
                     )
                     pnl_dollars = (float(quote.price) - entry) * 100
                     open_pnl += pnl_dollars
