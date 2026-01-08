@@ -6,6 +6,7 @@ LAYOUT_WITH_LEGEND()
 
 title Component Diagram for Keryx API Service
 
+' External actors and systems
 Person(trader, "Trader")
 System_Ext(tradingview, "TradingView")
 System_Ext(schwab, "Schwab API")
@@ -14,95 +15,137 @@ ContainerDb(postgres, "Database")
 Container(ws_server, "WebSocket Server")
 
 Container_Boundary(api_service, "API Service") {
-    Component(api, "REST API", "FastAPI", "Routers: health, alerts, trading, positions, levels, zones, gaps, conditions, options, reports, backtest, simulation, settings, accounts, data, trading-profiles")
 
-    Component(alert_handler, "Alert Handler", "Python", "Routes webhooks to trade or level handlers, validates RTH, triggers TTS")
+    ' =========================================================================
+    ' API LAYER - Entry points for all requests
+    ' =========================================================================
+    Boundary(api_layer, "API Layer") {
+        Component(api, "REST API", "FastAPI", "Routers: health, alerts, trading, positions, levels, zones, gaps, conditions, options, reports, backtest, simulation, settings, accounts, trading-profiles")
+        Component(alert_handler, "Alert Handler", "Python", "Routes webhooks to trade or level handlers, validates RTH, triggers TTS and trade monitoring")
+    }
 
-    Component(trade_manager, "Trade Manager", "Python", "Orchestrates trading lifecycle: delegates to internal services, manages multi-account positions. Exposes public API for external consumers.")
+    ' =========================================================================
+    ' TRADING ENGINE - Core trade lifecycle management
+    ' =========================================================================
+    Boundary(trading_engine, "Trading Engine") {
+        Component(trade_manager, "Trade Manager", "Python", "Orchestrates trading lifecycle: delegates to internal services, manages multi-account positions. Public API for external consumers.")
 
-    Component(trade_alert_processing, "Trade Alert Processing Service", "Python", "INTERNAL: Orchestrates alert flow - stores alert, calls qualifier, persists confidence, returns action (skip/trade/confirm). Access only via TradeManager.")
+        Component(trade_alert_processing, "Alert Processing Service", "Python", "INTERNAL: Orchestrates alert flow - stores alert, calls qualifier, persists confidence, returns action.")
 
-    Component(trade_alert_qualifier, "Trade Alert Qualifier", "Python", "INTERNAL: Stateless rules engine - calculates confidence adjustments based on levels, conditions, time. No DB access.")
+        Component(trade_alert_qualifier, "Alert Qualifier", "Python", "INTERNAL: Stateless rules engine - calculates confidence adjustments based on levels, conditions, time.")
 
-    Component(trade_monitoring, "Trade Monitoring Service", "Python", "INTERNAL: Monitors open trades, checks exit conditions (stops, targets, settlement, EOD risk). Event-driven via PRICE alerts. Access only via TradeManager.")
+        Component(trade_monitoring, "Trade Monitoring Service", "Python", "INTERNAL: Monitors open trades, checks exit conditions (stops, targets, settlement, EOD risk).")
 
-    Component(exit_checker, "Exit Checker", "Python", "Shared exit condition functions: stop/target, breakeven, trailing, EMA exit")
+        Component(exit_checker, "Exit Checker", "Python", "Shared exit condition functions: stop/target, breakeven, trailing, EMA exit")
+    }
 
-    Component(option_pricing, "Option Pricing Service", "Python", "Fetches quotes from Schwab, calculates greeks, manages price cache")
+    ' =========================================================================
+    ' PRICING & MARKET DATA - Price feeds and option calculations
+    ' =========================================================================
+    Boundary(pricing_layer, "Pricing & Market Data") {
+        Component(option_pricing, "Option Pricing Service", "Python", "Fetches quotes from Schwab, calculates greeks, manages price cache")
+        Component(schwab_client, "Schwab Client", "schwab-py", "Wrapper for Schwab API: quotes, chains, orders, account data")
+        Component(thetadata_client, "ThetaData Client", "Python/requests", "Fetches historical option quotes and greeks for backtesting")
+    }
 
-    Component(backtester, "Backtester", "Python", "ORCHESTRATOR ONLY: Loads historical data, replays through TradeManager. Cannot import internal modules (enforced by import-linter).")
+    ' =========================================================================
+    ' BACKTESTING - Historical replay and analysis
+    ' =========================================================================
+    Boundary(backtest_layer, "Backtesting") {
+        Component(backtester, "Backtester", "Python", "ORCHESTRATOR: Loads historical data, replays through TradeManager. Cannot import internal modules (import-linter enforced).")
+        Component(historical_time_context, "Historical Time Context", "Python", "Provides time-aware historical data lookups for backtesting")
+    }
 
-    Component(historical_time_context, "Historical Time Context", "Python", "Provides time-aware historical data lookups for backtesting")
+    ' =========================================================================
+    ' DATA LAYER - Persistence and data access
+    ' =========================================================================
+    Boundary(data_layer, "Data Layer") {
+        Component(repositories, "Repositories", "Python/asyncpg", "Data access: trades, alerts, levels, zones, gaps, conditions, profiles, backtest_runs")
+    }
 
-    Component(reporting, "Reporting Service", "Python", "Generates daily reports, trade summaries, and performance metrics")
+    ' =========================================================================
+    ' BACKGROUND SERVICES - Scheduled tasks and monitors
+    ' =========================================================================
+    Boundary(background_services, "Background Services") {
+        Component(option_quotes_scheduler, "Option Quotes Scheduler", "asyncio", "Fetches ATM +/-2 strikes every 30s during RTH")
+        Component(announcement_scheduler, "Announcement Scheduler", "asyncio", "Scheduled voice announcements during market hours")
+        Component(schwab_auth_monitor, "Schwab Auth Monitor", "asyncio", "Monitors token expiration, alerts if auth missing/expired")
+    }
 
-    Component(schwab_client, "Schwab Client", "schwab-py", "Wrapper for Schwab API: quotes, chains, orders, account data")
+    ' =========================================================================
+    ' REAL-TIME & NOTIFICATIONS - Live updates and voice
+    ' =========================================================================
+    Boundary(realtime_layer, "Real-time & Notifications") {
+        Component(ws_broadcaster, "WebSocket Broadcaster", "Python/asyncio", "Sends real-time updates to connected clients")
+        Component(tts_engine, "TTS Engine", "Kokoro/ONNX", "Text-to-speech processing for voice announcements")
+    }
 
-    Component(thetadata_client, "ThetaData Client", "Python/requests", "Fetches historical option quotes and greeks for backtesting")
-
-    Component(repositories, "Repositories", "Python/asyncpg", "Data access layer: trades, alerts, levels, zones, gaps, conditions, trading_profiles, backtest_runs")
-
-    Component(option_quotes_scheduler, "Option Quotes Scheduler", "asyncio", "Background task: fetches ATM +/-2 strikes every 30s during RTH")
-
-    Component(announcement_scheduler, "Announcement Scheduler", "asyncio", "Background task: scheduled voice announcements during market hours")
-
-    Component(schwab_auth_monitor, "Schwab Auth Monitor", "asyncio", "Background task: monitors token expiration and alerts if auth is missing/expired")
-
-    Component(ws_broadcaster, "WebSocket Broadcaster", "Python/asyncio", "Sends real-time updates to connected clients")
-
-    Component(tts_engine, "TTS Engine", "Kokoro/ONNX", "Text-to-speech processing for voice announcements")
+    ' =========================================================================
+    ' REPORTING - Analysis and summaries
+    ' =========================================================================
+    Boundary(reporting_layer, "Reporting") {
+        Component(reporting, "Reporting Service", "Python", "Generates daily reports, trade summaries, performance metrics")
+    }
 }
 
-' Trader interactions
+' =============================================================================
+' RELATIONSHIPS
+' =============================================================================
+
+' --- Trader interactions ---
 Rel(trader, api, "Opens manual trades, adjusts targets, runs backtests", "JSON/HTTPS")
 
-' TradingView interactions
+' --- TradingView webhook flow ---
 Rel(tradingview, api, "Sends alert webhooks", "JSON/HTTPS")
 Rel(api, alert_handler, "Routes webhooks")
-Rel(alert_handler, trade_manager, "process_trade_alert()\ncheck_open_trades() on PRICE alert")
+Rel(alert_handler, trade_manager, "process_trade_alert()\ncheck_open_trades() on PRICE")
 Rel(alert_handler, tts_engine, "Triggers voice announcement")
 
-' TradeManager as orchestrator (public API)
+' --- TradeManager orchestration ---
 Rel(trade_manager, trade_alert_processing, "Delegates qualification", "internal")
 Rel(trade_manager, trade_monitoring, "Delegates exit checks", "internal")
 Rel(trade_manager, option_pricing, "Gets option quotes")
 Rel(trade_manager, schwab_client, "Places orders")
 Rel(trade_manager, repositories, "Persists trades")
 
-' Internal service dependencies (hidden from external code)
+' --- Internal service dependencies ---
 Rel(trade_alert_processing, trade_alert_qualifier, "Runs qualification pipeline", "internal")
 Rel(trade_alert_processing, repositories, "Reads levels, stores confidences", "internal")
 Rel(trade_monitoring, exit_checker, "Checks exit conditions", "internal")
 Rel(trade_monitoring, option_pricing, "Gets current prices for P&L", "internal")
 Rel(trade_monitoring, repositories, "Updates trade status", "internal")
 
-' Backtester as orchestrator (uses only public TradeManager API)
-Rel(backtester, trade_manager, "process_trade_alert(historical_context)\ncheck_open_trades(historical_context)", "public API only")
+' --- Backtester flow ---
+Rel(backtester, trade_manager, "process_trade_alert(ctx)\ncheck_open_trades(ctx)", "public API")
 Rel(backtester, historical_time_context, "Creates and loads data")
-Rel(trade_manager, historical_time_context, "Uses for time-aware lookups", "passed via params")
-Rel(historical_time_context, repositories, "Queries historical prices, levels, zones")
+Rel(trade_manager, historical_time_context, "Time-aware lookups", "via params")
+Rel(historical_time_context, repositories, "Queries historical data")
 
-' Option pricing
+' --- Pricing layer ---
 Rel(option_pricing, schwab_client, "Fetches option chains")
 
-' Reporting
+' --- Reporting ---
 Rel(reporting, repositories, "Reads trade history")
 
-' Scheduler interactions
+' --- Background services ---
 Rel(option_quotes_scheduler, option_pricing, "Triggers quote refresh")
 Rel(announcement_scheduler, ws_broadcaster, "Sends scheduled announcements")
 Rel(schwab_auth_monitor, schwab_client, "Checks token status")
 
-' Repository interactions
+' --- Data layer ---
 Rel(repositories, postgres, "SQL queries via asyncpg")
 
-' External API interactions
+' --- External APIs ---
 Rel(schwab_client, schwab, "REST API calls")
 Rel(thetadata_client, thetadata, "REST API calls")
 
-' TTS and WebSocket
+' --- Real-time ---
 Rel(api, ws_broadcaster, "Broadcasts updates")
 Rel(ws_broadcaster, ws_server, "Pushes to clients")
+
+' =============================================================================
+' NOTES
+' =============================================================================
 
 note right of backtester
   **Architectural Boundary**
@@ -117,9 +160,9 @@ end note
 
 note right of trade_alert_processing
   **Internal Modules**
-  These are accessed ONLY
-  through TradeManager.
-  Direct imports are forbidden.
+  Accessed ONLY through
+  TradeManager. Direct
+  imports are forbidden.
 end note
 
 @enduml
