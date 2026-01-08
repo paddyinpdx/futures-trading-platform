@@ -379,6 +379,9 @@ async def handle_level_alert(
                         f"Trade monitor: Price ${price:.2f} triggered {len(closed_trades)} exit(s)"
                     )
                     for trade in closed_trades:
+                        # Broadcast trade update so frontend can update UI
+                        await broadcast_trade_update(trade)
+
                         msg = trading_engine.format_trade_close_for_tts(trade)
                         log_info(f"TTS: {msg}", "🔊")
                         if kokoro_tts:
