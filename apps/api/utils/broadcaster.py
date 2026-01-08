@@ -131,7 +131,7 @@ async def broadcast_alert_update(alert: dict) -> None:
             "direction": alert.get("direction"),
             "confidence": alert.get("confidence"),
             "price": float(alert.get("price")) if alert.get("price") else None,
-            "alert_type": alert.get("alert_type", "signal"),
+            "alert_type": alert.get("alert_type", "trade_alert"),
             "icons": alert.get("icons", "ℹ️"),
             "timestamp": ts,
             "raw_score": alert.get("raw_score"),

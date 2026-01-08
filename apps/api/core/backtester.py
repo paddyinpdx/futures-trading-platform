@@ -270,17 +270,17 @@ def _create_interleaved_timeline(signals: list, prices: list, tz) -> list:
 
     Returns:
         List of (timestamp, event_type, data) tuples sorted by timestamp
-        - event_type: 'signal' or 'price'
-        - data: signal dict or price float
+        - event_type: 'trade_alert' or 'price'
+        - data: trade_alert dict or price float
     """
     timeline = []
 
-    # Add signals to timeline
+    # Add trade alerts to timeline
     for signal in signals:
         ts = signal["timestamp"]
         if ts.tzinfo is None:
             ts = tz.localize(ts)
-        timeline.append((ts, "signal", signal))
+        timeline.append((ts, "trade_alert", signal))
 
     # Add prices to timeline
     for ts, price in prices:
@@ -758,7 +758,7 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
             continue  # Done with price event
 
         # ===================================================================
-        # SIGNAL EVENT: Process trade alert
+        # TRADE ALERT EVENT: Process trade alert
         # ===================================================================
         signal = event_data
         signal_id = signal.get("id")
@@ -1124,7 +1124,7 @@ def _parse_custom_signals(custom_signals_csv: str, backtest_date: date, tz) -> l
                     "direction": direction,
                     "confidence": confidence,
                     "price": price,
-                    "alert_type": "signal",
+                    "alert_type": "trade_alert",
                     "timestamp": signal_dt_utc,
                 }
             )
@@ -1157,7 +1157,7 @@ def _parse_custom_signals(custom_signals_csv: str, backtest_date: date, tz) -> l
                     "direction": row["direction"].strip(),
                     "confidence": int(row["confidence"]),
                     "price": float(row["price"]),
-                    "alert_type": "signal",
+                    "alert_type": "trade_alert",
                     "timestamp": signal_dt_utc,
                 }
             )

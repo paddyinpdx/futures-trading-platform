@@ -437,7 +437,7 @@ async def handle_trade_alert(
         "direction": parsed.get("direction"),
         "confidence": parsed.get("confidence") or 0,  # Default to 0 if None (informational alerts)
         "price": parsed.get("price"),
-        "alert_type": "signal",
+        "alert_type": "trade_alert",
         "icons": icons,
         "timestamp": parsed.get("timestamp"),  # Custom timestamp for manual/historical alerts
     }

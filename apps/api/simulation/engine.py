@@ -387,7 +387,7 @@ class SimulationEngine:
             "direction": alert_data.get("direction"),
             "confidence": alert_data.get("confidence"),
             "price": float(alert_data.get("price")) if alert_data.get("price") else None,
-            "alert_type": alert_data.get("alert_type", "signal"),
+            "alert_type": alert_data.get("alert_type", "trade_alert"),
             "timestamp": self.simulation_clock.isoformat()
             if self.simulation_clock
             else None,  # Use replay clock, not historical

@@ -659,7 +659,7 @@ def parse_trade_alert(message: str) -> dict:
         Parsed trade alert dict
     """
     result = {
-        "type": "signal",
+        "type": "trade_alert",
         "message": message,
         "ticker": None,
         "direction": None,
