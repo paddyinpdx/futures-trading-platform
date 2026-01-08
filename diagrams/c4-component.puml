@@ -20,9 +20,9 @@ Container_Boundary(api_service, "API Service") {
 
     Component(trade_manager, "Trade Manager", "Python", "Orchestrates trading lifecycle: delegates to internal services, manages multi-account positions. Exposes public API for external consumers.")
 
-    Component(trade_alert_processing, "Trade Alert Processing Service", "Python", "INTERNAL: Handles trade alert qualification and confidence scoring. Access only via TradeManager.")
+    Component(trade_alert_processing, "Trade Alert Processing Service", "Python", "INTERNAL: Orchestrates alert flow - stores alert, calls qualifier, persists confidence, returns action (skip/trade/confirm). Access only via TradeManager.")
 
-    Component(trade_alert_qualifier, "Trade Alert Qualifier", "Python", "INTERNAL: Applies qualification rules (levels, conditions, time). Access only via AlertProcessingService.")
+    Component(trade_alert_qualifier, "Trade Alert Qualifier", "Python", "INTERNAL: Stateless rules engine - calculates confidence adjustments based on levels, conditions, time. No DB access.")
 
     Component(trade_monitoring, "Trade Monitoring Service", "Python", "INTERNAL: Monitors open trades, checks exit conditions (stops, targets, settlement, EOD risk). Event-driven via PRICE alerts. Access only via TradeManager.")
 
