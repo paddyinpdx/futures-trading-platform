@@ -77,8 +77,9 @@ Rel(trade_monitoring, option_pricing, "Gets current prices for P&L", "internal")
 Rel(trade_monitoring, repositories, "Updates trade status", "internal")
 
 ' Backtester as orchestrator (uses only public TradeManager API)
-Rel(backtester, trade_manager, "process_trade_alert()\ncheck_open_trades()\nopen_trade()", "public API only")
-Rel(backtester, historical_time_context, "Loads historical data")
+Rel(backtester, trade_manager, "process_trade_alert(historical_context)\ncheck_open_trades(historical_context)", "public API only")
+Rel(backtester, historical_time_context, "Creates and loads data")
+Rel(trade_manager, historical_time_context, "Uses for time-aware lookups", "passed via params")
 Rel(historical_time_context, repositories, "Queries historical prices, levels, zones")
 
 ' Option pricing
