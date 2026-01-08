@@ -67,7 +67,7 @@ async def option_quotes_scheduler(
                 )
                 for order in pending:
                     await db_pool.execute(
-                        "UPDATE trades SET status = 'cancelled' WHERE id = $1",
+                        "UPDATE trades SET status = 'closed', exit_reason = 'cancelled', closed_at = NOW() WHERE id = $1",
                         order["id"],
                     )
                     log_info(

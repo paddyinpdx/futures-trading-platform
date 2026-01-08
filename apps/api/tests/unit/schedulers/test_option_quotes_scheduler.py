@@ -80,7 +80,7 @@ class TestPendingOrderCancellation:
         )
         for order in pending:
             await mock_db_pool.execute(
-                "UPDATE trades SET status = 'cancelled' WHERE id = $1",
+                "UPDATE trades SET status = 'closed', exit_reason = 'cancelled', closed_at = NOW() WHERE id = $1",
                 order["id"],
             )
 
@@ -98,7 +98,7 @@ class TestPendingOrderCancellation:
         )
         for order in pending:
             await mock_db_pool.execute(
-                "UPDATE trades SET status = 'cancelled' WHERE id = $1",
+                "UPDATE trades SET status = 'closed', exit_reason = 'cancelled', closed_at = NOW() WHERE id = $1",
                 order["id"],
             )
 
@@ -118,7 +118,7 @@ class TestPendingOrderCancellation:
             )
             for order in pending:
                 await mock_db_pool.execute(
-                    "UPDATE trades SET status = 'cancelled' WHERE id = $1",
+                    "UPDATE trades SET status = 'closed', exit_reason = 'cancelled', closed_at = NOW() WHERE id = $1",
                     order["id"],
                 )
                 cancelled_count += 1
