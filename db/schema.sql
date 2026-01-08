@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict fg5sKTcxOhBomuT7RLOYIVpsN83mdqc1kBL5Du4Z6cCvhNcreeOoxzNGDkTEcLW
+\restrict wgS2ISkLUCMnGCfqqZzyCFu9L7x5ncuh6RRAwsGD7StrjTZp1H4KDiOZSkqEkr5
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -587,7 +587,7 @@ CREATE TABLE public.trades (
     backtest_run_id uuid,
     CONSTRAINT check_breakeven_mode CHECK (((breakeven_mode)::text = ANY ((ARRAY['option_pct'::character varying, 'spx_price'::character varying])::text[]))),
     CONSTRAINT check_instrument_type CHECK (((instrument_type)::text = ANY ((ARRAY['option'::character varying, 'stock'::character varying, 'future'::character varying])::text[]))),
-    CONSTRAINT check_option_fields_for_options CHECK (((((instrument_type)::text = 'option'::text) AND (option_type IS NOT NULL) AND (strike IS NOT NULL) AND (entry_option_price IS NOT NULL)) OR ((instrument_type)::text <> 'option'::text))),
+    CONSTRAINT check_option_fields_for_options CHECK (((((instrument_type)::text = 'option'::text) AND ((status)::text <> 'pending'::text) AND (option_type IS NOT NULL) AND (strike IS NOT NULL) AND (entry_option_price IS NOT NULL)) OR ((instrument_type)::text <> 'option'::text) OR ((status)::text = 'pending'::text))),
     CONSTRAINT check_target_mode CHECK (((target_mode)::text = ANY ((ARRAY['option_pct'::character varying, 'spx_price'::character varying, 'price_pct'::character varying])::text[]))),
     CONSTRAINT trades_status_check CHECK (((status)::text = ANY ((ARRAY['open'::character varying, 'closed'::character varying, 'pending'::character varying])::text[])))
 );
@@ -971,6 +971,13 @@ COMMENT ON COLUMN public.trades.contract_multiplier IS '[Setup] Contract multipl
 --
 
 COMMENT ON COLUMN public.trades.backtest_run_id IS 'Reference to backtest run that generated this trade (NULL for live trades)';
+
+
+--
+-- Name: CONSTRAINT check_option_fields_for_options ON trades; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON CONSTRAINT check_option_fields_for_options ON public.trades IS 'Option fields (option_type, strike, entry_option_price) required for options except pending orders';
 
 
 --
@@ -1624,5 +1631,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict fg5sKTcxOhBomuT7RLOYIVpsN83mdqc1kBL5Du4Z6cCvhNcreeOoxzNGDkTEcLW
+\unrestrict wgS2ISkLUCMnGCfqqZzyCFu9L7x5ncuh6RRAwsGD7StrjTZp1H4KDiOZSkqEkr5
 

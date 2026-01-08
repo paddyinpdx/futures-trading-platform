@@ -54,6 +54,7 @@ from utils.exceptions import (
 from utils.logger import log_error, log_info
 from utils.prices import get_current_spx_price, get_ticker_price
 from utils.speech import process_and_broadcast_alert, select_icons, select_voice
+from utils.transformers import transform_pending_trade
 from utils.validation import parse_uuid, safe_float
 
 router = APIRouter(prefix="/trades", tags=["Trading"])
@@ -99,7 +100,8 @@ async def get_pending_trades(
     repos: Repositories = Depends(get_repositories),
 ) -> PendingTradesResponse:
     """Get pending limit orders."""
-    pending = await repos.trades.get_pending_trades()
+    pending_raw = await repos.trades.get_pending_trades()
+    pending = [transform_pending_trade(p) for p in pending_raw]
     return {"pending_trades": pending, "count": len(pending)}
 
 
@@ -403,7 +405,7 @@ async def open_manual_trade(
     confidence_id = None
 
     # Check if this should be a pending limit order
-    current_spx_price = price_cache.get(body.ticker)
+    current_spx_price = price_cache.get(body.ticker, {}).get("price")
 
     # Determine if this is a limit order (price differs from current by more than $0.25)
     is_limit_order = False
@@ -434,6 +436,9 @@ async def open_manual_trade(
             breakeven_mode=body.breakeven_mode,
             spx_breakeven_price=body.spx_breakeven_price,
         )
+
+        # Broadcast positions update so frontend shows the new pending order
+        await broadcast_positions_snapshot(db, engine)
 
         # Announce pending order
         option_type = "call" if body.direction == "bullish" else "put"

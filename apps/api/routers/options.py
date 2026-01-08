@@ -15,6 +15,20 @@ from utils.ticker import normalize_ticker
 router = APIRouter(prefix="/options", tags=["Options"])
 
 
+@router.get("/cache-status")
+async def get_cache_status(cache=Depends(get_option_quotes_cache)):
+    """Debug endpoint to check option quotes cache state."""
+    status = cache.get("_status", {})
+    spx_cache = cache.get("SPX", {})
+    return {
+        "status": status,
+        "spx_bullish_strikes": len(spx_cache.get("bullish", {}).get("strikes", [])),
+        "spx_bearish_strikes": len(spx_cache.get("bearish", {}).get("strikes", [])),
+        "spx_bullish_last_update": spx_cache.get("bullish", {}).get("last_update"),
+        "spx_bearish_last_update": spx_cache.get("bearish", {}).get("last_update"),
+    }
+
+
 @router.get("/quotes")
 async def get_option_quotes(
     ticker: str = Query(default="SPX", description="Ticker symbol (SPX, SPY)"),

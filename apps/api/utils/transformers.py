@@ -229,6 +229,38 @@ def transform_history_position(
     return result
 
 
+def transform_pending_trade(trade: dict) -> dict:
+    """
+    Transform a pending trade record to API response format.
+
+    Converts Decimal fields to float to prevent JSON serialization issues.
+    Used for /trades/pending endpoint.
+    """
+    return {
+        "id": str(trade["id"]),
+        "opened_at": trade["opened_at"].isoformat(),
+        "ticker": trade.get("ticker", "SPX"),
+        "direction": get_direction(trade),
+        "option_type": trade.get("option_type"),
+        "trading_account": trade["trading_account"],
+        "status": trade.get("status", "pending"),
+        # Price fields - convert Decimal to float
+        "limit_price": safe_float(trade.get("limit_price")),
+        "entry_price": safe_float(trade.get("entry_price")),
+        "entry_price_mode": trade.get("entry_price_mode", "limit_spx"),
+        # Target/stop fields
+        "target_mode": trade.get("target_mode"),
+        "spx_profit_target": safe_float(trade.get("spx_profit_target")),
+        "spx_stop_loss": safe_float(trade.get("spx_stop_loss")),
+        "breakeven_mode": trade.get("breakeven_mode"),
+        "spx_breakeven_price": safe_float(trade.get("spx_breakeven_price")),
+        # Confidence data (from JOIN)
+        "raw_score": safe_int(trade.get("raw_score")),
+        "qualified_score": safe_int(trade.get("qualified_score")),
+        "qualification_details": trade.get("qualification_details"),
+    }
+
+
 def build_quote_source_metadata(quote) -> Optional[dict]:
     """
     Build source metadata dict from an OptionQuote for API response.

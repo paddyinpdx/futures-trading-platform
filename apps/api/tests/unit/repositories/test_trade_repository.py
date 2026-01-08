@@ -828,6 +828,44 @@ class TestCreatePendingTrade:
         assert trade["entry_option_price"] is None
         assert trade["instrument_type"] == "future"
 
+    @pytest.mark.asyncio
+    async def test_pending_option_trade_without_strike_and_option_price(self, db):
+        """
+        Pending option trades can be created without strike/entry_option_price.
+
+        This tests the database constraint fix (migration 024) that allows
+        pending orders to have NULL option fields. The strike and option price
+        are filled when the limit order triggers.
+        """
+        repo = TradeRepository(db)
+
+        # Create a pending option trade with SPX entry mode - no strike or option price yet
+        trade_data = {
+            "ticker": "SPX",
+            "direction": "bearish",
+            "instrument_type": "option",
+            "contract_multiplier": 100,
+            "option_type": "put",
+            "entry_price": Decimal("6940.00"),
+            "limit_price": Decimal("6940.00"),
+            "entry_price_mode": "limit_spx",
+            "trading_account": "Test",
+            "target_mode": "spx_price",
+            "spx_profit_target": Decimal("6905.00"),
+            "spx_stop_loss": Decimal("6960.00"),
+            # Note: strike and entry_option_price are intentionally NOT provided
+        }
+
+        trade = await repo.create_pending_trade(trade_data)
+
+        assert trade is not None
+        assert trade["status"] == "pending"
+        assert trade["instrument_type"] == "option"
+        assert trade["strike"] is None  # Not set until limit triggers
+        assert trade["entry_option_price"] is None  # Not set until limit triggers
+        assert float(trade["limit_price"]) == 6940.00
+        assert trade["entry_price_mode"] == "limit_spx"
+
 
 class TestCloseTrade:
     """Tests for close_trade method."""

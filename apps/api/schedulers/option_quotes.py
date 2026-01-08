@@ -37,6 +37,10 @@ async def option_quotes_scheduler(
     """
     # Get update interval from config (default 30 seconds)
     update_interval = config.get("simulation", {}).get("quote_update_interval", 30)
+    log_info(f"Option quotes scheduler started (interval: {update_interval}s)")
+
+    # Track market hours state to detect market close
+    was_market_hours = False
 
     while True:
         await asyncio.sleep(update_interval)
@@ -45,8 +49,39 @@ async def option_quotes_scheduler(
         schwab_client = get_schwab_client()
         db_pool = get_db_pool()
 
+        is_market_hours = trading_engine.is_market_hours() if trading_engine else False
+
+        log_debug(
+            f"Option quotes tick: engine={trading_engine is not None}, "
+            f"schwab={schwab_client is not None}, "
+            f"market_hours={is_market_hours}"
+        )
+
+        # Detect market close transition and cancel pending orders
+        if was_market_hours and not is_market_hours and db_pool:
+            log_info("Market closed - cancelling any pending orders")
+            try:
+                # Get and cancel all pending orders
+                pending = await db_pool.fetch(
+                    "SELECT id, direction, limit_price FROM trades WHERE status = 'pending'"
+                )
+                for order in pending:
+                    await db_pool.execute(
+                        "UPDATE trades SET status = 'cancelled' WHERE id = $1",
+                        order["id"],
+                    )
+                    log_info(
+                        f"Cancelled pending {order['direction']} order at ${float(order['limit_price']):.2f}"
+                    )
+                if pending:
+                    log_info(f"Cancelled {len(pending)} pending order(s) at market close")
+            except Exception as e:
+                log_error(f"Error cancelling pending orders at market close: {e}")
+
+        was_market_hours = is_market_hours
+
         # Only during market hours
-        if not trading_engine or not trading_engine.is_market_hours():
+        if not trading_engine or not is_market_hours:
             option_quotes_cache["_status"]["last_error"] = "outside_rth"
             option_quotes_cache["_status"]["last_error_time"] = datetime.now(pytz.UTC)
             continue
