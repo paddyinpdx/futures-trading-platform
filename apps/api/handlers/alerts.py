@@ -86,10 +86,16 @@ from utils.speech import process_and_broadcast_alert, select_icons, select_voice
 
 
 async def handle_level_alert(
-    message: str, db_pool, trading_engine, underlying_prices_cache: dict, spx_price_cache: dict
+    message: str,
+    db_pool,
+    trading_engine,
+    underlying_prices_cache: dict,
+    spx_price_cache: dict,
+    kokoro_tts=None,
 ) -> dict:
     """
-    Handle level alert (levels, zones, prices) - no TTS.
+    Handle level alert (levels, zones, prices) - no TTS for levels, but PRICE
+    alerts trigger trade monitoring which may announce exits.
 
     Args:
         message: Raw alert message from TradingView
@@ -97,6 +103,7 @@ async def handle_level_alert(
         trading_engine: Trading engine instance
         underlying_prices_cache: Cache for underlying prices
         spx_price_cache: Dict with keys 'price', 'date', 'timestamp' for SPX open price
+        kokoro_tts: Kokoro TTS instance for trade exit announcements
 
     Returns:
         Response dict with status and type
@@ -338,6 +345,52 @@ async def handle_level_alert(
             # Log price update
             tf_str = f" {timeframe}" if timeframe else ""
             log_info(f"Price update: {ticker}{tf_str} ${price:.2f} TV-PRICE")
+
+            # Event-driven trade monitoring: check exits on every price update
+            if trading_engine and trading_engine.is_market_hours():
+                closed_trades = []
+
+                # Check pending limit orders
+                triggered = await trading_engine.check_pending_trades(ticker, price)
+                if triggered:
+                    for trade in triggered:
+                        log_info(
+                            f"Limit order triggered: {trade['option_type'].upper()} {trade['strike']}",
+                            "⚡",
+                        )
+                        if kokoro_tts:
+                            msg = await trading_engine.format_trade_open_for_tts(trade)
+                            voice = select_voice(msg)
+                            asyncio.create_task(
+                                process_and_broadcast_alert(kokoro_tts, msg, voice, "⚡")
+                            )
+
+                # Check simulation trades (price-based exit conditions)
+                closed = await trading_engine.check_open_trades(ticker, price)
+                closed_trades.extend(closed)
+
+                # Check live trades (broker order status)
+                live_closed = await trading_engine.check_live_trades(ticker)
+                closed_trades.extend(live_closed)
+
+                # Announce closed trades
+                if closed_trades:
+                    log_info(
+                        f"Trade monitor: Price ${price:.2f} triggered {len(closed_trades)} exit(s)"
+                    )
+                    for trade in closed_trades:
+                        msg = trading_engine.format_trade_close_for_tts(trade)
+                        log_info(f"TTS: {msg}", "🔊")
+                        if kokoro_tts:
+                            icons = select_icons(msg)
+                            voice = select_voice(msg)
+                            asyncio.create_task(
+                                process_and_broadcast_alert(kokoro_tts, msg, voice, icons)
+                            )
+
+                    # Broadcast updated positions
+                    await broadcast_positions_snapshot(db_pool, trading_engine)
+
             return {"status": "ok", "type": "price", "ticker": ticker, "price": price}
         else:
             log_debug(f"PRICE alert for untracked ticker (ignored): {ticker} @ {price}")

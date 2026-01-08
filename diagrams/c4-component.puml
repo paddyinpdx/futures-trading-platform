@@ -24,7 +24,7 @@ Container_Boundary(api_service, "API Service") {
 
     Component(trade_alert_qualifier, "Trade Alert Qualifier", "Python", "INTERNAL: Applies qualification rules (levels, conditions, time). Access only via AlertProcessingService.")
 
-    Component(trade_monitoring, "Trade Monitoring Service", "Python", "INTERNAL: Monitors open trades, checks exit conditions. Access only via TradeManager.")
+    Component(trade_monitoring, "Trade Monitoring Service", "Python", "INTERNAL: Monitors open trades, checks exit conditions (stops, targets, settlement, EOD risk). Event-driven via PRICE alerts. Access only via TradeManager.")
 
     Component(exit_checker, "Exit Checker", "Python", "Shared exit condition functions: stop/target, breakeven, trailing, EMA exit")
 
@@ -44,8 +44,6 @@ Container_Boundary(api_service, "API Service") {
 
     Component(option_quotes_scheduler, "Option Quotes Scheduler", "asyncio", "Background task: fetches ATM +/-2 strikes every 30s during RTH")
 
-    Component(trade_monitor_scheduler, "Trade Monitor Scheduler", "asyncio", "Background task: checks open trades every 60s for exit conditions")
-
     Component(announcement_scheduler, "Announcement Scheduler", "asyncio", "Background task: scheduled voice announcements during market hours")
 
     Component(schwab_auth_monitor, "Schwab Auth Monitor", "asyncio", "Background task: monitors token expiration and alerts if auth is missing/expired")
@@ -61,7 +59,7 @@ Rel(trader, api, "Opens manual trades, adjusts targets, runs backtests", "JSON/H
 ' TradingView interactions
 Rel(tradingview, api, "Sends alert webhooks", "JSON/HTTPS")
 Rel(api, alert_handler, "Routes webhooks")
-Rel(alert_handler, trade_manager, "process_trade_alert()")
+Rel(alert_handler, trade_manager, "process_trade_alert()\ncheck_open_trades() on PRICE alert")
 Rel(alert_handler, tts_engine, "Triggers voice announcement")
 
 ' TradeManager as orchestrator (public API)
@@ -91,7 +89,6 @@ Rel(reporting, repositories, "Reads trade history")
 
 ' Scheduler interactions
 Rel(option_quotes_scheduler, option_pricing, "Triggers quote refresh")
-Rel(trade_monitor_scheduler, trade_manager, "Triggers check_open_trades()")
 Rel(announcement_scheduler, ws_broadcaster, "Sends scheduled announcements")
 Rel(schwab_auth_monitor, schwab_client, "Checks token status")
 

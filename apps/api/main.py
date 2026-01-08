@@ -46,7 +46,6 @@ from schedulers import (
     price_polling_scheduler,
     schwab_auth_monitor,
     time_decay_warning_scheduler,
-    trade_monitor_scheduler,
 )
 from schemas.webhook import TTSAnnounceRequest, WebhookPayload
 from utils.broadcaster import add_websocket, remove_websocket
@@ -339,6 +338,7 @@ async def receive_tradingview_alert(request: Request):
                 trading_engine=trading_engine,
                 underlying_prices_cache=underlying_prices_cache,
                 spx_price_cache=spx_price_cache,
+                kokoro_tts=kokoro_tts,
             )
         else:
             return await handle_trade_alert(
@@ -487,11 +487,8 @@ async def startup_event():
     asyncio.create_task(
         positions_update_scheduler(_get_trading_engine, _get_schwab_client, _get_db_pool)
     )
-    asyncio.create_task(
-        trade_monitor_scheduler(
-            config, _get_trading_engine, _get_schwab_client, _get_db_pool, _get_kokoro_tts
-        )
-    )
+    # Trade monitoring is now event-driven (triggered by PRICE alerts in alert handler)
+    # Time-based events (settlement, EOD risk) are handled by TradeMonitoringService
     asyncio.create_task(announcement_scheduler(voice_config, _get_kokoro_tts))
 
     log_debug("startup_event complete")
