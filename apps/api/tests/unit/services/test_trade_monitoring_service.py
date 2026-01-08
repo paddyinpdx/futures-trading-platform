@@ -1486,7 +1486,7 @@ class TestEdgeCases:
         sample_option_quote,
     ):
         """Should use historical_context.current_time for time checks."""
-        from core.simulation_context import HistoricalTimeContext
+        from core.historical_time_context import HistoricalTimeContext
 
         service = create_service_with_mocks(
             base_config, mock_db_pool, mock_trade_repo, mock_pricing_service

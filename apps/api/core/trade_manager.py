@@ -15,7 +15,7 @@ import asyncpg
 import pytz
 
 from core.pnl_calculator import calculate_pnl
-from core.simulation_context import HistoricalTimeContext
+from core.historical_time_context import HistoricalTimeContext
 from options.types import OptionQuote
 from repositories.alerts import AlertRepository
 from repositories.trades import TradeRepository

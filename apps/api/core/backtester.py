@@ -66,7 +66,7 @@ from datetime import date, datetime, timedelta
 
 import pytz
 
-from core.simulation_context import load_historical_context
+from core.historical_time_context import load_historical_context
 from utils.logger import log_debug, log_error, log_info
 
 # Constants for backtest

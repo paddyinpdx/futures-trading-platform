@@ -10,7 +10,7 @@ from datetime import datetime
 import pytest
 import pytz
 
-from core.simulation_context import HistoricalTimeContext
+from core.historical_time_context import HistoricalTimeContext
 
 
 class TestHistoricalTimeContext:

@@ -17,7 +17,7 @@ from uuid import uuid4
 import pytest
 import pytz
 
-from core.simulation_context import HistoricalTimeContext
+from core.historical_time_context import HistoricalTimeContext
 from core.trade_manager import TradeManager
 from options.types import OptionQuote
 

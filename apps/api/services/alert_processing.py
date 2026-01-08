@@ -23,7 +23,7 @@ from uuid import UUID
 import asyncpg
 import pytz
 
-from core.simulation_context import HistoricalTimeContext
+from core.historical_time_context import HistoricalTimeContext
 from core.trade_alert_qualifier import (
     TradeAlertQualifier,
     TradeAlertQualificationResult,

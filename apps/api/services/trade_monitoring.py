@@ -32,7 +32,7 @@ from core.exit_checker import (
     check_spx_price_exit,
 )
 from core.pnl_calculator import calculate_pnl_pct
-from core.simulation_context import HistoricalTimeContext
+from core.historical_time_context import HistoricalTimeContext
 from options.types import OptionQuote
 from repositories.trades import TradeRepository
 from services.option_pricing import OptionPricingService
