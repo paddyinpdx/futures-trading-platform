@@ -104,7 +104,7 @@ export function TradeConfirmationModal() {
                   qualified_confidence >= 50 ? 'text-yellow-600' :
                   'text-red-600'
                 }`}>
-                  {qualified_confidence}%
+                  {qualified_confidence}
                 </span>
               </div>
             </div>

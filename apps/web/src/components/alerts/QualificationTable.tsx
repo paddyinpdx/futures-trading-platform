@@ -99,7 +99,7 @@ export function QualificationTable({ trace, isOpen, onClose, ticker }: Qualifica
               <span>
                 {ticker} - {trace.signal.direction.toUpperCase()} Signal
                 <span className="ml-3">
-                  {trace.signal.original_confidence}% &rarr; {trace.result.final_confidence}% (
+                  {trace.signal.original_confidence} &rarr; {trace.result.final_confidence} (
                   <span
                     className={cn(
                       totalChange > 0 ? 'text-green-500' : totalChange < 0 ? 'text-red-500' : ''

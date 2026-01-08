@@ -303,7 +303,7 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
                 </div>
               ) : (
                 <div className="font-medium flex items-center gap-1">
-                  <span>{position.raw_confidence ?? 0}%</span>
+                  <span>{position.raw_confidence ?? 0}</span>
                   <Tooltip delayDuration={0}>
                     <TooltipTrigger asChild>
                       <span
@@ -326,7 +326,7 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
                       <div className="space-y-2">
                         {/* Confidence Score Change */}
                         <div className="text-xs border-b border-white/20 pb-1">
-                          <span className="font-semibold">Raw: {position.raw_confidence ?? 0}% → Qualified: {position.qualified_confidence ?? 0}%</span>
+                          <span className="font-semibold">Raw: {position.raw_confidence ?? 0} → Qualified: {position.qualified_confidence ?? 0}</span>
                         </div>
 
                         {/* Tags */}
@@ -382,7 +382,7 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
                       </div>
                     </TooltipContent>
                   </Tooltip>
-                  <span>{position.qualified_confidence ?? 0}%</span>
+                  <span>{position.qualified_confidence ?? 0}</span>
                 </div>
               )}
             </div>

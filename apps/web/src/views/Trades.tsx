@@ -382,7 +382,7 @@ export function Trades() {
                             (selectedTrade.raw_confidence ?? 0) < 50 && "bg-red-500/20 text-red-700 dark:text-red-400 border-red-500/30"
                           )}
                         >
-                          {selectedTrade.raw_confidence}%
+                          {selectedTrade.raw_confidence}
                         </span>
 
                         {/* Arrow */}
@@ -406,7 +406,7 @@ export function Trades() {
                             (selectedTrade.qualified_confidence ?? 0) < 50 && "bg-red-500/20 text-red-700 dark:text-red-400 border-red-500/30"
                           )}
                         >
-                          {selectedTrade.qualified_confidence ?? 0}%
+                          {selectedTrade.qualified_confidence ?? 0}
                         </span>
 
                         {/* Info Icon with Tooltip */}
