@@ -16,8 +16,7 @@ Current routers:
 - health: Status and health checks
 - positions: Open/closed positions and P&L
 - reports: Daily reports and EOD operations
-- data: Data gap analysis and reset operations
-- backtest: Backtesting operations
+- backtest: Backtesting operations (includes data quality checks)
 - simulation: Replay mode operations
 """
 
@@ -25,7 +24,6 @@ from .accounts import router as accounts_router
 from .alerts import router as alerts_router
 from .backtest import router as backtest_router
 from .conditions import router as conditions_router
-from .data import router as data_router
 from .gaps import router as gaps_router
 from .health import router as health_router
 from .levels import router as levels_router
@@ -50,7 +48,6 @@ __all__ = [
     "health_router",
     "positions_router",
     "reports_router",
-    "data_router",
     "backtest_router",
     "simulation_router",
 ]

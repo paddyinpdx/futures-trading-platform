@@ -26,7 +26,6 @@ from routers.alerts import router as alerts_router
 from routers.backfill import router as backfill_router
 from routers.backtest import router as backtest_router
 from routers.conditions import router as conditions_router
-from routers.data import router as data_router
 from routers.gaps import router as gaps_router
 from routers.levels import router as levels_router
 from routers.options import router as options_router
@@ -396,7 +395,6 @@ app.include_router(accounts_router)
 app.include_router(health_router)
 app.include_router(positions_router)
 app.include_router(reports_router)
-app.include_router(data_router)
 app.include_router(backtest_router)
 app.include_router(backfill_router)
 app.include_router(simulation_router)

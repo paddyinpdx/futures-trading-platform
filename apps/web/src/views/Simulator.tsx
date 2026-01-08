@@ -36,7 +36,7 @@ export function Simulator() {
       if (!config.date) return
 
       try {
-        const report = await api.checkDataGaps(config.date, config.date)
+        const report = await api.checkMissingData(config.date, config.date)
         setGapReport(report)
       } catch (error) {
         console.error('Failed to check data gaps:', error)

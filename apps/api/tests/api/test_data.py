@@ -1,22 +1,20 @@
 """
-API tests for data endpoints.
+API tests for backtest/check-missing-data endpoint.
 
-Tests the data router which handles data quality and management operations.
+Tests data quality checks for backtesting.
 """
-
-import time
 
 import pytest
 
 
-class TestDataGapsAPI:
-    """Tests for data gaps endpoint."""
+class TestCheckMissingDataAPI:
+    """Tests for check-missing-data endpoint."""
 
     @pytest.mark.asyncio
     async def test_check_gaps_valid_params(self, client):
-        """GET data/gap-analysis - valid date range"""
+        """GET backtest/check-missing-data - valid date range"""
         response = await client.get(
-            "data/gap-analysis",
+            "backtest/check-missing-data",
             params={"start_date": "2025-01-01", "end_date": "2025-01-02", "ticker": "SPX"},
         )
 
@@ -29,34 +27,34 @@ class TestDataGapsAPI:
 
     @pytest.mark.asyncio
     async def test_check_gaps_missing_start_date(self, client):
-        """GET data/gap-analysis - missing start_date returns 422"""
+        """GET backtest/check-missing-data - missing start_date returns 422"""
         response = await client.get(
-            "data/gap-analysis", params={"end_date": "2025-01-02", "ticker": "SPX"}
+            "backtest/check-missing-data", params={"end_date": "2025-01-02", "ticker": "SPX"}
         )
 
         assert response.status_code == 422
 
     @pytest.mark.asyncio
     async def test_check_gaps_missing_end_date(self, client):
-        """GET data/gap-analysis - missing end_date returns 422"""
+        """GET backtest/check-missing-data - missing end_date returns 422"""
         response = await client.get(
-            "data/gap-analysis", params={"start_date": "2025-01-01", "ticker": "SPX"}
+            "backtest/check-missing-data", params={"start_date": "2025-01-01", "ticker": "SPX"}
         )
 
         assert response.status_code == 422
 
     @pytest.mark.asyncio
     async def test_check_gaps_missing_all_params(self, client):
-        """GET data/gap-analysis - missing all required params returns 422"""
-        response = await client.get("data/gap-analysis")
+        """GET backtest/check-missing-data - missing all required params returns 422"""
+        response = await client.get("backtest/check-missing-data")
 
         assert response.status_code == 422
 
     @pytest.mark.asyncio
     async def test_check_gaps_invalid_date_format(self, client):
-        """GET data/gap-analysis - invalid date format returns error"""
+        """GET backtest/check-missing-data - invalid date format returns error"""
         response = await client.get(
-            "data/gap-analysis",
+            "backtest/check-missing-data",
             params={"start_date": "not-a-date", "end_date": "2025-01-02", "ticker": "SPX"},
         )
 
@@ -67,9 +65,9 @@ class TestDataGapsAPI:
 
     @pytest.mark.asyncio
     async def test_check_gaps_end_before_start(self, client):
-        """GET data/gap-analysis - end date before start date"""
+        """GET backtest/check-missing-data - end date before start date"""
         response = await client.get(
-            "data/gap-analysis",
+            "backtest/check-missing-data",
             params={"start_date": "2025-01-10", "end_date": "2025-01-01", "ticker": "SPX"},
         )
 
@@ -78,64 +76,20 @@ class TestDataGapsAPI:
 
     @pytest.mark.asyncio
     async def test_check_gaps_default_ticker(self, client):
-        """GET data/gap-analysis - ticker defaults to SPX"""
+        """GET backtest/check-missing-data - ticker defaults to SPX"""
         response = await client.get(
-            "data/gap-analysis", params={"start_date": "2025-01-01", "end_date": "2025-01-02"}
+            "backtest/check-missing-data",
+            params={"start_date": "2025-01-01", "end_date": "2025-01-02"},
         )
 
         assert response.status_code == 200
 
     @pytest.mark.asyncio
     async def test_check_gaps_different_ticker(self, client):
-        """GET data/gap-analysis - with SPY ticker"""
+        """GET backtest/check-missing-data - with SPY ticker"""
         response = await client.get(
-            "data/gap-analysis",
+            "backtest/check-missing-data",
             params={"start_date": "2025-01-01", "end_date": "2025-01-02", "ticker": "SPY"},
         )
 
         assert response.status_code == 200
-
-
-class TestDataResetAPI:
-    """Tests for data reset endpoint.
-
-    Note: We don't actually trigger resets in tests to avoid data loss.
-    Instead we test validation and edge cases.
-    """
-
-    @pytest.mark.asyncio
-    async def test_reset_missing_timestamp(self, client):
-        """POST data/reset - missing timestamp returns 422"""
-        response = await client.post("data/reset")
-
-        assert response.status_code == 422
-
-    @pytest.mark.asyncio
-    async def test_reset_expired_timestamp(self, client):
-        """POST data/reset - expired timestamp returns error"""
-        # Use a timestamp from 10 seconds ago (beyond 5 second window)
-        old_timestamp = int(time.time()) - 10
-        response = await client.post("data/reset", params={"timestamp": old_timestamp})
-
-        # Now returns 400 for invalid timestamps
-        assert response.status_code == 400
-        data = response.json()
-        assert data["error"] == "validation_error"
-
-    @pytest.mark.asyncio
-    async def test_reset_future_timestamp(self, client):
-        """POST data/reset - future timestamp returns error"""
-        future_timestamp = int(time.time()) + 100
-        response = await client.post("data/reset", params={"timestamp": future_timestamp})
-
-        # Now returns 400 for invalid timestamps
-        assert response.status_code == 400
-        data = response.json()
-        assert data["error"] == "validation_error"
-
-    @pytest.mark.asyncio
-    async def test_reset_invalid_timestamp_type(self, client):
-        """POST data/reset - invalid timestamp type"""
-        response = await client.post("data/reset", params={"timestamp": "now"})
-
-        assert response.status_code == 422

@@ -363,14 +363,6 @@ class KeryxAPI {
     })
   }
 
-  // Reset
-  async reset(timestamp: number): Promise<void> {
-    return this.request('/reset', {
-      method: 'POST',
-      body: JSON.stringify({ timestamp }),
-    })
-  }
-
   // Replay
   async startReplay(params: { start_time: string; end_time: string; speed?: number }): Promise<{ session_id: string }> {
     const result = await this.request<{ session_id: string }>('/simulation/start', {
@@ -408,8 +400,8 @@ class KeryxAPI {
     return this.request('/simulation/status')
   }
 
-  async checkDataGaps(startDate: string, endDate: string, ticker = 'SPX'): Promise<any> {
-    return this.request(`/data/gap-analysis?start_date=${startDate}&end_date=${endDate}&ticker=${ticker}`)
+  async checkMissingData(startDate: string, endDate: string, ticker = 'SPX'): Promise<any> {
+    return this.request(`/backtest/check-missing-data?start_date=${startDate}&end_date=${endDate}&ticker=${ticker}`)
   }
 
   async submitManualAlert(params: {

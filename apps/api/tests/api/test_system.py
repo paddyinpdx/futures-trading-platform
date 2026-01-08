@@ -142,31 +142,6 @@ class TestSimulationAPI:
         assert "replay_mode" in data
 
 
-class TestDataAPI:
-    """Tests for data endpoints."""
-
-    @pytest.mark.asyncio
-    async def test_get_data_gaps(self, client):
-        """GET data/gap-analysis - data gaps detection"""
-        response = await client.get(
-            "data/gap-analysis",
-            params={"start_date": "2025-01-01", "end_date": "2025-01-02", "ticker": "SPX"},
-        )
-
-        assert response.status_code == 200
-        data = response.json()
-        # Returns gap report or error
-        assert isinstance(data, dict)
-
-    @pytest.mark.asyncio
-    async def test_get_data_gaps_missing_params(self, client):
-        """GET data/gap-analysis - missing required params should return 422"""
-        response = await client.get("data/gap-analysis")
-
-        # FastAPI returns 422 for missing required query params
-        assert response.status_code == 422
-
-
 class TestBacktestAPI:
     """Tests for backtest endpoints."""
 
