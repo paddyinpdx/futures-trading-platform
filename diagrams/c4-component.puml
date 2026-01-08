@@ -17,24 +17,28 @@ Container(ws_server, "WebSocket Server")
 Container_Boundary(api_service, "API Service") {
 
     ' =========================================================================
-    ' API LAYER - Entry points for all requests
+    ' API ENTRY POINT
     ' =========================================================================
-    Boundary(api_layer, "API Layer") {
-        Component(api, "REST API", "FastAPI", "Routers: health, alerts, trading, positions, levels, zones, gaps, conditions, options, reports, backtest, simulation, settings, accounts, trading-profiles")
+    Component(api, "REST API", "FastAPI", "Routers: health, alerts, trading, positions, levels, zones, gaps, conditions, options, reports, backtest, simulation, settings, accounts, trading-profiles")
+
+    ' =========================================================================
+    ' ALERT HANDLING - Webhook processing and signal qualification
+    ' =========================================================================
+    Boundary(alert_handling, "Alert Handling") {
         Component(alert_handler, "Alert Handler", "Python", "Routes webhooks to trade or level handlers, validates RTH, triggers TTS and trade monitoring")
+
+        Component(trade_alert_processing, "Alert Processing Service", "Python", "Orchestrates alert flow - stores alert, calls qualifier, persists confidence, returns action.")
+
+        Component(trade_alert_qualifier, "Alert Qualifier", "Python", "Stateless rules engine - calculates confidence adjustments based on levels, conditions, time.")
     }
 
     ' =========================================================================
-    ' TRADING ENGINE - Core trade lifecycle management
+    ' TRADING ENGINE - Trade lifecycle and position management
     ' =========================================================================
     Boundary(trading_engine, "Trading Engine") {
         Component(trade_manager, "Trade Manager", "Python", "Orchestrates trading lifecycle: delegates to internal services, manages multi-account positions. Public API for external consumers.")
 
-        Component(trade_alert_processing, "Alert Processing Service", "Python", "INTERNAL: Orchestrates alert flow - stores alert, calls qualifier, persists confidence, returns action.")
-
-        Component(trade_alert_qualifier, "Alert Qualifier", "Python", "INTERNAL: Stateless rules engine - calculates confidence adjustments based on levels, conditions, time.")
-
-        Component(trade_monitoring, "Trade Monitoring Service", "Python", "INTERNAL: Monitors open trades, checks exit conditions (stops, targets, settlement, EOD risk).")
+        Component(trade_monitoring, "Trade Monitoring Service", "Python", "Monitors open trades, checks exit conditions (stops, targets, settlement, EOD risk).")
 
         Component(exit_checker, "Exit Checker", "Python", "Shared exit condition functions: stop/target, breakeven, trailing, EMA exit")
     }
@@ -64,15 +68,6 @@ Container_Boundary(api_service, "API Service") {
     }
 
     ' =========================================================================
-    ' BACKGROUND SERVICES - Scheduled tasks and monitors
-    ' =========================================================================
-    Boundary(background_services, "Background Services") {
-        Component(option_quotes_scheduler, "Option Quotes Scheduler", "asyncio", "Fetches ATM +/-2 strikes every 30s during RTH")
-        Component(announcement_scheduler, "Announcement Scheduler", "asyncio", "Scheduled voice announcements during market hours")
-        Component(schwab_auth_monitor, "Schwab Auth Monitor", "asyncio", "Monitors token expiration, alerts if auth missing/expired")
-    }
-
-    ' =========================================================================
     ' REAL-TIME & NOTIFICATIONS - Live updates and voice
     ' =========================================================================
     Boundary(realtime_layer, "Real-time & Notifications") {
@@ -86,34 +81,48 @@ Container_Boundary(api_service, "API Service") {
     Boundary(reporting_layer, "Reporting") {
         Component(reporting, "Reporting Service", "Python", "Generates daily reports, trade summaries, performance metrics")
     }
+
+    ' =========================================================================
+    ' BACKGROUND SERVICES - Scheduled tasks and monitors
+    ' =========================================================================
+    Boundary(background_services, "Background Services") {
+        Component(option_quotes_scheduler, "Option Quotes Scheduler", "asyncio", "Fetches ATM +/-2 strikes every 30s during RTH")
+        Component(announcement_scheduler, "Announcement Scheduler", "asyncio", "Scheduled voice announcements during market hours")
+        Component(schwab_auth_monitor, "Schwab Auth Monitor", "asyncio", "Monitors token expiration, alerts if auth missing/expired")
+    }
 }
 
 ' =============================================================================
 ' RELATIONSHIPS
 ' =============================================================================
 
-' --- Trader interactions ---
-Rel(trader, api, "Opens manual trades, adjusts targets, runs backtests", "JSON/HTTPS")
-
-' --- TradingView webhook flow ---
+' --- External actors to API ---
 Rel(tradingview, api, "Sends alert webhooks", "JSON/HTTPS")
-Rel(api, alert_handler, "Routes webhooks")
-Rel(alert_handler, trade_manager, "process_trade_alert()\ncheck_open_trades() on PRICE")
-Rel(alert_handler, tts_engine, "Triggers voice announcement")
+Rel(trader, api, "Manual trades, queries, backtests", "JSON/HTTPS")
 
-' --- TradeManager orchestration ---
-Rel(trade_manager, trade_alert_processing, "Delegates qualification", "internal")
-Rel(trade_manager, trade_monitoring, "Delegates exit checks", "internal")
+' --- API routes to subsystems ---
+Rel(api, alert_handler, "Webhooks", "/webhook/alert")
+Rel(api, trade_manager, "Trade operations", "manual trades, targets")
+Rel(api, repositories, "Data queries", "levels, zones, alerts")
+
+' --- Alert handling flow ---
+Rel(alert_handler, trade_alert_processing, "TRADE alerts")
+Rel(alert_handler, trade_manager, "check_open_trades() on PRICE")
+Rel(alert_handler, tts_engine, "Voice announcement")
+Rel(trade_alert_processing, trade_alert_qualifier, "Runs qualification pipeline")
+Rel(trade_alert_processing, trade_manager, "Opens qualified trades")
+Rel(trade_alert_processing, repositories, "Reads levels, stores confidences")
+
+' --- Trading engine ---
+Rel(trade_manager, trade_monitoring, "Delegates exit checks")
 Rel(trade_manager, option_pricing, "Gets option quotes")
 Rel(trade_manager, schwab_client, "Places orders")
 Rel(trade_manager, repositories, "Persists trades")
 
-' --- Internal service dependencies ---
-Rel(trade_alert_processing, trade_alert_qualifier, "Runs qualification pipeline", "internal")
-Rel(trade_alert_processing, repositories, "Reads levels, stores confidences", "internal")
-Rel(trade_monitoring, exit_checker, "Checks exit conditions", "internal")
-Rel(trade_monitoring, option_pricing, "Gets current prices for P&L", "internal")
-Rel(trade_monitoring, repositories, "Updates trade status", "internal")
+' --- Trade monitoring ---
+Rel(trade_monitoring, exit_checker, "Checks exit conditions")
+Rel(trade_monitoring, option_pricing, "Gets current prices for P&L")
+Rel(trade_monitoring, repositories, "Updates trade status")
 
 ' --- Backtester flow ---
 Rel(backtester, trade_manager, "process_trade_alert(ctx)\ncheck_open_trades(ctx)", "public API")
@@ -150,19 +159,19 @@ Rel(ws_broadcaster, ws_server, "Pushes to clients")
 note right of backtester
   **Architectural Boundary**
   Backtester cannot import:
-  - trade_alert_qualifier
-  - alert_processing
+  - Alert Handling components
   - trade_monitoring
   - repositories (direct)
 
   Enforced by import-linter
 end note
 
-note right of trade_alert_processing
-  **Internal Modules**
-  Accessed ONLY through
-  TradeManager. Direct
-  imports are forbidden.
+note right of alert_handling
+  **Webhook-Only Access**
+  Alert Handling components
+  are accessed ONLY via the
+  /webhook/alert endpoint.
+  No direct imports allowed.
 end note
 
 @enduml
