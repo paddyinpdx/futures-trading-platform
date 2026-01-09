@@ -117,7 +117,7 @@ VALUES (
     }'::jsonb,
     true,   -- is_active (DEFAULT starts as the active profile)
     true,   -- is_system (cannot be modified or deleted)
-    'System default profile based on runner mode. Cannot be modified.'
+    'System default profile based on runner mode. Cannot be deleted.'
 )
 ON CONFLICT (name) DO NOTHING;
 
