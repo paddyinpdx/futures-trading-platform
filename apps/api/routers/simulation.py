@@ -6,6 +6,7 @@ Handles replay/simulation mode for historical data playback.
 
 from fastapi import APIRouter, Depends
 
+from schemas.responses import SimulationStartResponse, SimulationStatusResponse
 from schemas.simulation import ReplaySpeedUpdate, ReplayStartRequest
 from utils.broadcaster import broadcast_replay_message
 from utils.dependencies import get_db, get_trading_engine, get_tts
@@ -31,14 +32,14 @@ def set_simulation_engine(engine):
     _simulation_engine = engine
 
 
-@router.post("/start")
+@router.post("/start", response_model=SimulationStartResponse)
 async def start_replay(
     body: ReplayStartRequest,
     db=Depends(get_db),
     engine=Depends(get_trading_engine),
     tts=Depends(get_tts),
-):
-    """Start a replay session."""
+) -> SimulationStartResponse:
+    """Start a replay session for historical data playback."""
     global _simulation_engine
 
     try:
@@ -76,8 +77,8 @@ async def start_replay(
         raise
 
 
-@router.patch("/pause")
-async def pause_replay():
+@router.patch("/pause", response_model=SimulationStatusResponse)
+async def pause_replay() -> SimulationStatusResponse:
     """Pause the current replay session."""
     if not _simulation_engine or not _simulation_engine.session_id:
         raise NoActiveSessionError()
@@ -92,8 +93,8 @@ async def pause_replay():
         raise
 
 
-@router.patch("/resume")
-async def resume_replay():
+@router.patch("/resume", response_model=SimulationStatusResponse)
+async def resume_replay() -> SimulationStatusResponse:
     """Resume the current replay session."""
     if not _simulation_engine or not _simulation_engine.session_id:
         raise NoActiveSessionError()
@@ -108,8 +109,8 @@ async def resume_replay():
         raise
 
 
-@router.patch("/stop")
-async def stop_replay():
+@router.patch("/stop", response_model=SimulationStatusResponse)
+async def stop_replay() -> SimulationStatusResponse:
     """Stop the current replay session."""
     if not _simulation_engine or not _simulation_engine.session_id:
         raise NoActiveSessionError()
@@ -122,8 +123,8 @@ async def stop_replay():
         raise
 
 
-@router.patch("/speed")
-async def update_replay_speed(body: ReplaySpeedUpdate):
+@router.patch("/speed", response_model=SimulationStatusResponse)
+async def update_replay_speed(body: ReplaySpeedUpdate) -> SimulationStatusResponse:
     """Update replay playback speed."""
     if not _simulation_engine or not _simulation_engine.session_id:
         raise NoActiveSessionError()
@@ -136,8 +137,8 @@ async def update_replay_speed(body: ReplaySpeedUpdate):
         raise
 
 
-@router.get("/status")
-async def get_replay_status():
+@router.get("/status", response_model=SimulationStatusResponse)
+async def get_replay_status() -> SimulationStatusResponse:
     """Get current replay session status."""
     if not _simulation_engine:
         return {"active": False, "replay_mode": False}

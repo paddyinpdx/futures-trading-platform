@@ -9,6 +9,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Query
 
 from repositories import Repositories
+from schemas.responses import AlertsResponse, IndicatorVersionsResponse, SkippedAlertsResponse
 from utils.dependencies import get_repositories
 from utils.validation import parse_date_param
 
@@ -58,7 +59,7 @@ def _format_level_alert(alert: dict) -> dict:
     return alert_dict
 
 
-@router.get("")
+@router.get("", response_model=AlertsResponse)
 async def get_alerts(
     limit: int = Query(
         default=100, ge=1, le=1000, description="Maximum number of alerts to return"
@@ -70,10 +71,8 @@ async def get_alerts(
     start_date: str = Query(default=None, description="Filter from this date (YYYY-MM-DD) in PT"),
     end_date: str = Query(default=None, description="Filter to this date (YYYY-MM-DD) in PT"),
     repos: Repositories = Depends(get_repositories),
-):
-    """
-    Get recent alerts with optional filtering.
-    """
+) -> AlertsResponse:
+    """Get recent alerts with optional filtering by type and date range."""
     parsed_start = parse_date_param(start_date, "start_date")
     parsed_end = parse_date_param(end_date, "end_date")
 
@@ -91,36 +90,22 @@ async def get_alerts(
     return {"items": items, "count": len(items), "limit": limit, "offset": offset}
 
 
-@router.get("/indicator-versions")
+@router.get("/indicator-versions", response_model=IndicatorVersionsResponse)
 async def get_indicator_versions(
     source: str = Query(default="REV", description="Alert source to filter by"),
     repos: Repositories = Depends(get_repositories),
-):
-    """
-    Get alert counts by source.
-    """
+) -> IndicatorVersionsResponse:
+    """Get alert counts grouped by indicator source."""
     versions = await repos.alerts.get_indicator_versions(source)
     return {"items": versions, "count": len(versions)}
 
 
-@router.get("/skipped")
+@router.get("/skipped", response_model=SkippedAlertsResponse)
 async def get_skipped_alerts(
-    limit: int = Query(default=100, ge=0),
-    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=0, description="Maximum alerts to return"),
+    offset: int = Query(default=0, ge=0, description="Number of alerts to skip"),
     repos: Repositories = Depends(get_repositories),
-):
-    """
-    Get trade alerts that were skipped by qualification.
-
-    Returns alerts with confidence records where action = 'skip',
-    including the full qualification details showing why they were skipped.
-
-    Args:
-        limit: Maximum number of alerts to return (default 100)
-        offset: Number of alerts to skip (default 0)
-
-    Returns:
-        List of skipped alerts with qualification details
-    """
+) -> SkippedAlertsResponse:
+    """Get trade alerts that were skipped by qualification."""
     skipped = await repos.alerts.get_skipped_alerts(limit, offset)
     return {"skipped_alerts": skipped, "count": len(skipped)}

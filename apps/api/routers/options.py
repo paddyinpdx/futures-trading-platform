@@ -8,6 +8,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
 
+from schemas.responses import OptionCacheStatusResponse, OptionQuotesResponse
 from utils.dependencies import get_option_quotes_cache
 from utils.exceptions import QuoteNotAvailableError
 from utils.ticker import normalize_ticker
@@ -15,9 +16,11 @@ from utils.ticker import normalize_ticker
 router = APIRouter(prefix="/options", tags=["Options"])
 
 
-@router.get("/cache-status")
-async def get_cache_status(cache=Depends(get_option_quotes_cache)):
-    """Debug endpoint to check option quotes cache state."""
+@router.get("/cache-status", response_model=OptionCacheStatusResponse)
+async def get_cache_status(
+    cache=Depends(get_option_quotes_cache),
+) -> OptionCacheStatusResponse:
+    """Get option quotes cache status for debugging."""
     status = cache.get("_status", {})
     spx_cache = cache.get("SPX", {})
     return {
@@ -29,7 +32,7 @@ async def get_cache_status(cache=Depends(get_option_quotes_cache)):
     }
 
 
-@router.get("/quotes")
+@router.get("/quotes", response_model=OptionQuotesResponse)
 async def get_option_quotes(
     ticker: str = Query(default="SPX", description="Ticker symbol (SPX, SPY)"),
     price: float = Query(default=None, description="Current underlying price (optional)"),
@@ -37,12 +40,8 @@ async def get_option_quotes(
         default="bullish", description="Trade direction"
     ),
     cache=Depends(get_option_quotes_cache),
-):
-    """
-    Get option quotes for ATM and ±2 strikes.
-
-    Returns cached quotes updated every 30s by background scheduler.
-    """
+) -> OptionQuotesResponse:
+    """Get option quotes for ATM and nearby strikes from cache."""
     ticker = normalize_ticker(ticker)
 
     # Return cached data

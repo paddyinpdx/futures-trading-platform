@@ -130,13 +130,25 @@ class TradeClosedResponse(BaseModel):
     pnl_dollars: float
 
 
+class ClosedTradeInfo(BaseModel):
+    """Summary of a closed trade in close-all response."""
+
+    trade_id: str = Field(description="Trade UUID")
+    exit_reason: str = Field(description="Reason for exit")
+    pnl_pct: float = Field(description="P&L percentage")
+    pnl_dollars: float = Field(description="P&L in dollars")
+
+    class Config:
+        extra = "allow"
+
+
 class CloseAllResponse(BaseModel):
     """Response from closing all trades."""
 
     status: str
     count: int
     total_pnl_dollars: float
-    trades: list[dict[str, Any]]
+    trades: list[dict[str, Any]] = Field(description="Closed trades (see ClosedTradeInfo)")
 
 
 class TradeModeResponse(BaseModel):
@@ -162,37 +174,57 @@ class ConfirmTradeResponse(BaseModel):
 class TradeItem(BaseModel):
     """Trade item in a list."""
 
-    id: str
-    ticker: str
-    direction: str
-    status: str
-    strike: Optional[float] = None
-    option_type: Optional[str] = None
-    entry_price: float
-    entry_option_price: Optional[float] = None
-    exit_price: Optional[float] = None
-    exit_option_price: Optional[float] = None
-    option_pnl_pct: Optional[float] = None
-    option_pnl_dollars: Optional[float] = None
-    spx_profit_target: Optional[float] = None
-    spx_stop_loss: Optional[float] = None
-    created_at: str
+    id: Any = Field(description="Trade UUID")
+    ticker: str = Field(description="Ticker symbol")
+    direction: str = Field(description="Trade direction")
+    status: str = Field(description="Trade status")
+    strike: Optional[float] = Field(default=None, description="Option strike price")
+    option_type: Optional[str] = Field(default=None, description="Option type (call/put)")
+    entry_price: Optional[float] = Field(default=None, description="Entry underlying price")
+    entry_option_price: Optional[float] = Field(default=None, description="Entry option price")
+    exit_price: Optional[float] = Field(default=None, description="Exit underlying price")
+    exit_option_price: Optional[float] = Field(default=None, description="Exit option price")
+    option_pnl_pct: Optional[float] = Field(default=None, description="Option P&L percentage")
+    option_pnl_dollars: Optional[float] = Field(default=None, description="Option P&L in dollars")
+    spx_profit_target: Optional[float] = Field(default=None, description="SPX profit target")
+    spx_stop_loss: Optional[float] = Field(default=None, description="SPX stop loss")
+    created_at: Any = Field(default=None, description="Trade creation timestamp")
 
     class Config:
         extra = "allow"  # Allow additional fields from database
 
 
+class PendingTradeItem(BaseModel):
+    """A pending trade/limit order."""
+
+    id: Any = Field(description="Trade UUID")
+    ticker: str = Field(description="Ticker symbol")
+    direction: str = Field(description="Trade direction (bullish/bearish)")
+    status: str = Field(description="Trade status (pending)")
+    limit_price: Optional[float] = Field(default=None, description="Limit entry price")
+    strike: Optional[float] = Field(default=None, description="Option strike price")
+    option_type: Optional[str] = Field(default=None, description="Option type (call/put)")
+    spx_profit_target: Optional[float] = Field(default=None, description="SPX profit target")
+    spx_stop_loss: Optional[float] = Field(default=None, description="SPX stop loss")
+    created_at: Any = Field(description="When order was created")
+
+    class Config:
+        extra = "allow"
+
+
 class OpenTradesResponse(BaseModel):
     """Response from GET /trades."""
 
-    open_trades: list[dict[str, Any]]
+    open_trades: list[dict[str, Any]] = Field(description="List of open trades (see TradeItem)")
     count: int
 
 
 class PendingTradesResponse(BaseModel):
     """Response from GET /trades/pending."""
 
-    pending_trades: list[dict[str, Any]]
+    pending_trades: list[dict[str, Any]] = Field(
+        description="List of pending trades (see PendingTradeItem)"
+    )
     count: int
 
 
@@ -222,7 +254,7 @@ class OpenPositionsResponse(BaseModel):
     open_price_timestamp: Optional[str] = None
     price_time: str = Field(description="When the price was fetched")
     open_positions: int = Field(description="Number of open positions")
-    positions: list[dict[str, Any]] = Field(description="List of open positions")
+    positions: list[dict[str, Any]] = Field(description="List of open positions (see OpenPosition)")
     total_pnl_pct: float = Field(description="Total P&L percentage")
     total_pnl_dollars: float = Field(description="Total P&L in dollars")
     ticker_prices: dict[str, TickerPrice] = Field(
@@ -233,14 +265,18 @@ class OpenPositionsResponse(BaseModel):
 class ClosedPositionsResponse(BaseModel):
     """Response from GET /positions/closed."""
 
-    positions: list[dict[str, Any]] = Field(description="List of closed positions")
+    positions: list[dict[str, Any]] = Field(
+        description="List of closed positions (see ClosedPosition)"
+    )
     count: int = Field(description="Number of closed positions")
 
 
 class PositionHistoryResponse(BaseModel):
     """Response from GET /positions/history."""
 
-    positions: list[dict[str, Any]] = Field(description="List of historical positions")
+    positions: list[dict[str, Any]] = Field(
+        description="List of historical positions (see ClosedPosition)"
+    )
     count: int = Field(description="Number of positions")
 
 
@@ -251,3 +287,388 @@ class PositionsSummaryResponse(BaseModel):
     closed_count: int = Field(description="Number of closed positions today")
     breakeven_count: int = Field(description="Number of positions at breakeven")
     total_pnl_dollars: float = Field(description="Total P&L in dollars")
+
+
+# --- Position Item Models (embedded objects) ---
+
+
+class OpenPosition(BaseModel):
+    """An open position with current P&L."""
+
+    id: Any = Field(description="Trade UUID")
+    ticker: str = Field(description="Ticker symbol")
+    direction: str = Field(description="Trade direction (bullish/bearish)")
+    option_type: Optional[str] = Field(default=None, description="Option type (call/put)")
+    strike: Optional[float] = Field(default=None, description="Strike price")
+    entry_price: Optional[float] = Field(default=None, description="Entry underlying price")
+    entry_option_price: Optional[float] = Field(default=None, description="Entry option price")
+    current_option_price: Optional[float] = Field(default=None, description="Current option price")
+    pnl_pct: Optional[float] = Field(default=None, description="P&L percentage")
+    pnl_dollars: Optional[float] = Field(default=None, description="P&L in dollars")
+    opened_at: Any = Field(description="Trade open timestamp")
+    breakeven_triggered: Optional[bool] = Field(
+        default=False, description="Whether breakeven was triggered"
+    )
+    spx_profit_target: Optional[float] = Field(default=None, description="SPX profit target price")
+    spx_stop_loss: Optional[float] = Field(default=None, description="SPX stop loss price")
+    management_mode: Optional[str] = Field(default=None, description="Trade management mode")
+    instrument_type: Optional[str] = Field(default="option", description="Instrument type")
+
+    class Config:
+        extra = "allow"
+
+
+class ClosedPosition(BaseModel):
+    """A closed position with final P&L."""
+
+    id: Any = Field(description="Trade UUID")
+    ticker: str = Field(description="Ticker symbol")
+    direction: str = Field(description="Trade direction")
+    option_type: Optional[str] = Field(default=None, description="Option type")
+    strike: Optional[float] = Field(default=None, description="Strike price")
+    entry_price: Optional[float] = Field(default=None, description="Entry underlying price")
+    entry_option_price: Optional[float] = Field(default=None, description="Entry option price")
+    exit_price: Optional[float] = Field(default=None, description="Exit underlying price")
+    exit_option_price: Optional[float] = Field(default=None, description="Exit option price")
+    exit_reason: Optional[str] = Field(default=None, description="Reason for exit")
+    pnl_pct: Optional[float] = Field(default=None, description="P&L percentage")
+    pnl_dollars: Optional[float] = Field(default=None, description="P&L in dollars")
+    opened_at: Any = Field(description="Trade open timestamp")
+    closed_at: Any = Field(default=None, description="Trade close timestamp")
+
+    class Config:
+        extra = "allow"
+
+
+# --- Account Responses ---
+
+
+class AccountInfo(BaseModel):
+    """Trading account information."""
+
+    name: str = Field(description="Account name")
+    type: str = Field(description="Account type (brokerage, paper)")
+    default_ticker: str = Field(description="Default ticker for this account")
+    enabled: bool = Field(description="Whether account is enabled")
+    is_demo: bool = Field(description="Whether this is a demo account")
+    can_place_orders: bool = Field(description="Whether orders can be placed")
+
+
+class AccountsResponse(BaseModel):
+    """Response from GET /accounts."""
+
+    accounts: list[AccountInfo] = Field(description="List of trading accounts")
+    active_account: Optional[str] = Field(description="Currently active account name")
+
+
+# --- Gap Responses ---
+
+
+class GapItem(BaseModel):
+    """A price gap record."""
+
+    id: Any = Field(default=None, description="Gap UUID")
+    ticker: str = Field(description="Ticker symbol")
+    gap_open: Optional[float] = Field(default=None, description="Gap open price")
+    gap_direction: Optional[str] = Field(default=None, description="Gap direction (up/down)")
+    fill_price: Optional[float] = Field(default=None, description="Price where gap would fill")
+    filled: Optional[bool] = Field(default=False, description="Whether gap has been filled")
+    filled_at: Any = Field(default=None, description="When gap was filled")
+    created_at: Any = Field(description="When gap was recorded")
+
+    class Config:
+        extra = "allow"
+
+
+class CurrentGapResponse(BaseModel):
+    """Response from GET /gaps/current - single gap or null."""
+
+    # Returns the gap dict directly or null if no current gap
+
+
+class GapHistoryResponse(BaseModel):
+    """Response from GET /gaps/history."""
+
+    items: list[dict[str, Any]] = Field(description="List of gap records (see GapItem)")
+    count: int = Field(description="Number of gaps returned")
+    limit: int = Field(description="Limit used for query")
+
+
+# --- Level Responses ---
+
+
+class LevelItem(BaseModel):
+    """A price level record."""
+
+    name: str = Field(description="Level name")
+    value: Optional[float] = Field(default=None, description="Level price value")
+    source: Optional[str] = Field(default=None, description="Level source (MA, KDL, etc)")
+    ticker: str = Field(description="Ticker symbol")
+    icons: Optional[str] = Field(default=None, description="Display icons")
+    created_at: Any = Field(description="When level was recorded")
+
+    class Config:
+        extra = "allow"
+
+
+class LevelsResponse(BaseModel):
+    """Response from GET /levels/current."""
+
+    items: list[dict[str, Any]] = Field(description="List of price levels (see LevelItem)")
+    count: int = Field(description="Number of levels")
+
+
+# --- Zone Responses ---
+
+
+class ZoneItem(BaseModel):
+    """A price zone (FVG) record."""
+
+    id: Any = Field(description="Zone UUID")
+    ticker: str = Field(description="Ticker symbol")
+    zone_type: Optional[str] = Field(default=None, description="Zone type")
+    high: Optional[float] = Field(default=None, description="Zone high price")
+    low: Optional[float] = Field(default=None, description="Zone low price")
+    invalidated: Optional[bool] = Field(default=False, description="Whether zone is invalidated")
+    created_at: Any = Field(description="When zone was recorded")
+
+    class Config:
+        extra = "allow"
+
+
+class ZonesResponse(BaseModel):
+    """Response from GET /zones/current."""
+
+    items: list[dict[str, Any]] = Field(description="List of zones (see ZoneItem)")
+    count: int = Field(description="Number of zones")
+
+
+# --- Alert Responses ---
+
+
+class TradeAlertItem(BaseModel):
+    """A trade alert record."""
+
+    id: Any = Field(description="Alert UUID")
+    ticker: str = Field(description="Ticker symbol")
+    direction: Optional[str] = Field(default=None, description="Trade direction")
+    confidence: Optional[int] = Field(default=None, description="Raw confidence score")
+    price: Optional[float] = Field(default=None, description="Price at alert time")
+    source: Optional[str] = Field(default=None, description="Alert source")
+    has_trade: Optional[bool] = Field(default=False, description="Whether alert resulted in trade")
+    message: Optional[str] = Field(default=None, description="Alert message")
+    alert_type: Optional[str] = Field(default=None, description="Alert type (trade/level)")
+    created_at: Any = Field(default=None, description="Alert timestamp")
+
+    class Config:
+        extra = "allow"
+
+
+class AlertsResponse(BaseModel):
+    """Response from GET /alerts."""
+
+    items: list[dict[str, Any]] = Field(description="List of alerts (see TradeAlertItem)")
+    count: int = Field(description="Number of alerts in response")
+    limit: int = Field(description="Limit used for query")
+    offset: int = Field(description="Offset used for query")
+
+
+class IndicatorVersionItem(BaseModel):
+    """Indicator version count."""
+
+    source: str = Field(description="Alert source identifier")
+    count: int = Field(description="Number of alerts from this source")
+
+
+class IndicatorVersionsResponse(BaseModel):
+    """Response from GET /alerts/indicator-versions."""
+
+    items: list[dict[str, Any]] = Field(description="List of indicator versions")
+    count: int = Field(description="Number of versions")
+
+
+class SkippedAlertsResponse(BaseModel):
+    """Response from GET /alerts/skipped."""
+
+    skipped_alerts: list[dict[str, Any]] = Field(description="List of skipped alerts")
+    count: int = Field(description="Number of skipped alerts")
+
+
+# --- Condition Responses ---
+
+
+class ConditionItem(BaseModel):
+    """A market condition record."""
+
+    ticker: str = Field(description="Ticker symbol")
+    name: str = Field(description="Condition name")
+    value: Any = Field(description="Condition value")
+    created_at: Any = Field(description="When condition was recorded")
+
+    class Config:
+        extra = "allow"
+
+
+class ConditionsResponse(BaseModel):
+    """Response from GET /conditions/current."""
+
+    items: list[dict[str, Any]] = Field(description="List of conditions (see ConditionItem)")
+    count: int = Field(description="Number of conditions")
+    limit: int = Field(description="Limit used for query")
+
+
+class ConditionsCriteriaResponse(BaseModel):
+    """Response from GET /conditions/criteria."""
+
+    volatility: dict[str, Any] = Field(description="Volatility thresholds")
+    overextension: dict[str, Any] = Field(description="Overextension thresholds")
+    opinion_score: dict[str, Any] = Field(description="Opinion score thresholds")
+    price_deviation: dict[str, Any] = Field(description="Price deviation thresholds")
+
+
+# --- Report Responses ---
+
+
+class ReportItem(BaseModel):
+    """A report date record."""
+
+    report_date: Any = Field(description="Report date")
+    trade_count: Optional[int] = Field(default=0, description="Number of trades")
+    total_pnl: Optional[float] = Field(default=None, description="Total P&L")
+
+    class Config:
+        extra = "allow"
+
+
+class AvailableReportsResponse(BaseModel):
+    """Response from GET /reports."""
+
+    items: list[dict[str, Any]] = Field(
+        description="List of available report dates (see ReportItem)"
+    )
+    count: int = Field(description="Number of reports")
+    limit: int = Field(description="Limit used for query")
+    offset: int = Field(description="Offset used for query")
+
+
+class ReportTradeItem(BaseModel):
+    """A trade in a daily report."""
+
+    id: str = Field(description="Trade UUID")
+    ticker: str = Field(description="Ticker symbol")
+    direction: str = Field(description="Trade direction")
+    entry_price: float = Field(description="Entry price")
+    exit_price: Optional[float] = Field(default=None, description="Exit price")
+    pnl_pct: Optional[float] = Field(default=None, description="P&L percentage")
+    pnl_dollars: Optional[float] = Field(default=None, description="P&L in dollars")
+    exit_reason: Optional[str] = Field(default=None, description="Exit reason")
+
+    class Config:
+        extra = "allow"
+
+
+class ReportSummary(BaseModel):
+    """Summary statistics for a daily report."""
+
+    total_trades: int = Field(description="Total number of trades")
+    wins: int = Field(description="Number of winning trades")
+    losses: int = Field(description="Number of losing trades")
+    win_rate: float = Field(description="Win rate percentage")
+    total_pnl_dollars: float = Field(description="Total P&L in dollars")
+
+    class Config:
+        extra = "allow"
+
+
+class DailyReportResponse(BaseModel):
+    """Response from GET /reports/daily."""
+
+    date: str = Field(description="Report date")
+    trades: list[dict[str, Any]] = Field(description="List of trades (see ReportTradeItem)")
+    summary: dict[str, Any] = Field(description="Summary statistics (see ReportSummary)")
+
+    class Config:
+        extra = "allow"
+
+
+class EODTriggerResponse(BaseModel):
+    """Response from POST /reports/eod."""
+
+    closed: int = Field(description="Number of trades closed")
+    report: dict[str, Any] = Field(description="Generated daily report")
+
+
+# --- Options Responses ---
+
+
+class OptionStrike(BaseModel):
+    """Option strike with quote data."""
+
+    strike: float = Field(description="Strike price")
+    bid: Optional[float] = Field(default=None, description="Bid price")
+    ask: Optional[float] = Field(default=None, description="Ask price")
+    mid: Optional[float] = Field(default=None, description="Mid price")
+    delta: Optional[float] = Field(default=None, description="Option delta")
+    volume: Optional[int] = Field(default=None, description="Volume")
+    open_interest: Optional[int] = Field(default=None, description="Open interest")
+
+    class Config:
+        extra = "allow"
+
+
+class OptionCacheStatusResponse(BaseModel):
+    """Response from GET /options/cache-status."""
+
+    status: dict[str, Any] = Field(description="Cache status info")
+    spx_bullish_strikes: int = Field(description="Number of bullish strikes cached")
+    spx_bearish_strikes: int = Field(description="Number of bearish strikes cached")
+    spx_bullish_last_update: Optional[str] = Field(default=None, description="Last bullish update")
+    spx_bearish_last_update: Optional[str] = Field(default=None, description="Last bearish update")
+
+
+class OptionQuotesResponse(BaseModel):
+    """Response from GET /options/quotes."""
+
+    ticker: str = Field(description="Ticker symbol")
+    underlying_price: Optional[float] = Field(default=None, description="Current underlying price")
+    direction: str = Field(description="Trade direction")
+    contract_type: str = Field(description="Contract type (CALL/PUT)")
+    atm_strike: Optional[float] = Field(default=None, description="ATM strike price")
+    strikes: list[dict[str, Any]] = Field(description="List of strike quotes (see OptionStrike)")
+    last_update: Optional[str] = Field(default=None, description="Last update timestamp")
+
+
+# --- Simulation Responses ---
+
+
+class SimulationStartResponse(BaseModel):
+    """Response from POST /simulation/start."""
+
+    status: str = Field(description="Start status")
+    session_id: str = Field(description="Session UUID")
+    start_time: str = Field(description="Replay start time")
+    end_time: str = Field(description="Replay end time")
+    speed: float = Field(description="Playback speed multiplier")
+
+
+class SimulationStatusResponse(BaseModel):
+    """Response from PATCH /simulation/* and GET /simulation/status."""
+
+    status: Optional[str] = Field(default=None, description="Current status")
+    active: Optional[bool] = Field(default=None, description="Whether session is active")
+    replay_mode: Optional[bool] = Field(default=None, description="Whether in replay mode")
+    speed: Optional[float] = Field(default=None, description="Current speed")
+    current_time: Optional[str] = Field(default=None, description="Current replay time")
+    paused: Optional[bool] = Field(default=None, description="Whether paused")
+
+    class Config:
+        extra = "allow"
+
+
+# --- Settings Responses ---
+
+
+class RequireApprovalResponse(BaseModel):
+    """Response from GET/PATCH /settings/require-approval."""
+
+    require_approval: bool = Field(description="Whether trade approval is required")

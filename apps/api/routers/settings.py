@@ -6,6 +6,7 @@ Manages application settings that can be toggled at runtime.
 
 from fastapi import APIRouter
 
+from schemas.responses import RequireApprovalResponse
 from schemas.settings import RequireApprovalUpdate
 from utils.logger import log_info
 
@@ -20,14 +21,14 @@ def is_approval_required() -> bool:
     return _require_approval_enabled
 
 
-@router.get("/require-approval")
-async def get_require_approval():
+@router.get("/require-approval", response_model=RequireApprovalResponse)
+async def get_require_approval() -> RequireApprovalResponse:
     """Get the current state of the require approval setting."""
     return {"require_approval": _require_approval_enabled}
 
 
-@router.patch("/require-approval")
-async def set_require_approval(body: RequireApprovalUpdate):
+@router.patch("/require-approval", response_model=RequireApprovalResponse)
+async def set_require_approval(body: RequireApprovalUpdate) -> RequireApprovalResponse:
     """Toggle the require approval setting."""
     global _require_approval_enabled
     _require_approval_enabled = body.enabled

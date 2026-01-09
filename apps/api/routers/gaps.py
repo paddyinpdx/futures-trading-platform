@@ -7,6 +7,7 @@ Handles gap (Open and Gap) queries.
 from fastapi import APIRouter, Depends, Query
 
 from repositories import Repositories
+from schemas.responses import GapHistoryResponse
 from utils.dependencies import get_repositories
 from utils.validation import parse_date_param
 
@@ -18,10 +19,7 @@ async def get_current_gap(
     ticker: str = Query(default="SPX", description="Ticker symbol"),
     repos: Repositories = Depends(get_repositories),
 ):
-    """
-    Get the current (unfilled) gap for a given ticker.
-    Returns the most recent gap that hasn't been filled yet.
-    """
+    """Get the current (unfilled) gap for a given ticker, or null if none."""
     return await repos.gaps.get_current_gap(ticker)
 
 
@@ -30,24 +28,19 @@ async def get_today_gap(
     ticker: str = Query(default="SPX", description="Ticker symbol"),
     repos: Repositories = Depends(get_repositories),
 ):
-    """
-    Get today's gap for a given ticker (filled or unfilled).
-    """
+    """Get today's gap for a given ticker (filled or unfilled), or null if none."""
     return await repos.gaps.get_today_gap(ticker)
 
 
-@router.get("/history")
+@router.get("/history", response_model=GapHistoryResponse)
 async def get_gap_history(
     ticker: str = Query(default="SPX", description="Ticker symbol"),
     start_date: str = Query(default=None, description="Start date (YYYY-MM-DD) in PT"),
     end_date: str = Query(default=None, description="End date (YYYY-MM-DD) in PT"),
     limit: int = Query(default=30, ge=1, le=365, description="Maximum gaps to return"),
     repos: Repositories = Depends(get_repositories),
-):
-    """
-    Get gap history for a given ticker.
-    Optionally filter by date range in PT timezone.
-    """
+) -> GapHistoryResponse:
+    """Get gap history for a given ticker, optionally filtered by date range."""
     parsed_start = parse_date_param(start_date, "start_date")
     parsed_end = parse_date_param(end_date, "end_date")
 

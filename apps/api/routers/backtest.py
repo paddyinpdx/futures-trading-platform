@@ -13,10 +13,15 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from core import backtester
 from repositories import Repositories
 from schemas.backtest import (
+    BacktestAvailableDatesResponse,
     BacktestCompareRequest,
+    BacktestCompareResponse,
     BacktestRequest,
+    BacktestResultResponse,
     BacktestRunListResponse,
     BacktestRunResponse,
+    BacktestRunTradesResponse,
+    CheckMissingDataResponse,
 )
 from utils.dependencies import get_config, get_db, get_repositories, get_trading_engine
 from utils.exceptions import ServiceUnavailableError, ValidationError
@@ -25,17 +30,17 @@ from utils.logger import log_error, log_info
 router = APIRouter(prefix="/backtest", tags=["Backtesting"])
 
 
-@router.get("/available-dates")
+@router.get("/available-dates", response_model=BacktestAvailableDatesResponse)
 async def get_backtest_available_dates(
     days: int = Query(default=60, ge=1, le=365, description="Number of days to look back"),
     db=Depends(get_db),
     engine=Depends(get_trading_engine),
-):
+) -> BacktestAvailableDatesResponse:
     """Get dates that have sufficient data for backtesting."""
     return await backtester.get_available_dates(db, engine.tz, days)
 
 
-@router.post("")
+@router.post("", response_model=BacktestResultResponse)
 async def run_backtest(
     body: BacktestRequest,
     request: Request,
@@ -43,13 +48,8 @@ async def run_backtest(
     engine=Depends(get_trading_engine),
     config=Depends(get_config),
     repos: Repositories = Depends(get_repositories),
-):
-    """
-    Run a backtest with optional profile and persist to history.
-
-    If profile_name is provided, uses that profile's settings.
-    If settings_override is provided, merges with profile settings.
-    """
+) -> BacktestResultResponse:
+    """Run a backtest with optional profile and persist to history."""
     # Determine date range
     if body.date_range:
         date_start = body.date_range.start
@@ -223,11 +223,11 @@ async def get_backtest_run(
     return run
 
 
-@router.get("/runs/{run_id}/trades")
+@router.get("/runs/{run_id}/trades", response_model=BacktestRunTradesResponse)
 async def get_backtest_run_trades(
     run_id: UUID,
     repos: Repositories = Depends(get_repositories),
-):
+) -> BacktestRunTradesResponse:
     """Get trades for a specific backtest run."""
     run = await repos.backtest_runs.get_by_id(run_id)
     if not run:
@@ -248,11 +248,11 @@ async def delete_backtest_run(
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
 
 
-@router.post("/compare")
+@router.post("/compare", response_model=BacktestCompareResponse)
 async def compare_backtest_runs(
     body: BacktestCompareRequest,
     repos: Repositories = Depends(get_repositories),
-):
+) -> BacktestCompareResponse:
     """Compare metrics across multiple backtest runs."""
     runs = []
     for run_id in body.run_ids:
@@ -284,34 +284,14 @@ async def compare_backtest_runs(
     return {"runs": comparison}
 
 
-@router.get("/check-missing-data")
+@router.get("/check-missing-data", response_model=CheckMissingDataResponse)
 async def check_missing_data(
-    start_date: str,
-    end_date: str,
-    ticker: str = "SPX",
+    start_date: str = Query(description="Start date (YYYY-MM-DD)"),
+    end_date: str = Query(description="End date (YYYY-MM-DD)"),
+    ticker: str = Query(default="SPX", description="Symbol to check"),
     db=Depends(get_db),
-):
-    """
-    Check for missing data in the specified date range before backtesting.
-
-    Query params:
-        start_date: Start date (YYYY-MM-DD)
-        end_date: End date (YYYY-MM-DD)
-        ticker: Symbol to check (default: SPX)
-
-    Returns:
-        {
-            "status": "ok" | "warning" | "blocked",
-            "message": "...",
-            "summary": {"total_gaps": N, "critical": N, "warning": N, "info": N},
-            "gaps": {
-                "alerts": [...],
-                "option_quotes": [...],
-                "price_snapshots": [...],
-                "levels": [...]
-            }
-        }
-    """
+) -> CheckMissingDataResponse:
+    """Check for missing data in the specified date range before backtesting."""
     from core.data_gap_detector import DataGapDetector
 
     try:

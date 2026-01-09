@@ -106,3 +106,150 @@ class BacktestCompareRequest(BaseModel):
     """Request to compare multiple runs."""
 
     run_ids: list[UUID] = Field(..., min_length=2, max_length=10, description="Run IDs to compare.")
+
+
+class BacktestAvailableDateItem(BaseModel):
+    """A date available for backtesting."""
+
+    date: str = Field(description="Date (YYYY-MM-DD)")
+    signal_count: int = Field(description="Number of trade alerts on this date")
+    price_snapshots: int = Field(description="Number of price snapshots on this date")
+
+    class Config:
+        extra = "allow"
+
+
+class BacktestAvailableDatesResponse(BaseModel):
+    """Response from GET /backtest/available-dates."""
+
+    available_dates: list[BacktestAvailableDateItem] = Field(
+        description="Dates available for backtesting"
+    )
+
+
+class BacktestDailyResult(BaseModel):
+    """Results for a single day in a backtest."""
+
+    date: str = Field(description="Date (YYYY-MM-DD)")
+    trades: int = Field(description="Number of trades")
+    wins: int = Field(description="Number of winning trades")
+    losses: int = Field(description="Number of losing trades")
+    pnl_dollars: float = Field(description="P&L in dollars")
+
+    class Config:
+        extra = "allow"
+
+
+class BacktestResultResponse(BaseModel):
+    """Response from POST /backtest."""
+
+    trades: int = Field(default=0, description="Total number of trades")
+    wins: int = Field(default=0, description="Number of winning trades")
+    losses: int = Field(default=0, description="Number of losing trades")
+    win_rate: float = Field(default=0, description="Win rate percentage")
+    total_pnl_dollars: float = Field(default=0, description="Total P&L in dollars")
+    profit_factor: float = Field(default=0, description="Profit factor (gross profit / gross loss)")
+    max_drawdown_pct: float = Field(default=0, description="Maximum drawdown percentage")
+    alerts_found: int = Field(default=0, description="Number of alerts processed")
+    alerts_skipped: int = Field(default=0, description="Number of alerts skipped")
+    daily_results: list[BacktestDailyResult] = Field(
+        default=[], description="Results broken down by day"
+    )
+    run_id: Optional[str] = Field(default=None, description="ID of saved run (if save_run=True)")
+    error: Optional[str] = Field(default=None, description="Error message if backtest failed")
+
+    class Config:
+        extra = "allow"
+
+
+class BacktestTradeItem(BaseModel):
+    """A trade from a backtest run."""
+
+    id: UUID = Field(description="Trade UUID")
+    ticker: str = Field(description="Ticker symbol")
+    direction: str = Field(description="Trade direction (bullish/bearish)")
+    entry_price: float = Field(description="Entry underlying price")
+    exit_price: Optional[float] = Field(default=None, description="Exit underlying price")
+    pnl_dollars: Optional[float] = Field(default=None, description="P&L in dollars")
+    pnl_pct: Optional[float] = Field(default=None, description="P&L percentage")
+    exit_reason: Optional[str] = Field(default=None, description="Reason for exit")
+    created_at: datetime = Field(description="Trade creation timestamp")
+
+    class Config:
+        extra = "allow"
+
+
+class BacktestRunTradesResponse(BaseModel):
+    """Response from GET /backtest/runs/{run_id}/trades."""
+
+    trades: list[BacktestTradeItem] = Field(description="Trades from this run")
+    total: int = Field(description="Total number of trades")
+
+
+class BacktestCompareItem(BaseModel):
+    """Comparison data for a single backtest run."""
+
+    id: str = Field(description="Run UUID")
+    name: str = Field(description="Run name or date range")
+    profile_name: Optional[str] = Field(default=None, description="Profile used")
+    date_range: str = Field(description="Date range string")
+    total_trades: int = Field(description="Total trades")
+    wins: int = Field(description="Winning trades")
+    losses: int = Field(description="Losing trades")
+    win_rate: float = Field(description="Win rate percentage")
+    total_pnl_dollars: float = Field(description="Total P&L in dollars")
+    profit_factor: float = Field(description="Profit factor")
+    max_drawdown_pct: float = Field(description="Maximum drawdown percentage")
+
+
+class BacktestCompareResponse(BaseModel):
+    """Response from POST /backtest/compare."""
+
+    runs: list[BacktestCompareItem] = Field(description="Comparison data for each run")
+
+
+class DataGapItem(BaseModel):
+    """A data gap detected during gap analysis."""
+
+    type: Optional[str] = Field(default=None, description="Gap type (alerts, prices, levels, etc.)")
+    severity: Optional[str] = Field(
+        default=None, description="Severity level (critical, warning, info)"
+    )
+    date: Optional[str] = Field(default=None, description="Affected date")
+    message: Optional[str] = Field(default=None, description="Gap description")
+
+    class Config:
+        extra = "allow"
+
+
+class DataGapSummary(BaseModel):
+    """Summary of data gaps by severity."""
+
+    total_gaps: int = Field(default=0, description="Total number of gaps found")
+    critical: int = Field(default=0, description="Number of critical gaps")
+    warning: int = Field(default=0, description="Number of warning gaps")
+    info: int = Field(default=0, description="Number of info gaps")
+
+    class Config:
+        extra = "allow"
+
+
+class DataGapsByType(BaseModel):
+    """Data gaps grouped by type."""
+
+    alerts: list[dict[str, Any]] = Field(default=[], description="Alert data gaps")
+    option_quotes: list[dict[str, Any]] = Field(default=[], description="Option quote gaps")
+    price_snapshots: list[dict[str, Any]] = Field(default=[], description="Price snapshot gaps")
+    levels: list[dict[str, Any]] = Field(default=[], description="Level data gaps")
+
+    class Config:
+        extra = "allow"
+
+
+class CheckMissingDataResponse(BaseModel):
+    """Response from GET /backtest/check-missing-data."""
+
+    status: str = Field(description="Overall status (ok, warning, blocked)")
+    message: str = Field(description="Human-readable status message")
+    summary: dict[str, Any] = Field(description="Gap counts by severity")
+    gaps: dict[str, Any] = Field(description="Gaps grouped by data type")
