@@ -191,7 +191,9 @@ async def broadcast_positions_snapshot(db_pool, trading_engine) -> None:
         db_pool: Database connection pool
         trading_engine: Trading engine instance
     """
-    if not _active_websockets or not trading_engine:
+    if not _active_websockets:
+        return
+    if not trading_engine:
         return
 
     try:
@@ -203,6 +205,9 @@ async def broadcast_positions_snapshot(db_pool, trading_engine) -> None:
             return
 
         current_time = datetime.now(trading_engine.tz).time()
+        today_start = datetime.now(trading_engine.tz).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
 
         # Get open positions
         trades = await trading_engine.get_open_trades()
@@ -325,13 +330,14 @@ async def broadcast_positions_snapshot(db_pool, trading_engine) -> None:
                 }
             )
 
-        # Get pending orders
+        # Get pending orders (only from today - old pending orders should have been cancelled)
         pending_orders_raw = await db_pool.fetch(
             """
             SELECT * FROM trades
-            WHERE status = 'pending'
+            WHERE status = 'pending' AND opened_at >= $1
             ORDER BY opened_at DESC
-            """
+            """,
+            today_start,
         )
 
         pending_orders = []
@@ -362,18 +368,16 @@ async def broadcast_positions_snapshot(db_pool, trading_engine) -> None:
             )
 
         # Get closed positions from today
-        today_start = datetime.now(trading_engine.tz).replace(
-            hour=0, minute=0, second=0, microsecond=0
-        )
         closed_trades_raw = await db_pool.fetch(
             """
-            SELECT id, opened_at, closed_at, ticker, direction, option_type, strike,
-                   entry_price, entry_option_price, exit_option_price, option_pnl_pct,
-                   option_pnl_dollars, exit_reason, trading_account, tags, manual,
-                   raw_score, qualified_score, qualification_details
-            FROM trades
-            WHERE status = 'closed' AND closed_at >= $1
-            ORDER BY opened_at ASC
+            SELECT t.id, t.opened_at, t.closed_at, t.ticker, t.direction, t.option_type, t.strike,
+                   t.entry_price, t.entry_option_price, t.exit_option_price, t.option_pnl_pct,
+                   t.option_pnl_dollars, t.exit_reason, t.trading_account, t.tags, t.manual,
+                   tac.raw_score, tac.qualified_score, tac.qualification_details
+            FROM trades t
+            LEFT JOIN trade_alert_confidences tac ON t.trade_alert_confidence_id = tac.id
+            WHERE t.status = 'closed' AND t.closed_at >= $1
+            ORDER BY t.opened_at ASC
             """,
             today_start,
         )
@@ -437,6 +441,10 @@ async def broadcast_positions_snapshot(db_pool, trading_engine) -> None:
         }
         await _broadcast(message)
 
-    except Exception:
-        # Don't let broadcast errors propagate
-        pass
+    except Exception as e:
+        # Log but don't let broadcast errors propagate
+        import traceback
+        from utils.logger import log_error
+
+        log_error(f"broadcast_positions_snapshot failed: {e}")
+        traceback.print_exc()
