@@ -38,7 +38,8 @@ interface SystemStore {
   mockTimeEnabled: boolean
   mockTime: string | null
   gaps: Gap[]
-  requireApproval: boolean
+  activeProfileName: string | null
+  hasRestrictions: boolean
   globalDate: string  // YYYY-MM-DD format, used by tabs that show historical data
 
   setConnected: (connected: boolean) => void
@@ -48,7 +49,7 @@ interface SystemStore {
   setActiveTab: (tab: TabType) => void
   setMockTime: (enabled: boolean, time: string | null) => void
   setGaps: (gaps: Gap[]) => void
-  setRequireApproval: (enabled: boolean) => void
+  setActiveProfile: (name: string | null, hasRestrictions: boolean) => void
   setGlobalDate: (date: string) => void
   resetGlobalDate: () => void
   isGlobalDateToday: () => boolean
@@ -66,7 +67,8 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
   mockTimeEnabled: false,
   mockTime: null,
   gaps: [],
-  requireApproval: false,
+  activeProfileName: null,
+  hasRestrictions: false,
   globalDate: getTodayDate(),
 
   setConnected: (connected) => {
@@ -139,8 +141,8 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
     set({ gaps })
   },
 
-  setRequireApproval: (enabled) => {
-    set({ requireApproval: enabled })
+  setActiveProfile: (name, hasRestrictions) => {
+    set({ activeProfileName: name, hasRestrictions })
   },
 
   setGlobalDate: (date) => {

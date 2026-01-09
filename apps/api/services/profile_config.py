@@ -184,6 +184,22 @@ class ProfileConfigService:
             },
         }
 
+    def get_restrictions(self) -> list:
+        """
+        Get the auto-trade restrictions from active profile.
+
+        Returns:
+            List of restriction criterion dicts, or empty list if none
+        """
+        if self._active_profile:
+            management = self._active_profile["settings"].get("management", {})
+            return management.get("restrictions", [])
+        return []
+
+    def has_restrictions(self) -> bool:
+        """Check if the active profile has any auto-trade restrictions."""
+        return len(self.get_restrictions()) > 0
+
 
 # Global instance (set during startup)
 _profile_config_service: Optional[ProfileConfigService] = None

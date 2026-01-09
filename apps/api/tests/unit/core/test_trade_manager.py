@@ -1507,3 +1507,667 @@ class TestMarketHoursChecks:
 
         manager._current_time = MagicMock(return_value=time(12, 31))
         assert manager.is_past_last_entry() is True
+
+
+# =============================================================================
+# check_restrictions() Tests
+# =============================================================================
+
+
+class TestCheckRestrictions:
+    """Tests for profile-based auto-trade restrictions."""
+
+    @pytest.mark.asyncio
+    async def test_no_restrictions_returns_false(
+        self,
+        base_config,
+        mock_db_pool,
+        mock_trade_repo,
+        mock_alert_repo,
+        mock_pricing_service,
+        mock_alert_service,
+        mock_monitoring_service,
+    ):
+        """Should return False when no restrictions are configured."""
+        manager = create_trade_manager_with_mocks(
+            base_config,
+            mock_db_pool,
+            mock_trade_repo,
+            mock_alert_repo,
+            mock_pricing_service,
+            mock_alert_service,
+            mock_monitoring_service,
+        )
+
+        # Mock profile config service with no restrictions
+        mock_profile_service = MagicMock()
+        mock_profile_service.get_restrictions.return_value = []
+
+        with patch(
+            "core.trade_manager.get_profile_config_service",
+            return_value=mock_profile_service,
+        ):
+            result = await manager.check_restrictions()
+
+        assert result is False
+
+    @pytest.mark.asyncio
+    async def test_price_above_restriction_passes_when_price_is_above(
+        self,
+        base_config,
+        mock_db_pool,
+        mock_trade_repo,
+        mock_alert_repo,
+        mock_pricing_service,
+        mock_alert_service,
+        mock_monitoring_service,
+    ):
+        """Should return False (allow trade) when price is above threshold."""
+        manager = create_trade_manager_with_mocks(
+            base_config,
+            mock_db_pool,
+            mock_trade_repo,
+            mock_alert_repo,
+            mock_pricing_service,
+            mock_alert_service,
+            mock_monitoring_service,
+        )
+
+        # Mock profile config service with price restriction
+        mock_profile_service = MagicMock()
+        mock_profile_service.get_restrictions.return_value = [
+            {"type": "price", "operator": "above", "ticker": "SPX", "value": 6000}
+        ]
+
+        # Set price_provider on the manager instance
+        mock_price_provider = MagicMock()
+        mock_price_provider.get_price.return_value = 6050.0
+        manager.price_provider = mock_price_provider
+
+        with patch(
+            "core.trade_manager.get_profile_config_service",
+            return_value=mock_profile_service,
+        ):
+            result = await manager.check_restrictions()
+
+        assert result is False  # No restriction triggered
+
+    @pytest.mark.asyncio
+    async def test_price_above_restriction_fails_when_price_is_below(
+        self,
+        base_config,
+        mock_db_pool,
+        mock_trade_repo,
+        mock_alert_repo,
+        mock_pricing_service,
+        mock_alert_service,
+        mock_monitoring_service,
+    ):
+        """Should return True (require approval) when price is below threshold."""
+        manager = create_trade_manager_with_mocks(
+            base_config,
+            mock_db_pool,
+            mock_trade_repo,
+            mock_alert_repo,
+            mock_pricing_service,
+            mock_alert_service,
+            mock_monitoring_service,
+        )
+
+        # Mock profile config service with price restriction
+        mock_profile_service = MagicMock()
+        mock_profile_service.get_restrictions.return_value = [
+            {"type": "price", "operator": "above", "ticker": "SPX", "value": 6000}
+        ]
+
+        # Set price_provider on the manager instance
+        mock_price_provider = MagicMock()
+        mock_price_provider.get_price.return_value = 5950.0
+        manager.price_provider = mock_price_provider
+
+        with (
+            patch(
+                "core.trade_manager.get_profile_config_service",
+                return_value=mock_profile_service,
+            ),
+            patch("core.trade_manager.log_info"),
+        ):
+            result = await manager.check_restrictions()
+
+        assert result is True  # Restriction triggered
+
+    @pytest.mark.asyncio
+    async def test_price_below_restriction_passes_when_price_is_below(
+        self,
+        base_config,
+        mock_db_pool,
+        mock_trade_repo,
+        mock_alert_repo,
+        mock_pricing_service,
+        mock_alert_service,
+        mock_monitoring_service,
+    ):
+        """Should return False (allow trade) when price is below threshold."""
+        manager = create_trade_manager_with_mocks(
+            base_config,
+            mock_db_pool,
+            mock_trade_repo,
+            mock_alert_repo,
+            mock_pricing_service,
+            mock_alert_service,
+            mock_monitoring_service,
+        )
+
+        mock_profile_service = MagicMock()
+        mock_profile_service.get_restrictions.return_value = [
+            {"type": "price", "operator": "below", "ticker": "SPX", "value": 6000}
+        ]
+
+        # Set price_provider on the manager instance
+        mock_price_provider = MagicMock()
+        mock_price_provider.get_price.return_value = 5950.0
+        manager.price_provider = mock_price_provider
+
+        with patch(
+            "core.trade_manager.get_profile_config_service",
+            return_value=mock_profile_service,
+        ):
+            result = await manager.check_restrictions()
+
+        assert result is False  # No restriction triggered
+
+    @pytest.mark.asyncio
+    async def test_price_below_restriction_fails_when_price_is_above(
+        self,
+        base_config,
+        mock_db_pool,
+        mock_trade_repo,
+        mock_alert_repo,
+        mock_pricing_service,
+        mock_alert_service,
+        mock_monitoring_service,
+    ):
+        """Should return True (require approval) when price is above 'below' threshold."""
+        manager = create_trade_manager_with_mocks(
+            base_config,
+            mock_db_pool,
+            mock_trade_repo,
+            mock_alert_repo,
+            mock_pricing_service,
+            mock_alert_service,
+            mock_monitoring_service,
+        )
+
+        mock_profile_service = MagicMock()
+        mock_profile_service.get_restrictions.return_value = [
+            {"type": "price", "operator": "below", "ticker": "SPX", "value": 6000}
+        ]
+
+        # Price is at or above threshold - restriction fails
+        mock_price_provider = MagicMock()
+        mock_price_provider.get_price.return_value = 6050.0
+        manager.price_provider = mock_price_provider
+
+        with (
+            patch(
+                "core.trade_manager.get_profile_config_service",
+                return_value=mock_profile_service,
+            ),
+            patch("core.trade_manager.log_info"),
+        ):
+            result = await manager.check_restrictions()
+
+        assert result is True  # Restriction triggered
+
+    @pytest.mark.asyncio
+    async def test_time_before_restriction_passes_when_time_is_before(
+        self,
+        base_config,
+        mock_db_pool,
+        mock_trade_repo,
+        mock_alert_repo,
+        mock_pricing_service,
+        mock_alert_service,
+        mock_monitoring_service,
+    ):
+        """Should return False (allow trade) when time is before threshold."""
+        manager = create_trade_manager_with_mocks(
+            base_config,
+            mock_db_pool,
+            mock_trade_repo,
+            mock_alert_repo,
+            mock_pricing_service,
+            mock_alert_service,
+            mock_monitoring_service,
+        )
+
+        mock_profile_service = MagicMock()
+        mock_profile_service.get_restrictions.return_value = [
+            {"type": "time", "operator": "before", "value": "12:00"}
+        ]
+
+        # Mock current time to 10:00 AM PT - before 12:00
+        mock_time = datetime(2026, 1, 8, 10, 0, 0, tzinfo=pytz.timezone("America/Los_Angeles"))
+        manager._now = MagicMock(return_value=mock_time)
+
+        with patch(
+            "core.trade_manager.get_profile_config_service",
+            return_value=mock_profile_service,
+        ):
+            result = await manager.check_restrictions()
+
+        assert result is False  # No restriction triggered
+
+    @pytest.mark.asyncio
+    async def test_time_before_restriction_fails_when_time_is_after(
+        self,
+        base_config,
+        mock_db_pool,
+        mock_trade_repo,
+        mock_alert_repo,
+        mock_pricing_service,
+        mock_alert_service,
+        mock_monitoring_service,
+    ):
+        """Should return True (require approval) when time is at or after 'before' threshold."""
+        manager = create_trade_manager_with_mocks(
+            base_config,
+            mock_db_pool,
+            mock_trade_repo,
+            mock_alert_repo,
+            mock_pricing_service,
+            mock_alert_service,
+            mock_monitoring_service,
+        )
+
+        mock_profile_service = MagicMock()
+        mock_profile_service.get_restrictions.return_value = [
+            {"type": "time", "operator": "before", "value": "12:00"}
+        ]
+
+        # Mock current time to 1:00 PM PT - after 12:00
+        mock_time = datetime(2026, 1, 8, 13, 0, 0, tzinfo=pytz.timezone("America/Los_Angeles"))
+        manager._now = MagicMock(return_value=mock_time)
+
+        with (
+            patch(
+                "core.trade_manager.get_profile_config_service",
+                return_value=mock_profile_service,
+            ),
+            patch("core.trade_manager.log_info"),
+        ):
+            result = await manager.check_restrictions()
+
+        assert result is True  # Restriction triggered
+
+    @pytest.mark.asyncio
+    async def test_returns_true_when_price_unavailable(
+        self,
+        base_config,
+        mock_db_pool,
+        mock_trade_repo,
+        mock_alert_repo,
+        mock_pricing_service,
+        mock_alert_service,
+        mock_monitoring_service,
+    ):
+        """Should return True (require approval) when price cannot be fetched."""
+        manager = create_trade_manager_with_mocks(
+            base_config,
+            mock_db_pool,
+            mock_trade_repo,
+            mock_alert_repo,
+            mock_pricing_service,
+            mock_alert_service,
+            mock_monitoring_service,
+        )
+
+        mock_profile_service = MagicMock()
+        mock_profile_service.get_restrictions.return_value = [
+            {"type": "price", "operator": "above", "ticker": "SPX", "value": 6000}
+        ]
+
+        # Price provider returns None
+        mock_price_provider = MagicMock()
+        mock_price_provider.get_price.return_value = None
+        manager.price_provider = mock_price_provider
+
+        with (
+            patch(
+                "core.trade_manager.get_profile_config_service",
+                return_value=mock_profile_service,
+            ),
+            patch("core.trade_manager.log_warning"),
+        ):
+            result = await manager.check_restrictions()
+
+        assert result is True  # Can't verify restriction, so require approval
+
+    @pytest.mark.asyncio
+    async def test_time_after_restriction_passes_when_time_is_after(
+        self,
+        base_config,
+        mock_db_pool,
+        mock_trade_repo,
+        mock_alert_repo,
+        mock_pricing_service,
+        mock_alert_service,
+        mock_monitoring_service,
+    ):
+        """Should return False (allow trade) when time is after threshold."""
+        manager = create_trade_manager_with_mocks(
+            base_config,
+            mock_db_pool,
+            mock_trade_repo,
+            mock_alert_repo,
+            mock_pricing_service,
+            mock_alert_service,
+            mock_monitoring_service,
+        )
+
+        mock_profile_service = MagicMock()
+        mock_profile_service.get_restrictions.return_value = [
+            {"type": "time", "operator": "after", "value": "09:00"}
+        ]
+
+        # Mock current time to 10:00 AM PT using _now method
+        mock_time = datetime(2026, 1, 8, 10, 0, 0, tzinfo=pytz.timezone("America/Los_Angeles"))
+        manager._now = MagicMock(return_value=mock_time)
+
+        with patch(
+            "core.trade_manager.get_profile_config_service",
+            return_value=mock_profile_service,
+        ):
+            result = await manager.check_restrictions()
+
+        assert result is False  # No restriction triggered
+
+    @pytest.mark.asyncio
+    async def test_time_after_restriction_fails_when_time_is_before(
+        self,
+        base_config,
+        mock_db_pool,
+        mock_trade_repo,
+        mock_alert_repo,
+        mock_pricing_service,
+        mock_alert_service,
+        mock_monitoring_service,
+    ):
+        """Should return True (require approval) when time is before threshold."""
+        manager = create_trade_manager_with_mocks(
+            base_config,
+            mock_db_pool,
+            mock_trade_repo,
+            mock_alert_repo,
+            mock_pricing_service,
+            mock_alert_service,
+            mock_monitoring_service,
+        )
+
+        mock_profile_service = MagicMock()
+        mock_profile_service.get_restrictions.return_value = [
+            {"type": "time", "operator": "after", "value": "09:00"}
+        ]
+
+        # Mock current time to 8:30 AM PT using _now method
+        mock_time = datetime(2026, 1, 8, 8, 30, 0, tzinfo=pytz.timezone("America/Los_Angeles"))
+        manager._now = MagicMock(return_value=mock_time)
+
+        with (
+            patch(
+                "core.trade_manager.get_profile_config_service",
+                return_value=mock_profile_service,
+            ),
+            patch("core.trade_manager.log_info"),
+        ):
+            result = await manager.check_restrictions()
+
+        assert result is True  # Restriction triggered
+
+    @pytest.mark.asyncio
+    async def test_multiple_restrictions_or_logic(
+        self,
+        base_config,
+        mock_db_pool,
+        mock_trade_repo,
+        mock_alert_repo,
+        mock_pricing_service,
+        mock_alert_service,
+        mock_monitoring_service,
+    ):
+        """Should return True if ANY restriction fails (OR logic)."""
+        manager = create_trade_manager_with_mocks(
+            base_config,
+            mock_db_pool,
+            mock_trade_repo,
+            mock_alert_repo,
+            mock_pricing_service,
+            mock_alert_service,
+            mock_monitoring_service,
+        )
+
+        # Two restrictions: price above 6000, time after 09:00
+        mock_profile_service = MagicMock()
+        mock_profile_service.get_restrictions.return_value = [
+            {"type": "price", "operator": "above", "ticker": "SPX", "value": 6000},
+            {"type": "time", "operator": "after", "value": "09:00"},
+        ]
+
+        # Price passes (6050 > 6000) but time fails (8:30 < 9:00)
+        mock_price_provider = MagicMock()
+        mock_price_provider.get_price.return_value = 6050.0
+        manager.price_provider = mock_price_provider
+
+        # Mock current time to 8:30 AM PT using _now method
+        mock_time = datetime(2026, 1, 8, 8, 30, 0, tzinfo=pytz.timezone("America/Los_Angeles"))
+        manager._now = MagicMock(return_value=mock_time)
+
+        with (
+            patch(
+                "core.trade_manager.get_profile_config_service",
+                return_value=mock_profile_service,
+            ),
+            patch("core.trade_manager.log_info"),
+        ):
+            result = await manager.check_restrictions()
+
+        assert result is True  # One restriction failed, so require approval
+
+
+class TestProcessTradeAlertWithRestrictions:
+    """Tests for process_trade_alert with profile restrictions."""
+
+    @pytest.mark.asyncio
+    async def test_creates_pending_order_when_restricted(
+        self,
+        base_config,
+        mock_db_pool,
+        mock_trade_repo,
+        mock_alert_repo,
+        mock_pricing_service,
+        mock_alert_service,
+        mock_monitoring_service,
+    ):
+        """Should create pending order with approval_required when restrictions apply."""
+        manager = create_trade_manager_with_mocks(
+            base_config,
+            mock_db_pool,
+            mock_trade_repo,
+            mock_alert_repo,
+            mock_pricing_service,
+            mock_alert_service,
+            mock_monitoring_service,
+        )
+
+        from services.alert_processing import TradeAlertProcessingResult
+
+        alert_id = uuid4()
+        confidence_id = uuid4()
+
+        # Mock alert service to return ready_to_trade
+        mock_alert_service.process_trade_alert.return_value = TradeAlertProcessingResult(
+            action="ready_to_trade",
+            alert_id=alert_id,
+            confidence_id=confidence_id,
+            qualified_confidence=80,
+            qualification_tags=["near_support"],
+            alert={"ticker": "SPX", "direction": "bullish", "price": 6000.0},
+        )
+
+        # Mock restriction check to return True (restrictions apply)
+        manager.check_restrictions = AsyncMock(return_value=True)
+
+        # Mock create_pending_trade
+        pending_trade = {
+            "id": uuid4(),
+            "status": "pending",
+            "approval_required": True,
+        }
+        manager.create_pending_trade = AsyncMock(return_value=pending_trade)
+
+        alert = {
+            "ticker": "SPX",
+            "direction": "bullish",
+            "price": 6000.0,
+        }
+
+        with patch("core.trade_manager.log_info"):
+            result = await manager.process_trade_alert(alert)
+
+        assert result["action"] == "approval_required"
+        assert result["reason"] == "profile restrictions"
+
+        # Verify create_pending_trade was called with approval_required=True
+        manager.create_pending_trade.assert_called_once()
+        call_kwargs = manager.create_pending_trade.call_args
+        assert call_kwargs.kwargs.get("approval_required") is True
+
+        # Verify alert was marked as traded
+        mock_alert_repo.mark_alert_traded.assert_called_once_with(alert_id)
+
+    @pytest.mark.asyncio
+    async def test_opens_trade_normally_when_no_restrictions(
+        self,
+        base_config,
+        mock_db_pool,
+        mock_trade_repo,
+        mock_alert_repo,
+        mock_pricing_service,
+        mock_alert_service,
+        mock_monitoring_service,
+    ):
+        """Should open trade normally when no restrictions apply."""
+        manager = create_trade_manager_with_mocks(
+            base_config,
+            mock_db_pool,
+            mock_trade_repo,
+            mock_alert_repo,
+            mock_pricing_service,
+            mock_alert_service,
+            mock_monitoring_service,
+        )
+
+        from services.alert_processing import TradeAlertProcessingResult
+
+        alert_id = uuid4()
+        confidence_id = uuid4()
+        trade_id = uuid4()
+
+        # Mock alert service to return ready_to_trade
+        mock_alert_service.process_trade_alert.return_value = TradeAlertProcessingResult(
+            action="ready_to_trade",
+            alert_id=alert_id,
+            confidence_id=confidence_id,
+            qualified_confidence=80,
+            qualification_tags=["near_support"],
+            alert={"ticker": "SPX", "direction": "bullish", "price": 6000.0},
+        )
+
+        # Mock restriction check to return False (no restrictions)
+        manager.check_restrictions = AsyncMock(return_value=False)
+
+        # Mock open_trade
+        opened_trade = {
+            "id": trade_id,
+            "status": "open",
+            "option_type": "call",
+        }
+        manager.open_trade = AsyncMock(return_value=opened_trade)
+
+        alert = {
+            "ticker": "SPX",
+            "direction": "bullish",
+            "price": 6000.0,
+        }
+
+        with patch("core.trade_manager.log_info"):
+            result = await manager.process_trade_alert(alert)
+
+        assert result["action"] == "opened"
+
+        # Verify open_trade was called (not create_pending_trade)
+        manager.open_trade.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_applies_restrictions_during_backtest(
+        self,
+        base_config,
+        mock_db_pool,
+        mock_trade_repo,
+        mock_alert_repo,
+        mock_pricing_service,
+        mock_alert_service,
+        mock_monitoring_service,
+    ):
+        """Should apply restrictions uniformly during backtesting (same as live)."""
+        manager = create_trade_manager_with_mocks(
+            base_config,
+            mock_db_pool,
+            mock_trade_repo,
+            mock_alert_repo,
+            mock_pricing_service,
+            mock_alert_service,
+            mock_monitoring_service,
+        )
+
+        from services.alert_processing import TradeAlertProcessingResult
+
+        alert_id = uuid4()
+        confidence_id = uuid4()
+
+        # Mock alert service to return ready_to_trade
+        mock_alert_service.process_trade_alert.return_value = TradeAlertProcessingResult(
+            action="ready_to_trade",
+            alert_id=alert_id,
+            confidence_id=confidence_id,
+            qualified_confidence=80,
+            qualification_tags=["near_support"],
+            alert={"ticker": "SPX", "direction": "bullish", "price": 6000.0},
+        )
+
+        # Mock check_restrictions to return True (restrictions apply)
+        manager.check_restrictions = AsyncMock(return_value=True)
+
+        # Mock create_pending_trade
+        pending_trade = {"id": uuid4(), "status": "pending", "approval_required": True}
+        manager.create_pending_trade = AsyncMock(return_value=pending_trade)
+
+        alert = {
+            "ticker": "SPX",
+            "direction": "bullish",
+            "price": 6000.0,
+        }
+
+        # Create a mock historical context for backtesting
+        mock_historical_context = MagicMock(spec=HistoricalTimeContext)
+
+        with patch("core.trade_manager.log_info"):
+            result = await manager.process_trade_alert(
+                alert,
+                account_name="Backtest",
+                historical_context=mock_historical_context,
+            )
+
+        # Restrictions should apply even during backtest - creates approval_required pending order
+        assert result["action"] == "approval_required"
+        manager.check_restrictions.assert_called_once()

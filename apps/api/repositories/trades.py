@@ -30,7 +30,7 @@ class TradeRepository(BaseRepository):
 
     async def get_open_trades(self) -> List[dict]:
         """
-        Get all open trades with confidence data.
+        Get open trades with confidence data.
 
         Returns:
             List of open trade dicts with confidence info
@@ -50,7 +50,7 @@ class TradeRepository(BaseRepository):
 
     async def get_pending_trades(self) -> List[dict]:
         """
-        Get all pending limit orders with confidence data.
+        Get pending limit orders with confidence data.
 
         Returns:
             List of pending trade dicts
@@ -658,7 +658,7 @@ class TradeRepository(BaseRepository):
                 status, entry_price_mode, limit_price,
                 trading_account, target_mode, breakeven_mode,
                 spx_profit_target, spx_stop_loss, spx_breakeven_price,
-                profit_target_pct, stop_loss_pct
+                profit_target_pct, stop_loss_pct, approval_required
             ) VALUES (
                 $1, $2, $3,
                 $4, $5, $6,
@@ -666,7 +666,7 @@ class TradeRepository(BaseRepository):
                 'pending', $10, $11,
                 $12, $13, $14,
                 $15, $16, $17,
-                NULL, NULL
+                NULL, NULL, $18
             ) RETURNING id
         """,
             trade_data.get("trade_alert_confidence_id"),
@@ -686,6 +686,7 @@ class TradeRepository(BaseRepository):
             trade_data.get("spx_profit_target"),
             trade_data.get("spx_stop_loss"),
             trade_data.get("spx_breakeven_price"),
+            trade_data.get("approval_required", False),
         )
 
         # Fetch the created pending trade

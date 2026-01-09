@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict qsw8NX5z03H68uEsdw8oVeaJs5p2Tn4qPzowQ09FRdHZ21ayf40Zp1fzJcVZd5T
+\restrict AA5H0BLaGzblO8vGE2dIcII2nLfkxQPkkzZ3GbRwQLp4rOklXekF0rjCt8yCz4S
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -585,6 +585,7 @@ CREATE TABLE public.trades (
     instrument_type character varying(20) DEFAULT 'option'::character varying NOT NULL,
     contract_multiplier integer DEFAULT 100,
     backtest_run_id uuid,
+    approval_required boolean DEFAULT false NOT NULL,
     CONSTRAINT check_breakeven_mode CHECK (((breakeven_mode)::text = ANY ((ARRAY['option_pct'::character varying, 'spx_price'::character varying])::text[]))),
     CONSTRAINT check_instrument_type CHECK (((instrument_type)::text = ANY ((ARRAY['option'::character varying, 'stock'::character varying, 'future'::character varying])::text[]))),
     CONSTRAINT check_option_fields_for_options CHECK (((((instrument_type)::text = 'option'::text) AND ((status)::text <> 'pending'::text) AND ((exit_reason)::text IS DISTINCT FROM 'cancelled'::text) AND (option_type IS NOT NULL) AND (strike IS NOT NULL) AND (entry_option_price IS NOT NULL)) OR ((instrument_type)::text <> 'option'::text) OR ((status)::text = 'pending'::text) OR ((exit_reason)::text = 'cancelled'::text))),
@@ -971,6 +972,13 @@ COMMENT ON COLUMN public.trades.contract_multiplier IS '[Setup] Contract multipl
 --
 
 COMMENT ON COLUMN public.trades.backtest_run_id IS 'Reference to backtest run that generated this trade (NULL for live trades)';
+
+
+--
+-- Name: COLUMN trades.approval_required; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.approval_required IS 'True when pending order was created due to profile auto-trade restrictions';
 
 
 --
@@ -1631,5 +1639,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict qsw8NX5z03H68uEsdw8oVeaJs5p2Tn4qPzowQ09FRdHZ21ayf40Zp1fzJcVZd5T
+\unrestrict AA5H0BLaGzblO8vGE2dIcII2nLfkxQPkkzZ3GbRwQLp4rOklXekF0rjCt8yCz4S
 

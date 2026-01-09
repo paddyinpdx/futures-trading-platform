@@ -1,12 +1,14 @@
 import { useState } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { DirectionBadge } from './DirectionBadge'
 import { formatPrice } from '@/lib/utils'
 import type { PendingOrder } from '@/stores/usePositionsStore'
 import { api } from '@/api/client'
 import { Pencil } from 'lucide-react'
+import { cn } from '@/lib/utils'
 
 interface PendingOrderCardProps {
   order: PendingOrder
@@ -39,12 +41,26 @@ export function PendingOrderCard({ order, onCancel, onEdit }: PendingOrderCardPr
   }
 
   return (
-    <Card className="border-dashed border-yellow-500/50 bg-yellow-500/5">
+    <Card className={cn(
+      "border-dashed bg-yellow-500/5",
+      order.approval_required
+        ? "border-red-500 border-2"
+        : "border-yellow-500/50"
+    )}>
       <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
         <div className="flex flex-col gap-1">
           <CardTitle className="text-sm font-medium flex items-center gap-2">
             <span className="text-yellow-500">PENDING</span>
-            <span>{order.ticker} {order.option_type?.toUpperCase()}</span>
+            <span>{order.ticker}</span>
+            <span className={cn(
+              "font-bold",
+              order.option_type?.toLowerCase() === 'call' ? "text-green-500" : "text-red-500"
+            )}>
+              {order.option_type?.toUpperCase()}
+            </span>
+            {order.approval_required && (
+              <Badge className="bg-red-600 text-white text-xs">Approval Required</Badge>
+            )}
           </CardTitle>
           <div className="text-xs text-muted-foreground">
             Created {entryTime}

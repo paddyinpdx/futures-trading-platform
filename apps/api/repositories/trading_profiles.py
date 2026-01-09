@@ -97,7 +97,7 @@ class TradingProfileRepository(BaseRepository):
     ) -> Optional[dict]:
         """
         Update a profile's settings and/or description.
-        System profiles cannot be updated.
+        All profiles can be updated, including DEFAULT.
 
         Args:
             name: Profile name to update
@@ -105,14 +105,14 @@ class TradingProfileRepository(BaseRepository):
             description: New description (None to leave unchanged)
 
         Returns:
-            Updated profile or None if not found or is_system
+            Updated profile or None if not found
         """
         # Build dynamic update based on what's provided
         if description is not None:
             query = """
                 UPDATE trading_profiles
                 SET settings = $2, description = $3
-                WHERE LOWER(name) = LOWER($1) AND is_system = false
+                WHERE LOWER(name) = LOWER($1)
                 RETURNING name, settings, is_active, is_system, description,
                           created_at, updated_at
             """
@@ -121,7 +121,7 @@ class TradingProfileRepository(BaseRepository):
             query = """
                 UPDATE trading_profiles
                 SET settings = $2
-                WHERE LOWER(name) = LOWER($1) AND is_system = false
+                WHERE LOWER(name) = LOWER($1)
                 RETURNING name, settings, is_active, is_system, description,
                           created_at, updated_at
             """
@@ -131,15 +131,15 @@ class TradingProfileRepository(BaseRepository):
     async def delete(self, name: str) -> bool:
         """
         Delete a profile by name.
-        System profiles and the active profile cannot be deleted.
+        The active profile cannot be deleted (checked at repository level).
+        DEFAULT profile check is done at API layer.
 
         Returns:
-            True if deleted, False if not found or cannot delete
+            True if deleted, False if not found or is active
         """
         query = """
             DELETE FROM trading_profiles
             WHERE LOWER(name) = LOWER($1)
-              AND is_system = false
               AND is_active = false
             RETURNING name
         """

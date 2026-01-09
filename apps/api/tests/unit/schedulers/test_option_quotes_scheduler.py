@@ -55,7 +55,11 @@ class TestMarketCloseDetection:
 
 
 class TestPendingOrderCancellation:
-    """Tests for pending order cancellation at market close."""
+    """Tests for pending order cancellation at market close.
+
+    Only manually-created limit orders (approval_required=FALSE or NULL) are cancelled.
+    Approval-required pending orders from restrictions are preserved.
+    """
 
     @pytest.fixture
     def mock_db_pool(self):
@@ -64,9 +68,9 @@ class TestPendingOrderCancellation:
         return pool
 
     @pytest.mark.asyncio
-    async def test_cancels_all_pending_orders(self, mock_db_pool):
-        """Should cancel all pending orders when market closes."""
-        # Setup mock pending orders
+    async def test_cancels_only_non_approval_required_orders(self, mock_db_pool):
+        """Should only cancel pending orders that are NOT approval_required."""
+        # Setup mock pending orders - only non-approval-required ones
         pending_orders = [
             {"id": uuid4(), "direction": "bullish", "limit_price": Decimal("6920.00")},
             {"id": uuid4(), "direction": "bearish", "limit_price": Decimal("6940.00")},
@@ -74,9 +78,10 @@ class TestPendingOrderCancellation:
         mock_db_pool.fetch = AsyncMock(return_value=pending_orders)
         mock_db_pool.execute = AsyncMock()
 
-        # Simulate the cancellation logic from the scheduler
+        # Simulate the cancellation logic from the scheduler (updated query)
         pending = await mock_db_pool.fetch(
-            "SELECT id, direction, limit_price FROM trades WHERE status = 'pending'"
+            """SELECT id, direction, limit_price FROM trades
+               WHERE status = 'pending' AND (approval_required IS NULL OR approval_required = FALSE)"""
         )
         for order in pending:
             await mock_db_pool.execute(
@@ -84,8 +89,29 @@ class TestPendingOrderCancellation:
                 order["id"],
             )
 
-        # Verify all orders were updated
+        # Verify only the non-approval-required orders were updated
         assert mock_db_pool.execute.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_preserves_approval_required_orders(self, mock_db_pool):
+        """Should NOT cancel approval_required pending orders (from restrictions)."""
+        # The query excludes approval_required=TRUE orders, so they won't be returned
+        # If db returns empty (all orders are approval_required), nothing should be cancelled
+        mock_db_pool.fetch = AsyncMock(return_value=[])
+        mock_db_pool.execute = AsyncMock()
+
+        pending = await mock_db_pool.fetch(
+            """SELECT id, direction, limit_price FROM trades
+               WHERE status = 'pending' AND (approval_required IS NULL OR approval_required = FALSE)"""
+        )
+        for order in pending:
+            await mock_db_pool.execute(
+                "UPDATE trades SET status = 'closed', exit_reason = 'cancelled', closed_at = NOW() WHERE id = $1",
+                order["id"],
+            )
+
+        # No execute calls - all orders were approval_required
+        assert mock_db_pool.execute.call_count == 0
 
     @pytest.mark.asyncio
     async def test_handles_no_pending_orders(self, mock_db_pool):
@@ -94,7 +120,8 @@ class TestPendingOrderCancellation:
         mock_db_pool.execute = AsyncMock()
 
         pending = await mock_db_pool.fetch(
-            "SELECT id, direction, limit_price FROM trades WHERE status = 'pending'"
+            """SELECT id, direction, limit_price FROM trades
+               WHERE status = 'pending' AND (approval_required IS NULL OR approval_required = FALSE)"""
         )
         for order in pending:
             await mock_db_pool.execute(
@@ -114,7 +141,8 @@ class TestPendingOrderCancellation:
         cancelled_count = 0
         try:
             pending = await mock_db_pool.fetch(
-                "SELECT id, direction, limit_price FROM trades WHERE status = 'pending'"
+                """SELECT id, direction, limit_price FROM trades
+                   WHERE status = 'pending' AND (approval_required IS NULL OR approval_required = FALSE)"""
             )
             for order in pending:
                 await mock_db_pool.execute(

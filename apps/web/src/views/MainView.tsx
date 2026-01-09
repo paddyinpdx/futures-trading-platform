@@ -64,7 +64,7 @@ function isMarketOpen(): boolean {
 }
 
 export function MainView() {
-  const { activeTab, setActiveTab, requireApproval, setRequireApproval, globalDate } = useSystemStore()
+  const { activeTab, setActiveTab, activeProfileName, hasRestrictions, setActiveProfile, globalDate } = useSystemStore()
   const { summary } = usePositionsStore()
   const { getTodayAlertsCount } = useAlertsStore()
   const [showManualTrade, setShowManualTrade] = useState(false)
@@ -74,14 +74,16 @@ export function MainView() {
   const todayAlertsCount = getTodayAlertsCount()
   const dateTitle = formatDateForTitle(globalDate)
 
-  // Fetch initial require approval state
+  // Fetch active profile on mount
   useEffect(() => {
-    api.getRequireApproval().then((data) => {
-      setRequireApproval(data.require_approval)
+    api.getActiveProfile().then((profile) => {
+      const restrictions = profile.settings?.management?.restrictions || []
+      setActiveProfile(profile.name, restrictions.length > 0)
     }).catch((err) => {
-      console.error('Failed to fetch require approval setting:', err)
+      console.error('Failed to fetch active profile:', err)
+      setActiveProfile(null, false)
     })
-  }, [setRequireApproval])
+  }, [setActiveProfile])
 
   // Update market status every minute
   useEffect(() => {
@@ -91,15 +93,6 @@ export function MainView() {
 
     return () => clearInterval(interval)
   }, [])
-
-  const handleRequireApprovalChange = async (checked: boolean) => {
-    try {
-      const result = await api.setRequireApproval(checked)
-      setRequireApproval(result.require_approval)
-    } catch (err) {
-      console.error('Failed to update require approval setting:', err)
-    }
-  }
 
   const handleEditPendingOrder = (order: any) => {
     setEditingOrder({
@@ -127,7 +120,7 @@ export function MainView() {
       {/* Tab Navigation Row */}
       <div className="flex items-start justify-between gap-4 mb-6">
         {/* Left side: Tab groups */}
-        <div className="flex items-end gap-4">
+        <div className="flex items-stretch gap-4">
           {/* Group 1: Dashboard */}
           <Tabs className="w-auto self-start mt-2">
             <TabsList className="bg-green-900/40 border border-green-500/30">
@@ -137,7 +130,7 @@ export function MainView() {
                 className={activeTab === 'dashboard' ? 'bg-green-600 text-white' : ''}
               >
                 Dashboard
-                {summary && summary.open_count > 0 && (
+                {summary && summary.open_count > 0 && activeTab !== 'dashboard' && (
                   <Badge variant="default" className="ml-2">
                     {summary.open_count}
                   </Badge>
@@ -162,7 +155,7 @@ export function MainView() {
                   onClick={() => setActiveTab('alerts')}
                 >
                   Alerts
-                  {todayAlertsCount > 0 && dateTitle === 'Today' && (
+                  {todayAlertsCount > 0 && dateTitle === 'Today' && activeTab !== 'alerts' && (
                     <Badge className="ml-2 bg-red-600 text-white hover:bg-red-700">
                       {todayAlertsCount}
                     </Badge>
@@ -199,44 +192,53 @@ export function MainView() {
             </div>
           </div>
 
-          {/* Group 3: Tools (own date handling) */}
-          <Tabs className="w-auto self-start mt-2">
-            <TabsList>
-              <TabsTrigger
-                active={activeTab === 'profiles'}
-                onClick={() => setActiveTab('profiles')}
-              >
-                Profiles
-              </TabsTrigger>
-              <TabsTrigger
-                active={activeTab === 'backtest'}
-                onClick={() => setActiveTab('backtest')}
-              >
-                Backtester
-              </TabsTrigger>
-              <TabsTrigger
-                active={activeTab === 'history'}
-                onClick={() => setActiveTab('history')}
-              >
-                Backtest History
-              </TabsTrigger>
-              <TabsTrigger
-                active={activeTab === 'reports'}
-                onClick={() => setActiveTab('reports')}
-              >
-                Reports
-              </TabsTrigger>
-              <TabsTrigger
-                active={activeTab === 'simulator'}
-                onClick={() => setActiveTab('simulator')}
-              >
-                Simulator
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
+          {/* Group 3: Tools (own date handling) with active profile display */}
+          <div className="border border-border/50 rounded-lg p-2 bg-card/30">
+            <Tabs className="w-auto">
+              <TabsList>
+                <TabsTrigger
+                  active={activeTab === 'profiles'}
+                  onClick={() => setActiveTab('profiles')}
+                >
+                  Profiles
+                </TabsTrigger>
+                <TabsTrigger
+                  active={activeTab === 'backtest'}
+                  onClick={() => setActiveTab('backtest')}
+                >
+                  Backtester
+                </TabsTrigger>
+                <TabsTrigger
+                  active={activeTab === 'history'}
+                  onClick={() => setActiveTab('history')}
+                >
+                  Backtest History
+                </TabsTrigger>
+                <TabsTrigger
+                  active={activeTab === 'reports'}
+                  onClick={() => setActiveTab('reports')}
+                >
+                  Reports
+                </TabsTrigger>
+                <TabsTrigger
+                  active={activeTab === 'simulator'}
+                  onClick={() => setActiveTab('simulator')}
+                >
+                  Simulator
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+            <div className="mt-[15px] ml-[5px] flex items-center gap-2 text-sm">
+              <span className="text-muted-foreground">Active Profile:</span>
+              <span className="font-medium">{activeProfileName || 'None'}</span>
+              {hasRestrictions && (
+                <span className="text-red-500 font-medium">Auto-trading restrictions in place.</span>
+              )}
+            </div>
+          </div>
         </div>
 
-        {/* Right side: Open Position button and approval checkbox */}
+        {/* Right side: Open Position button */}
         <div className="flex flex-col items-center gap-2 shrink-0">
           <Button
             onClick={() => setShowManualTrade(true)}
@@ -246,17 +248,6 @@ export function MainView() {
           >
             Open Position
           </Button>
-          <label className="flex items-center gap-2 cursor-pointer text-sm">
-            <input
-              type="checkbox"
-              checked={requireApproval}
-              onChange={(e) => handleRequireApprovalChange(e.target.checked)}
-              className="w-4 h-4 rounded border-border accent-amber-500"
-            />
-            <span className={requireApproval ? 'text-amber-500 font-medium' : 'text-muted-foreground'}>
-              Require Approval
-            </span>
-          </label>
         </div>
       </div>
 

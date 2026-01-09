@@ -18,6 +18,8 @@ export interface PendingOrder {
   spx_stop_loss?: number
   breakeven_mode?: string
   spx_breakeven_price?: number
+  is_live?: boolean
+  approval_required?: boolean
 }
 
 interface PositionsStore {

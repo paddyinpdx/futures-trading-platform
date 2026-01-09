@@ -1,5 +1,13 @@
 // Trading Profile Types
 
+export interface RestrictionCriterion {
+  id: string                                    // UUID for UI key
+  type: 'price' | 'time'
+  operator: 'above' | 'below' | 'after' | 'before'
+  ticker?: string                              // For price type: 'SPX', 'MES1', 'MNQ1'
+  value: number | string                       // Price number or time string "HH:MM" in PT
+}
+
 export interface TradingProfileSettings {
   qualification: {
     min_confidence: number
@@ -66,6 +74,7 @@ export interface TradingProfileSettings {
       minutes_before_close?: number
       min_itm_points?: number
     }
+    restrictions?: RestrictionCriterion[]
   }
 }
 

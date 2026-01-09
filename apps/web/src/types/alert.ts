@@ -14,5 +14,6 @@ export interface Alert {
   qualified_score?: number | null
   qualification_details?: any | null
   has_trade?: boolean
+  trade_approval_required?: boolean  // True when trade was created with restrictions
   indicator_version?: string | null
 }

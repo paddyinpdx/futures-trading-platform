@@ -17,8 +17,13 @@ from repositories.trades import TradeRepository
 
 @pytest.fixture
 async def db_with_trades(db):
-    """Database connection with sample trade data."""
-    # Insert sample open trades
+    """Database connection with sample trade data.
+
+    All trades in this fixture have live=TRUE because they simulate real
+    dashboard data (production trades). The dashboard queries now filter
+    by live=TRUE by default to exclude simulated/backtest trades.
+    """
+    # Insert sample open trades (live=TRUE for dashboard visibility)
     trade1_id = uuid4()
     trade2_id = uuid4()
     await db.execute(
@@ -26,10 +31,10 @@ async def db_with_trades(db):
         INSERT INTO trades (
             id, ticker, trading_account, direction, option_type, strike,
             entry_price, entry_option_price, status, opened_at,
-            profit_target_pct, stop_loss_pct
+            profit_target_pct, stop_loss_pct, live
         )
         VALUES ($1, 'SPX', 'Test', 'bullish', 'call', 6000.00,
-                5995.00, 3.50, 'open', NOW(), 50.0, 30.0)
+                5995.00, 3.50, 'open', NOW(), 50.0, 30.0, TRUE)
     """,
         trade1_id,
     )
@@ -38,29 +43,30 @@ async def db_with_trades(db):
         INSERT INTO trades (
             id, ticker, trading_account, direction, option_type, strike,
             entry_price, entry_option_price, status, opened_at,
-            profit_target_pct, stop_loss_pct
+            profit_target_pct, stop_loss_pct, live
         )
         VALUES ($1, 'SPX', 'Test', 'bearish', 'put', 6050.00,
-                6055.00, 2.80, 'open', NOW() - INTERVAL '1 hour', 50.0, 30.0)
+                6055.00, 2.80, 'open', NOW() - INTERVAL '1 hour', 50.0, 30.0, TRUE)
     """,
         trade2_id,
     )
 
-    # Insert a pending trade
+    # Insert a pending trade (live=TRUE for dashboard visibility)
     pending_id = uuid4()
     await db.execute(
         """
         INSERT INTO trades (
             id, ticker, trading_account, direction, option_type, strike,
-            entry_price, entry_option_price, status, opened_at, limit_price
+            entry_price, entry_option_price, status, opened_at, limit_price, live
         )
         VALUES ($1, 'SPX', 'Test', 'bullish', 'call', 6010.00,
-                6008.00, 2.50, 'pending', NOW(), 6008.00)
+                6008.00, 2.50, 'pending', NOW(), 6008.00, TRUE)
     """,
         pending_id,
     )
 
-    # Insert closed trades - use explicit today timestamps to avoid midnight boundary issues
+    # Insert closed trades (live=TRUE for dashboard visibility)
+    # Use explicit today timestamps to avoid midnight boundary issues
     today_start = datetime.now(pytz.UTC).replace(hour=0, minute=0, second=0, microsecond=0)
     closed1_id = uuid4()
     closed2_id = uuid4()
@@ -69,11 +75,11 @@ async def db_with_trades(db):
         INSERT INTO trades (
             id, ticker, trading_account, direction, option_type, strike,
             entry_price, entry_option_price, exit_price, exit_option_price,
-            status, opened_at, closed_at, option_pnl_pct, option_pnl_dollars, exit_reason
+            status, opened_at, closed_at, option_pnl_pct, option_pnl_dollars, exit_reason, live
         )
         VALUES ($1, 'SPX', 'Test', 'bullish', 'call', 5980.00,
                 5975.00, 3.00, 6010.00, 4.50,
-                'closed', $2, $3, 50.0, 150.0, 'target')
+                'closed', $2, $3, 50.0, 150.0, 'target', TRUE)
     """,
         closed1_id,
         today_start + timedelta(hours=8),  # opened at 8am UTC today
@@ -84,11 +90,11 @@ async def db_with_trades(db):
         INSERT INTO trades (
             id, ticker, trading_account, direction, option_type, strike,
             entry_price, entry_option_price, exit_price, exit_option_price,
-            status, opened_at, closed_at, option_pnl_pct, option_pnl_dollars, exit_reason
+            status, opened_at, closed_at, option_pnl_pct, option_pnl_dollars, exit_reason, live
         )
         VALUES ($1, 'SPX', 'Test', 'bearish', 'put', 6020.00,
                 6025.00, 2.50, 6000.00, 1.50,
-                'closed', $2, $3, -40.0, -100.0, 'stop')
+                'closed', $2, $3, -40.0, -100.0, 'stop', TRUE)
     """,
         closed2_id,
         today_start + timedelta(hours=9),  # opened at 9am UTC today

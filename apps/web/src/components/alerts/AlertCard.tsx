@@ -253,9 +253,15 @@ export function AlertCard({ alert }: AlertCardProps) {
 
       {/* Trade Badge */}
       {alert.has_trade && (
-        <span className="px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 text-xs font-bold whitespace-nowrap">
-          ✓ Trade
-        </span>
+        alert.trade_approval_required ? (
+          <span className="px-2.5 py-1 rounded-full bg-orange-500/20 text-orange-600 dark:text-orange-400 border border-orange-500/30 text-xs font-bold whitespace-nowrap">
+            ! Pending trade
+          </span>
+        ) : (
+          <span className="px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 text-xs font-bold whitespace-nowrap">
+            ✓ Trade
+          </span>
+        )
       )}
 
       {/* Price Badge */}

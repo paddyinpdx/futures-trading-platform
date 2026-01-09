@@ -100,17 +100,12 @@ async def update_profile(
     """
     Update a trading profile's settings and/or description.
 
-    System profiles (like DEFAULT) cannot be updated.
+    All profiles can be updated, including DEFAULT.
     """
-    # Check if profile exists and is not a system profile
+    # Check if profile exists
     existing = await repos.trading_profiles.get_by_name(name)
     if not existing:
         raise HTTPException(status_code=404, detail=f"Profile '{name}' not found")
-    if existing["is_system"]:
-        raise HTTPException(
-            status_code=403,
-            detail=f"System profile '{name}' cannot be modified",
-        )
 
     profile = await repos.trading_profiles.update(
         name=name,
@@ -125,15 +120,15 @@ async def delete_profile(name: str, repos: Repositories = Depends(get_repositori
     """
     Delete a trading profile.
 
-    System profiles and the currently active profile cannot be deleted.
+    The DEFAULT profile and the currently active profile cannot be deleted.
     """
     existing = await repos.trading_profiles.get_by_name(name)
     if not existing:
         raise HTTPException(status_code=404, detail=f"Profile '{name}' not found")
-    if existing["is_system"]:
+    if existing["name"].upper() == "DEFAULT":
         raise HTTPException(
             status_code=403,
-            detail=f"System profile '{name}' cannot be deleted",
+            detail="The DEFAULT profile cannot be deleted",
         )
     if existing["is_active"]:
         raise HTTPException(

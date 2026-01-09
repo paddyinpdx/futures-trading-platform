@@ -565,3 +565,191 @@ class TestCheckGapFill:
         filled = await repo.check_gap_fill("SPX", 6000.00)
 
         assert len(filled) == 0
+
+
+# =========================================================================
+# Trade Approval Required Tests
+# =========================================================================
+
+
+class TestTradeApprovalRequired:
+    """Tests for trade_approval_required field in get_trade_alerts."""
+
+    @pytest.mark.asyncio
+    async def test_returns_approval_required_true_when_pending_trade_requires_approval(self, db):
+        """Should return trade_approval_required=True when linked pending trade has approval_required=True."""
+        repo = AlertRepository(db)
+
+        # Create a trade alert
+        alert_id = await repo.store_trade_alert(
+            {
+                "ticker": "SPX",
+                "source": "REV",
+                "direction": "bullish",
+                "price": 6000.00,
+                "message": "Bullish signal with restriction",
+            }
+        )
+
+        # Create confidence record
+        conf_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score, qualification_details, created_at)
+            VALUES ($1, $2, 75, 80, '{"action": "trade"}'::jsonb, NOW())
+        """,
+            conf_id,
+            alert_id,
+        )
+
+        # Create pending trade with approval_required=True
+        trade_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trades (id, ticker, direction, status, entry_price, stop_loss_pct,
+                              profit_target_pct, trade_alert_confidence_id,
+                              approval_required, trading_account)
+            VALUES ($1, 'SPX', 'bullish', 'pending', 6000.00, 30, 50, $2, TRUE, 'test')
+        """,
+            trade_id,
+            conf_id,
+        )
+
+        # Get trade alerts
+        alerts = await repo.get_trade_alerts()
+
+        # Find our alert
+        alert = next((a for a in alerts if a["id"] == alert_id), None)
+        assert alert is not None
+        assert alert["trade_approval_required"] is True
+
+    @pytest.mark.asyncio
+    async def test_returns_approval_required_false_when_pending_trade_no_approval(self, db):
+        """Should return trade_approval_required=False when linked pending trade has approval_required=False."""
+        repo = AlertRepository(db)
+
+        # Create a trade alert
+        alert_id = await repo.store_trade_alert(
+            {
+                "ticker": "SPX",
+                "source": "REV",
+                "direction": "bullish",
+                "price": 6000.00,
+                "message": "Normal bullish signal",
+            }
+        )
+
+        # Create confidence record
+        conf_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score, qualification_details, created_at)
+            VALUES ($1, $2, 75, 80, '{"action": "trade"}'::jsonb, NOW())
+        """,
+            conf_id,
+            alert_id,
+        )
+
+        # Create pending trade with approval_required=False (default)
+        trade_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trades (id, ticker, direction, status, entry_price, stop_loss_pct,
+                              profit_target_pct, trade_alert_confidence_id,
+                              approval_required, trading_account)
+            VALUES ($1, 'SPX', 'bullish', 'pending', 6000.00, 30, 50, $2, FALSE, 'test')
+        """,
+            trade_id,
+            conf_id,
+        )
+
+        # Get trade alerts
+        alerts = await repo.get_trade_alerts()
+
+        # Find our alert
+        alert = next((a for a in alerts if a["id"] == alert_id), None)
+        assert alert is not None
+        assert alert["trade_approval_required"] is False
+
+    @pytest.mark.asyncio
+    async def test_returns_approval_required_none_when_no_pending_trade(self, db):
+        """Should return trade_approval_required=None when no pending trade exists."""
+        repo = AlertRepository(db)
+
+        # Create a trade alert
+        alert_id = await repo.store_trade_alert(
+            {
+                "ticker": "SPX",
+                "source": "REV",
+                "direction": "bullish",
+                "price": 6000.00,
+                "message": "Signal with no trade",
+            }
+        )
+
+        # Create confidence record but NO trade
+        conf_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score, qualification_details, created_at)
+            VALUES ($1, $2, 50, 40, '{"action": "skip", "reason": "Low confidence"}'::jsonb, NOW())
+        """,
+            conf_id,
+            alert_id,
+        )
+
+        # Get trade alerts
+        alerts = await repo.get_trade_alerts()
+
+        # Find our alert - trade_approval_required is False when no pending trade
+        alert = next((a for a in alerts if a["id"] == alert_id), None)
+        assert alert is not None
+        assert alert["trade_approval_required"] is False
+
+    @pytest.mark.asyncio
+    async def test_approval_required_not_returned_for_open_trades(self, db):
+        """Should not return approval_required for open trades (only pending)."""
+        repo = AlertRepository(db)
+
+        # Create a trade alert
+        alert_id = await repo.store_trade_alert(
+            {
+                "ticker": "SPX",
+                "source": "REV",
+                "direction": "bullish",
+                "price": 6000.00,
+                "message": "Signal with open trade",
+            }
+        )
+
+        # Create confidence record
+        conf_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score, qualification_details, created_at)
+            VALUES ($1, $2, 75, 80, '{"action": "trade"}'::jsonb, NOW())
+        """,
+            conf_id,
+            alert_id,
+        )
+
+        # Create OPEN trade (not pending) with approval_required=True
+        trade_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trades (id, ticker, direction, status, entry_price, stop_loss_pct,
+                              profit_target_pct, trade_alert_confidence_id,
+                              approval_required, trading_account)
+            VALUES ($1, 'SPX', 'bullish', 'open', 6000.00, 30, 50, $2, TRUE, 'test')
+        """,
+            trade_id,
+            conf_id,
+        )
+
+        # Get trade alerts
+        alerts = await repo.get_trade_alerts()
+
+        # Find our alert - trade_approval_required is False because trade is 'open' not 'pending'
+        alert = next((a for a in alerts if a["id"] == alert_id), None)
+        assert alert is not None
+        assert alert["trade_approval_required"] is False

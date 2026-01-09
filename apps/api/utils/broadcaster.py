@@ -360,10 +360,79 @@ async def broadcast_positions_snapshot(db_pool, trading_engine) -> None:
                 }
             )
 
+        # Get closed positions from today
+        today_start = datetime.now(trading_engine.tz).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        closed_trades_raw = await db_pool.fetch(
+            """
+            SELECT id, opened_at, closed_at, ticker, direction, option_type, strike,
+                   entry_price, entry_option_price, exit_option_price, option_pnl_pct,
+                   option_pnl_dollars, exit_reason, trading_account, tags, manual,
+                   raw_score, qualified_score, qualification_details
+            FROM trades
+            WHERE status = 'closed' AND closed_at >= $1
+            ORDER BY opened_at ASC
+            """,
+            today_start,
+        )
+
+        closed_positions = []
+        closed_pnl_total = 0.0
+        for trade in closed_trades_raw:
+            pnl_dollars = float(trade["option_pnl_dollars"] or 0)
+            closed_pnl_total += pnl_dollars
+            closed_positions.append(
+                {
+                    "id": str(trade["id"]),
+                    "opened_at": trade["opened_at"].isoformat(),
+                    "closed_at": trade["closed_at"].isoformat() if trade["closed_at"] else None,
+                    "ticker": trade.get("ticker", "SPX"),
+                    "trading_account": trade["trading_account"],
+                    "direction": trade.get("direction", "bullish"),
+                    "option_type": trade["option_type"],
+                    "strike": float(trade["strike"]) if trade.get("strike") else 0,
+                    "entry_price": float(trade["entry_price"]) if trade.get("entry_price") else 0,
+                    "entry_option_price": float(trade["entry_option_price"])
+                    if trade.get("entry_option_price")
+                    else 0,
+                    "exit_option_price": float(trade["exit_option_price"])
+                    if trade.get("exit_option_price")
+                    else 0,
+                    "pnl_pct": round(float(trade["option_pnl_pct"] or 0)),
+                    "pnl_dollars": round(pnl_dollars, 2),
+                    "exit_reason": trade.get("exit_reason"),
+                    "tags": format_tags(trade.get("tags")),
+                    "manual": trade.get("manual", False),
+                    "raw_confidence": int(trade.get("raw_score"))
+                    if trade.get("raw_score") is not None
+                    else None,
+                    "qualified_confidence": int(trade.get("qualified_score"))
+                    if trade.get("qualified_score") is not None
+                    else None,
+                    "qualification_details": trade.get("qualification_details"),
+                }
+            )
+
+        # Calculate summary
+        open_pnl_total = sum(pos["pnl_dollars"] for pos in open_positions)
+        breakeven_count = sum(1 for pos in open_positions if pos.get("breakeven_triggered"))
+        summary = {
+            "open_count": len(open_positions),
+            "closed_count": len(closed_positions),
+            "breakeven_count": breakeven_count,
+            "total_pnl_dollars": round(open_pnl_total + closed_pnl_total, 2),
+        }
+
         # Broadcast to all clients
         message = {
             "type": "positions_snapshot",
-            "data": {"open_positions": open_positions, "pending_orders": pending_orders},
+            "data": {
+                "open_positions": open_positions,
+                "closed_positions": closed_positions,
+                "pending_orders": pending_orders,
+                "summary": summary,
+            },
         }
         await _broadcast(message)
 

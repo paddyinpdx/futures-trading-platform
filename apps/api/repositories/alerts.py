@@ -48,6 +48,7 @@ class AlertRepository(BaseRepository):
 
         # Use DISTINCT ON to get only ONE confidence record per alert
         # Ordered by c.created_at ASC to get the FIRST (live) confidence, not backtest re-qualifications
+        # Use a subquery to check if ANY pending trade with approval_required exists for this alert
         query = f"""
             SELECT DISTINCT ON (a.id)
                 a.id,
@@ -63,7 +64,12 @@ class AlertRepository(BaseRepository):
                 c.raw_score,
                 c.qualified_score,
                 c.qualification_details,
-                c.qualification_trace
+                c.qualification_trace,
+                EXISTS (
+                    SELECT 1 FROM trades t2
+                    JOIN trade_alert_confidences c2 ON t2.trade_alert_confidence_id = c2.id
+                    WHERE c2.alert_id = a.id AND t2.status = 'pending' AND t2.approval_required = true
+                ) as trade_approval_required
             FROM trade_alerts a
             LEFT JOIN trade_alert_confidences c ON c.alert_id = a.id
             {where_clause}

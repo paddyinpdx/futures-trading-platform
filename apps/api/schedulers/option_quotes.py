@@ -57,13 +57,15 @@ async def option_quotes_scheduler(
             f"market_hours={is_market_hours}"
         )
 
-        # Detect market close transition and cancel pending orders
+        # Detect market close transition and cancel unfilled limit orders
+        # Only cancel manually-created pending orders, NOT approval-required ones from restrictions
         if was_market_hours and not is_market_hours and db_pool:
-            log_info("Market closed - cancelling any pending orders")
+            log_info("Market closed - cancelling unfilled limit orders")
             try:
-                # Get and cancel all pending orders
+                # Get pending orders that are NOT approval_required (manual limit orders only)
                 pending = await db_pool.fetch(
-                    "SELECT id, direction, limit_price FROM trades WHERE status = 'pending'"
+                    """SELECT id, direction, limit_price FROM trades
+                       WHERE status = 'pending' AND (approval_required IS NULL OR approval_required = FALSE)"""
                 )
                 for order in pending:
                     await db_pool.execute(
@@ -71,10 +73,10 @@ async def option_quotes_scheduler(
                         order["id"],
                     )
                     log_info(
-                        f"Cancelled pending {order['direction']} order at ${float(order['limit_price']):.2f}"
+                        f"Cancelled pending {order['direction']} limit order at ${float(order['limit_price']):.2f}"
                     )
                 if pending:
-                    log_info(f"Cancelled {len(pending)} pending order(s) at market close")
+                    log_info(f"Cancelled {len(pending)} unfilled limit order(s) at market close")
             except Exception as e:
                 log_error(f"Error cancelling pending orders at market close: {e}")
 

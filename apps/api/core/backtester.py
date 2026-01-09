@@ -75,9 +75,12 @@ BACKTEST_ACCOUNT = "Backtest"
 
 async def _cleanup_backtest_data(db_pool, backtest_date: date, tz) -> dict:
     """
-    Delete existing backtest data for a date before running a new backtest.
+    Delete existing simulated data for a date before running a new backtest.
 
-    This ensures clean state and prevents conflicts with previous backtest runs.
+    This cleans up ALL non-live (simulated) trades for the date, not just trades
+    from the Backtest account. This ensures any test/simulation data is cleared
+    before creating new backtest results.
+
     Cleans up: trades, confidences, and resets alert 'traded' flags.
 
     Args:
@@ -90,13 +93,14 @@ async def _cleanup_backtest_data(db_pool, backtest_date: date, tz) -> dict:
     """
     deleted = {"trades": 0, "confidences": 0, "alerts_reset": 0}
 
-    # Delete Backtest trades that either:
+    # Delete ALL non-live (simulated) trades that either:
     # 1. Have opened_at on the backtest date, OR
     # 2. Link to alerts on the backtest date (handles old trades with wrong opened_at)
+    # This includes Backtest account trades AND any other simulated trades (live=false)
     result = await db_pool.execute(
         """
         DELETE FROM trades
-        WHERE trading_account = $3
+        WHERE live = FALSE
           AND ticker = 'SPX'
           AND (
               DATE(opened_at AT TIME ZONE $1) = $2
@@ -110,12 +114,11 @@ async def _cleanup_backtest_data(db_pool, backtest_date: date, tz) -> dict:
         """,
         str(tz),
         backtest_date,
-        BACKTEST_ACCOUNT,
     )
     deleted["trades"] = int(result.split()[-1]) if result else 0
 
-    # Delete confidences that are ONLY linked to Backtest trades (or no trades at all)
-    # Don't delete confidences linked to live/other account trades
+    # Delete confidences that are NOT linked to any live trades
+    # (preserve confidences for live trades)
     result = await db_pool.execute(
         """
         DELETE FROM trade_alert_confidences
@@ -127,16 +130,15 @@ async def _cleanup_backtest_data(db_pool, backtest_date: date, tz) -> dict:
         AND NOT EXISTS (
             SELECT 1 FROM trades t
             WHERE t.trade_alert_confidence_id = trade_alert_confidences.id
-              AND t.trading_account != $3
+              AND t.live = TRUE
         )
         """,
         str(tz),
         backtest_date,
-        BACKTEST_ACCOUNT,
     )
     deleted["confidences"] = int(result.split()[-1]) if result else 0
 
-    # Reset 'traded' flag on alerts that don't have non-Backtest trades
+    # Reset 'traded' flag on alerts that don't have live trades
     # (alerts with live trades should stay marked as traded)
     result = await db_pool.execute(
         """
@@ -149,12 +151,11 @@ async def _cleanup_backtest_data(db_pool, backtest_date: date, tz) -> dict:
               SELECT 1 FROM trade_alert_confidences c
               JOIN trades t ON t.trade_alert_confidence_id = c.id
               WHERE c.alert_id = trade_alerts.id
-                AND t.trading_account != $3
+                AND t.live = TRUE
           )
         """,
         str(tz),
         backtest_date,
-        BACKTEST_ACCOUNT,
     )
     deleted["alerts_reset"] = int(result.split()[-1]) if result else 0
 
@@ -820,7 +821,6 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
         qualification_info = process_result.get("qualification", {})
         action = process_result.get("action", "skip")
         reason = process_result.get("reason")
-        confidence_id = process_result.get("confidence_id")
         original_confidence = qualification_info.get("original_confidence", raw_confidence)
 
         # Record qualification result for analysis
@@ -854,110 +854,36 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
             )
             continue
 
-        # Apply backtester-specific tag filters (not part of live trading config)
-        # Tag whitelist filter
-        tag_whitelist = params.get("tag_whitelist", [])
-        if tag_whitelist:
-            has_whitelisted_tag = any(tag in tag_whitelist for tag in qualification_tags)
-            if not has_whitelisted_tag:
-                skipped_alerts.append(
-                    {
-                        "time": signal_time.isoformat(),
-                        "direction": direction,
-                        "original_confidence": original_confidence,
-                        "qualified_confidence": qualified_confidence,
-                        "reason": "tag whitelist filter (no whitelisted tags)",
-                        "tags": qualification_tags,
-                    }
-                )
-                trade_log.append(
-                    f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - "
-                    f"tag whitelist filter (tags: {qualification_tags})"
-                )
-                continue
-
-        # Tag blacklist filter
-        tag_blacklist = params.get("tag_blacklist", [])
-        if tag_blacklist:
-            has_blacklisted_tag = any(tag in tag_blacklist for tag in qualification_tags)
-            if has_blacklisted_tag:
-                blacklisted_tags = [tag for tag in qualification_tags if tag in tag_blacklist]
-                skipped_alerts.append(
-                    {
-                        "time": signal_time.isoformat(),
-                        "direction": direction,
-                        "original_confidence": original_confidence,
-                        "qualified_confidence": qualified_confidence,
-                        "reason": f"tag blacklist filter ({', '.join(blacklisted_tags)})",
-                        "tags": qualification_tags,
-                    }
-                )
-                trade_log.append(
-                    f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - "
-                    f"tag blacklist filter ({', '.join(blacklisted_tags)})"
-                )
-                continue
-
-        # Check max open trades using public API
-        db_open_trades = await trading_engine.get_open_trades(
-            ticker="SPX", account_name=BACKTEST_ACCOUNT
-        )
-        if len(db_open_trades) >= max_open:
-            skipped_alerts.append(
-                {
-                    "time": signal_time.isoformat(),
-                    "direction": direction,
-                    "original_confidence": original_confidence,
-                    "qualified_confidence": qualified_confidence,
-                    "reason": f"max_open_trades ({max_open}) reached",
-                    "tags": qualification_tags,
-                }
-            )
-            trade_log.append(
-                f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - "
-                f"max open trades ({max_open}) reached"
-            )
-            continue
-
+        # ===================================================================
+        # TRADE/PENDING CREATED BY TRADEMANAGER
+        # process_trade_alert handles everything: qualification, restrictions,
+        # and opening trades or creating pending orders. We just log the result.
+        # The backtester is DUMB - it only checks if a trade was created.
+        # ===================================================================
         option_type = "call" if direction == "bullish" else "put"
+        trade_data = process_result.get("trade")
 
-        # NOTE: EMA exits are now handled by check_open_trades() on price events
-        # NOTE: Direction change closing is handled by TradeManager.open_trade()
-
-        # ===================================================================
-        # OPEN TRADE VIA TRADEMANAGER (per architectural principle)
-        # The confidence record was already stored by process_trade_alert
-        # ===================================================================
-        alert_dict = {
-            "ticker": "SPX",
-            "direction": direction,
-            "price": price,
-            "confidence": original_confidence,
-        }
-
-        try:
-            db_trade = await trading_engine.open_trade(
-                alert_id=alert_id,
-                alert=alert_dict,
-                confidence_id=confidence_id,
-                qualification_tags=qualification_tags,
-                account_name=BACKTEST_ACCOUNT,
-                ticker="SPX",
-                historical_context=historical_context,
-                backtest_run_id=params.get("backtest_run_id"),
-            )
-
-            strike = float(db_trade["strike"])
-            entry_option = float(db_trade["entry_option_price"])
+        if trade_data:
+            # A trade was created (open or pending) - log based on trade status
+            status = trade_data.get("status", "open")
+            if status == "pending":
+                limit_price = float(trade_data.get("limit_price", 0))
+                trade_log.append(
+                    f"{signal_time.strftime('%H:%M')} PENDING {direction.upper()} @ ${limit_price:.2f} "
+                    f"(conf: {original_confidence} -> {qualified_confidence})"
+                )
+            else:
+                strike = float(trade_data.get("strike", 0))
+                entry_option = float(trade_data.get("entry_option_price", 0))
+                trade_log.append(
+                    f"{signal_time.strftime('%H:%M')} OPEN {option_type.upper()} {strike} @ ${entry_option:.2f} "
+                    f"(conf: {original_confidence} -> {qualified_confidence}, tags: {qualification_tags})"
+                )
+        else:
+            # No trade created but not a skip - log for debugging
+            log_error(f"No trade created but action was not skip: {action}")
             trade_log.append(
-                f"{signal_time.strftime('%H:%M')} OPEN {option_type.upper()} {strike} @ ${entry_option:.2f} "
-                f"(conf: {original_confidence} -> {qualified_confidence}, tags: {qualification_tags})"
-            )
-
-        except Exception as e:
-            log_error(f"Failed to open trade via TradeManager: {e}")
-            trade_log.append(
-                f"{signal_time.strftime('%H:%M')} FAILED TO OPEN {option_type.upper()} - {e}"
+                f"{signal_time.strftime('%H:%M')} NO_TRADE {direction.upper()} - action: {action}"
             )
 
     # =======================================================================

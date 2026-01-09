@@ -20,6 +20,7 @@ from options.types import OptionQuote
 from repositories.alerts import AlertRepository
 from repositories.trades import TradeRepository
 from services.option_pricing import OptionPricingService
+from services.profile_config import get_profile_config_service
 from services.reporting import ReportingService
 from services.alert_processing import TradeAlertProcessingService
 from services.trade_monitoring import TradeMonitoringService
@@ -154,6 +155,85 @@ class TradeManager:
     def is_past_last_entry(self) -> bool:
         """Check if past last entry time (no new trades)."""
         return self._current_time() >= self.last_entry_time
+
+    async def check_restrictions(self) -> bool:
+        """
+        Check if any auto-trade restrictions are not met.
+
+        Evaluates profile restrictions against current prices and time.
+        If ANY restriction is not met, returns True (approval required).
+
+        Returns:
+            True if trade requires approval (restrictions not met)
+            False if auto-trading is allowed (all restrictions pass or no restrictions)
+        """
+        config_service = get_profile_config_service()
+        if not config_service:
+            return False
+
+        restrictions = config_service.get_restrictions()
+        if not restrictions:
+            return False
+
+        current_time_pt = self._now()
+
+        for restriction in restrictions:
+            restriction_type = restriction.get("type")
+            operator = restriction.get("operator")
+            value = restriction.get("value")
+
+            if restriction_type == "price":
+                # Price-based restriction
+                ticker = restriction.get("ticker", "SPX")
+
+                # Get current price from cache
+                current_price = None
+                if self.price_provider:
+                    current_price = self.price_provider.get_price(ticker)
+
+                if current_price is None:
+                    # Can't check restriction without price - default to requiring approval
+                    log_warning(f"Cannot check price restriction: no price for {ticker}")
+                    return True
+
+                threshold = float(value)
+                if operator == "above" and current_price <= threshold:
+                    log_info(
+                        f"Restriction triggered: {ticker} ${current_price:.2f} must be "
+                        f"above ${threshold:.2f} for auto-trading"
+                    )
+                    return True
+                elif operator == "below" and current_price >= threshold:
+                    log_info(
+                        f"Restriction triggered: {ticker} ${current_price:.2f} must be "
+                        f"below ${threshold:.2f} for auto-trading"
+                    )
+                    return True
+
+            elif restriction_type == "time":
+                # Time-based restriction (value is "HH:MM" in PT)
+                try:
+                    time_parts = str(value).split(":")
+                    threshold_time = time(int(time_parts[0]), int(time_parts[1]))
+                    current_time_only = current_time_pt.time()
+
+                    if operator == "after" and current_time_only <= threshold_time:
+                        log_info(
+                            f"Restriction triggered: time {current_time_only.strftime('%H:%M')} "
+                            f"must be after {threshold_time.strftime('%H:%M')} PT for auto-trading"
+                        )
+                        return True
+                    elif operator == "before" and current_time_only >= threshold_time:
+                        log_info(
+                            f"Restriction triggered: time {current_time_only.strftime('%H:%M')} "
+                            f"must be before {threshold_time.strftime('%H:%M')} PT for auto-trading"
+                        )
+                        return True
+                except (ValueError, IndexError) as e:
+                    log_error(f"Invalid time restriction value '{value}': {e}")
+                    return True
+
+        return False
 
     # =========================================================================
     # Option Quote Helpers (delegated to OptionPricingService)
@@ -423,7 +503,33 @@ class TradeManager:
 
         # Handle ready_to_trade - open the trade
         if result.action == "ready_to_trade":
-            # If require_approval was enabled at service level, create pending
+            # FIRST: Check profile restrictions (short-circuit to pending if restricted)
+            restrictions_apply = await self.check_restrictions()
+
+            if restrictions_apply:
+                # Restrictions not met - create pending order with approval_required=True
+                current_price = float(alert.get("price", 0))
+                trade = await self.create_pending_trade(
+                    result.alert_id,
+                    alert,
+                    limit_price=current_price,
+                    entry_price_mode="limit_spx",
+                    confidence_id=result.confidence_id,
+                    account_name=account_name,
+                    approval_required=True,
+                )
+                # Mark the alert as traded so it shows the pending status
+                await self.alert_repo.mark_alert_traded(result.alert_id)
+                return {
+                    "action": "approval_required",
+                    "trade_id": str(trade["id"]),
+                    "alert_id": str(result.alert_id),
+                    "confidence_id": str(result.confidence_id) if result.confidence_id else None,
+                    "trade": trade,
+                    "reason": "profile restrictions",
+                }
+
+            # Legacy: If require_approval was passed (from old checkbox), create pending
             if require_approval:
                 current_price = float(alert.get("price", 0))
                 trade = await self.create_pending_trade(
@@ -481,6 +587,7 @@ class TradeManager:
         spx_stop_loss: float = None,
         breakeven_mode: str = None,
         spx_breakeven_price: float = None,
+        approval_required: bool = False,
     ) -> dict:
         """
         Create a pending limit order that will open when limit price is reached.
@@ -496,7 +603,12 @@ class TradeManager:
             target_mode, spx_profit_target, etc: Trade parameters (same as open_trade)
         """
         # Determine account
-        if account_name is None:
+        # Special case: "Backtest" is a virtual account for simulation/backtesting
+        is_backtest = account_name == "Backtest"
+
+        if is_backtest:
+            account = None
+        elif account_name is None:
             account = self.trading_config.get_active_account()
             account_name = account.name
         else:
@@ -504,7 +616,7 @@ class TradeManager:
             if not account:
                 raise ValueError(f"Unknown account: {account_name}")
 
-        ticker = ticker or alert.get("ticker") or account.default_ticker
+        ticker = ticker or alert.get("ticker") or (account.default_ticker if account else "SPX")
         direction = alert.get("direction", "bullish")
         option_type = "call" if direction == "bullish" else "put"
 
@@ -535,6 +647,7 @@ class TradeManager:
                 "spx_breakeven_price": Decimal(str(spx_breakeven_price))
                 if spx_breakeven_price
                 else None,
+                "approval_required": approval_required,
             }
         )
 

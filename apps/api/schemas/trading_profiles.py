@@ -3,7 +3,7 @@ Pydantic models for trading profile endpoints.
 """
 
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Literal, Optional, Union
 
 from pydantic import BaseModel, Field
 
@@ -167,6 +167,27 @@ class EODRiskCloseSettings(BaseModel):
     min_itm_points: float = Field(5.0, description="Minimum ITM points to trigger early close")
 
 
+class RestrictionCriterion(BaseModel):
+    """
+    Auto-trade restriction criterion.
+
+    When any restriction condition is NOT met, trades require manual approval
+    instead of auto-executing.
+    """
+
+    id: str = Field(..., description="Unique ID for UI tracking")
+    type: Literal["price", "time"] = Field(..., description="Restriction type")
+    operator: Literal["above", "below", "after", "before"] = Field(
+        ..., description="Comparison operator"
+    )
+    ticker: Optional[str] = Field(
+        None, description="Ticker for price restrictions (SPX, MES1, MNQ1)"
+    )
+    value: Union[float, str] = Field(
+        ..., description="Price value (float) or time string (HH:MM in PT)"
+    )
+
+
 class ManagementSettings(BaseModel):
     """Trade management configuration."""
 
@@ -179,6 +200,10 @@ class ManagementSettings(BaseModel):
     trailing: TrailingSettings = Field(default_factory=TrailingSettings)
     exit_on_loss_of_ema: ExitOnLossOfEMASettings = Field(default_factory=ExitOnLossOfEMASettings)
     eod_risk_close: EODRiskCloseSettings = Field(default_factory=EODRiskCloseSettings)
+    restrictions: list[RestrictionCriterion] = Field(
+        default_factory=list,
+        description="Auto-trade restrictions - if any condition not met, trade requires approval",
+    )
 
 
 class ProfileSettings(BaseModel):
