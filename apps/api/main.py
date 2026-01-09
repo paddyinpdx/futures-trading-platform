@@ -41,7 +41,6 @@ from routers.zones import router as zones_router
 from schedulers import (
     announcement_scheduler,
     option_quotes_scheduler,
-    positions_update_scheduler,
     price_polling_scheduler,
     schwab_auth_monitor,
     time_decay_warning_scheduler,
@@ -482,9 +481,6 @@ async def startup_event():
         )
     )
     asyncio.create_task(time_decay_warning_scheduler(_get_trading_engine, _get_db_pool))
-    asyncio.create_task(
-        positions_update_scheduler(_get_trading_engine, _get_schwab_client, _get_db_pool)
-    )
     # Trade monitoring is now event-driven (triggered by PRICE alerts in alert handler)
     # Time-based events (settlement, EOD risk) are handled by TradeMonitoringService
     asyncio.create_task(announcement_scheduler(voice_config, _get_kokoro_tts))
