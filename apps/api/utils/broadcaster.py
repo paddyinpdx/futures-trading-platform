@@ -98,6 +98,7 @@ async def broadcast_position_update(position: dict) -> None:
             "pnl_dollars": float(position.get("pnl_dollars", 0)),
             "peak_pnl_pct": float(position.get("peak_pnl_pct", 0)),
             "max_drawdown_pct": float(position.get("max_drawdown_pct", 0)),
+            "price_updated_at": datetime.now(pytz.UTC).isoformat(),
         },
     }
     await _broadcast(message)

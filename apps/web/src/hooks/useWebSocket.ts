@@ -121,6 +121,7 @@ export function useWebSocket() {
           pnl_dollars: data.pnl_dollars,
           peak_pnl_pct: data.peak_pnl_pct,
           max_drawdown_pct: data.max_drawdown_pct,
+          price_updated_at: data.price_updated_at,
         })
       },
 

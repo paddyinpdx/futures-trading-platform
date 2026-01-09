@@ -373,15 +373,13 @@ async def handle_level_alert(
                 live_closed = await trading_engine.check_live_trades(ticker)
                 closed_trades.extend(live_closed)
 
-                # Announce closed trades
+                # Announce closed trades via TTS
+                # (Trade updates and position snapshots are broadcast by TradeManager)
                 if closed_trades:
                     log_info(
                         f"Trade monitor: Price ${price:.2f} triggered {len(closed_trades)} exit(s)"
                     )
                     for trade in closed_trades:
-                        # Broadcast trade update so frontend can update UI
-                        await broadcast_trade_update(trade)
-
                         msg = trading_engine.format_trade_close_for_tts(trade)
                         log_info(f"TTS: {msg}", "🔊")
                         if kokoro_tts:
@@ -390,11 +388,6 @@ async def handle_level_alert(
                             asyncio.create_task(
                                 process_and_broadcast_alert(kokoro_tts, msg, voice, icons)
                             )
-
-                # Broadcast position updates on SPX price changes (for live position tracking)
-                # This ensures the frontend gets real-time P&L updates
-                if ticker == "SPX":
-                    await broadcast_positions_snapshot(db_pool, trading_engine)
 
             return {"status": "ok", "type": "price", "ticker": ticker, "price": price}
         else:

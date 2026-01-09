@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Settings, AlertTriangle } from 'lucide-react'
+import { Settings } from 'lucide-react'
 import { ConnectionStatus } from '@/components/common/ConnectionStatus'
 import { AudioPlayer } from '@/components/common/AudioPlayer'
 import { AnnouncementDisplay } from '@/components/common/AnnouncementDisplay'
@@ -9,47 +9,17 @@ import { PnLDisplay } from '@/components/trading/PnLDisplay'
 import { TickerDisplay } from '@/components/layout/TickerDisplay'
 import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 
 export function Header() {
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [priceAge, setPriceAge] = useState(0)
   const { summary, fetchAll } = usePositionsStore()
-  const { currentPrice, openPrice, openPriceTimestamp, priceTimestamp, tickerPrices } = useSystemStore()
+  const { tickerPrices } = useSystemStore()
 
   useEffect(() => {
     // Fetch all positions data immediately on mount
     // Real-time updates are now handled by WebSocket positions_snapshot messages
     fetchAll()
   }, [fetchAll])
-
-  // Update price age every second
-  useEffect(() => {
-    if (!priceTimestamp) return
-
-    const updateAge = () => {
-      const elapsed = Math.floor((new Date().getTime() - priceTimestamp.getTime()) / 1000)
-      setPriceAge(elapsed)
-    }
-
-    // Initial update
-    updateAge()
-
-    // Update every second
-    const interval = setInterval(updateAge, 1000)
-
-    return () => clearInterval(interval)
-  }, [priceTimestamp])
-
-  // Format price age as friendly duration
-  const formatPriceAge = (seconds: number): string => {
-    if (seconds < 60) return `${seconds}s ago`
-    const minutes = Math.floor(seconds / 60)
-    if (minutes < 60) return `${minutes}m ago`
-    const hours = Math.floor(minutes / 60)
-    const mins = minutes % 60
-    return `${hours}h ${mins}m ago`
-  }
 
   return (
     <header className="border-b bg-card">

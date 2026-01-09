@@ -7,6 +7,7 @@ import { PnLDisplay } from './PnLDisplay'
 import { DirectionBadge } from './DirectionBadge'
 import { SPXTargetStopEditor } from './SPXTargetStopEditor'
 import { PriceSourceTooltip } from './PriceSourceTooltip'
+import { PriceAge } from '@/components/common/PriceAge'
 import { formatPrice } from '@/lib/utils'
 import type { Position } from '@/api/types'
 import { api } from '@/api/client'
@@ -75,30 +76,10 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
   const [closing, setClosing] = useState(false)
   const [showSPXEditor, setShowSPXEditor] = useState(false)
   const [spxEditorMode, setSPXEditorMode] = useState<'target' | 'stop'>('target')
-  const [priceAge, setPriceAge] = useState(0)
   const [minutesToClose, setMinutesToClose] = useState(getMinutesToClose())
 
   // Determine if this is an option or a direct instrument (futures/stocks)
   const isOption = position.instrument_type === 'option' || !position.instrument_type  // Default to option for backwards compatibility
-
-  // Update price age every second for open positions
-  useEffect(() => {
-    if (isClosed || !position.price_updated_at) return
-
-    const updateAge = () => {
-      const priceUpdateTime = new Date(position.price_updated_at!)
-      const elapsed = Math.floor((new Date().getTime() - priceUpdateTime.getTime()) / 1000)
-      setPriceAge(elapsed)
-    }
-
-    // Initial update
-    updateAge()
-
-    // Update every second
-    const interval = setInterval(updateAge, 1000)
-
-    return () => clearInterval(interval)
-  }, [isClosed, position.price_updated_at])
 
   // Update minutes to close every minute for open positions
   useEffect(() => {
@@ -113,16 +94,6 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
 
     return () => clearInterval(interval)
   }, [isClosed])
-
-  // Format price age as friendly duration
-  const formatPriceAge = (seconds: number): string => {
-    if (seconds < 60) return `${seconds}s ago`
-    const minutes = Math.floor(seconds / 60)
-    if (minutes < 60) return `${minutes}m ago`
-    const hours = Math.floor(minutes / 60)
-    const mins = minutes % 60
-    return `${hours}h ${mins}m ago`
-  }
 
   // Direction: for options, derive from option_type; for futures/stocks, use direction field
   const direction = isOption && position.option_type
@@ -254,13 +225,8 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
                   </span>
                 )}
               </span>
-              {!isClosed && position.price_updated_at && (
-                <span className={`text-xs mt-0.5 flex items-center gap-1 ${
-                  priceAge >= 90 ? 'text-red-500 font-medium' : 'text-muted-foreground/60'
-                }`}>
-                  {priceAge >= 90 && <AlertTriangle className="w-3 h-3" />}
-                  {formatPriceAge(priceAge)}
-                </span>
+              {!isClosed && (
+                <PriceAge timestamp={position.price_updated_at} staleThreshold={90} className="mt-0.5" />
               )}
             </div>
             <span className="text-sm text-muted-foreground">

@@ -1041,6 +1041,18 @@ class TradeManager:
             )
             closed.append(closed_trade)
 
+            # Broadcast trade update for UI (skip during backtesting)
+            if not historical_context:
+                from utils.broadcaster import broadcast_trade_update
+
+                await broadcast_trade_update(closed_trade)
+
+        # Broadcast position snapshot for real-time P&L updates (skip during backtesting)
+        if not historical_context:
+            from utils.broadcaster import broadcast_positions_snapshot
+
+            await broadcast_positions_snapshot(self.db, self)
+
         return closed
 
     async def check_pending_trades(self, ticker: str, current_price: float) -> list:

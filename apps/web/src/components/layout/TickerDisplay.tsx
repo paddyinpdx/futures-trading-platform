@@ -1,4 +1,5 @@
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import { PriceAge } from '@/components/common/PriceAge'
 
 interface TickerDisplayProps {
   ticker: string
@@ -34,12 +35,13 @@ export function TickerDisplay({ ticker, current, reference, referenceType, times
           <div className="flex flex-col items-start cursor-pointer">
             <div className="flex items-center gap-2">
               <span className="text-xs text-muted-foreground font-bold">{ticker}</span>
+              <PriceAge timestamp={timestamp} staleThreshold={90} />
             </div>
             <div className="flex items-baseline gap-2">
               <span className="text-lg font-bold font-mono">
                 ${current.toFixed(2)}
               </span>
-              <span className={`text-sm font-medium ${
+              <span className={`text-xs font-medium ${
                 isPositive ? 'text-green-500' : 'text-red-500'
               }`}>
                 {isPositive ? '+' : ''}
