@@ -59,7 +59,9 @@ async def get_open_positions(
 
     current_time = datetime.now(engine.tz).time()
 
-    trades = await engine.get_open_trades()
+    # Only show today's trades on dashboard
+    today_start = datetime.now(engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
+    trades = await engine.get_open_trades(today_start=today_start)
     positions = []
 
     total_pnl_pct = 0
@@ -302,8 +304,11 @@ async def get_positions_summary(
 
     current_time = datetime.now(engine.tz).time()
 
+    # Only show today's trades on dashboard
+    today_start = datetime.now(engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
+
     # Get open trades
-    trades = await engine.get_open_trades()
+    trades = await engine.get_open_trades(today_start=today_start)
 
     total_pnl_dollars = 0
     breakeven_count = 0

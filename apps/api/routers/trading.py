@@ -90,17 +90,22 @@ async def get_trade_or_error(
 
 @router.get("", response_model=OpenTradesResponse)
 async def get_trades(engine=Depends(get_trading_engine)) -> OpenTradesResponse:
-    """Get open trades."""
-    trades = await engine.get_open_trades()
+    """Get open trades for today."""
+    # Only show today's trades on dashboard
+    today_start = datetime.now(engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
+    trades = await engine.get_open_trades(today_start=today_start)
     return {"open_trades": [dict(t) for t in trades], "count": len(trades)}
 
 
 @router.get("/pending", response_model=PendingTradesResponse)
 async def get_pending_trades(
     repos: Repositories = Depends(get_repositories),
+    engine=Depends(get_trading_engine),
 ) -> PendingTradesResponse:
-    """Get pending limit orders."""
-    pending_raw = await repos.trades.get_pending_trades()
+    """Get pending limit orders for today."""
+    # Only show today's pending orders on dashboard
+    today_start = datetime.now(engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
+    pending_raw = await repos.trades.get_pending_trades(today_start=today_start)
     pending = [transform_pending_trade(p) for p in pending_raw]
     return {"pending_trades": pending, "count": len(pending)}
 

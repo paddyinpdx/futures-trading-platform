@@ -28,45 +28,81 @@ class TradeRepository(BaseRepository):
         query = "SELECT * FROM trades WHERE id = $1"
         return await self.fetchrow(query, trade_id)
 
-    async def get_open_trades(self) -> List[dict]:
+    async def get_open_trades(self, today_start: datetime = None) -> List[dict]:
         """
         Get open trades with confidence data.
+
+        Args:
+            today_start: If provided, only returns trades opened on or after this time.
+                        Used by dashboard to show only current day's trades.
 
         Returns:
             List of open trade dicts with confidence info
         """
-        query = """
-            SELECT
-                t.*,
-                c.raw_score,
-                c.qualified_score,
-                c.qualification_details
-            FROM trades t
-            LEFT JOIN trade_alert_confidences c ON t.trade_alert_confidence_id = c.id
-            WHERE t.status = 'open'
-            ORDER BY t.opened_at DESC
-        """
-        return await self.fetch(query)
+        if today_start:
+            query = """
+                SELECT
+                    t.*,
+                    c.raw_score,
+                    c.qualified_score,
+                    c.qualification_details
+                FROM trades t
+                LEFT JOIN trade_alert_confidences c ON t.trade_alert_confidence_id = c.id
+                WHERE t.status = 'open' AND t.opened_at >= $1
+                ORDER BY t.opened_at DESC
+            """
+            return await self.fetch(query, today_start)
+        else:
+            query = """
+                SELECT
+                    t.*,
+                    c.raw_score,
+                    c.qualified_score,
+                    c.qualification_details
+                FROM trades t
+                LEFT JOIN trade_alert_confidences c ON t.trade_alert_confidence_id = c.id
+                WHERE t.status = 'open'
+                ORDER BY t.opened_at DESC
+            """
+            return await self.fetch(query)
 
-    async def get_pending_trades(self) -> List[dict]:
+    async def get_pending_trades(self, today_start: datetime = None) -> List[dict]:
         """
         Get pending limit orders with confidence data.
+
+        Args:
+            today_start: If provided, only returns pending trades created on or after this time.
+                        Used by dashboard to show only current day's pending orders.
 
         Returns:
             List of pending trade dicts
         """
-        query = """
-            SELECT
-                t.*,
-                c.raw_score,
-                c.qualified_score,
-                c.qualification_details
-            FROM trades t
-            LEFT JOIN trade_alert_confidences c ON t.trade_alert_confidence_id = c.id
-            WHERE t.status = 'pending'
-            ORDER BY t.opened_at DESC
-        """
-        return await self.fetch(query)
+        if today_start:
+            query = """
+                SELECT
+                    t.*,
+                    c.raw_score,
+                    c.qualified_score,
+                    c.qualification_details
+                FROM trades t
+                LEFT JOIN trade_alert_confidences c ON t.trade_alert_confidence_id = c.id
+                WHERE t.status = 'pending' AND t.opened_at >= $1
+                ORDER BY t.opened_at DESC
+            """
+            return await self.fetch(query, today_start)
+        else:
+            query = """
+                SELECT
+                    t.*,
+                    c.raw_score,
+                    c.qualified_score,
+                    c.qualification_details
+                FROM trades t
+                LEFT JOIN trade_alert_confidences c ON t.trade_alert_confidence_id = c.id
+                WHERE t.status = 'pending'
+                ORDER BY t.opened_at DESC
+            """
+            return await self.fetch(query)
 
     async def get_closed_trades_today(self, today_start: datetime) -> List[dict]:
         """
@@ -323,6 +359,7 @@ class TradeRepository(BaseRepository):
         ticker: str = None,
         include_live: bool = True,
         account_name: str = None,
+        today_start: datetime = None,
     ) -> List[dict]:
         """
         Get open trades with optional ticker and account filter.
@@ -332,6 +369,8 @@ class TradeRepository(BaseRepository):
             include_live: If True (default), returns all open trades.
                           If False, excludes live trades (for price-based monitoring).
             account_name: Optional account filter (e.g., "Brokerage" for specific account)
+            today_start: If provided, only returns trades opened on or after this time.
+                        Used by dashboard to show only current day's trades.
 
         Returns:
             List of open trade dicts with confidence info
@@ -360,6 +399,11 @@ class TradeRepository(BaseRepository):
         if ticker:
             base_query += f" AND t.ticker = ${param_idx}"
             params.append(ticker)
+            param_idx += 1
+
+        if today_start:
+            base_query += f" AND t.opened_at >= ${param_idx}"
+            params.append(today_start)
 
         base_query += " ORDER BY t.opened_at DESC"
         return await self.fetch(base_query, *params)
@@ -645,6 +689,7 @@ class TradeRepository(BaseRepository):
                 - entry_price (limit price), entry_price_mode, limit_price
                 - trading_account, target_mode, breakeven_mode
                 - And optional: spx_profit_target, spx_stop_loss, spx_breakeven_price
+                - And optional: opened_at (for backtesting with simulation timestamp)
 
         Returns:
             Created pending trade as dict
@@ -658,7 +703,8 @@ class TradeRepository(BaseRepository):
                 status, entry_price_mode, limit_price,
                 trading_account, target_mode, breakeven_mode,
                 spx_profit_target, spx_stop_loss, spx_breakeven_price,
-                profit_target_pct, stop_loss_pct, approval_required
+                profit_target_pct, stop_loss_pct, approval_required,
+                opened_at
             ) VALUES (
                 $1, $2, $3,
                 $4, $5, $6,
@@ -666,7 +712,8 @@ class TradeRepository(BaseRepository):
                 'pending', $10, $11,
                 $12, $13, $14,
                 $15, $16, $17,
-                NULL, NULL, $18
+                NULL, NULL, $18,
+                COALESCE($19, NOW())
             ) RETURNING id
         """,
             trade_data.get("trade_alert_confidence_id"),
@@ -687,6 +734,7 @@ class TradeRepository(BaseRepository):
             trade_data.get("spx_stop_loss"),
             trade_data.get("spx_breakeven_price"),
             trade_data.get("approval_required", False),
+            trade_data.get("opened_at"),  # For backtesting with simulation timestamp
         )
 
         # Fetch the created pending trade

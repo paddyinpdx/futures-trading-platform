@@ -378,7 +378,11 @@ class TradeManager:
         return await self.alert_service.check_gap_fill(ticker, price)
 
     async def get_open_trades(
-        self, ticker: str = None, include_live: bool = True, account_name: str = None
+        self,
+        ticker: str = None,
+        include_live: bool = True,
+        account_name: str = None,
+        today_start: datetime = None,
     ) -> list:
         """
         Get open trades, optionally filtered by ticker and account.
@@ -387,9 +391,11 @@ class TradeManager:
             ticker: Filter by ticker symbol
             include_live: Include live trades
             account_name: Filter by account (e.g., "Backtest" for backtest trades)
+            today_start: If provided, only returns trades opened on or after this time.
+                        Used by dashboard to show only current day's trades.
         """
         return await self.trade_repo.get_open_trades_by_ticker(
-            ticker, include_live, account_name=account_name
+            ticker, include_live, account_name=account_name, today_start=today_start
         )
 
     async def get_option_quote(
@@ -517,6 +523,7 @@ class TradeManager:
                     confidence_id=result.confidence_id,
                     account_name=account_name,
                     approval_required=True,
+                    historical_context=historical_context,
                 )
                 # Mark the alert as traded so it shows the pending status
                 await self.alert_repo.mark_alert_traded(result.alert_id)
@@ -538,6 +545,7 @@ class TradeManager:
                     limit_price=current_price,
                     entry_price_mode="limit_spx",
                     confidence_id=result.confidence_id,
+                    historical_context=historical_context,
                 )
                 return {
                     "action": "pending",
@@ -588,6 +596,7 @@ class TradeManager:
         breakeven_mode: str = None,
         spx_breakeven_price: float = None,
         approval_required: bool = False,
+        historical_context: HistoricalTimeContext = None,
     ) -> dict:
         """
         Create a pending limit order that will open when limit price is reached.
@@ -601,6 +610,8 @@ class TradeManager:
             account_name: Account to use
             ticker: Ticker symbol
             target_mode, spx_profit_target, etc: Trade parameters (same as open_trade)
+            historical_context: HistoricalTimeContext for backtesting/simulation.
+                               When provided, context.current_time is used for opened_at.
         """
         # Determine account
         # Special case: "Backtest" is a virtual account for simulation/backtesting
@@ -629,6 +640,9 @@ class TradeManager:
             be_config = self.config.get("breakeven", {})
             breakeven_mode = be_config.get("mode", "option_pct")
 
+        # Extract timestamp from historical context if provided (for backtesting)
+        simulation_timestamp = historical_context.current_time if historical_context else None
+
         # Create pending trade via repository
         trade = await self.trade_repo.create_pending_trade(
             {
@@ -648,6 +662,8 @@ class TradeManager:
                 if spx_breakeven_price
                 else None,
                 "approval_required": approval_required,
+                # For backtesting, use simulation_timestamp as opened_at
+                "opened_at": simulation_timestamp,
             }
         )
 
