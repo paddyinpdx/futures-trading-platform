@@ -23,6 +23,7 @@ repos:
         name: import-linter (architecture)
         entry: bash -c 'cd apps/api && /path/to/Library/Python/3.12/bin/lint-imports'
         language: system
+        types: [python]
         files: ^apps/api/
         pass_filenames: false
         stages: [pre-commit]
@@ -32,6 +33,7 @@ repos:
         name: pytest (unit + API tests)
         entry: scripts/pre-commit/run-tests.sh
         language: script
+        types: [python]
         files: ^apps/api/
         pass_filenames: false
         stages: [pre-commit]
