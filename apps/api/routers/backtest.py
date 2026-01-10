@@ -27,7 +27,7 @@ from utils.dependencies import get_config, get_db, get_repositories, get_trading
 from utils.exceptions import ServiceUnavailableError, ValidationError
 from utils.logger import log_error, log_info
 
-router = APIRouter(prefix="/backtest", tags=["Backtesting"])
+router = APIRouter(prefix="/backtest", tags=["Backtest"])
 
 
 @router.get("/available-dates", response_model=BacktestAvailableDatesResponse)

@@ -19,7 +19,7 @@ from services.profile_config import ProfileConfigService
 from utils.dependencies import get_repositories
 from utils.logger import log_info
 
-router = APIRouter(prefix="/trading-profiles", tags=["Trading"])
+router = APIRouter(prefix="/trading-profiles", tags=["TradingProfiles"])
 
 
 def get_profile_config_service(request: Request) -> ProfileConfigService:

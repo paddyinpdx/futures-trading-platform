@@ -18,7 +18,7 @@ from utils.dependencies import (
 from schemas.responses import HealthResponse, TunnelHealth
 from utils.logger import log_debug, log_warning
 
-router = APIRouter(prefix="/health", tags=["System"])
+router = APIRouter(prefix="/health", tags=["Health"])
 
 
 async def _check_tunnel_health() -> TunnelHealth:

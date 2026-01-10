@@ -270,7 +270,7 @@ async def audio_websocket_handler(websocket: WebSocketServerProtocol):
 
 
 # --- TradingView Webhook Endpoint ---
-@app.post("/webhook/alert", tags=["Webhooks"])
+@app.post("/webhook/alert", tags=["Webhook"])
 async def receive_tradingview_alert(request: Request):
     """
     Receives the HTTP POST request from TradingView.
@@ -363,7 +363,7 @@ async def receive_tradingview_alert(request: Request):
 
 
 # --- Announcement Endpoint (no database storage) ---
-@app.post("/tts/announce", tags=["Webhooks"])
+@app.post("/tts/announce", tags=["TTS"])
 async def announce(body: TTSAnnounceRequest):
     """
     TTS announcement endpoint for internal notifications.

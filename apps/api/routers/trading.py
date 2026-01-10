@@ -57,7 +57,7 @@ from utils.speech import process_and_broadcast_alert, select_icons, select_voice
 from utils.transformers import transform_pending_trade
 from utils.validation import parse_uuid, safe_float
 
-router = APIRouter(prefix="/trades", tags=["Trading"])
+router = APIRouter(prefix="/trades", tags=["Trades"])
 
 
 # --- Trade-specific helpers ---
