@@ -455,7 +455,6 @@ async def get_available_dates(db_pool, tz, days: int = 60) -> dict:
         "available_dates": [
             {
                 "date": row["date"].isoformat(),
-                "signal_count": row["alert_count"],
                 "price_snapshots": row["price_count"],
             }
             for row in dates

@@ -112,7 +112,6 @@ class BacktestAvailableDateItem(BaseModel):
     """A date available for backtesting."""
 
     date: str = Field(description="Date (YYYY-MM-DD)")
-    signal_count: int = Field(description="Number of trade alerts on this date")
     price_snapshots: int = Field(description="Number of price snapshots on this date")
 
     class Config:

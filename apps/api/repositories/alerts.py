@@ -377,7 +377,10 @@ class AlertRepository(BaseRepository):
 
     async def store_confidence(self, alert_id: UUID, raw_score: int, qualification_result) -> UUID:
         """
-        Store confidence record with raw and qualified scores.
+        Store or update confidence record with raw and qualified scores.
+
+        Uses UPSERT to update existing confidence if one exists for the alert.
+        This prevents duplicate confidence records during reprocessing.
 
         Args:
             alert_id: Alert UUID
@@ -385,7 +388,7 @@ class AlertRepository(BaseRepository):
             qualification_result: TradeAlertQualificationResult object
 
         Returns:
-            UUID of created confidence record
+            UUID of confidence record (created or updated)
         """
         import json
 
@@ -415,6 +418,12 @@ class AlertRepository(BaseRepository):
             """
             INSERT INTO trade_alert_confidences (alert_id, raw_score, qualified_score, qualification_details, qualification_trace)
             VALUES ($1, $2, $3, $4, $5)
+            ON CONFLICT (alert_id) DO UPDATE SET
+                raw_score = EXCLUDED.raw_score,
+                qualified_score = EXCLUDED.qualified_score,
+                qualification_details = EXCLUDED.qualification_details,
+                qualification_trace = EXCLUDED.qualification_trace,
+                created_at = now()
             RETURNING id
         """,
             alert_id,

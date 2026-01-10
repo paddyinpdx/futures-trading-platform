@@ -6,7 +6,7 @@ They catch schema drift where the actual API returns different data
 than what's documented in the response models.
 
 Run with: pytest tests/test_schema_contract.py -v
-Or standalone: schemathesis run http://localhost:8000/openapi.json
+Or standalone: schemathesis run http://localhost:8100/openapi.json
 """
 
 import os
@@ -14,8 +14,9 @@ import os
 import pytest
 from schemathesis import openapi
 
-# Get API URL from environment or use default
-API_URL = os.getenv("TEST_API_URL", "http://localhost:8000")
+# Get API URL from environment or use test container default
+# MUST match conftest.py - defaults to TEST container (port 8100), NOT production (8000)
+API_URL = os.getenv("KERYX_API_URL", "http://localhost:8100")
 
 # Load schema from the running API
 schema = openapi.from_url(f"{API_URL}/openapi.json")

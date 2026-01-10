@@ -31,8 +31,7 @@ describe('Backtest API', () => {
     if (data.available_dates && data.available_dates.length > 0) {
       const dateInfo = data.available_dates[0]
       expect(dateInfo).toHaveProperty('date')
-      expect(dateInfo).toHaveProperty('trade_alert_count')
-      expect(dateInfo).toHaveProperty('price_count')
+      expect(dateInfo).toHaveProperty('price_snapshots')
     }
   })
 

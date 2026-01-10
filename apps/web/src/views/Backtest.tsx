@@ -10,7 +10,6 @@ import type { TradingProfile, BacktestRun, PreflightResponse } from '@/api/types
 
 interface AvailableDate {
   date: string
-  signal_count: number
   price_snapshots: number
 }
 

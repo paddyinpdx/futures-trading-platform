@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict AA5H0BLaGzblO8vGE2dIcII2nLfkxQPkkzZ3GbRwQLp4rOklXekF0rjCt8yCz4S
+\restrict ovqbdsQVxbEr7oGdikQhjGkPKb6dypdyQuHZ9Vlzxs9EN5p3xXiNmCeCfz2yEkF
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -1457,13 +1457,6 @@ CREATE INDEX idx_simulator_sessions_status ON public.simulator_sessions USING bt
 
 
 --
--- Name: idx_trade_alert_confidences_alert_id; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_trade_alert_confidences_alert_id ON public.trade_alert_confidences USING btree (alert_id);
-
-
---
 -- Name: idx_trade_alert_confidences_created_at; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1597,6 +1590,13 @@ CREATE INDEX idx_zones_lookup ON public.zones USING btree (ticker, name, created
 
 
 --
+-- Name: trade_alert_confidences_alert_id_unique; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE UNIQUE INDEX trade_alert_confidences_alert_id_unique ON public.trade_alert_confidences USING btree (alert_id);
+
+
+--
 -- Name: trading_profiles update_trading_profiles_updated_at; Type: TRIGGER; Schema: public; Owner: keryx
 --
 
@@ -1639,5 +1639,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict AA5H0BLaGzblO8vGE2dIcII2nLfkxQPkkzZ3GbRwQLp4rOklXekF0rjCt8yCz4S
+\unrestrict ovqbdsQVxbEr7oGdikQhjGkPKb6dypdyQuHZ9Vlzxs9EN5p3xXiNmCeCfz2yEkF
 
