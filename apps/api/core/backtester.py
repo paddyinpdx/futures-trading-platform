@@ -422,16 +422,20 @@ async def get_available_dates(db_pool, tz, days: int = 60) -> dict:
         """
         SELECT
             DATE(p.created_at AT TIME ZONE $1) as date,
-            COUNT(DISTINCT a.id) as signal_count,
+            COUNT(DISTINCT a.id) as alert_count,
             COUNT(DISTINCT p.created_at) as price_count
         FROM underlying_prices p
         LEFT JOIN trade_alerts a
             ON DATE(p.created_at AT TIME ZONE $1) = DATE(a.created_at AT TIME ZONE $1)
             AND a.ticker = 'SPX'
+        LEFT JOIN trade_alert_confidences c
+            ON c.alert_id = a.id
         WHERE p.ticker = 'SPX'
             AND p.created_at >= NOW() - INTERVAL '1 day' * $2
             -- Exclude weekends (0 = Sunday, 6 = Saturday)
             AND EXTRACT(dow FROM DATE(p.created_at AT TIME ZONE $1)) NOT IN (0, 6)
+            -- Only count qualified alerts (have confidence record with raw_score)
+            AND (a.id IS NULL OR c.raw_score > 0)
         GROUP BY DATE(p.created_at AT TIME ZONE $1)
         HAVING COUNT(DISTINCT p.created_at) >= 10
             AND COUNT(DISTINCT a.id) >= 1
@@ -451,7 +455,7 @@ async def get_available_dates(db_pool, tz, days: int = 60) -> dict:
         "available_dates": [
             {
                 "date": row["date"].isoformat(),
-                "signal_count": row["signal_count"],
+                "signal_count": row["alert_count"],
                 "price_snapshots": row["price_count"],
             }
             for row in dates
