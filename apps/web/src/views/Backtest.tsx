@@ -548,7 +548,18 @@ export function Backtest() {
                 <div className="pl-9 space-y-4">
                   {/* Profile Selection */}
                   <div>
-                    <label className="text-sm font-medium mb-2 block">Select Profiles</label>
+                    <div className="flex items-center justify-between mb-2">
+                      <label className="text-sm font-medium">Select Profiles</label>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setActiveTab('profiles')}
+                        className="flex items-center gap-1 h-7 text-xs"
+                      >
+                        <Settings className="w-3 h-3" />
+                        Manage
+                      </Button>
+                    </div>
                     <div className="space-y-2">
                       {profiles.map((profile) => (
                         <div key={profile.name} className="flex items-center gap-2">
@@ -568,14 +579,8 @@ export function Backtest() {
                             disabled={loading || (!selectedProfiles.includes(profile.name) && selectedProfiles.length >= 4)}
                             className="cursor-pointer disabled:cursor-not-allowed"
                           />
-                          <label htmlFor={`profile-${profile.name}`} className="text-sm cursor-pointer flex-1 flex items-center gap-2">
+                          <label htmlFor={`profile-${profile.name}`} className="text-sm cursor-pointer flex-1">
                             {profile.name}
-                            {profile.is_active && (
-                              <Badge variant="default" className="text-xs">Active</Badge>
-                            )}
-                            {profile.is_system && (
-                              <Badge variant="secondary" className="text-xs">System</Badge>
-                            )}
                           </label>
                           <TooltipProvider>
                             <Tooltip>
@@ -623,23 +628,6 @@ export function Backtest() {
                       ))}
                     </div>
                   )}
-
-                  {/* Link to Profiles tab */}
-                  <div className="flex items-center gap-2 pt-2 border-t">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setActiveTab('profiles')}
-                      className="flex items-center gap-2"
-                    >
-                      <Settings className="w-4 h-4" />
-                      Manage Profiles
-                      <ExternalLink className="w-3 h-3" />
-                    </Button>
-                    <span className="text-xs text-muted-foreground">
-                      Create and edit profiles on the Profiles tab
-                    </span>
-                  </div>
                 </div>
               </div>
 
