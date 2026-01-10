@@ -1153,6 +1153,10 @@ class TradeManager:
         simulation_timestamp = historical_context.current_time if historical_context else None
 
         trade = await self.trade_repo.get_trade_by_id(trade_id)
+        if not trade:
+            log_error(f"Cannot close trade: trade {trade_id} not found")
+            raise ValueError(f"Trade {trade_id} not found")
+
         instrument_type = trade.get("instrument_type", "option")
 
         underlying_pnl = exit_underlying - trade["entry_price"]
