@@ -128,7 +128,8 @@ class TradingProfileRepository(BaseRepository):
                 name,
             )
 
-        return profile
+        # Refetch to get updated is_active state
+        return await self.get_by_name(name)
 
     async def create(
         self,

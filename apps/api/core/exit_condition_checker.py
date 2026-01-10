@@ -66,7 +66,7 @@ async def get_level_price(
             level_name,
         )
 
-    if row:
+    if row and row["price"] is not None:
         return float(row["price"])
     return None
 
@@ -139,6 +139,20 @@ async def get_closest_zone(
     return closest_zone
 
 
+# Whitelist of valid market_conditions columns that can be queried
+VALID_CONDITION_COLUMNS = {
+    "momentum_state",
+    "opinion_score",
+    "overextension",
+    "volatility_percentile",
+    "price_deviation",
+    "volume_surge",
+    "price_structure",
+    "time_multiplier",
+    "session_progress",
+}
+
+
 async def get_market_condition(
     db_pool,
     ticker: str,
@@ -157,6 +171,13 @@ async def get_market_condition(
     Returns:
         Condition value or None if not found
     """
+    # Validate condition_name against whitelist to prevent SQL injection
+    if condition_name not in VALID_CONDITION_COLUMNS:
+        log_debug(
+            f"Invalid condition_name: {condition_name}, must be one of {VALID_CONDITION_COLUMNS}"
+        )
+        return None
+
     if as_of_time:
         row = await db_pool.fetchrow(
             f"""
@@ -456,7 +477,7 @@ async def is_condition_invalidated(
     if condition.level_name:
         target_level = await get_level_price(
             db_pool,
-            condition.watch_ticker,
+            condition.watch_ticker or trade_ticker,
             condition.level_name,
         )
         if target_level is None:
@@ -559,9 +580,10 @@ def resolve_entry_relative_conditions(
         condition = getattr(resolved, field)
         if condition and condition.points_from_entry is not None:
             # Convert to static price
-            resolved_price = entry_price + condition.points_from_entry
+            original_points = condition.points_from_entry
+            resolved_price = entry_price + original_points
             condition.static_price = resolved_price
             condition.points_from_entry = None
-            log_debug(f"Resolved {field}: {condition.points_from_entry} pts -> {resolved_price}")
+            log_debug(f"Resolved {field}: {original_points} pts -> {resolved_price}")
 
     return resolved

@@ -427,8 +427,8 @@ class TradeMonitoringService:
                     # TODO: Extend to support cross-ticker by fetching other ticker prices
                     current_prices = {ticker: current_price}
 
-                    # Get entry price for entry-relative conditions
-                    entry_price_for_conditions = float(trade["entry_price"])
+                    # Get entry price for entry-relative conditions (underlying price, not option price)
+                    entry_price_for_conditions = float(trade.get("entry_price") or 0)
 
                     # Check condition-based exits
                     # TODO: Detect candle close from price alert metadata

@@ -70,7 +70,7 @@ class ProfileConfigService:
 
     async def _load_all_active_profiles(self):
         """Load all active profiles (base, long, short) from active_profiles table."""
-        all_active = await self._profile_repo.get_all_active_profiles()
+        all_active = await self._profile_repo.get_all_active_profiles() or {}
         self._active_base = all_active.get("base")
         self._active_long = all_active.get("long")
         self._active_short = all_active.get("short")

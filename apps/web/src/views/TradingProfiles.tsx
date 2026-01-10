@@ -361,7 +361,7 @@ function formatExitCondition(condition: ExitCondition): string {
   if (condition.trigger_on === 'close') {
     parts.push('(close)')
   }
-  return parts.join(' ')
+  return parts.length ? parts.join(' ') : 'not configured'
 }
 
 // Summary component for profile settings
@@ -876,6 +876,11 @@ interface ExitConditionEditorProps {
 
 function ExitConditionEditor({ label, labelColor, condition, onChange, isBreakeven }: ExitConditionEditorProps) {
   const [enabled, setEnabled] = useState(!!condition)
+
+  // Sync enabled state when condition prop changes externally
+  useEffect(() => {
+    setEnabled(!!condition)
+  }, [condition])
 
   const handleToggle = (checked: boolean) => {
     setEnabled(checked)
