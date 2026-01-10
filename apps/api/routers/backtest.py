@@ -293,17 +293,19 @@ async def _fetch_preflight_data_for_date(
     ticker_filter = "AND ticker = $2" if ticker else ""
     params_base = [target_date, ticker] if ticker else [target_date]
 
-    # Trade alerts by source
+    # Trade alerts by source (only count alerts with confidence score > 0, matching available-dates logic)
     trade_alerts_query = f"""
         WITH all_sources AS (
             SELECT DISTINCT source FROM trade_alerts
         ),
         date_counts AS (
-            SELECT source, COUNT(*) as count
-            FROM trade_alerts
-            WHERE DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $1
-            {ticker_filter}
-            GROUP BY source
+            SELECT a.source, COUNT(DISTINCT a.id) as count
+            FROM trade_alerts a
+            JOIN trade_alert_confidences c ON c.alert_id = a.id
+            WHERE DATE(a.created_at AT TIME ZONE 'America/Los_Angeles') = $1
+            {ticker_filter.replace("ticker", "a.ticker") if ticker_filter else ""}
+            AND c.raw_score > 0
+            GROUP BY a.source
         )
         SELECT s.source, COALESCE(c.count, 0) as count
         FROM all_sources s
