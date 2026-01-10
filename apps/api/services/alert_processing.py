@@ -306,6 +306,8 @@ class TradeAlertProcessingService:
                     alert_id=alert_id,
                     confidence_id=confidence_id,
                     reason=f"confidence_below_minimum_{min_confidence}",
+                    qualified_confidence=qualified_confidence,
+                    qualification_tags=qualification_tags,
                     qualification_result=qualification_result,
                 )
 

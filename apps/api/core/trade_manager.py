@@ -491,6 +491,10 @@ class TradeManager:
                 response["reason"] = result.reason.replace("_", " ")
             if result.confidence_id:
                 response["confidence_id"] = str(result.confidence_id)
+            if result.qualified_confidence is not None:
+                response["qualified_confidence"] = result.qualified_confidence
+            if result.qualification_tags:
+                response["qualification_tags"] = result.qualification_tags
             if result.qualification_result:
                 response["qualification"] = result.qualification_result.to_dict()
             return response

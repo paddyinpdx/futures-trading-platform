@@ -834,29 +834,30 @@ class TestFullProcessPipeline:
 
         assert "fvg" in str(result.tags).lower()
 
-    def test_level_price_uses_different_ticker(self, qualifier, sample_levels):
-        """Should use cached price for level ticker if provided."""
-        alert = {"direction": "bullish", "confidence": 70}
+    def test_level_evaluation_uses_current_price(self, qualifier, sample_levels):
+        """Level evaluation now always uses current_price, not cached prices.
 
-        def mock_get_price(ticker):
-            if ticker == "MES1!":
-                return 6005.0
-            return None
+        This test verifies the fix for the stale cache bug where cached prices
+        could cause incorrect level context calculations. The qualifier now
+        always uses the current_price parameter for level evaluation.
+        """
+        alert = {"direction": "bullish", "confidence": 70}
 
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
+        # current_price (6000) is used for level evaluation, not cached prices
         result = qualifier.process(
             alert,
             sample_levels,
-            5900.0,  # SPX price (ignored for levels)
-            level_ticker="MES1!",
-            get_price_func=mock_get_price,
+            6000.0,  # This price is used for level calculations
             alert_time=alert_time,
         )
 
-        # Should use MES1! price (6005) for level calculations
-        assert "level_price:MES1!@6005.00" in result.tags
+        # With price at 6000, levels at 5950 (support) and 5990 (resistance) are evaluated
+        # No level_price tag is generated - we use current_price directly
+        assert result.action == "trade"
+        assert result.confidence == 70  # No adjustments (levels too far away)
 
     def test_override_config_applies(self, qualifier, sample_levels):
         """Override config should be applied for backtesting."""
