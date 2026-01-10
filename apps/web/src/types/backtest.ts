@@ -61,3 +61,18 @@ export interface BacktestRequest {
   save_run?: boolean
   run_name?: string
 }
+
+// Preflight data check types
+export interface PreflightCountsByType {
+  total: number
+  by_type: Record<string, number>
+}
+
+export interface PreflightResponse {
+  date: string
+  ticker: string | null
+  trade_alerts: PreflightCountsByType
+  market_conditions: PreflightCountsByType
+  levels: PreflightCountsByType
+  zones: PreflightCountsByType
+}

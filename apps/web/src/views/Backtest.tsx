@@ -5,7 +5,7 @@ import { Badge } from '@/components/ui/badge'
 import { Settings, ExternalLink, History, PlayCircle } from 'lucide-react'
 import { api } from '@/api/client'
 import { useSystemStore } from '@/stores/useSystemStore'
-import type { TradingProfile, BacktestRun } from '@/api/types'
+import type { TradingProfile, BacktestRun, PreflightResponse } from '@/api/types'
 
 interface AvailableDate {
   date: string
@@ -146,6 +146,10 @@ export function Backtest() {
   const [useCustomSignals, setUseCustomSignals] = useState(false)
   const [customSignalsCsv, setCustomSignalsCsv] = useState('')
 
+  // Preflight check state
+  const [preflightResult, setPreflightResult] = useState<PreflightResponse | null>(null)
+  const [preflightLoading, setPreflightLoading] = useState(false)
+
   // Load profiles
   const loadProfiles = useCallback(async () => {
     try {
@@ -222,6 +226,23 @@ export function Backtest() {
     } catch (err) {
       console.error('Failed to load available dates:', err)
       setError('Failed to load available dates')
+    }
+  }
+
+  const runPreflightCheck = async () => {
+    // Use the selected single date, or the start date for range mode
+    const dateToCheck = dateRangeMode ? startDate : selectedDate
+    if (!dateToCheck) return
+
+    setPreflightLoading(true)
+    setPreflightResult(null)
+    try {
+      const result = await api.preflightCheck(dateToCheck)
+      setPreflightResult(result)
+    } catch (err) {
+      console.error('Preflight check failed:', err)
+    } finally {
+      setPreflightLoading(false)
     }
   }
 
@@ -466,6 +487,66 @@ export function Backtest() {
                       )}
                     </div>
                   )}
+
+                  {/* Preflight Check */}
+                  <div className="pt-3 border-t mt-3">
+                    <div className="flex items-center gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={runPreflightCheck}
+                        disabled={preflightLoading || (dateRangeMode ? !startDate : !selectedDate)}
+                        className="text-xs"
+                      >
+                        {preflightLoading ? 'Checking...' : 'Check Data'}
+                      </Button>
+                      <span className="text-xs text-muted-foreground">
+                        Verify data availability for {dateRangeMode ? 'start date' : 'selected date'}
+                      </span>
+                    </div>
+
+                    {preflightResult && (
+                      <div className="mt-3 p-3 bg-muted/50 rounded text-xs space-y-2">
+                        <div className="font-medium">Data for {preflightResult.date}:</div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <span className="text-muted-foreground">Trade Alerts:</span>{' '}
+                            <span className={preflightResult.trade_alerts.total > 0 ? 'text-green-500' : 'text-red-500'}>
+                              {preflightResult.trade_alerts.total}
+                            </span>
+                            {preflightResult.trade_alerts.total > 0 && (
+                              <span className="text-muted-foreground ml-1">
+                                ({Object.entries(preflightResult.trade_alerts.by_type).map(([k, v]) => `${k}: ${v}`).join(', ')})
+                              </span>
+                            )}
+                          </div>
+                          <div>
+                            <span className="text-muted-foreground">Conditions:</span>{' '}
+                            <span className={preflightResult.market_conditions.total > 0 ? 'text-green-500' : 'text-yellow-500'}>
+                              {preflightResult.market_conditions.total}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-muted-foreground">Levels:</span>{' '}
+                            <span className={preflightResult.levels.total > 0 ? 'text-green-500' : 'text-yellow-500'}>
+                              {preflightResult.levels.total}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-muted-foreground">Zones:</span>{' '}
+                            <span className={preflightResult.zones.total > 0 ? 'text-green-500' : 'text-yellow-500'}>
+                              {preflightResult.zones.total}
+                            </span>
+                          </div>
+                        </div>
+                        {preflightResult.trade_alerts.total === 0 && (
+                          <div className="text-red-400 mt-1">
+                            No trade alerts found - backtest will have no trades
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
 

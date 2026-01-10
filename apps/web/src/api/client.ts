@@ -1,4 +1,4 @@
-import type { Position, PositionsPnL, Trade, Alert, Level, Condition, SystemStatus, DailyReport, SimulationStatus, TradingProfile, TradingProfileCreate, TradingProfileUpdate, TradingProfileDuplicate, BacktestRun, BacktestRunListResponse, BacktestRequest } from './types'
+import type { Position, PositionsPnL, Trade, Alert, Level, Condition, SystemStatus, DailyReport, SimulationStatus, TradingProfile, TradingProfileCreate, TradingProfileUpdate, TradingProfileDuplicate, BacktestRun, BacktestRunListResponse, BacktestRequest, PreflightResponse } from './types'
 import { toast } from 'sonner'
 
 class KeryxAPI {
@@ -399,6 +399,12 @@ class KeryxAPI {
 
   async checkMissingData(startDate: string, endDate: string, ticker = 'SPX'): Promise<any> {
     return this.request(`/backtest/check-missing-data?start_date=${startDate}&end_date=${endDate}&ticker=${ticker}`)
+  }
+
+  async preflightCheck(date: string, ticker?: string): Promise<PreflightResponse> {
+    const params = new URLSearchParams({ date })
+    if (ticker) params.append('ticker', ticker)
+    return this.request(`/backtest/preflight?${params}`)
   }
 
   async submitManualAlert(params: {
