@@ -676,7 +676,7 @@ export function Backtest() {
                               weekday: 'short',
                               month: 'short',
                               day: 'numeric'
-                            })} ({date.signal_count} trade alerts)
+                            })}
                           </option>
                         ))}
                       </select>
