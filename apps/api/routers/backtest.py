@@ -22,6 +22,7 @@ from schemas.backtest import (
     BacktestRunResponse,
     BacktestRunTradesResponse,
     CheckMissingDataResponse,
+    PreflightResponse,
 )
 from utils.dependencies import get_config, get_db, get_repositories, get_trading_engine
 from utils.exceptions import ServiceUnavailableError, ValidationError
@@ -309,3 +310,125 @@ async def check_missing_data(
         raise ServiceUnavailableError(
             f"Failed to check missing data: {e}", code="DATA_CHECK_FAILED"
         )
+
+
+@router.get("/preflight", response_model=PreflightResponse)
+async def preflight_data_check(
+    check_date: str = Query(description="Date to check (YYYY-MM-DD)", alias="date"),
+    ticker: str = Query(default=None, description="Ticker filter (default: all tickers)"),
+    db=Depends(get_db),
+) -> PreflightResponse:
+    """
+    Preflight data availability check for a backtest date.
+
+    Returns counts of trade alerts, market conditions, levels, and zones
+    broken down by type. Use this to verify sufficient data exists before
+    running a backtest.
+    """
+    try:
+        target_date = dt_date.fromisoformat(check_date)
+    except ValueError as e:
+        raise ValidationError(f"Invalid date format: {e}", code="INVALID_DATE_FORMAT")
+
+    ticker_filter = "AND ticker = $2" if ticker else ""
+    params_base = [target_date, ticker] if ticker else [target_date]
+
+    try:
+        # Trade alerts by source
+        trade_alerts_query = f"""
+            WITH all_sources AS (
+                SELECT DISTINCT source FROM trade_alerts
+            ),
+            date_counts AS (
+                SELECT source, COUNT(*) as count
+                FROM trade_alerts
+                WHERE DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $1
+                {ticker_filter}
+                GROUP BY source
+            )
+            SELECT s.source, COALESCE(c.count, 0) as count
+            FROM all_sources s
+            LEFT JOIN date_counts c ON s.source = c.source
+            ORDER BY s.source
+        """
+        trade_alert_rows = await db.fetch(trade_alerts_query, *params_base)
+        trade_alerts_by_type = {row["source"]: row["count"] for row in trade_alert_rows}
+        trade_alerts_total = sum(trade_alerts_by_type.values())
+
+        # Market conditions by momentum_state
+        conditions_query = f"""
+            WITH all_states AS (
+                SELECT DISTINCT momentum_state FROM market_conditions
+                WHERE momentum_state IS NOT NULL
+            ),
+            date_counts AS (
+                SELECT momentum_state, COUNT(*) as count
+                FROM market_conditions
+                WHERE DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $1
+                {ticker_filter}
+                AND momentum_state IS NOT NULL
+                GROUP BY momentum_state
+            )
+            SELECT s.momentum_state, COALESCE(c.count, 0) as count
+            FROM all_states s
+            LEFT JOIN date_counts c ON s.momentum_state = c.momentum_state
+            ORDER BY s.momentum_state
+        """
+        conditions_rows = await db.fetch(conditions_query, *params_base)
+        conditions_by_type = {row["momentum_state"]: row["count"] for row in conditions_rows}
+        conditions_total = sum(conditions_by_type.values())
+
+        # Levels by source|name
+        levels_query = f"""
+            WITH all_types AS (
+                SELECT DISTINCT source, name FROM levels
+            ),
+            date_counts AS (
+                SELECT source, name, COUNT(*) as count
+                FROM levels
+                WHERE DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $1
+                {ticker_filter}
+                GROUP BY source, name
+            )
+            SELECT t.source, t.name, COALESCE(c.count, 0) as count
+            FROM all_types t
+            LEFT JOIN date_counts c ON t.source = c.source AND t.name = c.name
+            ORDER BY t.source, t.name
+        """
+        levels_rows = await db.fetch(levels_query, *params_base)
+        levels_by_type = {f"{row['source']}|{row['name']}": row["count"] for row in levels_rows}
+        levels_total = sum(levels_by_type.values())
+
+        # Zones by name
+        zones_query = f"""
+            WITH all_names AS (
+                SELECT DISTINCT name FROM zones
+            ),
+            date_counts AS (
+                SELECT name, COUNT(*) as count
+                FROM zones
+                WHERE DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $1
+                {ticker_filter}
+                GROUP BY name
+            )
+            SELECT n.name, COALESCE(c.count, 0) as count
+            FROM all_names n
+            LEFT JOIN date_counts c ON n.name = c.name
+            ORDER BY n.name
+        """
+        zones_rows = await db.fetch(zones_query, *params_base)
+        zones_by_type = {row["name"]: row["count"] for row in zones_rows}
+        zones_total = sum(zones_by_type.values())
+
+        return PreflightResponse(
+            date=check_date,
+            ticker=ticker,
+            trade_alerts={"total": trade_alerts_total, "by_type": trade_alerts_by_type},
+            market_conditions={"total": conditions_total, "by_type": conditions_by_type},
+            levels={"total": levels_total, "by_type": levels_by_type},
+            zones={"total": zones_total, "by_type": zones_by_type},
+        )
+
+    except Exception as e:
+        log_error(f"Preflight check failed: {e}")
+        raise ServiceUnavailableError(f"Preflight check failed: {e}", code="PREFLIGHT_CHECK_FAILED")

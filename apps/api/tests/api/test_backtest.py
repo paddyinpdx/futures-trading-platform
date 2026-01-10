@@ -124,3 +124,50 @@ class TestBacktestRunAPI:
 
         # Should return 200 with result or error in body
         assert response.status_code == 200
+
+
+class TestBacktestPreflightAPI:
+    """Tests for backtest preflight data check endpoint."""
+
+    @pytest.mark.asyncio
+    async def test_preflight_returns_structure(self, client):
+        """GET backtest/preflight - returns expected structure"""
+        yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+        response = await client.get("backtest/preflight", params={"date": yesterday})
+
+        assert response.status_code == 200
+        data = response.json()
+
+        # Check top-level structure
+        assert data["date"] == yesterday
+        assert "ticker" in data
+        assert "trade_alerts" in data
+        assert "market_conditions" in data
+        assert "levels" in data
+        assert "zones" in data
+
+        # Check nested structure
+        assert "total" in data["trade_alerts"]
+        assert "by_type" in data["trade_alerts"]
+        assert isinstance(data["trade_alerts"]["by_type"], dict)
+
+    @pytest.mark.asyncio
+    async def test_preflight_with_ticker_filter(self, client):
+        """GET backtest/preflight - with ticker filter"""
+        yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+        response = await client.get(
+            "backtest/preflight", params={"date": yesterday, "ticker": "SPX"}
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["ticker"] == "SPX"
+
+    @pytest.mark.asyncio
+    async def test_preflight_invalid_date(self, client):
+        """GET backtest/preflight - invalid date format"""
+        response = await client.get("backtest/preflight", params={"date": "bad-date"})
+
+        assert response.status_code == 400
+        data = response.json()
+        assert "error" in data

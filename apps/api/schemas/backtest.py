@@ -253,3 +253,26 @@ class CheckMissingDataResponse(BaseModel):
     message: str = Field(description="Human-readable status message")
     summary: dict[str, Any] = Field(description="Gap counts by severity")
     gaps: dict[str, Any] = Field(description="Gaps grouped by data type")
+
+
+# === Preflight Data Check ===
+
+
+class PreflightCountsByType(BaseModel):
+    """Counts broken down by type/source."""
+
+    total: int = Field(description="Total count")
+    by_type: dict[str, int] = Field(description="Counts by type")
+
+
+class PreflightResponse(BaseModel):
+    """Response from GET /backtest/preflight - data availability check for a date."""
+
+    date: str = Field(description="Date checked (YYYY-MM-DD)")
+    ticker: Optional[str] = Field(default=None, description="Ticker filter (null = all)")
+    trade_alerts: PreflightCountsByType = Field(description="Trade alert counts by source")
+    market_conditions: PreflightCountsByType = Field(
+        description="Market condition counts by momentum state"
+    )
+    levels: PreflightCountsByType = Field(description="Level counts by source|name")
+    zones: PreflightCountsByType = Field(description="Zone counts by name")
