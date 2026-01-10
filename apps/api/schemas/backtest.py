@@ -222,39 +222,6 @@ class DataGapItem(BaseModel):
         extra = "allow"
 
 
-class DataGapSummary(BaseModel):
-    """Summary of data gaps by severity."""
-
-    total_gaps: int = Field(default=0, description="Total number of gaps found")
-    critical: int = Field(default=0, description="Number of critical gaps")
-    warning: int = Field(default=0, description="Number of warning gaps")
-    info: int = Field(default=0, description="Number of info gaps")
-
-    class Config:
-        extra = "allow"
-
-
-class DataGapsByType(BaseModel):
-    """Data gaps grouped by type."""
-
-    alerts: list[dict[str, Any]] = Field(default=[], description="Alert data gaps")
-    option_quotes: list[dict[str, Any]] = Field(default=[], description="Option quote gaps")
-    price_snapshots: list[dict[str, Any]] = Field(default=[], description="Price snapshot gaps")
-    levels: list[dict[str, Any]] = Field(default=[], description="Level data gaps")
-
-    class Config:
-        extra = "allow"
-
-
-class CheckMissingDataResponse(BaseModel):
-    """Response from GET /backtest/check-missing-data."""
-
-    status: str = Field(description="Overall status (ok, warning, blocked)")
-    message: str = Field(description="Human-readable status message")
-    summary: dict[str, Any] = Field(description="Gap counts by severity")
-    gaps: dict[str, Any] = Field(description="Gaps grouped by data type")
-
-
 # === Preflight Data Check ===
 
 
@@ -265,14 +232,31 @@ class PreflightCountsByType(BaseModel):
     by_type: dict[str, int] = Field(description="Counts by type")
 
 
-class PreflightResponse(BaseModel):
-    """Response from GET /backtest/preflight - data availability check for a date."""
+class PreflightDateData(BaseModel):
+    """Data counts for a single date."""
 
-    date: str = Field(description="Date checked (YYYY-MM-DD)")
-    ticker: Optional[str] = Field(default=None, description="Ticker filter (null = all)")
     trade_alerts: PreflightCountsByType = Field(description="Trade alert counts by source")
     market_conditions: PreflightCountsByType = Field(
         description="Market condition counts by momentum state"
     )
     levels: PreflightCountsByType = Field(description="Level counts by source|name")
     zones: PreflightCountsByType = Field(description="Zone counts by name")
+
+
+class PreflightResponse(BaseModel):
+    """Response from GET /backtest/preflight - data availability check for a date or date range."""
+
+    date: str = Field(description="Start date checked (YYYY-MM-DD)")
+    end_date: Optional[str] = Field(default=None, description="End date if range (YYYY-MM-DD)")
+    ticker: Optional[str] = Field(default=None, description="Ticker filter (null = all)")
+    # Start date data (same fields as before for backward compatibility)
+    trade_alerts: PreflightCountsByType = Field(description="Trade alert counts by source")
+    market_conditions: PreflightCountsByType = Field(
+        description="Market condition counts by momentum state"
+    )
+    levels: PreflightCountsByType = Field(description="Level counts by source|name")
+    zones: PreflightCountsByType = Field(description="Zone counts by name")
+    # End date data (only present if end_date provided)
+    end_date_data: Optional[PreflightDateData] = Field(
+        default=None, description="Data for end date (only if range)"
+    )

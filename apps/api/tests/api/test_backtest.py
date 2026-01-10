@@ -171,3 +171,43 @@ class TestBacktestPreflightAPI:
         assert response.status_code == 400
         data = response.json()
         assert "error" in data
+
+    @pytest.mark.asyncio
+    async def test_preflight_all_categories_have_by_type(self, client):
+        """GET backtest/preflight - all categories have by_type breakdown"""
+        yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+        response = await client.get("backtest/preflight", params={"date": yesterday})
+
+        assert response.status_code == 200
+        data = response.json()
+
+        # All categories should have total and by_type
+        for category in ["trade_alerts", "market_conditions", "levels", "zones"]:
+            assert "total" in data[category], f"{category} missing 'total'"
+            assert "by_type" in data[category], f"{category} missing 'by_type'"
+            assert isinstance(data[category]["by_type"], dict)
+
+    @pytest.mark.asyncio
+    async def test_preflight_with_end_date(self, client):
+        """GET backtest/preflight - with end_date for range check"""
+        end = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+        start = (datetime.now() - timedelta(days=3)).strftime("%Y-%m-%d")
+
+        response = await client.get("backtest/preflight", params={"date": start, "end_date": end})
+
+        assert response.status_code == 200
+        data = response.json()
+
+        # Should have start date data
+        assert data["date"] == start
+        assert "trade_alerts" in data
+
+        # Should have end_date and end_date_data
+        assert data["end_date"] == end
+        assert "end_date_data" in data
+
+        # end_date_data should have same structure
+        if data["end_date_data"]:
+            for category in ["trade_alerts", "market_conditions", "levels", "zones"]:
+                assert "total" in data["end_date_data"][category]
+                assert "by_type" in data["end_date_data"][category]

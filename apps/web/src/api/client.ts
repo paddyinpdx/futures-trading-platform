@@ -401,8 +401,9 @@ class KeryxAPI {
     return this.request(`/backtest/check-missing-data?start_date=${startDate}&end_date=${endDate}&ticker=${ticker}`)
   }
 
-  async preflightCheck(date: string, ticker?: string): Promise<PreflightResponse> {
+  async preflightCheck(date: string, endDate?: string, ticker?: string): Promise<PreflightResponse> {
     const params = new URLSearchParams({ date })
+    if (endDate) params.append('end_date', endDate)
     if (ticker) params.append('ticker', ticker)
     return this.request(`/backtest/preflight?${params}`)
   }

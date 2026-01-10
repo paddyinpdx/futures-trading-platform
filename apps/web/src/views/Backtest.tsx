@@ -2,7 +2,8 @@ import { useState, useEffect, useCallback } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { Settings, ExternalLink, History, PlayCircle } from 'lucide-react'
+import { Settings, ExternalLink, History, PlayCircle, Database, Trash2 } from 'lucide-react'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { api } from '@/api/client'
 import { useSystemStore } from '@/stores/useSystemStore'
 import type { TradingProfile, BacktestRun, PreflightResponse } from '@/api/types'
@@ -127,7 +128,7 @@ export function Backtest() {
   // UI state
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string>('')
-  const [resultsTab, setResultsTab] = useState<'latest' | 'history'>('latest')
+  const [resultsTab, setResultsTab] = useState<'latest' | 'history' | 'datacheck'>('latest')
 
   // Results state
   const [result, setResult] = useState<BacktestResult | null>(null)
@@ -150,38 +151,172 @@ export function Backtest() {
   const [preflightResult, setPreflightResult] = useState<PreflightResponse | null>(null)
   const [preflightCheckedAt, setPreflightCheckedAt] = useState<Date | null>(null)
   const [preflightLoading, setPreflightLoading] = useState(false)
+  const [showClearCacheConfirm, setShowClearCacheConfirm] = useState(false)
+  const [, setForceUpdate] = useState(0) // Used to trigger re-render after cache changes
 
-  // Preflight cache helpers
+  // Preflight cache helpers - stores each date individually
   const PREFLIGHT_CACHE_KEY = 'keryx-preflight-cache'
   const PREFLIGHT_CACHE_TTL = 60 * 60 * 1000 // 1 hour in ms
 
-  const getPreflightCache = (date: string): { result: PreflightResponse; checkedAt: Date } | null => {
+  interface PreflightCacheEntry {
+    trade_alerts: PreflightResponse['trade_alerts']
+    market_conditions: PreflightResponse['market_conditions']
+    levels: PreflightResponse['levels']
+    zones: PreflightResponse['zones']
+    checkedAt: string
+  }
+
+  const getDateFromCache = (date: string): PreflightCacheEntry | null => {
     try {
       const cache = localStorage.getItem(PREFLIGHT_CACHE_KEY)
       if (!cache) return null
-      const parsed = JSON.parse(cache) as Record<string, { result: PreflightResponse; checkedAt: string }>
+      const parsed = JSON.parse(cache) as Record<string, PreflightCacheEntry>
       const entry = parsed[date]
       if (!entry) return null
       const checkedAt = new Date(entry.checkedAt)
-      // Check if cache is still valid
       if (Date.now() - checkedAt.getTime() > PREFLIGHT_CACHE_TTL) {
         return null // Expired
       }
-      return { result: entry.result, checkedAt }
+      return entry
     } catch {
       return null
     }
   }
 
-  const setPreflightCache = (date: string, result: PreflightResponse) => {
+  const setDateInCache = (date: string, data: PreflightCacheEntry) => {
     try {
       const cache = localStorage.getItem(PREFLIGHT_CACHE_KEY)
       const parsed = cache ? JSON.parse(cache) : {}
-      parsed[date] = { result, checkedAt: new Date().toISOString() }
+      parsed[date] = data
       localStorage.setItem(PREFLIGHT_CACHE_KEY, JSON.stringify(parsed))
     } catch {
       // Ignore localStorage errors
     }
+  }
+
+  const removeDateFromCache = (date: string) => {
+    try {
+      const cache = localStorage.getItem(PREFLIGHT_CACHE_KEY)
+      if (!cache) return
+      const parsed = JSON.parse(cache)
+      delete parsed[date]
+      localStorage.setItem(PREFLIGHT_CACHE_KEY, JSON.stringify(parsed))
+      setForceUpdate(n => n + 1) // Trigger re-render
+    } catch {
+      // Ignore localStorage errors
+    }
+  }
+
+  const clearAllCache = () => {
+    localStorage.removeItem(PREFLIGHT_CACHE_KEY)
+    setPreflightResult(null)
+    setPreflightCheckedAt(null)
+    setForceUpdate(n => n + 1) // Trigger re-render
+  }
+
+  // Check if we have cached data for the requested dates
+  const getPreflightFromCache = (startDate: string, endDate?: string): { result: PreflightResponse; checkedAt: Date } | null => {
+    const startEntry = getDateFromCache(startDate)
+    if (!startEntry) return null
+
+    // For single date mode
+    if (!endDate || endDate === startDate) {
+      return {
+        result: {
+          date: startDate,
+          end_date: null,
+          ticker: null,
+          trade_alerts: startEntry.trade_alerts,
+          market_conditions: startEntry.market_conditions,
+          levels: startEntry.levels,
+          zones: startEntry.zones,
+          end_date_data: null
+        },
+        checkedAt: new Date(startEntry.checkedAt)
+      }
+    }
+
+    // For date range mode, need both dates cached
+    const endEntry = getDateFromCache(endDate)
+    if (!endEntry) return null
+
+    // Use the older checkedAt time
+    const startCheckedAt = new Date(startEntry.checkedAt)
+    const endCheckedAt = new Date(endEntry.checkedAt)
+    const olderCheckedAt = startCheckedAt < endCheckedAt ? startCheckedAt : endCheckedAt
+
+    return {
+      result: {
+        date: startDate,
+        end_date: endDate,
+        ticker: null,
+        trade_alerts: startEntry.trade_alerts,
+        market_conditions: startEntry.market_conditions,
+        levels: startEntry.levels,
+        zones: startEntry.zones,
+        end_date_data: {
+          trade_alerts: endEntry.trade_alerts,
+          market_conditions: endEntry.market_conditions,
+          levels: endEntry.levels,
+          zones: endEntry.zones
+        }
+      },
+      checkedAt: olderCheckedAt
+    }
+  }
+
+  // Store each date's data individually so range checks populate cache for single date lookups
+  const storePreflightInCache = (result: PreflightResponse) => {
+    const now = new Date().toISOString()
+
+    // Store start date data
+    setDateInCache(result.date, {
+      trade_alerts: result.trade_alerts,
+      market_conditions: result.market_conditions,
+      levels: result.levels,
+      zones: result.zones,
+      checkedAt: now
+    })
+
+    // Store end date data if present
+    if (result.end_date && result.end_date_data) {
+      setDateInCache(result.end_date, {
+        trade_alerts: result.end_date_data.trade_alerts,
+        market_conditions: result.end_date_data.market_conditions,
+        levels: result.end_date_data.levels,
+        zones: result.end_date_data.zones,
+        checkedAt: now
+      })
+    }
+  }
+
+  // Get all cached preflight entries for display
+  const getAllCachedPreflights = (): Array<{ date: string; data: PreflightCacheEntry }> => {
+    try {
+      const cache = localStorage.getItem(PREFLIGHT_CACHE_KEY)
+      if (!cache) return []
+      const parsed = JSON.parse(cache) as Record<string, PreflightCacheEntry>
+      return Object.entries(parsed)
+        .map(([date, data]) => ({ date, data }))
+        .filter(entry => {
+          // Filter out invalid or expired entries
+          if (!entry.data?.trade_alerts || typeof entry.data.trade_alerts.total !== 'number') return false
+          if (!entry.data?.checkedAt) return false
+          const checkedAt = new Date(entry.data.checkedAt)
+          return Date.now() - checkedAt.getTime() <= PREFLIGHT_CACHE_TTL
+        })
+        .sort((a, b) => new Date(b.data.checkedAt).getTime() - new Date(a.data.checkedAt).getTime())
+    } catch {
+      return []
+    }
+  }
+
+  // Get cached dates within a date range (sorted by date ascending)
+  const getCachedDatesInRange = (start: string, end: string): Array<{ date: string; data: PreflightCacheEntry }> => {
+    const allCached = getAllCachedPreflights()
+    return allCached
+      .filter(entry => entry.date >= start && entry.date <= end)
+      .sort((a, b) => a.date.localeCompare(b.date))
   }
 
   // Load profiles
@@ -263,33 +398,95 @@ export function Backtest() {
     }
   }
 
-  const runPreflightCheck = async (forceRefresh = false) => {
-    // Use the selected single date, or the start date for range mode
-    const dateToCheck = dateRangeMode ? startDate : selectedDate
-    if (!dateToCheck) return
+  // Generate all dates between start and end (inclusive)
+  const getDateRange = (start: string, end: string): string[] => {
+    const dates: string[] = []
+    const startDate = new Date(start + 'T12:00:00')
+    const endDate = new Date(end + 'T12:00:00')
+    const current = new Date(startDate)
+    while (current <= endDate) {
+      dates.push(current.toISOString().split('T')[0])
+      current.setDate(current.getDate() + 1)
+    }
+    return dates
+  }
 
-    // Check cache first (unless forcing refresh)
-    if (!forceRefresh) {
-      const cached = getPreflightCache(dateToCheck)
-      if (cached) {
-        setPreflightResult(cached.result)
-        setPreflightCheckedAt(cached.checkedAt)
+  const runPreflightCheck = async (forceRefresh = false) => {
+    // Switch to data check tab
+    setResultsTab('datacheck')
+
+    if (dateRangeMode) {
+      // Date range mode - check every day in the range
+      if (!startDate || !endDate) return
+
+      const datesToCheck = getDateRange(startDate, endDate)
+
+      // Check which dates need fetching (not in cache or force refresh)
+      const datesToFetch = forceRefresh
+        ? datesToCheck
+        : datesToCheck.filter(d => !getDateFromCache(d))
+
+      if (datesToFetch.length === 0) {
+        // All dates cached - just show the result for start date
+        const cached = getPreflightFromCache(startDate, endDate)
+        if (cached) {
+          setPreflightResult(cached.result)
+          setPreflightCheckedAt(cached.checkedAt)
+        }
         return
       }
-    }
 
-    setPreflightLoading(true)
-    setPreflightResult(null)
-    setPreflightCheckedAt(null)
-    try {
-      const result = await api.preflightCheck(dateToCheck)
-      setPreflightResult(result)
-      setPreflightCheckedAt(new Date())
-      setPreflightCache(dateToCheck, result)
-    } catch (err) {
-      console.error('Preflight check failed:', err)
-    } finally {
-      setPreflightLoading(false)
+      setPreflightLoading(true)
+      setPreflightResult(null)
+      setPreflightCheckedAt(null)
+
+      try {
+        // Fetch all dates in parallel
+        await Promise.all(
+          datesToFetch.map(async (date) => {
+            const result = await api.preflightCheck(date)
+            storePreflightInCache(result)
+          })
+        )
+
+        // After all fetched, show the combined result for start/end
+        const cached = getPreflightFromCache(startDate, endDate)
+        if (cached) {
+          setPreflightResult(cached.result)
+          setPreflightCheckedAt(new Date())
+        }
+      } catch (err) {
+        console.error('Preflight check failed:', err)
+      } finally {
+        setPreflightLoading(false)
+      }
+    } else {
+      // Single date mode
+      if (!selectedDate) return
+
+      // Check cache first (unless forcing refresh)
+      if (!forceRefresh) {
+        const cached = getPreflightFromCache(selectedDate)
+        if (cached) {
+          setPreflightResult(cached.result)
+          setPreflightCheckedAt(cached.checkedAt)
+          return
+        }
+      }
+
+      setPreflightLoading(true)
+      setPreflightResult(null)
+      setPreflightCheckedAt(null)
+      try {
+        const result = await api.preflightCheck(selectedDate)
+        setPreflightResult(result)
+        setPreflightCheckedAt(new Date())
+        storePreflightInCache(result)
+      } catch (err) {
+        console.error('Preflight check failed:', err)
+      } finally {
+        setPreflightLoading(false)
+      }
     }
   }
 
@@ -535,80 +732,18 @@ export function Backtest() {
                     </div>
                   )}
 
-                  {/* Preflight Check */}
+                  {/* Preflight Check Button */}
                   <div className="pt-3 border-t mt-3">
-                    <div className="flex items-center gap-2">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => runPreflightCheck(false)}
-                        disabled={preflightLoading || (dateRangeMode ? !startDate : !selectedDate)}
-                        className="text-xs"
-                      >
-                        {preflightLoading ? 'Checking...' : 'Check Data'}
-                      </Button>
-                      <span className="text-xs text-muted-foreground">
-                        Verify data availability for {dateRangeMode ? 'start date' : 'selected date'}
-                      </span>
-                    </div>
-
-                    {preflightResult && (
-                      <div className="mt-3 p-3 bg-muted/50 rounded text-xs space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="font-medium">Data for {preflightResult.date}:</span>
-                          <div className="flex items-center gap-2">
-                            {preflightCheckedAt && (
-                              <span className="text-muted-foreground">
-                                Checked {Math.round((Date.now() - preflightCheckedAt.getTime()) / 60000)} min ago
-                              </span>
-                            )}
-                            <button
-                              onClick={() => runPreflightCheck(true)}
-                              disabled={preflightLoading}
-                              className="text-blue-400 hover:text-blue-300 disabled:opacity-50"
-                            >
-                              Refresh
-                            </button>
-                          </div>
-                        </div>
-                        <div className="grid grid-cols-2 gap-2">
-                          <div>
-                            <span className="text-muted-foreground">Trade Alerts:</span>{' '}
-                            <span className={preflightResult.trade_alerts.total > 0 ? 'text-green-500' : 'text-red-500'}>
-                              {preflightResult.trade_alerts.total}
-                            </span>
-                            {preflightResult.trade_alerts.total > 0 && (
-                              <span className="text-muted-foreground ml-1">
-                                ({Object.entries(preflightResult.trade_alerts.by_type).map(([k, v]) => `${k}: ${v}`).join(', ')})
-                              </span>
-                            )}
-                          </div>
-                          <div>
-                            <span className="text-muted-foreground">Conditions:</span>{' '}
-                            <span className={preflightResult.market_conditions.total > 0 ? 'text-green-500' : 'text-yellow-500'}>
-                              {preflightResult.market_conditions.total}
-                            </span>
-                          </div>
-                          <div>
-                            <span className="text-muted-foreground">Levels:</span>{' '}
-                            <span className={preflightResult.levels.total > 0 ? 'text-green-500' : 'text-yellow-500'}>
-                              {preflightResult.levels.total}
-                            </span>
-                          </div>
-                          <div>
-                            <span className="text-muted-foreground">Zones:</span>{' '}
-                            <span className={preflightResult.zones.total > 0 ? 'text-green-500' : 'text-yellow-500'}>
-                              {preflightResult.zones.total}
-                            </span>
-                          </div>
-                        </div>
-                        {preflightResult.trade_alerts.total === 0 && (
-                          <div className="text-red-400 mt-1">
-                            No trade alerts found - backtest will have no trades
-                          </div>
-                        )}
-                      </div>
-                    )}
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => runPreflightCheck(false)}
+                      disabled={preflightLoading || (dateRangeMode ? !startDate || !endDate : !selectedDate)}
+                      className="text-xs border-orange-400/50 text-orange-400 hover:bg-orange-400/10 hover:text-orange-300"
+                    >
+                      <Database className="w-3 h-3 mr-1" />
+                      {preflightLoading ? 'Checking...' : 'Check Data Availability'}
+                    </Button>
                   </div>
                 </div>
               </div>
@@ -791,7 +926,21 @@ export function Backtest() {
               <History className="w-4 h-4" />
               History
               {historyRuns.length > 0 && (
-                <Badge variant="secondary" className="ml-1">{historyRuns.length}</Badge>
+                <Badge variant="secondary" className="ml-1 translate-y-px">{historyRuns.length}</Badge>
+              )}
+            </button>
+            <button
+              onClick={() => setResultsTab('datacheck')}
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg font-medium transition-colors ${
+                resultsTab === 'datacheck'
+                  ? 'bg-blue-500 text-white'
+                  : 'bg-secondary text-secondary-foreground hover:bg-secondary/80'
+              }`}
+            >
+              <Database className="w-4 h-4" />
+              Data Checks
+              {getAllCachedPreflights().length > 0 && (
+                <Badge variant="secondary" className="ml-1 translate-y-px">{getAllCachedPreflights().length}</Badge>
               )}
             </button>
           </div>
@@ -1143,6 +1292,164 @@ export function Backtest() {
               </CardContent>
             </Card>
           )}
+
+          {/* Data Checks Tab */}
+          {resultsTab === 'datacheck' && (() => {
+            // Get current selected range for highlighting
+            const selectedStart = dateRangeMode ? startDate : selectedDate
+            const selectedEnd = dateRangeMode ? endDate : selectedDate
+            const isInSelectedRange = (date: string) => date >= selectedStart && date <= selectedEnd
+
+            // Get all cached dates sorted by date descending
+            const allCached = getAllCachedPreflights().sort((a, b) => b.date.localeCompare(a.date))
+
+            return (
+              <div className="space-y-4">
+                {/* Loading indicator */}
+                {preflightLoading && (
+                  <div className="flex items-center gap-2 text-muted-foreground p-3 bg-muted/30 rounded">
+                    <Database className="w-4 h-4 animate-pulse" />
+                    <span>Checking data availability...</span>
+                  </div>
+                )}
+
+                {/* Empty state */}
+                {allCached.length === 0 && !preflightLoading && (
+                  <div className="flex items-center justify-center h-32 text-muted-foreground text-sm">
+                    No data checks yet. Select dates and click "Check Data Availability".
+                  </div>
+                )}
+
+                {/* All cached dates */}
+                {allCached.length > 0 && (
+                  <Card>
+                    <CardHeader className="pb-2">
+                      <CardTitle className="text-sm flex items-center justify-between">
+                        <span>{allCached.length} dates checked</span>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setShowClearCacheConfirm(true)}
+                          className="text-xs text-muted-foreground hover:text-red-400"
+                        >
+                          Clear All
+                        </Button>
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      <div className="space-y-2 max-h-[800px] overflow-y-auto pr-1">
+                        {allCached.map(({ date, data }) => {
+                          const inRange = isInSelectedRange(date)
+                          const noAlerts = data.trade_alerts.total === 0
+                          return (
+                            <div
+                              key={date}
+                              className={`p-3 rounded border text-sm ${
+                                noAlerts
+                                  ? 'border-red-500/30 bg-red-500/5'
+                                  : inRange
+                                    ? 'border-blue-500/50 bg-blue-500/5'
+                                    : ''
+                              }`}
+                            >
+                              <div className="flex items-center justify-between mb-2">
+                                <div className="flex items-center gap-2">
+                                  <span className="font-medium">{date}</span>
+                                  {inRange && (
+                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-400">
+                                      selected
+                                    </span>
+                                  )}
+                                </div>
+                                <button
+                                  onClick={() => removeDateFromCache(date)}
+                                  className="text-red-400/60 hover:text-red-400 p-1 rounded hover:bg-red-400/10"
+                                  title="Remove from cache"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </div>
+                              <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
+                                <div>
+                                  <span className="text-muted-foreground">Alerts: </span>
+                                  <span className={data.trade_alerts.total > 0 ? 'text-green-500' : 'text-red-500'}>
+                                    {data.trade_alerts.total}
+                                  </span>
+                                  {data.trade_alerts.by_type && Object.keys(data.trade_alerts.by_type).length > 0 && (
+                                    <span className="text-muted-foreground ml-1">
+                                      ({Object.entries(data.trade_alerts.by_type)
+                                        .filter(([, v]) => v > 0)
+                                        .map(([k, v]) => `${k}: ${v}`).join(', ')})
+                                    </span>
+                                  )}
+                                </div>
+                                <div>
+                                  <span className="text-muted-foreground">Conditions: </span>
+                                  <span className={data.market_conditions.total > 0 ? 'text-green-500' : 'text-yellow-500'}>
+                                    {data.market_conditions.total}
+                                  </span>
+                                  {data.market_conditions.by_type && Object.keys(data.market_conditions.by_type).length > 0 && (
+                                    <span className="text-muted-foreground ml-1">
+                                      ({Object.entries(data.market_conditions.by_type)
+                                        .filter(([, v]) => v > 0)
+                                        .map(([k, v]) => `${k}: ${v}`).join(', ')})
+                                    </span>
+                                  )}
+                                </div>
+                                <div>
+                                  <span className="text-muted-foreground">Levels: </span>
+                                  <span className={data.levels.total > 0 ? 'text-green-500' : 'text-yellow-500'}>
+                                    {data.levels.total}
+                                  </span>
+                                  {data.levels.by_type && Object.keys(data.levels.by_type).length > 0 && (
+                                    <span className="text-muted-foreground ml-1">
+                                      ({Object.entries(
+                                        Object.entries(data.levels.by_type)
+                                          .filter(([, v]) => v > 0)
+                                          .reduce((acc, [k, v]) => {
+                                            const source = k.split('|')[0]
+                                            acc[source] = (acc[source] || 0) + v
+                                            return acc
+                                          }, {} as Record<string, number>)
+                                      ).map(([k, v]) => `${k}: ${v}`).join(', ')})
+                                    </span>
+                                  )}
+                                </div>
+                                <div>
+                                  <span className="text-muted-foreground">Zones: </span>
+                                  <span className={data.zones.total > 0 ? 'text-green-500' : 'text-yellow-500'}>
+                                    {data.zones.total}
+                                  </span>
+                                  {data.zones.by_type && Object.keys(data.zones.by_type).length > 0 && (
+                                    <span className="text-muted-foreground ml-1">
+                                      ({Object.entries(data.zones.by_type)
+                                        .filter(([, v]) => v > 0)
+                                        .map(([k, v]) => `${k}: ${v}`).join(', ')})
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </CardContent>
+                  </Card>
+                )}
+
+                {/* Clear Cache Confirmation Dialog */}
+                <ConfirmDialog
+                  open={showClearCacheConfirm}
+                  onOpenChange={setShowClearCacheConfirm}
+                  title="Clear All Cached Data"
+                  description={`Are you sure you want to clear all ${allCached.length} cached data checks? This cannot be undone.`}
+                  confirmText="Clear All"
+                  variant="destructive"
+                  onConfirm={clearAllCache}
+                />
+              </div>
+            )
+          })()}
         </div>
       </div>
 

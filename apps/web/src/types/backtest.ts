@@ -68,11 +68,20 @@ export interface PreflightCountsByType {
   by_type: Record<string, number>
 }
 
+export interface PreflightDateData {
+  trade_alerts: PreflightCountsByType
+  market_conditions: PreflightCountsByType
+  levels: PreflightCountsByType
+  zones: PreflightCountsByType
+}
+
 export interface PreflightResponse {
   date: string
+  end_date: string | null
   ticker: string | null
   trade_alerts: PreflightCountsByType
   market_conditions: PreflightCountsByType
   levels: PreflightCountsByType
   zones: PreflightCountsByType
+  end_date_data: PreflightDateData | null
 }
