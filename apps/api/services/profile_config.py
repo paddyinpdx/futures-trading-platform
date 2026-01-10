@@ -233,8 +233,9 @@ class ProfileConfigService:
         Returns:
             ExitSettings dict or None if not configured
         """
-        if self._active_profile:
-            management = self._active_profile["settings"].get("management", {})
+        # Use _active_base for consistency with multi-profile system
+        if self._active_base:
+            management = self._active_base.get("settings", {}).get("management", {})
             return management.get("exit_settings")
         return None
 
@@ -251,7 +252,7 @@ class ProfileConfigService:
         """
         profile = self._active_long if direction == "bullish" else self._active_short
         if profile:
-            management = profile["settings"].get("management", {})
+            management = profile.get("settings", {}).get("management", {})
             exit_settings = management.get("exit_settings")
             if exit_settings:
                 return exit_settings

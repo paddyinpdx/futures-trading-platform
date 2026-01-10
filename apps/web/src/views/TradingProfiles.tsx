@@ -1089,6 +1089,7 @@ function ExitConditionEditor({ label, labelColor, condition, onChange, isBreakev
                   value={condition.level_offset ?? 0}
                   onChange={(e) => {
                     const val = parseFloat(e.target.value)
+                    if (isNaN(val)) return
                     updateField('level_offset', val === 0 ? undefined : val)
                   }}
                   className="w-20 px-2 py-1 border rounded bg-background text-sm"
