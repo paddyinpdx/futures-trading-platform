@@ -151,28 +151,35 @@ async def get_db_pool():
             trading_config = TradingConfig(config.get("trading", {}))
 
             schwab_clients = {}
-            for account in trading_config.accounts.values():
-                # Skip pure demo accounts (type == "demo")
-                if account.type == "demo":
-                    log_info(f"Skipping Schwab client for demo account: {account.name}")
-                    continue
 
-                try:
-                    # Initialize Schwab client for pricing (and optionally trading if account_hash set)
-                    schwab_clients[account.name] = SchwabClient(
-                        token_path="/app/data/schwab_tokens.json",
-                        account_hash=account.account_hash,  # None = pricing only, set = can place orders
-                    )
-                    if account.account_hash:
-                        log_info(
-                            f"Initialized Schwab client for account: {account.name} (pricing + trading)"
+            # Skip Schwab client initialization if credentials are not configured
+            # (e.g., in test environments)
+            schwab_client_id = os.environ.get("SCHWAB_CLIENT_ID", "")
+            if not schwab_client_id:
+                log_info("Schwab client disabled - SCHWAB_CLIENT_ID not configured")
+            else:
+                for account in trading_config.accounts.values():
+                    # Skip pure demo accounts (type == "demo")
+                    if account.type == "demo":
+                        log_info(f"Skipping Schwab client for demo account: {account.name}")
+                        continue
+
+                    try:
+                        # Initialize Schwab client for pricing (and optionally trading if account_hash set)
+                        schwab_clients[account.name] = SchwabClient(
+                            token_path="/app/data/schwab_tokens.json",
+                            account_hash=account.account_hash,  # None = pricing only, set = can place orders
                         )
-                    else:
-                        log_info(
-                            f"Initialized Schwab client for account: {account.name} (pricing only)"
-                        )
-                except Exception as e:
-                    log_error(f"Failed to initialize Schwab client for {account.name}: {e}")
+                        if account.account_hash:
+                            log_info(
+                                f"Initialized Schwab client for account: {account.name} (pricing + trading)"
+                            )
+                        else:
+                            log_info(
+                                f"Initialized Schwab client for account: {account.name} (pricing only)"
+                            )
+                    except Exception as e:
+                        log_error(f"Failed to initialize Schwab client for {account.name}: {e}")
 
             # Keep backward compatibility: set schwab_client to first non-demo client
             schwab_client = next(iter(schwab_clients.values()), None)

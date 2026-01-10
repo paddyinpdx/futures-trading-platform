@@ -12,6 +12,9 @@ from unittest.mock import Mock
 import pytest
 import pytz
 
+# Skip if pydantic not installed (required by services via schemas)
+pydantic = pytest.importorskip("pydantic", reason="pydantic required for option_pricing tests")
+
 from services.option_pricing import OptionPricingService
 
 

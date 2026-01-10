@@ -29,7 +29,7 @@ class TradingProfileRepository(BaseRepository):
     async def get_all(self) -> list[dict]:
         """Get all trading profiles ordered by name."""
         query = """
-            SELECT name, settings, is_active, is_system, description,
+            SELECT name, profile_type, settings, is_active, is_system, description,
                    created_at, updated_at
             FROM trading_profiles
             ORDER BY
@@ -42,7 +42,7 @@ class TradingProfileRepository(BaseRepository):
     async def get_by_name(self, name: str) -> Optional[dict]:
         """Get a profile by name (case-insensitive)."""
         query = """
-            SELECT name, settings, is_active, is_system, description,
+            SELECT name, profile_type, settings, is_active, is_system, description,
                    created_at, updated_at
             FROM trading_profiles
             WHERE LOWER(name) = LOWER($1)
@@ -51,9 +51,9 @@ class TradingProfileRepository(BaseRepository):
         return self._parse_profile(row)
 
     async def get_active(self) -> Optional[dict]:
-        """Get the currently active profile."""
+        """Get the currently active base profile (legacy - uses is_active column)."""
         query = """
-            SELECT name, settings, is_active, is_system, description,
+            SELECT name, profile_type, settings, is_active, is_system, description,
                    created_at, updated_at
             FROM trading_profiles
             WHERE is_active = true
@@ -61,12 +61,83 @@ class TradingProfileRepository(BaseRepository):
         row = await self.fetchrow(query)
         return self._parse_profile(row)
 
+    async def get_by_type(self, profile_type: str) -> list[dict]:
+        """Get all profiles of a specific type."""
+        query = """
+            SELECT name, profile_type, settings, is_active, is_system, description,
+                   created_at, updated_at
+            FROM trading_profiles
+            WHERE profile_type = $1
+            ORDER BY name
+        """
+        rows = await self.fetch(query, profile_type)
+        return self._parse_profiles(rows)
+
+    async def get_active_by_type(self, profile_type: str) -> Optional[dict]:
+        """Get the active profile for a specific type from active_profiles table."""
+        query = """
+            SELECT tp.name, tp.profile_type, tp.settings, tp.is_active, tp.is_system,
+                   tp.description, tp.created_at, tp.updated_at
+            FROM active_profiles ap
+            JOIN trading_profiles tp ON tp.name = ap.profile_name
+            WHERE ap.profile_type = $1
+        """
+        row = await self.fetchrow(query, profile_type)
+        return self._parse_profile(row)
+
+    async def get_all_active_profiles(self) -> dict[str, Optional[dict]]:
+        """Get active profiles for all types (base, long, short)."""
+        result = {"base": None, "long": None, "short": None}
+        for profile_type in result:
+            result[profile_type] = await self.get_active_by_type(profile_type)
+        return result
+
+    async def activate_for_type(self, name: str, profile_type: str) -> Optional[dict]:
+        """
+        Set a profile as active for a specific type.
+        Uses the active_profiles table to track 3 active profiles simultaneously.
+
+        Args:
+            name: Profile name to activate
+            profile_type: Which slot to activate for (base, long, short)
+
+        Returns:
+            Activated profile or None if not found or type mismatch
+        """
+        # Verify the profile exists and has matching type
+        profile = await self.get_by_name(name)
+        if not profile:
+            return None
+        if profile["profile_type"] != profile_type:
+            return None
+
+        # Upsert into active_profiles table
+        query = """
+            INSERT INTO active_profiles (profile_type, profile_name, updated_at)
+            VALUES ($1, $2, NOW())
+            ON CONFLICT (profile_type)
+            DO UPDATE SET profile_name = $2, updated_at = NOW()
+        """
+        await self.execute(query, profile_type, name)
+
+        # Also update is_active for base profile (backward compatibility)
+        if profile_type == "base":
+            await self.execute("UPDATE trading_profiles SET is_active = false")
+            await self.execute(
+                "UPDATE trading_profiles SET is_active = true WHERE LOWER(name) = LOWER($1)",
+                name,
+            )
+
+        # Refetch to get updated is_active state
+        return await self.get_by_name(name)
+
     async def create(
         self,
         name: str,
         settings: dict,
         description: Optional[str] = None,
         is_system: bool = False,
+        profile_type: str = "base",
     ) -> dict:
         """
         Create a new trading profile.
@@ -76,6 +147,7 @@ class TradingProfileRepository(BaseRepository):
             settings: JSONB settings (qualification + management)
             description: Optional description
             is_system: Whether this is a system profile (default False)
+            profile_type: Profile type (base, long, short)
 
         Returns:
             The created profile record
@@ -84,12 +156,14 @@ class TradingProfileRepository(BaseRepository):
             asyncpg.UniqueViolationError: If name already exists
         """
         query = """
-            INSERT INTO trading_profiles (name, settings, description, is_system)
-            VALUES ($1, $2, $3, $4)
-            RETURNING name, settings, is_active, is_system, description,
+            INSERT INTO trading_profiles (name, profile_type, settings, description, is_system)
+            VALUES ($1, $2, $3, $4, $5)
+            RETURNING name, profile_type, settings, is_active, is_system, description,
                       created_at, updated_at
         """
-        row = await self.fetchrow(query, name, json.dumps(settings), description, is_system)
+        row = await self.fetchrow(
+            query, name, profile_type, json.dumps(settings), description, is_system
+        )
         return self._parse_profile(row)
 
     async def update(
@@ -113,7 +187,7 @@ class TradingProfileRepository(BaseRepository):
                 UPDATE trading_profiles
                 SET settings = $2, description = $3
                 WHERE LOWER(name) = LOWER($1)
-                RETURNING name, settings, is_active, is_system, description,
+                RETURNING name, profile_type, settings, is_active, is_system, description,
                           created_at, updated_at
             """
             row = await self.fetchrow(query, name, json.dumps(settings), description)
@@ -122,7 +196,7 @@ class TradingProfileRepository(BaseRepository):
                 UPDATE trading_profiles
                 SET settings = $2
                 WHERE LOWER(name) = LOWER($1)
-                RETURNING name, settings, is_active, is_system, description,
+                RETURNING name, profile_type, settings, is_active, is_system, description,
                           created_at, updated_at
             """
             row = await self.fetchrow(query, name, json.dumps(settings))
@@ -148,7 +222,8 @@ class TradingProfileRepository(BaseRepository):
 
     async def activate(self, name: str) -> Optional[dict]:
         """
-        Set a profile as active. Deactivates all other profiles.
+        Set a profile as active (legacy method - uses is_active column).
+        For multi-profile support, use activate_for_type instead.
 
         Args:
             name: Profile name to activate
@@ -167,7 +242,7 @@ class TradingProfileRepository(BaseRepository):
             UPDATE trading_profiles
             SET is_active = true
             WHERE LOWER(name) = LOWER($1)
-            RETURNING name, settings, is_active, is_system, description,
+            RETURNING name, profile_type, settings, is_active, is_system, description,
                       created_at, updated_at
         """
         row = await self.fetchrow(query, name)
@@ -195,7 +270,13 @@ class TradingProfileRepository(BaseRepository):
             return None
 
         desc = description or f"Copy of {source['name']}"
-        return await self.create(new_name, source["settings"], desc, is_system=False)
+        return await self.create(
+            new_name,
+            source["settings"],
+            desc,
+            is_system=False,
+            profile_type=source.get("profile_type", "base"),
+        )
 
     async def exists(self, name: str) -> bool:
         """Check if a profile with the given name exists."""

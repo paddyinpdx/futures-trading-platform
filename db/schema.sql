@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict ovqbdsQVxbEr7oGdikQhjGkPKb6dypdyQuHZ9Vlzxs9EN5p3xXiNmCeCfz2yEkF
+\restrict BsVG6cCUp1kxl5BrVVua1dp6Sz0zda9Be15OhW9lE3NJSTdz0WYM6tpYU48SBxv
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -37,6 +37,27 @@ ALTER FUNCTION public.update_updated_at_column() OWNER TO keryx;
 SET default_tablespace = '';
 
 SET default_table_access_method = heap;
+
+--
+-- Name: active_profiles; Type: TABLE; Schema: public; Owner: keryx
+--
+
+CREATE TABLE public.active_profiles (
+    profile_type character varying(10) NOT NULL,
+    profile_name character varying(100) NOT NULL,
+    updated_at timestamp with time zone DEFAULT now(),
+    CONSTRAINT check_active_profile_type CHECK (((profile_type)::text = ANY ((ARRAY['base'::character varying, 'long'::character varying, 'short'::character varying])::text[])))
+);
+
+
+ALTER TABLE public.active_profiles OWNER TO keryx;
+
+--
+-- Name: TABLE active_profiles; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON TABLE public.active_profiles IS 'Tracks which profile is active for each type (base, long, short). System maintains 3 active profiles simultaneously.';
+
 
 --
 -- Name: backtest_runs; Type: TABLE; Schema: public; Owner: keryx
@@ -586,6 +607,7 @@ CREATE TABLE public.trades (
     contract_multiplier integer DEFAULT 100,
     backtest_run_id uuid,
     approval_required boolean DEFAULT false NOT NULL,
+    exit_settings jsonb,
     CONSTRAINT check_breakeven_mode CHECK (((breakeven_mode)::text = ANY ((ARRAY['option_pct'::character varying, 'spx_price'::character varying])::text[]))),
     CONSTRAINT check_instrument_type CHECK (((instrument_type)::text = ANY ((ARRAY['option'::character varying, 'stock'::character varying, 'future'::character varying])::text[]))),
     CONSTRAINT check_option_fields_for_options CHECK (((((instrument_type)::text = 'option'::text) AND ((status)::text <> 'pending'::text) AND ((exit_reason)::text IS DISTINCT FROM 'cancelled'::text) AND (option_type IS NOT NULL) AND (strike IS NOT NULL) AND (entry_option_price IS NOT NULL)) OR ((instrument_type)::text <> 'option'::text) OR ((status)::text = 'pending'::text) OR ((exit_reason)::text = 'cancelled'::text))),
@@ -982,6 +1004,13 @@ COMMENT ON COLUMN public.trades.approval_required IS 'True when pending order wa
 
 
 --
+-- Name: COLUMN trades.exit_settings; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.exit_settings IS 'Condition-based exit configuration: {take_profit: ExitCondition, stop_loss: ExitCondition, breakeven_trigger: ExitCondition}. Replaces legacy percentage-based exits.';
+
+
+--
 -- Name: CONSTRAINT check_option_fields_for_options ON trades; Type: COMMENT; Schema: public; Owner: keryx
 --
 
@@ -999,7 +1028,9 @@ CREATE TABLE public.trading_profiles (
     is_system boolean DEFAULT false,
     description text,
     created_at timestamp with time zone DEFAULT now(),
-    updated_at timestamp with time zone DEFAULT now()
+    updated_at timestamp with time zone DEFAULT now(),
+    profile_type character varying(10) DEFAULT 'base'::character varying NOT NULL,
+    CONSTRAINT check_profile_type CHECK (((profile_type)::text = ANY ((ARRAY['base'::character varying, 'long'::character varying, 'short'::character varying])::text[])))
 );
 
 
@@ -1045,6 +1076,13 @@ COMMENT ON COLUMN public.trading_profiles.is_system IS 'System profiles (like DE
 --
 
 COMMENT ON COLUMN public.trading_profiles.description IS 'Optional description of this profile';
+
+
+--
+-- Name: COLUMN trading_profiles.profile_type; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trading_profiles.profile_type IS 'Profile type: base (qualification + management), long (exit_settings for bullish), short (exit_settings for bearish)';
 
 
 --
@@ -1186,6 +1224,14 @@ ALTER TABLE ONLY public.underlying_prices ALTER COLUMN id SET DEFAULT nextval('p
 --
 
 ALTER TABLE ONLY public.zones ALTER COLUMN id SET DEFAULT nextval('public.zones_id_seq'::regclass);
+
+
+--
+-- Name: active_profiles active_profiles_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.active_profiles
+    ADD CONSTRAINT active_profiles_pkey PRIMARY KEY (profile_type);
 
 
 --
@@ -1534,6 +1580,13 @@ CREATE INDEX idx_trades_config_snapshot ON public.trades USING gin (config_snaps
 
 
 --
+-- Name: idx_trades_exit_settings; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trades_exit_settings ON public.trades USING gin (exit_settings);
+
+
+--
 -- Name: idx_trades_instrument_type; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1566,6 +1619,13 @@ CREATE INDEX idx_trades_time ON public.trades USING btree (opened_at DESC);
 --
 
 CREATE UNIQUE INDEX idx_trading_profiles_active ON public.trading_profiles USING btree (is_active) WHERE (is_active = true);
+
+
+--
+-- Name: idx_trading_profiles_type; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trading_profiles_type ON public.trading_profiles USING btree (profile_type);
 
 
 --
@@ -1604,6 +1664,14 @@ CREATE TRIGGER update_trading_profiles_updated_at BEFORE UPDATE ON public.tradin
 
 
 --
+-- Name: active_profiles active_profiles_profile_name_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.active_profiles
+    ADD CONSTRAINT active_profiles_profile_name_fkey FOREIGN KEY (profile_name) REFERENCES public.trading_profiles(name) ON DELETE CASCADE;
+
+
+--
 -- Name: backtest_runs backtest_runs_profile_name_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -1639,5 +1707,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict ovqbdsQVxbEr7oGdikQhjGkPKb6dypdyQuHZ9Vlzxs9EN5p3xXiNmCeCfz2yEkF
+\unrestrict BsVG6cCUp1kxl5BrVVua1dp6Sz0zda9Be15OhW9lE3NJSTdz0WYM6tpYU48SBxv
 

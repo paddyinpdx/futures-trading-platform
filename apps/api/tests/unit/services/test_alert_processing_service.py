@@ -18,6 +18,9 @@ from uuid import uuid4
 import pytest
 import pytz
 
+# Skip if pydantic not installed (required by core/services via schemas)
+pydantic = pytest.importorskip("pydantic", reason="pydantic required for alert_processing tests")
+
 from core.trade_alert_qualifier import TradeAlertQualificationResult
 from services.alert_processing import TradeAlertProcessingService
 

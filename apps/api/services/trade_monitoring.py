@@ -31,7 +31,11 @@ from core.exit_checker import (
     check_option_price_exit,
     check_spx_price_exit,
 )
+from core.exit_condition_checker import (
+    check_exit_conditions as check_condition_based_exits,
+)
 from core.pnl_calculator import calculate_pnl_pct
+from schemas.trading_profiles import ExitSettings
 from core.historical_time_context import HistoricalTimeContext
 from options.types import OptionQuote
 from repositories.trades import TradeRepository
@@ -405,6 +409,75 @@ class TradeMonitoringService:
                 )
                 continue
 
+            # =====================================================================
+            # CONDITION-BASED EXITS (new system)
+            # =====================================================================
+            # If trade has exit_settings, use condition-based exits instead of legacy
+            if trade.get("exit_settings"):
+                exit_settings_dict = trade["exit_settings"]
+                try:
+                    exit_settings = ExitSettings(**exit_settings_dict)
+                except Exception as e:
+                    log_debug(f"Failed to parse exit_settings: {e}, falling back to legacy")
+                    exit_settings = None
+
+                if exit_settings:
+                    # Build current prices dict for all tickers we might need
+                    # For now, use the current price for the trade ticker
+                    # TODO: Extend to support cross-ticker by fetching other ticker prices
+                    current_prices = {ticker: current_price}
+
+                    # Get entry price for entry-relative conditions (underlying price, not option price)
+                    entry_price_for_conditions = float(trade.get("entry_price") or 0)
+
+                    # Check condition-based exits
+                    # TODO: Detect candle close from price alert metadata
+                    is_candle_close = False
+
+                    condition_result = await check_condition_based_exits(
+                        exit_settings=exit_settings,
+                        current_prices=current_prices,
+                        entry_price=entry_price_for_conditions,
+                        db_pool=self.db,
+                        breakeven_triggered=breakeven_triggered,
+                        is_candle_close=is_candle_close,
+                        as_of_time=simulation_timestamp,
+                    )
+
+                    # Handle breakeven trigger
+                    if (
+                        condition_result.triggered
+                        and condition_result.reason == "breakeven_trigger"
+                    ):
+                        result.breakeven_triggers.append(trade["id"])
+                        log_info(
+                            f"🔒 Condition-based breakeven triggered: {condition_result.details}"
+                        )
+                        # Don't exit, just trigger breakeven
+                        continue
+
+                    # Handle exit conditions
+                    if condition_result.triggered:
+                        log_info(
+                            f"📊 Condition-based exit: {condition_result.reason} - {condition_result.details}"
+                        )
+                        result.exits.append(
+                            TradeExitDecision(
+                                trade_id=trade["id"],
+                                trade=dict(trade),
+                                reason=condition_result.reason,
+                                exit_quote=quote,
+                                exit_underlying=Decimal(str(current_price)),
+                            )
+                        )
+                        continue
+
+                    # No condition triggered, skip legacy checks
+                    continue
+
+            # =====================================================================
+            # LEGACY EXIT CHECKS (percentage-based)
+            # =====================================================================
             # Check exit conditions by target_mode
             trade_target_mode = trade.get("target_mode", "option_pct")
             log_debug(

@@ -7,6 +7,11 @@ Tests exit condition checking logic for various exit modes:
 - Option price level exits
 """
 
+import pytest
+
+# Skip if pydantic not installed (required by core modules via schemas)
+pydantic = pytest.importorskip("pydantic", reason="pydantic required for exit_checker tests")
+
 from core.exit_checker import (
     check_ema_exit,
     check_exit_conditions,

@@ -1,4 +1,4 @@
-import type { Position, PositionsPnL, Trade, Alert, Level, Condition, SystemStatus, DailyReport, SimulationStatus, TradingProfile, TradingProfileCreate, TradingProfileUpdate, TradingProfileDuplicate, BacktestRun, BacktestRunListResponse, BacktestRequest, PreflightResponse } from './types'
+import type { Position, PositionsPnL, Trade, Alert, Level, Condition, SystemStatus, DailyReport, SimulationStatus, TradingProfile, TradingProfileCreate, TradingProfileUpdate, TradingProfileDuplicate, ProfileType, ActiveProfiles, BacktestRun, BacktestRunListResponse, BacktestRequest, PreflightResponse } from './types'
 import { toast } from 'sonner'
 
 class KeryxAPI {
@@ -491,6 +491,24 @@ class KeryxAPI {
       body: JSON.stringify(duplicate),
     }, true)
     toast.success(`Profile "${duplicate.new_name}" created from "${name}"`)
+    return result
+  }
+
+  async getAllActiveProfiles(): Promise<ActiveProfiles> {
+    return this.request('/trading-profiles/active/all')
+  }
+
+  async getProfilesByType(profileType: ProfileType): Promise<{ profiles: TradingProfile[]; total: number }> {
+    return this.request(`/trading-profiles/by-type/${profileType}`)
+  }
+
+  async activateProfileForType(name: string, profileType: ProfileType): Promise<TradingProfile> {
+    const result = await this.request<TradingProfile>(
+      `/trading-profiles/${encodeURIComponent(name)}/activate/${profileType}`,
+      { method: 'POST' },
+      true
+    )
+    toast.success(`Profile "${name}" activated for ${profileType} trades`)
     return result
   }
 

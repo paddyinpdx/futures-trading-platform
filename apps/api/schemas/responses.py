@@ -274,6 +274,9 @@ class TradeItem(BaseModel):
     config_snapshot: Optional[dict[str, Any]] = Field(
         default=None, description="Config snapshot at entry"
     )
+    exit_settings: Optional[dict[str, Any]] = Field(
+        default=None, description="Exit conditions from profile (take_profit, stop_loss, etc.)"
+    )
     price_source: Optional[str] = Field(default=None, description="Price source")
     manual: Optional[bool] = Field(default=None, description="Was trade manually created")
 

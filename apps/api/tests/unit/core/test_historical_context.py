@@ -10,6 +10,9 @@ from datetime import datetime
 import pytest
 import pytz
 
+# Skip if pydantic not installed (required by core modules via schemas)
+pydantic = pytest.importorskip("pydantic", reason="pydantic required for historical_context tests")
+
 from core.historical_time_context import HistoricalTimeContext
 
 

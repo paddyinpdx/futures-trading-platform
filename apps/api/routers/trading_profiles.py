@@ -9,6 +9,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from repositories import Repositories
 from schemas.trading_profiles import (
+    ActiveProfilesResponse,
+    ProfileType,
     TradingProfileCreate,
     TradingProfileDuplicate,
     TradingProfileListResponse,
@@ -44,7 +46,7 @@ async def list_profiles(repos: Repositories = Depends(get_repositories)):
 @router.get("/active", response_model=TradingProfileResponse)
 async def get_active_profile(repos: Repositories = Depends(get_repositories)):
     """
-    Get the currently active trading profile.
+    Get the currently active base trading profile.
 
     The active profile is used for live trading configuration.
     """
@@ -52,6 +54,39 @@ async def get_active_profile(repos: Repositories = Depends(get_repositories)):
     if not profile:
         raise HTTPException(status_code=404, detail="No active profile found")
     return profile
+
+
+@router.get("/active/all", response_model=ActiveProfilesResponse)
+async def get_all_active_profiles(repos: Repositories = Depends(get_repositories)):
+    """
+    Get all active profiles (base, long, short).
+
+    Returns the active profile for each type slot:
+    - base: Used for qualification settings and general management
+    - long: Exit settings for bullish trades
+    - short: Exit settings for bearish trades
+    """
+    all_active = await repos.trading_profiles.get_all_active_profiles()
+    return ActiveProfilesResponse(
+        base=all_active.get("base"),
+        long=all_active.get("long"),
+        short=all_active.get("short"),
+    )
+
+
+@router.get("/by-type/{profile_type}", response_model=TradingProfileListResponse)
+async def get_profiles_by_type(
+    profile_type: ProfileType,
+    repos: Repositories = Depends(get_repositories),
+):
+    """
+    Get all profiles of a specific type.
+
+    Args:
+        profile_type: base, long, or short
+    """
+    profiles = await repos.trading_profiles.get_by_type(profile_type)
+    return {"profiles": profiles, "total": len(profiles)}
 
 
 @router.get("/{name}", response_model=TradingProfileResponse)
@@ -76,12 +111,17 @@ async def create_profile(
     Create a new trading profile.
 
     Profile names must be unique (case-insensitive).
+    Profile type determines how the profile is used:
+    - base: Qualification settings and general management
+    - long: Exit settings for bullish trades
+    - short: Exit settings for bearish trades
     """
     try:
         profile = await repos.trading_profiles.create(
             name=request.name,
             settings=request.settings.model_dump(),
             description=request.description,
+            profile_type=request.profile_type,
         )
         return profile
     except UniqueViolationError:
@@ -146,10 +186,10 @@ async def activate_profile(
     config_service: ProfileConfigService = Depends(get_profile_config_service),
 ):
     """
-    Set a profile as active for live trading.
+    Set a base profile as active for live trading (legacy endpoint).
 
-    Only one profile can be active at a time.
-    Activating a profile deactivates all others and reloads the trading configuration.
+    Only one base profile can be active at a time.
+    For multi-profile support, use POST /{name}/activate/{profile_type} instead.
     """
     profile = await repos.trading_profiles.activate(name)
     if not profile:
@@ -158,6 +198,43 @@ async def activate_profile(
     # Reload config service to pick up new active profile
     await config_service.reload()
     log_info(f"Activated profile '{name}' and reloaded trading configuration")
+
+    return profile
+
+
+@router.post("/{name}/activate/{profile_type}", response_model=TradingProfileResponse)
+async def activate_profile_for_type(
+    name: str,
+    profile_type: ProfileType,
+    repos: Repositories = Depends(get_repositories),
+    config_service: ProfileConfigService = Depends(get_profile_config_service),
+):
+    """
+    Activate a profile for a specific type slot.
+
+    The system maintains 3 active profiles simultaneously:
+    - base: Used for qualification settings and general management
+    - long: Exit settings for bullish trades
+    - short: Exit settings for bearish trades
+
+    The profile's type must match the requested type slot.
+    """
+    profile = await repos.trading_profiles.activate_for_type(name, profile_type)
+    if not profile:
+        # Check if profile exists
+        existing = await repos.trading_profiles.get_by_name(name)
+        if not existing:
+            raise HTTPException(status_code=404, detail=f"Profile '{name}' not found")
+        # Profile exists but type doesn't match
+        raise HTTPException(
+            status_code=400,
+            detail=f"Profile '{name}' has type '{existing['profile_type']}', "
+            f"cannot activate for type '{profile_type}'",
+        )
+
+    # Reload config service to pick up new active profiles
+    await config_service.reload()
+    log_info(f"Activated profile '{name}' for {profile_type} slot")
 
     return profile
 

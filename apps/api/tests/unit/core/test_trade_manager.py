@@ -17,6 +17,9 @@ from uuid import uuid4
 import pytest
 import pytz
 
+# Skip if pydantic not installed (required by core modules via schemas)
+pydantic = pytest.importorskip("pydantic", reason="pydantic required for trade_manager tests")
+
 from core.historical_time_context import HistoricalTimeContext
 from core.trade_manager import TradeManager
 from options.types import OptionQuote

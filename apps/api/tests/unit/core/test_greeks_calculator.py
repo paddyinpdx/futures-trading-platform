@@ -4,6 +4,11 @@ Unit tests for greeks_calculator module.
 Tests Black-Scholes option Greeks calculations.
 """
 
+import pytest
+
+# Skip if pydantic not installed (required by core modules via schemas)
+pydantic = pytest.importorskip("pydantic", reason="pydantic required for greeks_calculator tests")
+
 from decimal import Decimal
 
 from core.greeks_calculator import (

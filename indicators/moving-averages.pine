@@ -1,11 +1,11 @@
 //@version=6
 indicator("PB Moving Averages", overlay = true)
-import paddyinpdx/PBUtilsLib/20 as utils
+import paddyinpdx/PBUtilsLib/21 as utils
 
 time_zone = "America/Los_Angeles"
 
 // Version tracking
-indicator_version = input.string("v1.0", "Indicator Version", group="Settings",
+indicator_version = input.string("v1.1", "Indicator Version", group="Settings",
     tooltip="Version tag for this indicator configuration")
 
 // CSV Logging

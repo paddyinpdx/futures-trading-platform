@@ -18,6 +18,9 @@ from uuid import uuid4
 import pytest
 import pytz
 
+# Skip if pydantic not installed (required by services via schemas)
+pydantic = pytest.importorskip("pydantic", reason="pydantic required for trade_monitoring tests")
+
 from options.types import OptionQuote
 from services.trade_monitoring import (
     TradeMonitoringService,

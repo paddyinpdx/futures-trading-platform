@@ -10,6 +10,9 @@ from datetime import date, datetime, timedelta
 import pytest
 import pytz
 
+# Skip if pydantic not installed (required by core modules via schemas)
+pydantic = pytest.importorskip("pydantic", reason="pydantic required for backtester tests")
+
 from core.backtester import _cleanup_backtest_data
 
 
