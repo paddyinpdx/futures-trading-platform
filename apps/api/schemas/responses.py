@@ -4,6 +4,7 @@ Pydantic models for API responses.
 These provide OpenAPI documentation and type safety for response data.
 """
 
+from datetime import datetime
 from typing import Any, Generic, Optional, TypeVar
 
 from pydantic import BaseModel, Field
@@ -148,7 +149,7 @@ class CloseAllResponse(BaseModel):
     status: str
     count: int
     total_pnl_dollars: float
-    trades: list[dict[str, Any]] = Field(description="Closed trades (see ClosedTradeInfo)")
+    trades: list[ClosedTradeInfo] = Field(description="Closed trades")
 
 
 class TradeModeResponse(BaseModel):
@@ -215,16 +216,14 @@ class PendingTradeItem(BaseModel):
 class OpenTradesResponse(BaseModel):
     """Response from GET /trades."""
 
-    open_trades: list[dict[str, Any]] = Field(description="List of open trades (see TradeItem)")
+    open_trades: list[TradeItem] = Field(description="List of open trades")
     count: int
 
 
 class PendingTradesResponse(BaseModel):
     """Response from GET /trades/pending."""
 
-    pending_trades: list[dict[str, Any]] = Field(
-        description="List of pending trades (see PendingTradeItem)"
-    )
+    pending_trades: list[PendingTradeItem] = Field(description="List of pending trades")
     count: int
 
 
@@ -254,7 +253,7 @@ class OpenPositionsResponse(BaseModel):
     open_price_timestamp: Optional[str] = None
     price_time: str = Field(description="When the price was fetched")
     open_positions: int = Field(description="Number of open positions")
-    positions: list[dict[str, Any]] = Field(description="List of open positions (see OpenPosition)")
+    positions: list["OpenPosition"] = Field(description="List of open positions")
     total_pnl_pct: float = Field(description="Total P&L percentage")
     total_pnl_dollars: float = Field(description="Total P&L in dollars")
     ticker_prices: dict[str, TickerPrice] = Field(
@@ -265,18 +264,14 @@ class OpenPositionsResponse(BaseModel):
 class ClosedPositionsResponse(BaseModel):
     """Response from GET /positions/closed."""
 
-    positions: list[dict[str, Any]] = Field(
-        description="List of closed positions (see ClosedPosition)"
-    )
+    positions: list["ClosedPosition"] = Field(description="List of closed positions")
     count: int = Field(description="Number of closed positions")
 
 
 class PositionHistoryResponse(BaseModel):
     """Response from GET /positions/history."""
 
-    positions: list[dict[str, Any]] = Field(
-        description="List of historical positions (see ClosedPosition)"
-    )
+    positions: list["ClosedPosition"] = Field(description="List of historical positions")
     count: int = Field(description="Number of positions")
 
 
@@ -389,7 +384,7 @@ class CurrentGapResponse(BaseModel):
 class GapHistoryResponse(BaseModel):
     """Response from GET /gaps/history."""
 
-    items: list[dict[str, Any]] = Field(description="List of gap records (see GapItem)")
+    items: list[GapItem] = Field(description="List of gap records")
     count: int = Field(description="Number of gaps returned")
     limit: int = Field(description="Limit used for query")
 
@@ -401,11 +396,12 @@ class LevelItem(BaseModel):
     """A price level record."""
 
     name: str = Field(description="Level name")
-    value: Optional[float] = Field(default=None, description="Level price value")
+    price: Optional[float] = Field(default=None, description="Level price value")
     source: Optional[str] = Field(default=None, description="Level source (MA, KDL, etc)")
-    ticker: str = Field(description="Ticker symbol")
+    ticker: Optional[str] = Field(default=None, description="Ticker symbol")
     icons: Optional[str] = Field(default=None, description="Display icons")
-    created_at: Any = Field(description="When level was recorded")
+    timestamp: Optional[Any] = Field(default=None, description="When level was recorded")
+    display_name: Optional[str] = Field(default=None, description="Display name")
 
     class Config:
         extra = "allow"
@@ -414,7 +410,7 @@ class LevelItem(BaseModel):
 class LevelsResponse(BaseModel):
     """Response from GET /levels/current."""
 
-    items: list[dict[str, Any]] = Field(description="List of price levels (see LevelItem)")
+    items: list[LevelItem] = Field(description="List of price levels")
     count: int = Field(description="Number of levels")
 
 
@@ -439,7 +435,7 @@ class ZoneItem(BaseModel):
 class ZonesResponse(BaseModel):
     """Response from GET /zones/current."""
 
-    items: list[dict[str, Any]] = Field(description="List of zones (see ZoneItem)")
+    items: list[ZoneItem] = Field(description="List of zones")
     count: int = Field(description="Number of zones")
 
 
@@ -458,7 +454,7 @@ class TradeAlertItem(BaseModel):
     has_trade: Optional[bool] = Field(default=False, description="Whether alert resulted in trade")
     message: Optional[str] = Field(default=None, description="Alert message")
     alert_type: Optional[str] = Field(default=None, description="Alert type (trade/level)")
-    created_at: Any = Field(default=None, description="Alert timestamp")
+    timestamp: Optional[Any] = Field(default=None, description="Alert timestamp")
 
     class Config:
         extra = "allow"
@@ -467,7 +463,7 @@ class TradeAlertItem(BaseModel):
 class AlertsResponse(BaseModel):
     """Response from GET /alerts."""
 
-    items: list[dict[str, Any]] = Field(description="List of alerts (see TradeAlertItem)")
+    items: list[TradeAlertItem] = Field(description="List of alerts")
     count: int = Field(description="Number of alerts in response")
     limit: int = Field(description="Limit used for query")
     offset: int = Field(description="Offset used for query")
@@ -483,14 +479,33 @@ class IndicatorVersionItem(BaseModel):
 class IndicatorVersionsResponse(BaseModel):
     """Response from GET /alerts/indicator-versions."""
 
-    items: list[dict[str, Any]] = Field(description="List of indicator versions")
+    items: list[IndicatorVersionItem] = Field(description="List of indicator versions")
     count: int = Field(description="Number of versions")
+
+
+class SkippedAlertItem(BaseModel):
+    """A skipped trade alert with qualification details."""
+
+    id: str = Field(description="Alert UUID")
+    timestamp: datetime = Field(description="When the alert was received")
+    ticker: str = Field(description="Ticker symbol (e.g., SPX, MES1!)")
+    source: str = Field(description="Alert source identifier")
+    tv_alert_message: Optional[str] = Field(None, description="Original TradingView alert message")
+    direction: Optional[str] = Field(None, description="Trade direction (bullish/bearish)")
+    price: Optional[float] = Field(None, description="Price at alert time")
+    trade_alert_confidence_id: str = Field(description="Confidence record UUID")
+    raw_score: int = Field(description="Original confidence score from indicator")
+    qualified_score: Optional[int] = Field(None, description="Score after qualification")
+    qualification_details: Optional[dict[str, Any]] = Field(
+        None, description="Full qualification trace and skip reason"
+    )
+    qualification_timestamp: datetime = Field(description="When qualification occurred")
 
 
 class SkippedAlertsResponse(BaseModel):
     """Response from GET /alerts/skipped."""
 
-    skipped_alerts: list[dict[str, Any]] = Field(description="List of skipped alerts")
+    skipped_alerts: list[SkippedAlertItem] = Field(description="List of skipped alerts")
     count: int = Field(description="Number of skipped alerts")
 
 
@@ -512,7 +527,7 @@ class ConditionItem(BaseModel):
 class ConditionsResponse(BaseModel):
     """Response from GET /conditions/current."""
 
-    items: list[dict[str, Any]] = Field(description="List of conditions (see ConditionItem)")
+    items: list[ConditionItem] = Field(description="List of conditions")
     count: int = Field(description="Number of conditions")
     limit: int = Field(description="Limit used for query")
 
@@ -543,9 +558,7 @@ class ReportItem(BaseModel):
 class AvailableReportsResponse(BaseModel):
     """Response from GET /reports."""
 
-    items: list[dict[str, Any]] = Field(
-        description="List of available report dates (see ReportItem)"
-    )
+    items: list[ReportItem] = Field(description="List of available report dates")
     count: int = Field(description="Number of reports")
     limit: int = Field(description="Limit used for query")
     offset: int = Field(description="Offset used for query")
@@ -584,8 +597,8 @@ class DailyReportResponse(BaseModel):
     """Response from GET /reports/daily."""
 
     date: str = Field(description="Report date")
-    trades: list[dict[str, Any]] = Field(description="List of trades (see ReportTradeItem)")
-    summary: dict[str, Any] = Field(description="Summary statistics (see ReportSummary)")
+    trades: list[ReportTradeItem] = Field(description="List of trades")
+    summary: ReportSummary = Field(description="Summary statistics")
 
     class Config:
         extra = "allow"
@@ -634,7 +647,7 @@ class OptionQuotesResponse(BaseModel):
     direction: str = Field(description="Trade direction")
     contract_type: str = Field(description="Contract type (CALL/PUT)")
     atm_strike: Optional[float] = Field(default=None, description="ATM strike price")
-    strikes: list[dict[str, Any]] = Field(description="List of strike quotes (see OptionStrike)")
+    strikes: list[OptionStrike] = Field(description="List of strike quotes")
     last_update: Optional[str] = Field(default=None, description="Last update timestamp")
 
 
@@ -672,3 +685,9 @@ class RequireApprovalResponse(BaseModel):
     """Response from GET/PATCH /settings/require-approval."""
 
     require_approval: bool = Field(description="Whether trade approval is required")
+
+
+# Rebuild models with forward references
+OpenPositionsResponse.model_rebuild()
+ClosedPositionsResponse.model_rebuild()
+PositionHistoryResponse.model_rebuild()
