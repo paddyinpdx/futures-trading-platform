@@ -11,6 +11,9 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+# Skip if pydantic not installed (required by services via schemas)
+pydantic = pytest.importorskip("pydantic", reason="pydantic required for profile_config tests")
+
 from services.profile_config import ProfileConfigService
 
 

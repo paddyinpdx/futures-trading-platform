@@ -22,3 +22,4 @@ apps/api/data/
 venv-client/
 
 .hypothesis/
+db/backups/

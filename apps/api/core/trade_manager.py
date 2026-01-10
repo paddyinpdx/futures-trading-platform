@@ -16,6 +16,7 @@ import pytz
 
 from core.pnl_calculator import calculate_pnl
 from core.historical_time_context import HistoricalTimeContext
+from core.exit_condition_checker import resolve_entry_relative_conditions
 from options.types import OptionQuote
 from repositories.alerts import AlertRepository
 from repositories.trades import TradeRepository
@@ -910,6 +911,24 @@ class TradeManager:
 
         config_json = json.dumps(config_snapshot)
 
+        # Get exit_settings from direction-specific profile (long/short)
+        # Falls back to base profile if direction profile has no exit_settings
+        exit_settings_json = None
+        config_service = get_profile_config_service()
+        if config_service:
+            profile_exit_settings = config_service.get_exit_settings_for_direction(direction)
+            if profile_exit_settings:
+                from schemas.trading_profiles import ExitSettings
+
+                # Parse and resolve entry-relative conditions
+                exit_settings_obj = ExitSettings(**profile_exit_settings)
+                resolved_exit_settings = resolve_entry_relative_conditions(
+                    exit_settings_obj,
+                    float(entry_price),
+                    ticker,
+                )
+                exit_settings_json = resolved_exit_settings.model_dump(exclude_none=True)
+
         # Determine if this is a manual trade (no confidence_id means manually opened)
         is_manual = confidence_id is None
 
@@ -960,6 +979,8 @@ class TradeManager:
             "opened_at": simulation_timestamp,
             # Link to backtest run (for persistent backtest history)
             "backtest_run_id": backtest_run_id,
+            # Condition-based exit settings (copied from profile at entry)
+            "exit_settings": exit_settings_json,
         }
 
         # Create trade via repository

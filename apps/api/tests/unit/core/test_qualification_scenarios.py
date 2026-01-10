@@ -18,6 +18,9 @@ import pytest
 from datetime import datetime
 import pytz
 
+# Skip if pydantic not installed (required by core modules via schemas)
+pydantic = pytest.importorskip("pydantic", reason="pydantic required for qualification tests")
+
 from core.trade_alert_qualifier import TradeAlertQualifier
 
 

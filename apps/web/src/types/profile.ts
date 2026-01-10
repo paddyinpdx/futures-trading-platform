@@ -1,5 +1,30 @@
 // Trading Profile Types
 
+export type ProfileType = 'base' | 'long' | 'short'
+
+export interface ExitCondition {
+  watch_ticker: string                           // 'SPX', 'MES1', 'MNQ1', etc.
+  level_name?: string                            // Dynamic level: '2d_vwap', '5m8EMA', 'prior_rth_low', etc.
+  level_offset?: number                          // Points offset from level: -5 for "5 below", +3 for "3 above"
+  static_price?: number                          // Static target price
+  points_from_entry?: number                     // Points relative to entry
+  condition_name?: string                        // Market condition: 'momentum_state'
+  condition_value?: string                       // Expected value: 'bearish', 'bullish'
+  zone_type?: 'demand' | 'supply'               // Zone-based trigger
+  zone_entry_points?: number                     // Points into zone to trigger (e.g., 5 = 5pts into zone)
+  zone_above?: number                            // Points above target for zone tolerance
+  zone_below?: number                            // Points below target for zone tolerance
+  trigger_on?: 'tick' | 'close'                 // When to trigger
+  invalidate_zone_above?: number                 // Skip if entry within N pts above target
+  invalidate_zone_below?: number                 // Skip if entry within N pts below target
+}
+
+export interface ExitSettings {
+  take_profit?: ExitCondition
+  stop_loss?: ExitCondition
+  breakeven_trigger?: ExitCondition
+}
+
 export interface RestrictionCriterion {
   id: string                                    // UUID for UI key
   type: 'price' | 'time'
@@ -74,12 +99,14 @@ export interface TradingProfileSettings {
       minutes_before_close?: number
       min_itm_points?: number
     }
+    exit_settings?: ExitSettings
     restrictions?: RestrictionCriterion[]
   }
 }
 
 export interface TradingProfile {
   name: string
+  profile_type: ProfileType
   settings: TradingProfileSettings
   is_active: boolean
   is_system: boolean
@@ -90,6 +117,7 @@ export interface TradingProfile {
 
 export interface TradingProfileCreate {
   name: string
+  profile_type?: ProfileType
   settings: TradingProfileSettings
   description?: string
 }
@@ -102,4 +130,10 @@ export interface TradingProfileUpdate {
 export interface TradingProfileDuplicate {
   new_name: string
   description?: string
+}
+
+export interface ActiveProfiles {
+  base: TradingProfile | null
+  long: TradingProfile | null
+  short: TradingProfile | null
 }

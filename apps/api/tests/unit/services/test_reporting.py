@@ -11,6 +11,9 @@ from uuid import uuid4
 
 import pytest
 
+# Skip if pydantic not installed (required by services via schemas)
+pydantic = pytest.importorskip("pydantic", reason="pydantic required for reporting tests")
+
 from services.reporting import ReportingService
 
 

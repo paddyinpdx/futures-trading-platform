@@ -533,6 +533,13 @@ class TradeRepository(BaseRepository):
             # UPDATE existing backtest trade - replace all entry data
             # This effectively "re-runs" the trade for this signal
             opened_at = trade_data.get("opened_at")
+
+            # Convert exit_settings dict to JSON string for JSONB column
+            import json
+
+            exit_settings = trade_data.get("exit_settings")
+            exit_settings_json = json.dumps(exit_settings) if exit_settings else None
+
             trade = await self.fetchrow(
                 """
                 UPDATE trades SET
@@ -544,7 +551,7 @@ class TradeRepository(BaseRepository):
                     config_snapshot = $20, target_mode = $21, spx_profit_target = $22,
                     spx_stop_loss = $23, breakeven_mode = $24, spx_breakeven_price = $25,
                     entry_quote_source = $26, status = 'open', opened_at = COALESCE($27, NOW()),
-                    backtest_run_id = $28,
+                    backtest_run_id = $28, exit_settings = $29,
                     -- Reset exit fields since we're "re-opening" this trade
                     closed_at = NULL, exit_price = NULL, exit_option_price = NULL,
                     exit_iv = NULL, exit_gamma = NULL, exit_reason = NULL,
@@ -553,7 +560,7 @@ class TradeRepository(BaseRepository):
                     -- Reset tracking fields
                     peak_pnl_pct = NULL, max_drawdown_pct = NULL,
                     breakeven_triggered = false, ema_reclaim_start = NULL, ema_reclaimed = false
-                WHERE id = $29
+                WHERE id = $30
                 RETURNING *
                 """,
                 trade_data.get("ticker"),
@@ -584,6 +591,7 @@ class TradeRepository(BaseRepository):
                 trade_data.get("entry_quote_source"),
                 opened_at,
                 trade_data.get("backtest_run_id"),
+                exit_settings_json,  # Condition-based exit settings
                 existing["id"],
             )
             return dict(trade) if trade else None
@@ -616,6 +624,12 @@ class TradeRepository(BaseRepository):
         # For backtesting, use simulation_timestamp as opened_at; otherwise defaults to NOW()
         opened_at = trade_data.get("opened_at")
 
+        # Convert exit_settings dict to JSON string for JSONB column
+        import json
+
+        exit_settings = trade_data.get("exit_settings")
+        exit_settings_json = json.dumps(exit_settings) if exit_settings else None
+
         trade = await self.fetchrow(
             """
             INSERT INTO trades (
@@ -627,7 +641,7 @@ class TradeRepository(BaseRepository):
                 option_symbol, entry_order_id, live, tags, price_source,
                 config_snapshot, target_mode, spx_profit_target, spx_stop_loss,
                 breakeven_mode, spx_breakeven_price, entry_quote_source, status, opened_at,
-                backtest_run_id
+                backtest_run_id, exit_settings
             ) VALUES (
                 $1, $2, $3, $4,
                 $5, $6,
@@ -637,7 +651,7 @@ class TradeRepository(BaseRepository):
                 $19, $20, $21, $22, $23,
                 $24, $25, $26, $27,
                 $28, $29, $30, 'open', COALESCE($31, NOW()),
-                $32
+                $32, $33
             ) RETURNING *
         """,
             trade_data.get("ticker"),
@@ -672,6 +686,7 @@ class TradeRepository(BaseRepository):
             trade_data.get("entry_quote_source"),  # JSONB with quote source metadata
             opened_at,  # For backtesting, uses simulation_timestamp
             trade_data.get("backtest_run_id"),  # Link to backtest run
+            exit_settings_json,  # Condition-based exit settings
         )
         return dict(trade) if trade else None
 
