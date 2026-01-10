@@ -2,7 +2,6 @@ import { useState, useEffect, useCallback } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { Settings, ExternalLink, History, PlayCircle } from 'lucide-react'
 import { api } from '@/api/client'
 import { useSystemStore } from '@/stores/useSystemStore'
@@ -582,24 +581,6 @@ export function Backtest() {
                           <label htmlFor={`profile-${profile.name}`} className="text-sm cursor-pointer flex-1">
                             {profile.name}
                           </label>
-                          <TooltipProvider>
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-purple-500/20 text-purple-600 text-xs cursor-pointer">
-                                  i
-                                </span>
-                              </TooltipTrigger>
-                              <TooltipContent className="bg-blue-600 text-white border-blue-600">
-                                <div className="text-xs space-y-1 max-w-xs">
-                                  {profile.description && <div className="mb-2">{profile.description}</div>}
-                                  <div><strong>Min Confidence:</strong> {profile.settings?.qualification?.min_confidence || 65}%</div>
-                                  <div><strong>Stop Loss:</strong> {profile.settings?.management?.stop_loss_pct || 30}%</div>
-                                  <div><strong>Breakeven:</strong> {profile.settings?.management?.breakeven?.enabled ? 'Enabled' : 'Disabled'}</div>
-                                  <div><strong>Trailing:</strong> {profile.settings?.management?.trailing?.enabled ? 'Enabled' : 'Disabled'}</div>
-                                </div>
-                              </TooltipContent>
-                            </Tooltip>
-                          </TooltipProvider>
                         </div>
                       ))}
                     </div>
@@ -610,24 +591,6 @@ export function Backtest() {
                       </div>
                     )}
                   </div>
-
-                  {/* Selected profiles chips */}
-                  {selectedProfiles.length > 0 && (
-                    <div className="flex flex-wrap gap-2">
-                      {selectedProfiles.map((profileName) => (
-                        <Badge key={profileName} variant="secondary" className="px-2 py-1">
-                          {profileName}
-                          <button
-                            onClick={() => setSelectedProfiles(selectedProfiles.filter(p => p !== profileName))}
-                            className="ml-1 text-xs hover:text-red-500"
-                            disabled={loading}
-                          >
-                            ×
-                          </button>
-                        </Badge>
-                      ))}
-                    </div>
-                  )}
                 </div>
               </div>
 
