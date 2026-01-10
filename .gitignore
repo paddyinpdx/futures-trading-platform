@@ -21,3 +21,4 @@ apps/api/models/
 apps/api/data/
 venv-client/
 
+.hypothesis/

@@ -140,7 +140,7 @@ class ClosedTradeInfo(BaseModel):
     pnl_dollars: float = Field(description="P&L in dollars")
 
     class Config:
-        extra = "allow"
+        extra = "ignore"
 
 
 class CloseAllResponse(BaseModel):
@@ -192,7 +192,7 @@ class TradeItem(BaseModel):
     created_at: Any = Field(default=None, description="Trade creation timestamp")
 
     class Config:
-        extra = "allow"  # Allow additional fields from database
+        extra = "ignore"  # Allow additional fields from database
 
 
 class PendingTradeItem(BaseModel):
@@ -210,7 +210,7 @@ class PendingTradeItem(BaseModel):
     created_at: Any = Field(description="When order was created")
 
     class Config:
-        extra = "allow"
+        extra = "ignore"
 
 
 class OpenTradesResponse(BaseModel):
@@ -310,7 +310,7 @@ class OpenPosition(BaseModel):
     instrument_type: Optional[str] = Field(default="option", description="Instrument type")
 
     class Config:
-        extra = "allow"
+        extra = "ignore"
 
 
 class ClosedPosition(BaseModel):
@@ -332,7 +332,7 @@ class ClosedPosition(BaseModel):
     closed_at: Any = Field(default=None, description="Trade close timestamp")
 
     class Config:
-        extra = "allow"
+        extra = "ignore"
 
 
 # --- Account Responses ---
@@ -372,7 +372,7 @@ class GapItem(BaseModel):
     created_at: Any = Field(description="When gap was recorded")
 
     class Config:
-        extra = "allow"
+        extra = "ignore"
 
 
 class CurrentGapResponse(BaseModel):
@@ -404,7 +404,7 @@ class LevelItem(BaseModel):
     display_name: Optional[str] = Field(default=None, description="Display name")
 
     class Config:
-        extra = "allow"
+        extra = "ignore"
 
 
 class LevelsResponse(BaseModel):
@@ -429,7 +429,7 @@ class ZoneItem(BaseModel):
     created_at: Any = Field(description="When zone was recorded")
 
     class Config:
-        extra = "allow"
+        extra = "ignore"
 
 
 class ZonesResponse(BaseModel):
@@ -457,7 +457,7 @@ class TradeAlertItem(BaseModel):
     timestamp: Optional[Any] = Field(default=None, description="Alert timestamp")
 
     class Config:
-        extra = "allow"
+        extra = "ignore"
 
 
 class AlertsResponse(BaseModel):
@@ -521,7 +521,7 @@ class ConditionItem(BaseModel):
     created_at: Any = Field(description="When condition was recorded")
 
     class Config:
-        extra = "allow"
+        extra = "ignore"
 
 
 class ConditionsResponse(BaseModel):
@@ -548,11 +548,12 @@ class ReportItem(BaseModel):
     """A report date record."""
 
     report_date: Any = Field(description="Report date")
-    trade_count: Optional[int] = Field(default=0, description="Number of trades")
-    total_pnl: Optional[float] = Field(default=None, description="Total P&L")
+    total_trades: Optional[int] = Field(default=0, description="Number of trades")
+    win_rate: Optional[float] = Field(default=None, description="Win rate percentage")
+    total_pnl_dollars: Optional[float] = Field(default=None, description="Total P&L in dollars")
 
     class Config:
-        extra = "allow"
+        extra = "ignore"
 
 
 class AvailableReportsResponse(BaseModel):
@@ -577,7 +578,7 @@ class ReportTradeItem(BaseModel):
     exit_reason: Optional[str] = Field(default=None, description="Exit reason")
 
     class Config:
-        extra = "allow"
+        extra = "ignore"
 
 
 class ReportSummary(BaseModel):
@@ -590,7 +591,7 @@ class ReportSummary(BaseModel):
     total_pnl_dollars: float = Field(description="Total P&L in dollars")
 
     class Config:
-        extra = "allow"
+        extra = "ignore"
 
 
 class DailyReportResponse(BaseModel):
@@ -601,7 +602,7 @@ class DailyReportResponse(BaseModel):
     summary: ReportSummary = Field(description="Summary statistics")
 
     class Config:
-        extra = "allow"
+        extra = "ignore"
 
 
 class EODTriggerResponse(BaseModel):
@@ -626,7 +627,7 @@ class OptionStrike(BaseModel):
     open_interest: Optional[int] = Field(default=None, description="Open interest")
 
     class Config:
-        extra = "allow"
+        extra = "ignore"
 
 
 class OptionCacheStatusResponse(BaseModel):
@@ -675,7 +676,7 @@ class SimulationStatusResponse(BaseModel):
     paused: Optional[bool] = Field(default=None, description="Whether paused")
 
     class Config:
-        extra = "allow"
+        extra = "ignore"
 
 
 # --- Settings Responses ---
