@@ -65,15 +65,38 @@ def load_schema_sql():
         return strip_psql_commands(f.read())
 
 
+def load_seed_data_sql():
+    """Load seed data for realistic test data.
+
+    Seed data is extracted from production and provides realistic data
+    structures for testing API responses.
+    """
+    current_dir = Path(__file__).parent
+    seed_path = current_dir.parent / "fixtures" / "seed_data.sql"
+
+    if not seed_path.exists():
+        return None  # Seed data is optional
+
+    with open(seed_path, "r") as f:
+        return f.read()
+
+
 def init_database_sync(host, port, user, password, database):
-    """Initialize the database schema synchronously."""
+    """Initialize the database schema synchronously.
+
+    Note: Seed data is NOT loaded for unit tests. Unit tests create their own
+    isolated data using transactions that roll back after each test.
+
+    Seed data is loaded for API tests via docker-compose.test.yml, where the
+    full HTTP layer and Pydantic validation need realistic data to validate against.
+    """
     import psycopg2
 
     conn = psycopg2.connect(host=host, port=port, user=user, password=password, database=database)
     conn.autocommit = True
     cursor = conn.cursor()
 
-    # Load and execute init.sql + migrations
+    # Load and execute schema only (no seed data for unit tests)
     schema_sql = load_schema_sql()
     cursor.execute(schema_sql)
 

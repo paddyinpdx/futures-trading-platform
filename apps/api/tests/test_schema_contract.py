@@ -12,13 +12,13 @@ Or standalone: schemathesis run http://localhost:8000/openapi.json
 import os
 
 import pytest
-import schemathesis
+from schemathesis import openapi
 
 # Get API URL from environment or use default
 API_URL = os.getenv("TEST_API_URL", "http://localhost:8000")
 
 # Load schema from the running API
-schema = schemathesis.from_uri(f"{API_URL}/openapi.json")
+schema = openapi.from_url(f"{API_URL}/openapi.json")
 
 
 @pytest.fixture(scope="module")
@@ -68,44 +68,6 @@ class TestSchemaConformance:
         response = case.call()
 
         # Validate response conforms to schema
-        case.validate_response(response)
-
-
-class TestCriticalEndpoints:
-    """
-    Explicit tests for critical endpoints that must always conform.
-
-    These are high-traffic endpoints where schema drift would be most impactful.
-    """
-
-    @schema.parametrize(endpoint="/health")
-    def test_health_endpoint(self, api_available, case):
-        """Health endpoint must always conform."""
-        response = case.call()
-        case.validate_response(response)
-
-    @schema.parametrize(endpoint="/trades")
-    def test_trades_endpoint(self, api_available, case):
-        """Trades endpoint must always conform."""
-        response = case.call()
-        case.validate_response(response)
-
-    @schema.parametrize(endpoint="/positions/open")
-    def test_positions_endpoint(self, api_available, case):
-        """Positions endpoint must always conform."""
-        response = case.call()
-        case.validate_response(response)
-
-    @schema.parametrize(endpoint="/alerts")
-    def test_alerts_endpoint(self, api_available, case):
-        """Alerts endpoint must always conform."""
-        response = case.call()
-        case.validate_response(response)
-
-    @schema.parametrize(endpoint="/levels/current")
-    def test_levels_endpoint(self, api_available, case):
-        """Levels endpoint must always conform."""
-        response = case.call()
         case.validate_response(response)
 
 

@@ -28,22 +28,30 @@ def _format_trade_alert(alert: dict) -> dict:
     if "tv_alert_message" in alert_dict:
         alert_dict["message"] = alert_dict.pop("tv_alert_message")
 
+    # Parse qualification_details if it's a JSON string
+    qd = alert_dict.get("qualification_details")
+    if qd and isinstance(qd, str):
+        try:
+            alert_dict["qualification_details"] = json.loads(qd)
+        except (json.JSONDecodeError, TypeError):
+            alert_dict["qualification_details"] = None
+
     # Merge qualification_trace into qualification_details for frontend
     qualification_trace = alert_dict.pop("qualification_trace", None)
     if qualification_trace:
         # Parse if it's a JSON string
         if isinstance(qualification_trace, str):
-            qualification_trace = json.loads(qualification_trace)
+            try:
+                qualification_trace = json.loads(qualification_trace)
+            except (json.JSONDecodeError, TypeError):
+                qualification_trace = None
 
-        # Get or create qualification_details dict
-        qd = alert_dict.get("qualification_details")
-        if qd:
-            if isinstance(qd, str):
-                qd = json.loads(qd)
-            qd["qualification_trace"] = qualification_trace
-            alert_dict["qualification_details"] = qd
-        else:
-            alert_dict["qualification_details"] = {"qualification_trace": qualification_trace}
+        # Merge into qualification_details
+        if qualification_trace:
+            if alert_dict.get("qualification_details"):
+                alert_dict["qualification_details"]["qualification_trace"] = qualification_trace
+            else:
+                alert_dict["qualification_details"] = {"qualification_trace": qualification_trace}
 
     alert_dict["alert_type"] = "trade"
     return alert_dict

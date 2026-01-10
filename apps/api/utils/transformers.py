@@ -121,7 +121,7 @@ def transform_base_trade_fields(trade: dict) -> dict:
         "manual": trade.get("manual", False),
         "raw_confidence": safe_int(trade.get("raw_score")),
         "qualified_confidence": safe_int(trade.get("qualified_score")),
-        "qualification_details": trade.get("qualification_details"),
+        "qualification_details": safe_jsonb(trade.get("qualification_details")),
         "price_source": trade.get("price_source", "live"),
         # Instrument type and contract multiplier (for futures P&L)
         "instrument_type": instrument_type,
@@ -257,7 +257,7 @@ def transform_pending_trade(trade: dict) -> dict:
         # Confidence data (from JOIN)
         "raw_score": safe_int(trade.get("raw_score")),
         "qualified_score": safe_int(trade.get("qualified_score")),
-        "qualification_details": trade.get("qualification_details"),
+        "qualification_details": safe_jsonb(trade.get("qualification_details")),
     }
 
 

@@ -16,7 +16,7 @@ from websockets import WebSocketServerProtocol
 
 from core.pnl_calculator import calculate_pnl
 from utils.prices import get_current_spx_price
-from utils.transformers import format_tags
+from utils.transformers import format_tags, safe_jsonb
 
 # Active WebSocket connections
 _active_websockets: Set[WebSocketServerProtocol] = set()
@@ -314,7 +314,7 @@ async def broadcast_positions_snapshot(db_pool, trading_engine) -> None:
                     "qualified_confidence": int(trade.get("qualified_score"))
                     if trade.get("qualified_score") is not None
                     else None,
-                    "qualification_details": trade.get("qualification_details"),
+                    "qualification_details": safe_jsonb(trade.get("qualification_details")),
                     "price_source": trade.get("price_source", "live"),
                     "target_mode": trade.get("target_mode", "option_pct"),
                     "spx_profit_target": float(trade["spx_profit_target"])
@@ -415,7 +415,7 @@ async def broadcast_positions_snapshot(db_pool, trading_engine) -> None:
                     "qualified_confidence": int(trade.get("qualified_score"))
                     if trade.get("qualified_score") is not None
                     else None,
-                    "qualification_details": trade.get("qualification_details"),
+                    "qualification_details": safe_jsonb(trade.get("qualification_details")),
                 }
             )
 
