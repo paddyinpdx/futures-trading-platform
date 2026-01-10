@@ -148,7 +148,41 @@ export function Backtest() {
 
   // Preflight check state
   const [preflightResult, setPreflightResult] = useState<PreflightResponse | null>(null)
+  const [preflightCheckedAt, setPreflightCheckedAt] = useState<Date | null>(null)
   const [preflightLoading, setPreflightLoading] = useState(false)
+
+  // Preflight cache helpers
+  const PREFLIGHT_CACHE_KEY = 'keryx-preflight-cache'
+  const PREFLIGHT_CACHE_TTL = 60 * 60 * 1000 // 1 hour in ms
+
+  const getPreflightCache = (date: string): { result: PreflightResponse; checkedAt: Date } | null => {
+    try {
+      const cache = localStorage.getItem(PREFLIGHT_CACHE_KEY)
+      if (!cache) return null
+      const parsed = JSON.parse(cache) as Record<string, { result: PreflightResponse; checkedAt: string }>
+      const entry = parsed[date]
+      if (!entry) return null
+      const checkedAt = new Date(entry.checkedAt)
+      // Check if cache is still valid
+      if (Date.now() - checkedAt.getTime() > PREFLIGHT_CACHE_TTL) {
+        return null // Expired
+      }
+      return { result: entry.result, checkedAt }
+    } catch {
+      return null
+    }
+  }
+
+  const setPreflightCache = (date: string, result: PreflightResponse) => {
+    try {
+      const cache = localStorage.getItem(PREFLIGHT_CACHE_KEY)
+      const parsed = cache ? JSON.parse(cache) : {}
+      parsed[date] = { result, checkedAt: new Date().toISOString() }
+      localStorage.setItem(PREFLIGHT_CACHE_KEY, JSON.stringify(parsed))
+    } catch {
+      // Ignore localStorage errors
+    }
+  }
 
   // Load profiles
   const loadProfiles = useCallback(async () => {
@@ -229,16 +263,29 @@ export function Backtest() {
     }
   }
 
-  const runPreflightCheck = async () => {
+  const runPreflightCheck = async (forceRefresh = false) => {
     // Use the selected single date, or the start date for range mode
     const dateToCheck = dateRangeMode ? startDate : selectedDate
     if (!dateToCheck) return
 
+    // Check cache first (unless forcing refresh)
+    if (!forceRefresh) {
+      const cached = getPreflightCache(dateToCheck)
+      if (cached) {
+        setPreflightResult(cached.result)
+        setPreflightCheckedAt(cached.checkedAt)
+        return
+      }
+    }
+
     setPreflightLoading(true)
     setPreflightResult(null)
+    setPreflightCheckedAt(null)
     try {
       const result = await api.preflightCheck(dateToCheck)
       setPreflightResult(result)
+      setPreflightCheckedAt(new Date())
+      setPreflightCache(dateToCheck, result)
     } catch (err) {
       console.error('Preflight check failed:', err)
     } finally {
@@ -494,7 +541,7 @@ export function Backtest() {
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={runPreflightCheck}
+                        onClick={() => runPreflightCheck(false)}
                         disabled={preflightLoading || (dateRangeMode ? !startDate : !selectedDate)}
                         className="text-xs"
                       >
@@ -507,7 +554,23 @@ export function Backtest() {
 
                     {preflightResult && (
                       <div className="mt-3 p-3 bg-muted/50 rounded text-xs space-y-2">
-                        <div className="font-medium">Data for {preflightResult.date}:</div>
+                        <div className="flex items-center justify-between">
+                          <span className="font-medium">Data for {preflightResult.date}:</span>
+                          <div className="flex items-center gap-2">
+                            {preflightCheckedAt && (
+                              <span className="text-muted-foreground">
+                                Checked {Math.round((Date.now() - preflightCheckedAt.getTime()) / 60000)} min ago
+                              </span>
+                            )}
+                            <button
+                              onClick={() => runPreflightCheck(true)}
+                              disabled={preflightLoading}
+                              className="text-blue-400 hover:text-blue-300 disabled:opacity-50"
+                            >
+                              Refresh
+                            </button>
+                          </div>
+                        </div>
                         <div className="grid grid-cols-2 gap-2">
                           <div>
                             <span className="text-muted-foreground">Trade Alerts:</span>{' '}
