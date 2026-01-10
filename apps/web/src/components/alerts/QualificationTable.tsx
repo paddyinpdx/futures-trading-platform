@@ -97,7 +97,7 @@ export function QualificationTable({ trace, isOpen, onClose, ticker }: Qualifica
           <DialogDescription>
             {ticker && (
               <span>
-                {ticker} - {trace.signal.direction.toUpperCase()} Signal
+                {ticker} - {trace.signal.direction.toUpperCase()} Trade Alert
                 <span className="ml-3">
                   {trace.signal.original_confidence} &rarr; {trace.result.final_confidence} (
                   <span

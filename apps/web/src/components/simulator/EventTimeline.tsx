@@ -49,7 +49,7 @@ export function EventTimeline() {
       case 'alert':
         return `${event.data.direction === 'bullish' ? '↑' : '↓'} ${event.data.ticker} ${
           event.data.direction
-        } signal (${event.data.confidence})`
+        } trade alert (${event.data.confidence})`
       case 'trade_opened':
         return `Opened ${event.data.option_type} ${event.data.strike} @ $${event.data.entry_price}`
       case 'trade_closed':

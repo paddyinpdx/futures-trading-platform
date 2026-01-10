@@ -118,7 +118,7 @@ export function AlertCard({ alert }: AlertCardProps) {
       }
     }
 
-    // Bullish/Bearish signals
+    // Bullish/Bearish trade alerts
     if (isBullish) {
       return {
         badge: { icon: '🐂', label: 'Bullish', color: 'bg-green-500/20 text-green-700 dark:text-green-400 border-green-500/30' },
@@ -137,7 +137,7 @@ export function AlertCard({ alert }: AlertCardProps) {
 
     // Default for other alerts
     return {
-      badge: { icon: '📢', label: 'Signal', color: 'bg-blue-500/20 text-blue-700 dark:text-blue-400 border-blue-500/30' },
+      badge: { icon: '📢', label: 'Alert', color: 'bg-blue-500/20 text-blue-700 dark:text-blue-400 border-blue-500/30' },
       borderColor: 'border-l-blue-500',
       bgColor: 'bg-blue-500/5'
     }

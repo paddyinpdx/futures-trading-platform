@@ -366,9 +366,9 @@ export function Trades() {
                   </div>
                 </div>
 
-                {/* Signal Section */}
+                {/* Trade Alert Section */}
                 <div className="space-y-3 text-sm pb-4 border-b border-border">
-                  <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Signal</div>
+                  <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Trade Alert</div>
                   <div className="grid grid-cols-2 gap-x-4 gap-y-3">
                     <div>
                       <div className="text-muted-foreground">Confidence</div>

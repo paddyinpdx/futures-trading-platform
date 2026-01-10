@@ -156,7 +156,7 @@ export function Alerts() {
   const selectedVersionData = indicatorVersions.find((v) => v.indicator_version === selectedVersion)
 
   // Split alerts into trade alerts and level alerts
-  // Trade alerts: actionable signals with confidence scores
+  // Trade alerts: actionable alerts with confidence scores
   // Level alerts: informational proximity alerts (approaching levels, etc.)
   const tradeableAlerts = alerts.filter((alert) =>
     // Include alerts that went through qualification (have raw_score)

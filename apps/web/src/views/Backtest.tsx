@@ -343,8 +343,6 @@ export function Backtest() {
     }
   }
 
-  const selectedDateInfo = availableDates.find(d => d.date === selectedDate)
-
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -365,8 +363,8 @@ export function Backtest() {
                 <div className="flex items-center gap-2 mb-3">
                   <div className="flex items-center justify-center w-7 h-7 rounded-full bg-blue-500 text-white text-sm font-bold shrink-0">1</div>
                   <div>
-                    <h3 className="text-sm font-semibold">TradingView Signal Date(s)</h3>
-                    <p className="text-xs text-muted-foreground">Select a date or date range for backtesting TradingView indicator signals</p>
+                    <h3 className="text-sm font-semibold">Trade Alert Date(s)</h3>
+                    <p className="text-xs text-muted-foreground">Select a date or date range for backtesting</p>
                   </div>
                 </div>
 
@@ -414,15 +412,10 @@ export function Backtest() {
                               weekday: 'short',
                               month: 'short',
                               day: 'numeric'
-                            })} ({date.signal_count} signals)
+                            })} ({date.signal_count} trade alerts)
                           </option>
                         ))}
                       </select>
-                      {selectedDateInfo && (
-                        <div className="mt-2 text-xs text-muted-foreground">
-                          ✅ {selectedDateInfo.signal_count} signals, {selectedDateInfo.price_snapshots} price points
-                        </div>
-                      )}
                     </>
                   ) : (
                     /* Date Range Pickers */
@@ -477,50 +470,50 @@ export function Backtest() {
                 </div>
               </div>
 
-              {/* ===== STEP 2: TRADINGVIEW SIGNALS ===== */}
+              {/* ===== STEP 2: TRADE ALERT SOURCE ===== */}
               <div className="relative pb-6 border-b-2 border-green-500/20">
                 <div className="flex items-center gap-2 mb-3">
                   <div className="flex items-center justify-center w-7 h-7 rounded-full bg-green-500 text-white text-sm font-bold shrink-0">2</div>
                   <div>
-                    <h3 className="text-sm font-semibold">TradingView Signal Source</h3>
-                    <p className="text-xs text-muted-foreground">Select the set of raw trading signals that are fed into the Signal Qualifier</p>
+                    <h3 className="text-sm font-semibold">Trade Alert Source</h3>
+                    <p className="text-xs text-muted-foreground">Select the set of raw trade alerts that are fed into the qualifier</p>
                   </div>
                 </div>
 
                 <div className="pl-9 space-y-3">
-                  {/* Signal Source Radio Buttons */}
+                  {/* Alert Source Radio Buttons */}
                   <div className="space-y-2">
                     <div className="flex items-center gap-2">
                       <input
                         type="radio"
-                        id="useOriginalSignals"
-                        name="signalSource"
+                        id="useOriginalAlerts"
+                        name="alertSource"
                         checked={!useCustomSignals}
                         onChange={() => setUseCustomSignals(false)}
                         disabled={loading}
                         className="w-4 h-4"
                       />
-                      <label htmlFor="useOriginalSignals" className="text-sm font-medium cursor-pointer">
-                        Use original signals sent for these trades
+                      <label htmlFor="useOriginalAlerts" className="text-sm font-medium cursor-pointer">
+                        Use original trade alerts
                       </label>
                     </div>
                     <div className="flex items-center gap-2">
                       <input
                         type="radio"
-                        id="useRevisedSignals"
-                        name="signalSource"
+                        id="useRevisedAlerts"
+                        name="alertSource"
                         checked={useCustomSignals}
                         onChange={() => setUseCustomSignals(true)}
                         disabled={loading}
                         className="w-4 h-4"
                       />
-                      <label htmlFor="useRevisedSignals" className="text-sm font-medium cursor-pointer">
-                        Use revised signals from updated indicator
+                      <label htmlFor="useRevisedAlerts" className="text-sm font-medium cursor-pointer">
+                        Use revised trade alerts from updated indicator
                       </label>
                     </div>
                   </div>
 
-                  {/* Show CSV input if revised signals selected */}
+                  {/* Show CSV input if revised alerts selected */}
                   {useCustomSignals && (
                     <div className="pl-6">
                       <label className="text-xs text-muted-foreground mb-1 block">
@@ -717,7 +710,7 @@ export function Backtest() {
                     <div className="text-center">
                       <div className="text-lg font-semibold mb-2">Running backtest...</div>
                       <div className="text-sm text-muted-foreground">
-                        Processing signals and calculating results ⏳
+                        Processing trade alerts and calculating results ⏳
                       </div>
                     </div>
                   </CardContent>

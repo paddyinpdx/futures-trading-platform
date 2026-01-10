@@ -17,8 +17,8 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
       settings: [
         { key: 'ema_crossovers', label: 'EMA Crossovers (Golden/Death Cross)' },
         { key: 'vwap', label: 'VWAP Proximity' },
-        { key: 'momentum', label: 'Momentum Signals' },
-        { key: 'rev_reversals', label: 'Reversal Signals' },
+        { key: 'momentum', label: 'Momentum Alerts' },
+        { key: 'rev_reversals', label: 'Reversal Alerts' },
         { key: 'breakouts', label: 'Breakouts' },
         { key: 'bounces', label: 'Bounces' },
       ],

@@ -151,13 +151,13 @@ export function Conditions() {
   const getMomentumTooltip = (state: string): string => {
     switch (state) {
       case 'BullAccel':
-        return 'Bullish Acceleration: Price trending up with increasing momentum. Strong upward pressure. Blocks bearish reversal signals (freight train pattern).'
+        return 'Bullish Acceleration: Price trending up with increasing momentum. Strong upward pressure. Blocks bearish reversal alerts (freight train pattern).'
       case 'BullDecel':
-        return 'Bullish Deceleration: Price still up but momentum fading. Trend losing steam, potential reversal setup. Boosts bearish reversal signals.'
+        return 'Bullish Deceleration: Price still up but momentum fading. Trend losing steam, potential reversal setup. Boosts bearish reversal alerts.'
       case 'BearAccel':
-        return 'Bearish Acceleration: Price trending down with increasing momentum. Strong downward pressure. Blocks bullish reversal signals (freight train pattern).'
+        return 'Bearish Acceleration: Price trending down with increasing momentum. Strong downward pressure. Blocks bullish reversal alerts (freight train pattern).'
       case 'BearDecel':
-        return 'Bearish Deceleration: Price still down but momentum fading. Trend losing steam, potential reversal setup. Boosts bullish reversal signals.'
+        return 'Bearish Deceleration: Price still down but momentum fading. Trend losing steam, potential reversal setup. Boosts bullish reversal alerts.'
       default:
         return 'Momentum state based on price trend direction and acceleration/deceleration.'
     }
