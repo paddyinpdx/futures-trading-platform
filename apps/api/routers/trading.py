@@ -17,7 +17,10 @@ from schemas.responses import (
     CancelTradeResponse,
     CloseAllResponse,
     ConfirmTradeResponse,
+    FromAlertTradeResponse,
+    ManualTradeOpenedResponse,
     OpenTradesResponse,
+    PendingTradeResponse,
     PendingTradesResponse,
     TradeClosedResponse,
     TradeUpdateResponse,
@@ -164,10 +167,10 @@ async def update_trade_profit_target(
     }
 
 
-@router.patch("/{trade_id}/spx-profit-target")
+@router.patch("/{trade_id}/spx-profit-target", response_model=TradeUpdateResponse)
 async def update_trade_spx_profit_target(
     trade_id: str, body: SpxProfitTargetUpdate, repos: Repositories = Depends(get_repositories)
-):
+) -> TradeUpdateResponse:
     """Update SPX price profit target. Body: {"spx_profit_target": 6050.00}"""
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
@@ -185,10 +188,10 @@ async def update_trade_spx_profit_target(
     }
 
 
-@router.patch("/{trade_id}/spx-stop-loss")
+@router.patch("/{trade_id}/spx-stop-loss", response_model=TradeUpdateResponse)
 async def update_trade_spx_stop_loss(
     trade_id: str, body: SpxStopLossUpdate, repos: Repositories = Depends(get_repositories)
-):
+) -> TradeUpdateResponse:
     """Update SPX price stop loss. Body: {"spx_stop_loss": 6000.00}"""
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
@@ -205,10 +208,10 @@ async def update_trade_spx_stop_loss(
     }
 
 
-@router.patch("/{trade_id}/option-price-stop")
+@router.patch("/{trade_id}/option-price-stop", response_model=TradeUpdateResponse)
 async def update_trade_option_price_stop(
     trade_id: str, body: OptionPriceStopUpdate, repos: Repositories = Depends(get_repositories)
-):
+) -> TradeUpdateResponse:
     """Update option price stop. Body: {"option_price_stop": 1.50}"""
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
@@ -225,10 +228,10 @@ async def update_trade_option_price_stop(
     }
 
 
-@router.patch("/{trade_id}/option-price-target")
+@router.patch("/{trade_id}/option-price-target", response_model=TradeUpdateResponse)
 async def update_trade_option_price_target(
     trade_id: str, body: OptionPriceTargetUpdate, repos: Repositories = Depends(get_repositories)
-):
+) -> TradeUpdateResponse:
     """Update option price target. Body: {"option_price_target": 5.00}"""
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
@@ -297,13 +300,13 @@ async def update_pending_trade(
     return {"status": "ok", "trade": dict(updated_trade)}
 
 
-@router.post("/from-alert/{alert_id}")
+@router.post("/from-alert/{alert_id}", response_model=FromAlertTradeResponse)
 async def open_trade_from_alert(
     alert_id: str,
     engine=Depends(get_trading_engine),
     tts=Depends(get_tts),
     repos: Repositories = Depends(get_repositories),
-):
+) -> FromAlertTradeResponse:
     """
     Manually trigger a trade from an existing alert.
     Bypasses confidence threshold and max trades check.
@@ -356,14 +359,14 @@ async def open_trade_from_alert(
         raise ServiceUnavailableError(f"Failed to open trade: {e}", code="TRADE_OPEN_FAILED")
 
 
-@router.post("/manual")
+@router.post("/manual", response_model=PendingTradeResponse | ManualTradeOpenedResponse)
 async def open_manual_trade(
     body: ManualTradeRequest,
     db=Depends(get_db),
     engine=Depends(get_trading_engine),
     tts=Depends(get_tts),
     price_cache=Depends(get_price_cache),
-):
+) -> PendingTradeResponse | ManualTradeOpenedResponse:
     """
     Manually open a trade without an alert.
     Bypasses confidence threshold and max trades check.

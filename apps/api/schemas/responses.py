@@ -118,6 +118,35 @@ class PendingTradeResponse(BaseModel):
     message: Optional[str] = None
 
 
+class FromAlertTradeResponse(BaseModel):
+    """Response when a trade is opened from an existing alert."""
+
+    status: str
+    trade_id: str
+    alert_id: str
+    direction: str
+    strike: float
+    entry_option_price: float
+
+
+class ManualTradeOpenedResponse(BaseModel):
+    """Response when a manual trade is opened (market order)."""
+
+    status: str
+    trade_id: str
+    direction: str
+    instrument_type: Optional[str] = None
+    strike: Optional[float] = None
+    entry_option_price: Optional[float] = None
+    entry_price: float
+    ticker: str
+    target_mode: Optional[str] = None
+    spx_profit_target: Optional[float] = None
+    spx_stop_loss: Optional[float] = None
+    breakeven_mode: Optional[str] = None
+    spx_breakeven_price: Optional[float] = None
+
+
 class TradeClosedResponse(BaseModel):
     """Response when a trade is closed."""
 

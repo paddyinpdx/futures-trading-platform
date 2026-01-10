@@ -46,3 +46,23 @@ repos:
         files: ^apps/api/
         pass_filenames: false
         stages: [pre-commit]
+
+      # Frontend linting - disabled until pre-existing lint errors are fixed
+      # - id: frontend-lint
+      #   name: frontend lint (ESLint)
+      #   entry: bash -c 'cd apps/web && npm run lint'
+      #   language: system
+      #   types_or: [javascript, jsx, ts, tsx]
+      #   files: ^apps/web/
+      #   pass_filenames: false
+      #   stages: [pre-commit]
+
+      # Frontend tests
+      - id: frontend-tests
+        name: frontend tests (Vitest)
+        entry: bash -c 'cd apps/web && npm run test'
+        language: system
+        types_or: [javascript, jsx, ts, tsx]
+        files: ^apps/web/
+        pass_filenames: false
+        stages: [pre-commit]
