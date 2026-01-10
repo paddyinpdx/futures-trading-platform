@@ -427,16 +427,20 @@ async def startup_event():
 
     log_debug("startup_event starting")
 
-    # Load TTS model
-    log_debug("Loading Kokoro model...")
-    try:
-        session = rt.InferenceSession(MODEL_PATH, providers=["CPUExecutionProvider"])
-        kokoro_tts = Kokoro.from_session(session, VOICES_PATH)
-        log_debug("Kokoro loaded successfully")
-    except Exception as e:
-        log_error(f"Kokoro failed: {e}")
-        traceback.print_exc()
+    # Load TTS model (skip if DISABLE_TTS is set - used for tests)
+    if os.environ.get("DISABLE_TTS", "").lower() in ("true", "1", "yes"):
+        log_info("TTS disabled via DISABLE_TTS environment variable")
         kokoro_tts = None
+    else:
+        log_debug("Loading Kokoro model...")
+        try:
+            session = rt.InferenceSession(MODEL_PATH, providers=["CPUExecutionProvider"])
+            kokoro_tts = Kokoro.from_session(session, VOICES_PATH)
+            log_debug("Kokoro loaded successfully")
+        except Exception as e:
+            log_error(f"Kokoro failed: {e}")
+            traceback.print_exc()
+            kokoro_tts = None
 
     # Store in app.state for dependency injection
     app.state.kokoro_tts = kokoro_tts
@@ -480,10 +484,12 @@ async def startup_event():
             underlying_prices_cache,
         )
     )
-    asyncio.create_task(time_decay_warning_scheduler(_get_trading_engine, _get_db_pool))
-    # Trade monitoring is now event-driven (triggered by PRICE alerts in alert handler)
-    # Time-based events (settlement, EOD risk) are handled by TradeMonitoringService
-    asyncio.create_task(announcement_scheduler(voice_config, _get_kokoro_tts))
+    # TTS-related schedulers (skip if TTS is disabled)
+    if kokoro_tts:
+        asyncio.create_task(time_decay_warning_scheduler(_get_trading_engine, _get_db_pool))
+        # Trade monitoring is now event-driven (triggered by PRICE alerts in alert handler)
+        # Time-based events (settlement, EOD risk) are handled by TradeMonitoringService
+        asyncio.create_task(announcement_scheduler(voice_config, _get_kokoro_tts))
 
     log_debug("startup_event complete")
 

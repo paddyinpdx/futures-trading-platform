@@ -39,6 +39,7 @@ services:
       - TZ=America/Los_Angeles
       - DEBUG=false
       - LOG_LEVEL=WARNING
+      - DISABLE_TTS=true  # No TTS/voice alerts during tests
       # No Schwab/ThetaData credentials - tests use mocked data
       - SCHWAB_CLIENT_ID=
       - SCHWAB_CLIENT_SECRET=
