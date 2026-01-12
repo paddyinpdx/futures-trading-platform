@@ -248,6 +248,7 @@ export function Levels() {
 
   const staticLevels = filteredLevels.filter(l => STATIC_SOURCES.includes(l.source))
   const dynamicLevels = filteredLevels.filter(l => DYNAMIC_SOURCES.includes(l.source))
+  const otherLevels = filteredLevels.filter(l => !STATIC_SOURCES.includes(l.source) && !DYNAMIC_SOURCES.includes(l.source))
 
   // Determine dynamic levels section title
   const viewingToday = isToday(globalDate)
@@ -401,6 +402,18 @@ export function Levels() {
               </h3>
               <div className="space-y-2">
                 {dynamicLevels.map((level) => renderLevelRow(level, false))}
+              </div>
+            </div>
+          )}
+
+          {/* Other Levels Section (unknown sources) */}
+          {otherLevels.length > 0 && (
+            <div className="space-y-2">
+              <h3 className="text-lg font-semibold text-muted-foreground flex items-center gap-2">
+                <span>📊</span> Other Levels
+              </h3>
+              <div className="space-y-2">
+                {otherLevels.map((level) => renderLevelRow(level, true))}
               </div>
             </div>
           )}
