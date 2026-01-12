@@ -4,7 +4,8 @@ Level Repository
 Handles all database operations for levels (static and dynamic price levels).
 """
 
-from typing import List
+from datetime import date
+from typing import List, Optional
 
 from .base import BaseRepository
 
@@ -12,31 +13,53 @@ from .base import BaseRepository
 class LevelRepository(BaseRepository):
     """Repository for level data access."""
 
-    async def get_current_levels(self, ticker: str) -> List[dict]:
+    async def get_current_levels(
+        self, ticker: str, target_date: Optional[date] = None
+    ) -> List[dict]:
         """
         Get the most recent value for each level for a given ticker.
         Returns one row per level name with the latest timestamp.
 
         Args:
             ticker: The ticker symbol (e.g., "SPX", "MES1!")
+            target_date: Optional date to filter levels. If provided, returns the
+                         most recent value for each level on that specific date.
+                         If None, returns the overall most recent values.
 
         Returns:
             List of level dicts with name, display_name, price, source, created_at
         """
         ticker = self.normalize_ticker(ticker)
 
-        query = """
-            SELECT DISTINCT ON (name)
-                name,
-                display_name,
-                price,
-                source,
-                created_at AS timestamp
-            FROM levels
-            WHERE ticker = $1
-            ORDER BY name, created_at DESC
-        """
-        return await self.fetch(query, ticker)
+        if target_date:
+            # Get most recent level per name on the specific date
+            query = """
+                SELECT DISTINCT ON (name)
+                    name,
+                    display_name,
+                    price,
+                    source,
+                    created_at AS timestamp
+                FROM levels
+                WHERE ticker = $1
+                  AND created_at::date = $2
+                ORDER BY name, created_at DESC
+            """
+            return await self.fetch(query, ticker, target_date)
+        else:
+            # Get overall most recent level per name
+            query = """
+                SELECT DISTINCT ON (name)
+                    name,
+                    display_name,
+                    price,
+                    source,
+                    created_at AS timestamp
+                FROM levels
+                WHERE ticker = $1
+                ORDER BY name, created_at DESC
+            """
+            return await self.fetch(query, ticker)
 
     async def get_level_by_name(self, ticker: str, name: str) -> dict:
         """

@@ -306,8 +306,12 @@ class KeryxAPI {
   }
 
   // Levels
-  async getLevels(ticker = 'SPX'): Promise<Level[]> {
-    const response = await this.request<{ items: Level[], count: number }>(`/levels/current?ticker=${ticker}`)
+  async getLevels(ticker = 'SPX', date?: string): Promise<Level[]> {
+    let path = `/levels/current?ticker=${ticker}`
+    if (date) {
+      path += `&date=${date}`
+    }
+    const response = await this.request<{ items: Level[], count: number }>(path)
     return response.items
   }
 
