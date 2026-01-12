@@ -4,6 +4,9 @@ Levels Router
 Handles key levels queries (static and dynamic price levels).
 """
 
+from datetime import date
+from typing import Optional
+
 from fastapi import APIRouter, Depends, Query
 
 from repositories import Repositories
@@ -29,9 +32,16 @@ def _add_icons(level: dict) -> dict:
 @router.get("/current", response_model=LevelsResponse)
 async def get_current_levels(
     ticker: str = Query(default="SPX", description="Ticker symbol"),
+    target_date: Optional[date] = Query(
+        default=None, alias="date", description="Filter to levels from specific date"
+    ),
     repos: Repositories = Depends(get_repositories),
 ) -> LevelsResponse:
-    """Get the most recent value for each level for a given ticker."""
-    levels = await repos.levels.get_current_levels(ticker)
+    """Get the most recent value for each level for a given ticker.
+
+    If date is provided, returns levels from that specific date.
+    Otherwise returns the overall most recent levels.
+    """
+    levels = await repos.levels.get_current_levels(ticker, target_date)
     items = [_add_icons(level) for level in levels]
     return {"items": items, "count": len(items)}

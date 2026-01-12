@@ -57,7 +57,7 @@ from utils.exceptions import (
 from utils.logger import log_error, log_info
 from utils.prices import get_current_spx_price, get_ticker_price
 from utils.speech import process_and_broadcast_alert, select_icons, select_voice
-from utils.transformers import transform_pending_trade
+from utils.transformers import transform_open_trade, transform_pending_trade
 from utils.validation import parse_uuid, safe_float
 
 router = APIRouter(prefix="/trades", tags=["Trades"])
@@ -97,7 +97,7 @@ async def get_trades(engine=Depends(get_trading_engine)) -> OpenTradesResponse:
     # Only show today's trades on dashboard
     today_start = datetime.now(engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
     trades = await engine.get_open_trades(today_start=today_start)
-    return {"open_trades": [dict(t) for t in trades], "count": len(trades)}
+    return {"open_trades": [transform_open_trade(t) for t in trades], "count": len(trades)}
 
 
 @router.get("/pending", response_model=PendingTradesResponse)

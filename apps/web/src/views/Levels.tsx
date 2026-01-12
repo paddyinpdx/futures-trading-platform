@@ -18,22 +18,35 @@ function formatDateForTitle(dateStr: string): string {
   return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
-// Source acronym mapping
-const SOURCE_NAMES: Record<string, string> = {
-  'RVW': 'VWAP',
-  'DVW': 'VWAP',
-  'MA': 'Moving Avg',
-  'KDL': 'Key Levels',
-  'MPL': 'Market Profile',
+// Static vs Dynamic source classification
+const STATIC_SOURCES = ['KDL', 'MPL']
+const DYNAMIC_SOURCES = ['MA', 'RVW', 'DVW']
+
+// Check if market is currently open (6:30 AM - 1:00 PM PT)
+function isMarketOpen(): boolean {
+  const now = new Date()
+  const pt = new Date(now.toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }))
+  const hours = pt.getHours()
+  const minutes = pt.getMinutes()
+  const timeInMinutes = hours * 60 + minutes
+
+  // 6:30 AM = 390 minutes, 1:00 PM = 780 minutes
+  const marketOpen = 6 * 60 + 30
+  const marketClose = 13 * 60
+
+  // Also check if it's a weekday
+  const dayOfWeek = pt.getDay()
+  const isWeekday = dayOfWeek >= 1 && dayOfWeek <= 5
+
+  return isWeekday && timeInMinutes >= marketOpen && timeInMinutes < marketClose
 }
 
-// Source display order and icons
-const SOURCE_ORDER = [
-  { name: 'Key Levels', icon: '🔑' },
-  { name: 'Market Profile', icon: '📋' },
-  { name: 'VWAP', icon: '〰️' },
-  { name: 'Moving Avg', icon: '📈' },
-]
+// Check if viewing today's date
+function isToday(dateStr: string): boolean {
+  const today = new Date()
+  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+  return dateStr === todayStr
+}
 
 export function Levels() {
   // Persisted filter state
@@ -58,7 +71,7 @@ export function Levels() {
         const allLevels: Level[] = []
 
         for (const ticker of selectedTickers) {
-          const levelsData = await api.getLevels(ticker)
+          const levelsData = await api.getLevels(ticker, globalDate)
           allLevels.push(...levelsData.map(l => ({ ...l, ticker })))
         }
 
@@ -215,24 +228,10 @@ export function Levels() {
     }
   }
 
-  // Helper to check if item matches the selected global date
-  const isSelectedDate = (timestamp: string) => {
-    const itemDate = new Date(timestamp)
-    const selectedDate = new Date(globalDate + 'T12:00:00') // Add time to avoid timezone issues
-    return (
-      itemDate.getDate() === selectedDate.getDate() &&
-      itemDate.getMonth() === selectedDate.getMonth() &&
-      itemDate.getFullYear() === selectedDate.getFullYear()
-    )
-  }
-
-  // Filter levels
+  // Filter and split levels into static and dynamic
   const filteredLevels = levels.filter((level) => {
     // Filter out gap_fill - it should only show on Zones & Gaps page
     if (level.name === 'gap_fill') return false
-
-    // Filter by global date
-    if (!isSelectedDate(level.timestamp)) return false
 
     // Filter by search text
     if (searchText) {
@@ -247,6 +246,71 @@ export function Levels() {
     return true
   })
 
+  const staticLevels = filteredLevels.filter(l => STATIC_SOURCES.includes(l.source))
+  const dynamicLevels = filteredLevels.filter(l => DYNAMIC_SOURCES.includes(l.source))
+  const otherLevels = filteredLevels.filter(l => !STATIC_SOURCES.includes(l.source) && !DYNAMIC_SOURCES.includes(l.source))
+
+  // Determine dynamic levels section title
+  const viewingToday = isToday(globalDate)
+  const marketCurrentlyOpen = isMarketOpen()
+  const dynamicSectionTitle = viewingToday && marketCurrentlyOpen
+    ? 'Current Dynamic Levels'
+    : 'Final Dynamic Levels'
+
+  // Get the latest timestamp from dynamic levels for "as of" display
+  const latestDynamicTimestamp = dynamicLevels.length > 0
+    ? new Date(Math.max(...dynamicLevels.map(l => new Date(l.timestamp).getTime())))
+    : null
+
+  const renderLevelRow = (level: Level, showTimestamp: boolean) => {
+    const style = getLevelStyle(level)
+    const date = new Date(level.timestamp)
+    const timeStr = date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+
+    return (
+      <div
+        key={`${level.ticker || 'SPX'}-${level.name}-${level.timestamp}-${level.price}`}
+        className={cn(
+          "flex items-center gap-3 px-3 py-2.5 bg-card border-l-4 border-y border-r rounded-md text-sm hover:bg-accent transition-all",
+          style.borderColor,
+          style.bgColor
+        )}
+      >
+        {/* Ticker Badge */}
+        <span className={cn(
+          "px-2 py-0.5 rounded-md border text-xs font-bold whitespace-nowrap",
+          getTickerStyle(level.ticker || 'SPX')
+        )}>
+          {level.ticker || 'SPX'}
+        </span>
+
+        {/* Type Badge */}
+        <span className={cn(
+          "px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border",
+          style.badge.color
+        )}>
+          {style.badge.icon} {style.badge.label}
+        </span>
+
+        {/* Timestamp (shown for Other levels) */}
+        {showTimestamp && (
+          <span className="text-xs text-muted-foreground font-mono whitespace-nowrap">
+            {timeStr}
+          </span>
+        )}
+
+        {/* Name */}
+        <span className="flex-1 min-w-0 font-medium">
+          {level.display_name || level.name}
+        </span>
+
+        {/* Price */}
+        <span className="px-2.5 py-1 rounded-full bg-indigo-500/20 border border-indigo-500/30 text-xs font-mono font-bold whitespace-nowrap text-white">
+          ${level.price.toFixed(2)}
+        </span>
+      </div>
+    )
+  }
 
   return (
     <div className="space-y-4">
@@ -302,7 +366,6 @@ export function Levels() {
             </button>
           ))}
         </div>
-
       </div>
 
       {loading && levels.length === 0 ? (
@@ -320,56 +383,47 @@ export function Levels() {
           </CardContent>
         </Card>
       ) : (
-        <div className="space-y-2">
-          {/* Levels */}
-          {filteredLevels.map((level) => {
-            const style = getLevelStyle(level)
-            const date = new Date(level.timestamp)
-            const dateStr = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-            const timeStr = date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
-
-            return (
-              <div
-                key={`${level.ticker || 'SPX'}-${level.name}-${level.timestamp}-${level.price}`}
-                className={cn(
-                  "flex items-center gap-3 px-3 py-2.5 bg-card border-l-4 border-y border-r rounded-md text-sm hover:bg-accent transition-all",
-                  style.borderColor,
-                  style.bgColor
-                )}
-              >
-                {/* DateTime */}
-                <span className="text-xs text-muted-foreground font-mono whitespace-nowrap">
-                  {dateStr} {timeStr}
-                </span>
-
-                {/* Ticker Badge */}
-                <span className={cn(
-                  "px-2 py-0.5 rounded-md border text-xs font-bold whitespace-nowrap",
-                  getTickerStyle(level.ticker || 'SPX')
-                )}>
-                  {level.ticker || 'SPX'}
-                </span>
-
-                {/* Type Badge */}
-                <span className={cn(
-                  "px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border",
-                  style.badge.color
-                )}>
-                  {style.badge.icon} {style.badge.label}
-                </span>
-
-                {/* Name */}
-                <span className="flex-1 min-w-0 font-medium">
-                  {level.display_name || level.name}
-                </span>
-
-                {/* Price */}
-                <span className="px-2.5 py-1 rounded-full bg-indigo-500/20 border border-indigo-500/30 text-xs font-mono font-bold whitespace-nowrap text-white">
-                  ${level.price.toFixed(2)}
-                </span>
+        <div className="space-y-6">
+          {/* Static Levels Section */}
+          {staticLevels.length > 0 && (
+            <div className="space-y-2">
+              <h3 className="text-lg font-semibold text-muted-foreground flex items-center gap-2">
+                <span>📌</span> Static Levels
+              </h3>
+              <div className="space-y-2">
+                {staticLevels.map((level) => renderLevelRow(level, false))}
               </div>
-            )
-          })}
+            </div>
+          )}
+
+          {/* Dynamic Levels Section */}
+          {dynamicLevels.length > 0 && (
+            <div className="space-y-2">
+              <h3 className="text-lg font-semibold text-muted-foreground flex items-center gap-2">
+                <span>📈</span> {dynamicSectionTitle}
+                {latestDynamicTimestamp && (
+                  <span className="text-sm font-normal text-muted-foreground/70">
+                    (as of {latestDynamicTimestamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })})
+                  </span>
+                )}
+              </h3>
+              <div className="space-y-2">
+                {dynamicLevels.map((level) => renderLevelRow(level, false))}
+              </div>
+            </div>
+          )}
+
+          {/* Other Levels Section (unknown sources) */}
+          {otherLevels.length > 0 && (
+            <div className="space-y-2">
+              <h3 className="text-lg font-semibold text-muted-foreground flex items-center gap-2">
+                <span>📊</span> Other Levels
+              </h3>
+              <div className="space-y-2">
+                {otherLevels.map((level) => renderLevelRow(level, true))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

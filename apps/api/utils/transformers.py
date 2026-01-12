@@ -261,6 +261,27 @@ def transform_pending_trade(trade: dict) -> dict:
     }
 
 
+def transform_open_trade(trade: dict) -> dict:
+    """
+    Transform an open trade record for API response.
+
+    Handles JSONB fields that asyncpg returns as strings:
+    - config_snapshot
+    - exit_settings
+    - qualification_details
+    - entry_quote_source
+    """
+    result = dict(trade)
+
+    # Convert JSONB string fields to dicts
+    result["config_snapshot"] = safe_jsonb(trade.get("config_snapshot"))
+    result["exit_settings"] = safe_jsonb(trade.get("exit_settings"))
+    result["qualification_details"] = safe_jsonb(trade.get("qualification_details"))
+    result["entry_quote_source"] = safe_jsonb(trade.get("entry_quote_source"))
+
+    return result
+
+
 def build_quote_source_metadata(quote) -> Optional[dict]:
     """
     Build source metadata dict from an OptionQuote for API response.
