@@ -292,6 +292,13 @@ export function Levels() {
           {style.badge.icon} {style.badge.label}
         </span>
 
+        {/* Timestamp (shown for Other levels) */}
+        {showTimestamp && (
+          <span className="text-xs text-muted-foreground font-mono whitespace-nowrap">
+            {timeStr}
+          </span>
+        )}
+
         {/* Name */}
         <span className="flex-1 min-w-0 font-medium">
           {level.display_name || level.name}
