@@ -128,6 +128,8 @@ async def process_price_update(
                     f"Trade monitor: Price ${price:.2f} triggered {len(closed_trades)} exit(s)"
                 )
                 for trade in closed_trades:
+                    # Note: format_trade_close_for_tts is sync (unlike format_trade_open_for_tts)
+                    # because it only uses data already in trade dict, no DB query needed
                     msg = trading_engine.format_trade_close_for_tts(trade)
                     log_info(f"TTS: {msg}", "🔊")
                     if kokoro_tts:

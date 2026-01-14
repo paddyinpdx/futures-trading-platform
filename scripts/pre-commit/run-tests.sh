@@ -72,12 +72,6 @@ if [ "$RUN_ALL" = true ]; then
     RUN_WEB=true
 fi
 
-# Determine if we need the test stack
-NEED_STACK=false
-if [ "$RUN_API" = true ] || [ "$RUN_WEB" = true ]; then
-    NEED_STACK=true
-fi
-
 # Set pytest output options based on mode
 if [ "$VERBOSE" = true ]; then
     PYTEST_OUTPUT="-v --tb=short"
@@ -113,6 +107,8 @@ start_test_stack() {
     printf "Starting isolated test stack...\n"
     cd "$PROJECT_ROOT"
     docker-compose -f "$COMPOSE_FILE" up -d --build --quiet-pull
+    # Mark stack as started so cleanup runs even if health check fails
+    STACK_STARTED=true
 
     # Wait for test API to be healthy
     printf "Waiting for test API to be ready...\n"
@@ -121,7 +117,6 @@ start_test_stack() {
     while [ $ATTEMPT -lt $MAX_ATTEMPTS ]; do
         if curl -s --max-time 2 "$TEST_API_URL/health" > /dev/null 2>&1; then
             printf "${GREEN}Test API is ready.${NC}\n"
-            STACK_STARTED=true
             return 0
         fi
         ATTEMPT=$((ATTEMPT + 1))
