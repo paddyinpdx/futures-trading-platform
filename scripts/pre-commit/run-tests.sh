@@ -112,7 +112,7 @@ start_test_stack() {
 
     printf "Starting isolated test stack...\n"
     cd "$PROJECT_ROOT"
-    docker-compose -f "$COMPOSE_FILE" up -d --build --quiet-pull 2>/dev/null
+    docker-compose -f "$COMPOSE_FILE" up -d --build --quiet-pull
 
     # Wait for test API to be healthy
     printf "Waiting for test API to be ready...\n"
@@ -151,7 +151,7 @@ if [ "$RUN_UNIT" = true ]; then
     fi
 
     set +e
-    UNIT_OUTPUT=$(python3 -m pytest tests/unit $PYTEST_OUTPUT $UNIT_HTML 2>&1)
+    UNIT_OUTPUT=$(python3 -m pytest tests/unit $PYTEST_OUTPUT $UNIT_HTML $PYTEST_ARGS 2>&1)
     UNIT_EXIT_CODE=$?
     set -e
     echo "$UNIT_OUTPUT"
@@ -324,5 +324,6 @@ fi
 
 printf "${GREEN}All checks passed.${NC}\n"
 
-# Explicit cleanup (trap may not fire in all execution contexts)
+# Explicit cleanup (unset trap first to avoid duplicate cleanup message)
+trap - EXIT
 cleanup
