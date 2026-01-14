@@ -317,7 +317,7 @@ if [ "$VERBOSE" = true ]; then
         printf "  API:      ${GREEN}file://$PROJECT_ROOT/apps/api/tests/report-api.html${NC}\n"
     fi
     if [ "$RUN_WEB" = true ]; then
-        printf "  Frontend: ${GREEN}file://$PROJECT_ROOT/apps/web/html/index.html${NC}\n"
+        printf "  Frontend: ${GREEN}cd apps/web && npx vite preview --outDir html${NC} (then open http://localhost:4173)\n"
     fi
     echo ""
 fi
