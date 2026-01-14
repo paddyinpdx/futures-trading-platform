@@ -443,7 +443,10 @@ export function Levels() {
             <p className="text-muted-foreground">Loading levels...</p>
           </CardContent>
         </Card>
-      ) : (mes1StaticLevels.length === 0 && mnq1StaticLevels.length === 0 && mes1DynamicLevels.length === 0 && mnq1DynamicLevels.length === 0 && otherLevels.length === 0) ? (
+      ) : (activeTab === 'static'
+        ? (mes1StaticLevels.length === 0 && mnq1StaticLevels.length === 0)
+        : (mes1DynamicLevels.length === 0 && mnq1DynamicLevels.length === 0 && otherLevels.length === 0)
+      ) ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center h-40 gap-2">
             <p className="text-lg text-muted-foreground text-center">

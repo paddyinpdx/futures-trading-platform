@@ -318,7 +318,7 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
                                 <span className="font-semibold">Support: </span>
                                 <span>
                                   {typeof position.qualification_details.nearest_support === 'object'
-                                    ? `${position.qualification_details.nearest_support.name} (${position.qualification_details.nearest_support.distance?.toFixed(1)} pts)`
+                                    ? `${position.qualification_details.nearest_support.name || 'Unknown'}${position.qualification_details.nearest_support.distance != null ? ` (${position.qualification_details.nearest_support.distance.toFixed(1)} pts)` : ''}`
                                     : position.qualification_details.nearest_support.toFixed(2)}
                                 </span>
                               </div>
@@ -328,7 +328,7 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
                                 <span className="font-semibold">Resistance: </span>
                                 <span>
                                   {typeof position.qualification_details.nearest_resistance === 'object'
-                                    ? `${position.qualification_details.nearest_resistance.name} (${position.qualification_details.nearest_resistance.distance?.toFixed(1)} pts)`
+                                    ? `${position.qualification_details.nearest_resistance.name || 'Unknown'}${position.qualification_details.nearest_resistance.distance != null ? ` (${position.qualification_details.nearest_resistance.distance.toFixed(1)} pts)` : ''}`
                                     : position.qualification_details.nearest_resistance.toFixed(2)}
                                 </span>
                               </div>

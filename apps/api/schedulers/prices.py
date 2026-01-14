@@ -15,7 +15,7 @@ async def price_polling_scheduler(
     config: dict,
     get_schwab_client,
     underlying_prices_cache: dict,
-    db_pool,
+    get_db_pool,
     get_trading_engine=None,
     get_kokoro_tts=None,
 ):
@@ -35,7 +35,7 @@ async def price_polling_scheduler(
         config: Trading configuration dict
         get_schwab_client: Function that returns Schwab client
         underlying_prices_cache: In-memory cache for underlying prices
-        db_pool: Database connection pool
+        get_db_pool: Function that returns database connection pool
         get_trading_engine: Function that returns trading engine (optional)
         get_kokoro_tts: Function that returns TTS instance (optional)
     """
@@ -64,7 +64,6 @@ async def price_polling_scheduler(
 
         # Check if price polling is enabled
         if not polling_config.get("enabled", False):
-            await asyncio.sleep(interval)
             continue
 
         schwab_client = get_schwab_client()
@@ -76,6 +75,7 @@ async def price_polling_scheduler(
         # Get trading engine and TTS if available
         trading_engine = get_trading_engine() if get_trading_engine else None
         kokoro_tts = get_kokoro_tts() if get_kokoro_tts else None
+        db_pool = get_db_pool() if get_db_pool else None
 
         try:
             # Poll each configured ticker

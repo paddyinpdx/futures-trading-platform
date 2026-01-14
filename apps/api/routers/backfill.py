@@ -393,6 +393,10 @@ async def insert_rows_by_type(db, row_type: str, rows: list) -> tuple[int, int, 
     Insert rows into the appropriate table based on type.
     Returns: (inserted, skipped_duplicates, skipped_zero_price)
     """
+    allowed_types = {"trade_alerts", "levels", "zones", "conditions", "level_alerts"}
+    if row_type not in allowed_types:
+        raise ValueError(f"Unsupported row_type: {row_type}")
+
     inserted = 0
     skipped_duplicates = 0
     skipped_zero_price = 0

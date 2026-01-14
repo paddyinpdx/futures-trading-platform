@@ -150,21 +150,24 @@ if [ "$RUN_UNIT" = true ]; then
         UNIT_HTML="--html=tests/report-unit.html --self-contained-html"
     fi
 
-    UNIT_OUTPUT=$(python3 -m pytest tests/unit $PYTEST_OUTPUT $UNIT_HTML 2>&1) || true
+    set +e
+    UNIT_OUTPUT=$(python3 -m pytest tests/unit $PYTEST_OUTPUT $UNIT_HTML 2>&1)
+    UNIT_EXIT_CODE=$?
+    set -e
     echo "$UNIT_OUTPUT"
 
     # Extract counts from pytest output
     if echo "$UNIT_OUTPUT" | grep -q "passed"; then
-        UNIT_PASSED=$(echo "$UNIT_OUTPUT" | grep -oE '[0-9]+ passed' | grep -oE '[0-9]+' || echo 0)
+        UNIT_PASSED=$(echo "$UNIT_OUTPUT" | grep -oE '[0-9]+ passed' | grep -oE '[0-9]+' | head -1 || echo 0)
     fi
     if echo "$UNIT_OUTPUT" | grep -q "skipped"; then
-        UNIT_SKIPPED=$(echo "$UNIT_OUTPUT" | grep -oE '[0-9]+ skipped' | grep -oE '[0-9]+' || echo 0)
+        UNIT_SKIPPED=$(echo "$UNIT_OUTPUT" | grep -oE '[0-9]+ skipped' | grep -oE '[0-9]+' | head -1 || echo 0)
     fi
     if echo "$UNIT_OUTPUT" | grep -q "failed"; then
-        UNIT_FAILED=$(echo "$UNIT_OUTPUT" | grep -oE '[0-9]+ failed' | grep -oE '[0-9]+' || echo 0)
+        UNIT_FAILED=$(echo "$UNIT_OUTPUT" | grep -oE '[0-9]+ failed' | grep -oE '[0-9]+' | head -1 || echo 0)
     fi
 
-    if [ "$UNIT_FAILED" != "0" ] && [ -n "$UNIT_FAILED" ]; then
+    if [ "$UNIT_EXIT_CODE" -ne 0 ]; then
         echo ""
         printf "${RED}ERROR: Unit tests failed.${NC}\n"
         exit 1
@@ -190,27 +193,30 @@ if [ "$RUN_API" = true ]; then
         API_HTML="--html=tests/report-api.html --self-contained-html"
     fi
 
+    set +e
     API_OUTPUT=$(KERYX_API_URL="$TEST_API_URL" \
     KERYX_DB_HOST="localhost" \
     KERYX_DB_PORT="$TEST_DB_PORT" \
     KERYX_DB_NAME="keryx_test" \
     KERYX_DB_USER="keryx" \
     KERYX_DB_PASSWORD="keryx_test" \
-    python3 -m pytest tests/api $PYTEST_OUTPUT $API_HTML $PYTEST_ARGS 2>&1) || true
+    python3 -m pytest tests/api $PYTEST_OUTPUT $API_HTML $PYTEST_ARGS 2>&1)
+    API_EXIT_CODE=$?
+    set -e
     echo "$API_OUTPUT"
 
     # Extract counts from pytest output
     if echo "$API_OUTPUT" | grep -q "passed"; then
-        API_PASSED=$(echo "$API_OUTPUT" | grep -oE '[0-9]+ passed' | grep -oE '[0-9]+' || echo 0)
+        API_PASSED=$(echo "$API_OUTPUT" | grep -oE '[0-9]+ passed' | grep -oE '[0-9]+' | head -1 || echo 0)
     fi
     if echo "$API_OUTPUT" | grep -q "skipped"; then
-        API_SKIPPED=$(echo "$API_OUTPUT" | grep -oE '[0-9]+ skipped' | grep -oE '[0-9]+' || echo 0)
+        API_SKIPPED=$(echo "$API_OUTPUT" | grep -oE '[0-9]+ skipped' | grep -oE '[0-9]+' | head -1 || echo 0)
     fi
     if echo "$API_OUTPUT" | grep -q "failed"; then
-        API_FAILED=$(echo "$API_OUTPUT" | grep -oE '[0-9]+ failed' | grep -oE '[0-9]+' || echo 0)
+        API_FAILED=$(echo "$API_OUTPUT" | grep -oE '[0-9]+ failed' | grep -oE '[0-9]+' | head -1 || echo 0)
     fi
 
-    if [ "$API_FAILED" != "0" ] && [ -n "$API_FAILED" ]; then
+    if [ "$API_EXIT_CODE" -ne 0 ]; then
         echo ""
         printf "${RED}ERROR: API tests failed.${NC}\n"
         exit 1

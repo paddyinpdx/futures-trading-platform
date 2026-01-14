@@ -194,7 +194,7 @@ def verify_test_environment():
             f"Tests MUST use port 5441 (test container), not 5440 (production)."
         )
 
-    if DB_NAME == "keryx" and DB_NAME != "keryx_test":
+    if DB_NAME != "keryx_test":
         pytest.fail(
             f"SAFETY VIOLATION: Tests configured to use production database!\n"
             f"DB_NAME={DB_NAME}\n"
@@ -207,8 +207,8 @@ def verify_test_environment():
         if response.status_code == 200:
             # API is running - good
             pass
-    except httpx.ConnectError:
-        # API not running - tests will fail but that's fine
+    except httpx.RequestError:
+        # API not running or timeout - tests will fail but that's fine
         pass
 
 

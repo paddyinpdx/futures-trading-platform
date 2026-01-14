@@ -115,7 +115,7 @@ async def process_price_update(
 
             # Check simulation trades (price-based exit conditions)
             closed = await trading_engine.check_open_trades(ticker, price)
-            closed_trades.extend(closed)
+            closed_trades.extend(closed or [])
 
             # Check live trades (broker order status)
             live_closed = await trading_engine.check_live_trades(ticker)

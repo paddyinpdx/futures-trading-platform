@@ -384,9 +384,10 @@ async def get_available_dates(db_pool, tz, days: int = 730) -> dict:
     Data availability is checked separately via preflight endpoint.
     """
     from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
 
-    # Generate all weekdays in the range
-    today = datetime.now().date()
+    # Generate all weekdays in the range (use provided timezone)
+    today = datetime.now(ZoneInfo(str(tz))).date()
     start_date = today - timedelta(days=days)
 
     # Get holidays for relevant years

@@ -496,7 +496,7 @@ async def startup_event():
             config,
             _get_schwab_client,
             underlying_prices_cache,
-            db_pool,
+            _get_db_pool,
             _get_trading_engine,
             _get_kokoro_tts,
         )
