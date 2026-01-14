@@ -340,6 +340,10 @@ class TradeMonitoringService:
 
             # Check instrument type - futures/stocks have different P&L calculation
             instrument_type = trade.get("instrument_type", "option")
+            log_debug(
+                f"Processing trade {trade.get('id')}: ticker={trade.get('ticker')}, "
+                f"instrument_type={instrument_type}, entry_option_price={trade.get('entry_option_price')}"
+            )
 
             if instrument_type == "option":
                 # Options: Get current option price and calculate P&L from option price change

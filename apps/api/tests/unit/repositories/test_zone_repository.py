@@ -54,7 +54,7 @@ class TestGetCurrentZones:
         spy_zones = await repo.get_current_zones("SPY")
 
         assert len(spy_zones) == 1
-        assert float(spy_zones[0]["top"]) == 605.00
+        assert float(spy_zones[0]["high"]) == 605.00
 
     @pytest.mark.asyncio
     async def test_returns_empty_for_unknown_ticker(self, db):

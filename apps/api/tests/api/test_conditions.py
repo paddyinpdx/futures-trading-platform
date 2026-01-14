@@ -63,17 +63,29 @@ class TestConditionsCurrentAPI:
 
     @pytest.mark.asyncio
     async def test_get_current_conditions_structure(self, client):
-        """GET conditions/current - verify response structure if data exists"""
-        response = await client.get("conditions/current", params={"limit": 1})
+        """GET conditions/current - verify response structure
+
+        REQUIRES: Seed data with market conditions for MES1.
+        Note: Conditions come from futures (MES1), not SPX directly.
+        """
+        # Use MES1 - conditions are reported from futures charts
+        response = await client.get("conditions/current", params={"ticker": "MES1", "limit": 1})
 
         assert response.status_code == 200
         data = response.json()
         assert "items" in data
 
-        if len(data["items"]) > 0:
-            condition = data["items"][0]
-            # Check for expected fields based on schema
-            assert isinstance(condition, dict)
+        # MUST have conditions from seed data
+        assert len(data["items"]) > 0, (
+            "No market conditions found for MES1. Seed data must include conditions. "
+            "See tests/fixtures/seed_data.sql"
+        )
+
+        # Validate structure
+        condition = data["items"][0]
+        assert isinstance(condition, dict)
+        assert "ticker" in condition, "Condition missing 'ticker'"
+        assert condition["ticker"] == "MES1"
 
 
 class TestConditionsCriteriaAPI:

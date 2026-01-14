@@ -94,7 +94,7 @@ class SchwabClient:
         self.account_hash = account_hash  # CHANGED: No longer fallback to env var
 
         self._client = None
-        self._last_underlying_price = None
+        self._underlying_price_cache = {}  # Per-symbol price cache
         self._token_mtime = None  # Track token file modification time
 
     def reload_client(self):
@@ -163,7 +163,7 @@ class SchwabClient:
                     f"Schwab API returned status {response.status_code} for {symbol}. "
                     "Token may be expired - re-authenticate at /schwab/login"
                 )
-                return self._last_underlying_price
+                return self._underlying_price_cache.get(symbol)
 
             # Verify we got JSON response (not HTML error page)
             content_type = response.headers.get("Content-Type", "")
@@ -172,29 +172,40 @@ class SchwabClient:
                     f"Schwab API returned non-JSON response for {symbol}. "
                     f"Content-Type: {content_type}. Token may be expired."
                 )
-                return self._last_underlying_price
+                return self._underlying_price_cache.get(symbol)
 
             data = response.json()
 
             # Debug logging to see what we got
             logger.debug(f"Price response for {symbol}: {data}")
 
+            # For futures symbols (e.g., /MES), Schwab returns the specific contract
+            # (e.g., /MESH26). Look for keys that start with the requested symbol.
             quote = data.get(symbol, {})
+            if not quote and symbol.startswith("/"):
+                # Find key that starts with our symbol (e.g., /MES matches /MESH26)
+                for key in data:
+                    if key.startswith(symbol):
+                        quote = data[key]
+                        logger.debug(f"Matched futures {symbol} to {key}")
+                        break
+
             price = quote.get("quote", {}).get("lastPrice")
 
             if price:
-                self._last_underlying_price = float(price)
-                return self._last_underlying_price
+                self._underlying_price_cache[symbol] = float(price)
+                return self._underlying_price_cache[symbol]
 
             logger.warning(f"Could not get price for {symbol}, response data: {data}")
-            if self._last_underlying_price:
-                logger.warning(f"Using cached: {self._last_underlying_price}")
-                return self._last_underlying_price
+            cached = self._underlying_price_cache.get(symbol)
+            if cached:
+                logger.warning(f"Using cached for {symbol}: {cached}")
+                return cached
             return None
 
         except Exception as e:
             logger.error(f"Error fetching {symbol} price: {e}", exc_info=True)
-            return self._last_underlying_price  # Returns None if no cache
+            return self._underlying_price_cache.get(symbol)  # Returns None if no cache
 
     def get_underlying_open_price(self, symbol: str = "$SPX") -> float:
         """

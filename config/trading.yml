@@ -50,20 +50,18 @@ trading:
     trade_check_interval: 10  # seconds (was 60, now faster for better stops)
 
   # Price polling configuration
-  # DISABLED: Now using TradingView alerts for MES/MNQ price streaming
-  # SPX price comes from option_quotes_scheduler
+  # Polls Schwab API for underlying prices (MES, MNQ, SPX)
   price_polling:
-    enabled: false
-    interval_seconds: 15
-    tickers: []
-    # Previously used for Schwab API polling (replaced by TradingView alerts):
-    # - MES1! → Add price.pine to MES1! 30s chart in TradingView
-    # - MNQ1! → Add price.pine to MNQ1! 30s chart in TradingView
-    # - SPX → Automatically updated from option_quotes_scheduler
+    enabled: true
+    interval_seconds: 5
+    tickers:
+      - MES1
+      - MNQ1
+      - SPX
 
   allowed_tickers:
-    - "MES1!"
-    - "ES1!"
+    - "MES1"
+    - "ES1"
     - "SPX"
     - "SPY"
 

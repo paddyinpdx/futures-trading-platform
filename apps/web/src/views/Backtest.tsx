@@ -8,9 +8,19 @@ import { api } from '@/api/client'
 import { useSystemStore } from '@/stores/useSystemStore'
 import type { TradingProfile, BacktestRun, PreflightResponse } from '@/api/types'
 
-interface AvailableDate {
-  date: string
-  price_snapshots: number
+// Date helpers
+const getTwoYearsAgo = () => {
+  const d = new Date()
+  d.setFullYear(d.getFullYear() - 2)
+  return d.toISOString().split('T')[0]
+}
+
+const getToday = () => new Date().toISOString().split('T')[0]
+
+const getThirtyDaysAgo = () => {
+  const d = new Date()
+  d.setDate(d.getDate() - 30)
+  return d.toISOString().split('T')[0]
 }
 
 interface BacktestResult {
@@ -117,12 +127,11 @@ function colorizeTradeLog(log: string) {
 export function Backtest() {
   const { setActiveTab } = useSystemStore()
 
-  // Date selection state
-  const [availableDates, setAvailableDates] = useState<AvailableDate[]>([])
-  const [selectedDate, setSelectedDate] = useState<string>('')
+  // Date selection state - initialize with sensible defaults
+  const [selectedDate, setSelectedDate] = useState<string>(getToday())
   const [dateRangeMode, setDateRangeMode] = useState<boolean>(true)
-  const [startDate, setStartDate] = useState<string>('')
-  const [endDate, setEndDate] = useState<string>('')
+  const [startDate, setStartDate] = useState<string>(getThirtyDaysAgo())
+  const [endDate, setEndDate] = useState<string>(getToday())
 
   // UI state
   const [loading, setLoading] = useState(false)
@@ -352,50 +361,9 @@ export function Backtest() {
   }, [])
 
   useEffect(() => {
-    loadAvailableDates()
     loadProfiles()
     loadHistory()
   }, [loadProfiles, loadHistory])
-
-  // Auto-select default date range (most recent to 30 days back)
-  useEffect(() => {
-    if (availableDates.length > 0) {
-      // End date = most recent (first in array)
-      const mostRecent = availableDates[0].date
-      setEndDate(mostRecent)
-
-      // Calculate 30 days back
-      const thirtyDaysBack = new Date(mostRecent)
-      thirtyDaysBack.setDate(thirtyDaysBack.getDate() - 30)
-      const thirtyDaysBackStr = thirtyDaysBack.toISOString().split('T')[0]
-
-      // Find all dates within the 30-day range
-      const datesInRange = availableDates.filter(d => d.date >= thirtyDaysBackStr)
-
-      // Start date = earliest date in range (last element of filtered array)
-      const earliestInRange = datesInRange.length > 0
-        ? datesInRange[datesInRange.length - 1].date
-        : availableDates[availableDates.length - 1].date
-
-      setStartDate(earliestInRange)
-    }
-  }, [availableDates])
-
-  const loadAvailableDates = async () => {
-    try {
-      const response = await fetch('/api/backtest/available-dates')
-      const data = await response.json()
-      setAvailableDates(data.available_dates || [])
-
-      // Auto-select most recent date
-      if (data.available_dates && data.available_dates.length > 0) {
-        setSelectedDate(data.available_dates[0].date)
-      }
-    } catch (err) {
-      console.error('Failed to load available dates:', err)
-      setError('Failed to load available dates')
-    }
-  }
 
   // Generate all dates between start and end (inclusive)
   const getDateRange = (start: string, end: string): string[] => {
@@ -661,71 +629,48 @@ export function Backtest() {
                   {/* Date Pickers */}
                   {!dateRangeMode ? (
                     /* Single Date Picker */
-                    <>
-                      <select
-                        value={selectedDate}
-                        onChange={(e) => setSelectedDate(e.target.value)}
-                        className="w-full p-2 border rounded bg-background"
-                        disabled={loading}
-                      >
-                        <option value="">Select date...</option>
-                        {availableDates.map((date) => (
-                          <option key={date.date} value={date.date}>
-                            {new Date(date.date + 'T12:00:00').toLocaleDateString('en-US', {
-                              weekday: 'short',
-                              month: 'short',
-                              day: 'numeric'
-                            })}
-                          </option>
-                        ))}
-                      </select>
-                    </>
+                    <input
+                      type="date"
+                      value={selectedDate}
+                      onChange={(e) => setSelectedDate(e.target.value)}
+                      min={getTwoYearsAgo()}
+                      max={getToday()}
+                      disabled={loading}
+                      className="w-full p-2 border rounded bg-background"
+                      style={{ colorScheme: 'dark' }}
+                    />
                   ) : (
                     /* Date Range Pickers */
                     <div className="space-y-2">
                       <div>
                         <label className="text-xs text-muted-foreground mb-1 block">Start Date</label>
-                        <select
+                        <input
+                          type="date"
                           value={startDate}
                           onChange={(e) => setStartDate(e.target.value)}
-                          className="w-full p-2 border rounded bg-background text-sm"
+                          min={getTwoYearsAgo()}
+                          max={endDate || getToday()}
                           disabled={loading}
-                        >
-                          <option value="">Select start...</option>
-                          {availableDates.map((date) => (
-                            <option key={date.date} value={date.date}>
-                              {new Date(date.date + 'T12:00:00').toLocaleDateString('en-US', {
-                                weekday: 'short',
-                                month: 'short',
-                                day: 'numeric'
-                              })}
-                            </option>
-                          ))}
-                        </select>
+                          className="w-full p-2 border rounded bg-background text-sm"
+                          style={{ colorScheme: 'dark' }}
+                        />
                       </div>
                       <div>
                         <label className="text-xs text-muted-foreground mb-1 block">End Date</label>
-                        <select
+                        <input
+                          type="date"
                           value={endDate}
                           onChange={(e) => setEndDate(e.target.value)}
-                          className="w-full p-2 border rounded bg-background text-sm"
+                          min={startDate || getTwoYearsAgo()}
+                          max={getToday()}
                           disabled={loading}
-                        >
-                          <option value="">Select end...</option>
-                          {availableDates.map((date) => (
-                            <option key={date.date} value={date.date}>
-                              {new Date(date.date + 'T12:00:00').toLocaleDateString('en-US', {
-                                weekday: 'short',
-                                month: 'short',
-                                day: 'numeric'
-                              })}
-                            </option>
-                          ))}
-                        </select>
+                          className="w-full p-2 border rounded bg-background text-sm"
+                          style={{ colorScheme: 'dark' }}
+                        />
                       </div>
                       {startDate && endDate && (
                         <div className="mt-2 text-xs text-muted-foreground">
-                          📅 {Math.abs(new Date(endDate + 'T12:00:00').getTime() - new Date(startDate + 'T12:00:00').getTime()) / (1000 * 60 * 60 * 24) + 1} days selected
+                          {Math.ceil((new Date(endDate).getTime() - new Date(startDate).getTime()) / (1000 * 60 * 60 * 24)) + 1} days selected
                         </div>
                       )}
                     </div>

@@ -54,6 +54,11 @@ class BacktestRequest(BaseModel):
 
     # Trade parameters
     ticker: str = Field(default="SPX", description="Ticker symbol for backtest.")
+    signal_ticker: Optional[str] = Field(
+        default=None,
+        description="Ticker for signal source. Defaults to family leader of trade ticker "
+        "(e.g., SPX for MES1). Must be in same instrument family as ticker.",
+    )
     instrument_type: str = Field(
         default="option", description="Instrument type (option, stock, future)."
     )
@@ -112,7 +117,9 @@ class BacktestAvailableDateItem(BaseModel):
     """A date available for backtesting."""
 
     date: str = Field(description="Date (YYYY-MM-DD)")
-    price_snapshots: int = Field(description="Number of price snapshots on this date")
+    price_snapshots: int | None = Field(
+        default=None, description="Number of price snapshots (None if not checked)"
+    )
 
     class Config:
         extra = "allow"

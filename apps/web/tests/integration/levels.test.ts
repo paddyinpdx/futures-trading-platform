@@ -61,10 +61,10 @@ describe('Zones API', () => {
     // Check structure if any zones exist
     if (data.items.length > 0) {
       const zone = data.items[0]
-      expect(zone).toHaveProperty('id')
-      expect(zone).toHaveProperty('ticker')
-      expect(zone).toHaveProperty('high')
-      expect(zone).toHaveProperty('low')
+      expect(zone).toHaveProperty('zone_type')
+      expect(zone).toHaveProperty('top')
+      expect(zone).toHaveProperty('bottom')
+      expect(zone).toHaveProperty('timestamp')
     }
   })
 })

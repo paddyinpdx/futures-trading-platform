@@ -139,7 +139,7 @@ def is_level_alert(message: str) -> bool:
     trade_alert_sources = {
         "REV",  # Reversal signals from indicator
         "REVM",  # Manual reversal signals from UI
-        # Future trade signal indicators will be added here
+        "MAC",  # MA Cross signals (golden/death crosses)
     }
 
     # If from a trade alert source, route to trade handler
@@ -721,6 +721,8 @@ def parse_trade_alert(message: str) -> dict:
         (r"broke\s*(above|below)", "level_break"),
         (r"crossed\s*(above|below)", "level_cross"),
         (r"reclaimed", "level_reclaim"),
+        (r"golden\s*cross", "golden_cross"),
+        (r"death\s*cross", "death_cross"),
     ]
 
     for pattern, pattern_type in pattern_types:
@@ -749,6 +751,15 @@ def parse_trade_alert(message: str) -> dict:
         if price_match:
             result["price"] = float(price_match.group(1))
             break
+
+    # Fallback: find standalone 4+ digit numbers (common for SPX/futures prices)
+    if result["price"] is None:
+        numbers = re.findall(r"\b(\d{4,}\.?\d*)\b", message)
+        for num in numbers:
+            price = float(num)
+            if 1000 <= price <= 99999:
+                result["price"] = price
+                break
 
     # Extract timeframe
     tf_match = re.search(r"\b(\d+)\s*(m|min|minute|h|hour|d|day|w|week)\b", msg_lower)
@@ -908,3 +919,19 @@ if __name__ == "__main__":
     for trade in test_trades:
         result = parse_trade_alert(trade)
         log_info(f"Trade: {result}")
+
+    log_info("\n=== MAC (MA Cross) Trade Alert Tests ===")
+
+    test_mac_alerts = [
+        "MAC|MES1!|bullish|Golden Cross|6048.75",
+        "MAC|SPX|bearish|Death Cross|5975.50",
+    ]
+
+    for mac_alert in test_mac_alerts:
+        # First check routing
+        is_level = is_level_alert(mac_alert)
+        log_info(f"MAC is_level_alert: {is_level} (should be False)")
+
+        # Then parse
+        result = parse_trade_alert(mac_alert)
+        log_info(f"MAC Trade: {result}")

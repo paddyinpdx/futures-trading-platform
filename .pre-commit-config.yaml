@@ -57,12 +57,5 @@ repos:
       #   pass_filenames: false
       #   stages: [pre-commit]
 
-      # Frontend tests
-      - id: frontend-tests
-        name: frontend tests (Vitest)
-        entry: bash -c 'cd apps/web && npm run test'
-        language: system
-        types_or: [javascript, jsx, ts, tsx]
-        files: ^apps/web/
-        pass_filenames: false
-        stages: [pre-commit]
+      # Frontend tests are now run by run-tests.sh (along with backend tests)
+      # This ensures the test backend is available when frontend integration tests run

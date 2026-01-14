@@ -11,9 +11,10 @@ from utils.logger import log_error, log_info, log_warning
 # Ticker mapping: TradingView -> Schwab
 # Used to map level tickers to Schwab API symbols
 # NOTE: Keys must match normalized format (no trailing !) from alert_parser
+# Using continuous contract symbols - Schwab auto-resolves to front month
 TICKER_MAP = {
-    "MES1": "/MESH25",  # March 2025 - update on contract roll
-    "MNQ1": "/NQH25",  # March 2025 - update on contract roll (NQ not MNQ)
+    "MES1": "/MES",  # Continuous contract - Schwab returns as /MESH26 etc.
+    "MNQ1": "/NQ",  # Continuous contract - Schwab returns as /NQH26 etc. (NQ not MNQ)
     "SPX": "$SPX",
     "$SPX": "$SPX",
 }
@@ -27,12 +28,8 @@ def create_underlying_prices_cache() -> dict:
         Cache dict with ticker -> {price, schwab_symbol, last_update}
     """
     return {
-        "MES1": {"price": None, "schwab_symbol": "/MESH25", "last_update": None},  # March 2025
-        "MNQ1": {
-            "price": None,
-            "schwab_symbol": "/NQH25",
-            "last_update": None,
-        },  # March 2025 (NQ not MNQ)
+        "MES1": {"price": None, "schwab_symbol": "/MES", "last_update": None},
+        "MNQ1": {"price": None, "schwab_symbol": "/NQ", "last_update": None},
         "SPX": {"price": None, "schwab_symbol": "$SPX", "last_update": None},
     }
 

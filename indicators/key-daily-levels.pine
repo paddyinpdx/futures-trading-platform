@@ -675,14 +675,14 @@ if _minute_tz % CLEAR_MAP_EVERY_N_MIN == 0
 if timeframe.period == "5" and barstate.isconfirmed and is_rth and not staticAlertSent
     staticAlertSent := true
 
-    // CSV Logging for backfill
-    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "prior_rth_close", nz((rth[1]).close_final, 0), "Prior RTH Close", "KDL")
-    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "settlement", nz((rth[1]).settlement, 0), "Settlement", "KDL")
-    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "prior_rth_high", nz((rth[1]).high_final, 0), "Prior RTH High", "KDL")
-    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "prior_rth_low", nz((rth[1]).low_final, 0), "Prior RTH Low", "KDL")
-    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "prior_halfback", nz((rth[1]).hb_final, 0), "Prior Halfback", "KDL")
-    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "on_high", nz(on.high_curr, 0), "ON High", "KDL")
-    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "on_low", nz(on.low_curr, 0), "ON Low", "KDL")
+    // CSV Logging for backfill (source prefix for smart routing)
+    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "KDL", "prior_rth_close", nz((rth[1]).close_final, 0), "Prior RTH Close")
+    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "KDL", "settlement", nz((rth[1]).settlement, 0), "Settlement")
+    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "KDL", "prior_rth_high", nz((rth[1]).high_final, 0), "Prior RTH High")
+    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "KDL", "prior_rth_low", nz((rth[1]).low_final, 0), "Prior RTH Low")
+    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "KDL", "prior_halfback", nz((rth[1]).hb_final, 0), "Prior Halfback")
+    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "KDL", "on_high", nz(on.high_curr, 0), "ON High")
+    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "KDL", "on_low", nz(on.low_curr, 0), "ON Low")
 
     // Webhook alert
     staticMsg = "KDL|" + syminfo.ticker

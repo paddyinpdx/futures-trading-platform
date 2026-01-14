@@ -476,10 +476,10 @@ export function Zones() {
                     {/* Zone Size and Range */}
                     <div className="flex items-center gap-2">
                       <span className="text-xs font-mono font-bold text-blue-500">
-                        +{(zone.top - zone.bottom).toFixed(2)}
+                        +{zone.top && zone.bottom ? (zone.top - zone.bottom).toFixed(2) : '?'}
                       </span>
                       <span className="px-2.5 py-1 rounded-full bg-indigo-500/20 border border-indigo-500/30 text-xs font-mono font-bold whitespace-nowrap text-white">
-                        ${zone.top.toFixed(2)} - ${zone.bottom.toFixed(2)}
+                        ${zone.top?.toFixed(2) ?? '?'} - ${zone.bottom?.toFixed(2) ?? '?'}
                       </span>
                     </div>
                   </div>

@@ -676,16 +676,13 @@ class LevelsResponse(BaseModel):
 class ZoneItem(BaseModel):
     """A price zone (FVG) record."""
 
-    id: Any = Field(description="Zone UUID")
-    ticker: str = Field(description="Ticker symbol")
-    zone_type: Optional[str] = Field(default=None, description="Zone type")
-    high: Optional[float] = Field(default=None, description="Zone high price")
-    low: Optional[float] = Field(default=None, description="Zone low price")
-    invalidated: Optional[bool] = Field(default=False, description="Whether zone is invalidated")
-    created_at: Any = Field(description="When zone was recorded")
-
-    class Config:
-        extra = "forbid"
+    zone_type: str = Field(description="Zone type (e.g., FVG)")
+    direction: str = Field(description="Zone direction")
+    top: float = Field(description="Zone top price")
+    bottom: float = Field(description="Zone bottom price")
+    timestamp: Any = Field(description="When zone was recorded")
+    source: str = Field(description="Source of the zone data")
+    ticker: Optional[str] = Field(default=None, description="Ticker symbol")
 
 
 class ZonesResponse(BaseModel):

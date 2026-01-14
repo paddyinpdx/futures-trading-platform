@@ -754,13 +754,13 @@ class TradeManager:
             quote, option_symbol = await self._get_atm_quote(
                 entry_price, direction, current_time, schwab_client, simulation_timestamp
             )
-            trade_direction = "long"
+            trade_direction = direction  # bullish or bearish (market direction)
             option_type = "call" if direction == "bullish" else "put"
         else:
             # Futures/stocks: no option quote, use underlying price directly
             quote = None
             option_symbol = None
-            trade_direction = direction  # Keep "bullish"/"bearish" for futures
+            trade_direction = direction  # bullish or bearish (market direction)
             option_type = None
 
         # Close opposite direction trades before opening new one

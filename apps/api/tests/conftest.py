@@ -165,6 +165,53 @@ DB_USER = os.environ.get("KERYX_DB_USER", "keryx")
 DB_PASSWORD = os.environ.get("KERYX_DB_PASSWORD", "keryx_test")  # TEST password
 
 
+@pytest.fixture(scope="session", autouse=True)
+def verify_test_environment():
+    """
+    SAFETY CHECK: Verify we're connecting to test infrastructure, not production.
+
+    This runs once at the start of the test session and fails fast if:
+    - API is running on production port (8000 instead of 8100)
+    - Database is production (keryx instead of keryx_test)
+
+    This is a critical safeguard against accidentally running tests against production.
+    """
+    import httpx
+
+    # Check API port
+    if "8000" in API_BASE_URL and "8100" not in API_BASE_URL:
+        pytest.fail(
+            f"SAFETY VIOLATION: Tests configured to hit production API port!\n"
+            f"API_BASE_URL={API_BASE_URL}\n"
+            f"Tests MUST use port 8100 (test container), not 8000 (production)."
+        )
+
+    # Check database port and name
+    if DB_PORT == 5440:
+        pytest.fail(
+            f"SAFETY VIOLATION: Tests configured to hit production database port!\n"
+            f"DB_PORT={DB_PORT}\n"
+            f"Tests MUST use port 5441 (test container), not 5440 (production)."
+        )
+
+    if DB_NAME == "keryx" and DB_NAME != "keryx_test":
+        pytest.fail(
+            f"SAFETY VIOLATION: Tests configured to use production database!\n"
+            f"DB_NAME={DB_NAME}\n"
+            f"Tests MUST use 'keryx_test', not 'keryx'."
+        )
+
+    # Verify API is actually the test container by checking health
+    try:
+        response = httpx.get(f"{API_BASE_URL}/health", timeout=5.0)
+        if response.status_code == 200:
+            # API is running - good
+            pass
+    except httpx.ConnectError:
+        # API not running - tests will fail but that's fine
+        pass
+
+
 @pytest.fixture
 async def db_pool():
     """

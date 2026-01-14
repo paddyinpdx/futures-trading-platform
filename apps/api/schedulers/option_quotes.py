@@ -102,28 +102,8 @@ async def option_quotes_scheduler(
                 option_quotes_cache["_status"]["last_error_time"] = datetime.now(pytz.UTC)
                 continue
 
-            # Update SPX in underlying prices cache
-            if "SPX" in underlying_prices_cache:
-                underlying_prices_cache["SPX"]["price"] = current_price
-                underlying_prices_cache["SPX"]["last_update"] = datetime.now(pytz.UTC)
-
-                # Store in database
-                try:
-                    await db_pool.execute(
-                        """
-                        INSERT INTO underlying_prices (created_at, ticker, price, timeframe, source)
-                        VALUES (NOW(), $1, $2, $3, $4)
-                    """,
-                        "SPX",
-                        current_price,
-                        None,
-                        "Schwab",
-                    )
-                except Exception as db_err:
-                    log_error(f"Failed to store SPX price: {db_err}")
-
-                # Log price update
-                log_info(f"Price update: SPX ${current_price:.2f} Schwab")
+            # Note: SPX underlying price storage/broadcast is handled by price_polling_scheduler
+            # This scheduler only fetches and caches option quotes
 
             log_debug(f"Option quotes scheduler: Fetching quotes for SPX @ ${current_price:.2f}")
 

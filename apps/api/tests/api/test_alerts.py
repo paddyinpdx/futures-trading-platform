@@ -3,6 +3,9 @@ API tests for alerts and signals endpoints.
 
 Tests the alerts router which handles alert queries,
 indicator versions, and skipped signals.
+
+IMPORTANT: These tests require seed data in the test database.
+See tests/fixtures/seed_data.sql for the test data.
 """
 
 from datetime import datetime, timedelta
@@ -15,7 +18,11 @@ class TestAlertsAPI:
 
     @pytest.mark.asyncio
     async def test_get_alerts_default(self, client):
-        """GET alerts - default parameters (trade alerts)"""
+        """GET alerts - default parameters (trade alerts)
+
+        Validates structure against TradeAlertItem schema.
+        REQUIRES: Seed data with trade alerts.
+        """
         response = await client.get("alerts")
 
         assert response.status_code == 200
@@ -26,14 +33,20 @@ class TestAlertsAPI:
         assert "count" in data
         assert isinstance(data["items"], list)
 
-        # If there are alerts, check structure
-        if len(data["items"]) > 0:
-            alert = data["items"][0]
-            assert "id" in alert
-            assert "timestamp" in alert
-            assert "ticker" in alert
-            assert "source" in alert
-            assert "alert_type" in alert
+        # MUST have alerts - if this fails, seed data is missing
+        assert len(data["items"]) > 0, (
+            "No alerts found. Test database must be seeded. "
+            "Run: docker-compose -f docker-compose.test.yml down -v && "
+            "docker-compose -f docker-compose.test.yml up -d"
+        )
+
+        # Validate structure
+        alert = data["items"][0]
+        assert "id" in alert, "Alert missing 'id'"
+        assert "timestamp" in alert, "Alert missing 'timestamp'"
+        assert "ticker" in alert, "Alert missing 'ticker'"
+        assert "source" in alert, "Alert missing 'source'"
+        assert "alert_type" in alert, "Alert missing 'alert_type'"
 
     @pytest.mark.asyncio
     async def test_get_alerts_trade_type(self, client):
@@ -91,7 +104,10 @@ class TestAlertsAPI:
 
     @pytest.mark.asyncio
     async def test_get_indicator_versions(self, client):
-        """GET alerts/indicator-versions"""
+        """GET alerts/indicator-versions
+
+        REQUIRES: Seed data with alerts from various indicator sources.
+        """
         response = await client.get("alerts/indicator-versions")
 
         assert response.status_code == 200
@@ -99,11 +115,13 @@ class TestAlertsAPI:
         assert "items" in data
         assert isinstance(data["items"], list)
 
-        # If there are versions, check structure
-        if len(data["items"]) > 0:
-            version = data["items"][0]
-            assert "source" in version
-            assert "count" in version
+        # MUST have indicator versions if we have alerts
+        assert len(data["items"]) > 0, "No indicator versions found - seed data missing alerts"
+
+        # Validate structure
+        version = data["items"][0]
+        assert "source" in version, "Version missing 'source'"
+        assert "count" in version, "Version missing 'count'"
 
     @pytest.mark.asyncio
     async def test_get_indicator_versions_with_source(self, client):

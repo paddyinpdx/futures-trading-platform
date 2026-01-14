@@ -67,107 +67,70 @@ from datetime import date, datetime, timedelta
 import pytz
 
 from core.historical_time_context import load_historical_context
+from core.instruments import (
+    get_futures_multiplier,
+    get_signal_ticker,
+    validate_instrument_mapping,
+)
 from utils.logger import log_debug, log_error, log_info
 
 # Constants for backtest
 BACKTEST_ACCOUNT = "Backtest"
 
 
-async def _cleanup_backtest_data(db_pool, backtest_date: date, tz) -> dict:
+async def _cleanup_backtest_data(
+    db_pool, backtest_date: date, tz, trade_ticker: str = "SPX", signal_ticker: str = "SPX"
+) -> dict:
     """
-    Delete existing simulated data for a date before running a new backtest.
+    Delete ALL simulated trades for a date before running a new backtest.
 
-    This cleans up ALL non-live (simulated) trades for the date, not just trades
-    from the Backtest account. This ensures any test/simulation data is cleared
-    before creating new backtest results.
-
-    Cleans up: trades, confidences, and resets alert 'traded' flags.
+    Cleans up all non-live trades regardless of ticker to ensure a clean slate.
+    Confidences are preserved and reused across backtest runs.
 
     Args:
         db_pool: Database connection pool
         backtest_date: Date to clean up
         tz: Timezone string
+        trade_ticker: Ticker for trades (unused, kept for API compatibility)
+        signal_ticker: Ticker for alerts (unused, kept for API compatibility)
 
     Returns:
-        Dict with counts of deleted/reset records
+        Dict with counts of deleted records
     """
-    deleted = {"trades": 0, "confidences": 0, "alerts_reset": 0}
+    deleted = {"trades": 0}
 
-    # Delete ALL non-live (simulated) trades that either:
-    # 1. Have opened_at on the backtest date, OR
-    # 2. Link to alerts on the backtest date (handles old trades with wrong opened_at)
-    # This includes Backtest account trades AND any other simulated trades (live=false)
+    # First, count how many trades exist for this date
+    count_result = await db_pool.fetchval(
+        """
+        SELECT COUNT(*) FROM trades
+        WHERE live = FALSE
+          AND DATE(opened_at AT TIME ZONE $1) = $2
+        """,
+        str(tz),
+        backtest_date,
+    )
+    log_info(f"Found {count_result} simulated trades for {backtest_date} to clean up")
+
+    # Delete ALL non-live trades for this date (any ticker)
     result = await db_pool.execute(
         """
         DELETE FROM trades
         WHERE live = FALSE
-          AND ticker = 'SPX'
-          AND (
-              DATE(opened_at AT TIME ZONE $1) = $2
-              OR trade_alert_confidence_id IN (
-                  SELECT c.id FROM trade_alert_confidences c
-                  JOIN trade_alerts a ON c.alert_id = a.id
-                  WHERE DATE(a.created_at AT TIME ZONE $1) = $2
-                    AND a.ticker = 'SPX'
-              )
-          )
+          AND DATE(opened_at AT TIME ZONE $1) = $2
         """,
         str(tz),
         backtest_date,
     )
     deleted["trades"] = int(result.split()[-1]) if result else 0
 
-    # Delete confidences that are NOT linked to any live trades
-    # (preserve confidences for live trades)
-    result = await db_pool.execute(
-        """
-        DELETE FROM trade_alert_confidences
-        WHERE alert_id IN (
-            SELECT id FROM trade_alerts
-            WHERE DATE(created_at AT TIME ZONE $1) = $2
-              AND ticker = 'SPX'
-        )
-        AND NOT EXISTS (
-            SELECT 1 FROM trades t
-            WHERE t.trade_alert_confidence_id = trade_alert_confidences.id
-              AND t.live = TRUE
-        )
-        """,
-        str(tz),
-        backtest_date,
-    )
-    deleted["confidences"] = int(result.split()[-1]) if result else 0
-
-    # Reset 'traded' flag on alerts that don't have live trades
-    # (alerts with live trades should stay marked as traded)
-    result = await db_pool.execute(
-        """
-        UPDATE trade_alerts
-        SET traded = FALSE
-        WHERE DATE(created_at AT TIME ZONE $1) = $2
-          AND ticker = 'SPX'
-          AND traded = TRUE
-          AND NOT EXISTS (
-              SELECT 1 FROM trade_alert_confidences c
-              JOIN trades t ON t.trade_alert_confidence_id = c.id
-              WHERE c.alert_id = trade_alerts.id
-                AND t.live = TRUE
-          )
-        """,
-        str(tz),
-        backtest_date,
-    )
-    deleted["alerts_reset"] = int(result.split()[-1]) if result else 0
-
-    log_debug(
-        f"Cleaned up backtest data for {backtest_date}: {deleted['trades']} trades, "
-        f"{deleted['confidences']} confidences, {deleted['alerts_reset']} alerts reset"
-    )
+    log_info(f"Cleaned up {deleted['trades']} backtest trades for {backtest_date}")
 
     return deleted
 
 
-async def _get_closed_backtest_trades(db_pool, backtest_date: date, tz) -> list:
+async def _get_closed_backtest_trades(
+    db_pool, backtest_date: date, tz, trade_ticker: str = "SPX"
+) -> list:
     """
     Query closed backtest trades for a date from the database.
 
@@ -175,6 +138,7 @@ async def _get_closed_backtest_trades(db_pool, backtest_date: date, tz) -> list:
         db_pool: Database connection pool
         backtest_date: Date to query
         tz: Timezone string
+        trade_ticker: Ticker for trades (e.g., MES1 for futures)
 
     Returns:
         List of closed trade dicts
@@ -192,13 +156,14 @@ async def _get_closed_backtest_trades(db_pool, backtest_date: date, tz) -> list:
         LEFT JOIN trade_alerts ta ON tac.alert_id = ta.id
         WHERE DATE(t.opened_at AT TIME ZONE $1) = $2
           AND t.trading_account = $3
-          AND t.ticker = 'SPX'
+          AND t.ticker = $4
           AND t.status = 'closed'
         ORDER BY t.opened_at
         """,
         str(tz),
         backtest_date,
         BACKTEST_ACCOUNT,
+        trade_ticker,
     )
 
     trades = []
@@ -412,55 +377,40 @@ def get_market_holidays(year: int) -> set:
     return holidays
 
 
-async def get_available_dates(db_pool, tz, days: int = 60) -> dict:
+async def get_available_dates(db_pool, tz, days: int = 730) -> dict:
     """
-    Get dates that have sufficient data for backtesting.
-    Returns dates with both price snapshots and trade alerts.
-    Excludes weekends and market holidays.
+    Get all weekdays available for backtesting.
+    Returns all weekdays (excluding holidays) in the lookback period.
+    Data availability is checked separately via preflight endpoint.
     """
-    dates = await db_pool.fetch(
-        """
-        SELECT
-            DATE(p.created_at AT TIME ZONE $1) as date,
-            COUNT(DISTINCT a.id) as alert_count,
-            COUNT(DISTINCT p.created_at) as price_count
-        FROM underlying_prices p
-        LEFT JOIN trade_alerts a
-            ON DATE(p.created_at AT TIME ZONE $1) = DATE(a.created_at AT TIME ZONE $1)
-            AND a.ticker = 'SPX'
-        LEFT JOIN trade_alert_confidences c
-            ON c.alert_id = a.id
-        WHERE p.ticker = 'SPX'
-            AND p.created_at >= NOW() - INTERVAL '1 day' * $2
-            -- Exclude weekends (0 = Sunday, 6 = Saturday)
-            AND EXTRACT(dow FROM DATE(p.created_at AT TIME ZONE $1)) NOT IN (0, 6)
-            -- Only count qualified alerts (have confidence record with raw_score)
-            AND (a.id IS NULL OR c.raw_score > 0)
-        GROUP BY DATE(p.created_at AT TIME ZONE $1)
-        HAVING COUNT(DISTINCT p.created_at) >= 10
-            AND COUNT(DISTINCT a.id) >= 1
-        ORDER BY date DESC
-    """,
-        str(tz),
-        days,
-    )
+    from datetime import datetime, timedelta
+
+    # Generate all weekdays in the range
+    today = datetime.now().date()
+    start_date = today - timedelta(days=days)
 
     # Get holidays for relevant years
-    from datetime import datetime
+    years_to_check = set()
+    current = start_date
+    while current <= today:
+        years_to_check.add(current.year)
+        current += timedelta(days=365)
+    years_to_check.add(today.year)
 
-    current_year = datetime.now().year
-    holidays = get_market_holidays(current_year) | get_market_holidays(current_year - 1)
+    holidays = set()
+    for year in years_to_check:
+        holidays |= get_market_holidays(year)
 
-    return {
-        "available_dates": [
-            {
-                "date": row["date"].isoformat(),
-                "price_snapshots": row["price_count"],
-            }
-            for row in dates
-            if row["date"].isoformat() not in holidays
-        ]
-    }
+    # Generate all weekdays excluding holidays
+    available = []
+    current = today
+    while current >= start_date:
+        # Monday=0, Sunday=6 - exclude Saturday(5) and Sunday(6)
+        if current.weekday() < 5 and current.isoformat() not in holidays:
+            available.append({"date": current.isoformat()})
+        current -= timedelta(days=1)
+
+    return {"available_dates": available}
 
 
 async def run_date_range(
@@ -639,12 +589,41 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
 
     tz = trading_engine.tz
 
+    # =======================================================================
+    # INSTRUMENT MAPPING: Determine signal source and trade ticker
+    # Allows trading MES1 futures using SPX signals (same family)
+    # =======================================================================
+    trade_ticker = params.get("ticker", "SPX")
+    instrument_type = params.get("instrument_type", "option")
+
+    # Determine signal ticker: explicit param or infer from family
+    signal_ticker = params.get("signal_ticker") or get_signal_ticker(trade_ticker)
+
+    # Validate family relationship
+    is_valid, error_msg = validate_instrument_mapping(trade_ticker, signal_ticker)
+    if not is_valid:
+        return {"error": error_msg}
+
+    # For futures, get the contract multiplier
+    futures_multiplier = None
+    if instrument_type == "future":
+        futures_multiplier = get_futures_multiplier(trade_ticker)
+        if futures_multiplier is None:
+            return {"error": f"{trade_ticker} is not a recognized futures ticker"}
+
+    log_info(
+        f"Backtest instrument mapping: signals from {signal_ticker}, "
+        f"trading {trade_ticker} ({instrument_type})"
+        + (f" [multiplier: ${futures_multiplier}/pt]" if futures_multiplier else "")
+    )
+
     # Load signals
     custom_signals_csv = params.get("custom_signals")
 
     if custom_signals_csv:
         signals = _parse_custom_signals(custom_signals_csv, backtest_date, tz)
     else:
+        # Load signals from signal_ticker (may differ from trade_ticker)
         raw_signals = await db_pool.fetch(
             """
             SELECT a.id, a.ticker, a.direction, a.price,
@@ -652,11 +631,12 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
                    c.raw_score as stored_confidence
             FROM trade_alerts a
             LEFT JOIN trade_alert_confidences c ON c.alert_id = a.id
-            WHERE a.ticker = 'SPX'
-              AND DATE(a.created_at AT TIME ZONE $1) = $2
+            WHERE a.ticker = $1
+              AND DATE(a.created_at AT TIME ZONE $2) = $3
               AND a.direction IS NOT NULL
             ORDER BY a.created_at
         """,
+            signal_ticker,
             str(tz),
             backtest_date,
         )
@@ -676,14 +656,20 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
     # =======================================================================
     # LOAD SIMULATION CONTEXT
     # Uses HistoricalTimeContext for time-aware historical data lookups.
-    # This replaces the inline helper functions that duplicated this logic.
+    # Uses trade_ticker for levels/prices (the instrument being traded).
+    # For futures (MES1), levels come from MES1, prices come from MES1.
+    # For SPX options, levels and prices come from SPX.
     # =======================================================================
-    # Use "SPX" for levels - this matches how levels are stored in the database
-    level_ticker = "SPX"
-    historical_context = await load_historical_context(db_pool, backtest_date, level_ticker, tz)
+    historical_context = await load_historical_context(
+        db_pool,
+        backtest_date,
+        ticker=trade_ticker,  # Levels from trade ticker
+        tz=tz,
+        price_ticker=trade_ticker,  # Prices from trade ticker
+    )
 
     if not historical_context.prices:
-        return {"error": f"No price data for {date_str}"}
+        return {"error": f"No price data for {trade_ticker} on {date_str}"}
 
     # Price timeline for interleaved processing
     price_timeline = historical_context.prices  # List of (timestamp, price) tuples
@@ -699,7 +685,9 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
     # CLEANUP: Delete existing backtest data for this date
     # This ensures clean state and prevents conflicts with previous runs
     # =======================================================================
-    await _cleanup_backtest_data(db_pool, backtest_date, tz)
+    await _cleanup_backtest_data(
+        db_pool, backtest_date, tz, trade_ticker=trade_ticker, signal_ticker=signal_ticker
+    )
 
     # Simulation state (trades are now in DB, not in-memory)
     trade_log = []
@@ -743,7 +731,7 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
             # Delegate ALL trade monitoring to TradeManager -> TradeMonitoringService
             # This handles: stop/target, breakeven, trailing, EMA exit, EOD risk, settlement
             closed_trades = await trading_engine.check_open_trades(
-                "SPX",
+                trade_ticker,
                 price,
                 historical_context=historical_context,
                 account_name=BACKTEST_ACCOUNT,
@@ -751,13 +739,20 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
 
             # Log any closed trades
             for closed_trade in closed_trades:
-                opt_type = closed_trade.get("option_type", "").upper()
-                strike = closed_trade.get("strike", "")
                 exit_reason = closed_trade.get("exit_reason", "unknown")
                 pnl_pct = float(closed_trade.get("option_pnl_pct") or 0)
-                trade_log.append(
-                    f"{ts_tz.strftime('%H:%M')} CLOSE {opt_type} {strike} - {exit_reason} ({pnl_pct:+.0f}%)"
-                )
+                # Handle both options (with strike) and futures (no strike)
+                opt_type = closed_trade.get("option_type")
+                strike = closed_trade.get("strike")
+                if opt_type and strike:
+                    trade_log.append(
+                        f"{ts_tz.strftime('%H:%M')} CLOSE {opt_type.upper()} {strike} - {exit_reason} ({pnl_pct:+.0f}%)"
+                    )
+                else:
+                    direction = closed_trade.get("direction", "").upper()
+                    trade_log.append(
+                        f"{ts_tz.strftime('%H:%M')} CLOSE {direction} - {exit_reason} ({pnl_pct:+.0f}%)"
+                    )
 
             continue  # Done with price event
 
@@ -797,12 +792,14 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
         raw_confidence = signal["confidence"] or 50
 
         # Build alert dict for process_trade_alert
+        # Use trade_ticker (MES1, etc.) not signal_ticker (SPX) - we're trading the target instrument
         alert_for_processing = {
-            "ticker": "SPX",
+            "ticker": trade_ticker,
             "direction": direction,
             "price": price,
             "confidence": raw_confidence,
             "timestamp": signal_time.isoformat(),
+            "instrument_type": instrument_type,
         }
 
         # Call TradeManager.process_trade_alert() - this handles:
@@ -835,7 +832,7 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
                 "qualified_confidence": qualified_confidence,
                 "tags": qualification_tags,
                 "qualification_trace": qualification_info.get("qualification_trace"),
-                "levels": historical_context.get_levels_at(signal_time, level_ticker),
+                "levels": historical_context.get_levels_at(signal_time, trade_ticker),
             }
         )
 
@@ -876,12 +873,23 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
                     f"(conf: {original_confidence} -> {qualified_confidence})"
                 )
             else:
-                strike = float(trade_data.get("strike", 0))
-                entry_option = float(trade_data.get("entry_option_price", 0))
-                trade_log.append(
-                    f"{signal_time.strftime('%H:%M')} OPEN {option_type.upper()} {strike} @ ${entry_option:.2f} "
-                    f"(conf: {original_confidence} -> {qualified_confidence}, tags: {qualification_tags})"
+                # Handle both options (with strike) and futures (no strike)
+                strike = trade_data.get("strike")
+                entry_price = trade_data.get("entry_option_price") or trade_data.get(
+                    "entry_price", 0
                 )
+                entry_price = float(entry_price) if entry_price else 0
+                if strike:
+                    trade_log.append(
+                        f"{signal_time.strftime('%H:%M')} OPEN {option_type.upper()} {strike} @ ${entry_price:.2f} "
+                        f"(conf: {original_confidence} -> {qualified_confidence}, tags: {qualification_tags})"
+                    )
+                else:
+                    # Futures - no strike, just direction and entry price
+                    trade_log.append(
+                        f"{signal_time.strftime('%H:%M')} OPEN {direction.upper()} @ ${entry_price:.2f} "
+                        f"(conf: {original_confidence} -> {qualified_confidence}, tags: {qualification_tags})"
+                    )
         else:
             # No trade created but not a skip - log for debugging
             log_error(f"No trade created but action was not skip: {action}")
@@ -894,7 +902,7 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
     # This handles the case where no price events occurred at/after market close
     # =======================================================================
     remaining_open = await trading_engine.get_open_trades(
-        ticker="SPX", account_name=BACKTEST_ACCOUNT
+        ticker=trade_ticker, account_name=BACKTEST_ACCOUNT
     )
     if remaining_open:
         # Use market close time and last known price for settlement
@@ -911,25 +919,31 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
 
         # Call check_open_trades - monitoring service will detect settlement time
         settled_trades = await trading_engine.check_open_trades(
-            "SPX",
+            trade_ticker,
             last_price,
             historical_context=historical_context,
             account_name=BACKTEST_ACCOUNT,
         )
 
         for trade in settled_trades:
-            opt_type = trade.get("option_type", "").upper()
-            strike = trade.get("strike", "")
             pnl_pct = float(trade.get("option_pnl_pct") or 0)
-            trade_log.append(
-                f"{settlement_time.strftime('%H:%M')} SETTLE {opt_type} {strike} ({pnl_pct:+.0f}%)"
-            )
+            opt_type = trade.get("option_type")
+            strike = trade.get("strike")
+            if opt_type and strike:
+                trade_log.append(
+                    f"{settlement_time.strftime('%H:%M')} SETTLE {opt_type.upper()} {strike} ({pnl_pct:+.0f}%)"
+                )
+            else:
+                direction = trade.get("direction", "").upper()
+                trade_log.append(
+                    f"{settlement_time.strftime('%H:%M')} SETTLE {direction} ({pnl_pct:+.0f}%)"
+                )
 
     # =======================================================================
     # CALCULATE STATS FROM DATABASE
     # Trades are now created and closed via TradeManager, query DB for results
     # =======================================================================
-    closed_trades = await _get_closed_backtest_trades(db_pool, backtest_date, tz)
+    closed_trades = await _get_closed_backtest_trades(db_pool, backtest_date, tz, trade_ticker)
 
     if not closed_trades:
         return {

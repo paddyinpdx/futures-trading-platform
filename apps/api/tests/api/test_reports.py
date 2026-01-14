@@ -14,7 +14,11 @@ class TestReportsListAPI:
 
     @pytest.mark.asyncio
     async def test_get_available_reports(self, client):
-        """GET reports - list of report dates"""
+        """GET reports - list of report dates
+
+        Reports are generated from closed trades. Seed data includes closed trades.
+        REQUIRES: Seed data with closed trades.
+        """
         response = await client.get("reports")
 
         assert response.status_code == 200
@@ -22,10 +26,15 @@ class TestReportsListAPI:
         assert "items" in data
         assert isinstance(data["items"], list)
 
-        # If there are reports, check structure
-        if len(data["items"]) > 0:
-            report = data["items"][0]
-            assert "report_date" in report
+        # MUST have reports from seed data's closed trades
+        assert len(data["items"]) > 0, (
+            "No reports found. Test database must have closed trades. "
+            "See tests/fixtures/seed_data.sql"
+        )
+
+        # Validate structure
+        report = data["items"][0]
+        assert "report_date" in report, "Report missing 'report_date'"
 
 
 class TestDailyReportAPI:

@@ -48,13 +48,14 @@ function isToday(dateStr: string): boolean {
   return dateStr === todayStr
 }
 
+// Tickers to always fetch for static levels
+const STATIC_TICKERS = ['MES1', 'MNQ1']
+
 export function Levels() {
   // Persisted filter state
   const {
     searchText,
     setSearchText,
-    selectedTickers,
-    toggleTicker,
   } = useLevelsFiltersStore()
   const { globalDate, setGlobalDate } = useSystemStore()
 
@@ -62,15 +63,16 @@ export function Levels() {
   const [levels, setLevels] = useState<Level[]>([])
   const [loading, setLoading] = useState(true)
   const [showUpload, setShowUpload] = useState(false)
+  const [activeTab, setActiveTab] = useState<'static' | 'dynamic'>('static')
 
   useEffect(() => {
     const fetchData = async () => {
       setLoading(true)
       try {
-        // Fetch data for all selected tickers
+        // Fetch data for MES1 and MNQ1
         const allLevels: Level[] = []
 
-        for (const ticker of selectedTickers) {
+        for (const ticker of STATIC_TICKERS) {
           const levelsData = await api.getLevels(ticker, globalDate)
           allLevels.push(...levelsData.map(l => ({ ...l, ticker })))
         }
@@ -84,7 +86,7 @@ export function Levels() {
     }
 
     fetchData()
-  }, [selectedTickers, globalDate])
+  }, [globalDate])
 
   const getLevelStyle = (level: Level) => {
     const name = level.name.toLowerCase()
@@ -153,17 +155,8 @@ export function Levels() {
       }
     }
 
-    // POC (Point of Control)
-    if (name.includes('poc')) {
-      return {
-        badge: { icon: '🎯', label: 'POC', color: 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border-emerald-500/30' },
-        borderColor: 'border-l-emerald-500',
-        bgColor: 'bg-emerald-500/5'
-      }
-    }
-
-    // VAH/VAL (Value Area)
-    if (name.includes('vah') || name.includes('val')) {
+    // POC/VAH/VAL (Value Area)
+    if (name.includes('poc') || name.includes('vah') || name.includes('val')) {
       return {
         badge: { icon: '📏', label: 'Value Area', color: 'bg-lime-500/20 text-lime-700 dark:text-lime-400 border-lime-500/30' },
         borderColor: 'border-l-lime-500',
@@ -192,7 +185,7 @@ export function Levels() {
     // Market Profile Levels
     if (level.source === 'MPL') {
       return {
-        badge: { icon: '📋', label: 'Profile', color: 'bg-green-500/20 text-green-700 dark:text-green-400 border-green-500/30' },
+        badge: { icon: '📋', label: 'MPL', color: 'bg-green-500/20 text-green-700 dark:text-green-400 border-green-500/30' },
         borderColor: 'border-l-green-500',
         bgColor: 'bg-green-500/5'
       }
@@ -213,6 +206,56 @@ export function Levels() {
       borderColor: 'border-l-slate-500',
       bgColor: 'bg-slate-500/5'
     }
+  }
+
+  // Get text color for level name and price based on level type
+  const getLevelTextColor = (level: Level) => {
+    const name = level.name.toLowerCase()
+
+    // Highs - green (including VAH = Value Area High)
+    if (name.includes('high') || name === 'vah') {
+      return 'text-green-400'
+    }
+    // Lows - red (including VAL = Value Area Low)
+    if (name.includes('low') || name === 'val') {
+      return 'text-red-400'
+    }
+    // Settlement - maroon
+    if (name.includes('sett')) {
+      return 'text-red-800 dark:text-red-300'
+    }
+    // Halfbacks - blue
+    if (name.includes('halfback')) {
+      return 'text-blue-400'
+    }
+    // Default
+    return 'text-foreground'
+  }
+
+  // Calculate ON and RTH range stats from levels
+  const getRangeStats = (levelsList: Level[]) => {
+    const findPrice = (name: string) => levelsList.find(l => l.name === name)?.price
+
+    const onHigh = findPrice('on_high')
+    const onLow = findPrice('on_low')
+    const rthHigh = findPrice('prior_rth_high')
+    const rthLow = findPrice('prior_rth_low')
+
+    let onRange = null
+    let onPct = null
+    if (onHigh && onLow) {
+      onRange = onHigh - onLow
+      onPct = (onRange / onLow) * 100
+    }
+
+    let rthRange = null
+    let rthPct = null
+    if (rthHigh && rthLow) {
+      rthRange = rthHigh - rthLow
+      rthPct = (rthRange / rthLow) * 100
+    }
+
+    return { onRange, onPct, rthRange, rthPct }
   }
 
   const getTickerStyle = (ticker: string) => {
@@ -246,8 +289,20 @@ export function Levels() {
     return true
   })
 
-  const staticLevels = filteredLevels.filter(l => STATIC_SOURCES.includes(l.source))
-  const dynamicLevels = filteredLevels.filter(l => DYNAMIC_SOURCES.includes(l.source))
+  // Split static levels by ticker and sort by price descending
+  const mes1StaticLevels = filteredLevels
+    .filter(l => STATIC_SOURCES.includes(l.source) && l.ticker === 'MES1')
+    .sort((a, b) => b.price - a.price)
+  const mnq1StaticLevels = filteredLevels
+    .filter(l => STATIC_SOURCES.includes(l.source) && l.ticker === 'MNQ1')
+    .sort((a, b) => b.price - a.price)
+  // Split dynamic levels by ticker and sort by price descending
+  const mes1DynamicLevels = filteredLevels
+    .filter(l => DYNAMIC_SOURCES.includes(l.source) && l.ticker === 'MES1')
+    .sort((a, b) => b.price - a.price)
+  const mnq1DynamicLevels = filteredLevels
+    .filter(l => DYNAMIC_SOURCES.includes(l.source) && l.ticker === 'MNQ1')
+    .sort((a, b) => b.price - a.price)
   const otherLevels = filteredLevels.filter(l => !STATIC_SOURCES.includes(l.source) && !DYNAMIC_SOURCES.includes(l.source))
 
   // Determine dynamic levels section title
@@ -258,12 +313,16 @@ export function Levels() {
     : 'Final Dynamic Levels'
 
   // Get the latest timestamp from dynamic levels for "as of" display
-  const latestDynamicTimestamp = dynamicLevels.length > 0
-    ? new Date(Math.max(...dynamicLevels.map(l => new Date(l.timestamp).getTime())))
+  const latestMes1DynamicTimestamp = mes1DynamicLevels.length > 0
+    ? new Date(Math.max(...mes1DynamicLevels.map(l => new Date(l.timestamp).getTime())))
+    : null
+  const latestMnq1DynamicTimestamp = mnq1DynamicLevels.length > 0
+    ? new Date(Math.max(...mnq1DynamicLevels.map(l => new Date(l.timestamp).getTime())))
     : null
 
-  const renderLevelRow = (level: Level, showTimestamp: boolean) => {
+  const renderLevelRow = (level: Level, showTimestamp: boolean, prevPrice?: number) => {
     const style = getLevelStyle(level)
+    const textColor = getLevelTextColor(level)
     const date = new Date(level.timestamp)
     const timeStr = date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
 
@@ -276,14 +335,6 @@ export function Levels() {
           style.bgColor
         )}
       >
-        {/* Ticker Badge */}
-        <span className={cn(
-          "px-2 py-0.5 rounded-md border text-xs font-bold whitespace-nowrap",
-          getTickerStyle(level.ticker || 'SPX')
-        )}>
-          {level.ticker || 'SPX'}
-        </span>
-
         {/* Type Badge */}
         <span className={cn(
           "px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border",
@@ -300,12 +351,22 @@ export function Levels() {
         )}
 
         {/* Name */}
-        <span className="flex-1 min-w-0 font-medium">
+        <span className={cn("flex-1 min-w-0 font-medium", textColor)}>
           {level.display_name || level.name}
         </span>
 
+        {/* Delta from previous level */}
+        {prevPrice !== undefined && (
+          <span className={cn(
+            "text-xs font-mono",
+            level.price - prevPrice >= 0 ? 'text-green-400' : 'text-red-400'
+          )}>
+            {level.price - prevPrice >= 0 ? '+' : ''}{(level.price - prevPrice).toFixed(2)}
+          </span>
+        )}
+
         {/* Price */}
-        <span className="px-2.5 py-1 rounded-full bg-indigo-500/20 border border-indigo-500/30 text-xs font-mono font-bold whitespace-nowrap text-white">
+        <span className={cn("px-2.5 py-1 rounded-full bg-black/20 border border-white/10 text-xs font-mono font-bold whitespace-nowrap", textColor)}>
           ${level.price.toFixed(2)}
         </span>
       </div>
@@ -327,8 +388,34 @@ export function Levels() {
         </Button>
       </div>
 
-      {/* Filter Row */}
+      {/* Filter Row with Tabs */}
       <div className="flex items-center gap-4 flex-wrap">
+        {/* Tabs */}
+        <div className="flex rounded-md border border-border overflow-hidden">
+          <button
+            onClick={() => setActiveTab('static')}
+            className={cn(
+              "px-4 py-2 text-sm font-medium transition-colors",
+              activeTab === 'static'
+                ? "bg-primary text-primary-foreground"
+                : "bg-card hover:bg-muted"
+            )}
+          >
+            Static Levels
+          </button>
+          <button
+            onClick={() => setActiveTab('dynamic')}
+            className={cn(
+              "px-4 py-2 text-sm font-medium transition-colors",
+              activeTab === 'dynamic'
+                ? "bg-primary text-primary-foreground"
+                : "bg-card hover:bg-muted"
+            )}
+          >
+            Dynamic Levels
+          </button>
+        </div>
+
         {/* Text Filter */}
         <div className="relative w-64">
           <input
@@ -348,24 +435,6 @@ export function Levels() {
             </button>
           )}
         </div>
-
-        {/* Ticker Filter */}
-        <div className="flex items-center gap-2">
-          {['MES1', 'MNQ1', 'SPX'].map((ticker) => (
-            <button
-              key={ticker}
-              onClick={() => toggleTicker(ticker)}
-              className={cn(
-                "px-3 py-1.5 rounded-md border text-xs font-bold whitespace-nowrap transition-all cursor-pointer",
-                selectedTickers.includes(ticker)
-                  ? getTickerStyle(ticker)
-                  : "bg-muted/30 text-muted-foreground border-border hover:bg-muted/50"
-              )}
-            >
-              {ticker}
-            </button>
-          ))}
-        </div>
       </div>
 
       {loading && levels.length === 0 ? (
@@ -374,7 +443,7 @@ export function Levels() {
             <p className="text-muted-foreground">Loading levels...</p>
           </CardContent>
         </Card>
-      ) : filteredLevels.length === 0 ? (
+      ) : (mes1StaticLevels.length === 0 && mnq1StaticLevels.length === 0 && mes1DynamicLevels.length === 0 && mnq1DynamicLevels.length === 0 && otherLevels.length === 0) ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center h-40 gap-2">
             <p className="text-lg text-muted-foreground text-center">
@@ -384,44 +453,140 @@ export function Levels() {
         </Card>
       ) : (
         <div className="space-y-6">
-          {/* Static Levels Section */}
-          {staticLevels.length > 0 && (
-            <div className="space-y-2">
-              <h3 className="text-lg font-semibold text-muted-foreground flex items-center gap-2">
-                <span>📌</span> Static Levels
-              </h3>
-              <div className="space-y-2">
-                {staticLevels.map((level) => renderLevelRow(level, false))}
-              </div>
+
+          {activeTab === 'static' && (
+            <div className="space-y-6">
+              {/* MES1 Static Levels Section */}
+              {mes1StaticLevels.length > 0 && (() => {
+                const stats = getRangeStats(mes1StaticLevels)
+                return (
+                  <div className="space-y-2">
+                    <h3 className="text-lg font-semibold text-muted-foreground flex items-center gap-2">
+                      <span className={cn("px-2 py-0.5 rounded-md border text-xs font-bold", getTickerStyle('MES1'))}>MES1</span>
+                      <span>Static Levels</span>
+                      <span className="flex-1" />
+                      <span className="font-normal">
+                        {stats.onRange !== null && (
+                          <>
+                            ON Range:{' '}
+                            <span className={stats.onRange >= 0 ? 'text-green-400' : 'text-red-400'}>
+                              {stats.onRange >= 0 ? '+' : ''}{stats.onRange.toFixed(2)} pts ({stats.onPct && stats.onPct >= 0 ? '+' : ''}{stats.onPct?.toFixed(2)}%)
+                            </span>
+                          </>
+                        )}
+                        {stats.onRange !== null && stats.rthRange !== null && ' | '}
+                        {stats.rthRange !== null && (
+                          <>
+                            Prev RTH Range:{' '}
+                            <span className={stats.rthRange >= 0 ? 'text-green-400' : 'text-red-400'}>
+                              {stats.rthRange >= 0 ? '+' : ''}{stats.rthRange.toFixed(2)} pts ({stats.rthPct && stats.rthPct >= 0 ? '+' : ''}{stats.rthPct?.toFixed(2)}%)
+                            </span>
+                          </>
+                        )}
+                      </span>
+                    </h3>
+                    <div className="space-y-2">
+                      {mes1StaticLevels.map((level, index) =>
+                        renderLevelRow(level, false, index > 0 ? mes1StaticLevels[index - 1].price : undefined)
+                      )}
+                    </div>
+                  </div>
+                )
+              })()}
+
+              {/* MNQ1 Static Levels Section */}
+              {mnq1StaticLevels.length > 0 && (() => {
+                const stats = getRangeStats(mnq1StaticLevels)
+                return (
+                  <div className="space-y-2">
+                    <h3 className="text-lg font-semibold text-muted-foreground flex items-center gap-2">
+                      <span className={cn("px-2 py-0.5 rounded-md border text-xs font-bold", getTickerStyle('MNQ1'))}>MNQ1</span>
+                      <span>Static Levels</span>
+                      <span className="flex-1" />
+                      <span className="font-normal">
+                        {stats.onRange !== null && (
+                          <>
+                            ON Range:{' '}
+                            <span className={stats.onRange >= 0 ? 'text-green-400' : 'text-red-400'}>
+                              {stats.onRange >= 0 ? '+' : ''}{stats.onRange.toFixed(2)} pts ({stats.onPct && stats.onPct >= 0 ? '+' : ''}{stats.onPct?.toFixed(2)}%)
+                            </span>
+                          </>
+                        )}
+                        {stats.onRange !== null && stats.rthRange !== null && ' | '}
+                        {stats.rthRange !== null && (
+                          <>
+                            Prev RTH Range:{' '}
+                            <span className={stats.rthRange >= 0 ? 'text-green-400' : 'text-red-400'}>
+                              {stats.rthRange >= 0 ? '+' : ''}{stats.rthRange.toFixed(2)} pts ({stats.rthPct && stats.rthPct >= 0 ? '+' : ''}{stats.rthPct?.toFixed(2)}%)
+                            </span>
+                          </>
+                        )}
+                      </span>
+                    </h3>
+                    <div className="space-y-2">
+                      {mnq1StaticLevels.map((level, index) =>
+                        renderLevelRow(level, false, index > 0 ? mnq1StaticLevels[index - 1].price : undefined)
+                      )}
+                    </div>
+                  </div>
+                )
+              })()}
             </div>
           )}
 
-          {/* Dynamic Levels Section */}
-          {dynamicLevels.length > 0 && (
-            <div className="space-y-2">
-              <h3 className="text-lg font-semibold text-muted-foreground flex items-center gap-2">
-                <span>📈</span> {dynamicSectionTitle}
-                {latestDynamicTimestamp && (
-                  <span className="text-sm font-normal text-muted-foreground/70">
-                    (as of {latestDynamicTimestamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })})
-                  </span>
-                )}
-              </h3>
-              <div className="space-y-2">
-                {dynamicLevels.map((level) => renderLevelRow(level, false))}
-              </div>
-            </div>
-          )}
+          {activeTab === 'dynamic' && (
+            <div className="space-y-6">
+              {/* MES1 Dynamic Levels Section */}
+              {mes1DynamicLevels.length > 0 && (
+                <div className="space-y-2">
+                  <h3 className="text-lg font-semibold text-muted-foreground flex items-center gap-2">
+                    <span className={cn("px-2 py-0.5 rounded-md border text-xs font-bold", getTickerStyle('MES1'))}>MES1</span>
+                    <span>{dynamicSectionTitle}</span>
+                    {latestMes1DynamicTimestamp && (
+                      <span className="text-sm font-normal text-muted-foreground/70">
+                        (as of {latestMes1DynamicTimestamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })})
+                      </span>
+                    )}
+                  </h3>
+                  <div className="space-y-2">
+                    {mes1DynamicLevels.map((level, index) =>
+                      renderLevelRow(level, false, index > 0 ? mes1DynamicLevels[index - 1].price : undefined)
+                    )}
+                  </div>
+                </div>
+              )}
 
-          {/* Other Levels Section (unknown sources) */}
-          {otherLevels.length > 0 && (
-            <div className="space-y-2">
-              <h3 className="text-lg font-semibold text-muted-foreground flex items-center gap-2">
-                <span>📊</span> Other Levels
-              </h3>
-              <div className="space-y-2">
-                {otherLevels.map((level) => renderLevelRow(level, true))}
-              </div>
+              {/* MNQ1 Dynamic Levels Section */}
+              {mnq1DynamicLevels.length > 0 && (
+                <div className="space-y-2">
+                  <h3 className="text-lg font-semibold text-muted-foreground flex items-center gap-2">
+                    <span className={cn("px-2 py-0.5 rounded-md border text-xs font-bold", getTickerStyle('MNQ1'))}>MNQ1</span>
+                    <span>{dynamicSectionTitle}</span>
+                    {latestMnq1DynamicTimestamp && (
+                      <span className="text-sm font-normal text-muted-foreground/70">
+                        (as of {latestMnq1DynamicTimestamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })})
+                      </span>
+                    )}
+                  </h3>
+                  <div className="space-y-2">
+                    {mnq1DynamicLevels.map((level, index) =>
+                      renderLevelRow(level, false, index > 0 ? mnq1DynamicLevels[index - 1].price : undefined)
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Other Levels Section (unknown sources) */}
+              {otherLevels.length > 0 && (
+                <div className="space-y-2">
+                  <h3 className="text-lg font-semibold text-muted-foreground flex items-center gap-2">
+                    <span>📊</span> Other Levels
+                  </h3>
+                  <div className="space-y-2">
+                    {otherLevels.map((level) => renderLevelRow(level, true))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
