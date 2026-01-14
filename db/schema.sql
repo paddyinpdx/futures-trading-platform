@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict BsVG6cCUp1kxl5BrVVua1dp6Sz0zda9Be15OhW9lE3NJSTdz0WYM6tpYU48SBxv
+\restrict Ng5IzZyJJynpAnvNQcWWfxkQYAHuAYuY5vPKUiudxGUX6lkoL74Y9wof9Ke2j0j
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -609,6 +609,7 @@ CREATE TABLE public.trades (
     approval_required boolean DEFAULT false NOT NULL,
     exit_settings jsonb,
     CONSTRAINT check_breakeven_mode CHECK (((breakeven_mode)::text = ANY ((ARRAY['option_pct'::character varying, 'spx_price'::character varying])::text[]))),
+    CONSTRAINT check_direction CHECK (((direction)::text = ANY ((ARRAY['bullish'::character varying, 'bearish'::character varying])::text[]))),
     CONSTRAINT check_instrument_type CHECK (((instrument_type)::text = ANY ((ARRAY['option'::character varying, 'stock'::character varying, 'future'::character varying])::text[]))),
     CONSTRAINT check_option_fields_for_options CHECK (((((instrument_type)::text = 'option'::text) AND ((status)::text <> 'pending'::text) AND ((exit_reason)::text IS DISTINCT FROM 'cancelled'::text) AND (option_type IS NOT NULL) AND (strike IS NOT NULL) AND (entry_option_price IS NOT NULL)) OR ((instrument_type)::text <> 'option'::text) OR ((status)::text = 'pending'::text) OR ((exit_reason)::text = 'cancelled'::text))),
     CONSTRAINT check_target_mode CHECK (((target_mode)::text = ANY ((ARRAY['option_pct'::character varying, 'spx_price'::character varying, 'price_pct'::character varying])::text[]))),
@@ -643,7 +644,7 @@ COMMENT ON COLUMN public.trades.ticker IS '[Setup] Underlying symbol (SPX, SPY)'
 -- Name: COLUMN trades.direction; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trades.direction IS '[Setup] Trade direction: bullish or bearish';
+COMMENT ON COLUMN public.trades.direction IS 'Market direction: bullish (expecting price up) or bearish (expecting price down). For options: bullish=call, bearish=put.';
 
 
 --
@@ -1707,5 +1708,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict BsVG6cCUp1kxl5BrVVua1dp6Sz0zda9Be15OhW9lE3NJSTdz0WYM6tpYU48SBxv
+\unrestrict Ng5IzZyJJynpAnvNQcWWfxkQYAHuAYuY5vPKUiudxGUX6lkoL74Y9wof9Ke2j0j
 

@@ -47,17 +47,22 @@ class TestPositionsAPI:
         assert "count" in data
         assert isinstance(data["positions"], list)
 
-        # If there are closed positions, check structure
-        if len(data["positions"]) > 0:
-            pos = data["positions"][0]
-            assert "id" in pos
-            assert "opened_at" in pos
-            assert "closed_at" in pos
-            assert "option_type" in pos
-            assert "strike" in pos
-            assert "pnl_pct" in pos
-            assert "pnl_dollars" in pos
-            assert "exit_reason" in pos
+        # MUST have closed positions from seed data
+        assert len(data["positions"]) > 0, (
+            "No closed positions found. Test database must be seeded with trades. "
+            "See tests/fixtures/seed_data.sql"
+        )
+
+        # Validate structure against ClosedPositionItem schema
+        pos = data["positions"][0]
+        assert "id" in pos, "ClosedPosition missing 'id'"
+        assert "opened_at" in pos, "ClosedPosition missing 'opened_at'"
+        assert "closed_at" in pos, "ClosedPosition missing 'closed_at'"
+        assert "option_type" in pos, "ClosedPosition missing 'option_type'"
+        assert "strike" in pos, "ClosedPosition missing 'strike'"
+        assert "pnl_pct" in pos, "ClosedPosition missing 'pnl_pct'"
+        assert "pnl_dollars" in pos, "ClosedPosition missing 'pnl_dollars'"
+        assert "exit_reason" in pos, "ClosedPosition missing 'exit_reason'"
 
     @pytest.mark.asyncio
     async def test_get_position_history_no_date(self, client):

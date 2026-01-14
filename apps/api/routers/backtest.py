@@ -34,11 +34,13 @@ router = APIRouter(prefix="/backtest", tags=["Backtest"])
 
 @router.get("/available-dates", response_model=BacktestAvailableDatesResponse)
 async def get_backtest_available_dates(
-    days: int = Query(default=60, ge=1, le=365, description="Number of days to look back"),
+    days: int = Query(
+        default=730, ge=1, le=730, description="Number of days to look back (max 2 years)"
+    ),
     db=Depends(get_db),
     engine=Depends(get_trading_engine),
 ) -> BacktestAvailableDatesResponse:
-    """Get dates that have sufficient data for backtesting."""
+    """Get all weekdays available for backtesting (excludes weekends and holidays)."""
     return await backtester.get_available_dates(db, engine.tz, days)
 
 
@@ -157,6 +159,12 @@ def _build_legacy_params(body: BacktestRequest, run_config: dict) -> dict:
             "start": body.date_range.start.isoformat(),
             "end": body.date_range.end.isoformat(),
         }
+
+    # Instrument mapping params
+    params["ticker"] = body.ticker
+    params["instrument_type"] = body.instrument_type
+    if body.signal_ticker:
+        params["signal_ticker"] = body.signal_ticker
 
     # Extract qualification settings for legacy format
     if "qualification" in run_config:

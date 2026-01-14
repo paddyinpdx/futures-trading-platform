@@ -2,6 +2,8 @@
 # Usage: docker-compose -f docker-compose.test.yml up -d
 #        docker-compose -f docker-compose.test.yml down -v
 
+name: keryx-test  # Separate project name to avoid affecting production containers
+
 services:
   postgres-test:
     build:
@@ -36,6 +38,7 @@ services:
     environment:
       - TAKER_SERVICE_PORT=8001
       - DATABASE_URL=postgresql://keryx:keryx_test@postgres-test:5432/keryx_test
+      - KERYX_ENVIRONMENT=test
       - TZ=America/Los_Angeles
       - DEBUG=false
       - LOG_LEVEL=WARNING

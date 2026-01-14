@@ -464,10 +464,11 @@ async def schwab_health():
                 "message": "Failed to get access token",
             }
 
-        # Try to get SPX quote
+        # Try to get SPX and futures quotes
+        # Try continuous contract symbols /MES and /NQ (not /MNQ)
         response = requests.get(
             "https://api.schwabapi.com/marketdata/v1/quotes",
-            params={"symbols": "$SPX"},
+            params={"symbols": "$SPX,/MES,/NQ"},
             headers={"Authorization": f"Bearer {access_token}"},
             timeout=5,
         )
@@ -475,11 +476,19 @@ async def schwab_health():
         if response.status_code == 200:
             data = response.json()
             spx_price = data.get("$SPX", {}).get("quote", {}).get("lastPrice")
+            # Schwab returns futures under specific contract symbols (e.g., /MESH26)
+            # Find keys that start with /MES and /NQ
+            mes_key = next((k for k in data.keys() if k.startswith("/MES")), None)
+            nq_key = next((k for k in data.keys() if k.startswith("/NQ")), None)
+            mes_price = data.get(mes_key, {}).get("quote", {}).get("lastPrice") if mes_key else None
+            mnq_price = data.get(nq_key, {}).get("quote", {}).get("lastPrice") if nq_key else None
             return {
                 "status": "healthy",
                 "authenticated": True,
                 "api_connected": True,
                 "spx_price": spx_price,
+                "mes_price": mes_price,
+                "mnq_price": mnq_price,
                 "message": "Schwab API connected successfully",
             }
         else:

@@ -82,7 +82,6 @@ export function useWebSocket() {
       },
 
       positions_snapshot: (data) => {
-        console.log('[App] Positions snapshot received')
         // Update all position data from snapshot
         const positionsStore = usePositionsStore.getState()
         if (data.open_positions) {
@@ -126,7 +125,6 @@ export function useWebSocket() {
       },
 
       price_update: (data) => {
-        console.log('[App] Price update:', data.ticker, data.price)
         updatePrice(data.ticker, data.price)
       },
 

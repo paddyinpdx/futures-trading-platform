@@ -21,7 +21,27 @@ from utils.exceptions import ValidationError
 router = APIRouter(prefix="/backfill", tags=["Backfill"])
 
 # Type definitions
-DataType = Literal["trade_alerts", "levels", "zones", "conditions", "level_alerts"]
+DataType = Literal["trade_alerts", "levels", "zones", "conditions", "level_alerts", "auto"]
+
+# Source prefix to data type mapping for smart routing
+SOURCE_TO_TYPE: dict[str, DataType] = {
+    # Trade alerts
+    "REV": "trade_alerts",
+    "REVM": "trade_alerts",
+    "MAC": "trade_alerts",
+    # Levels
+    "MA": "levels",
+    "KDL": "levels",
+    "MPL": "levels",
+    "RVW": "levels",
+    "DVW": "levels",
+    # Zones
+    "FVG": "zones",
+    # Conditions
+    "COND": "conditions",
+    # Level alerts (proximity alerts)
+    "LVLALERT": "level_alerts",
+}
 
 
 class UploadPreview(BaseModel):
@@ -46,6 +66,24 @@ class UploadResult(BaseModel):
     skipped_zero_price: int
     errors: int
     date_range: dict
+
+
+def detect_type_from_source_prefix(message: str) -> Optional[DataType]:
+    """
+    Detect data type from the source prefix in the first CSV field.
+
+    New format: source,ticker,... where source indicates the data type.
+    Returns None if source prefix not recognized.
+    """
+    if not message or "," not in message:
+        return None
+
+    parts = message.split(",")
+    if not parts:
+        return None
+
+    source = parts[0].strip().upper()
+    return SOURCE_TO_TYPE.get(source)
 
 
 def detect_data_type_from_filename(filename: str) -> Optional[DataType]:
@@ -78,10 +116,15 @@ def detect_data_type_from_filename(filename: str) -> Optional[DataType]:
     return None
 
 
-def parse_csv_rows(content: str, data_type: DataType) -> tuple[list, dict, list]:
+def parse_csv_rows(content: str, data_type: DataType) -> tuple[dict[str, list], dict, list]:
     """
     Parse CSV content based on data type.
-    Returns: (parsed_rows, settings_dict, error_messages)
+
+    If data_type is "auto", detects type from source prefix in each row.
+    Returns: (parsed_rows_by_type, settings_dict, error_messages)
+
+    For "auto" mode, parsed_rows_by_type is a dict mapping data type to list of rows.
+    For specific types, it's a dict with single key matching data_type.
     """
     reader = csv.DictReader(io.StringIO(content))
     rows = list(reader)
@@ -90,7 +133,7 @@ def parse_csv_rows(content: str, data_type: DataType) -> tuple[list, dict, list]
         raise ValidationError("CSV file is empty", code="EMPTY_CSV")
 
     settings = {}
-    data_rows = []
+    data_rows: dict[str, list] = {}
     errors = []
     start_idx = 0
 
@@ -113,9 +156,22 @@ def parse_csv_rows(content: str, data_type: DataType) -> tuple[list, dict, list]
     # Parse data rows based on type
     for i, row in enumerate(rows[start_idx:], start=start_idx + 1):
         try:
-            parsed = parse_row_by_type(row, data_type)
+            message = row.get("Message", "").strip()
+
+            # Determine row type
+            if data_type == "auto":
+                row_type = detect_type_from_source_prefix(message)
+                if not row_type:
+                    errors.append(f"Row {i}: Unknown source prefix, skipping")
+                    continue
+            else:
+                row_type = data_type
+
+            parsed = parse_row_by_type(row, row_type)
             if parsed:
-                data_rows.append(parsed)
+                if row_type not in data_rows:
+                    data_rows[row_type] = []
+                data_rows[row_type].append(parsed)
         except ValueError as e:
             errors.append(f"Row {i}: {e}")
 
@@ -123,7 +179,16 @@ def parse_csv_rows(content: str, data_type: DataType) -> tuple[list, dict, list]
 
 
 def parse_row_by_type(row: dict, data_type: DataType) -> Optional[dict]:
-    """Parse a single row based on data type"""
+    """
+    Parse a single row based on data type.
+
+    New format (source prefix first):
+    - trade_alerts: source,ticker,direction,price,confidence,signal_type
+    - levels: source,ticker,level_name,price,display_name
+    - zones: source,ticker,zone_name,top_price,bottom_price
+    - conditions: source,ticker,condition_name,value
+    - level_alerts: source,ticker,level_name,level_price,current_price,distance,proximity_type
+    """
     # Get timestamp from Date column
     try:
         timestamp = datetime.fromisoformat(row["Date"])
@@ -137,103 +202,124 @@ def parse_row_by_type(row: dict, data_type: DataType) -> Optional[dict]:
     parts = [p.strip() for p in message.split(",")]
 
     if data_type == "trade_alerts":
-        # Format: ticker,direction,price,confidence,signal_type
-        if len(parts) < 5:
-            raise ValueError(f"Expected 5+ fields, got {len(parts)}")
+        # New format: source,ticker,direction,price,confidence,signal_type
+        if len(parts) < 6:
+            raise ValueError(f"Expected 6+ fields, got {len(parts)}")
 
+        source = parts[0]
+        ticker = parts[1].replace("!", "")
+        direction = parts[2]
         try:
-            price = Decimal(parts[2])
-            confidence = int(parts[3])
+            price = Decimal(parts[3])
+            confidence = int(parts[4])
         except (InvalidOperation, ValueError) as e:
             raise ValueError(f"Invalid number: {e}")
 
-        if parts[1] not in ["bullish", "bearish"]:
-            raise ValueError(f"Invalid direction: {parts[1]}")
+        if direction not in ["bullish", "bearish"]:
+            raise ValueError(f"Invalid direction: {direction}")
 
         return {
             "created_at": timestamp,
-            "ticker": parts[0],
-            "direction": parts[1],
+            "ticker": ticker,
+            "direction": direction,
             "price": price,
             "confidence": confidence,
-            "source": ",".join(parts[4:]),  # signal_type may contain commas
+            "source": source,
             "tv_alert_message": message,
         }
 
     elif data_type == "levels":
-        # Format: ticker,level_name,price,display_name,source
+        # New format: source,ticker,level_name,price,display_name
         if len(parts) < 5:
             raise ValueError(f"Expected 5 fields, got {len(parts)}")
 
+        source = parts[0]
+        ticker = parts[1].replace("!", "")
+        level_name = parts[2]
         try:
-            price = Decimal(parts[2])
+            price = Decimal(parts[3])
         except InvalidOperation as e:
             raise ValueError(f"Invalid price: {e}")
+        display_name = parts[4]
 
         return {
             "created_at": timestamp,
-            "ticker": parts[0].replace("!", ""),  # MES1! -> MES1
-            "name": parts[1],
+            "ticker": ticker,
+            "name": level_name,
             "price": price,
-            "display_name": parts[3],
-            "source": parts[4],
+            "display_name": display_name,
+            "source": source,
             "tv_alert_message": message,
         }
 
     elif data_type == "zones":
-        # Format: ticker,zone_name,top_price,bottom_price
-        if len(parts) < 4:
-            raise ValueError(f"Expected 4 fields, got {len(parts)}")
+        # New format: source,ticker,zone_name,top_price,bottom_price
+        if len(parts) < 5:
+            raise ValueError(f"Expected 5 fields, got {len(parts)}")
 
+        source = parts[0]
+        ticker = parts[1].replace("!", "")
+        zone_name = parts[2]
         try:
-            top_price = Decimal(parts[2])
-            bottom_price = Decimal(parts[3])
+            top_price = Decimal(parts[3])
+            bottom_price = Decimal(parts[4])
         except InvalidOperation as e:
             raise ValueError(f"Invalid price: {e}")
 
         return {
             "created_at": timestamp,
-            "ticker": parts[0].replace("!", ""),
-            "name": parts[1],
+            "ticker": ticker,
+            "name": zone_name,
             "top_price": top_price,
             "bottom_price": bottom_price,
+            "source": source,
             "tv_alert_message": message,
         }
 
     elif data_type == "conditions":
-        # Format: ticker,condition_name,value
-        if len(parts) < 3:
-            raise ValueError(f"Expected 3 fields, got {len(parts)}")
+        # New format: source,ticker,condition_name,value
+        if len(parts) < 4:
+            raise ValueError(f"Expected 4 fields, got {len(parts)}")
+
+        source = parts[0]
+        ticker = parts[1].replace("!", "")
+        condition_name = parts[2]
+        value = parts[3]
 
         return {
             "created_at": timestamp,
-            "ticker": parts[0].replace("!", ""),
-            "name": parts[1],
-            "value": parts[2],
+            "ticker": ticker,
+            "name": condition_name,
+            "value": value,
+            "source": source,
             "tv_alert_message": message,
         }
 
     elif data_type == "level_alerts":
-        # Format: ticker,source,level_name,level_price,current_price,distance,proximity_type
+        # New format: source,ticker,level_name,level_price,current_price,distance,proximity_type
         if len(parts) < 7:
             raise ValueError(f"Expected 7 fields, got {len(parts)}")
 
+        source = parts[0]
+        ticker = parts[1].replace("!", "")
+        level_name = parts[2]
         try:
             level_price = Decimal(parts[3])
             current_price = Decimal(parts[4])
             distance = Decimal(parts[5])
         except InvalidOperation as e:
             raise ValueError(f"Invalid number: {e}")
+        proximity_type = parts[6]
 
         return {
             "created_at": timestamp,
-            "ticker": parts[0].replace("!", ""),
-            "source": parts[1],
-            "level_name": parts[2],
+            "ticker": ticker,
+            "source": source,
+            "level_name": level_name,
             "level_price": level_price,
             "current_price": current_price,
             "distance": distance,
-            "proximity_type": parts[6],
+            "proximity_type": proximity_type,
             "tv_alert_message": message,
         }
 
@@ -248,6 +334,10 @@ async def preview_upload(
     """
     Preview CSV file before ingestion.
     Returns first 10 rows and date range without inserting.
+
+    If data_type is not provided:
+    - First tries to detect from filename
+    - If that fails, uses "auto" mode to detect from source prefix in each row
     """
     content = (await file.read()).decode("utf-8")
 
@@ -255,21 +345,24 @@ async def preview_upload(
     if not data_type:
         data_type = detect_data_type_from_filename(file.filename or "")
         if not data_type:
-            raise ValidationError(
-                "Could not detect data type from filename. Please specify data_type parameter.",
-                code="UNKNOWN_DATA_TYPE",
-            )
+            # Try auto mode - detect from source prefix
+            data_type = "auto"
 
-    parsed_rows, settings, errors = parse_csv_rows(content, data_type)
+    parsed_rows_by_type, settings, errors = parse_csv_rows(content, data_type)
 
-    if not parsed_rows:
+    # Flatten all rows for preview
+    all_rows = []
+    for rows in parsed_rows_by_type.values():
+        all_rows.extend(rows)
+
+    if not all_rows:
         raise ValidationError(
             f"No valid data rows found. Errors: {errors[:5]}",
             code="NO_VALID_ROWS",
         )
 
     # Get date range
-    timestamps = [r["created_at"] for r in parsed_rows]
+    timestamps = [r["created_at"] for r in all_rows]
     date_range = {
         "start": min(timestamps).strftime("%Y-%m-%d"),
         "end": max(timestamps).strftime("%Y-%m-%d"),
@@ -277,58 +370,39 @@ async def preview_upload(
 
     # Sample rows for preview (first 10, simplified for display)
     sample_rows = []
-    for row in parsed_rows[:10]:
+    for row in all_rows[:10]:
         sample = {k: str(v) if isinstance(v, (Decimal, datetime)) else v for k, v in row.items()}
         sample_rows.append(sample)
 
+    # Report detected types in data_type field
+    detected_types = list(parsed_rows_by_type.keys())
+    type_summary = data_type if data_type != "auto" else f"auto ({', '.join(detected_types)})"
+
     return UploadPreview(
         filename=file.filename or "unknown",
-        data_type=data_type,
-        total_rows=len(parsed_rows),
+        data_type=type_summary,
+        total_rows=len(all_rows),
         date_range=date_range,
         sample_rows=sample_rows,
         settings=settings if settings else None,
     )
 
 
-@router.post("/upload", response_model=UploadResult)
-async def upload_csv(
-    file: UploadFile = File(...),
-    data_type: Optional[DataType] = None,
-    db=Depends(get_db),
-):
+async def insert_rows_by_type(db, row_type: str, rows: list) -> tuple[int, int, int]:
     """
-    Upload and ingest CSV file.
-    Idempotent - duplicates are skipped based on timestamp + ticker + name/source.
+    Insert rows into the appropriate table based on type.
+    Returns: (inserted, skipped_duplicates, skipped_zero_price)
     """
-    content = (await file.read()).decode("utf-8")
+    allowed_types = {"trade_alerts", "levels", "zones", "conditions", "level_alerts"}
+    if row_type not in allowed_types:
+        raise ValueError(f"Unsupported row_type: {row_type}")
 
-    # Auto-detect type if not provided
-    if not data_type:
-        data_type = detect_data_type_from_filename(file.filename or "")
-        if not data_type:
-            raise ValidationError(
-                "Could not detect data type from filename. Please specify data_type parameter.",
-                code="UNKNOWN_DATA_TYPE",
-            )
-
-    parsed_rows, settings, parse_errors = parse_csv_rows(content, data_type)
-
-    if not parsed_rows:
-        raise ValidationError(
-            f"No valid data rows found. Errors: {parse_errors[:5]}",
-            code="NO_VALID_ROWS",
-        )
-
-    # Insert based on type
     inserted = 0
     skipped_duplicates = 0
     skipped_zero_price = 0
-    insert_errors = len(parse_errors)
 
-    if data_type == "trade_alerts":
-        for row in parsed_rows:
-            # Skip zero-price entries
+    if row_type == "trade_alerts":
+        for row in rows:
             if row["price"] <= 0:
                 skipped_zero_price += 1
                 continue
@@ -351,9 +425,8 @@ async def upload_csv(
             else:
                 skipped_duplicates += 1
 
-    elif data_type == "levels":
-        for row in parsed_rows:
-            # Skip zero-price entries
+    elif row_type == "levels":
+        for row in rows:
             if row["price"] <= 0:
                 skipped_zero_price += 1
                 continue
@@ -377,12 +450,12 @@ async def upload_csv(
             else:
                 skipped_duplicates += 1
 
-    elif data_type == "zones":
-        for row in parsed_rows:
+    elif row_type == "zones":
+        for row in rows:
             result = await db.execute(
                 """
-                INSERT INTO zones (created_at, ticker, name, top_price, bottom_price, tv_alert_message)
-                VALUES ($1, $2, $3, $4, $5, $6)
+                INSERT INTO zones (created_at, ticker, name, top_price, bottom_price, source, tv_alert_message)
+                VALUES ($1, $2, $3, $4, $5, $6, $7)
                 ON CONFLICT DO NOTHING
                 """,
                 row["created_at"],
@@ -390,6 +463,7 @@ async def upload_csv(
                 row["name"],
                 row["top_price"],
                 row["bottom_price"],
+                row.get("source", "FVG"),
                 row["tv_alert_message"],
             )
             if "INSERT 0 1" in result:
@@ -397,18 +471,19 @@ async def upload_csv(
             else:
                 skipped_duplicates += 1
 
-    elif data_type == "conditions":
-        for row in parsed_rows:
+    elif row_type == "conditions":
+        for row in rows:
             result = await db.execute(
                 """
-                INSERT INTO conditions (created_at, ticker, name, value, tv_alert_message)
-                VALUES ($1, $2, $3, $4, $5)
+                INSERT INTO conditions (created_at, ticker, name, value, source, tv_alert_message)
+                VALUES ($1, $2, $3, $4, $5, $6)
                 ON CONFLICT DO NOTHING
                 """,
                 row["created_at"],
                 row["ticker"],
                 row["name"],
                 row["value"],
+                row.get("source", "COND"),
                 row["tv_alert_message"],
             )
             if "INSERT 0 1" in result:
@@ -416,8 +491,8 @@ async def upload_csv(
             else:
                 skipped_duplicates += 1
 
-    elif data_type == "level_alerts":
-        for row in parsed_rows:
+    elif row_type == "level_alerts":
+        for row in rows:
             result = await db.execute(
                 """
                 INSERT INTO level_alerts (created_at, ticker, source, level_name, level_price,
@@ -440,20 +515,77 @@ async def upload_csv(
             else:
                 skipped_duplicates += 1
 
+    return inserted, skipped_duplicates, skipped_zero_price
+
+
+@router.post("/upload", response_model=UploadResult)
+async def upload_csv(
+    file: UploadFile = File(...),
+    data_type: Optional[DataType] = None,
+    db=Depends(get_db),
+):
+    """
+    Upload and ingest CSV file.
+    Idempotent - duplicates are skipped based on timestamp + ticker + name/source.
+
+    If data_type is not provided:
+    - First tries to detect from filename
+    - If that fails, uses "auto" mode to detect from source prefix in each row
+
+    Auto mode enables smart routing where each row is routed to its appropriate
+    table based on the source prefix (e.g., MAC -> trade_alerts, MA -> levels).
+    """
+    content = (await file.read()).decode("utf-8")
+
+    # Auto-detect type if not provided
+    if not data_type:
+        data_type = detect_data_type_from_filename(file.filename or "")
+        if not data_type:
+            # Try auto mode - detect from source prefix
+            data_type = "auto"
+
+    parsed_rows_by_type, settings, parse_errors = parse_csv_rows(content, data_type)
+
+    # Flatten all rows for validation
+    all_rows = []
+    for rows in parsed_rows_by_type.values():
+        all_rows.extend(rows)
+
+    if not all_rows:
+        raise ValidationError(
+            f"No valid data rows found. Errors: {parse_errors[:5]}",
+            code="NO_VALID_ROWS",
+        )
+
+    # Insert rows by type
+    total_inserted = 0
+    total_skipped_duplicates = 0
+    total_skipped_zero_price = 0
+
+    for row_type, rows in parsed_rows_by_type.items():
+        ins, dup, zero = await insert_rows_by_type(db, row_type, rows)
+        total_inserted += ins
+        total_skipped_duplicates += dup
+        total_skipped_zero_price += zero
+
     # Get date range
-    timestamps = [r["created_at"] for r in parsed_rows]
+    timestamps = [r["created_at"] for r in all_rows]
     date_range = {
         "start": min(timestamps).strftime("%Y-%m-%d"),
         "end": max(timestamps).strftime("%Y-%m-%d"),
     }
 
+    # Report detected types in data_type field
+    detected_types = list(parsed_rows_by_type.keys())
+    type_summary = data_type if data_type != "auto" else f"auto ({', '.join(detected_types)})"
+
     return UploadResult(
         filename=file.filename or "unknown",
-        data_type=data_type,
-        total_rows=len(parsed_rows),
-        inserted=inserted,
-        skipped_duplicates=skipped_duplicates,
-        skipped_zero_price=skipped_zero_price,
-        errors=insert_errors,
+        data_type=type_summary,
+        total_rows=len(all_rows),
+        inserted=total_inserted,
+        skipped_duplicates=total_skipped_duplicates,
+        skipped_zero_price=total_skipped_zero_price,
+        errors=len(parse_errors),
         date_range=date_range,
     )

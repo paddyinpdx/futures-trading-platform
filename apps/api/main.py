@@ -48,7 +48,7 @@ from schedulers import (
 from schemas.webhook import TTSAnnounceRequest, WebhookPayload
 from utils.broadcaster import add_websocket, remove_websocket
 from utils.exceptions import KeryxError
-from utils.logger import log_debug, log_error, log_info
+from utils.logger import log_debug, log_error, log_info, log_warning
 from utils.notify import notify
 from utils.price_cache import (
     TICKER_MAP,
@@ -144,6 +144,19 @@ async def get_db_pool():
 
         try:
             db_pool = await asyncpg.create_pool(database_url, min_size=1, max_size=5)
+
+            # SAFETY CHECK: Verify database matches expected environment
+            # This prevents test containers from accidentally connecting to production
+            keryx_env = os.environ.get("KERYX_ENVIRONMENT", "production")
+            async with db_pool.acquire() as conn:
+                db_name = await conn.fetchval("SELECT current_database()")
+                if keryx_env == "test" and db_name != "keryx_test":
+                    raise RuntimeError(
+                        f"SAFETY VIOLATION: Test environment connected to '{db_name}' "
+                        f"instead of 'keryx_test'. Refusing to start."
+                    )
+                if keryx_env == "production" and db_name == "keryx_test":
+                    log_warning(f"Production environment connected to test database '{db_name}'")
 
             # Initialize Schwab clients for multi-account trading
             from utils.config import TradingConfig
@@ -479,7 +492,14 @@ async def startup_event():
 
     # Start schedulers
     asyncio.create_task(
-        price_polling_scheduler(config, _get_schwab_client, underlying_prices_cache)
+        price_polling_scheduler(
+            config,
+            _get_schwab_client,
+            underlying_prices_cache,
+            _get_db_pool,
+            _get_trading_engine,
+            _get_kokoro_tts,
+        )
     )
     asyncio.create_task(
         option_quotes_scheduler(

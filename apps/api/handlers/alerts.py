@@ -26,30 +26,34 @@ def validate_spx_rth(ticker: str, timestamp_str: str | None) -> None:
 
     Args:
         ticker: The ticker symbol
-        timestamp_str: ISO format timestamp string (optional)
+        timestamp_str: ISO format timestamp string (optional, uses current time if None)
 
     Raises:
         RTHValidationError: If SPX alert is outside RTH (6:30 AM - 1:00 PM PT)
     """
-    if ticker != "SPX" or not timestamp_str:
-        return  # No validation needed
+    if ticker != "SPX":
+        return  # No validation needed for non-SPX
 
     try:
-        # Parse the ISO timestamp
-        if isinstance(timestamp_str, str):
-            # Handle ISO format with or without timezone
-            if timestamp_str.endswith("Z"):
-                timestamp_str = timestamp_str[:-1] + "+00:00"
-            dt = datetime.fromisoformat(timestamp_str)
-        else:
-            dt = timestamp_str
-
-        # Convert to Pacific Time
         pt_tz = pytz.timezone("America/Los_Angeles")
-        if dt.tzinfo is None:
-            # Assume UTC if no timezone
-            dt = pytz.UTC.localize(dt)
-        dt_pt = dt.astimezone(pt_tz)
+
+        if timestamp_str:
+            # Parse the provided timestamp
+            if isinstance(timestamp_str, str):
+                # Handle ISO format with or without timezone
+                if timestamp_str.endswith("Z"):
+                    timestamp_str = timestamp_str[:-1] + "+00:00"
+                dt = datetime.fromisoformat(timestamp_str)
+            else:
+                dt = timestamp_str
+
+            if dt.tzinfo is None:
+                # Assume UTC if no timezone
+                dt = pytz.UTC.localize(dt)
+            dt_pt = dt.astimezone(pt_tz)
+        else:
+            # Use current time if no timestamp provided
+            dt_pt = datetime.now(pt_tz)
 
         alert_time = dt_pt.time()
 
@@ -78,11 +82,11 @@ from utils.broadcaster import (
     broadcast_gap_detected,
     broadcast_json,
     broadcast_positions_snapshot,
-    broadcast_price_update,
     broadcast_trade_update,
 )
 from utils.logger import log_debug, log_error, log_info
 from utils.speech import process_and_broadcast_alert, select_icons, select_voice
+from services.price_processor import process_price_update
 
 
 async def handle_level_alert(
@@ -317,78 +321,22 @@ async def handle_level_alert(
         return {"status": "ok", "type": "open_price", "ticker": ticker, "price": open_price}
 
     # Handle PRICE alerts from TradingView price.pine indicator
-    # Used for MES1! and MNQ1! streaming (SPX uses options quotes API)
+    # Delegates to price_processor for storage, caching, broadcasting, and trade monitoring
     if parsed["type"] == "price":
         price = parsed.get("price")
         timeframe = parsed.get("timeframe", "")
 
-        # Update price cache if this is a tracked ticker
         if ticker in underlying_prices_cache:
-            underlying_prices_cache[ticker]["price"] = price
-            underlying_prices_cache[ticker]["last_update"] = datetime.now(pytz.UTC)
-
-            # Store in database
-            await db_pool.execute(
-                """
-                INSERT INTO underlying_prices (created_at, ticker, price, timeframe, source)
-                VALUES (NOW(), $1, $2, $3, $4)
-            """,
-                ticker,
-                price,
-                timeframe or None,
-                "TV-PRICE",
+            await process_price_update(
+                ticker=ticker,
+                price=price,
+                source="TV-PRICE",
+                db_pool=db_pool,
+                underlying_prices_cache=underlying_prices_cache,
+                trading_engine=trading_engine,
+                kokoro_tts=kokoro_tts,
+                timeframe=timeframe or None,
             )
-
-            # Broadcast to WebSocket clients
-            await broadcast_price_update(ticker, price)
-
-            # Log price update
-            tf_str = f" {timeframe}" if timeframe else ""
-            log_info(f"Price update: {ticker}{tf_str} ${price:.2f} TV-PRICE")
-
-            # Event-driven trade monitoring: check exits on every price update
-            if trading_engine and trading_engine.is_market_hours():
-                closed_trades = []
-
-                # Check pending limit orders
-                triggered = await trading_engine.check_pending_trades(ticker, price)
-                if triggered:
-                    for trade in triggered:
-                        log_info(
-                            f"Limit order triggered: {trade['option_type'].upper()} {trade['strike']}",
-                            "⚡",
-                        )
-                        if kokoro_tts:
-                            msg = await trading_engine.format_trade_open_for_tts(trade)
-                            voice = select_voice(msg)
-                            asyncio.create_task(
-                                process_and_broadcast_alert(kokoro_tts, msg, voice, "⚡")
-                            )
-
-                # Check simulation trades (price-based exit conditions)
-                closed = await trading_engine.check_open_trades(ticker, price)
-                closed_trades.extend(closed)
-
-                # Check live trades (broker order status)
-                live_closed = await trading_engine.check_live_trades(ticker)
-                closed_trades.extend(live_closed)
-
-                # Announce closed trades via TTS
-                # (Trade updates and position snapshots are broadcast by TradeManager)
-                if closed_trades:
-                    log_info(
-                        f"Trade monitor: Price ${price:.2f} triggered {len(closed_trades)} exit(s)"
-                    )
-                    for trade in closed_trades:
-                        msg = trading_engine.format_trade_close_for_tts(trade)
-                        log_info(f"TTS: {msg}", "🔊")
-                        if kokoro_tts:
-                            icons = select_icons(msg)
-                            voice = select_voice(msg)
-                            asyncio.create_task(
-                                process_and_broadcast_alert(kokoro_tts, msg, voice, icons)
-                            )
-
             return {"status": "ok", "type": "price", "ticker": ticker, "price": price}
         else:
             log_debug(f"PRICE alert for untracked ticker (ignored): {ticker} @ {price}")
