@@ -68,6 +68,11 @@ async def run_backtest(
     # Build config for this run
     run_config = await _build_run_config(body, request, repos, config)
 
+    # Resolve ticker from profile position settings (if profile provides it)
+    position = run_config.get("position", {})
+    resolved_ticker = position.get("ticker", body.ticker)
+    resolved_instrument_type = position.get("instrument_type", body.instrument_type)
+
     # Create backtest run record (if saving)
     run_id = None
     if body.save_run:
@@ -76,10 +81,8 @@ async def run_backtest(
                 config_snapshot=run_config,
                 date_range_start=date_start,
                 date_range_end=date_end,
-                name=body.run_name,
-                profile_name=body.profile_name,
-                ticker=body.ticker,
-                instrument_type=body.instrument_type,
+                ticker=resolved_ticker,
+                instrument_type=resolved_instrument_type,
                 quantity=body.quantity,
             )
             run_id = run_record["id"]
@@ -160,9 +163,10 @@ def _build_legacy_params(body: BacktestRequest, run_config: dict) -> dict:
             "end": body.date_range.end.isoformat(),
         }
 
-    # Instrument mapping params
-    params["ticker"] = body.ticker
-    params["instrument_type"] = body.instrument_type
+    # Instrument mapping params - prefer profile's position settings over request defaults
+    position = run_config.get("position", {})
+    params["ticker"] = position.get("ticker", body.ticker)
+    params["instrument_type"] = position.get("instrument_type", body.instrument_type)
     if body.signal_ticker:
         params["signal_ticker"] = body.signal_ticker
 
@@ -258,6 +262,20 @@ async def delete_backtest_run(
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
 
 
+@router.post("/runs/{run_id}/cancel")
+async def cancel_backtest_run(run_id: UUID):
+    """Cancel a running backtest.
+
+    Marks the backtest for cancellation. The backtest will stop at the next
+    event in its timeline and return partial results.
+    """
+    from core.backtester import cancel_backtest
+
+    cancel_backtest(str(run_id))
+    log_info(f"Backtest run {run_id} cancellation requested")
+    return {"status": "cancellation_requested", "run_id": str(run_id)}
+
+
 @router.post("/compare", response_model=BacktestCompareResponse)
 async def compare_backtest_runs(
     body: BacktestCompareRequest,
@@ -278,8 +296,6 @@ async def compare_backtest_runs(
         comparison.append(
             {
                 "id": str(run["id"]),
-                "name": run.get("name") or f"{run['date_range_start']} to {run['date_range_end']}",
-                "profile_name": run.get("profile_name"),
                 "date_range": f"{run['date_range_start']} - {run['date_range_end']}",
                 "total_trades": results.get("total_trades", 0),
                 "wins": results.get("wins", 0),
@@ -301,19 +317,17 @@ async def _fetch_preflight_data_for_date(
     ticker_filter = "AND ticker = $2" if ticker else ""
     params_base = [target_date, ticker] if ticker else [target_date]
 
-    # Trade alerts by source (only count alerts with confidence score > 0, matching available-dates logic)
+    # Trade alerts by source (count raw alerts - backtester will qualify them during run)
     trade_alerts_query = f"""
         WITH all_sources AS (
             SELECT DISTINCT source FROM trade_alerts
         ),
         date_counts AS (
-            SELECT a.source, COUNT(DISTINCT a.id) as count
-            FROM trade_alerts a
-            JOIN trade_alert_confidences c ON c.alert_id = a.id
-            WHERE DATE(a.created_at AT TIME ZONE 'America/Los_Angeles') = $1
-            {ticker_filter.replace("ticker", "a.ticker") if ticker_filter else ""}
-            AND c.raw_score > 0
-            GROUP BY a.source
+            SELECT source, COUNT(*) as count
+            FROM trade_alerts
+            WHERE DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $1
+            {ticker_filter}
+            GROUP BY source
         )
         SELECT s.source, COALESCE(c.count, 0) as count
         FROM all_sources s

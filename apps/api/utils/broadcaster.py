@@ -3,10 +3,16 @@ WebSocket Broadcaster
 
 Manages WebSocket connections and provides broadcast functions for
 real-time updates to connected clients.
+
+Broadcast Suppression:
+  Broadcasts are automatically suppressed during backtests and tests.
+  This keeps TradeManager time-agnostic - it always calls broadcast functions,
+  and the suppression logic lives here at the broadcast layer.
 """
 
 import asyncio
 import json
+import os
 from datetime import datetime
 from decimal import Decimal
 from typing import Set
@@ -20,6 +26,27 @@ from utils.transformers import format_tags, safe_jsonb
 
 # Active WebSocket connections
 _active_websockets: Set[WebSocketServerProtocol] = set()
+
+
+def _should_suppress_broadcast() -> bool:
+    """
+    Check if broadcasts should be suppressed.
+
+    Returns True if:
+    - A backtest is currently running
+    - Running in test environment (KERYX_ENVIRONMENT=test)
+
+    This keeps TradeManager time-agnostic - it always calls broadcast functions,
+    and the suppression logic lives here at the broadcast layer.
+    """
+    # Import here to avoid circular imports
+    from core.backtester import is_backtest_running
+
+    if is_backtest_running():
+        return True
+    if os.environ.get("KERYX_ENVIRONMENT") == "test":
+        return True
+    return False
 
 
 def get_websockets() -> Set[WebSocketServerProtocol]:
@@ -52,15 +79,17 @@ async def _broadcast(message: dict) -> None:
 
 async def broadcast_trade_update(trade: dict) -> None:
     """Notify all WebSocket clients of trade state change."""
+    # Suppress during backtests/tests (keeps TradeManager time-agnostic)
+    if _should_suppress_broadcast():
+        return
+
     message = {
         "type": "trade_update",
         "data": {
             "id": str(trade["id"]),
             "status": trade.get("status", "open"),
-            "pnl_pct": float(trade.get("option_pnl_pct", 0)) if trade.get("option_pnl_pct") else 0,
-            "pnl_dollars": float(trade.get("option_pnl_dollars", 0))
-            if trade.get("option_pnl_dollars")
-            else 0,
+            "pnl_pct": float(trade.get("pnl_pct", 0)) if trade.get("pnl_pct") else 0,
+            "pnl_dollars": float(trade.get("pnl_dollars", 0)) if trade.get("pnl_dollars") else 0,
             "exit_reason": trade.get("exit_reason"),
             "stop_loss_pct": float(trade.get("stop_loss_pct"))
             if trade.get("stop_loss_pct")
@@ -191,6 +220,10 @@ async def broadcast_positions_snapshot(db_pool, trading_engine) -> None:
         db_pool: Database connection pool
         trading_engine: Trading engine instance
     """
+    # Suppress during backtests/tests (keeps TradeManager time-agnostic)
+    if _should_suppress_broadcast():
+        return
+
     if not _active_websockets:
         return
     if not trading_engine:
@@ -330,15 +363,13 @@ async def broadcast_positions_snapshot(db_pool, trading_engine) -> None:
                 }
             )
 
-        # Get pending orders (only from today - old pending orders should have been cancelled)
-        pending_orders_raw = await db_pool.fetch(
-            """
-            SELECT * FROM trades
-            WHERE status = 'pending' AND opened_at >= $1
-            ORDER BY opened_at DESC
-            """,
-            today_start,
-        )
+        # Use repository for all database queries
+        from repositories import Repositories
+
+        repos = Repositories.create(db_pool)
+
+        # Get pending orders using repository (includes confidence data)
+        pending_orders_raw = await repos.trades.get_pending_trades(today_start)
 
         pending_orders = []
         for order in pending_orders_raw:
@@ -364,28 +395,24 @@ async def broadcast_positions_snapshot(db_pool, trading_engine) -> None:
                     "spx_breakeven_price": float(order["spx_breakeven_price"])
                     if order.get("spx_breakeven_price")
                     else None,
+                    # Include confidence data (now available from repository)
+                    "raw_score": int(order.get("raw_score"))
+                    if order.get("raw_score") is not None
+                    else None,
+                    "qualified_score": int(order.get("qualified_score"))
+                    if order.get("qualified_score") is not None
+                    else None,
                 }
             )
 
-        # Get closed positions from today
-        closed_trades_raw = await db_pool.fetch(
-            """
-            SELECT t.id, t.opened_at, t.closed_at, t.ticker, t.direction, t.option_type, t.strike,
-                   t.entry_price, t.entry_option_price, t.exit_option_price, t.option_pnl_pct,
-                   t.option_pnl_dollars, t.exit_reason, t.trading_account, t.tags, t.manual,
-                   tac.raw_score, tac.qualified_score, tac.qualification_details
-            FROM trades t
-            LEFT JOIN trade_alert_confidences tac ON t.trade_alert_confidence_id = tac.id
-            WHERE t.status = 'closed' AND t.closed_at >= $1
-            ORDER BY t.opened_at ASC
-            """,
-            today_start,
-        )
+        # Get closed trades using single source of truth (applies backtest run filtering)
+        today_date = datetime.now(trading_engine.tz).date()
+        closed_trades_raw = await repos.get_closed_trades_for_dashboard(today_date, today_start)
 
         closed_positions = []
         closed_pnl_total = 0.0
         for trade in closed_trades_raw:
-            pnl_dollars = float(trade["option_pnl_dollars"] or 0)
+            pnl_dollars = float(trade["pnl_dollars"] or 0)
             closed_pnl_total += pnl_dollars
             closed_positions.append(
                 {
@@ -396,16 +423,20 @@ async def broadcast_positions_snapshot(db_pool, trading_engine) -> None:
                     "trading_account": trade["trading_account"],
                     "direction": trade.get("direction", "bullish"),
                     "option_type": trade["option_type"],
+                    "instrument_type": trade.get("instrument_type", "option"),
                     "strike": float(trade["strike"]) if trade.get("strike") else 0,
                     "entry_price": float(trade["entry_price"]) if trade.get("entry_price") else 0,
+                    "exit_price": float(trade["exit_price"]) if trade.get("exit_price") else 0,
                     "entry_option_price": float(trade["entry_option_price"])
                     if trade.get("entry_option_price")
                     else 0,
                     "exit_option_price": float(trade["exit_option_price"])
                     if trade.get("exit_option_price")
                     else 0,
-                    "pnl_pct": round(float(trade["option_pnl_pct"] or 0)),
+                    "pnl_pct": round(float(trade["pnl_pct"] or 0), 2),
                     "pnl_dollars": round(pnl_dollars, 2),
+                    "peak_pnl_pct": round(float(trade["peak_pnl_pct"] or 0), 2),
+                    "max_drawdown_pct": round(float(trade["max_drawdown_pct"] or 0), 2),
                     "exit_reason": trade.get("exit_reason"),
                     "tags": format_tags(trade.get("tags")),
                     "manual": trade.get("manual", False),

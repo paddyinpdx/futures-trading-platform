@@ -343,14 +343,14 @@ async def load_historical_context(
     # Price ticker defaults to SPX (underlying_prices uses SPX for SPX options)
     price_ticker = price_ticker or "SPX"
 
-    # Load prices (TV-PRICE source only to avoid stale Schwab data)
+    # Load prices from DB (TV-PRICE or THETADATA sources)
     prices_raw = await db_pool.fetch(
         """
         SELECT price, created_at as timestamp
         FROM underlying_prices
         WHERE ticker = $1
           AND DATE(created_at AT TIME ZONE $2) = $3
-          AND source = 'TV-PRICE'
+          AND source IN ('TV-PRICE', 'THETADATA')
         ORDER BY created_at
         """,
         price_ticker,
@@ -358,6 +358,52 @@ async def load_historical_context(
         backtest_date,
     )
     prices = [(row["timestamp"], float(row["price"])) for row in prices_raw]
+
+    # If no prices in DB, try to fetch from ThetaData on-demand
+    if not prices:
+        try:
+            from brokers.thetadata.client import get_theta_client
+
+            theta_client = get_theta_client()
+
+            # Check if ThetaData terminal is available
+            if await theta_client.health_check():
+                from utils.logger import log_info
+
+                log_info(
+                    f"No DB prices for {price_ticker} on {backtest_date}, fetching from ThetaData..."
+                )
+
+                theta_prices = await theta_client.get_historical_index_prices(
+                    ticker=price_ticker,
+                    target_date=backtest_date,
+                    interval_ms=60000,  # 1-minute bars
+                )
+
+                if theta_prices:
+                    # Store fetched prices to DB for future use
+                    log_info(f"Storing {len(theta_prices)} prices from ThetaData to DB...")
+                    for price_data in theta_prices:
+                        # Use executemany would be better but asyncpg doesn't have it
+                        # Insert with ON CONFLICT to handle any duplicates
+                        await db_pool.execute(
+                            """
+                            INSERT INTO underlying_prices (ticker, price, created_at, source)
+                            VALUES ($1, $2, $3, 'THETADATA')
+                            ON CONFLICT (ticker, created_at, source) DO NOTHING
+                            """,
+                            price_ticker,
+                            price_data["price"],
+                            price_data["timestamp"],
+                        )
+
+                    # Convert to expected format
+                    prices = [(p["timestamp"], p["price"]) for p in theta_prices]
+                    log_info(f"Loaded {len(prices)} prices from ThetaData for {price_ticker}")
+        except Exception as e:
+            from utils.logger import log_warning
+
+            log_warning(f"Failed to fetch prices from ThetaData: {e}")
 
     # Load levels (uses level_ticker which may differ from price_ticker)
     levels_raw = await db_pool.fetch(

@@ -315,7 +315,7 @@ class TestConfidenceStorage:
 
         # Verify in database
         row = await db.fetchrow(
-            "SELECT * FROM trade_alert_confidences WHERE id = $1", confidence_id
+            "SELECT * FROM trade_alert_qualifications WHERE id = $1", confidence_id
         )
         assert row is not None
         assert row["raw_score"] == 75

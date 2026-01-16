@@ -14,12 +14,10 @@ Usage:
 
 from .alert_processing import TradeAlertProcessingService
 from .option_pricing import OptionPricingService
-from .reporting import ReportingService
 from .trade_monitoring import TradeMonitoringService
 
 __all__ = [
     "TradeAlertProcessingService",
     "OptionPricingService",
-    "ReportingService",
     "TradeMonitoringService",
 ]

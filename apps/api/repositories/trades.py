@@ -15,6 +15,25 @@ from .base import BaseRepository
 class TradeRepository(BaseRepository):
     """Repository for trade data access."""
 
+    # Common columns for closed trade queries
+    _CLOSED_TRADE_SELECT = """
+        SELECT
+            t.id, t.opened_at, t.closed_at, t.ticker, t.trading_account, t.direction, t.option_type,
+            t.strike, t.entry_price, t.exit_price, t.entry_option_price, t.exit_option_price,
+            t.entry_delta, t.entry_iv, t.entry_gamma, t.exit_iv, t.exit_gamma,
+            t.pnl_pct, t.pnl_dollars, t.exit_reason, t.management_mode,
+            t.live, t.tags, t.manual, t.breakeven_triggered,
+            t.peak_pnl_pct, t.max_drawdown_pct, t.price_source,
+            t.profit_target_pct, t.stop_loss_pct,
+            t.stop_loss_option_price, t.profit_target_option_price,
+            t.target_mode, t.spx_profit_target, t.spx_stop_loss, t.breakeven_mode, t.spx_breakeven_price,
+            t.entry_quote_source, t.exit_quote_source,
+            t.instrument_type, t.contract_multiplier, t.quantity,
+            c.raw_score, c.qualified_score, c.qualification_details
+        FROM trades t
+        LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
+    """
+
     async def get_trade_by_id(self, trade_id: UUID) -> Optional[dict]:
         """
         Get a trade by ID.
@@ -47,7 +66,7 @@ class TradeRepository(BaseRepository):
                     c.qualified_score,
                     c.qualification_details
                 FROM trades t
-                LEFT JOIN trade_alert_confidences c ON t.trade_alert_confidence_id = c.id
+                LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
                 WHERE t.status = 'open' AND t.opened_at >= $1
                 ORDER BY t.opened_at DESC
             """
@@ -60,7 +79,7 @@ class TradeRepository(BaseRepository):
                     c.qualified_score,
                     c.qualification_details
                 FROM trades t
-                LEFT JOIN trade_alert_confidences c ON t.trade_alert_confidence_id = c.id
+                LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
                 WHERE t.status = 'open'
                 ORDER BY t.opened_at DESC
             """
@@ -85,7 +104,7 @@ class TradeRepository(BaseRepository):
                     c.qualified_score,
                     c.qualification_details
                 FROM trades t
-                LEFT JOIN trade_alert_confidences c ON t.trade_alert_confidence_id = c.id
+                LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
                 WHERE t.status = 'pending' AND t.opened_at >= $1
                 ORDER BY t.opened_at DESC
             """
@@ -98,7 +117,7 @@ class TradeRepository(BaseRepository):
                     c.qualified_score,
                     c.qualification_details
                 FROM trades t
-                LEFT JOIN trade_alert_confidences c ON t.trade_alert_confidence_id = c.id
+                LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
                 WHERE t.status = 'pending'
                 ORDER BY t.opened_at DESC
             """
@@ -114,26 +133,48 @@ class TradeRepository(BaseRepository):
         Returns:
             List of closed trade dicts
         """
-        query = """
-            SELECT
-                t.id, t.opened_at, t.closed_at, t.ticker, t.trading_account, t.direction, t.option_type,
-                t.strike, t.entry_price, t.exit_price, t.entry_option_price, t.exit_option_price,
-                t.entry_delta, t.entry_iv, t.entry_gamma, t.exit_iv, t.exit_gamma,
-                t.option_pnl_pct, t.option_pnl_dollars, t.exit_reason, t.management_mode,
-                t.live, t.tags, t.manual, t.breakeven_triggered,
-                t.peak_pnl_pct, t.max_drawdown_pct, t.price_source,
-                t.profit_target_pct, t.stop_loss_pct,
-                t.stop_loss_option_price, t.profit_target_option_price,
-                t.target_mode, t.spx_profit_target, t.spx_stop_loss, t.breakeven_mode, t.spx_breakeven_price,
-                t.entry_quote_source, t.exit_quote_source,
-                c.raw_score, c.qualified_score, c.qualification_details
-            FROM trades t
-            LEFT JOIN trade_alert_confidences c ON t.trade_alert_confidence_id = c.id
+        query = f"""
+            {self._CLOSED_TRADE_SELECT}
             WHERE t.status = 'closed'
             AND t.closed_at >= $1
             ORDER BY t.closed_at DESC
         """
         return await self.fetch(query, today_start)
+
+    async def get_closed_trades_by_run_id(
+        self, run_id: UUID, day_start: datetime = None, day_end: datetime = None
+    ) -> List[dict]:
+        """
+        Get closed trades for a specific backtest run with confidence data.
+
+        Args:
+            run_id: Backtest run UUID
+            day_start: Optional start of day filter (timezone-aware datetime)
+            day_end: Optional end of day filter (timezone-aware datetime)
+
+        Returns:
+            List of closed trade dicts (same format as get_closed_trades_today)
+        """
+        if day_start and day_end:
+            # Filter to specific day within the backtest run
+            query = f"""
+                {self._CLOSED_TRADE_SELECT}
+                WHERE t.backtest_run_id = $1
+                AND t.status = 'closed'
+                AND t.closed_at >= $2
+                AND t.closed_at < $3
+                ORDER BY t.closed_at DESC
+            """
+            return await self.fetch(query, run_id, day_start, day_end)
+        else:
+            # Return all trades for the run (for backtest results display)
+            query = f"""
+                {self._CLOSED_TRADE_SELECT}
+                WHERE t.backtest_run_id = $1
+                AND t.status = 'closed'
+                ORDER BY t.closed_at DESC
+            """
+            return await self.fetch(query, run_id)
 
     async def get_closed_trades_by_date_range(
         self, start_date: datetime, end_date: datetime
@@ -153,14 +194,14 @@ class TradeRepository(BaseRepository):
                 t.id, t.opened_at, t.closed_at, t.ticker, t.trading_account, t.direction, t.option_type,
                 t.strike, t.entry_price, t.exit_price, t.entry_option_price, t.exit_option_price,
                 t.entry_delta, t.entry_iv, t.entry_gamma, t.exit_iv, t.exit_gamma,
-                t.option_pnl_pct, t.option_pnl_dollars, t.exit_reason, t.management_mode,
+                t.pnl_pct, t.pnl_dollars, t.exit_reason, t.management_mode,
                 t.live, t.tags, t.manual, t.breakeven_triggered,
                 t.peak_pnl_pct, t.max_drawdown_pct, t.price_source,
                 t.entry_quote_source, t.exit_quote_source,
                 t.instrument_type, t.contract_multiplier,
                 c.raw_score, c.qualified_score, c.qualification_details
             FROM trades t
-            LEFT JOIN trade_alert_confidences c ON t.trade_alert_confidence_id = c.id
+            LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
             WHERE t.status = 'closed'
             AND t.opened_at >= $1
             AND t.opened_at <= $2
@@ -176,10 +217,10 @@ class TradeRepository(BaseRepository):
             today_start: Start of today (timezone-aware datetime)
 
         Returns:
-            List of dicts with option_pnl_dollars
+            List of dicts with pnl_dollars
         """
         query = """
-            SELECT option_pnl_dollars
+            SELECT pnl_dollars
             FROM trades
             WHERE status = 'closed'
             AND closed_at >= $1
@@ -382,7 +423,7 @@ class TradeRepository(BaseRepository):
                 c.qualified_score,
                 c.qualification_details
             FROM trades t
-            LEFT JOIN trade_alert_confidences c ON t.trade_alert_confidence_id = c.id
+            LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
             WHERE t.status = 'open'
         """
         params = []
@@ -499,7 +540,7 @@ class TradeRepository(BaseRepository):
 
         BACKTEST TRADE PROTECTION:
         - Backtest trades always have live=false
-        - If a trade already exists with the same trade_alert_confidence_id AND live=false,
+        - If a trade already exists with the same trade_alert_qualification_id AND live=false,
           UPDATE that record instead of creating a new one
         - This allows re-running backtests without creating duplicates
         - Live trades (live=true) are NEVER touched - they are sacred production data
@@ -515,7 +556,7 @@ class TradeRepository(BaseRepository):
         Returns:
             Created or updated trade as dict
         """
-        confidence_id = trade_data.get("trade_alert_confidence_id")
+        confidence_id = trade_data.get("trade_alert_qualification_id")
 
         # Check for existing backtest trade with same confidence_id
         existing = None
@@ -523,7 +564,7 @@ class TradeRepository(BaseRepository):
             existing = await self.fetchrow(
                 """
                 SELECT id FROM trades
-                WHERE trade_alert_confidence_id = $1
+                WHERE trade_alert_qualification_id = $1
                   AND live = false
                 """,
                 confidence_id,
@@ -544,29 +585,33 @@ class TradeRepository(BaseRepository):
                 """
                 UPDATE trades SET
                     ticker = $1, trading_account = $2, direction = $3, entry_price = $4,
-                    manual = $5, option_type = $6, strike = $7, entry_option_price = $8,
-                    entry_delta = $9, entry_time_value = $10, entry_iv = $11, entry_gamma = $12,
-                    profit_target_pct = $13, stop_loss_pct = $14, management_mode = $15,
-                    option_symbol = $16, entry_order_id = $17, tags = $18, price_source = $19,
-                    config_snapshot = $20, target_mode = $21, spx_profit_target = $22,
-                    spx_stop_loss = $23, breakeven_mode = $24, spx_breakeven_price = $25,
-                    entry_quote_source = $26, status = 'open', opened_at = COALESCE($27, NOW()),
-                    backtest_run_id = $28, exit_settings = $29,
+                    instrument_type = $5, contract_multiplier = $6, quantity = $7,
+                    manual = $8, option_type = $9, strike = $10, entry_option_price = $11,
+                    entry_delta = $12, entry_time_value = $13, entry_iv = $14, entry_gamma = $15,
+                    profit_target_pct = $16, stop_loss_pct = $17, management_mode = $18,
+                    option_symbol = $19, entry_order_id = $20, tags = $21, price_source = $22,
+                    config_snapshot = $23, target_mode = $24, spx_profit_target = $25,
+                    spx_stop_loss = $26, breakeven_mode = $27, spx_breakeven_price = $28,
+                    entry_quote_source = $29, status = 'open', opened_at = COALESCE($30, NOW()),
+                    backtest_run_id = $31, exit_settings = $32,
                     -- Reset exit fields since we're "re-opening" this trade
                     closed_at = NULL, exit_price = NULL, exit_option_price = NULL,
                     exit_iv = NULL, exit_gamma = NULL, exit_reason = NULL,
-                    underlying_pnl = NULL, option_pnl_pct = NULL, option_pnl_dollars = NULL,
+                    underlying_pnl = NULL, pnl_pct = NULL, pnl_dollars = NULL,
                     exit_order_id = NULL, exit_quote_source = NULL,
                     -- Reset tracking fields
                     peak_pnl_pct = NULL, max_drawdown_pct = NULL,
                     breakeven_triggered = false, ema_reclaim_start = NULL, ema_reclaimed = false
-                WHERE id = $30
+                WHERE id = $33
                 RETURNING *
                 """,
                 trade_data.get("ticker"),
                 trade_data.get("trading_account"),
                 trade_data.get("direction"),
                 trade_data.get("entry_price"),
+                trade_data.get("instrument_type", "option"),
+                trade_data.get("contract_multiplier", 100),
+                trade_data.get("quantity", 1),
                 trade_data.get("manual", False),
                 trade_data.get("option_type"),
                 trade_data.get("strike"),
@@ -613,7 +658,7 @@ class TradeRepository(BaseRepository):
                 - instrument_type (option, future, stock), contract_multiplier
                 - option_type, strike, entry_option_price, entry_delta (nullable for non-options)
                 - profit_target_pct, stop_loss_pct, management_mode
-                - And optional: trade_alert_confidence_id, entry_iv, entry_gamma, option_symbol,
+                - And optional: trade_alert_qualification_id, entry_iv, entry_gamma, option_symbol,
                   entry_order_id, live, tags, price_source, config_snapshot,
                   target_mode, spx_profit_target, spx_stop_loss, breakeven_mode,
                   spx_breakeven_price, manual, entry_time_value
@@ -634,8 +679,8 @@ class TradeRepository(BaseRepository):
             """
             INSERT INTO trades (
                 ticker, trading_account, direction, entry_price,
-                instrument_type, contract_multiplier,
-                trade_alert_confidence_id, manual, option_type, strike, entry_option_price,
+                instrument_type, contract_multiplier, quantity,
+                trade_alert_qualification_id, manual, option_type, strike, entry_option_price,
                 entry_delta, entry_time_value, entry_iv, entry_gamma,
                 profit_target_pct, stop_loss_pct, management_mode,
                 option_symbol, entry_order_id, live, tags, price_source,
@@ -644,14 +689,14 @@ class TradeRepository(BaseRepository):
                 backtest_run_id, exit_settings
             ) VALUES (
                 $1, $2, $3, $4,
-                $5, $6,
-                $7, $8, $9, $10, $11,
-                $12, $13, $14, $15,
-                $16, $17, $18,
-                $19, $20, $21, $22, $23,
-                $24, $25, $26, $27,
-                $28, $29, $30, 'open', COALESCE($31, NOW()),
-                $32, $33
+                $5, $6, $7,
+                $8, $9, $10, $11, $12,
+                $13, $14, $15, $16,
+                $17, $18, $19,
+                $20, $21, $22, $23, $24,
+                $25, $26, $27, $28,
+                $29, $30, $31, 'open', COALESCE($32, NOW()),
+                $33, $34
             ) RETURNING *
         """,
             trade_data.get("ticker"),
@@ -660,7 +705,8 @@ class TradeRepository(BaseRepository):
             trade_data.get("entry_price"),
             trade_data.get("instrument_type", "option"),
             trade_data.get("contract_multiplier", 100),
-            trade_data.get("trade_alert_confidence_id"),
+            trade_data.get("quantity", 1),
+            trade_data.get("trade_alert_qualification_id"),
             trade_data.get("manual", False),
             trade_data.get("option_type"),  # None for futures/stocks
             trade_data.get("strike"),  # None for futures/stocks
@@ -698,7 +744,7 @@ class TradeRepository(BaseRepository):
 
         Args:
             trade_data: Dict with trade fields:
-                - trade_alert_confidence_id, ticker, direction
+                - trade_alert_qualification_id, ticker, direction
                 - instrument_type, contract_multiplier
                 - option_type (nullable for non-options)
                 - entry_price (limit price), entry_price_mode, limit_price
@@ -712,8 +758,8 @@ class TradeRepository(BaseRepository):
         trade_id = await self.fetchval(
             """
             INSERT INTO trades (
-                trade_alert_confidence_id, ticker, direction,
-                instrument_type, contract_multiplier, option_type,
+                trade_alert_qualification_id, ticker, direction,
+                instrument_type, contract_multiplier, quantity, option_type,
                 entry_price, strike, entry_option_price,
                 status, entry_price_mode, limit_price,
                 trading_account, target_mode, breakeven_mode,
@@ -722,20 +768,21 @@ class TradeRepository(BaseRepository):
                 opened_at
             ) VALUES (
                 $1, $2, $3,
-                $4, $5, $6,
-                $7, $8, $9,
-                'pending', $10, $11,
-                $12, $13, $14,
-                $15, $16, $17,
-                NULL, NULL, $18,
-                COALESCE($19, NOW())
+                $4, $5, $6, $7,
+                $8, $9, $10,
+                'pending', $11, $12,
+                $13, $14, $15,
+                $16, $17, $18,
+                NULL, NULL, $19,
+                COALESCE($20, NOW())
             ) RETURNING id
         """,
-            trade_data.get("trade_alert_confidence_id"),
+            trade_data.get("trade_alert_qualification_id"),
             trade_data.get("ticker"),
             trade_data.get("direction"),
             trade_data.get("instrument_type", "option"),
             trade_data.get("contract_multiplier", 100),
+            trade_data.get("quantity", 1),
             trade_data.get("option_type"),  # None for futures/stocks
             trade_data.get("entry_price"),
             trade_data.get("strike"),  # None for futures/stocks
@@ -767,8 +814,8 @@ class TradeRepository(BaseRepository):
                 - exit_option_price: Option price at exit
                 - exit_reason: Reason for exit (target, stop, eod, manual)
                 - underlying_pnl: P&L in underlying points
-                - option_pnl_pct: Option P&L percentage
-                - option_pnl_dollars: Option P&L in dollars
+                - pnl_pct: P&L percentage
+                - pnl_dollars: P&L in dollars
                 - And optional: exit_iv, exit_gamma, exit_order_id, max_drawdown_pct, closed_at
 
         Returns:
@@ -787,8 +834,8 @@ class TradeRepository(BaseRepository):
                 exit_gamma = $4,
                 exit_reason = $5,
                 underlying_pnl = $6,
-                option_pnl_pct = $7,
-                option_pnl_dollars = $8,
+                pnl_pct = $7,
+                pnl_dollars = $8,
                 exit_order_id = $9,
                 max_drawdown_pct = $10,
                 exit_quote_source = $11,
@@ -802,8 +849,8 @@ class TradeRepository(BaseRepository):
             exit_data.get("exit_gamma"),
             exit_data.get("exit_reason"),
             exit_data.get("underlying_pnl"),
-            exit_data.get("option_pnl_pct"),
-            exit_data.get("option_pnl_dollars"),
+            exit_data.get("pnl_pct"),
+            exit_data.get("pnl_dollars"),
             exit_data.get("exit_order_id"),
             exit_data.get("max_drawdown_pct"),
             exit_data.get("exit_quote_source"),  # JSONB with quote source metadata
@@ -828,8 +875,8 @@ class TradeRepository(BaseRepository):
         query = """
             SELECT t.*
             FROM trades t
-            JOIN trade_alert_confidences c ON t.trade_alert_confidence_id = c.id
-            WHERE c.alert_id = $1
+            JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
+            WHERE c.trade_alert_id = $1
             LIMIT 1
         """
         return await self.fetchrow(query, alert_id)
@@ -869,6 +916,36 @@ class TradeRepository(BaseRepository):
             trade_id: The trade UUID
         """
         await self.execute("UPDATE trades SET ema_reclaimed = TRUE WHERE id = $1", trade_id)
+
+    async def get_pending_limit_orders(self) -> List[dict]:
+        """
+        Get pending limit orders that should be cancelled at market close.
+
+        Returns only manual limit orders (approval_required = FALSE or NULL),
+        NOT pending orders that require approval (those persist until approved/rejected).
+
+        Returns:
+            List of pending trade dicts with id, direction, limit_price
+        """
+        return await self.fetch(
+            """
+            SELECT id, direction, limit_price FROM trades
+            WHERE status = 'pending'
+            AND (approval_required IS NULL OR approval_required = FALSE)
+            """
+        )
+
+    async def has_open_trades(self) -> bool:
+        """
+        Check if there are any open trades.
+
+        Used by announcement scheduler to determine if time decay warning is needed.
+
+        Returns:
+            True if at least one open trade exists
+        """
+        result = await self.fetchval("SELECT EXISTS(SELECT 1 FROM trades WHERE status = 'open')")
+        return result or False
 
     async def update_pending_trade_fields(self, trade_id: UUID, updates: dict) -> Optional[dict]:
         """

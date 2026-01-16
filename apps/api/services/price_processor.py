@@ -11,9 +11,10 @@ from typing import Optional
 
 import pytz
 
+from repositories import Repositories
 from utils.broadcaster import broadcast_price_update
 from utils.instruments import is_market_hours_for_ticker
-from utils.logger import log_debug, log_info, log_error
+from utils.logger import log_debug, log_error, log_info
 from utils.speech import process_and_broadcast_alert, select_icons, select_voice
 
 
@@ -70,17 +71,14 @@ async def process_price_update(
     # 2. Store to database
     if db_pool:
         try:
-            await db_pool.execute(
-                """
-                INSERT INTO underlying_prices (created_at, ticker, price, timeframe, source)
-                VALUES (NOW(), $1, $2, $3, $4)
-                """,
-                ticker,
-                price,
-                timeframe,
-                source,
+            repos = Repositories.create(db_pool)
+            stored = await repos.prices.insert_underlying_price(
+                ticker=ticker,
+                price=price,
+                source=source,
+                timeframe=timeframe,
             )
-            result["stored"] = True
+            result["stored"] = stored
         except Exception as e:
             log_error(f"Failed to store price to DB: {e}")
 

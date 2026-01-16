@@ -1159,3 +1159,184 @@ class TestEdgeCases:
         assert "action" in result_dict
         assert "alert_id" in result_dict
         assert "qualified_confidence" in result_dict
+
+
+# =============================================================================
+# Skip Reason Persistence Tests
+# =============================================================================
+
+
+class TestSkipReasonPersistence:
+    """Tests for persisting trade_skip_reason when qualified alerts are skipped."""
+
+    @pytest.mark.asyncio
+    async def test_set_trade_skip_reason_called_when_max_trades_reached(
+        self,
+        base_config,
+        mock_db_pool,
+        mock_alert_repo,
+        mock_qualifier,
+        sample_alert,
+        trading_time,
+    ):
+        """Should call set_trade_skip_reason when max trades skip a qualified alert."""
+        mock_trade_repo = AsyncMock()
+        mock_trade_repo.get_open_trades_by_ticker = AsyncMock(
+            return_value=[
+                {"id": uuid4(), "ticker": "SPX"},
+                {"id": uuid4(), "ticker": "SPX"},
+                {"id": uuid4(), "ticker": "SPX"},
+            ]
+        )
+
+        with (
+            patch(
+                "services.alert_processing.AlertRepository",
+                return_value=mock_alert_repo,
+            ),
+            patch(
+                "services.alert_processing.TradeRepository",
+                return_value=mock_trade_repo,
+            ),
+            patch(
+                "services.alert_processing.TradeAlertQualifier",
+                return_value=mock_qualifier,
+            ),
+        ):
+            service = TradeAlertProcessingService(mock_db_pool, base_config)
+        service.alert_repo = mock_alert_repo
+        service.trade_repo = mock_trade_repo
+        service.qualifier = mock_qualifier
+
+        with patch.object(service, "_now", return_value=trading_time):
+            with patch.object(service, "_current_time", return_value=time(10, 0)):
+                for p in create_patches(market_hours=True):
+                    p.start()
+                try:
+                    result = await service.process_trade_alert(sample_alert)
+                finally:
+                    patch.stopall()
+
+        assert result.action == "skip"
+        assert "max_trades" in result.reason
+
+        # Verify set_trade_skip_reason was called because confidence_id was set
+        mock_alert_repo.set_trade_skip_reason.assert_called_once()
+        call_args = mock_alert_repo.set_trade_skip_reason.call_args
+        assert "max_trades" in call_args[0][1]  # Skip reason contains max_trades
+
+    @pytest.mark.asyncio
+    async def test_set_trade_skip_reason_called_when_trading_disabled(
+        self,
+        mock_db_pool,
+        mock_alert_repo,
+        mock_trade_repo,
+        mock_qualifier,
+        sample_alert,
+        trading_time,
+    ):
+        """Should call set_trade_skip_reason when trading disabled skips a qualified alert."""
+        config = {
+            "enabled": False,  # Trading disabled
+            "timezone": "America/Los_Angeles",
+            "market_open": "06:30",
+            "market_close": "13:00",
+            "last_entry_time": "12:30",
+            "trade_alert_qualification": {"min_confidence": 0},
+        }
+
+        with (
+            patch(
+                "services.alert_processing.AlertRepository",
+                return_value=mock_alert_repo,
+            ),
+            patch(
+                "services.alert_processing.TradeRepository",
+                return_value=mock_trade_repo,
+            ),
+            patch(
+                "services.alert_processing.TradeAlertQualifier",
+                return_value=mock_qualifier,
+            ),
+        ):
+            service = TradeAlertProcessingService(mock_db_pool, config)
+        service.alert_repo = mock_alert_repo
+        service.trade_repo = mock_trade_repo
+        service.qualifier = mock_qualifier
+
+        with patch.object(service, "_now", return_value=trading_time):
+            with patch.object(service, "_current_time", return_value=time(10, 0)):
+                for p in create_patches(market_hours=True):
+                    p.start()
+                try:
+                    result = await service.process_trade_alert(sample_alert)
+                finally:
+                    patch.stopall()
+
+        assert result.action == "skip"
+        assert result.reason == "trading_disabled"
+
+        # Verify set_trade_skip_reason was called
+        mock_alert_repo.set_trade_skip_reason.assert_called_once()
+        call_args = mock_alert_repo.set_trade_skip_reason.call_args
+        assert call_args[0][1] == "trading_disabled"
+
+    @pytest.mark.asyncio
+    async def test_set_trade_skip_reason_not_called_when_no_confidence_id(
+        self,
+        mock_db_pool,
+        mock_alert_repo,
+        mock_trade_repo,
+        mock_qualifier,
+        trading_time,
+    ):
+        """Should NOT call set_trade_skip_reason when confidence_id is None (no qualification)."""
+        config = {
+            "enabled": False,  # Trading disabled
+            "timezone": "America/Los_Angeles",
+            "market_open": "06:30",
+            "market_close": "13:00",
+            "last_entry_time": "12:30",
+            "trade_alert_qualification": {"min_confidence": 0},
+        }
+
+        # Alert with confidence 0 - won't create a qualification record
+        alert_no_confidence = {
+            "ticker": "SPX",
+            "direction": "bullish",
+            "confidence": 0,  # No confidence = no qualification
+            "price": 6000.0,
+        }
+
+        with (
+            patch(
+                "services.alert_processing.AlertRepository",
+                return_value=mock_alert_repo,
+            ),
+            patch(
+                "services.alert_processing.TradeRepository",
+                return_value=mock_trade_repo,
+            ),
+            patch(
+                "services.alert_processing.TradeAlertQualifier",
+                return_value=mock_qualifier,
+            ),
+        ):
+            service = TradeAlertProcessingService(mock_db_pool, config)
+        service.alert_repo = mock_alert_repo
+        service.trade_repo = mock_trade_repo
+        service.qualifier = mock_qualifier
+
+        with patch.object(service, "_now", return_value=trading_time):
+            with patch.object(service, "_current_time", return_value=time(10, 0)):
+                for p in create_patches(market_hours=True):
+                    p.start()
+                try:
+                    result = await service.process_trade_alert(alert_no_confidence)
+                finally:
+                    patch.stopall()
+
+        assert result.action == "skip"
+
+        # Verify set_trade_skip_reason was NOT called (no qualification to update)
+        mock_alert_repo.set_trade_skip_reason.assert_not_called()

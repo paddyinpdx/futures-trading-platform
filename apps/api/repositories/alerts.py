@@ -59,19 +59,24 @@ class AlertRepository(BaseRepository):
                 a.price,
                 a.tv_alert_message,
                 a.icons,
-                a.traded,
-                c.id as trade_alert_confidence_id,
+                c.id as trade_alert_qualification_id,
                 c.raw_score,
                 c.qualified_score,
                 c.qualification_details,
                 c.qualification_trace,
+                c.trade_skip_reason,
                 EXISTS (
                     SELECT 1 FROM trades t2
-                    JOIN trade_alert_confidences c2 ON t2.trade_alert_confidence_id = c2.id
-                    WHERE c2.alert_id = a.id AND t2.status = 'pending' AND t2.approval_required = true
-                ) as trade_approval_required
+                    JOIN trade_alert_qualifications c2 ON t2.trade_alert_qualification_id = c2.id
+                    WHERE c2.trade_alert_id = a.id AND t2.status = 'pending' AND t2.approval_required = true
+                ) as trade_approval_required,
+                EXISTS (
+                    SELECT 1 FROM trades t3
+                    JOIN trade_alert_qualifications c3 ON t3.trade_alert_qualification_id = c3.id
+                    WHERE c3.trade_alert_id = a.id AND t3.status != 'pending'
+                ) as traded
             FROM trade_alerts a
-            LEFT JOIN trade_alert_confidences c ON c.alert_id = a.id
+            LEFT JOIN trade_alert_qualifications c ON c.trade_alert_id = a.id AND c.backtest_run_id IS NULL
             {where_clause}
             ORDER BY a.id, c.created_at ASC NULLS LAST
         """
@@ -132,26 +137,6 @@ class AlertRepository(BaseRepository):
         params.extend([limit, offset])
         return await self.fetch(query, *params)
 
-    async def get_indicator_versions(self, source: str = "REV") -> List[dict]:
-        """
-        Get alert counts by source.
-
-        Args:
-            source: Alert source to filter by
-
-        Returns:
-            List with source and count
-        """
-        query = """
-            SELECT
-                source,
-                COUNT(*) as count
-            FROM trade_alerts
-            WHERE source = $1
-            GROUP BY source
-        """
-        return await self.fetch(query, source)
-
     async def get_skipped_alerts(self, limit: int = 100, offset: int = 0) -> List[dict]:
         """
         Get trade alerts that were skipped by qualification.
@@ -175,14 +160,15 @@ class AlertRepository(BaseRepository):
                 a.tv_alert_message,
                 a.direction,
                 a.price,
-                c.id as trade_alert_confidence_id,
+                c.id as trade_alert_qualification_id,
                 c.raw_score,
                 c.qualified_score,
                 c.qualification_details,
                 c.created_at as qualification_timestamp
             FROM trade_alerts a
-            INNER JOIN trade_alert_confidences c ON c.alert_id = a.id
+            INNER JOIN trade_alert_qualifications c ON c.trade_alert_id = a.id
             WHERE c.qualification_details->>'action' = 'skip'
+              AND c.backtest_run_id IS NULL
             ORDER BY a.created_at DESC
             LIMIT $1 OFFSET $2
         """
@@ -208,28 +194,19 @@ class AlertRepository(BaseRepository):
                 a.price,
                 a.tv_alert_message,
                 a.icons,
-                a.traded,
-                c.id as trade_alert_confidence_id,
+                c.id as trade_alert_qualification_id,
                 c.raw_score as confidence,
-                c.qualified_score
+                c.qualified_score,
+                EXISTS (
+                    SELECT 1 FROM trades t
+                    JOIN trade_alert_qualifications c2 ON t.trade_alert_qualification_id = c2.id
+                    WHERE c2.trade_alert_id = a.id AND t.status != 'pending'
+                ) as traded
             FROM trade_alerts a
-            LEFT JOIN trade_alert_confidences c ON c.alert_id = a.id
+            LEFT JOIN trade_alert_qualifications c ON c.trade_alert_id = a.id AND c.backtest_run_id IS NULL
             WHERE a.id = $1
         """
         return await self.fetchrow(query, alert_id)
-
-    async def mark_alert_traded(self, alert_id: UUID) -> bool:
-        """
-        Mark an alert as having triggered a trade.
-
-        Args:
-            alert_id: The alert ID to mark
-
-        Returns:
-            True if alert was found and updated
-        """
-        result = await self.execute("UPDATE trade_alerts SET traded = TRUE WHERE id = $1", alert_id)
-        return result == "UPDATE 1"
 
     # =========================================================================
     # Storage Methods (moved from TradeManager)
@@ -239,7 +216,7 @@ class AlertRepository(BaseRepository):
         """
         Store trade alert (actionable signal) with deduplication.
 
-        Note: The confidence value is stored in trade_alert_confidences.raw_score,
+        Note: The confidence value is stored in trade_alert_qualifications.raw_score,
         not in this table. This method only stores the alert metadata.
 
         Args:
@@ -375,20 +352,27 @@ class AlertRepository(BaseRepository):
         )
         return row["id"]
 
-    async def store_confidence(self, alert_id: UUID, raw_score: int, qualification_result) -> UUID:
+    async def store_qualification(
+        self,
+        alert_id: UUID,
+        raw_score: int,
+        qualification_result,
+        backtest_run_id: Optional[UUID] = None,
+    ) -> UUID:
         """
-        Store or update confidence record with raw and qualified scores.
+        Store or update qualification record with raw and qualified scores.
 
-        Uses UPSERT to update existing confidence if one exists for the alert.
-        This prevents duplicate confidence records during reprocessing.
+        Uses UPSERT to update existing qualification if one exists for the alert+run combo.
+        This prevents duplicate records during reprocessing.
 
         Args:
             alert_id: Alert UUID
             raw_score: Original confidence from indicator
             qualification_result: TradeAlertQualificationResult object
+            backtest_run_id: Optional backtest run ID (None for live trading)
 
         Returns:
-            UUID of confidence record (created or updated)
+            UUID of qualification record (created or updated)
         """
         import json
 
@@ -416,9 +400,9 @@ class AlertRepository(BaseRepository):
 
         row = await self.fetchrow(
             """
-            INSERT INTO trade_alert_confidences (alert_id, raw_score, qualified_score, qualification_details, qualification_trace)
-            VALUES ($1, $2, $3, $4, $5)
-            ON CONFLICT (alert_id) DO UPDATE SET
+            INSERT INTO trade_alert_qualifications (trade_alert_id, raw_score, qualified_score, qualification_details, qualification_trace, backtest_run_id)
+            VALUES ($1, $2, $3, $4, $5, $6)
+            ON CONFLICT (trade_alert_id, COALESCE(backtest_run_id, '00000000-0000-0000-0000-000000000000'::uuid)) DO UPDATE SET
                 raw_score = EXCLUDED.raw_score,
                 qualified_score = EXCLUDED.qualified_score,
                 qualification_details = EXCLUDED.qualification_details,
@@ -431,24 +415,43 @@ class AlertRepository(BaseRepository):
             qualified_score,
             json.dumps(details),
             json.dumps(qualification_trace) if qualification_trace else None,
+            backtest_run_id,
         )
 
         return row["id"]
 
-    async def get_confidence_score(self, confidence_id: UUID) -> Optional[int]:
+    # Keep old method name as alias for backward compatibility during transition
+    async def store_confidence(
+        self,
+        alert_id: UUID,
+        raw_score: int,
+        qualification_result,
+        backtest_run_id: Optional[UUID] = None,
+    ) -> UUID:
+        """Alias for store_qualification for backward compatibility."""
+        return await self.store_qualification(
+            alert_id, raw_score, qualification_result, backtest_run_id
+        )
+
+    async def get_qualification_score(self, qualification_id: UUID) -> Optional[int]:
         """
-        Get the qualified score from a confidence record.
+        Get the qualified score from a qualification record.
 
         Args:
-            confidence_id: Confidence record UUID
+            qualification_id: Qualification record UUID
 
         Returns:
             Qualified score or None if not found
         """
         row = await self.fetchrow(
-            "SELECT qualified_score FROM trade_alert_confidences WHERE id = $1", confidence_id
+            "SELECT qualified_score FROM trade_alert_qualifications WHERE id = $1", qualification_id
         )
         return row["qualified_score"] if row else None
+
+    # Keep old method name as alias for backward compatibility
+    async def get_confidence_score(self, confidence_id: UUID) -> Optional[int]:
+        """Alias for get_qualification_score for backward compatibility."""
+        return await self.get_qualification_score(confidence_id)
 
     async def store_level(
         self,
@@ -657,47 +660,197 @@ class AlertRepository(BaseRepository):
 
         return [dict(g) for g in filled_gaps]
 
-    async def get_confidence_with_alert(self, alert_id: UUID) -> Optional[dict]:
+    async def get_qualification_with_alert(
+        self, alert_id: UUID, backtest_run_id: Optional[UUID] = None
+    ) -> Optional[dict]:
         """
-        Get confidence record with associated alert data.
+        Get qualification record with associated alert data.
 
         Args:
             alert_id: UUID of the trade alert
+            backtest_run_id: Optional backtest run ID (None for live trading)
 
         Returns:
-            Dict with confidence and alert fields, or None if not found
+            Dict with qualification and alert fields, or None if not found
         """
-        row = await self.fetchrow(
-            """
-            SELECT
-                c.*,
-                a.ticker,
-                a.direction,
-                a.tv_alert_message,
-                a.price,
-                a.created_at
-            FROM trade_alert_confidences c
-            JOIN trade_alerts a ON c.alert_id = a.id
-            WHERE a.id = $1
-            """,
-            alert_id,
-        )
+        if backtest_run_id:
+            row = await self.fetchrow(
+                """
+                SELECT
+                    c.*,
+                    a.ticker,
+                    a.direction,
+                    a.tv_alert_message,
+                    a.price,
+                    a.created_at
+                FROM trade_alert_qualifications c
+                JOIN trade_alerts a ON c.trade_alert_id = a.id
+                WHERE a.id = $1 AND c.backtest_run_id = $2
+                """,
+                alert_id,
+                backtest_run_id,
+            )
+        else:
+            row = await self.fetchrow(
+                """
+                SELECT
+                    c.*,
+                    a.ticker,
+                    a.direction,
+                    a.tv_alert_message,
+                    a.price,
+                    a.created_at
+                FROM trade_alert_qualifications c
+                JOIN trade_alerts a ON c.trade_alert_id = a.id
+                WHERE a.id = $1 AND c.backtest_run_id IS NULL
+                """,
+                alert_id,
+            )
         return dict(row) if row else None
 
-    async def update_qualification_trace(self, alert_id: UUID, trace: str) -> None:
+    # Keep old method name as alias for backward compatibility
+    async def get_confidence_with_alert(self, alert_id: UUID) -> Optional[dict]:
+        """Alias for get_qualification_with_alert for backward compatibility."""
+        return await self.get_qualification_with_alert(alert_id)
+
+    async def update_qualification_trace(
+        self, alert_id: UUID, trace: str, backtest_run_id: Optional[UUID] = None
+    ) -> None:
         """
-        Update the qualification trace for an alert's confidence record.
+        Update the qualification trace for an alert's qualification record.
 
         Args:
             alert_id: UUID of the trade alert
             trace: JSON string of the qualification trace
+            backtest_run_id: Optional backtest run ID (None for live trading)
         """
+        if backtest_run_id:
+            await self.execute(
+                """
+                UPDATE trade_alert_qualifications
+                SET qualification_trace = $1
+                WHERE trade_alert_id = $2 AND backtest_run_id = $3
+                """,
+                trace,
+                alert_id,
+                backtest_run_id,
+            )
+        else:
+            await self.execute(
+                """
+                UPDATE trade_alert_qualifications
+                SET qualification_trace = $1
+                WHERE trade_alert_id = $2 AND backtest_run_id IS NULL
+                """,
+                trace,
+                alert_id,
+            )
+
+    async def set_trade_skip_reason(
+        self, alert_id: UUID, skip_reason: str, backtest_run_id: Optional[UUID] = None
+    ) -> None:
+        """
+        Set the trade_skip_reason for a qualified alert that was blocked from trading.
+
+        Args:
+            alert_id: UUID of the trade alert
+            skip_reason: Reason why the qualified alert didn't trade (e.g., "max_trades_3_reached")
+            backtest_run_id: Optional backtest run ID (None for live trading)
+        """
+        if backtest_run_id:
+            await self.execute(
+                """
+                UPDATE trade_alert_qualifications
+                SET trade_skip_reason = $1
+                WHERE trade_alert_id = $2 AND backtest_run_id = $3
+                """,
+                skip_reason,
+                alert_id,
+                backtest_run_id,
+            )
+        else:
+            await self.execute(
+                """
+                UPDATE trade_alert_qualifications
+                SET trade_skip_reason = $1
+                WHERE trade_alert_id = $2 AND backtest_run_id IS NULL
+                """,
+                skip_reason,
+                alert_id,
+            )
+
+    async def delete_trade_alerts_by_source(
+        self,
+        sources: list[str],
+        min_ts,
+        max_ts,
+    ) -> int:
+        """
+        Delete trade alerts for the given sources within the date range.
+        Handles foreign key constraints by deleting related trades and qualifications first.
+
+        Args:
+            sources: List of source prefixes (e.g., ['REV', 'MAC'])
+            min_ts: Start of date range
+            max_ts: End of date range
+
+        Returns:
+            Number of trade alerts deleted
+        """
+        if not sources:
+            return 0
+
+        # Extend max_ts to end of day to capture all records
+        max_ts_end_of_day = max_ts.replace(hour=23, minute=59, second=59, microsecond=999999)
+
+        # First delete trades that reference qualifications for these alerts
         await self.execute(
             """
-            UPDATE trade_alert_confidences
-            SET qualification_trace = $1
-            WHERE alert_id = $2
+            DELETE FROM trades WHERE trade_alert_qualification_id IN (
+                SELECT taq.id FROM trade_alert_qualifications taq
+                JOIN trade_alerts ta ON taq.trade_alert_id = ta.id
+                WHERE ta.source = ANY($1)
+                AND ta.created_at >= $2
+                AND ta.created_at <= $3
+            )
             """,
-            trace,
-            alert_id,
+            sources,
+            min_ts,
+            max_ts_end_of_day,
         )
+
+        # Then delete the qualifications
+        await self.execute(
+            """
+            DELETE FROM trade_alert_qualifications WHERE trade_alert_id IN (
+                SELECT id FROM trade_alerts
+                WHERE source = ANY($1)
+                AND created_at >= $2
+                AND created_at <= $3
+            )
+            """,
+            sources,
+            min_ts,
+            max_ts_end_of_day,
+        )
+
+        # Finally delete the alerts
+        result = await self.execute(
+            """
+            DELETE FROM trade_alerts
+            WHERE source = ANY($1)
+            AND created_at >= $2
+            AND created_at <= $3
+            """,
+            sources,
+            min_ts,
+            max_ts_end_of_day,
+        )
+
+        # Parse "DELETE N" result to get count
+        if result and result.startswith("DELETE"):
+            try:
+                return int(result.split()[1])
+            except (IndexError, ValueError):
+                return 0
+        return 0

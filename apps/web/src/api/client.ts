@@ -1,4 +1,4 @@
-import type { Position, PositionsPnL, Trade, Alert, Level, Condition, SystemStatus, DailyReport, SimulationStatus, TradingProfile, TradingProfileCreate, TradingProfileUpdate, TradingProfileDuplicate, ProfileType, ActiveProfiles, BacktestRun, BacktestRunListResponse, BacktestRequest, PreflightResponse } from './types'
+import type { Position, PositionsPnL, Trade, Alert, Level, Condition, SystemStatus, TradingProfile, TradingProfileCreate, TradingProfileUpdate, TradingProfileDuplicate, BacktestRun, BacktestRunListResponse, BacktestRequest, PreflightResponse } from './types'
 import { toast } from 'sonner'
 
 class KeryxAPI {
@@ -300,11 +300,6 @@ class KeryxAPI {
     return response.items
   }
 
-  async getIndicatorVersions(source = 'reversals'): Promise<Array<{ indicator_version: string; indicator_settings: string; count: number }>> {
-    const response = await this.request<{ items: Array<{ indicator_version: string; indicator_settings: string; count: number }>, count: number }>(`/alerts/indicator-versions?source=${source}`)
-    return response.items
-  }
-
   // Levels
   async getLevels(ticker = 'SPX', date?: string): Promise<Level[]> {
     let path = `/levels/current?ticker=${ticker}`
@@ -341,64 +336,12 @@ class KeryxAPI {
     return this.request('/conditions/criteria')
   }
 
-  // Reports
-  async getReports(limit = 30, offset = 0): Promise<Array<{ report_date: string; total_trades: number; win_rate: number; total_pnl_dollars: number }>> {
-    const response = await this.request<{ items: Array<{ report_date: string; total_trades: number; win_rate: number; total_pnl_dollars: number }>, count: number }>(`/reports?limit=${limit}&offset=${offset}`)
-    return response.items
-  }
-
-  async getReport(date?: string): Promise<DailyReport> {
-    const path = date ? `/reports/daily?report_date=${date}` : '/reports/daily'
-    return this.request(path)
-  }
-
-  async triggerEOD(): Promise<DailyReport> {
-    return this.request('/reports/eod', { method: 'POST' })
-  }
-
   // Backtest
   async runBacktest(config: any): Promise<any> {
     return this.request('/backtest', {
       method: 'POST',
       body: JSON.stringify(config),
     })
-  }
-
-  // Replay
-  async startReplay(params: { start_time: string; end_time: string; speed?: number }): Promise<{ session_id: string }> {
-    const result = await this.request<{ session_id: string }>('/simulation/start', {
-      method: 'POST',
-      body: JSON.stringify(params),
-    }, true)
-    toast.success('Replay started')
-    return result
-  }
-
-  async pauseReplay(): Promise<void> {
-    await this.request('/simulation/pause', { method: 'PATCH' }, true)
-    toast.success('Replay paused')
-  }
-
-  async resumeReplay(): Promise<void> {
-    await this.request('/simulation/resume', { method: 'PATCH' }, true)
-    toast.success('Replay resumed')
-  }
-
-  async stopReplay(): Promise<void> {
-    await this.request('/simulation/stop', { method: 'PATCH' }, true)
-    toast.success('Replay stopped')
-  }
-
-  async setReplaySpeed(speed: number): Promise<void> {
-    await this.request('/simulation/speed', {
-      method: 'PATCH',
-      body: JSON.stringify({ speed }),
-    }, true)
-    toast.success(`Replay speed: ${speed}x`)
-  }
-
-  async getSimulationStatus(): Promise<SimulationStatus> {
-    return this.request('/simulation/status')
   }
 
   async checkMissingData(startDate: string, endDate: string, ticker = 'SPX'): Promise<any> {
@@ -498,24 +441,6 @@ class KeryxAPI {
     return result
   }
 
-  async getAllActiveProfiles(): Promise<ActiveProfiles> {
-    return this.request('/trading-profiles/active/all')
-  }
-
-  async getProfilesByType(profileType: ProfileType): Promise<{ profiles: TradingProfile[]; total: number }> {
-    return this.request(`/trading-profiles/by-type/${profileType}`)
-  }
-
-  async activateProfileForType(name: string, profileType: ProfileType): Promise<TradingProfile> {
-    const result = await this.request<TradingProfile>(
-      `/trading-profiles/${encodeURIComponent(name)}/activate/${profileType}`,
-      { method: 'POST' },
-      true
-    )
-    toast.success(`Profile "${name}" activated for ${profileType} trades`)
-    return result
-  }
-
   // Backtest Runs
   async getBacktestRuns(limit = 50, offset = 0, status?: string): Promise<BacktestRunListResponse> {
     let path = `/backtest/runs?limit=${limit}&offset=${offset}`
@@ -590,7 +515,7 @@ class KeryxAPI {
 
     if (!response.ok) {
       const error = await response.json()
-      throw new Error(error.detail || `HTTP ${response.status}`)
+      throw new Error(error.message || error.detail || `HTTP ${response.status}`)
     }
 
     return response.json()
@@ -620,7 +545,7 @@ class KeryxAPI {
 
     if (!response.ok) {
       const error = await response.json()
-      throw new Error(error.detail || `HTTP ${response.status}`)
+      throw new Error(error.message || error.detail || `HTTP ${response.status}`)
     }
 
     return response.json()

@@ -148,12 +148,15 @@ export function QualificationTable({ trace, isOpen, onClose, ticker }: Qualifica
                   Result:{' '}
                   <span
                     className={cn(
-                      trace.result.action === 'trade'
+                      trace.result.action === 'trade' || trace.result.action === 'qualified'
                         ? 'text-green-600 dark:text-green-400'
                         : 'text-red-600 dark:text-red-400'
                     )}
                   >
-                    {trace.result.action.toUpperCase()}
+                    {/* Display consistent terminology regardless of old/new format */}
+                    {trace.result.action === 'trade' ? 'QUALIFIED' :
+                     trace.result.action === 'skip' ? 'DISQUALIFIED' :
+                     trace.result.action.toUpperCase()}
                   </span>
                 </td>
                 <td className="py-2 px-3"></td>

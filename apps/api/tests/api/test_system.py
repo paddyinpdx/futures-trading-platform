@@ -24,54 +24,6 @@ class TestSystemAPI:
         assert "connected_clients" in data
 
 
-class TestReportsAPI:
-    """Tests for reports endpoints."""
-
-    @pytest.mark.asyncio
-    async def test_get_available_reports(self, client):
-        """GET reports - list of report dates
-
-        REQUIRES: Seed data with closed trades.
-        """
-        response = await client.get("reports")
-
-        assert response.status_code == 200
-        data = response.json()
-
-        assert "items" in data
-        assert isinstance(data["items"], list)
-
-        # MUST have reports from seed data
-        assert len(data["items"]) > 0, "No reports - seed data must have closed trades"
-
-        # Validate structure
-        report = data["items"][0]
-        assert "report_date" in report, "Report missing 'report_date'"
-        assert "total_trades" in report, "Report missing 'total_trades'"
-        assert "win_rate" in report, "Report missing 'win_rate'"
-        assert "total_pnl_dollars" in report, "Report missing 'total_pnl_dollars'"
-
-    @pytest.mark.asyncio
-    async def test_get_daily_report_no_date(self, client):
-        """GET reports/daily - today's report"""
-        response = await client.get("reports/daily")
-
-        assert response.status_code == 200
-        data = response.json()
-
-        # Should return report data
-        assert isinstance(data, dict)
-
-    @pytest.mark.asyncio
-    async def test_get_daily_report_with_date(self, client):
-        """GET reports/daily?report_date=YYYY-MM-DD"""
-        response = await client.get("reports/daily", params={"report_date": "2025-01-02"})
-
-        assert response.status_code == 200
-        data = response.json()
-        assert isinstance(data, dict)
-
-
 class TestAccountsAPI:
     """Tests for accounts endpoints."""
 
@@ -118,21 +70,6 @@ class TestOptionsAPI:
         else:
             assert data["error"] == "quote_error"
             assert data["code"] == "QUOTE_NOT_AVAILABLE"
-
-
-class TestSimulationAPI:
-    """Tests for simulation endpoints."""
-
-    @pytest.mark.asyncio
-    async def test_get_simulation_status(self, client):
-        """GET simulation/status - replay status"""
-        response = await client.get("simulation/status")
-
-        assert response.status_code == 200
-        data = response.json()
-
-        assert "active" in data
-        assert "replay_mode" in data
 
 
 class TestBacktestAPI:

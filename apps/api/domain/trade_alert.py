@@ -33,13 +33,16 @@ class TradeAlert:
 
     # Optional fields
     icons: Optional[str] = None
-    traded: bool = False
 
-    # Joined confidence data (optional, from trade_alert_confidences)
+    # Joined qualification data (optional, from trade_alert_qualifications)
     raw_score: Optional[int] = None
     qualified_score: Optional[int] = None
     qualification_tags: Optional[str] = None
-    confidence_id: Optional[UUID] = None
+    qualification_id: Optional[UUID] = None
+    trade_skip_reason: Optional[str] = None
+
+    # Computed field (derived from existence of trade)
+    traded: bool = False
 
     # =========================================================================
     # State Properties
@@ -108,7 +111,7 @@ class TradeAlert:
         """
         Create a TradeAlert from a database row dict.
 
-        Handles type conversions and optional confidence join data.
+        Handles type conversions and optional qualification join data.
         """
         return cls(
             id=data["id"],
@@ -119,11 +122,14 @@ class TradeAlert:
             price=Decimal(str(data["price"])),
             tv_alert_message=data["tv_alert_message"],
             icons=data.get("icons"),
-            traded=data.get("traded", False),
             raw_score=data.get("raw_score"),
             qualified_score=data.get("qualified_score"),
             qualification_tags=data.get("tags"),
-            confidence_id=data.get("confidence_id"),
+            # Support both old and new field names during transition
+            qualification_id=data.get("trade_alert_qualification_id")
+            or data.get("qualification_id"),
+            trade_skip_reason=data.get("trade_skip_reason"),
+            traded=data.get("traded", False),
         )
 
     def to_dict(self) -> dict:
@@ -138,9 +144,10 @@ class TradeAlert:
             "tv_alert_message": self.tv_alert_message,
             "icons": self.icons,
             "traded": self.traded,
+            "trade_skip_reason": self.trade_skip_reason,
         }
 
-        # Include confidence data if available
+        # Include qualification data if available
         if self.has_confidence:
             result["raw_score"] = self.raw_score
             result["qualified_score"] = self.qualified_score

@@ -48,21 +48,43 @@ def strip_psql_commands(sql: str) -> str:
     return "\n".join(filtered_lines)
 
 
-def load_schema_sql():
-    """Load schema.sql which represents the current database schema.
+def load_init_sql():
+    """Load init.sql which is the base schema.
 
-    schema.sql is auto-generated from production after migrations are applied,
-    so it always reflects the current state. This is simpler than trying to
-    replay init.sql + migrations, which has ordering dependencies.
+    init.sql is periodically reset to match schema.sql (current production state).
+    Migrations in db/migrations/ are applied on top of init.sql.
     """
     db_path = get_db_path()
-    schema_sql_path = db_path / "schema.sql"
+    init_sql_path = db_path / "init.sql"
 
-    if not schema_sql_path.exists():
-        raise FileNotFoundError(f"schema.sql not found at {schema_sql_path}")
+    if not init_sql_path.exists():
+        raise FileNotFoundError(f"init.sql not found at {init_sql_path}")
 
-    with open(schema_sql_path, "r") as f:
+    with open(init_sql_path, "r") as f:
         return strip_psql_commands(f.read())
+
+
+def load_migrations():
+    """Load migration files from db/migrations/ in sorted order.
+
+    Returns a list of (filename, sql_content) tuples.
+    Skips archived migrations in subdirectories.
+    """
+    db_path = get_db_path()
+    migrations_path = db_path / "migrations"
+
+    if not migrations_path.exists():
+        return []
+
+    migrations = []
+    # Only get .sql files directly in migrations/, not in subdirectories
+    for migration_file in sorted(migrations_path.glob("*.sql")):
+        if migration_file.is_file():
+            with open(migration_file, "r") as f:
+                sql = strip_psql_commands(f.read())
+                migrations.append((migration_file.name, sql))
+
+    return migrations
 
 
 def load_seed_data_sql():
@@ -84,6 +106,9 @@ def load_seed_data_sql():
 def init_database_sync(host, port, user, password, database):
     """Initialize the database schema synchronously.
 
+    Loads init.sql first, then applies all migrations from db/migrations/.
+    This mirrors production: same migration path, same final schema.
+
     Note: Seed data is NOT loaded for unit tests. Unit tests create their own
     isolated data using transactions that roll back after each test.
 
@@ -96,9 +121,14 @@ def init_database_sync(host, port, user, password, database):
     conn.autocommit = True
     cursor = conn.cursor()
 
-    # Load and execute schema only (no seed data for unit tests)
-    schema_sql = load_schema_sql()
-    cursor.execute(schema_sql)
+    # Load and execute init.sql (base schema)
+    init_sql = load_init_sql()
+    cursor.execute(init_sql)
+
+    # Apply migrations in order
+    migrations = load_migrations()
+    for _filename, sql in migrations:
+        cursor.execute(sql)
 
     cursor.close()
     conn.close()

@@ -38,7 +38,7 @@ from core.pnl_calculator import calculate_pnl_pct
 from schemas.trading_profiles import ExitSettings
 from core.historical_time_context import HistoricalTimeContext
 from options.types import OptionQuote
-from repositories.trades import TradeRepository
+from repositories import Repositories
 from services.option_pricing import OptionPricingService
 from utils.logger import log_debug, log_info
 
@@ -107,8 +107,9 @@ class TradeMonitoringService:
         self.tz = pytz.timezone(config.get("timezone", "America/Los_Angeles"))
         self.schwab_clients = schwab_clients or {}
 
-        # Initialize repositories and services
-        self.trade_repo = TradeRepository(db_pool)
+        # Initialize repositories container and services
+        self.repos = Repositories.create(db_pool)
+        self.trade_repo = self.repos.trades
         self.pricing_service = OptionPricingService(db_pool, schwab_clients)
 
         # Parse times
@@ -370,8 +371,17 @@ class TradeMonitoringService:
                 strike = None
                 quote = None  # No option quote for futures
 
-            # Calculate P&L
-            pnl_pct = calculate_pnl_pct(entry_option_price, current_option_price)
+            # Calculate P&L (for futures, need to account for direction)
+            if instrument_type != "option":
+                # Futures: direction matters for P&L
+                direction = trade.get("direction", "bullish")
+                if direction in ("bullish", "long"):
+                    pnl_pct = (current_option_price - entry_option_price) / entry_option_price * 100
+                else:  # bearish/short
+                    pnl_pct = (entry_option_price - current_option_price) / entry_option_price * 100
+            else:
+                # Options: just use price change (option going up is always good)
+                pnl_pct = calculate_pnl_pct(entry_option_price, current_option_price)
 
             # Track peak P&L
             if pnl_pct > peak_pnl:
@@ -442,7 +452,7 @@ class TradeMonitoringService:
                         exit_settings=exit_settings,
                         current_prices=current_prices,
                         entry_price=entry_price_for_conditions,
-                        db_pool=self.db,
+                        repos=self.repos,
                         breakeven_triggered=breakeven_triggered,
                         is_candle_close=is_candle_close,
                         as_of_time=simulation_timestamp,
@@ -748,16 +758,16 @@ class TradeMonitoringService:
                 )
 
                 # Get alert_id from confidence record if available
-                confidence_id = pending.get("trade_alert_confidence_id")
+                confidence_id = pending.get("trade_alert_qualification_id")
                 alert_id = None
                 if confidence_id:
                     async with self.db.acquire() as conn:
                         row = await conn.fetchrow(
-                            "SELECT alert_id FROM trade_alert_confidences WHERE id = $1",
+                            "SELECT trade_alert_id FROM trade_alert_qualifications WHERE id = $1",
                             confidence_id,
                         )
                         if row:
-                            alert_id = row["alert_id"]
+                            alert_id = row["trade_alert_id"]
 
                 decisions.append(
                     PendingTradeDecision(

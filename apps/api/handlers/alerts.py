@@ -408,11 +408,14 @@ async def handle_trade_alert(
 
     # Extract ticker early for RTH validation
     # Strip "!" from ticker for consistent storage
-    ticker = (parsed.get("ticker") or "SPX").replace("!", "")
+    parsed_ticker = parsed.get("ticker")
+    ticker = (parsed_ticker or "SPX").replace("!", "")
 
     # Validate SPX alerts are within regular trading hours BEFORE TTS
     # This raises RTHValidationError for SPX alerts outside 6:30 AM - 1:00 PM PT
-    validate_spx_rth(ticker, parsed.get("timestamp"))
+    # Only validate if ticker was explicitly parsed from the message (not defaulted)
+    if parsed_ticker:
+        validate_spx_rth(ticker, parsed.get("timestamp"))
 
     # Get voice from payload if available (only for dict payloads)
     requested_voice = None

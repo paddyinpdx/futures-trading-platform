@@ -1,0 +1,269 @@
+@startuml backtest-sequence
+!theme plain
+skinparam backgroundColor white
+skinparam sequenceArrowThickness 1.5
+skinparam sequenceParticipantBorderThickness 1
+skinparam sequenceLifeLineBorderThickness 1
+skinparam responseMessageBelowArrow true
+skinparam maxMessageSize 200
+
+title Backtest Run Sequence Diagram\nTrade Alert Qualification & Trade Management
+
+' Define participants in logical order
+participant "Frontend\n(Backtest.tsx)" as FE
+participant "BacktestRouter\n(routers/backtest.py)" as Router
+participant "Backtester\n(core/backtester.py)" as BT
+database "PostgreSQL" as DB
+participant "HistoricalTimeContext\n(core/historical_time_context.py)" as HTC
+participant "TradeManager\n(core/trade_manager.py)" as TM
+participant "AlertProcessingService\n(services/alert_processing.py)" as APS
+participant "TradeAlertQualifier\n(core/trade_alert_qualifier.py)" as TAQ
+participant "TradeMonitoringService\n(services/trade_monitoring.py)" as TMS
+participant "ProfileConfigService\n(services/profile_config.py)" as PCS
+
+' ============================================================================
+' PHASE 1: INITIALIZATION
+' ============================================================================
+autonumber
+== Phase 1: Initialization ==
+
+FE -> Router: POST /backtest\n{date, profile_name, ticker, ...}
+activate Router
+
+Router -> Router: _build_run_config()\nextract profile settings
+Router -> DB: SELECT profile by name
+DB --> Router: profile config (position, qualification, management)
+
+Router -> Router: _build_legacy_params()\nresolve ticker from profile.position
+note right
+  **Ticker Resolution**
+  position.ticker (from profile)
+  takes priority over request.ticker
+end note
+
+Router -> DB: INSERT backtest_runs\n(config_snapshot, dates, profile)
+DB --> Router: run_id
+
+Router -> BT: run_single_day(params, db, engine)
+activate BT
+
+' ============================================================================
+' PHASE 2: LOAD HISTORICAL CONTEXT
+' ============================================================================
+== Phase 2: Load Historical Context ==
+
+BT -> BT: Determine instrument mapping\ntrade_ticker = params["ticker"]\nsignal_ticker = get_signal_ticker()
+note right
+  **Instrument Mapping**
+  trade_ticker: what we trade (MES1)
+  signal_ticker: where alerts come from (SPX)
+  price_ticker: for price data (SPX family leader)
+end note
+
+BT -> HTC: load_historical_context(date, ticker, price_ticker)
+activate HTC
+HTC -> DB: SELECT prices WHERE date = X
+HTC -> DB: SELECT levels WHERE date = X
+HTC -> DB: SELECT zones WHERE date = X
+HTC --> BT: HistoricalTimeContext\n{prices[], levels[], zones[]}
+deactivate HTC
+
+BT -> DB: SELECT trade_alerts WHERE ticker = signal_ticker\nAND date = backtest_date
+DB --> BT: signals[] (raw alerts from TradingView)
+
+BT -> BT: _create_interleaved_timeline()\nmerge signals + prices chronologically
+note right
+  **Interleaved Timeline**
+  Prices interleaved with signals so
+  exit checks happen before new entries.
+  Prevents max_open blocking when
+  EMA exits could free slots.
+end note
+
+' ============================================================================
+' PHASE 3: TIMELINE PROCESSING LOOP
+' ============================================================================
+== Phase 3: Process Timeline Events ==
+
+loop for each event in timeline (chronological)
+    alt event_type == "price"
+        ' =====================================================================
+        ' PRICE EVENT: Check exits
+        ' =====================================================================
+        BT -> TM: check_open_trades(ticker, price, historical_context)
+        activate TM
+
+        TM -> PCS: get_position_settings()
+        PCS --> TM: {ticker, quantity}
+
+        TM -> TM: _resolve_ticker()\nprofile.position.ticker > alert.ticker
+
+        TM -> TMS: check_open_trades(ticker, price, historical_context)
+        activate TMS
+
+        TMS -> DB: SELECT open trades WHERE ticker = X
+        DB --> TMS: open_trades[]
+
+        loop for each trade
+            TMS -> TMS: check_exit_conditions()\nstop_loss, profit_target
+            TMS -> TMS: check_ema_exit()\nusing historical_context levels
+            TMS -> TMS: check_breakeven_trigger()
+            TMS -> TMS: check_trailing_stop()
+            TMS -> TMS: check_eod_risk()
+            TMS -> TMS: update peak_pnl, max_drawdown
+        end
+
+        TMS --> TM: TradeMonitoringResult\n{exits[], breakeven_triggers[]}
+        deactivate TMS
+
+        loop for each exit decision
+            TM -> TM: close_trade(trade_id, exit_reason, historical_context)
+            TM -> DB: UPDATE trades SET status='closed', exit_reason, closed_at
+        end
+
+        TM --> BT: closed_trades[]
+        deactivate TM
+
+    else event_type == "signal"
+        ' =====================================================================
+        ' SIGNAL EVENT: Qualify and potentially open trade
+        ' =====================================================================
+        BT -> BT: Build alert_for_processing\nalert["ticker"] = trade_ticker (from profile)
+        note right
+          **Key Ticker Injection**
+          Backtester sets alert.ticker to
+          trade_ticker (e.g., MES1) which
+          came from profile.position.ticker
+        end note
+
+        BT -> TM: process_trade_alert(alert, historical_context,\naccount="Backtest", backtest_run_id)
+        activate TM
+
+        TM -> APS: process_trade_alert(alert, historical_context)
+        activate APS
+
+        ' Store or reuse alert
+        alt existing_alert_id provided
+            APS -> APS: Use existing alert_id\n(reusing historical alert)
+        else new alert
+            APS -> DB: INSERT trade_alerts
+            DB --> APS: alert_id
+        end
+
+        ' =====================================================================
+        ' QUALIFICATION PIPELINE
+        ' =====================================================================
+        group Qualification Pipeline
+            APS -> TAQ: qualify(alert, raw_confidence, historical_context)
+            activate TAQ
+
+            TAQ -> TAQ: Apply level_context rules\nCheck proximity to support/resistance
+            note right
+              **Level Context**
+              Near support + bullish: +bonus
+              Near resistance + bullish: -penalty
+              Uses levels from historical_context
+            end note
+
+            TAQ -> TAQ: Apply zone rules\nCheck FVG/gap proximity
+
+            TAQ -> TAQ: Apply market_conditions\nCheck trend, volatility
+
+            TAQ -> TAQ: Apply opinion rules\nBias alignment
+
+            TAQ -> TAQ: Apply time_of_day rules\nMorning premium, late penalties
+
+            TAQ -> TAQ: Check hard_rejections\nCounter-trend near level, overextension
+
+            TAQ --> APS: TradeAlertQualificationResult\n{confidence, tags[], action, skip_reason}
+            deactivate TAQ
+        end
+
+        APS -> DB: INSERT trade_alert_qualifications\n(alert_id, raw_score, qualified_score, tags)
+
+        ' =====================================================================
+        ' EXECUTION DECISIONS
+        ' =====================================================================
+        group Execution Decisions
+            APS -> APS: Check trading_enabled
+            APS -> APS: Check market_hours (ticker-aware)
+            APS -> APS: Check allowed_tickers
+            APS -> APS: Check qualification.action != "skip"
+            APS -> APS: Check min_confidence threshold
+            APS -> DB: SELECT COUNT open_trades
+            APS -> APS: Check max_open_trades
+        end
+
+        alt any check fails
+            APS --> TM: {action: "skip", reason: "..."}
+        else all checks pass
+            APS --> TM: {action: "ready_to_trade", confidence, tags[]}
+        end
+        deactivate APS
+
+        ' =====================================================================
+        ' TRADE OPENING
+        ' =====================================================================
+        alt action == "ready_to_trade"
+            TM -> TM: check_restrictions()\nprofile-level restrictions
+
+            TM -> PCS: get_position_settings()
+            PCS --> TM: {ticker, quantity, instrument_type}
+
+            TM -> TM: _resolve_ticker()\nprofile > account > alert > SPX
+
+            TM -> TM: get_instrument_type(ticker)\noption vs future vs stock
+
+            alt instrument_type == "option"
+                TM -> TM: _get_atm_quote()\nget option pricing
+            end
+
+            TM -> DB: INSERT trades (status='open', ticker, entry_price,\nstop_loss, profit_target, opened_at=historical_time)
+            DB --> TM: trade record
+
+            TM --> BT: {action: "opened", trade: {...}}
+        else action == "skip"
+            TM --> BT: {action: "skip", reason: "..."}
+        end
+        deactivate TM
+
+        BT -> BT: Record to trade_log[]\nqualification_results[]
+    end
+end
+
+' ============================================================================
+' PHASE 4: FINALIZATION
+' ============================================================================
+== Phase 4: End of Day / Finalization ==
+
+BT -> TM: check_open_trades() with EOD flag
+TM -> TMS: Force close remaining trades
+TMS --> TM: remaining exits
+TM -> DB: UPDATE trades SET closed, exit_reason='eod'
+
+BT -> BT: Calculate summary statistics\nwin_rate, total_pnl, trade_count
+
+BT --> Router: BacktestResult\n{trades[], pnl, win_rate, qualification_results[]}
+deactivate BT
+
+Router -> DB: UPDATE backtest_runs SET results
+Router --> FE: BacktestResultResponse
+deactivate Router
+
+' ============================================================================
+' LEGEND
+' ============================================================================
+legend right
+  |= Color |= Meaning |
+  | <back:#E8F5E9>   </back> | Success path |
+  | <back:#FFEBEE>   </back> | Skip/rejection path |
+
+  **Key Architectural Principles:**
+  1. Backtester is DUMB - only orchestrates
+  2. TradeManager is authoritative for trade logic
+  3. Profile ticker always takes priority
+  4. Qualification always runs (creates records)
+  5. Execution decisions happen AFTER qualification
+endlegend
+
+@enduml

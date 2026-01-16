@@ -161,10 +161,13 @@ class TestWebhookAlertParsing:
 
     @pytest.mark.asyncio
     async def test_trade_alert_format(self, client):
-        """POST /webhook/alert - standard trade alert format"""
+        """POST /webhook/alert - standard trade alert format
+
+        Uses MES1 instead of SPX to avoid RTH validation during test runs.
+        """
         response = await client.post(
             "/webhook/alert",
-            json={"message": "REV|SPX|bullish|Pin Bar (75%)|6005.25"},
+            json={"message": "REV|MES1!|bullish|Pin Bar (75%)|6005.25"},
         )
         assert response.status_code == 200
 
@@ -206,9 +209,12 @@ class TestWebhookAlertParsing:
 
     @pytest.mark.asyncio
     async def test_partial_alert_format(self, client):
-        """POST /webhook/alert - incomplete pipe-delimited format"""
+        """POST /webhook/alert - incomplete pipe-delimited format
+
+        Uses MES1 instead of SPX to avoid RTH validation during test runs.
+        """
         response = await client.post(
             "/webhook/alert",
-            json={"message": "REV|SPX"},  # Missing fields
+            json={"message": "REV|MES1!"},  # Missing fields
         )
         assert response.status_code == 200

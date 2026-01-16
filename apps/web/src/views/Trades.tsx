@@ -156,8 +156,12 @@ export function Trades() {
       )
     }
 
+    // Futures tickers to check when instrument_type is missing
+    const FUTURES_TICKERS = ['MES1', 'MES', 'ES1', 'ES', 'MNQ1', 'MNQ', 'NQ', '/ES', '/MES', '/NQ', '/MNQ']
+
     return trades.map((trade) => {
-      const isOption = trade.instrument_type === 'option' || !trade.instrument_type
+      const isFuturesTicker = FUTURES_TICKERS.includes(trade.ticker)
+      const isOption = trade.instrument_type === 'option' || (!trade.instrument_type && !isFuturesTicker)
       const direction = isOption && trade.option_type
         ? (trade.option_type.toLowerCase() === 'call' ? 'bullish' : 'bearish')
         : trade.direction

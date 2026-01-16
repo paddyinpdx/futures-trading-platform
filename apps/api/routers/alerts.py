@@ -1,7 +1,7 @@
 """
 Alerts Router
 
-Handles alert queries, indicator versions, and skipped signals.
+Handles alert queries and skipped signals.
 """
 
 from typing import Literal
@@ -9,7 +9,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Query
 
 from repositories import Repositories
-from schemas.responses import AlertsResponse, IndicatorVersionsResponse, SkippedAlertsResponse
+from schemas.responses import AlertsResponse, SkippedAlertsResponse
 from utils.dependencies import get_repositories
 from utils.validation import parse_date_param
 
@@ -96,16 +96,6 @@ async def get_alerts(
         items = [_format_trade_alert(a) for a in alerts]
 
     return {"items": items, "count": len(items), "limit": limit, "offset": offset}
-
-
-@router.get("/indicator-versions", response_model=IndicatorVersionsResponse)
-async def get_indicator_versions(
-    source: str = Query(default="REV", description="Alert source to filter by"),
-    repos: Repositories = Depends(get_repositories),
-) -> IndicatorVersionsResponse:
-    """Get alert counts grouped by indicator source."""
-    versions = await repos.alerts.get_indicator_versions(source)
-    return {"items": versions, "count": len(versions)}
 
 
 @router.get("/skipped", response_model=SkippedAlertsResponse)

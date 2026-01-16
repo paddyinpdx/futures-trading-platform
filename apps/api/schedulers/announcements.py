@@ -13,6 +13,7 @@ from datetime import time as dt_time
 
 import pytz
 
+from repositories import Repositories
 from utils.logger import log_debug, log_error, log_info
 from utils.notify import notify
 from utils.speech import DEFAULT_VOICE, process_and_broadcast_alert
@@ -43,9 +44,10 @@ async def time_decay_warning_scheduler(get_trading_engine, get_db_pool):
 
             if trading_engine and db_pool:
                 # Check if there are any open positions
-                open_positions = await db_pool.fetch("SELECT id FROM trades WHERE status = 'open'")
+                repos = Repositories.create(db_pool)
+                has_open = await repos.trades.has_open_trades()
 
-                if open_positions:
+                if has_open:
                     log_info("Announcing time decay warning (30 min before close)", "⚠️")
                     notify(
                         "Market closes in 30 minutes. Time delay can greatly impact your open positions."

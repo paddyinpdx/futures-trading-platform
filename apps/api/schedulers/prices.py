@@ -29,7 +29,7 @@ async def price_polling_scheduler(
     - Trade monitoring (pending orders, exits)
     - TTS announcements
 
-    Interval configurable via trading.yml price_polling.interval_seconds
+    Interval configurable via system.yml price_polling.interval_seconds
 
     Args:
         config: Trading configuration dict

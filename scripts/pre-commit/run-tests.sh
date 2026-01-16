@@ -18,6 +18,17 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 COMPOSE_FILE="$PROJECT_ROOT/docker-compose.test.yml"
 
+# Activate project venv if it exists
+if [ -f "$PROJECT_ROOT/venv-client/bin/activate" ]; then
+    source "$PROJECT_ROOT/venv-client/bin/activate"
+else
+    echo ""
+    echo "WARNING: Virtual environment not found at $PROJECT_ROOT/venv-client"
+    echo "Create it with: python3 -m venv $PROJECT_ROOT/venv-client"
+    echo "Then install dependencies: source $PROJECT_ROOT/venv-client/bin/activate && pip install -r $PROJECT_ROOT/apps/api/requirements.txt"
+    echo ""
+fi
+
 # Color codes for output
 RED='\033[0;31m'
 GREEN='\033[0;32m'

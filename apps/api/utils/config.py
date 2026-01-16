@@ -1,7 +1,7 @@
 """
 Configuration loader for multi-account trading.
 
-Parses trading.yml and provides helpers for account management.
+Parses system.yml and provides helpers for account management.
 """
 
 import logging
@@ -53,7 +53,7 @@ class TradingConfig:
         Initialize trading configuration.
 
         Args:
-            config_dict: Trading configuration from trading.yml
+            config_dict: Trading configuration from system.yml
         """
         self.accounts: Dict[str, AccountConfig] = {}
         self.ticker_config: dict = config_dict.get("ticker_config", {})
@@ -63,14 +63,14 @@ class TradingConfig:
         accounts_list = config_dict.get("accounts", [])
         if not accounts_list:
             raise ValueError(
-                "No accounts configured in trading.yml. "
+                "No accounts configured in system.yml. "
                 "Add an 'accounts' section with at least one account."
             )
 
         # active_account MUST be explicitly configured
         if "active_account" not in config_dict:
             raise ValueError(
-                "No active_account configured in trading.yml. "
+                "No active_account configured in system.yml. "
                 "Set 'active_account' to one of your configured account names."
             )
         self.active_account_name: str = config_dict["active_account"]

@@ -32,21 +32,6 @@ logger = logging.getLogger(__name__)
 class QualificationConstants:
     """Named constants for trade alert qualification thresholds."""
 
-    # === Time Boundaries (Eastern Time - internal use) ===
-    MARKET_OPEN = time(9, 30)  # 9:30 AM ET
-    MARKET_CLOSE = time(16, 0)  # 4:00 PM ET
-    OPENING_HOUR_END = time(10, 0)  # 10:00 AM ET
-    DOLDRUMS_START = time(12, 0)  # 12:00 PM ET (lunch)
-    DOLDRUMS_END = time(13, 30)  # 1:30 PM ET
-    POWER_HOUR_START = time(15, 0)  # 3:00 PM ET
-
-    # === Time Multipliers ===
-    MULTIPLIER_PRE_POST_MARKET = 0.5
-    MULTIPLIER_OPENING_HOUR = 1.2
-    MULTIPLIER_POWER_HOUR = 1.3
-    MULTIPLIER_NORMAL = 1.0
-    # Note: Doldrums multiplier is configurable via config["time_adjustments"]["lunch_doldrums_multiplier"]
-
     # === Default Trade Parameters ===
     DEFAULT_STOP_LOSS_PCT = 30
     DEFAULT_PROFIT_TARGET_PCT = 50
@@ -58,7 +43,13 @@ class QualificationConstants:
     MAX_PROFIT_TARGET_PCT = 100
 
     # === Level Context Defaults ===
-    LEVEL_CONTEXT_THRESHOLD = 5
+    # Ticker-aware thresholds (points)
+    LEVEL_CONTEXT_THRESHOLD = {
+        "SPX": 3,
+        "MES1": 3,
+        "MNQ1": 20,
+        "default": 3,
+    }
     LEVEL_CONTEXT_RESISTANCE_PENALTY = 0.5
     LEVEL_CONTEXT_MAX_BONUS = 25
     LEVEL_CONTEXT_MAX_PENALTY = -25
@@ -136,10 +127,10 @@ class TradeAlertQualifier:
     Configurable trade alert qualification pipeline.
 
     Processes trade alerts through multiple stages:
-    1. Directional bias calculation
+    1. Level context (support/resistance scoring)
     2. Support/resistance proximity
-    3. Confluence scoring
-    4. Time-of-day adjustments
+    3. Market conditions (volatility, momentum, opinion)
+    4. FVG zone check
     5. Custom rules from config
     6. Final gating
     """
@@ -260,47 +251,6 @@ class TradeAlertQualifier:
                 rule["condition"]["_parsed_time_range"] = (start, end)
             parsed.append(rule)
         return parsed
-
-    def get_time_multiplier(self, current_datetime: datetime) -> float:
-        """
-        Calculate time-of-day multiplier for trade alert confidence.
-
-        Returns a multiplier (0.5-1.3x) based on time of day:
-        - Opening hour (9:30-10:00 ET): 1.2x boost
-        - Power hour (3:00-4:00 ET): 1.3x boost
-        - Doldrums (12:00-1:30 ET): configurable (default 0.85x)
-        - Pre/post market: 0.5x penalty
-        - Normal hours: 1.0x neutral
-
-        Args:
-            current_datetime: Current datetime (will be converted to ET)
-
-        Returns:
-            Multiplier value between 0.5 and 1.3
-        """
-        # Convert to Eastern Time for market hours logic
-        et_tz = pytz.timezone("America/New_York")
-        et_time = current_datetime.astimezone(et_tz).time()
-
-        # Pre/post market penalty
-        if et_time < C.MARKET_OPEN or et_time >= C.MARKET_CLOSE:
-            return C.MULTIPLIER_PRE_POST_MARKET
-
-        # Doldrums period (lunch hour) - configurable multiplier
-        if C.DOLDRUMS_START <= et_time < C.DOLDRUMS_END:
-            time_config = self.config.get("time_adjustments", {})
-            return time_config.get("lunch_doldrums_multiplier", 0.85)
-
-        # Power hour - strong boost
-        if et_time >= C.POWER_HOUR_START:
-            return C.MULTIPLIER_POWER_HOUR
-
-        # Opening hour - moderate boost
-        if et_time < C.OPENING_HOUR_END:
-            return C.MULTIPLIER_OPENING_HOUR
-
-        # Normal trading hours
-        return C.MULTIPLIER_NORMAL
 
     def process(
         self,
@@ -586,7 +536,7 @@ class TradeAlertQualifier:
                         confluence_count=confluence_count,
                         directional_bias=bias,
                         level_context_breakdown=level_context_breakdown,
-                        qualification_trace=trace.build("skip"),
+                        qualification_trace=trace.build("disqualified"),
                     )
                 else:
                     trace.add_step(
@@ -807,72 +757,17 @@ class TradeAlertQualifier:
                 "N/A (no active zones)",
             )
 
-        # === Stage 5: Time-based adjustments ===
+        # === Stage 5: Record alert time (no multiplier applied) ===
+        # Time-based multipliers were removed as market conditions from TradingView
+        # already capture volatility and session patterns.
         current_datetime = alert_time if alert_time else datetime.now(self.tz)
         time_pt = _format_time_pt(current_datetime)
-
-        # Apply time-of-day multiplier to confidence
-        time_multiplier = self.get_time_multiplier(current_datetime)
-
-        if time_multiplier != C.MULTIPLIER_NORMAL:
-            # Apply multiplier to the accumulated confidence adjustments
-            pre_time_confidence = confidence
-            confidence = int(confidence * time_multiplier)
-            time_adj = confidence - pre_time_confidence
-
-            # Tag the time period and add trace step
-            # Time checks use alert time as reported_at
-            if time_multiplier == C.MULTIPLIER_PRE_POST_MARKET:
-                tags.append(f"time:pre_post_market:{time_multiplier}x:{time_adj:+d}")
-                trace.add_step(
-                    f"Pre/Post Market ({time_pt})",
-                    f"{time_multiplier}x → {time_adj:+d}",
-                    time_adj,
-                    against="time:session",
-                    reported_at=current_datetime,
-                )
-            elif time_multiplier < C.MULTIPLIER_NORMAL:
-                # Lunch doldrums (configurable multiplier)
-                tags.append(f"time:doldrums:{time_multiplier}x:{time_adj:+d}")
-                trace.add_step(
-                    f"Lunch Doldrums ({time_pt})",
-                    f"{time_multiplier}x → {time_adj:+d}",
-                    time_adj,
-                    against="time:session",
-                    reported_at=current_datetime,
-                )
-            elif time_multiplier == C.MULTIPLIER_OPENING_HOUR:
-                tags.append(f"time:opening_hour:{time_multiplier}x:{time_adj:+d}")
-                trace.add_step(
-                    f"Opening Hour ({time_pt})",
-                    f"{time_multiplier}x → +{time_adj}",
-                    time_adj,
-                    against="time:session",
-                    reported_at=current_datetime,
-                )
-            elif time_multiplier >= C.MULTIPLIER_POWER_HOUR:
-                tags.append(f"time:power_hour:{time_multiplier}x:{time_adj:+d}")
-                trace.add_step(
-                    f"Power Hour ({time_pt})",
-                    f"{time_multiplier}x → +{time_adj}",
-                    time_adj,
-                    against="time:session",
-                    reported_at=current_datetime,
-                )
-        else:
-            # Normal session - no multiplier applied
-            trace.add_step(
-                f"Session Time ({time_pt})",
-                "Normal session (1.0x)",
-                against="time:session",
-                reported_at=current_datetime,
-            )
-
-        # Legacy time config for backwards compatibility (optional)
-        time_config = config.get("time_adjustments", {})
-        if time_config and time_multiplier < C.MULTIPLIER_NORMAL:
-            stop_mod = time_config.get("unfavorable_stop_modifier", 5)
-            stop_loss_pct += stop_mod
+        trace.add_step(
+            f"Alert Time ({time_pt})",
+            "Recorded (no adjustment)",
+            against="time:session",
+            reported_at=current_datetime,
+        )
 
         # === Stage 6: Custom rules from config ===
         custom_rules = config.get("custom_rules", [])
@@ -930,7 +825,7 @@ class TradeAlertQualifier:
                 confluence_count=confluence_count,
                 directional_bias=bias,
                 level_context_breakdown=level_context_breakdown,
-                qualification_trace=trace.build("skip"),
+                qualification_trace=trace.build("disqualified"),
             )
 
         # Clamp values (no upper cap on confidence)
@@ -938,6 +833,37 @@ class TradeAlertQualifier:
         stop_loss_pct = max(C.MIN_STOP_LOSS_PCT, min(C.MAX_STOP_LOSS_PCT, stop_loss_pct))
         profit_target_pct = max(
             C.MIN_PROFIT_TARGET_PCT, min(C.MAX_PROFIT_TARGET_PCT, profit_target_pct)
+        )
+
+        # === Stage 7: Min Confidence Threshold check ===
+        min_confidence = config.get("min_confidence", 65)
+        if confidence < min_confidence:
+            trace.add_step(
+                "Min Confidence Threshold",
+                f"DISQUALIFIED ({confidence} < {min_confidence})",
+                against="profile:min_confidence",
+            )
+            return TradeAlertQualificationResult(
+                action="skip",
+                confidence=confidence,
+                original_confidence=original_confidence,
+                stop_loss_pct=stop_loss_pct,
+                profit_target_pct=profit_target_pct,
+                tags=tags + [f"below_min_confidence:{confidence}<{min_confidence}"],
+                skip_reason=f"confidence {confidence} < min {min_confidence}",
+                nearest_support=nearest_support,
+                nearest_resistance=nearest_resistance,
+                confluence_count=confluence_count,
+                directional_bias=bias,
+                level_context_breakdown=level_context_breakdown,
+                qualification_trace=trace.build("disqualified"),
+            )
+
+        # Passed min confidence check
+        trace.add_step(
+            "Min Confidence Threshold",
+            f"QUALIFIED ({confidence} >= {min_confidence})",
+            against="profile:min_confidence",
         )
 
         return TradeAlertQualificationResult(
@@ -952,7 +878,7 @@ class TradeAlertQualifier:
             confluence_count=confluence_count,
             directional_bias=bias,
             level_context_breakdown=level_context_breakdown,
-            qualification_trace=trace.build("trade"),
+            qualification_trace=trace.build("qualified"),
         )
 
     def _calculate_directional_bias(self, price: float, levels: dict) -> Optional[str]:

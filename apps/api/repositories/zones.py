@@ -4,7 +4,7 @@ Zone Repository
 Handles all database operations for FVG (Fair Value Gap) zones.
 """
 
-from datetime import date
+from datetime import date, datetime
 from typing import List, Optional
 
 from .base import BaseRepository
@@ -12,6 +12,77 @@ from .base import BaseRepository
 
 class ZoneRepository(BaseRepository):
     """Repository for FVG zone data access."""
+
+    async def get_closest_zone(
+        self,
+        ticker: str,
+        zone_type: str,
+        current_price: float,
+        as_of_time: Optional[datetime] = None,
+    ) -> Optional[tuple[float, float]]:
+        """
+        Get the closest active zone of the given type to the current price.
+
+        This is the SINGLE SOURCE OF TRUTH for zone lookups in exit conditions.
+        Supports both current lookups and historical lookups for backtesting.
+
+        Args:
+            ticker: Ticker symbol (e.g., "MES1", "SPX")
+            zone_type: Zone type ("demand" or "supply")
+            current_price: Current price to find closest zone to
+            as_of_time: For backtesting - get zones active as of this time
+
+        Returns:
+            Tuple of (top_price, bottom_price) or None if no zone found
+        """
+        ticker = self.normalize_ticker(ticker)
+
+        if as_of_time:
+            # Historical lookup for backtesting - get zones active at that time
+            rows = await self.fetch(
+                """
+                SELECT top_price, bottom_price FROM zones
+                WHERE ticker = $1 AND name = $2 AND filled_at IS NULL
+                  AND created_at <= $3
+                ORDER BY created_at DESC
+                """,
+                ticker,
+                zone_type,
+                as_of_time,
+            )
+        else:
+            # Get all active (unfilled) zones of this type
+            rows = await self.fetch(
+                """
+                SELECT top_price, bottom_price FROM zones
+                WHERE ticker = $1 AND name = $2 AND filled_at IS NULL
+                ORDER BY created_at DESC
+                """,
+                ticker,
+                zone_type,
+            )
+
+        if not rows:
+            return None
+
+        # Find the zone closest to current price
+        closest_zone = None
+        min_distance = float("inf")
+
+        for row in rows:
+            top = float(row["top_price"])
+            bottom = float(row["bottom_price"])
+            # Distance is 0 if price is inside the zone, otherwise distance to nearest edge
+            if bottom <= current_price <= top:
+                distance = 0
+            else:
+                distance = min(abs(current_price - top), abs(current_price - bottom))
+
+            if distance < min_distance:
+                min_distance = distance
+                closest_zone = (top, bottom)
+
+        return closest_zone
 
     async def get_current_zones(
         self, ticker: str, start_date: Optional[date] = None, end_date: Optional[date] = None

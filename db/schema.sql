@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict Ng5IzZyJJynpAnvNQcWWfxkQYAHuAYuY5vPKUiudxGUX6lkoL74Y9wof9Ke2j0j
+\restrict e1dasVIEvXhX497jbK8QYaPE8SzIN41mX95eD07twCFuPO8sQcU5y4ddKazoU2I
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -425,93 +425,80 @@ ALTER SEQUENCE public.option_quotes_id_seq OWNED BY public.option_quotes.id;
 
 
 --
--- Name: simulator_sessions; Type: TABLE; Schema: public; Owner: keryx
+-- Name: trade_alert_qualifications; Type: TABLE; Schema: public; Owner: keryx
 --
 
-CREATE TABLE public.simulator_sessions (
+CREATE TABLE public.trade_alert_qualifications (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    started_at timestamp with time zone DEFAULT now() NOT NULL,
-    completed_at timestamp with time zone,
-    start_time timestamp with time zone NOT NULL,
-    end_time timestamp with time zone NOT NULL,
-    speed numeric(4,1) DEFAULT 1.0 NOT NULL,
-    status character varying(20) DEFAULT 'running'::character varying NOT NULL,
-    current_replay_time timestamp with time zone,
-    total_events integer,
-    processed_events integer,
-    metadata jsonb,
-    error_message text
-);
-
-
-ALTER TABLE public.simulator_sessions OWNER TO keryx;
-
---
--- Name: TABLE simulator_sessions; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON TABLE public.simulator_sessions IS 'Historical simulator sessions for backtesting';
-
-
---
--- Name: trade_alert_confidences; Type: TABLE; Schema: public; Owner: keryx
---
-
-CREATE TABLE public.trade_alert_confidences (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    alert_id uuid NOT NULL,
+    trade_alert_id uuid NOT NULL,
     raw_score integer NOT NULL,
     qualified_score integer NOT NULL,
     qualification_details jsonb,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     qualification_trace jsonb,
+    backtest_run_id uuid,
+    trade_skip_reason character varying(100),
     CONSTRAINT trade_alert_confidences_qualified_score_check CHECK ((qualified_score >= 0)),
     CONSTRAINT trade_alert_confidences_raw_score_check CHECK ((raw_score >= 0))
 );
 
 
-ALTER TABLE public.trade_alert_confidences OWNER TO keryx;
+ALTER TABLE public.trade_alert_qualifications OWNER TO keryx;
 
 --
--- Name: TABLE trade_alert_confidences; Type: COMMENT; Schema: public; Owner: keryx
+-- Name: TABLE trade_alert_qualifications; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON TABLE public.trade_alert_confidences IS 'Stores raw and qualified confidence scores for trade alerts with full signal qualification details';
-
-
---
--- Name: COLUMN trade_alert_confidences.alert_id; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trade_alert_confidences.alert_id IS 'References trade_alerts table (source signal for this qualification)';
+COMMENT ON TABLE public.trade_alert_qualifications IS 'Stores qualification results for trade alerts including raw score, qualified score, and full qualification trace. Each backtest run creates its own qualification records (isolated by backtest_run_id).';
 
 
 --
--- Name: COLUMN trade_alert_confidences.raw_score; Type: COMMENT; Schema: public; Owner: keryx
+-- Name: COLUMN trade_alert_qualifications.trade_alert_id; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trade_alert_confidences.raw_score IS 'Original confidence score from TradingView indicator (0-100)';
-
-
---
--- Name: COLUMN trade_alert_confidences.qualified_score; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trade_alert_confidences.qualified_score IS 'Confidence after signal qualification/enrichment (0-100) - used for trade decisions';
+COMMENT ON COLUMN public.trade_alert_qualifications.trade_alert_id IS 'References trade_alerts table (source alert for this qualification)';
 
 
 --
--- Name: COLUMN trade_alert_confidences.qualification_details; Type: COMMENT; Schema: public; Owner: keryx
+-- Name: COLUMN trade_alert_qualifications.raw_score; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trade_alert_confidences.qualification_details IS 'Full qualification result including tags, support/resistance, skip reasons, etc.';
+COMMENT ON COLUMN public.trade_alert_qualifications.raw_score IS 'Original confidence score from TradingView indicator (0-100)';
 
 
 --
--- Name: COLUMN trade_alert_confidences.qualification_trace; Type: COMMENT; Schema: public; Owner: keryx
+-- Name: COLUMN trade_alert_qualifications.qualified_score; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trade_alert_confidences.qualification_trace IS 'Flowchart trace showing step-by-step qualification process (nodes, path, metadata)';
+COMMENT ON COLUMN public.trade_alert_qualifications.qualified_score IS 'Confidence after signal qualification/enrichment (0-100) - used for trade decisions';
+
+
+--
+-- Name: COLUMN trade_alert_qualifications.qualification_details; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trade_alert_qualifications.qualification_details IS 'Full qualification result including tags, support/resistance, skip reasons, etc.';
+
+
+--
+-- Name: COLUMN trade_alert_qualifications.qualification_trace; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trade_alert_qualifications.qualification_trace IS 'Flowchart trace showing step-by-step qualification process (nodes, path, metadata)';
+
+
+--
+-- Name: COLUMN trade_alert_qualifications.backtest_run_id; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trade_alert_qualifications.backtest_run_id IS 'Reference to backtest run that created this qualification (NULL for live trading)';
+
+
+--
+-- Name: COLUMN trade_alert_qualifications.trade_skip_reason; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trade_alert_qualifications.trade_skip_reason IS 'If qualified but blocked from trading (e.g., max_trades_3_reached), stores the reason';
 
 
 --
@@ -526,8 +513,7 @@ CREATE TABLE public.trade_alerts (
     direction character varying(10) NOT NULL,
     price numeric(10,2) NOT NULL,
     tv_alert_message text NOT NULL,
-    icons character varying(10),
-    traded boolean DEFAULT false
+    icons character varying(10)
 );
 
 
@@ -538,13 +524,6 @@ ALTER TABLE public.trade_alerts OWNER TO keryx;
 --
 
 COMMENT ON TABLE public.trade_alerts IS 'Actionable trade signals from indicators (reversals, future strategies)';
-
-
---
--- Name: COLUMN trade_alerts.traded; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trade_alerts.traded IS 'Whether this alert triggered a trade (for tracking signal conversion)';
 
 
 --
@@ -569,8 +548,8 @@ CREATE TABLE public.trades (
     exit_option_price numeric(10,2),
     exit_reason character varying(20),
     underlying_pnl numeric(10,2),
-    option_pnl_pct numeric(10,2),
-    option_pnl_dollars numeric(10,2),
+    pnl_pct numeric(10,2),
+    pnl_dollars numeric(10,2),
     status character varying(10) DEFAULT 'open'::character varying,
     breakeven_triggered boolean DEFAULT false,
     max_drawdown_pct numeric(10,2) DEFAULT 0,
@@ -593,7 +572,7 @@ CREATE TABLE public.trades (
     spx_stop_loss numeric(10,2),
     breakeven_mode character varying(20) DEFAULT 'option_pct'::character varying,
     spx_breakeven_price numeric(10,2),
-    trade_alert_confidence_id uuid,
+    trade_alert_qualification_id uuid,
     manual boolean DEFAULT false,
     entry_price_mode character varying(20) DEFAULT 'market'::character varying,
     limit_price numeric(10,2),
@@ -608,6 +587,7 @@ CREATE TABLE public.trades (
     backtest_run_id uuid,
     approval_required boolean DEFAULT false NOT NULL,
     exit_settings jsonb,
+    quantity integer DEFAULT 1 NOT NULL,
     CONSTRAINT check_breakeven_mode CHECK (((breakeven_mode)::text = ANY ((ARRAY['option_pct'::character varying, 'spx_price'::character varying])::text[]))),
     CONSTRAINT check_direction CHECK (((direction)::text = ANY ((ARRAY['bullish'::character varying, 'bearish'::character varying])::text[]))),
     CONSTRAINT check_instrument_type CHECK (((instrument_type)::text = ANY ((ARRAY['option'::character varying, 'stock'::character varying, 'future'::character varying])::text[]))),
@@ -739,17 +719,17 @@ COMMENT ON COLUMN public.trades.underlying_pnl IS '[Performance] P&L in underlyi
 
 
 --
--- Name: COLUMN trades.option_pnl_pct; Type: COMMENT; Schema: public; Owner: keryx
+-- Name: COLUMN trades.pnl_pct; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trades.option_pnl_pct IS '[Performance] P&L as option percentage';
+COMMENT ON COLUMN public.trades.pnl_pct IS '[Performance] P&L as percentage';
 
 
 --
--- Name: COLUMN trades.option_pnl_dollars; Type: COMMENT; Schema: public; Owner: keryx
+-- Name: COLUMN trades.pnl_dollars; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trades.option_pnl_dollars IS '[Performance] P&L in dollars (per contract)';
+COMMENT ON COLUMN public.trades.pnl_dollars IS '[Performance] P&L in dollars';
 
 
 --
@@ -907,10 +887,10 @@ COMMENT ON COLUMN public.trades.spx_breakeven_price IS '[Exit Config] SPX price 
 
 
 --
--- Name: COLUMN trades.trade_alert_confidence_id; Type: COMMENT; Schema: public; Owner: keryx
+-- Name: COLUMN trades.trade_alert_qualification_id; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trades.trade_alert_confidence_id IS '[Identity] FK to trade_alert_confidences - NULL for manual trades';
+COMMENT ON COLUMN public.trades.trade_alert_qualification_id IS '[Identity] FK to trade_alert_qualifications - NULL for manual trades';
 
 
 --
@@ -1012,6 +992,13 @@ COMMENT ON COLUMN public.trades.exit_settings IS 'Condition-based exit configura
 
 
 --
+-- Name: COLUMN trades.quantity; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.quantity IS '[Setup] Number of contracts/shares in this trade';
+
+
+--
 -- Name: CONSTRAINT check_option_fields_for_options ON trades; Type: COMMENT; Schema: public; Owner: keryx
 --
 
@@ -1041,7 +1028,7 @@ ALTER TABLE public.trading_profiles OWNER TO keryx;
 -- Name: TABLE trading_profiles; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON TABLE public.trading_profiles IS 'Named trading configurations containing qualification and management settings';
+COMMENT ON TABLE public.trading_profiles IS 'Trading profiles containing complete configuration: position (what to trade), entry (qualification + restrictions), exit (long/short exit settings). Only one profile can be active at a time (is_active=true).';
 
 
 --
@@ -1083,7 +1070,7 @@ COMMENT ON COLUMN public.trading_profiles.description IS 'Optional description o
 -- Name: COLUMN trading_profiles.profile_type; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trading_profiles.profile_type IS 'Profile type: base (qualification + management), long (exit_settings for bullish), short (exit_settings for bearish)';
+COMMENT ON COLUMN public.trading_profiles.profile_type IS '[DEPRECATED] No longer used. Kept for backward compatibility.';
 
 
 --
@@ -1300,18 +1287,10 @@ ALTER TABLE ONLY public.option_quotes
 
 
 --
--- Name: simulator_sessions simulator_sessions_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
+-- Name: trade_alert_qualifications trade_alert_confidences_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
 --
 
-ALTER TABLE ONLY public.simulator_sessions
-    ADD CONSTRAINT simulator_sessions_pkey PRIMARY KEY (id);
-
-
---
--- Name: trade_alert_confidences trade_alert_confidences_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
---
-
-ALTER TABLE ONLY public.trade_alert_confidences
+ALTER TABLE ONLY public.trade_alert_qualifications
     ADD CONSTRAINT trade_alert_confidences_pkey PRIMARY KEY (id);
 
 
@@ -1490,45 +1469,45 @@ CREATE INDEX idx_quotes_symbol ON public.option_quotes USING btree (symbol);
 
 
 --
--- Name: idx_simulator_sessions_started; Type: INDEX; Schema: public; Owner: keryx
+-- Name: idx_trade_alert_qualifications_action; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE INDEX idx_simulator_sessions_started ON public.simulator_sessions USING btree (started_at DESC);
-
-
---
--- Name: idx_simulator_sessions_status; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_simulator_sessions_status ON public.simulator_sessions USING btree (status);
+CREATE INDEX idx_trade_alert_qualifications_action ON public.trade_alert_qualifications USING btree (((qualification_details ->> 'action'::text)));
 
 
 --
--- Name: idx_trade_alert_confidences_created_at; Type: INDEX; Schema: public; Owner: keryx
+-- Name: idx_trade_alert_qualifications_backtest_run; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE INDEX idx_trade_alert_confidences_created_at ON public.trade_alert_confidences USING btree (created_at DESC);
-
-
---
--- Name: idx_trade_alert_confidences_qualification_action; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_trade_alert_confidences_qualification_action ON public.trade_alert_confidences USING btree (((qualification_details ->> 'action'::text)));
+CREATE INDEX idx_trade_alert_qualifications_backtest_run ON public.trade_alert_qualifications USING btree (backtest_run_id) WHERE (backtest_run_id IS NOT NULL);
 
 
 --
--- Name: idx_trade_alert_confidences_scores; Type: INDEX; Schema: public; Owner: keryx
+-- Name: idx_trade_alert_qualifications_created_at; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE INDEX idx_trade_alert_confidences_scores ON public.trade_alert_confidences USING btree (raw_score, qualified_score);
+CREATE INDEX idx_trade_alert_qualifications_created_at ON public.trade_alert_qualifications USING btree (created_at DESC);
 
 
 --
--- Name: idx_trade_alert_confidences_trace; Type: INDEX; Schema: public; Owner: keryx
+-- Name: idx_trade_alert_qualifications_scores; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE INDEX idx_trade_alert_confidences_trace ON public.trade_alert_confidences USING gin (qualification_trace);
+CREATE INDEX idx_trade_alert_qualifications_scores ON public.trade_alert_qualifications USING btree (raw_score, qualified_score);
+
+
+--
+-- Name: idx_trade_alert_qualifications_trace; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trade_alert_qualifications_trace ON public.trade_alert_qualifications USING gin (qualification_trace);
+
+
+--
+-- Name: idx_trade_alert_qualifications_trade_alert_id; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trade_alert_qualifications_trade_alert_id ON public.trade_alert_qualifications USING btree (trade_alert_id);
 
 
 --
@@ -1546,13 +1525,6 @@ CREATE INDEX idx_trade_alerts_timestamp ON public.trade_alerts USING btree (crea
 
 
 --
--- Name: idx_trade_alerts_traded; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_trade_alerts_traded ON public.trade_alerts USING btree (traded, created_at DESC);
-
-
---
 -- Name: idx_trades_account; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1564,13 +1536,6 @@ CREATE INDEX idx_trades_account ON public.trades USING btree (trading_account, s
 --
 
 CREATE INDEX idx_trades_backtest_run ON public.trades USING btree (backtest_run_id) WHERE (backtest_run_id IS NOT NULL);
-
-
---
--- Name: idx_trades_confidence_id; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_trades_confidence_id ON public.trades USING btree (trade_alert_confidence_id);
 
 
 --
@@ -1599,6 +1564,13 @@ CREATE INDEX idx_trades_instrument_type ON public.trades USING btree (instrument
 --
 
 CREATE INDEX idx_trades_open ON public.trades USING btree (status, ticker) WHERE ((status)::text = 'open'::text);
+
+
+--
+-- Name: idx_trades_qualification_id; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trades_qualification_id ON public.trades USING btree (trade_alert_qualification_id);
 
 
 --
@@ -1651,10 +1623,10 @@ CREATE INDEX idx_zones_lookup ON public.zones USING btree (ticker, name, created
 
 
 --
--- Name: trade_alert_confidences_alert_id_unique; Type: INDEX; Schema: public; Owner: keryx
+-- Name: trade_alert_qualifications_alert_run_unique; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE UNIQUE INDEX trade_alert_confidences_alert_id_unique ON public.trade_alert_confidences USING btree (alert_id);
+CREATE UNIQUE INDEX trade_alert_qualifications_alert_run_unique ON public.trade_alert_qualifications USING btree (trade_alert_id, COALESCE(backtest_run_id, '00000000-0000-0000-0000-000000000000'::uuid));
 
 
 --
@@ -1681,11 +1653,19 @@ ALTER TABLE ONLY public.backtest_runs
 
 
 --
--- Name: trade_alert_confidences trade_alert_confidences_alert_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
+-- Name: trade_alert_qualifications trade_alert_confidences_alert_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
 --
 
-ALTER TABLE ONLY public.trade_alert_confidences
-    ADD CONSTRAINT trade_alert_confidences_alert_id_fkey FOREIGN KEY (alert_id) REFERENCES public.trade_alerts(id) ON DELETE CASCADE;
+ALTER TABLE ONLY public.trade_alert_qualifications
+    ADD CONSTRAINT trade_alert_confidences_alert_id_fkey FOREIGN KEY (trade_alert_id) REFERENCES public.trade_alerts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: trade_alert_qualifications trade_alert_qualifications_backtest_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.trade_alert_qualifications
+    ADD CONSTRAINT trade_alert_qualifications_backtest_run_id_fkey FOREIGN KEY (backtest_run_id) REFERENCES public.backtest_runs(id) ON DELETE CASCADE;
 
 
 --
@@ -1697,16 +1677,16 @@ ALTER TABLE ONLY public.trades
 
 
 --
--- Name: trades trades_confidence_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
+-- Name: trades trades_qualification_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
 --
 
 ALTER TABLE ONLY public.trades
-    ADD CONSTRAINT trades_confidence_id_fkey FOREIGN KEY (trade_alert_confidence_id) REFERENCES public.trade_alert_confidences(id);
+    ADD CONSTRAINT trades_qualification_id_fkey FOREIGN KEY (trade_alert_qualification_id) REFERENCES public.trade_alert_qualifications(id);
 
 
 --
 -- PostgreSQL database dump complete
 --
 
-\unrestrict Ng5IzZyJJynpAnvNQcWWfxkQYAHuAYuY5vPKUiudxGUX6lkoL74Y9wof9Ke2j0j
+\unrestrict e1dasVIEvXhX497jbK8QYaPE8SzIN41mX95eD07twCFuPO8sQcU5y4ddKazoU2I
 

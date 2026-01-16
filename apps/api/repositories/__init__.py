@@ -19,7 +19,8 @@ from .conditions import ConditionsRepository
 from .data import DataRepository
 from .gaps import GapRepository
 from .levels import LevelRepository
-from .reports import ReportsRepository
+from .option_quotes import OptionQuotesRepository
+from .prices import PriceRepository
 from .trades import TradeRepository
 from .trading_profiles import TradingProfileRepository
 from .zones import ZoneRepository
@@ -36,10 +37,11 @@ class Repositories:
         self._alerts = None
         self._trades = None
         self._conditions = None
-        self._reports = None
         self._data = None
         self._trading_profiles = None
         self._backtest_runs = None
+        self._prices = None
+        self._option_quotes = None
 
     @property
     def levels(self) -> LevelRepository:
@@ -78,12 +80,6 @@ class Repositories:
         return self._conditions
 
     @property
-    def reports(self) -> ReportsRepository:
-        if self._reports is None:
-            self._reports = ReportsRepository(self.db)
-        return self._reports
-
-    @property
     def data(self) -> DataRepository:
         if self._data is None:
             self._data = DataRepository(self.db)
@@ -100,6 +96,52 @@ class Repositories:
         if self._backtest_runs is None:
             self._backtest_runs = BacktestRunRepository(self.db)
         return self._backtest_runs
+
+    @property
+    def prices(self) -> PriceRepository:
+        if self._prices is None:
+            self._prices = PriceRepository(self.db)
+        return self._prices
+
+    @property
+    def option_quotes(self) -> OptionQuotesRepository:
+        if self._option_quotes is None:
+            self._option_quotes = OptionQuotesRepository(self.db)
+        return self._option_quotes
+
+    async def get_closed_trades_for_dashboard(self, today_date, today_start) -> list[dict]:
+        """
+        Get closed trades for dashboard display.
+
+        This is the SINGLE SOURCE OF TRUTH for determining which closed trades
+        to show for a given date. The rule is:
+        - If a completed backtest run includes this date, show ONLY trades from
+          the latest such run FOR THAT SPECIFIC DATE (not the entire run)
+        - Otherwise, show all closed trades from today
+
+        This logic is used by:
+        - /positions/closed endpoint
+        - broadcast_positions_snapshot WebSocket function
+
+        Args:
+            today_date: The date to check for backtest runs (date object)
+            today_start: Start of today as datetime (for closed_at filtering)
+
+        Returns:
+            List of closed trade dicts with confidence data
+        """
+        from datetime import timedelta
+
+        latest_run = await self.backtest_runs.get_latest_for_date(today_date)
+
+        if latest_run:
+            # Filter to only show trades from the target date, not the entire run
+            day_end = today_start + timedelta(days=1)
+            return await self.trades.get_closed_trades_by_run_id(
+                latest_run["id"], day_start=today_start, day_end=day_end
+            )
+        else:
+            return await self.trades.get_closed_trades_today(today_start)
 
     @classmethod
     def create(cls, db) -> "Repositories":

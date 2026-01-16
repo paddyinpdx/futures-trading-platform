@@ -1,7 +1,7 @@
 -- ============================================================================
 -- SEED DEFAULT TRADING PROFILE
 -- ============================================================================
--- Creates the immutable DEFAULT profile from trading.yml values.
+-- Creates the immutable DEFAULT profile from system.yml values.
 -- This profile uses the "runner" mode settings as the base management config.
 --
 -- Usage:
@@ -15,6 +15,12 @@ INSERT INTO trading_profiles (name, settings, is_active, is_system, description)
 VALUES (
     'DEFAULT',
     '{
+      "position": {
+        "ticker": "MES1",
+        "instrument_type": "future",
+        "quantity": 10,
+        "strike_selection": "ATM"
+      },
       "qualification": {
         "min_confidence": 65,
         "alert_types": {

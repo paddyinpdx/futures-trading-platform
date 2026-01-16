@@ -26,7 +26,7 @@ class TestAccountsAPI:
     async def test_get_accounts_structure(self, client):
         """GET accounts - verify account structure
 
-        Accounts come from config (trading.yml), not database.
+        Accounts come from config (system.yml), not database.
         At minimum, Demo account should exist.
         """
         response = await client.get("accounts")
@@ -35,7 +35,7 @@ class TestAccountsAPI:
         data = response.json()
 
         # MUST have accounts from config
-        assert len(data["accounts"]) > 0, "No accounts configured in trading.yml"
+        assert len(data["accounts"]) > 0, "No accounts configured in system.yml"
 
         # Validate structure
         account = data["accounts"][0]

@@ -21,8 +21,6 @@ export interface BacktestResults {
 
 export interface BacktestRun {
   id: string
-  name: string | null
-  profile_name: string | null
   config_snapshot: Record<string, unknown>
   date_range_start: string
   date_range_end: string
@@ -59,7 +57,6 @@ export interface BacktestRequest {
   instrument_type?: string
   quantity?: number
   save_run?: boolean
-  run_name?: string
 }
 
 // Preflight data check types

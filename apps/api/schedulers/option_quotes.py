@@ -10,6 +10,7 @@ from datetime import date, datetime
 
 import pytz
 
+from repositories import Repositories
 from utils.logger import log_debug, log_error, log_info
 
 
@@ -62,16 +63,11 @@ async def option_quotes_scheduler(
         if was_market_hours and not is_market_hours and db_pool:
             log_info("Market closed - cancelling unfilled limit orders")
             try:
+                repos = Repositories.create(db_pool)
                 # Get pending orders that are NOT approval_required (manual limit orders only)
-                pending = await db_pool.fetch(
-                    """SELECT id, direction, limit_price FROM trades
-                       WHERE status = 'pending' AND (approval_required IS NULL OR approval_required = FALSE)"""
-                )
+                pending = await repos.trades.get_pending_limit_orders()
                 for order in pending:
-                    await db_pool.execute(
-                        "UPDATE trades SET status = 'closed', exit_reason = 'cancelled', closed_at = NOW() WHERE id = $1",
-                        order["id"],
-                    )
+                    await repos.trades.cancel_trade(order["id"])
                     log_info(
                         f"Cancelled pending {order['direction']} limit order at ${float(order['limit_price']):.2f}"
                     )
@@ -178,40 +174,23 @@ async def option_quotes_scheduler(
 
                                 # Store in database
                                 try:
-                                    await db_pool.execute(
-                                        """
-                                        INSERT INTO option_quotes (
-                                            quote_time, symbol, option_type, strike, underlying_price,
-                                            bid, ask, mid, last, delta, gamma, theta, vega, iv,
-                                            ticker, source
-                                        )
-                                        VALUES (NOW(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
-                                        ON CONFLICT (quote_time, symbol) DO UPDATE SET
-                                            bid = EXCLUDED.bid,
-                                            ask = EXCLUDED.ask,
-                                            mid = EXCLUDED.mid,
-                                            last = EXCLUDED.last,
-                                            delta = EXCLUDED.delta,
-                                            gamma = EXCLUDED.gamma,
-                                            theta = EXCLUDED.theta,
-                                            vega = EXCLUDED.vega,
-                                            iv = EXCLUDED.iv
-                                    """,
-                                        quote_data["symbol"],
-                                        "c" if direction == "bullish" else "p",
-                                        strike,
-                                        current_price,
-                                        quote_data["bid"],
-                                        quote_data["ask"],
-                                        quote_data["mark"],
-                                        quote_data["last"],
-                                        quote_data["delta"],
-                                        quote_data["gamma"],
-                                        quote_data["theta"],
-                                        quote_data["vega"],
-                                        quote_data["iv"],
-                                        "SPX",
-                                        "schwab",
+                                    quote_repos = Repositories.create(db_pool)
+                                    await quote_repos.option_quotes.insert_quote(
+                                        symbol=quote_data["symbol"],
+                                        strike=strike,
+                                        option_type="call" if direction == "bullish" else "put",
+                                        quote_time=datetime.now(pytz.UTC),
+                                        underlying_price=current_price,
+                                        bid=quote_data["bid"],
+                                        ask=quote_data["ask"],
+                                        mid=quote_data["mark"],
+                                        last=quote_data["last"],
+                                        delta=quote_data["delta"],
+                                        gamma=quote_data["gamma"],
+                                        theta=quote_data["theta"],
+                                        vega=quote_data["vega"],
+                                        iv=quote_data["iv"],
+                                        source="schwab",
                                     )
                                 except Exception as db_err:
                                     log_error(f"Failed to store option quote: {db_err}")

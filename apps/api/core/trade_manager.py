@@ -22,7 +22,6 @@ from repositories.alerts import AlertRepository
 from repositories.trades import TradeRepository
 from services.option_pricing import OptionPricingService
 from services.profile_config import get_profile_config_service
-from services.reporting import ReportingService
 from services.alert_processing import TradeAlertProcessingService
 from services.trade_monitoring import TradeMonitoringService
 from utils.instruments import get_contract_multiplier, get_instrument_type
@@ -91,10 +90,6 @@ class TradeManager:
         # Initialize trade monitoring service
         self.monitoring_service = TradeMonitoringService(db_pool, config, schwab_clients)
 
-        # Initialize reporting service
-        timezone = config.get("timezone", "America/Los_Angeles")
-        self.reporting_service = ReportingService(db_pool, timezone)
-
         # Initialize repositories
         self.alert_repo = AlertRepository(db_pool)
         self.trade_repo = TradeRepository(db_pool)
@@ -156,6 +151,40 @@ class TradeManager:
     def is_past_last_entry(self) -> bool:
         """Check if past last entry time (no new trades)."""
         return self._current_time() >= self.last_entry_time
+
+    def _resolve_ticker(
+        self,
+        explicit_ticker: str | None,
+        position_config: dict,
+        account,
+        alert: dict,
+    ) -> str:
+        """
+        Resolve which ticker to use for a trade.
+
+        Priority order (profile is the authority):
+        1. Explicit ticker (passed directly to the method)
+        2. Profile position setting (e.g., MES1 from trading profile)
+        3. Account default ticker
+        4. Alert ticker (where the signal came from, e.g., SPX)
+        5. Fallback to SPX
+
+        Args:
+            explicit_ticker: Ticker passed directly to the calling method
+            position_config: Position settings from profile (has 'ticker' key)
+            account: Account object (has 'default_ticker' attribute) or None
+            alert: Alert dict (has 'ticker' key for signal source)
+
+        Returns:
+            Resolved ticker string
+        """
+        return (
+            explicit_ticker
+            or position_config.get("ticker")
+            or (account.default_ticker if account else None)
+            or alert.get("ticker")
+            or "SPX"
+        )
 
     async def check_restrictions(self) -> bool:
         """
@@ -530,8 +559,6 @@ class TradeManager:
                     approval_required=True,
                     historical_context=historical_context,
                 )
-                # Mark the alert as traded so it shows the pending status
-                await self.alert_repo.mark_alert_traded(result.alert_id)
                 return {
                     "action": "approval_required",
                     "trade_id": str(trade["id"]),
@@ -618,6 +645,12 @@ class TradeManager:
             historical_context: HistoricalTimeContext for backtesting/simulation.
                                When provided, context.current_time is used for opened_at.
         """
+        # Get position config from profile
+        position_config = {"ticker": "SPX", "quantity": 1}
+        config_service = get_profile_config_service()
+        if config_service:
+            position_config = config_service.get_position_settings()
+
         # Determine account
         # Special case: "Backtest" is a virtual account for simulation/backtesting
         is_backtest = account_name == "Backtest"
@@ -632,7 +665,8 @@ class TradeManager:
             if not account:
                 raise ValueError(f"Unknown account: {account_name}")
 
-        ticker = ticker or alert.get("ticker") or (account.default_ticker if account else "SPX")
+        ticker = self._resolve_ticker(ticker, position_config, account, alert)
+        trade_quantity = position_config.get("quantity", 1)
         direction = alert.get("direction", "bullish")
         option_type = "call" if direction == "bullish" else "put"
 
@@ -651,7 +685,7 @@ class TradeManager:
         # Create pending trade via repository
         trade = await self.trade_repo.create_pending_trade(
             {
-                "trade_alert_confidence_id": confidence_id,
+                "trade_alert_qualification_id": confidence_id,
                 "ticker": ticker,
                 "direction": direction,
                 "option_type": option_type,
@@ -659,6 +693,7 @@ class TradeManager:
                 "entry_price_mode": entry_price_mode,
                 "limit_price": Decimal(str(limit_price)),
                 "trading_account": account_name,
+                "quantity": trade_quantity,
                 "target_mode": target_mode,
                 "breakeven_mode": breakeven_mode,
                 "spx_profit_target": Decimal(str(spx_profit_target)) if spx_profit_target else None,
@@ -715,19 +750,23 @@ class TradeManager:
         """
         # Extract timestamp from historical context if provided
         simulation_timestamp = historical_context.current_time if historical_context else None
+
+        # Get position config from profile (ticker, quantity, instrument_type)
+        position_config = {"ticker": "SPX", "quantity": 1, "instrument_type": "option"}
+        config_service = get_profile_config_service()
+        if config_service:
+            position_config = config_service.get_position_settings()
+
         # Determine account (use active if not specified)
         # Special case: "Backtest" is a virtual account for simulation/backtesting
         is_backtest = account_name == "Backtest"
 
         if is_backtest:
             account = None
-            # Use provided ticker or default to SPX for backtest
-            ticker = ticker or alert.get("ticker") or "SPX"
             schwab_client = None
         elif account_name is None:
             account = self.trading_config.get_active_account()
             account_name = account.name
-            ticker = ticker or alert.get("ticker") or account.default_ticker
             schwab_client = self.schwab_clients.get(account_name)
         else:
             account = self.trading_config.get_account(account_name)
@@ -735,8 +774,12 @@ class TradeManager:
                 raise ValueError(f"Unknown account: {account_name}")
             if not account.enabled:
                 raise ValueError(f"Account disabled: {account_name}")
-            ticker = ticker or alert.get("ticker") or account.default_ticker
             schwab_client = self.schwab_clients.get(account_name)
+
+        ticker = self._resolve_ticker(ticker, position_config, account, alert)
+
+        # Get quantity from position config
+        trade_quantity = position_config.get("quantity", 1)
 
         direction = alert.get("direction", "bullish")
         entry_price = Decimal(str(alert["price"]))
@@ -851,12 +894,13 @@ class TradeManager:
         if can_place_orders:
             try:
                 order_result = schwab_client.place_option_order(
-                    option_symbol=option_symbol, direction="BUY", quantity=1
+                    option_symbol=option_symbol, direction="BUY", quantity=trade_quantity
                 )
                 entry_order_id = order_result.order_id
                 live = True
                 log_info(
-                    f"🔴 LIVE ORDER PLACED: {option_symbol} on {account_name}, Order ID: {entry_order_id}"
+                    f"🔴 LIVE ORDER PLACED: {option_symbol} x{trade_quantity} on {account_name}, "
+                    f"Order ID: {entry_order_id}"
                 )
             except Exception as e:
                 log_error(f"Failed to place live order: {e}")
@@ -943,7 +987,8 @@ class TradeManager:
             # Instrument type fields
             "instrument_type": instrument_type,
             "contract_multiplier": contract_multiplier,
-            "trade_alert_confidence_id": confidence_id,
+            "quantity": trade_quantity,
+            "trade_alert_qualification_id": confidence_id,
             "manual": is_manual,
             # Option-specific fields (None for futures/stocks)
             "option_type": option_type,
@@ -991,9 +1036,8 @@ class TradeManager:
         else:
             trade = await self.trade_repo.create_trade(trade_data)
 
-        # Mark the alert as having triggered a trade
-        if alert_id:
-            await self.alert_repo.mark_alert_traded(alert_id)
+        # NOTE: Previously marked alert as traded, but now "traded" status
+        # is derived from existence of a trade via JOIN, not a stored column
 
         execution_mode = "LIVE" if live else "PAPER"
 
@@ -1063,20 +1107,19 @@ class TradeManager:
                 decision.exit_underlying,
                 decision.exit_quote,
                 decision.reason,
+                historical_context,  # Pass through for backtest timestamp
             )
             closed.append(closed_trade)
 
-            # Broadcast trade update for UI (skip during backtesting)
-            if not historical_context:
-                from utils.broadcaster import broadcast_trade_update
+            # Broadcast trade update for UI (suppressed during backtests at broadcast layer)
+            from utils.broadcaster import broadcast_trade_update
 
-                await broadcast_trade_update(closed_trade)
+            await broadcast_trade_update(closed_trade)
 
-        # Broadcast position snapshot for real-time P&L updates (skip during backtesting)
-        if not historical_context:
-            from utils.broadcaster import broadcast_positions_snapshot
+        # Broadcast position snapshot for real-time P&L updates (suppressed during backtests at broadcast layer)
+        from utils.broadcaster import broadcast_positions_snapshot
 
-            await broadcast_positions_snapshot(self.db, self)
+        await broadcast_positions_snapshot(self.db, self)
 
         return closed
 
@@ -1185,7 +1228,7 @@ class TradeManager:
         # Calculate P&L based on instrument type
         if instrument_type == "option" and exit_quote:
             # Options: P&L based on option price
-            option_pnl, option_pnl_pct, option_pnl_dollars = calculate_pnl(
+            _, pnl_pct, pnl_dollars = calculate_pnl(
                 trade["entry_option_price"], exit_quote.price, use_decimal=True
             )
             exit_option_price = exit_quote.price
@@ -1216,6 +1259,7 @@ class TradeManager:
             exit_price = float(exit_underlying)
             direction = trade.get("direction", "bullish")
             contract_multiplier = trade.get("contract_multiplier", 1)
+            quantity = trade.get("quantity", 1)
 
             # Calculate P&L based on direction
             if direction in ("bullish", "long"):
@@ -1223,8 +1267,8 @@ class TradeManager:
             else:
                 raw_pnl = entry_price - exit_price
 
-            option_pnl_pct = Decimal(str((raw_pnl / entry_price) * 100))
-            option_pnl_dollars = Decimal(str(raw_pnl * contract_multiplier))
+            pnl_pct = Decimal(str((raw_pnl / entry_price) * 100))
+            pnl_dollars = Decimal(str(raw_pnl * contract_multiplier * quantity))
             exit_option_price = None
 
         # Get Schwab client for this trade's account
@@ -1232,7 +1276,7 @@ class TradeManager:
 
         # Update max drawdown if final P&L is worse than previous drawdown
         current_drawdown = float(trade.get("max_drawdown_pct") or 0)
-        final_pnl_pct = float(option_pnl_pct)
+        final_pnl_pct = float(pnl_pct)
 
         # If final P&L is negative and worse than current drawdown, update it
         if final_pnl_pct < current_drawdown:
@@ -1250,12 +1294,14 @@ class TradeManager:
             and trade.get("option_symbol")
         ):
             try:
+                exit_quantity = trade.get("quantity", 1)
                 order_result = trade_client.place_option_order(
-                    option_symbol=trade["option_symbol"], direction="SELL", quantity=1
+                    option_symbol=trade["option_symbol"], direction="SELL", quantity=exit_quantity
                 )
                 exit_order_id = order_result.order_id
                 log_info(
-                    f"🔴 LIVE EXIT ORDER PLACED: {trade['option_symbol']}, Order ID: {exit_order_id}"
+                    f"🔴 LIVE EXIT ORDER PLACED: {trade['option_symbol']} x{exit_quantity}, "
+                    f"Order ID: {exit_order_id}"
                 )
             except Exception as e:
                 log_error(f"Failed to place live exit order: {e}")
@@ -1276,8 +1322,8 @@ class TradeManager:
                 else None,
                 "exit_reason": reason,
                 "underlying_pnl": underlying_pnl,
-                "option_pnl_pct": option_pnl_pct,
-                "option_pnl_dollars": option_pnl_dollars,
+                "pnl_pct": pnl_pct,
+                "pnl_dollars": pnl_dollars,
                 "exit_order_id": exit_order_id,
                 "max_drawdown_pct": Decimal(str(max_drawdown_pct)),
                 # Quote source metadata for transparency (None for futures)
@@ -1295,14 +1341,14 @@ class TradeManager:
         if instrument_type == "option" and exit_quote:
             log_info(
                 f"[{execution_mode}] Closed trade ({reason}): {trade['option_type'].upper()} {trade['strike']} "
-                f"@ ${exit_quote.price:.2f} (P&L: {option_pnl_pct:+.1f}%, ${option_pnl_dollars:+.2f})",
-                "💰" if option_pnl_pct > 0 else "📉",
+                f"@ ${exit_quote.price:.2f} (P&L: {pnl_pct:+.1f}%, ${pnl_dollars:+.2f})",
+                "💰" if pnl_pct > 0 else "📉",
             )
         else:
             log_info(
                 f"[{execution_mode}] Closed {instrument_type} trade ({reason}): {trade['ticker']} "
-                f"@ ${exit_underlying:.2f} (P&L: {option_pnl_pct:+.1f}%, ${option_pnl_dollars:+.2f})",
-                "💰" if option_pnl_pct > 0 else "📉",
+                f"@ ${exit_underlying:.2f} (P&L: {pnl_pct:+.1f}%, ${pnl_dollars:+.2f})",
+                "💰" if pnl_pct > 0 else "📉",
             )
 
         return dict(updated)
@@ -1425,25 +1471,106 @@ class TradeManager:
         return closed
 
     # =========================================================================
-    # Reporting (delegated to ReportingService)
     # =========================================================================
-
-    async def generate_daily_report(self, report_date: date = None) -> dict:
-        """Delegate to reporting service."""
-        return await self.reporting_service.generate_daily_report(report_date)
-
+    # TTS Formatting
     # =========================================================================
-    # TTS Formatting (delegated to ReportingService)
-    # =========================================================================
-
-    def format_report_for_tts(self, report: dict) -> str:
-        """Delegate to reporting service."""
-        return self.reporting_service.format_report_for_tts(report)
 
     async def format_trade_open_for_tts(self, trade: dict) -> str:
-        """Delegate to reporting service."""
-        return await self.reporting_service.format_trade_open_for_tts(trade)
+        """
+        Format trade open for TTS announcement.
+
+        Args:
+            trade: Trade dict with keys: option_type, strike, entry_option_price,
+                   trade_alert_qualification_id
+                   For futures: ticker, direction, entry_price
+
+        Returns:
+            TTS-friendly string
+        """
+        # Fetch confidence if this trade has a trade_alert_qualification_id
+        confidence_text = ""
+        if trade.get("trade_alert_qualification_id"):
+            confidence_row = await self.db.fetchrow(
+                """
+                SELECT qualified_score FROM trade_alert_qualifications WHERE id = $1
+            """,
+                trade["trade_alert_qualification_id"],
+            )
+            if confidence_row:
+                confidence_text = f"Confidence {confidence_row['qualified_score']}. "
+
+        # Branch on instrument type for TTS formatting
+        instrument_type = trade.get("instrument_type", "option")
+        if instrument_type == "future":
+            ticker = trade.get("ticker", "futures")
+            direction = trade.get("direction", "")
+            entry_price = trade.get("entry_price", 0)
+            return f"Opened {ticker} {direction} at {entry_price:.2f}. {confidence_text}"
+        else:
+            # Options formatting
+            return (
+                f"Opened {trade['option_type']} at {trade['strike']:.0f} strike "
+                f"for {trade['entry_option_price']:.2f} dollars. "
+                f"{confidence_text}"
+            )
 
     def format_trade_close_for_tts(self, trade: dict) -> str:
-        """Delegate to reporting service."""
-        return self.reporting_service.format_trade_close_for_tts(trade)
+        """
+        Format trade close for TTS announcement.
+
+        Args:
+            trade: Trade dict with keys: option_type, strike, exit_reason,
+                   pnl_pct, pnl_dollars
+                   For futures: ticker, direction
+
+        Returns:
+            TTS-friendly string
+        """
+        pnl_word = "profit" if trade["pnl_dollars"] >= 0 else "loss"
+
+        reason_map = {
+            "target": "target hit",
+            "stop_loss": "stop loss",
+            "breakeven": "break even stop",
+            "trailing_stop": "trailing stop",
+            "eod_close": "end of day",
+            "eod_risk": "E O D risk close",
+            "settlement": "settlement",
+            "direction_change": "direction change",
+            "manual": "manually closed",
+            "spx_target": "S P X target hit",
+            "spx_stop": "S P X stop loss",
+            "spx_breakeven": "S P X break even stop",
+            "option_price_target": "option price target",
+            "option_price_stop": "option price stop",
+            # EMA exit reasons (dynamically generated as lost_5m{period}ema)
+            "lost_5m8ema": "lost the 5 minute 8 E M A",
+            "lost_5m21ema": "lost the 5 minute 21 E M A",
+            "lost_ema": "lost the E M A",
+        }
+        reason_text = reason_map.get(trade["exit_reason"], trade["exit_reason"])
+
+        # Fallback for any EMA exit reason not in map (e.g., lost_5m13ema)
+        if reason_text == trade["exit_reason"] and trade["exit_reason"].startswith("lost_"):
+            if "ema" in trade["exit_reason"].lower():
+                reason_text = "lost the 5 minute E M A"
+
+        # Branch on instrument type for TTS formatting
+        instrument_type = trade.get("instrument_type", "option")
+        if instrument_type == "future":
+            ticker = trade.get("ticker", "futures")
+            direction = trade.get("direction", "")
+            return (
+                f"Closed {ticker} {direction}. "
+                f"{reason_text}. "
+                f"{abs(trade['pnl_pct']):.0f} percent {pnl_word}. "
+                f"{abs(trade['pnl_dollars']):.0f} dollars."
+            )
+        else:
+            # Options formatting (original)
+            return (
+                f"Closed {trade['option_type']} at {trade['strike']:.0f}. "
+                f"{reason_text}. "
+                f"{abs(trade['pnl_pct']):.0f} percent {pnl_word}. "
+                f"{abs(trade['pnl_dollars']):.0f} dollars."
+            )

@@ -75,7 +75,7 @@ async def db_with_trades(db):
         INSERT INTO trades (
             id, ticker, trading_account, direction, option_type, strike,
             entry_price, entry_option_price, exit_price, exit_option_price,
-            status, opened_at, closed_at, option_pnl_pct, option_pnl_dollars, exit_reason, live
+            status, opened_at, closed_at, pnl_pct, pnl_dollars, exit_reason, live
         )
         VALUES ($1, 'SPX', 'Test', 'bullish', 'call', 5980.00,
                 5975.00, 3.00, 6010.00, 4.50,
@@ -90,7 +90,7 @@ async def db_with_trades(db):
         INSERT INTO trades (
             id, ticker, trading_account, direction, option_type, strike,
             entry_price, entry_option_price, exit_price, exit_option_price,
-            status, opened_at, closed_at, option_pnl_pct, option_pnl_dollars, exit_reason, live
+            status, opened_at, closed_at, pnl_pct, pnl_dollars, exit_reason, live
         )
         VALUES ($1, 'SPX', 'Test', 'bearish', 'put', 6020.00,
                 6025.00, 2.50, 6000.00, 1.50,
@@ -225,7 +225,7 @@ class TestGetClosedTradesByDateRange:
             INSERT INTO trades (
                 id, ticker, trading_account, direction, option_type, strike,
                 entry_price, entry_option_price, exit_price, exit_option_price,
-                status, opened_at, closed_at, option_pnl_dollars
+                status, opened_at, closed_at, pnl_dollars
             )
             VALUES ($1, 'SPX', 'Test', 'bullish', 'call', 6000.00,
                     5995.00, 3.50, 6010.00, 4.00,
@@ -256,9 +256,7 @@ class TestGetTodayClosedPnl:
         pnl_records = await repo.get_today_closed_pnl(today_start)
 
         assert len(pnl_records) == 2
-        total_pnl = sum(
-            float(r["option_pnl_dollars"]) for r in pnl_records if r["option_pnl_dollars"]
-        )
+        total_pnl = sum(float(r["pnl_dollars"]) for r in pnl_records if r["pnl_dollars"])
         assert total_pnl == 50.0  # 150 - 100
 
 
@@ -395,7 +393,7 @@ class TestGetTradeByAlertId:
         # Create confidence record
         await db.execute(
             """
-            INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score)
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score)
             VALUES ($1, $2, 75, 80)
         """,
             confidence_id,
@@ -406,7 +404,7 @@ class TestGetTradeByAlertId:
         await db.execute(
             """
             INSERT INTO trades (
-                id, trade_alert_confidence_id, ticker, trading_account, direction, option_type, strike,
+                id, trade_alert_qualification_id, ticker, trading_account, direction, option_type, strike,
                 entry_price, entry_option_price, status, opened_at
             )
             VALUES ($1, $2, 'SPX', 'Test', 'bullish', 'call', 6000.00, 5995.00, 3.50, 'open', NOW())
@@ -675,7 +673,7 @@ class TestCreateTrade:
         confidence_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score, qualification_details)
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details)
             VALUES ($1, $2, 80, 85, '{"boost": 5}')
         """,
             confidence_id,
@@ -683,7 +681,7 @@ class TestCreateTrade:
         )
 
         trade_data = {
-            "trade_alert_confidence_id": confidence_id,
+            "trade_alert_qualification_id": confidence_id,
             "ticker": "SPX",
             "trading_account": "Test",
             "direction": "bullish",
@@ -715,7 +713,7 @@ class TestCreateTrade:
         trade = await repo.create_trade(trade_data)
 
         assert trade is not None
-        assert trade["trade_alert_confidence_id"] == confidence_id
+        assert trade["trade_alert_qualification_id"] == confidence_id
         assert trade["live"] is True
         assert trade["tags"] == "reversal,key-level"
         assert trade["target_mode"] == "spx_price"
@@ -768,7 +766,7 @@ class TestCreatePendingTrade:
         confidence_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score)
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score)
             VALUES ($1, $2, 75, 80)
         """,
             confidence_id,
@@ -776,7 +774,7 @@ class TestCreatePendingTrade:
         )
 
         trade_data = {
-            "trade_alert_confidence_id": confidence_id,
+            "trade_alert_qualification_id": confidence_id,
             "ticker": "SPX",
             "direction": "bullish",
             "option_type": "call",
@@ -797,7 +795,7 @@ class TestCreatePendingTrade:
 
         assert trade is not None
         assert trade["status"] == "pending"
-        assert trade["trade_alert_confidence_id"] == confidence_id
+        assert trade["trade_alert_qualification_id"] == confidence_id
         assert float(trade["limit_price"]) == 6000.00
         assert trade["entry_price_mode"] == "limit"
 
@@ -901,8 +899,8 @@ class TestCloseTrade:
             "exit_gamma": Decimal("0.04"),
             "exit_reason": "target",
             "underlying_pnl": Decimal("25.00"),
-            "option_pnl_pct": Decimal("50.0"),
-            "option_pnl_dollars": Decimal("175.00"),
+            "pnl_pct": Decimal("50.0"),
+            "pnl_dollars": Decimal("175.00"),
             "exit_order_id": "54321",
             "max_drawdown_pct": Decimal("-10.0"),
         }
@@ -915,8 +913,8 @@ class TestCloseTrade:
         assert float(trade["exit_price"]) == 6025.00
         assert float(trade["exit_option_price"]) == 5.25
         assert trade["exit_reason"] == "target"
-        assert float(trade["option_pnl_pct"]) == 50.0
-        assert float(trade["option_pnl_dollars"]) == 175.00
+        assert float(trade["pnl_pct"]) == 50.0
+        assert float(trade["pnl_dollars"]) == 175.00
 
     @pytest.mark.asyncio
     async def test_close_trade_with_stop_loss(self, db):
@@ -939,8 +937,8 @@ class TestCloseTrade:
             "exit_option_price": Decimal("1.40"),
             "exit_reason": "stop",
             "underlying_pnl": Decimal("-20.00"),
-            "option_pnl_pct": Decimal("-50.0"),
-            "option_pnl_dollars": Decimal("-140.00"),
+            "pnl_pct": Decimal("-50.0"),
+            "pnl_dollars": Decimal("-140.00"),
         }
 
         trade = await repo.close_trade(trade_id, exit_data)
@@ -948,7 +946,7 @@ class TestCloseTrade:
         assert trade is not None
         assert trade["status"] == "closed"
         assert trade["exit_reason"] == "stop"
-        assert float(trade["option_pnl_pct"]) == -50.0
+        assert float(trade["pnl_pct"]) == -50.0
 
     @pytest.mark.asyncio
     async def test_close_trade_returns_none_for_missing(self, db):
@@ -999,7 +997,7 @@ class TestUpsertBacktestTrade:
         confidence_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score)
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score)
             VALUES ($1, $2, 75, 80)
         """,
             confidence_id,
@@ -1007,7 +1005,7 @@ class TestUpsertBacktestTrade:
         )
 
         trade_data = {
-            "trade_alert_confidence_id": confidence_id,
+            "trade_alert_qualification_id": confidence_id,
             "ticker": "SPX",
             "trading_account": "Backtest",
             "direction": "bullish",
@@ -1026,7 +1024,7 @@ class TestUpsertBacktestTrade:
         assert trade is not None
         assert trade["status"] == "open"
         assert trade["live"] is False  # Backtest trades are never live
-        assert trade["trade_alert_confidence_id"] == confidence_id
+        assert trade["trade_alert_qualification_id"] == confidence_id
 
     @pytest.mark.asyncio
     async def test_updates_existing_backtest_trade(self, db):
@@ -1046,7 +1044,7 @@ class TestUpsertBacktestTrade:
         confidence_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score)
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score)
             VALUES ($1, $2, 75, 80)
         """,
             confidence_id,
@@ -1055,7 +1053,7 @@ class TestUpsertBacktestTrade:
 
         # First backtest run - create initial trade
         trade_data_v1 = {
-            "trade_alert_confidence_id": confidence_id,
+            "trade_alert_qualification_id": confidence_id,
             "ticker": "SPX",
             "trading_account": "Backtest",
             "direction": "bullish",
@@ -1079,14 +1077,14 @@ class TestUpsertBacktestTrade:
                 "exit_price": Decimal("6020.00"),
                 "exit_option_price": Decimal("5.00"),
                 "exit_reason": "target",
-                "option_pnl_pct": Decimal("42.8"),
-                "option_pnl_dollars": Decimal("150.00"),
+                "pnl_pct": Decimal("42.8"),
+                "pnl_dollars": Decimal("150.00"),
             },
         )
 
         # Second backtest run - should UPDATE the existing trade, not create new one
         trade_data_v2 = {
-            "trade_alert_confidence_id": confidence_id,
+            "trade_alert_qualification_id": confidence_id,
             "ticker": "SPX",
             "trading_account": "Backtest",
             "direction": "bullish",
@@ -1120,7 +1118,7 @@ class TestUpsertBacktestTrade:
 
         # Verify only ONE trade exists for this confidence_id
         count = await db.fetchval(
-            "SELECT COUNT(*) FROM trades WHERE trade_alert_confidence_id = $1",
+            "SELECT COUNT(*) FROM trades WHERE trade_alert_qualification_id = $1",
             confidence_id,
         )
         assert count == 1
@@ -1148,7 +1146,7 @@ class TestUpsertBacktestTrade:
         confidence_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score)
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score)
             VALUES ($1, $2, 75, 80)
         """,
             confidence_id,
@@ -1160,7 +1158,7 @@ class TestUpsertBacktestTrade:
         await db.execute(
             """
             INSERT INTO trades (
-                id, trade_alert_confidence_id, ticker, trading_account, direction, option_type, strike,
+                id, trade_alert_qualification_id, ticker, trading_account, direction, option_type, strike,
                 entry_price, entry_option_price, status, live, opened_at,
                 profit_target_pct, stop_loss_pct
             )
@@ -1173,7 +1171,7 @@ class TestUpsertBacktestTrade:
 
         # Run backtest - should create SEPARATE backtest trade, not touch the live one
         trade_data = {
-            "trade_alert_confidence_id": confidence_id,
+            "trade_alert_qualification_id": confidence_id,
             "ticker": "SPX",
             "trading_account": "Backtest",
             "direction": "bullish",
@@ -1201,7 +1199,7 @@ class TestUpsertBacktestTrade:
 
         # Should now have TWO trades for this confidence_id (one live, one backtest)
         count = await db.fetchval(
-            "SELECT COUNT(*) FROM trades WHERE trade_alert_confidence_id = $1",
+            "SELECT COUNT(*) FROM trades WHERE trade_alert_qualification_id = $1",
             confidence_id,
         )
         assert count == 2
@@ -1224,7 +1222,7 @@ class TestUpsertBacktestTrade:
         confidence_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score)
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score)
             VALUES ($1, $2, 75, 80)
         """,
             confidence_id,
@@ -1233,7 +1231,7 @@ class TestUpsertBacktestTrade:
 
         # Try to create a backtest trade with live=True (should be ignored)
         trade_data = {
-            "trade_alert_confidence_id": confidence_id,
+            "trade_alert_qualification_id": confidence_id,
             "ticker": "SPX",
             "trading_account": "Backtest",
             "direction": "bullish",
@@ -1269,11 +1267,11 @@ class TestUpsertBacktestTrade:
             "stop_loss_pct": Decimal("30.0"),
             "management_mode": "runner",
             "price_source": "backtest",
-            # No trade_alert_confidence_id
+            # No trade_alert_qualification_id
         }
 
         trade = await repo.upsert_backtest_trade(trade_data)
 
         assert trade is not None
         assert trade["live"] is False
-        assert trade["trade_alert_confidence_id"] is None
+        assert trade["trade_alert_qualification_id"] is None

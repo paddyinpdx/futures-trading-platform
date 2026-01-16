@@ -1,9 +1,8 @@
 # apps/api/requirements.txt
 fastapi
+pydantic>=2.0.0
 python-multipart
 uvicorn[standard]
-websockets
-requests
 
 # TTS and Audio Processing Libraries
 numpy

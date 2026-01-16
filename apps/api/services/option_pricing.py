@@ -10,7 +10,7 @@ Handles option quote retrieval from multiple sources:
 Extracted from TradeManager to provide clean, testable pricing logic.
 """
 
-from datetime import datetime, time, timedelta
+from datetime import datetime, time
 from decimal import Decimal
 from typing import Optional, Tuple
 
@@ -19,6 +19,7 @@ import pytz
 
 from core.greeks_calculator import black_scholes_call, calculate_gamma, calculate_iv
 from options.types import OptionQuote
+from repositories import Repositories
 from services.thetadata_quotes import ThetaDataQuoteService
 from utils.logger import log_debug, log_error, log_info, log_warning
 
@@ -58,6 +59,7 @@ class OptionPricingService:
             schwab_clients: Dict of account_name -> SchwabClient for live quotes
         """
         self.db = db_pool
+        self.repos = Repositories.create(db_pool)
         self.schwab_clients = schwab_clients or {}
         self._thetadata_service = ThetaDataQuoteService(db_pool)
 
@@ -140,32 +142,12 @@ class OptionPricingService:
         self, underlying: Decimal, strike: Decimal, option_type: str, timestamp: datetime
     ) -> Optional[OptionQuote]:
         """Query local option_quotes table for historical quote."""
-        time_window = timedelta(minutes=2)  # Wider window to handle gaps in quote data
-        strike_tolerance = Decimal("2.5")
-
-        quote_data = await self.db.fetchrow(
-            """
-            SELECT
-                strike, option_type, bid, ask, mid, last,
-                delta, gamma, theta, vega, iv, quote_time as timestamp
-            FROM option_quotes
-            WHERE quote_time >= $1
-            AND quote_time <= $2
-            AND strike >= $3
-            AND strike <= $4
-            AND option_type = $5
-            ORDER BY
-                ABS(EXTRACT(EPOCH FROM (quote_time - $6))) ASC,
-                ABS(strike - $7) ASC
-            LIMIT 1
-        """,
-            timestamp - time_window,
-            timestamp + time_window,
-            strike - strike_tolerance,
-            strike + strike_tolerance,
-            self._normalize_option_type(option_type),
-            timestamp,
-            strike,
+        quote_data = await self.repos.option_quotes.get_quote_near_time(
+            strike=strike,
+            option_type=option_type,
+            timestamp=timestamp,
+            time_window_minutes=2,
+            strike_tolerance=Decimal("2.5"),
         )
 
         if not quote_data:
@@ -402,25 +384,13 @@ class OptionPricingService:
     async def _get_estimated_iv(self, option_type: str, timestamp: datetime) -> Optional[float]:
         """Get estimated IV from recent option quotes in database."""
         try:
-            # Look for recent ATM quotes within the last hour
-            result = await self.db.fetchrow(
-                """
-                SELECT AVG(iv) as avg_iv
-                FROM option_quotes
-                WHERE option_type = $1
-                AND quote_time >= $2
-                AND quote_time <= $3
-                AND iv IS NOT NULL
-                AND iv > 0
-                AND ABS(delta) BETWEEN 0.4 AND 0.6
-            """,
-                self._normalize_option_type(option_type),
-                timestamp - timedelta(hours=1),
-                timestamp + timedelta(hours=1),
+            iv = await self.repos.option_quotes.get_estimated_iv(
+                option_type=option_type,
+                timestamp=timestamp,
+                time_window_hours=1,
             )
 
-            if result and result["avg_iv"]:
-                iv = float(result["avg_iv"])
+            if iv:
                 log_debug(f"Estimated IV from recent quotes: {iv:.1%}")
                 return iv
 

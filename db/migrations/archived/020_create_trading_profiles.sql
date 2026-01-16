@@ -1,5 +1,5 @@
 -- Migration: Create trading_profiles table for database-backed configuration
--- Replaces user-configurable sections of trading.yml with named profiles
+-- Replaces user-configurable sections of system.yml with named profiles
 
 -- 1. Create function for auto-updating updated_at (if not exists)
 CREATE OR REPLACE FUNCTION update_updated_at_column()

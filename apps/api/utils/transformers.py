@@ -167,12 +167,16 @@ def transform_option_price_targets(trade: dict) -> dict:
 
 
 def transform_pnl_from_trade(trade: dict) -> dict:
-    """Transform P&L fields from stored trade values (for closed trades)."""
+    """Transform P&L fields from stored trade values (for closed trades).
+
+    Uses 2 decimal places for pnl_pct to accurately represent small percentage
+    changes for futures trades (e.g., 0.08% on a 5-point move).
+    """
     return {
-        "pnl_pct": safe_round(trade.get("option_pnl_pct")) or 0,
-        "pnl_dollars": safe_round(trade.get("option_pnl_dollars"), 2) or 0,
-        "peak_pnl_pct": safe_round(trade.get("peak_pnl_pct")) or 0,
-        "max_drawdown_pct": safe_round(trade.get("max_drawdown_pct")) or 0,
+        "pnl_pct": safe_round(trade.get("pnl_pct"), 2) or 0,
+        "pnl_dollars": safe_round(trade.get("pnl_dollars"), 2) or 0,
+        "peak_pnl_pct": safe_round(trade.get("peak_pnl_pct"), 2) or 0,
+        "max_drawdown_pct": safe_round(trade.get("max_drawdown_pct"), 2) or 0,
     }
 
 
@@ -218,12 +222,12 @@ def transform_history_position(
     result["entry_option_price"] = safe_float(trade.get("entry_option_price"))
     result.update(transform_exit_fields(trade))
 
-    # Use calculated P&L values
-    result["pnl_pct"] = safe_round(trade.get("option_pnl_pct")) or 0
-    result["pnl_dollars"] = safe_round(trade.get("option_pnl_dollars"), 2) or 0
-    result["peak_pnl_pct"] = round(peak_pnl_pct)
+    # Use calculated P&L values (2 decimal places for futures accuracy)
+    result["pnl_pct"] = safe_round(trade.get("pnl_pct"), 2) or 0
+    result["pnl_dollars"] = safe_round(trade.get("pnl_dollars"), 2) or 0
+    result["peak_pnl_pct"] = round(peak_pnl_pct, 2)
     result["peak_pnl_dollars"] = round(peak_pnl_dollars, 2)
-    result["max_drawdown_pct"] = round(max_drawdown_pct)
+    result["max_drawdown_pct"] = round(max_drawdown_pct, 2)
     result["max_drawdown_dollars"] = round(max_drawdown_dollars, 2)
 
     return result

@@ -211,3 +211,713 @@ class TestBacktestPreflightAPI:
             for category in ["trade_alerts", "market_conditions", "levels", "zones"]:
                 assert "total" in data["end_date_data"][category]
                 assert "by_type" in data["end_date_data"][category]
+
+
+class TestBacktestAlertsBySource:
+    """Tests for backtest alerts_by_source field."""
+
+    @pytest.mark.asyncio
+    async def test_backtest_returns_alerts_by_source(self, client):
+        """POST backtest - returns alerts_by_source breakdown"""
+        yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+        response = await client.post(
+            "backtest",
+            json={"date": yesterday, "save_run": False},
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+
+        # Should have alerts_by_source field (even if empty)
+        assert "alerts_by_source" in data, "Response missing 'alerts_by_source' field"
+        assert isinstance(data["alerts_by_source"], dict), "alerts_by_source should be a dict"
+
+        # If there are alerts, the values should be positive integers
+        for source, count in data["alerts_by_source"].items():
+            assert isinstance(source, str), f"Source key should be string, got {type(source)}"
+            assert isinstance(count, int), f"Count should be int, got {type(count)}"
+            assert count > 0, f"Count for {source} should be positive"
+
+
+class TestBacktestDailyResultsSchema:
+    """Tests for backtest daily_results schema compliance."""
+
+    @pytest.mark.asyncio
+    async def test_date_range_daily_results_has_required_fields(self, client):
+        """POST backtest with date_range - daily_results has wins, losses, pnl_dollars"""
+        # Use a date range that likely has data in test DB
+        end = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+        start = (datetime.now() - timedelta(days=3)).strftime("%Y-%m-%d")
+
+        response = await client.post(
+            "backtest",
+            json={"date_range": {"start": start, "end": end}, "save_run": False},
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+
+        # If we got daily_results, verify schema
+        if "daily_results" in data and len(data["daily_results"]) > 0:
+            for daily in data["daily_results"]:
+                assert "date" in daily, "daily_results missing 'date'"
+                assert "trades" in daily, "daily_results missing 'trades'"
+                assert "wins" in daily, "daily_results missing 'wins'"
+                assert "losses" in daily, "daily_results missing 'losses'"
+                assert "pnl_dollars" in daily, "daily_results missing 'pnl_dollars'"
+                # Should NOT have old field names
+                assert "pnl" not in daily, "daily_results has deprecated 'pnl' field"
+                assert "win_rate" not in daily, "daily_results has deprecated 'win_rate' field"
+
+
+class TestBacktestProfileTickerResolution:
+    """Tests for backtest ticker resolution from profile."""
+
+    @pytest.mark.asyncio
+    async def test_backtest_uses_profile_ticker(self, client, db_pool):
+        """POST backtest with profile_name - uses ticker from profile position settings"""
+        # First, create a test profile with MES1 ticker
+        profile_name = f"test_mes1_profile_{datetime.now().timestamp()}"
+        create_response = await client.post(
+            "trading-profiles",
+            json={
+                "name": profile_name,
+                "settings": {
+                    "position": {
+                        "ticker": "MES1",
+                        "instrument_type": "future",
+                        "quantity": 1,
+                    },
+                    "qualification": {"min_confidence": 65},
+                    "management": {"stop_loss_pct": 30},
+                },
+            },
+        )
+        assert (
+            create_response.status_code == 201
+        ), f"Failed to create profile: {create_response.text}"
+
+        try:
+            # Run backtest with the profile (don't save to avoid polluting DB)
+            yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+            response = await client.post(
+                "backtest",
+                json={"date": yesterday, "profile_name": profile_name, "save_run": False},
+            )
+
+            assert response.status_code == 200
+            data = response.json()
+
+            # The backtest should attempt to use MES1, not SPX
+            # If there's no MES1 data, we should get an error mentioning MES1, not SPX
+            if "error" in data:
+                # Error should reference MES1 (the profile ticker), not SPX
+                assert (
+                    "MES1" in data["error"] or "No" in data["error"]
+                ), f"Expected error to reference MES1 ticker, got: {data['error']}"
+        finally:
+            # Cleanup: delete the test profile
+            await client.delete(f"trading-profiles/{profile_name}")
+
+
+class TestBacktestFuturesInstrumentType:
+    """
+    Tests for futures backtest - instrument_type and entry_price handling.
+
+    These tests create all necessary data (trade alerts, prices, levels) to ensure
+    backtests can run without relying on existing data in the test database.
+    """
+
+    # Test date - far in the past to avoid conflicts with seed data
+    TEST_DATE = "2025-01-15"
+    TEST_PRICE = 6000.0
+
+    @pytest.fixture
+    async def backtest_data(self, db_pool):
+        """
+        Set up all data needed for a backtest to run.
+
+        Creates:
+        - SPX trade alerts (signals come from family leader)
+        - SPX underlying prices (for backtester price lookups)
+        - SPX levels (for qualification context)
+
+        Cleanup happens automatically after test.
+
+        CRITICAL:
+        - Prices must use source='TV-PRICE' (backtester filters by this)
+        - Timestamps must be UTC with timezone info
+        """
+        created_ids = {"alerts": [], "confidences": [], "prices": [], "levels": []}
+        from uuid import uuid4
+        from decimal import Decimal
+        from datetime import datetime as dt, timezone
+
+        # Create underlying prices for the backtest date (5-minute intervals)
+        # Times are in UTC - 14:30 UTC = 6:30 AM PT (market open)
+        # Prices: rally from 6000 -> 6020 with small pullback in middle
+        price_sequence = [
+            (6000.0, "14:30:00"),  # Market open
+            (6005.0, "14:35:00"),
+            (6010.0, "14:40:00"),  # Rally
+            (6015.0, "14:45:00"),  # Peak
+            (6012.0, "14:50:00"),  # Small pullback
+            (6008.0, "14:55:00"),
+            (6010.0, "15:00:00"),
+            (6012.0, "15:05:00"),
+            (6015.0, "15:10:00"),
+            (6018.0, "15:15:00"),
+            (6020.0, "15:20:00"),
+        ]
+
+        for price, time_str in price_sequence:
+            # Create timezone-aware UTC timestamp
+            ts = dt.strptime(f"{self.TEST_DATE} {time_str}", "%Y-%m-%d %H:%M:%S").replace(
+                tzinfo=timezone.utc
+            )
+            await db_pool.execute(
+                """
+                INSERT INTO underlying_prices (created_at, ticker, price, source)
+                VALUES ($1, $2, $3, $4)
+                """,
+                ts,
+                "SPX",
+                Decimal(str(price)),
+                "TV-PRICE",  # CRITICAL: backtester filters by this source
+            )
+
+        # Create a bullish trade alert during the rally
+        alert_id = uuid4()
+        alert_ts = dt.strptime(f"{self.TEST_DATE} 14:40:00", "%Y-%m-%d %H:%M:%S").replace(
+            tzinfo=timezone.utc
+        )
+        await db_pool.execute(
+            """
+            INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            """,
+            alert_id,
+            alert_ts,
+            "SPX",  # Signals are always from SPX (family leader)
+            "REV",
+            "bullish",
+            Decimal("6010.0"),
+            "REV|SPX|bullish|Test Pinbar (80%)|6010.0",
+        )
+        created_ids["alerts"].append(alert_id)
+
+        # Create confidence record for the alert
+        confidence_id = uuid4()
+        await db_pool.execute(
+            """
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details)
+            VALUES ($1, $2, $3, $4, $5)
+            """,
+            confidence_id,
+            alert_id,
+            80,
+            80,
+            '{"tags": [], "action": "trade", "skip_reason": null}',
+        )
+        created_ids["confidences"].append(confidence_id)
+
+        # Create supporting levels for the test date
+        level_ts = dt.strptime(f"{self.TEST_DATE} 14:30:00", "%Y-%m-%d %H:%M:%S").replace(
+            tzinfo=timezone.utc
+        )
+        level_result = await db_pool.fetchval(
+            """
+            INSERT INTO levels (created_at, ticker, name, display_name, price, source, tv_alert_message)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            RETURNING id
+            """,
+            level_ts,
+            "SPX",
+            "5m8EMA",
+            "5m 8 EMA",
+            Decimal("6008.0"),  # EMA just below price - supportive for bullish
+            "MA",
+            "MA|SPX|5m8EMA|6008.0",
+        )
+        created_ids["levels"].append(level_result)
+
+        yield created_ids
+
+        # Cleanup - MUST delete in correct order due to FK constraints:
+        # 1. First delete any trades that reference our confidences
+        # 2. Then delete confidences
+        # 3. Then delete alerts
+        # 4. Then delete prices/levels
+
+        if created_ids["alerts"]:
+            # Get confidence IDs for our alerts
+            confidence_ids = await db_pool.fetch(
+                "SELECT id FROM trade_alert_qualifications WHERE trade_alert_id = ANY($1::uuid[])",
+                created_ids["alerts"],
+            )
+            conf_id_list = [r["id"] for r in confidence_ids]
+
+            # Delete trades that reference our confidences (created by backtest)
+            if conf_id_list:
+                await db_pool.execute(
+                    "DELETE FROM trades WHERE trade_alert_qualification_id = ANY($1::uuid[])",
+                    conf_id_list,
+                )
+
+            # Now delete confidences
+            await db_pool.execute(
+                "DELETE FROM trade_alert_qualifications WHERE trade_alert_id = ANY($1::uuid[])",
+                created_ids["alerts"],
+            )
+            # Delete alerts
+            await db_pool.execute(
+                "DELETE FROM trade_alerts WHERE id = ANY($1::uuid[])",
+                created_ids["alerts"],
+            )
+
+        # Delete prices by date (UTC timestamps)
+        test_dt_start = dt.strptime(f"{self.TEST_DATE} 00:00:00", "%Y-%m-%d %H:%M:%S").replace(
+            tzinfo=timezone.utc
+        )
+        test_dt_end = dt.strptime(f"{self.TEST_DATE} 23:59:59", "%Y-%m-%d %H:%M:%S").replace(
+            tzinfo=timezone.utc
+        )
+        await db_pool.execute(
+            "DELETE FROM underlying_prices WHERE ticker = 'SPX' AND created_at BETWEEN $1 AND $2",
+            test_dt_start,
+            test_dt_end,
+        )
+        if created_ids["levels"]:
+            await db_pool.execute(
+                "DELETE FROM levels WHERE id = ANY($1::int[])", created_ids["levels"]
+            )
+
+    @pytest.mark.asyncio
+    async def test_mes1_backtest_trades_have_correct_instrument_type(
+        self, client, db_pool, backtest_data
+    ):
+        """
+        POST backtest with MES1 profile - all trades should have instrument_type='future'.
+
+        This verifies that when backtesting with a futures profile:
+        1. Trades are created with instrument_type='future' (not 'option')
+        2. Entry prices are populated from underlying price (not option price)
+        3. Option-specific fields (strike, option_type, etc.) are null
+        """
+        profile_name = f"test_futures_instrument_{datetime.now().timestamp()}"
+        run_id = None
+
+        try:
+            # Create MES1 futures profile
+            create_response = await client.post(
+                "trading-profiles",
+                json={
+                    "name": profile_name,
+                    "settings": {
+                        "position": {
+                            "ticker": "MES1",
+                            "instrument_type": "future",
+                            "quantity": 1,
+                        },
+                        "qualification": {"min_confidence": 50},
+                        "management": {"stop_loss_pct": 30},
+                    },
+                },
+            )
+            assert (
+                create_response.status_code == 201
+            ), f"Profile creation failed: {create_response.text}"
+
+            # Verify profile was created correctly
+            verify_response = await client.get(f"trading-profiles/{profile_name}")
+            assert verify_response.status_code == 200, f"Profile not found: {profile_name}"
+            profile_data = verify_response.json()
+            assert (
+                profile_data["settings"]["position"]["ticker"] == "MES1"
+            ), f"Profile ticker mismatch: {profile_data['settings'].get('position', {})}"
+
+            # Run backtest on our test date with prepared data
+            response = await client.post(
+                "backtest",
+                json={"date": self.TEST_DATE, "profile_name": profile_name, "save_run": True},
+            )
+
+            assert response.status_code == 200
+            data = response.json()
+
+            # Should not error - we created the necessary data
+            # Note: response may have error=None key, so check value not just presence
+            assert not data.get("error"), f"Backtest failed: {data.get('error')}"
+
+            run_id = data.get("run_id")
+            assert run_id, "Backtest should have created a run"
+
+            # Get trades for this run
+            trades_response = await client.get(f"backtest/runs/{run_id}/trades")
+            assert trades_response.status_code == 200
+            trades_data = trades_response.json()
+
+            assert trades_data["total"] > 0, "Backtest should have created at least one trade"
+
+            # CRITICAL ASSERTIONS - verify futures handling
+            for trade in trades_data["trades"]:
+                # Trade ticker should be MES1 (from profile), not SPX
+                assert trade["ticker"] == "MES1", f"Trade should be MES1, got {trade['ticker']}"
+
+                # Instrument type should be 'future'
+                assert (
+                    trade["instrument_type"] == "future"
+                ), f"instrument_type should be 'future', got {trade['instrument_type']}"
+
+                # Entry price should be populated from underlying
+                assert trade["entry_price"] is not None, "entry_price should not be None"
+                assert (
+                    trade["entry_price"] > 0
+                ), f"entry_price should be > 0, got {trade['entry_price']}"
+
+                # Option-specific fields should be null for futures
+                assert (
+                    trade["option_type"] is None
+                ), f"option_type should be None, got {trade['option_type']}"
+                assert trade["strike"] is None, f"strike should be None, got {trade['strike']}"
+                assert (
+                    trade["entry_option_price"] is None
+                ), f"entry_option_price should be None, got {trade['entry_option_price']}"
+                assert (
+                    trade["entry_delta"] is None
+                ), f"entry_delta should be None, got {trade['entry_delta']}"
+
+        finally:
+            await client.delete(f"trading-profiles/{profile_name}")
+            if run_id:
+                await client.delete(f"backtest/runs/{run_id}")
+                # Also delete trades created by this backtest
+                await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+
+    @pytest.mark.asyncio
+    async def test_mes1_backtest_no_spx_trades_created(self, client, db_pool, backtest_data):
+        """
+        POST backtest with MES1 profile - NO SPX trades should be created.
+
+        This verifies the ticker resolution is correct:
+        - Trade alerts come from SPX (family leader) - this is normal
+        - But trades are created for MES1 (the profile's position.ticker)
+        - No SPX option trades should exist in the database for this run
+        """
+        profile_name = f"test_no_spx_trades_{datetime.now().timestamp()}"
+        run_id = None
+
+        try:
+            # Create MES1 futures profile
+            create_response = await client.post(
+                "trading-profiles",
+                json={
+                    "name": profile_name,
+                    "settings": {
+                        "position": {
+                            "ticker": "MES1",
+                            "instrument_type": "future",
+                            "quantity": 1,
+                        },
+                        "qualification": {"min_confidence": 50},
+                        "management": {"stop_loss_pct": 30},
+                    },
+                },
+            )
+            assert create_response.status_code == 201
+
+            # Run backtest
+            response = await client.post(
+                "backtest",
+                json={"date": self.TEST_DATE, "profile_name": profile_name, "save_run": True},
+            )
+
+            assert response.status_code == 200
+            data = response.json()
+            # Note: response may have error=None key, so check value not just presence
+            assert not data.get("error"), f"Backtest failed: {data.get('error')}"
+
+            run_id = data.get("run_id")
+            assert run_id, "Backtest should have created a run"
+
+            # Get trades for this run
+            trades_response = await client.get(f"backtest/runs/{run_id}/trades")
+            assert trades_response.status_code == 200
+            trades_data = trades_response.json()
+
+            # Verify NO SPX trades were created
+            spx_trades = [t for t in trades_data["trades"] if t["ticker"] == "SPX"]
+            assert len(spx_trades) == 0, (
+                f"Found {len(spx_trades)} SPX trades when profile specifies MES1! "
+                f"SPX trade IDs: {[t['id'] for t in spx_trades]}"
+            )
+
+            # Verify ALL trades are MES1
+            mes1_trades = [t for t in trades_data["trades"] if t["ticker"] == "MES1"]
+            assert (
+                len(mes1_trades) == trades_data["total"]
+            ), f"Not all trades are MES1. Total: {trades_data['total']}, MES1: {len(mes1_trades)}"
+
+        finally:
+            await client.delete(f"trading-profiles/{profile_name}")
+            if run_id:
+                await client.delete(f"backtest/runs/{run_id}")
+                await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+
+    @pytest.mark.asyncio
+    async def test_futures_backtest_pnl_calculation(self, client, db_pool, backtest_data):
+        """
+        POST backtest with MES1 - P&L should be calculated from underlying price movements.
+
+        For futures:
+        - pnl_dollars = (exit_price - entry_price) * contract_multiplier * quantity
+        - MES1 multiplier is $5 per point
+        - No option pricing involved
+        """
+        profile_name = f"test_futures_pnl_{datetime.now().timestamp()}"
+        run_id = None
+
+        try:
+            create_response = await client.post(
+                "trading-profiles",
+                json={
+                    "name": profile_name,
+                    "settings": {
+                        "position": {
+                            "ticker": "MES1",
+                            "instrument_type": "future",
+                            "quantity": 1,
+                        },
+                        "qualification": {"min_confidence": 50},
+                        "management": {"stop_loss_pct": 30},
+                    },
+                },
+            )
+            assert create_response.status_code == 201
+
+            response = await client.post(
+                "backtest",
+                json={"date": self.TEST_DATE, "profile_name": profile_name, "save_run": True},
+            )
+
+            assert response.status_code == 200
+            data = response.json()
+            # Note: response may have error=None key, so check value not just presence
+            assert not data.get("error"), f"Backtest failed: {data.get('error')}"
+
+            run_id = data.get("run_id")
+            assert run_id, "Backtest should have created a run"
+
+            trades_response = await client.get(f"backtest/runs/{run_id}/trades")
+            assert trades_response.status_code == 200
+            trades_data = trades_response.json()
+
+            # Verify P&L calculation for closed trades
+            closed_trades = [t for t in trades_data["trades"] if t["exit_price"] is not None]
+
+            for trade in closed_trades:
+                entry = trade["entry_price"]
+                exit_p = trade["exit_price"]
+                multiplier = trade["contract_multiplier"]
+                quantity = trade.get("quantity", 1)
+                direction = trade["direction"]
+                pnl_dollars = trade["pnl_dollars"]
+
+                # MES1 multiplier should be 5
+                assert multiplier == 5, f"MES1 multiplier should be 5, got {multiplier}"
+
+                # Calculate expected P&L
+                if direction == "bullish":
+                    expected_pnl = (exit_p - entry) * multiplier * quantity
+                else:
+                    expected_pnl = (entry - exit_p) * multiplier * quantity
+
+                # Allow small floating point tolerance
+                assert abs(pnl_dollars - expected_pnl) < 0.1, (
+                    f"P&L mismatch for trade {trade['id']}: "
+                    f"expected {expected_pnl:.2f}, got {pnl_dollars:.2f} "
+                    f"(entry={entry}, exit={exit_p}, mult={multiplier}, qty={quantity}, dir={direction})"
+                )
+
+        finally:
+            await client.delete(f"trading-profiles/{profile_name}")
+            if run_id:
+                await client.delete(f"backtest/runs/{run_id}")
+                await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+
+
+class TestBacktestRunTradesLinkage:
+    """Tests for backtest run <-> trades linkage."""
+
+    TEST_DATE = "2025-01-16"  # Different date to avoid conflicts
+
+    @pytest.fixture
+    async def linkage_test_data(self, db_pool):
+        """Set up data for linkage test with correct source and timezone."""
+        created_ids = {"alerts": [], "prices": [], "levels": []}
+        from uuid import uuid4
+        from decimal import Decimal
+        from datetime import datetime as dt, timezone
+
+        # Create price data with TV-PRICE source and UTC timestamps
+        price_sequence = [
+            (5900.0, "14:30:00"),
+            (5905.0, "14:35:00"),
+            (5910.0, "14:40:00"),
+            (5915.0, "14:45:00"),
+            (5920.0, "14:50:00"),
+            (5925.0, "14:55:00"),
+            (5930.0, "15:00:00"),
+        ]
+
+        for price, time_str in price_sequence:
+            ts = dt.strptime(f"{self.TEST_DATE} {time_str}", "%Y-%m-%d %H:%M:%S").replace(
+                tzinfo=timezone.utc
+            )
+            await db_pool.execute(
+                "INSERT INTO underlying_prices (created_at, ticker, price, source) VALUES ($1, $2, $3, $4)",
+                ts,
+                "SPX",
+                Decimal(str(price)),
+                "TV-PRICE",
+            )
+
+        # Create trade alert with UTC timestamp
+        alert_id = uuid4()
+        alert_ts = dt.strptime(f"{self.TEST_DATE} 14:40:00", "%Y-%m-%d %H:%M:%S").replace(
+            tzinfo=timezone.utc
+        )
+        await db_pool.execute(
+            """
+            INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            """,
+            alert_id,
+            alert_ts,
+            "SPX",
+            "REV",
+            "bullish",
+            Decimal("5910.0"),
+            "REV|SPX|bullish|Test (85%)|5910.0",
+        )
+        created_ids["alerts"].append(alert_id)
+
+        # Create confidence
+        confidence_id = uuid4()
+        await db_pool.execute(
+            """
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details)
+            VALUES ($1, $2, $3, $4, $5)
+            """,
+            confidence_id,
+            alert_id,
+            85,
+            85,
+            '{"tags": [], "action": "trade"}',
+        )
+
+        yield created_ids
+
+        # Cleanup - MUST delete in correct order due to FK constraints
+        if created_ids["alerts"]:
+            # Get confidence IDs for our alerts
+            confidence_ids = await db_pool.fetch(
+                "SELECT id FROM trade_alert_qualifications WHERE trade_alert_id = ANY($1::uuid[])",
+                created_ids["alerts"],
+            )
+            conf_id_list = [r["id"] for r in confidence_ids]
+
+            # Delete trades that reference our confidences (created by backtest)
+            if conf_id_list:
+                await db_pool.execute(
+                    "DELETE FROM trades WHERE trade_alert_qualification_id = ANY($1::uuid[])",
+                    conf_id_list,
+                )
+
+            # Delete confidences then alerts
+            await db_pool.execute(
+                "DELETE FROM trade_alert_qualifications WHERE trade_alert_id = ANY($1::uuid[])",
+                created_ids["alerts"],
+            )
+            await db_pool.execute(
+                "DELETE FROM trade_alerts WHERE id = ANY($1::uuid[])",
+                created_ids["alerts"],
+            )
+
+        # Delete prices
+        test_dt_start = dt.strptime(f"{self.TEST_DATE} 00:00:00", "%Y-%m-%d %H:%M:%S").replace(
+            tzinfo=timezone.utc
+        )
+        test_dt_end = dt.strptime(f"{self.TEST_DATE} 23:59:59", "%Y-%m-%d %H:%M:%S").replace(
+            tzinfo=timezone.utc
+        )
+        await db_pool.execute(
+            "DELETE FROM underlying_prices WHERE ticker = 'SPX' AND created_at BETWEEN $1 AND $2",
+            test_dt_start,
+            test_dt_end,
+        )
+
+    @pytest.mark.asyncio
+    async def test_backtest_run_trades_are_linked(self, client, db_pool, linkage_test_data):
+        """
+        POST backtest with save_run=True - trades should be linked to the run via backtest_run_id.
+
+        This verifies:
+        1. Run is created and completed
+        2. Trades are associated with the run via backtest_run_id
+        3. GET /backtest/runs/{id}/trades returns the linked trades
+        4. Trade count matches run results
+        """
+        run_id = None
+
+        try:
+            response = await client.post(
+                "backtest",
+                json={"date": self.TEST_DATE, "save_run": True},
+            )
+
+            assert response.status_code == 200
+            data = response.json()
+
+            # Check for actual error (not just key presence - error:None is ok)
+            if data.get("error"):
+                raise AssertionError(f"Backtest failed: {data['error']}")
+
+            run_id = data.get("run_id")
+            assert run_id, "Backtest should have created a run"
+
+            # Verify run exists and is completed
+            run_response = await client.get(f"backtest/runs/{run_id}")
+            assert run_response.status_code == 200
+            run_data = run_response.json()
+            assert (
+                run_data["status"] == "completed"
+            ), f"Run should be 'completed', got {run_data['status']}"
+
+            # Verify trades endpoint returns linked trades
+            trades_response = await client.get(f"backtest/runs/{run_id}/trades")
+            assert trades_response.status_code == 200
+            trades_data = trades_response.json()
+
+            # Verify trades have the correct backtest_run_id in database
+            db_trades = await db_pool.fetch(
+                "SELECT id, backtest_run_id FROM trades WHERE backtest_run_id = $1::uuid",
+                run_id,
+            )
+
+            # CRITICAL: All trades with this run_id should be returned by the API
+            assert len(db_trades) == trades_data["total"], (
+                f"Database has {len(db_trades)} trades with backtest_run_id, "
+                f"but API returned {trades_data['total']}"
+            )
+
+            # Should have at least one trade from our test data
+            assert trades_data["total"] > 0, (
+                "No trades created - test fixture should have created enough data "
+                "for at least one trade to be opened"
+            )
+
+        finally:
+            if run_id:
+                await client.delete(f"backtest/runs/{run_id}")
+                await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)

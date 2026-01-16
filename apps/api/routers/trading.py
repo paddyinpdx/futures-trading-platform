@@ -655,8 +655,8 @@ async def close_trade_manually(
         "exit_reason": "manual",
         "exit_price": float(current_price),
         "exit_option_price": exit_option_price,
-        "pnl_pct": float(closed["option_pnl_pct"]),
-        "pnl_dollars": float(closed["option_pnl_dollars"]),
+        "pnl_pct": float(closed["pnl_pct"]),
+        "pnl_dollars": float(closed["pnl_dollars"]),
     }
 
 
@@ -719,8 +719,8 @@ async def close_all_trades_manually(
                 "trade_id": str(trade["id"]),
                 "option_type": trade["option_type"],
                 "strike": float(trade["strike"]),
-                "pnl_pct": float(closed["option_pnl_pct"]),
-                "pnl_dollars": float(closed["option_pnl_dollars"]),
+                "pnl_pct": float(closed["pnl_pct"]),
+                "pnl_dollars": float(closed["pnl_dollars"]),
             }
         )
 

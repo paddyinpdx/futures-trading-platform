@@ -70,8 +70,8 @@ class Trade:
     exit_option_price: Optional[Decimal] = None
     exit_reason: Optional[str] = None
     underlying_pnl: Optional[Decimal] = None
-    option_pnl_pct: Optional[Decimal] = None
-    option_pnl_dollars: Optional[Decimal] = None
+    pnl_pct: Optional[Decimal] = None
+    pnl_dollars: Optional[Decimal] = None
     exit_iv: Optional[Decimal] = None
     exit_gamma: Optional[Decimal] = None
 
@@ -89,7 +89,7 @@ class Trade:
     # Metadata
     tags: str = ""
     config_snapshot: Optional[dict] = None
-    trade_alert_confidence_id: Optional[UUID] = None
+    trade_alert_qualification_id: Optional[UUID] = None
 
     # =========================================================================
     # State Properties
@@ -132,34 +132,24 @@ class Trade:
     @property
     def is_profitable(self) -> bool:
         """Trade closed with profit (only meaningful for closed trades)."""
-        if self.option_pnl_pct is None:
+        if self.pnl_pct is None:
             return False
-        return self.option_pnl_pct > 0
+        return self.pnl_pct > 0
 
     @property
     def is_loser(self) -> bool:
         """Trade closed with loss (only meaningful for closed trades)."""
-        if self.option_pnl_pct is None:
+        if self.pnl_pct is None:
             return False
-        return self.option_pnl_pct < 0
+        return self.pnl_pct < 0
 
     @property
     def is_breakeven(self) -> bool:
         """Trade closed at breakeven (only meaningful for closed trades)."""
-        if self.option_pnl_pct is None:
+        if self.pnl_pct is None:
             return False
         # Consider anything within ±1% as breakeven
-        return -1 <= float(self.option_pnl_pct) <= 1
-
-    @property
-    def pnl_pct(self) -> Optional[Decimal]:
-        """Alias for option_pnl_pct."""
-        return self.option_pnl_pct
-
-    @property
-    def pnl_dollars(self) -> Optional[Decimal]:
-        """Alias for option_pnl_dollars."""
-        return self.option_pnl_dollars
+        return -1 <= float(self.pnl_pct) <= 1
 
     # =========================================================================
     # Instrument Type Properties
@@ -280,12 +270,8 @@ class Trade:
             underlying_pnl=Decimal(str(data["underlying_pnl"]))
             if data.get("underlying_pnl")
             else None,
-            option_pnl_pct=Decimal(str(data["option_pnl_pct"]))
-            if data.get("option_pnl_pct")
-            else None,
-            option_pnl_dollars=Decimal(str(data["option_pnl_dollars"]))
-            if data.get("option_pnl_dollars")
-            else None,
+            pnl_pct=Decimal(str(data["pnl_pct"])) if data.get("pnl_pct") else None,
+            pnl_dollars=Decimal(str(data["pnl_dollars"])) if data.get("pnl_dollars") else None,
             exit_iv=Decimal(str(data["exit_iv"])) if data.get("exit_iv") else None,
             exit_gamma=Decimal(str(data["exit_gamma"])) if data.get("exit_gamma") else None,
             management_mode=data.get("management_mode"),
@@ -299,7 +285,9 @@ class Trade:
             limit_price=Decimal(str(data["limit_price"])) if data.get("limit_price") else None,
             tags=data.get("tags", ""),
             config_snapshot=data.get("config_snapshot"),
-            trade_alert_confidence_id=data.get("trade_alert_confidence_id"),
+            # Support both old and new column names during transition
+            trade_alert_qualification_id=data.get("trade_alert_qualification_id")
+            or data.get("trade_alert_confidence_id"),
         )
 
     def to_dict(self) -> dict:
@@ -342,10 +330,8 @@ class Trade:
             "exit_option_price": float(self.exit_option_price) if self.exit_option_price else None,
             "exit_reason": self.exit_reason,
             "underlying_pnl": float(self.underlying_pnl) if self.underlying_pnl else None,
-            "option_pnl_pct": float(self.option_pnl_pct) if self.option_pnl_pct else None,
-            "option_pnl_dollars": float(self.option_pnl_dollars)
-            if self.option_pnl_dollars
-            else None,
+            "pnl_pct": float(self.pnl_pct) if self.pnl_pct else None,
+            "pnl_dollars": float(self.pnl_dollars) if self.pnl_dollars else None,
             "management_mode": self.management_mode,
             "live": self.live,
             "manual": self.manual,

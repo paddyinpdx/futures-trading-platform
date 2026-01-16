@@ -166,7 +166,7 @@ async def get_open_positions(
 
         # Quote source metadata
         position["current_quote_source"] = build_quote_source_metadata(quote)
-        position["entry_quote_source"] = trade.get("entry_quote_source")
+        # entry_quote_source is already set by transform_base_trade_fields with safe_jsonb parsing
         position["exit_quote_source"] = None  # Open positions don't have exit
 
         # Calculated P&L fields
@@ -215,12 +215,17 @@ async def get_closed_positions(
     engine=Depends(get_trading_engine),
     repos: Repositories = Depends(get_repositories),
 ):
-    """Get closed positions from today."""
-    # Get today's closed trades
+    """
+    Get closed positions from today.
+
+    Uses Repositories.get_closed_trades_for_dashboard() which applies the rule:
+    - If a backtest run exists for today, show only trades from the LATEST run
+    - Otherwise, show all closed trades from today
+    """
+    today = datetime.now(engine.tz).date()
     today_start = datetime.now(engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
 
-    closed_trades = await repos.trades.get_closed_trades_today(today_start)
-
+    closed_trades = await repos.get_closed_trades_for_dashboard(today, today_start)
     positions = [transform_closed_position(trade) for trade in closed_trades]
 
     return {"positions": positions, "count": len(positions)}
@@ -363,14 +368,14 @@ async def get_positions_summary(
 
         total_pnl_dollars += pnl_dollars
 
-    # Add P&L from closed trades today
-    today_start = datetime.now(engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
-    closed_trades = await repos.trades.get_today_closed_pnl(today_start)
+    # Add P&L from closed trades today (using single source of truth for backtest filtering)
+    today_date = datetime.now(engine.tz).date()
+    closed_trades = await repos.get_closed_trades_for_dashboard(today_date, today_start)
 
     closed_count = len(closed_trades)
     for trade in closed_trades:
-        if trade["option_pnl_dollars"] is not None:
-            total_pnl_dollars += float(trade["option_pnl_dollars"])
+        if trade.get("pnl_dollars") is not None:
+            total_pnl_dollars += float(trade["pnl_dollars"])
 
     return {
         "open_count": len(trades),

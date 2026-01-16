@@ -14,11 +14,8 @@ import { Levels } from './Levels'
 import { Zones } from './Zones'
 import { Gaps } from './Gaps'
 import { Conditions } from './Conditions'
-import { Report } from './Report'
 import { Backtest } from './Backtest'
-import { Simulator } from './Simulator'
 import { TradingProfiles } from './TradingProfiles'
-import { BacktestHistory } from './BacktestHistory'
 import { ManualTradeDialog } from '@/components/trading/ManualTradeDialog'
 
 // Format date for tab titles
@@ -121,34 +118,28 @@ export function MainView() {
       <div className="flex items-start justify-between gap-4 mb-6">
         {/* Left side: Tab groups */}
         <div className="flex items-stretch gap-4">
-          {/* Group 1: Dashboard */}
-          <Tabs className="w-auto self-start mt-2">
-            <TabsList className="bg-green-900/40 border border-green-500/30">
-              <TabsTrigger
-                active={activeTab === 'dashboard'}
-                onClick={() => setActiveTab('dashboard')}
-                className={activeTab === 'dashboard' ? 'bg-green-600 text-white' : ''}
-              >
-                Dashboard
-                {summary && summary.open_count > 0 && activeTab !== 'dashboard' && (
-                  <Badge variant="default" className="ml-2">
-                    {summary.open_count}
-                  </Badge>
-                )}
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
-
-          {/* Group 2: Date-dependent tabs with date picker - single bordered container */}
+          {/* Group 1: Date-dependent tabs with date picker - single bordered container */}
           <div className="border border-border/50 rounded-lg p-2 bg-card/30">
             <Tabs className="w-auto">
               <TabsList>
                 <TabsTrigger
-                  active={activeTab === 'trades'}
-                  onClick={() => setActiveTab('trades')}
+                  active={activeTab === 'dashboard'}
+                  onClick={() => setActiveTab('dashboard')}
+                  className={activeTab === 'dashboard' ? 'bg-green-600 text-white' : ''}
                   style={{ borderRight: '1px solid rgba(255,255,255,0.2)', marginRight: '8px', paddingRight: '12px' }}
                 >
-                  Historical Trades
+                  Dashboard
+                  {summary && summary.open_count > 0 && dateTitle === 'Today' && activeTab !== 'dashboard' && (
+                    <Badge variant="default" className="ml-2">
+                      {summary.open_count}
+                    </Badge>
+                  )}
+                </TabsTrigger>
+                <TabsTrigger
+                  active={activeTab === 'trades'}
+                  onClick={() => setActiveTab('trades')}
+                >
+                  Trades
                 </TabsTrigger>
                 <TabsTrigger
                   active={activeTab === 'alerts'}
@@ -208,24 +199,6 @@ export function MainView() {
                 >
                   Backtester
                 </TabsTrigger>
-                <TabsTrigger
-                  active={activeTab === 'history'}
-                  onClick={() => setActiveTab('history')}
-                >
-                  Backtest History
-                </TabsTrigger>
-                <TabsTrigger
-                  active={activeTab === 'reports'}
-                  onClick={() => setActiveTab('reports')}
-                >
-                  Reports
-                </TabsTrigger>
-                <TabsTrigger
-                  active={activeTab === 'simulator'}
-                  onClick={() => setActiveTab('simulator')}
-                >
-                  Simulator
-                </TabsTrigger>
               </TabsList>
             </Tabs>
             <div className="mt-[15px] ml-[5px] flex items-center gap-2 text-sm">
@@ -258,11 +231,8 @@ export function MainView() {
       {activeTab === 'zones' && <Zones />}
       {activeTab === 'gaps' && <Gaps />}
       {activeTab === 'conditions' && <Conditions />}
-      {activeTab === 'reports' && <Report />}
       {activeTab === 'backtest' && <Backtest />}
-      {activeTab === 'simulator' && <Simulator />}
       {activeTab === 'profiles' && <TradingProfiles />}
-      {activeTab === 'history' && <BacktestHistory />}
 
       <ManualTradeDialog
         open={showManualTrade}

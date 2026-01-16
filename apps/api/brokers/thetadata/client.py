@@ -249,6 +249,83 @@ class ThetaDataClient:
         exp_str = expiration.strftime("%y%m%d")
         return f"{root} {exp_str} {right.upper()} {strike:.0f}"
 
+    async def get_historical_index_prices(
+        self,
+        ticker: str,
+        target_date: date,
+        interval_ms: int = 60000,  # 1 minute default
+    ) -> List[Dict[str, Any]]:
+        """
+        Fetch historical index prices from ThetaData.
+
+        Args:
+            ticker: Index symbol (e.g., "SPX", "VIX", "NDX")
+            target_date: Date to fetch prices for
+            interval_ms: Interval in milliseconds (default 60000 = 1 minute)
+
+        Returns:
+            List of price dicts: [{"timestamp": datetime, "price": float}, ...]
+        """
+        from datetime import timedelta
+
+        # ThetaData expects dates in YYYYMMDD format
+        date_str = target_date.strftime("%Y%m%d")
+
+        url = f"{self.base_url}/v2/hist/index/price"
+        params = {
+            "root": ticker,
+            "start_date": date_str,
+            "end_date": date_str,
+            "ivl": interval_ms,
+        }
+
+        log_debug(f"Fetching historical prices for {ticker} on {target_date}")
+
+        try:
+            response = await self.client.get(url, params=params)
+            response.raise_for_status()
+
+            data = response.json()
+
+            if not isinstance(data, dict) or "response" not in data:
+                log_error(f"Unexpected ThetaData response format: {data}")
+                return []
+
+            prices = []
+            for row in data["response"]:
+                if not row or len(row) < 3:
+                    continue
+
+                # Index format: [ms_of_day, price, date]
+                ms_of_day = row[0]
+                price = row[1]
+                date_int = row[2]
+
+                # Skip invalid prices
+                if price == 0.0 or price is None:
+                    continue
+
+                # Parse date and add milliseconds of day
+                day = datetime.strptime(str(date_int), "%Y%m%d")
+                timestamp = day + timedelta(milliseconds=ms_of_day)
+
+                prices.append(
+                    {
+                        "timestamp": timestamp,
+                        "price": float(price),
+                    }
+                )
+
+            log_info(f"Fetched {len(prices)} price points for {ticker} on {target_date}")
+            return prices
+
+        except httpx.HTTPStatusError as e:
+            log_error(f"ThetaData API error: {e.response.status_code} - {e.response.text}")
+            return []
+        except Exception as e:
+            log_error(f"Failed to fetch historical prices for {ticker}: {e}")
+            return []
+
 
 # Singleton instance
 _theta_client: Optional[ThetaDataClient] = None

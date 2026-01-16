@@ -48,6 +48,8 @@ def base_config():
         "stop_loss_pct": 30,
         "breakeven": {"enabled": True, "trigger_pct": 35, "lock_pct": 5},
         "exit_on_loss_of_ema": {"ema": 8, "reclaim_minutes": 10},
+        # Mock time to 10:00 AM to avoid settlement triggering during tests
+        "mock_rth_start_time": "1000",
     }
 
 

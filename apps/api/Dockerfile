@@ -22,7 +22,6 @@ COPY routers/ ./routers/
 COPY schedulers/ ./schedulers/
 COPY schemas/ ./schemas/
 COPY services/ ./services/
-COPY simulation/ ./simulation/
 COPY utils/ ./utils/
 COPY data/ ./data/
 

@@ -10,10 +10,6 @@ interface AlertsFiltersStore {
   informationalSearchText: string
   setInformationalSearchText: (text: string) => void
 
-  // Version filter
-  selectedVersion: string
-  setSelectedVersion: (version: string) => void
-
   // Confidence filter
   minConfidence: number
   setMinConfidence: (confidence: number) => void
@@ -32,9 +28,6 @@ export const useAlertsFiltersStore = create<AlertsFiltersStore>()(
 
       informationalSearchText: '',
       setInformationalSearchText: (text) => set({ informationalSearchText: text }),
-
-      selectedVersion: 'all',
-      setSelectedVersion: (version) => set({ selectedVersion: version }),
 
       minConfidence: 0,
       setMinConfidence: (confidence) => set({ minConfidence: confidence }),

@@ -209,9 +209,12 @@ class TradeItem(BaseModel):
     direction: str = Field(description="Trade direction")
     status: str = Field(description="Trade status")
     trading_account: Optional[str] = Field(default=None, description="Trading account name")
-    trade_alert_confidence_id: Optional[Any] = Field(
+    trade_alert_qualification_id: Optional[Any] = Field(
         default=None, description="Linked confidence record UUID"
     )
+
+    # Position config
+    quantity: int = Field(default=1, description="Number of contracts/shares")
 
     # Option fields
     option_type: Optional[str] = Field(default=None, description="Option type (call/put)")
@@ -242,8 +245,8 @@ class TradeItem(BaseModel):
     exit_reason: Optional[str] = Field(default=None, description="Reason for exit")
 
     # P&L
-    option_pnl_pct: Optional[float] = Field(default=None, description="Option P&L percentage")
-    option_pnl_dollars: Optional[float] = Field(default=None, description="Option P&L in dollars")
+    pnl_pct: Optional[float] = Field(default=None, description="P&L percentage")
+    pnl_dollars: Optional[float] = Field(default=None, description="P&L in dollars")
     peak_pnl_pct: Optional[float] = Field(default=None, description="Peak P&L percentage")
     max_drawdown_pct: Optional[float] = Field(default=None, description="Max drawdown percentage")
 
@@ -320,6 +323,7 @@ class PendingTradeItem(BaseModel):
     ticker: str = Field(description="Ticker symbol")
     direction: str = Field(description="Trade direction (bullish/bearish)")
     status: str = Field(description="Trade status (pending)")
+    quantity: int = Field(default=1, description="Number of contracts/shares")
     limit_price: Optional[float] = Field(default=None, description="Limit entry price")
     strike: Optional[float] = Field(default=None, description="Option strike price")
     option_type: Optional[str] = Field(default=None, description="Option type (call/put)")
@@ -414,6 +418,9 @@ class OpenPosition(BaseModel):
     trading_account: Optional[str] = Field(default=None, description="Trading account name")
     direction: str = Field(description="Trade direction (bullish/bearish)")
 
+    # Position config
+    quantity: int = Field(default=1, description="Number of contracts/shares")
+
     # Option fields
     option_type: Optional[str] = Field(default=None, description="Option type (call/put)")
     strike: Optional[float] = Field(default=None, description="Strike price")
@@ -505,6 +512,9 @@ class ClosedPosition(BaseModel):
     ticker: str = Field(description="Ticker symbol")
     trading_account: Optional[str] = Field(default=None, description="Trading account name")
     direction: str = Field(description="Trade direction")
+
+    # Position config
+    quantity: int = Field(default=1, description="Number of contracts/shares")
 
     # Option fields
     option_type: Optional[str] = Field(default=None, description="Option type (call/put)")
@@ -708,8 +718,8 @@ class TradeAlertItem(BaseModel):
     message: Optional[str] = Field(default=None, description="Alert message")
     alert_type: Optional[str] = Field(default=None, description="Alert type (trade/level)")
     timestamp: Optional[Any] = Field(default=None, description="Alert timestamp")
-    # Qualification data from trade_alert_confidences table
-    trade_alert_confidence_id: Optional[Any] = Field(
+    # Qualification data from trade_alert_qualifications table
+    trade_alert_qualification_id: Optional[Any] = Field(
         default=None, description="UUID of confidence record"
     )
     raw_score: Optional[int] = Field(
@@ -723,6 +733,9 @@ class TradeAlertItem(BaseModel):
     )
     trade_approval_required: Optional[bool] = Field(
         default=None, description="Whether pending trade requires manual approval"
+    )
+    trade_skip_reason: Optional[str] = Field(
+        default=None, description="If qualified but blocked from trading, stores the reason"
     )
 
     class Config:
@@ -758,20 +771,6 @@ class AlertsResponse(BaseModel):
     offset: int = Field(description="Offset used for query")
 
 
-class IndicatorVersionItem(BaseModel):
-    """Indicator version count."""
-
-    source: str = Field(description="Alert source identifier")
-    count: int = Field(description="Number of alerts from this source")
-
-
-class IndicatorVersionsResponse(BaseModel):
-    """Response from GET /alerts/indicator-versions."""
-
-    items: list[IndicatorVersionItem] = Field(description="List of indicator versions")
-    count: int = Field(description="Number of versions")
-
-
 class SkippedAlertItem(BaseModel):
     """A skipped trade alert with qualification details."""
 
@@ -782,7 +781,7 @@ class SkippedAlertItem(BaseModel):
     tv_alert_message: Optional[str] = Field(None, description="Original TradingView alert message")
     direction: Optional[str] = Field(None, description="Trade direction (bullish/bearish)")
     price: Optional[float] = Field(None, description="Price at alert time")
-    trade_alert_confidence_id: Optional[Any] = Field(None, description="Confidence record UUID")
+    trade_alert_qualification_id: Optional[Any] = Field(None, description="Confidence record UUID")
     raw_score: Optional[int] = Field(None, description="Original confidence score from indicator")
     qualified_score: Optional[int] = Field(None, description="Score after qualification")
     qualification_details: Optional[Any] = Field(
@@ -846,77 +845,6 @@ class ConditionsCriteriaResponse(BaseModel):
     overextension: dict[str, Any] = Field(description="Overextension thresholds")
     opinion_score: dict[str, Any] = Field(description="Opinion score thresholds")
     price_deviation: dict[str, Any] = Field(description="Price deviation thresholds")
-
-
-# --- Report Responses ---
-
-
-class ReportItem(BaseModel):
-    """A report date record."""
-
-    report_date: Any = Field(description="Report date")
-    total_trades: Optional[int] = Field(default=0, description="Number of trades")
-    win_rate: Optional[float] = Field(default=None, description="Win rate percentage")
-    total_pnl_dollars: Optional[float] = Field(default=None, description="Total P&L in dollars")
-
-    class Config:
-        extra = "forbid"
-
-
-class AvailableReportsResponse(BaseModel):
-    """Response from GET /reports."""
-
-    items: list[ReportItem] = Field(description="List of available report dates")
-    count: int = Field(description="Number of reports")
-    limit: int = Field(description="Limit used for query")
-    offset: int = Field(description="Offset used for query")
-
-
-class ReportTradeItem(BaseModel):
-    """A trade in a daily report."""
-
-    id: str = Field(description="Trade UUID")
-    ticker: str = Field(description="Ticker symbol")
-    direction: str = Field(description="Trade direction")
-    entry_price: float = Field(description="Entry price")
-    exit_price: Optional[float] = Field(default=None, description="Exit price")
-    pnl_pct: Optional[float] = Field(default=None, description="P&L percentage")
-    pnl_dollars: Optional[float] = Field(default=None, description="P&L in dollars")
-    exit_reason: Optional[str] = Field(default=None, description="Exit reason")
-
-    class Config:
-        extra = "forbid"
-
-
-class ReportSummary(BaseModel):
-    """Summary statistics for a daily report."""
-
-    total_trades: int = Field(description="Total number of trades")
-    wins: int = Field(description="Number of winning trades")
-    losses: int = Field(description="Number of losing trades")
-    win_rate: float = Field(description="Win rate percentage")
-    total_pnl_dollars: float = Field(description="Total P&L in dollars")
-
-    class Config:
-        extra = "forbid"
-
-
-class DailyReportResponse(BaseModel):
-    """Response from GET /reports/daily."""
-
-    date: str = Field(description="Report date")
-    trades: list[ReportTradeItem] = Field(description="List of trades")
-    summary: ReportSummary = Field(description="Summary statistics")
-
-    class Config:
-        extra = "forbid"
-
-
-class EODTriggerResponse(BaseModel):
-    """Response from POST /reports/eod."""
-
-    closed: int = Field(description="Number of trades closed")
-    report: dict[str, Any] = Field(description="Generated daily report")
 
 
 # --- Options Responses ---

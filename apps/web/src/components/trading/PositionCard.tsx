@@ -79,7 +79,10 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
   const [minutesToClose, setMinutesToClose] = useState(getMinutesToClose())
 
   // Determine if this is an option or a direct instrument (futures/stocks)
-  const isOption = position.instrument_type === 'option' || !position.instrument_type  // Default to option for backwards compatibility
+  // Check both instrument_type AND ticker to be defensive
+  const FUTURES_TICKERS = ['MES1', 'MES', 'ES1', 'ES', 'MNQ1', 'MNQ', 'NQ', '/ES', '/MES', '/NQ', '/MNQ']
+  const isFuturesTicker = FUTURES_TICKERS.includes(position.ticker)
+  const isOption = position.instrument_type === 'option' || (!position.instrument_type && !isFuturesTicker)
 
   // Update minutes to close every minute for open positions
   useEffect(() => {
@@ -217,20 +220,26 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
         <div className="space-y-3">
           <div className="flex items-baseline justify-between">
             <div className="flex flex-col">
-              <span className="text-2xl font-bold flex items-baseline gap-2">
+              <span className="text-2xl font-bold">
                 <PnLDisplay value={position.pnl_dollars} type="currency" />
-                {!isOption && position.current_price && (
-                  <span className={`text-sm ${position.pnl_dollars >= 0 ? 'text-green-500' : 'text-red-500'}`}>
-                    ({formatPoints(calculatePoints(position.entry_price, position.current_price, direction))})
-                  </span>
-                )}
               </span>
               {!isClosed && (
                 <PriceAge timestamp={position.price_updated_at} staleThreshold={90} className="mt-0.5" />
               )}
             </div>
             <span className="text-sm text-muted-foreground">
-              <PnLDisplay value={position.pnl_pct} type="percent" />
+              {!isOption ? (
+                // Futures: show points change instead of %
+                <span className={position.pnl_dollars >= 0 ? 'text-green-500' : 'text-red-500'}>
+                  {formatPoints(calculatePoints(
+                    position.entry_price,
+                    isClosed ? (position.exit_price ?? position.entry_price) : (position.current_price ?? position.entry_price),
+                    direction
+                  ))}
+                </span>
+              ) : (
+                <PnLDisplay value={position.pnl_pct} type="percent" />
+              )}
             </span>
           </div>
 

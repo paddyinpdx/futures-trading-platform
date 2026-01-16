@@ -34,7 +34,7 @@ class QualificationTrace:
                 "reported_at": "2026-01-07T14:30:00Z"
             },
         ],
-        "result": {"action": "trade", "final_confidence": 146, "change": "+71"},
+        "result": {"action": "qualified", "final_confidence": 146, "change": "+71"},
     }
     """
 
@@ -106,7 +106,7 @@ class QualificationTrace:
         Build final trace.
 
         Args:
-            action: "trade" or "skip"
+            action: "qualified" or "disqualified"
 
         Returns:
             Complete trace dict with signal, steps, and result

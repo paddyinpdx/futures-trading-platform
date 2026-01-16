@@ -105,7 +105,7 @@ def sample_trade():
     """Sample trade record for testing."""
     return {
         "id": uuid4(),
-        "trade_alert_confidence_id": uuid4(),
+        "trade_alert_qualification_id": uuid4(),
         "ticker": "SPX",
         "trading_account": "Test",
         "direction": "bullish",
@@ -137,7 +137,6 @@ def sample_alert():
         "confidence": 75,
         "price": Decimal("5995.50"),
         "message": "REV|SPX|bullish|Pin Bar (75%)|5995.50",
-        "traded": False,
         "created_at": datetime.now(),
     }
 
@@ -259,11 +258,11 @@ class TestDataHelper:
         alert_id = uuid4()
         confidence_id = uuid4()
 
-        # First create a minimal alert
+        # First create a minimal alert (traded is now computed via EXISTS on trades)
         await self.pool.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message, traded)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message)
+            VALUES ($1, $2, $3, $4, $5, $6)
             """,
             alert_id,
             ticker,
@@ -271,14 +270,13 @@ class TestDataHelper:
             direction,
             Decimal(str(entry_price)),
             f"TEST|{ticker}|{direction}|Test Signal|{entry_price}",
-            True,
         )
         self._created_alerts.append(alert_id)
 
         # Create confidence record (trades link to alerts via confidence)
         await self.pool.execute(
             """
-            INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score, qualification_details)
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details)
             VALUES ($1, $2, $3, $4, $5)
             """,
             confidence_id,
@@ -293,7 +291,7 @@ class TestDataHelper:
         await self.pool.execute(
             """
             INSERT INTO trades (
-                id, trade_alert_confidence_id, ticker, trading_account, direction, option_type,
+                id, trade_alert_qualification_id, ticker, trading_account, direction, option_type,
                 strike, entry_price, entry_option_price, entry_delta,
                 profit_target_pct, stop_loss_pct, status, management_mode,
                 peak_pnl_pct, max_drawdown_pct, breakeven_triggered, price_source
@@ -332,14 +330,13 @@ class TestDataHelper:
         ticker: str = "SPX",
         confidence: int = 75,
         price: float = 6000.0,
-        traded: bool = False,
     ) -> str:
         """Create a test alert and return its ID."""
         alert_id = uuid4()
         await self.pool.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message, traded)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message)
+            VALUES ($1, $2, $3, $4, $5, $6)
             """,
             alert_id,
             ticker,
@@ -347,7 +344,6 @@ class TestDataHelper:
             direction,
             Decimal(str(price)),
             f"TEST|{ticker}|{direction}|Test Signal ({confidence}%)|{price}",
-            traded,
         )
         self._created_alerts.append(alert_id)
 
@@ -356,7 +352,7 @@ class TestDataHelper:
             confidence_id = uuid4()
             await self.pool.execute(
                 """
-                INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score, qualification_details)
+                INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details)
                 VALUES ($1, $2, $3, $4, $5)
                 """,
                 confidence_id,

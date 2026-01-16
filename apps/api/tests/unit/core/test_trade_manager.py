@@ -123,7 +123,6 @@ def mock_trade_repo():
 def mock_alert_repo():
     """Mock AlertRepository."""
     repo = AsyncMock()
-    repo.mark_alert_traded = AsyncMock()
     repo.get_confidence_score = AsyncMock(return_value=80)
     return repo
 
@@ -169,7 +168,6 @@ def create_trade_manager_with_mocks(
         patch("core.trade_manager.TradeAlertProcessingService", return_value=mock_alert_service),
         patch("core.trade_manager.OptionPricingService", return_value=mock_pricing_service),
         patch("core.trade_manager.TradeMonitoringService", return_value=mock_monitoring_service),
-        patch("core.trade_manager.ReportingService"),
         patch("core.trade_manager.AlertRepository", return_value=mock_alert_repo),
         patch("core.trade_manager.TradeRepository", return_value=mock_trade_repo),
         patch("core.trade_manager.log_info"),
@@ -251,7 +249,6 @@ class TestOpenTradeHappyPath:
 
         assert trade["option_type"] == "call"
         mock_trade_repo.create_trade.assert_called_once()
-        mock_alert_repo.mark_alert_traded.assert_called_once_with(alert_id)
 
     @pytest.mark.asyncio
     async def test_opens_bearish_trade(
@@ -646,9 +643,6 @@ class TestOpenTradeEdgeCases:
                 alert={"ticker": "SPX", "direction": "bullish", "price": 6000.0},
             )
 
-        # Should NOT call mark_alert_traded
-        mock_alert_repo.mark_alert_traded.assert_not_called()
-
         # Trade should be marked as manual
         call_args = mock_trade_repo.create_trade.call_args
         trade_data = call_args[0][0]
@@ -807,8 +801,8 @@ class TestCloseTradeHappyPath:
             "status": "closed",
             "exit_price": Decimal("6020"),
             "exit_option_price": Decimal("5.25"),
-            "option_pnl_pct": Decimal("50.0"),
-            "option_pnl_dollars": Decimal("175.0"),
+            "pnl_pct": Decimal("50.0"),
+            "pnl_dollars": Decimal("175.0"),
             "exit_reason": "target",
         }
         mock_trade_repo.close_trade.return_value = closed_trade
@@ -878,8 +872,8 @@ class TestCloseTradeHappyPath:
             "status": "closed",
             "exit_price": Decimal("5970"),
             "exit_option_price": Decimal("1.75"),
-            "option_pnl_pct": Decimal("-50.0"),
-            "option_pnl_dollars": Decimal("-175.0"),
+            "pnl_pct": Decimal("-50.0"),
+            "pnl_dollars": Decimal("-175.0"),
             "exit_reason": "stop_loss",
         }
         mock_trade_repo.close_trade.return_value = closed_trade
@@ -2045,9 +2039,6 @@ class TestProcessTradeAlertWithRestrictions:
         call_kwargs = manager.create_pending_trade.call_args
         assert call_kwargs.kwargs.get("approval_required") is True
 
-        # Verify alert was marked as traded
-        mock_alert_repo.mark_alert_traded.assert_called_once_with(alert_id)
-
     @pytest.mark.asyncio
     async def test_opens_trade_normally_when_no_restrictions(
         self,
@@ -2174,3 +2165,204 @@ class TestProcessTradeAlertWithRestrictions:
         # Restrictions should apply even during backtest - creates approval_required pending order
         assert result["action"] == "approval_required"
         manager.check_restrictions.assert_called_once()
+
+
+# =============================================================================
+# check_open_trades() Tests - Historical Context Passthrough
+# =============================================================================
+
+
+class TestCheckOpenTradesHistoricalContext:
+    """Tests that check_open_trades properly passes historical_context through to close_trade.
+
+    This tests the fix for a bug where backtest trades were closed with TODAY's
+    timestamp instead of the simulated historical timestamp. The issue was that
+    check_open_trades received historical_context but didn't pass it to close_trade.
+    """
+
+    @pytest.mark.asyncio
+    async def test_passes_historical_context_to_close_trade(
+        self,
+        base_config,
+        mock_db_pool,
+        mock_trade_repo,
+        mock_alert_repo,
+        mock_pricing_service,
+        mock_alert_service,
+        mock_monitoring_service,
+        mock_option_quote,
+    ):
+        """Should pass historical_context to close_trade when processing exits.
+
+        This ensures backtest trades are closed with the simulated timestamp
+        rather than the current time (datetime.now()).
+        """
+        from decimal import Decimal
+
+        manager = create_trade_manager_with_mocks(
+            base_config,
+            mock_db_pool,
+            mock_trade_repo,
+            mock_alert_repo,
+            mock_pricing_service,
+            mock_alert_service,
+            mock_monitoring_service,
+        )
+
+        # Create a mock historical context with a specific backtest time
+        tz = pytz.timezone("America/Los_Angeles")
+        backtest_time = tz.localize(datetime(2026, 1, 14, 12, 30, 0))  # Jan 14 at 12:30 PM
+        mock_historical_context = MagicMock(spec=HistoricalTimeContext)
+        mock_historical_context.current_time = backtest_time
+
+        # Create mock trade data
+        trade_id = uuid4()
+        mock_trade = {
+            "id": trade_id,
+            "ticker": "SPX",
+            "option_type": "call",
+            "strike": Decimal("6000"),
+            "entry_price": Decimal("5995"),
+            "entry_option_price": Decimal("3.50"),
+            "status": "open",
+            "live": False,
+            "direction": "bullish",
+            "trading_account": "Backtest",
+        }
+
+        # Mock the trade repository to return the trade
+        mock_trade_repo.get_trade_by_id.return_value = mock_trade
+
+        # Create exit decision from monitoring service
+        # Import the data class for creating exit decisions
+        from services.trade_monitoring import TradeExitDecision, TradeMonitoringResult
+
+        exit_decision = TradeExitDecision(
+            trade_id=trade_id,
+            trade=mock_trade,
+            reason="settlement",
+            exit_quote=mock_option_quote,
+            exit_underlying=Decimal("6000"),
+        )
+
+        # Mock monitoring service to return an exit decision
+        monitoring_result = TradeMonitoringResult(
+            exits=[exit_decision],
+            pending_triggers=[],
+            breakeven_triggers=[],
+            peak_pnl_updates=[],
+            max_drawdown_updates=[],
+        )
+        mock_monitoring_service.check_open_trades.return_value = monitoring_result
+
+        # Mock close_trade to capture the call and return a completed trade
+        closed_trade = {**mock_trade, "status": "closed", "exit_reason": "settlement"}
+        mock_trade_repo.close_trade.return_value = closed_trade
+
+        # Call check_open_trades with historical_context
+        with patch("core.trade_manager.log_info"):
+            await manager.check_open_trades(
+                ticker="SPX",
+                current_price=6000.0,
+                historical_context=mock_historical_context,
+                account_name="Backtest",
+            )
+
+        # Verify close_trade in repository was called with the simulation timestamp
+        mock_trade_repo.close_trade.assert_called_once()
+        call_args = mock_trade_repo.close_trade.call_args
+        exit_data = call_args[0][1]  # Second positional argument is exit_data dict
+
+        # The key assertion: closed_at should be the historical context time
+        assert exit_data["closed_at"] == backtest_time, (
+            f"Expected closed_at to be {backtest_time}, but got {exit_data.get('closed_at')}. "
+            "This indicates historical_context is not being passed through to close_trade."
+        )
+
+    @pytest.mark.asyncio
+    async def test_uses_current_time_when_no_historical_context(
+        self,
+        base_config,
+        mock_db_pool,
+        mock_trade_repo,
+        mock_alert_repo,
+        mock_pricing_service,
+        mock_alert_service,
+        mock_monitoring_service,
+        mock_option_quote,
+    ):
+        """Should use None for closed_at (defaulting to NOW()) when no historical_context.
+
+        For live trading, we want the repository to use NOW() for the closed_at timestamp.
+        """
+        manager = create_trade_manager_with_mocks(
+            base_config,
+            mock_db_pool,
+            mock_trade_repo,
+            mock_alert_repo,
+            mock_pricing_service,
+            mock_alert_service,
+            mock_monitoring_service,
+        )
+
+        # Create mock trade data
+        trade_id = uuid4()
+        mock_trade = {
+            "id": trade_id,
+            "ticker": "SPX",
+            "option_type": "call",
+            "strike": Decimal("6000"),
+            "entry_price": Decimal("5995"),
+            "entry_option_price": Decimal("3.50"),
+            "status": "open",
+            "live": False,
+            "direction": "bullish",
+            "trading_account": "Test",
+        }
+
+        mock_trade_repo.get_trade_by_id.return_value = mock_trade
+
+        from services.trade_monitoring import TradeExitDecision, TradeMonitoringResult
+
+        exit_decision = TradeExitDecision(
+            trade_id=trade_id,
+            trade=mock_trade,
+            reason="stop_loss",
+            exit_quote=mock_option_quote,
+            exit_underlying=Decimal("5990"),
+        )
+
+        monitoring_result = TradeMonitoringResult(
+            exits=[exit_decision],
+            pending_triggers=[],
+            breakeven_triggers=[],
+            peak_pnl_updates=[],
+            max_drawdown_updates=[],
+        )
+        mock_monitoring_service.check_open_trades.return_value = monitoring_result
+
+        closed_trade = {**mock_trade, "status": "closed", "exit_reason": "stop_loss"}
+        mock_trade_repo.close_trade.return_value = closed_trade
+
+        # Call check_open_trades WITHOUT historical_context (live trading)
+        with (
+            patch("core.trade_manager.log_info"),
+            patch("utils.broadcaster.broadcast_trade_update"),
+            patch("utils.broadcaster.broadcast_positions_snapshot"),
+        ):
+            await manager.check_open_trades(
+                ticker="SPX",
+                current_price=5990.0,
+                historical_context=None,  # No historical context = live trading
+                account_name=None,
+            )
+
+        # Verify close_trade was called with closed_at=None (repo will use NOW())
+        mock_trade_repo.close_trade.assert_called_once()
+        call_args = mock_trade_repo.close_trade.call_args
+        exit_data = call_args[0][1]
+
+        assert exit_data["closed_at"] is None, (
+            f"Expected closed_at to be None for live trading, but got {exit_data.get('closed_at')}. "
+            "The repository should default to NOW() when closed_at is None."
+        )

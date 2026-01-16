@@ -30,10 +30,8 @@ from routers.gaps import router as gaps_router
 from routers.levels import router as levels_router
 from routers.options import router as options_router
 from routers.positions import router as positions_router
-from routers.reports import router as reports_router
 from routers.settings import is_approval_required
 from routers.settings import router as settings_router
-from routers.simulation import router as simulation_router
 from routers.health import router as health_router
 from routers.trading import router as trading_router
 from routers.trading_profiles import router as trading_profiles_router
@@ -83,10 +81,10 @@ SAMPLE_RATE = 24000
 
 
 def load_config() -> dict:
-    """Load trading configuration from YAML file."""
+    """Load system configuration from YAML file."""
     config_paths = [
-        "/config/trading.yml",
-        "./config/trading.yml",
+        "/config/system.yml",
+        "./config/system.yml",
     ]
     for path in config_paths:
         if os.path.exists(path):
@@ -314,34 +312,49 @@ async def receive_tradingview_alert(request: Request):
         # Parse payload with fallback for malformed input
         payload = None
         message = None
+        raw_payload = None
 
+        # First, try to read the body (can only be read once)
         try:
-            raw_payload = await request.json()
-            # Check length before parsing to avoid logging huge messages
-            raw_message = raw_payload.get("message", "") if isinstance(raw_payload, dict) else ""
-            if len(str(raw_message)) > MAX_WEBHOOK_MESSAGE_LENGTH:
-                return JSONResponse(
-                    status_code=400,
-                    content={
-                        "error": f"Message exceeds maximum length of {MAX_WEBHOOK_MESSAGE_LENGTH} characters"
-                    },
+            body = await request.body()
+        except Exception:
+            body = b""
+
+        # Try JSON parsing
+        try:
+            if body:
+                raw_payload = json.loads(body)
+                # Check length before parsing to avoid logging huge messages
+                raw_message = (
+                    raw_payload.get("message", "") if isinstance(raw_payload, dict) else ""
                 )
-            payload = WebhookPayload(**raw_payload)
-            message = payload.message
-        except (json.JSONDecodeError, ValidationError):
-            # Fallback for plain text or malformed JSON
-            try:
-                body = await request.body()
-                if body and len(body) > MAX_WEBHOOK_MESSAGE_LENGTH:
+                if len(str(raw_message)) > MAX_WEBHOOK_MESSAGE_LENGTH:
                     return JSONResponse(
                         status_code=400,
                         content={
                             "error": f"Message exceeds maximum length of {MAX_WEBHOOK_MESSAGE_LENGTH} characters"
                         },
                     )
-                message = body.decode("utf-8") if body else None
-            except Exception:
-                message = None
+                payload = WebhookPayload(**raw_payload)
+                message = payload.message
+        except json.JSONDecodeError:
+            # Not JSON - treat body as plain text message
+            if body and len(body) > MAX_WEBHOOK_MESSAGE_LENGTH:
+                return JSONResponse(
+                    status_code=400,
+                    content={
+                        "error": f"Message exceeds maximum length of {MAX_WEBHOOK_MESSAGE_LENGTH} characters"
+                    },
+                )
+            message = body.decode("utf-8") if body else None
+        except ValidationError:
+            # JSON parsed but didn't match WebhookPayload schema
+            # Try to extract message from raw_payload if it's a dict
+            if isinstance(raw_payload, dict):
+                msg = raw_payload.get("message")
+                if msg is not None:
+                    message = str(msg) if not isinstance(msg, str) else msg
+            # If no message field, return OK (webhook must never fail for TradingView)
 
         if not message:
             return {"status": "ok", "message": "No message provided (ignored)"}
@@ -413,10 +426,8 @@ app.include_router(options_router)
 app.include_router(accounts_router)
 app.include_router(health_router)
 app.include_router(positions_router)
-app.include_router(reports_router)
 app.include_router(backtest_router)
 app.include_router(backfill_router)
-app.include_router(simulation_router)
 app.include_router(trading_profiles_router)
 
 schwab_client: SchwabClient = None

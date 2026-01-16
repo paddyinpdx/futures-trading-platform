@@ -66,9 +66,6 @@ class BacktestRequest(BaseModel):
 
     # Run options
     save_run: bool = Field(default=True, description="Whether to persist run to history.")
-    run_name: Optional[str] = Field(
-        default=None, max_length=200, description="Optional name for this run."
-    )
 
     @model_validator(mode="after")
     def validate_date_params(self):
@@ -85,8 +82,6 @@ class BacktestRunResponse(BaseModel):
     """Response model for a backtest run."""
 
     id: UUID
-    name: Optional[str]
-    profile_name: Optional[str]
     config_snapshot: dict[str, Any]
     date_range_start: DateType
     date_range_end: DateType
@@ -157,6 +152,7 @@ class BacktestResultResponse(BaseModel):
     profit_factor: float = Field(default=0, description="Profit factor (gross profit / gross loss)")
     max_drawdown_pct: float = Field(default=0, description="Maximum drawdown percentage")
     alerts_found: int = Field(default=0, description="Number of alerts processed")
+    alerts_by_source: dict[str, int] = Field(default={}, description="Alert counts by source type")
     alerts_skipped: int = Field(default=0, description="Number of alerts skipped")
     daily_results: list[BacktestDailyResult] = Field(
         default=[], description="Results broken down by day"
@@ -179,7 +175,26 @@ class BacktestTradeItem(BaseModel):
     pnl_dollars: Optional[float] = Field(default=None, description="P&L in dollars")
     pnl_pct: Optional[float] = Field(default=None, description="P&L percentage")
     exit_reason: Optional[str] = Field(default=None, description="Reason for exit")
-    created_at: datetime = Field(description="Trade creation timestamp")
+    opened_at: datetime = Field(description="Trade open timestamp")
+    closed_at: Optional[datetime] = Field(default=None, description="Trade close timestamp")
+
+    # Option-specific fields
+    option_type: Optional[str] = Field(default=None, description="Option type (call/put)")
+    strike: Optional[float] = Field(default=None, description="Option strike price")
+    entry_option_price: Optional[float] = Field(default=None, description="Entry option price")
+    exit_option_price: Optional[float] = Field(default=None, description="Exit option price")
+    entry_delta: Optional[float] = Field(default=None, description="Entry delta")
+    entry_iv: Optional[float] = Field(default=None, description="Entry implied volatility")
+
+    # Position sizing
+    quantity: Optional[int] = Field(default=None, description="Number of contracts/shares")
+    instrument_type: Optional[str] = Field(default=None, description="Instrument type")
+    contract_multiplier: Optional[int] = Field(default=None, description="Contract multiplier")
+
+    # Trade parameters
+    stop_loss_pct: Optional[float] = Field(default=None, description="Stop loss percentage")
+    tags: Optional[str] = Field(default=None, description="Trade tags")
+    trading_account: Optional[str] = Field(default=None, description="Trading account")
 
     class Config:
         extra = "allow"
@@ -196,8 +211,6 @@ class BacktestCompareItem(BaseModel):
     """Comparison data for a single backtest run."""
 
     id: str = Field(description="Run UUID")
-    name: str = Field(description="Run name or date range")
-    profile_name: Optional[str] = Field(default=None, description="Profile used")
     date_range: str = Field(description="Date range string")
     total_trades: int = Field(description="Total trades")
     wins: int = Field(description="Winning trades")

@@ -57,14 +57,11 @@ See: plans/backtester-dry-refactoring.md for the full refactoring plan.
 ===============================================================================
 """
 
-import csv
-import io
 import json
 import re
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 
-import pytz
 
 from core.historical_time_context import load_historical_context
 from core.instruments import (
@@ -72,60 +69,66 @@ from core.instruments import (
     get_signal_ticker,
     validate_instrument_mapping,
 )
+from utils.instruments import get_instrument_type
 from utils.logger import log_debug, log_error, log_info
 
 # Constants for backtest
 BACKTEST_ACCOUNT = "Backtest"
 
+# Track cancelled backtest run IDs for graceful cancellation
+_cancelled_runs: set[str] = set()
 
-async def _cleanup_backtest_data(
-    db_pool, backtest_date: date, tz, trade_ticker: str = "SPX", signal_ticker: str = "SPX"
-) -> dict:
+# Track number of active backtests (used to suppress TTS during backtests)
+_active_backtest_count: int = 0
+
+
+def is_backtest_running() -> bool:
+    """Check if any backtest is currently running."""
+    return _active_backtest_count > 0
+
+
+def _increment_backtest_count():
+    """Increment the active backtest counter."""
+    global _active_backtest_count
+    _active_backtest_count += 1
+
+
+def _decrement_backtest_count():
+    """Decrement the active backtest counter."""
+    global _active_backtest_count
+    _active_backtest_count = max(0, _active_backtest_count - 1)
+
+
+def cancel_backtest(run_id: str) -> bool:
     """
-    Delete ALL simulated trades for a date before running a new backtest.
-
-    Cleans up all non-live trades regardless of ticker to ensure a clean slate.
-    Confidences are preserved and reused across backtest runs.
+    Mark a backtest run for cancellation.
 
     Args:
-        db_pool: Database connection pool
-        backtest_date: Date to clean up
-        tz: Timezone string
-        trade_ticker: Ticker for trades (unused, kept for API compatibility)
-        signal_ticker: Ticker for alerts (unused, kept for API compatibility)
+        run_id: The backtest run ID to cancel
 
     Returns:
-        Dict with counts of deleted records
+        True if cancellation was registered
     """
-    deleted = {"trades": 0}
+    _cancelled_runs.add(run_id)
+    log_info(f"Backtest run {run_id} marked for cancellation")
+    return True
 
-    # First, count how many trades exist for this date
-    count_result = await db_pool.fetchval(
-        """
-        SELECT COUNT(*) FROM trades
-        WHERE live = FALSE
-          AND DATE(opened_at AT TIME ZONE $1) = $2
-        """,
-        str(tz),
-        backtest_date,
-    )
-    log_info(f"Found {count_result} simulated trades for {backtest_date} to clean up")
 
-    # Delete ALL non-live trades for this date (any ticker)
-    result = await db_pool.execute(
-        """
-        DELETE FROM trades
-        WHERE live = FALSE
-          AND DATE(opened_at AT TIME ZONE $1) = $2
-        """,
-        str(tz),
-        backtest_date,
-    )
-    deleted["trades"] = int(result.split()[-1]) if result else 0
+def is_cancelled(run_id: str) -> bool:
+    """Check if a backtest run has been cancelled."""
+    return run_id in _cancelled_runs
 
-    log_info(f"Cleaned up {deleted['trades']} backtest trades for {backtest_date}")
 
-    return deleted
+def clear_cancelled(run_id: str) -> None:
+    """Remove a run from the cancelled set (cleanup after completion)."""
+    _cancelled_runs.discard(run_id)
+
+
+# NOTE: _cleanup_backtest_data has been removed.
+# With backtest run isolation (backtest_run_id on trade_alert_qualifications),
+# each run creates its own qualification and trade records. No cleanup needed.
+# Previous runs are preserved for historical comparison.
+# See: plans/qualification-simplification.md Part D
 
 
 async def _get_closed_backtest_trades(
@@ -148,12 +151,12 @@ async def _get_closed_backtest_trades(
         SELECT
             t.*,
             ta.tv_alert_message,
-            tac.raw_score as original_confidence,
-            tac.qualified_score as qualified_confidence,
-            tac.qualification_details
+            taq.raw_score as original_confidence,
+            taq.qualified_score as qualified_confidence,
+            taq.qualification_details
         FROM trades t
-        LEFT JOIN trade_alert_confidences tac ON t.trade_alert_confidence_id = tac.id
-        LEFT JOIN trade_alerts ta ON tac.alert_id = ta.id
+        LEFT JOIN trade_alert_qualifications taq ON t.trade_alert_qualification_id = taq.id
+        LEFT JOIN trade_alerts ta ON taq.trade_alert_id = ta.id
         WHERE DATE(t.opened_at AT TIME ZONE $1) = $2
           AND t.trading_account = $3
           AND t.ticker = $4
@@ -186,8 +189,8 @@ async def _get_closed_backtest_trades(
             "entry_option_price",
             "exit_option_price",
             "strike",
-            "option_pnl_pct",
-            "option_pnl_dollars",
+            "pnl_pct",
+            "pnl_dollars",
             "peak_pnl_pct",
             "max_drawdown_pct",
         ]:
@@ -197,8 +200,6 @@ async def _get_closed_backtest_trades(
         # Map DB fields to expected output format
         trade["entry_option"] = trade.get("entry_option_price")
         trade["exit_option"] = trade.get("exit_option_price")
-        trade["pnl_pct"] = trade.get("option_pnl_pct", 0)
-        trade["pnl_dollars"] = trade.get("option_pnl_dollars", 0)
         trade["entry_time"] = trade["opened_at"].isoformat() if trade.get("opened_at") else None
         trade["exit_time"] = trade["closed_at"].isoformat() if trade.get("closed_at") else None
 
@@ -421,6 +422,7 @@ async def run_date_range(
     all_trades = []
     all_skipped = []
     daily_results = []
+    aggregated_alerts_by_source: dict[str, int] = {}
 
     for test_date in dates_to_test:
         single_date_params = {**params, "date": test_date.isoformat()}
@@ -437,12 +439,17 @@ async def run_date_range(
         all_trades.extend(result.get("trades_detail", []))
         all_skipped.extend(result.get("skipped_alerts", []))
 
+        # Aggregate alerts_by_source from each day
+        for source, count in result.get("alerts_by_source", {}).items():
+            aggregated_alerts_by_source[source] = aggregated_alerts_by_source.get(source, 0) + count
+
         daily_results.append(
             {
                 "date": test_date.isoformat(),
                 "trades": result["trades"],
-                "pnl": result["total_pnl_dollars"],
-                "win_rate": result["win_rate"],
+                "wins": result.get("wins", 0),
+                "losses": result.get("losses", 0),
+                "pnl_dollars": result["total_pnl_dollars"],
             }
         )
 
@@ -497,6 +504,7 @@ async def run_date_range(
         },
         "params": params,
         "alerts_found": len(all_trades) + len(all_skipped),
+        "alerts_by_source": aggregated_alerts_by_source,
         "alerts_skipped": len(all_skipped),
         "trades": len(all_trades),
         "wins": len(wins),
@@ -522,7 +530,7 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
     Backtest a single day with alternate trading/trade_alert_qualification parameters.
 
     Backtest trades are always persisted with is_live=false. Re-running a backtest on the
-    same day will update existing backtest trades (identified by trade_alert_confidence_id)
+    same day will update existing backtest trades (identified by trade_alert_qualification_id)
     rather than creating duplicates. Live trades (is_live=true) are never touched.
 
     Params:
@@ -531,6 +539,16 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
         trade_alert_qualification: Override qualification config
         mode: Trading mode (scalper, runner, trailing, aggressive)
     """
+    # Track active backtest to suppress TTS announcements
+    _increment_backtest_count()
+    try:
+        return await _run_single_day_impl(params, db_pool, trading_engine, config)
+    finally:
+        _decrement_backtest_count()
+
+
+async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: dict) -> dict:
+    """Internal implementation of run_single_day."""
     # Check if date range or single date
     date_range_param = params.get("date_range")
     if date_range_param:
@@ -595,7 +613,9 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
     # Allows trading MES1 futures using SPX signals (same family)
     # =======================================================================
     trade_ticker = params.get("ticker", "SPX")
-    instrument_type = params.get("instrument_type", "option")
+    # Derive instrument_type from ticker - TradeManager handles this internally,
+    # but we need it here for logging and futures multiplier validation
+    instrument_type = get_instrument_type(trade_ticker)
 
     # Determine signal ticker: explicit param or infer from family
     signal_ticker = params.get("signal_ticker") or get_signal_ticker(trade_ticker)
@@ -618,58 +638,60 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
         + (f" [multiplier: ${futures_multiplier}/pt]" if futures_multiplier else "")
     )
 
-    # Load signals
-    custom_signals_csv = params.get("custom_signals")
-
-    if custom_signals_csv:
-        signals = _parse_custom_signals(custom_signals_csv, backtest_date, tz)
-    else:
-        # Load signals from signal_ticker (may differ from trade_ticker)
-        raw_signals = await db_pool.fetch(
-            """
-            SELECT a.id, a.ticker, a.direction, a.price,
-                   a.source, a.tv_alert_message, a.created_at as timestamp,
-                   c.raw_score as stored_confidence
-            FROM trade_alerts a
-            LEFT JOIN trade_alert_confidences c ON c.alert_id = a.id
-            WHERE a.ticker = $1
-              AND DATE(a.created_at AT TIME ZONE $2) = $3
-              AND a.direction IS NOT NULL
-            ORDER BY a.created_at
+    # Load trade alerts from database
+    raw_signals = await db_pool.fetch(
+        """
+        SELECT a.id, a.ticker, a.direction, a.price,
+               a.source, a.tv_alert_message, a.created_at as timestamp,
+               c.raw_score as stored_confidence
+        FROM trade_alerts a
+        LEFT JOIN trade_alert_qualifications c ON c.trade_alert_id = a.id AND c.backtest_run_id IS NULL
+        WHERE a.ticker = $1
+          AND DATE(a.created_at AT TIME ZONE $2) = $3
+          AND a.direction IS NOT NULL
+        ORDER BY a.created_at
         """,
-            signal_ticker,
-            str(tz),
-            backtest_date,
-        )
+        signal_ticker,
+        str(tz),
+        backtest_date,
+    )
 
-        # Convert to dicts and extract confidence from message if not stored
-        signals = []
-        for row in raw_signals:
-            signal = dict(row)
-            # Use stored confidence if available, otherwise parse from message
-            if signal.get("stored_confidence") is not None:
-                signal["confidence"] = signal["stored_confidence"]
-            else:
-                parsed_conf = _extract_confidence_from_message(signal.get("tv_alert_message"))
-                signal["confidence"] = parsed_conf if parsed_conf else 50
-            signals.append(signal)
+    # Convert to dicts and extract confidence from message if not stored
+    signals = []
+    for row in raw_signals:
+        signal = dict(row)
+        # Use stored confidence if available, otherwise parse from message
+        if signal.get("stored_confidence") is not None:
+            signal["confidence"] = signal["stored_confidence"]
+        else:
+            parsed_conf = _extract_confidence_from_message(signal.get("tv_alert_message"))
+            signal["confidence"] = parsed_conf if parsed_conf else 50
+        signals.append(signal)
 
     # =======================================================================
     # LOAD SIMULATION CONTEXT
     # Uses HistoricalTimeContext for time-aware historical data lookups.
-    # Uses trade_ticker for levels/prices (the instrument being traded).
-    # For futures (MES1), levels come from MES1, prices come from MES1.
-    # For SPX options, levels and prices come from SPX.
+    # - Levels: Use trade_ticker (e.g., MES1 for futures, SPX for options)
+    # - Prices: Use family leader (SPX) for instruments in SPX family
+    #   because ThetaData only provides index prices, not futures prices.
+    #   MES1/ES track SPX, so SPX prices are valid for backtesting.
     # =======================================================================
+    # For price data, use family leader (e.g., SPX for MES1/ES futures)
+    price_ticker = get_signal_ticker(trade_ticker)
     historical_context = await load_historical_context(
         db_pool,
         backtest_date,
         ticker=trade_ticker,  # Levels from trade ticker
         tz=tz,
-        price_ticker=trade_ticker,  # Prices from trade ticker
+        price_ticker=price_ticker,  # Prices from family leader (SPX for MES1)
     )
 
     if not historical_context.prices:
+        if price_ticker != trade_ticker:
+            return {
+                "error": f"No price data for {price_ticker} on {date_str} "
+                f"(needed for backtesting {trade_ticker})"
+            }
         return {"error": f"No price data for {trade_ticker} on {date_str}"}
 
     # Price timeline for interleaved processing
@@ -683,12 +705,10 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
     # =======================================================================
 
     # =======================================================================
-    # CLEANUP: Delete existing backtest data for this date
-    # This ensures clean state and prevents conflicts with previous runs
+    # NOTE: Cleanup removed - with backtest run isolation (backtest_run_id),
+    # each run creates its own qualification and trade records. Previous runs
+    # are preserved for historical comparison.
     # =======================================================================
-    await _cleanup_backtest_data(
-        db_pool, backtest_date, tz, trade_ticker=trade_ticker, signal_ticker=signal_ticker
-    )
 
     # Simulation state (trades are now in DB, not in-memory)
     trade_log = []
@@ -713,7 +733,16 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
     # PROCESS INTERLEAVED TIMELINE
     # For each event (signal or price), process in chronological order
     # =======================================================================
+    backtest_run_id = params.get("backtest_run_id")
+    cancelled = False
+
     for event_ts, event_type, event_data in timeline:
+        # Check for cancellation at start of each iteration
+        if backtest_run_id and is_cancelled(backtest_run_id):
+            log_info(f"Backtest {backtest_run_id} cancelled by user")
+            cancelled = True
+            break
+
         ts_tz = event_ts.astimezone(tz) if event_ts.tzinfo else tz.localize(event_ts)
         current_time = ts_tz.time()
 
@@ -741,7 +770,7 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
             # Log any closed trades
             for closed_trade in closed_trades:
                 exit_reason = closed_trade.get("exit_reason", "unknown")
-                pnl_pct = float(closed_trade.get("option_pnl_pct") or 0)
+                pnl_pct = float(closed_trade.get("pnl_pct") or 0)
                 # Handle both options (with strike) and futures (no strike)
                 opt_type = closed_trade.get("option_type")
                 strike = closed_trade.get("strike")
@@ -794,13 +823,13 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
 
         # Build alert dict for process_trade_alert
         # Use trade_ticker (MES1, etc.) not signal_ticker (SPX) - we're trading the target instrument
+        # NOTE: instrument_type is NOT passed here - TradeManager derives it from ticker
         alert_for_processing = {
             "ticker": trade_ticker,
             "direction": direction,
             "price": price,
             "confidence": raw_confidence,
             "timestamp": signal_time.isoformat(),
-            "instrument_type": instrument_type,
         }
 
         # Call TradeManager.process_trade_alert() - this handles:
@@ -927,7 +956,7 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
         )
 
         for trade in settled_trades:
-            pnl_pct = float(trade.get("option_pnl_pct") or 0)
+            pnl_pct = float(trade.get("pnl_pct") or 0)
             opt_type = trade.get("option_type")
             strike = trade.get("strike")
             if opt_type and strike:
@@ -941,16 +970,40 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
                 )
 
     # =======================================================================
+    # HANDLE CANCELLATION
+    # If cancelled, clean up and return early with partial results
+    # =======================================================================
+    if cancelled:
+        clear_cancelled(backtest_run_id)
+        return {
+            "date": date_str,
+            "cancelled": True,
+            "message": "Backtest cancelled by user",
+            "trade_log": trade_log,
+        }
+
+    # Clean up cancellation tracking
+    if backtest_run_id:
+        clear_cancelled(backtest_run_id)
+
+    # =======================================================================
     # CALCULATE STATS FROM DATABASE
     # Trades are now created and closed via TradeManager, query DB for results
     # =======================================================================
     closed_trades = await _get_closed_backtest_trades(db_pool, backtest_date, tz, trade_ticker)
 
     if not closed_trades:
+        # Count alerts by source even when no trades
+        alerts_by_source: dict[str, int] = {}
+        for sig in signals:
+            source = sig.get("source", "unknown")
+            alerts_by_source[source] = alerts_by_source.get(source, 0) + 1
+
         return {
             "date": date_str,
             "params": params,
             "alerts_found": len(signals),
+            "alerts_by_source": alerts_by_source,
             "alerts_skipped": len(skipped_alerts),
             "trades": 0,
             "message": "No trades generated",
@@ -982,6 +1035,12 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
                 tag_stats[tag]["wins"] += 1
             tag_stats[tag]["total_pnl"] += trade["pnl_dollars"]
 
+    # Count alerts by source
+    alerts_by_source: dict[str, int] = {}
+    for sig in signals:
+        source = sig.get("source", "unknown")
+        alerts_by_source[source] = alerts_by_source.get(source, 0) + 1
+
     return {
         "date": date_str,
         "params": {
@@ -995,6 +1054,7 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
             "eod_risk_close": params.get("eod_risk_close", config.get("eod_risk_close", {})),
         },
         "alerts_found": len(signals),
+        "alerts_by_source": alerts_by_source,
         "alerts_skipped": len(skipped_alerts),
         "trades": len(closed_trades),
         "wins": len(wins),
@@ -1012,101 +1072,6 @@ async def run_single_day(params: dict, db_pool, trading_engine, config: dict) ->
         "trades_detail": closed_trades,
         "skipped_alerts": skipped_alerts[:20],
     }
-
-
-def _parse_custom_signals(custom_signals_csv: str, backtest_date: date, tz) -> list:
-    """Parse custom signals from CSV."""
-    signals = []
-    lines = custom_signals_csv.strip().split("\n")
-
-    first_data_line = None
-    for line in lines:
-        if line and not line.startswith("time,") and not line.startswith("ticker,"):
-            first_data_line = line
-            break
-
-    is_tv_log_format = first_data_line and first_data_line.startswith("[")
-
-    if is_tv_log_format:
-        for line in lines:
-            if not line or line.startswith("ticker,") or line.startswith("[2024"):
-                continue
-
-            match = re.match(r"\[([^\]]+)\]:\s*(.+)", line)
-            if not match:
-                continue
-
-            timestamp_str, csv_data = match.groups()
-            signal_dt = datetime.fromisoformat(timestamp_str)
-            signal_dt_utc = signal_dt.astimezone(pytz.UTC)
-
-            parts = csv_data.split(",", 5)
-
-            if ":" in parts[0] and len(parts[0].strip()) <= 5:
-                if len(parts) < 5:
-                    continue
-                ticker = parts[1].strip()
-                direction = parts[2].strip()
-                price = float(parts[3].strip())
-                confidence = int(parts[4].strip())
-                message = parts[5].strip() if len(parts) > 5 else ""
-            else:
-                if len(parts) < 4:
-                    continue
-                ticker = parts[0].strip()
-                direction = parts[1].strip()
-                price = float(parts[2].strip())
-                confidence = int(parts[3].strip())
-                message = parts[4].strip() if len(parts) > 4 else ""
-
-            signals.append(
-                {
-                    "id": None,
-                    "ticker": ticker,
-                    "source": "custom",
-                    "message": message,
-                    "direction": direction,
-                    "confidence": confidence,
-                    "price": price,
-                    "alert_type": "trade_alert",
-                    "timestamp": signal_dt_utc,
-                }
-            )
-    else:
-        reader = csv.DictReader(io.StringIO(custom_signals_csv.strip()))
-        pacific = pytz.timezone(str(tz))
-
-        for row in reader:
-            time_str = row["time"].strip()
-            hours, minutes = time_str.split(":")
-
-            signal_dt = pacific.localize(
-                datetime(
-                    backtest_date.year,
-                    backtest_date.month,
-                    backtest_date.day,
-                    int(hours),
-                    int(minutes),
-                    0,
-                )
-            )
-            signal_dt_utc = signal_dt.astimezone(pytz.UTC)
-
-            signals.append(
-                {
-                    "id": None,
-                    "ticker": row.get("ticker", "SPX").strip(),
-                    "source": "custom",
-                    "message": row.get("message", "").strip(),
-                    "direction": row["direction"].strip(),
-                    "confidence": int(row["confidence"]),
-                    "price": float(row["price"]),
-                    "alert_type": "trade_alert",
-                    "timestamp": signal_dt_utc,
-                }
-            )
-
-    return signals
 
 
 # NOTE: _persist_confidences and _persist_trades functions removed

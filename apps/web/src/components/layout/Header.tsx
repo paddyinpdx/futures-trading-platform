@@ -80,13 +80,6 @@ export function Header() {
           </div>
           <ConnectionStatus />
           <AudioPlayer />
-          <span className="text-sm text-muted-foreground">
-            {new Date().toLocaleDateString('en-US', {
-              weekday: 'short',
-              month: 'short',
-              day: 'numeric',
-            })}
-          </span>
           <button
             onClick={() => setSettingsOpen(true)}
             className="text-muted-foreground hover:text-foreground transition-colors"

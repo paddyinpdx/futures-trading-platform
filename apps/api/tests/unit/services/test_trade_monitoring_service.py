@@ -117,8 +117,21 @@ def sample_open_trade():
 
 def create_service_with_mocks(config, mock_db_pool, mock_trade_repo, mock_pricing_service):
     """Create TradeMonitoringService with mocked dependencies."""
+    # Create mock Repositories that returns mock_trade_repo for trades
+    mock_repos = MagicMock()
+    mock_repos.trades = mock_trade_repo
+    mock_repos.levels = MagicMock()
+    mock_repos.levels.get_level_price = AsyncMock(return_value=None)
+    mock_repos.zones = MagicMock()
+    mock_repos.zones.get_closest_zone = AsyncMock(return_value=None)
+    mock_repos.conditions = MagicMock()
+    mock_repos.conditions.get_condition = AsyncMock(return_value=None)
+
+    mock_repos_class = MagicMock()
+    mock_repos_class.create = MagicMock(return_value=mock_repos)
+
     with (
-        patch("services.trade_monitoring.TradeRepository", return_value=mock_trade_repo),
+        patch("services.trade_monitoring.Repositories", mock_repos_class),
         patch(
             "services.trade_monitoring.OptionPricingService",
             return_value=mock_pricing_service,
@@ -127,6 +140,7 @@ def create_service_with_mocks(config, mock_db_pool, mock_trade_repo, mock_pricin
         patch("services.trade_monitoring.log_debug"),
     ):
         service = TradeMonitoringService(mock_db_pool, config)
+        service.repos = mock_repos
         service.trade_repo = mock_trade_repo
         service.pricing_service = mock_pricing_service
         return service
@@ -1352,13 +1366,13 @@ class TestPendingTrades:
             "direction": "bullish",
             "limit_price": Decimal("6000"),
             "entry_price_mode": "limit_spx",
-            "trade_alert_confidence_id": uuid4(),
+            "trade_alert_qualification_id": uuid4(),
         }
         mock_trade_repo.get_pending_trades_by_ticker.return_value = [pending]
 
         # Mock DB for confidence lookup
         mock_conn = AsyncMock()
-        mock_conn.fetchrow = AsyncMock(return_value={"alert_id": uuid4()})
+        mock_conn.fetchrow = AsyncMock(return_value={"trade_alert_id": uuid4()})
         mock_db_pool.acquire.return_value.__aenter__.return_value = mock_conn
 
         result = await service.check_pending_trades("SPX", 5995.0)  # Below 6000 limit
@@ -1385,12 +1399,12 @@ class TestPendingTrades:
             "direction": "bearish",
             "limit_price": Decimal("6000"),
             "entry_price_mode": "limit_spx",
-            "trade_alert_confidence_id": uuid4(),
+            "trade_alert_qualification_id": uuid4(),
         }
         mock_trade_repo.get_pending_trades_by_ticker.return_value = [pending]
 
         mock_conn = AsyncMock()
-        mock_conn.fetchrow = AsyncMock(return_value={"alert_id": uuid4()})
+        mock_conn.fetchrow = AsyncMock(return_value={"trade_alert_id": uuid4()})
         mock_db_pool.acquire.return_value.__aenter__.return_value = mock_conn
 
         result = await service.check_pending_trades("SPX", 6005.0)  # Above 6000 limit
