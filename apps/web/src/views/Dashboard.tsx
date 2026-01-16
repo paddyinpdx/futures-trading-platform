@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
@@ -24,22 +24,44 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   const [historicalPositions, setHistoricalPositions] = useState<Position[]>([])
   const [historicalLoading, setHistoricalLoading] = useState(false)
 
+  // Track the current request to prevent race conditions when switching dates quickly
+  const abortControllerRef = useRef<AbortController | null>(null)
+
   const isToday = isGlobalDateToday()
 
   // Fetch historical positions when date changes
   const fetchHistorical = useCallback(async () => {
     if (isToday) return
+
+    // Cancel any in-flight request
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort()
+    }
+
+    // Create new abort controller for this request
+    const abortController = new AbortController()
+    abortControllerRef.current = abortController
+
     setHistoricalLoading(true)
     try {
       const positions = await api.getHistoricalPositions(globalDate)
+
+      // Check if this request was aborted (newer request started)
+      if (abortController.signal.aborted) return
+
       // Sort by opened_at ascending for chronological display
       positions.sort((a, b) => new Date(a.opened_at).getTime() - new Date(b.opened_at).getTime())
       setHistoricalPositions(positions)
     } catch (error) {
+      // Ignore abort errors
+      if (abortController.signal.aborted) return
       console.error('Failed to fetch historical positions:', error)
       setHistoricalPositions([])
     } finally {
-      setHistoricalLoading(false)
+      // Only clear loading if this is still the current request
+      if (!abortController.signal.aborted) {
+        setHistoricalLoading(false)
+      }
     }
   }, [globalDate, isToday])
 
@@ -50,6 +72,13 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     } else {
       // Fetch historical data for the selected date
       fetchHistorical()
+    }
+
+    // Cleanup: abort any pending request on unmount or when dependencies change
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort()
+      }
     }
   }, [isToday, fetchAll, fetchHistorical])
 
