@@ -8,7 +8,6 @@ import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useAlertsStore } from '@/stores/useAlertsStore'
 import { api } from '@/api/client'
 import { Dashboard } from './Dashboard'
-import { Trades } from './Trades'
 import { Alerts } from './Alerts'
 import { Levels } from './Levels'
 import { Zones } from './Zones'
@@ -136,12 +135,6 @@ export function MainView() {
                   )}
                 </TabsTrigger>
                 <TabsTrigger
-                  active={activeTab === 'trades'}
-                  onClick={() => setActiveTab('trades')}
-                >
-                  Trades
-                </TabsTrigger>
-                <TabsTrigger
                   active={activeTab === 'alerts'}
                   onClick={() => setActiveTab('alerts')}
                 >
@@ -225,7 +218,6 @@ export function MainView() {
       </div>
 
       {activeTab === 'dashboard' && <Dashboard onEditPendingOrder={handleEditPendingOrder} />}
-      {activeTab === 'trades' && <Trades />}
       {activeTab === 'alerts' && <Alerts />}
       {activeTab === 'levels' && <Levels />}
       {activeTab === 'zones' && <Zones />}
