@@ -106,19 +106,14 @@ def sample_trade():
     return {
         "id": uuid4(),
         "trade_alert_qualification_id": uuid4(),
-        "ticker": "SPX",
+        "ticker": "MES1",
         "trading_account": "Test",
-        "direction": "bullish",
-        "option_type": "call",
-        "strike": Decimal("6000"),
+        "direction": "long",  # New schema uses long/short
         "entry_price": Decimal("5995"),
-        "entry_option_price": Decimal("2.50"),
-        "entry_delta": Decimal("0.50"),
         "profit_target_pct": Decimal("100"),
         "stop_loss_pct": Decimal("50"),
         "status": "open",
         "opened_at": datetime.now(),
-        "management_mode": "scalper",
         "peak_pnl_pct": Decimal("0"),
         "max_drawdown_pct": Decimal("0"),
         "breakeven_triggered": False,
@@ -246,17 +241,18 @@ class TestDataHelper:
 
     async def create_trade(
         self,
-        direction: str = "bullish",
-        ticker: str = "SPX",
+        direction: str = "long",  # New schema uses long/short
+        ticker: str = "MES1",
         status: str = "open",
-        strike: float = 6000.0,
         entry_price: float = 5995.0,
-        entry_option_price: float = 2.50,
     ) -> str:
         """Create a test trade and return its ID."""
         trade_id = uuid4()
         alert_id = uuid4()
         confidence_id = uuid4()
+
+        # Normalize direction for trade_alerts (still uses bullish/bearish semantically)
+        alert_direction = "bullish" if direction == "long" else "bearish"
 
         # First create a minimal alert (traded is now computed via EXISTS on trades)
         await self.pool.execute(
@@ -267,9 +263,9 @@ class TestDataHelper:
             alert_id,
             ticker,
             "TEST",
-            direction,
+            alert_direction,
             Decimal(str(entry_price)),
-            f"TEST|{ticker}|{direction}|Test Signal|{entry_price}",
+            f"TEST|{ticker}|{alert_direction}|Test Signal|{entry_price}",
         )
         self._created_alerts.append(alert_id)
 
@@ -286,20 +282,17 @@ class TestDataHelper:
             '{"tags": [], "action": "trade"}',
         )
 
-        # Create the trade
-        option_type = "call" if direction == "bullish" else "put"
+        # Create the trade (direction uses long/short)
         await self.pool.execute(
             """
             INSERT INTO trades (
-                id, trade_alert_qualification_id, ticker, trading_account, direction, option_type,
-                strike, entry_price, entry_option_price, entry_delta,
-                profit_target_pct, stop_loss_pct, status, management_mode,
+                id, trade_alert_qualification_id, ticker, trading_account, direction,
+                entry_price, profit_target_pct, stop_loss_pct, status,
                 peak_pnl_pct, max_drawdown_pct, breakeven_triggered, price_source
             ) VALUES (
-                $1, $2, $3, $4, $5, $6,
-                $7, $8, $9, $10,
-                $11, $12, $13, $14,
-                $15, $16, $17, $18
+                $1, $2, $3, $4, $5,
+                $6, $7, $8, $9,
+                $10, $11, $12, $13
             )
             """,
             trade_id,
@@ -307,15 +300,10 @@ class TestDataHelper:
             ticker,
             "Test",
             direction,
-            option_type,
-            Decimal(str(strike)),
             Decimal(str(entry_price)),
-            Decimal(str(entry_option_price)),
-            Decimal("0.50"),
             Decimal("100"),
             Decimal("50"),
             status,
-            "scalper",
             Decimal("0"),
             Decimal("0"),
             False,
@@ -398,7 +386,7 @@ async def test_data(db_pool):
 
     Usage:
         async def test_something(client, test_data):
-            trade_id = await test_data.create_trade(direction="bullish")
+            trade_id = await test_data.create_trade(direction="long")
             # ... test code ...
             # Cleanup happens automatically
     """

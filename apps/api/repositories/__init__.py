@@ -19,7 +19,6 @@ from .conditions import ConditionsRepository
 from .data import DataRepository
 from .gaps import GapRepository
 from .levels import LevelRepository
-from .option_quotes import OptionQuotesRepository
 from .prices import PriceRepository
 from .trades import TradeRepository
 from .trading_profiles import TradingProfileRepository
@@ -41,7 +40,6 @@ class Repositories:
         self._trading_profiles = None
         self._backtest_runs = None
         self._prices = None
-        self._option_quotes = None
 
     @property
     def levels(self) -> LevelRepository:
@@ -102,12 +100,6 @@ class Repositories:
         if self._prices is None:
             self._prices = PriceRepository(self.db)
         return self._prices
-
-    @property
-    def option_quotes(self) -> OptionQuotesRepository:
-        if self._option_quotes is None:
-            self._option_quotes = OptionQuotesRepository(self.db)
-        return self._option_quotes
 
     async def get_closed_trades_for_dashboard(self, today_date, today_start) -> list[dict]:
         """

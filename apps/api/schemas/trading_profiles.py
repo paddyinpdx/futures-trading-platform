@@ -17,7 +17,7 @@ ProfileType = Literal["base", "long", "short"]
 
 # === Instrument Types ===
 
-InstrumentType = Literal["option", "future", "stock"]
+InstrumentType = Literal["future", "stock"]
 
 
 # === Position Settings (NEW - what instrument to trade) ===
@@ -30,17 +30,13 @@ class PositionSettings(BaseModel):
     This is the key configuration that determines:
     - Which ticker/instrument to trade
     - Position sizing (quantity)
-    - Strike selection for options
     """
 
-    ticker: str = Field("SPX", description="Default ticker to trade (SPX, SPY, MES1, MNQ1, etc.)")
+    ticker: str = Field("MES1", description="Default ticker to trade (SPY, QQQ, MES1, MNQ1)")
     instrument_type: InstrumentType = Field(
-        "option", description="Instrument type: option, future, or stock"
+        "future", description="Instrument type: future or stock"
     )
     quantity: int = Field(1, ge=1, le=100, description="Number of contracts/shares per trade")
-    strike_selection: Literal["ATM", "1_OTM", "2_OTM", "1_ITM"] = Field(
-        "ATM", description="Strike selection for options (ignored for futures/stocks)"
-    )
 
 
 # === Nested Settings Models ===

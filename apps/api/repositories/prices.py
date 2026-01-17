@@ -15,11 +15,9 @@ class PriceRepository(BaseRepository):
 
     async def get_current_spx_price(self) -> Optional[float]:
         """
-        Get most recent SPX price from underlying_prices or option_quotes tables.
+        Get most recent SPX price from underlying_prices table.
 
         This is the SINGLE SOURCE OF TRUTH for current SPX price from database.
-        It queries both underlying_prices and option_quotes, returning the most
-        recent price from either source.
 
         Note: This does NOT include Schwab API fallback - that's handled by
         the calling code in utils/prices.py.
@@ -28,27 +26,10 @@ class PriceRepository(BaseRepository):
             Current SPX price or None if no price data available
         """
         result = await self.fetchrow("""
-            WITH latest_underlying AS (
-                SELECT price, created_at as ts, 'underlying_prices' as source
-                FROM underlying_prices
-                WHERE ticker = 'SPX'
-                ORDER BY created_at DESC
-                LIMIT 1
-            ),
-            latest_option AS (
-                SELECT underlying_price as price, quote_time as ts, 'option_quotes' as source
-                FROM option_quotes
-                WHERE symbol LIKE 'SPX%' OR symbol LIKE '$SPX%'
-                ORDER BY quote_time DESC
-                LIMIT 1
-            )
-            SELECT price, ts, source
-            FROM (
-                SELECT * FROM latest_underlying
-                UNION ALL
-                SELECT * FROM latest_option
-            ) combined
-            ORDER BY ts DESC
+            SELECT price
+            FROM prices
+            WHERE ticker = 'SPX'
+            ORDER BY created_at DESC
             LIMIT 1
         """)
 
@@ -80,7 +61,7 @@ class PriceRepository(BaseRepository):
             # Historical lookup for backtesting
             row = await self.fetchrow(
                 """
-                SELECT price FROM underlying_prices
+                SELECT price FROM prices
                 WHERE ticker = $1 AND created_at <= $2
                 ORDER BY created_at DESC
                 LIMIT 1
@@ -92,7 +73,7 @@ class PriceRepository(BaseRepository):
             # Current price
             row = await self.fetchrow(
                 """
-                SELECT price FROM underlying_prices
+                SELECT price FROM prices
                 WHERE ticker = $1
                 ORDER BY created_at DESC
                 LIMIT 1
@@ -128,7 +109,7 @@ class PriceRepository(BaseRepository):
         rows = await self.fetch(
             """
             SELECT DISTINCT ON (ticker) ticker, price
-            FROM underlying_prices
+            FROM prices
             WHERE ticker = ANY($1)
             ORDER BY ticker, created_at DESC
             """,
@@ -150,8 +131,8 @@ class PriceRepository(BaseRepository):
         Args:
             ticker: Ticker symbol
             price: Current price
-            source: Price source identifier (e.g., "SCHWAB", "TV-PRICE")
-            timeframe: Optional timeframe for TV-sourced prices
+            source: Price source identifier (e.g., "SCHWAB", "THETADATA")
+            timeframe: Optional timeframe
 
         Returns:
             True if insert succeeded
@@ -161,7 +142,7 @@ class PriceRepository(BaseRepository):
         try:
             await self.execute(
                 """
-                INSERT INTO underlying_prices (created_at, ticker, price, timeframe, source)
+                INSERT INTO prices (created_at, ticker, price, timeframe, source)
                 VALUES (NOW(), $1, $2, $3, $4)
                 """,
                 ticker,

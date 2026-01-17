@@ -65,6 +65,6 @@ class TestAccountsAPI:
         # Active account must be set and valid
         assert data["active_account"] is not None, "No active account set"
         account_names = [a["name"] for a in data["accounts"]]
-        assert (
-            data["active_account"] in account_names
-        ), f"Active account '{data['active_account']}' not in accounts list"
+        assert data["active_account"] in account_names, (
+            f"Active account '{data['active_account']}' not in accounts list"
+        )

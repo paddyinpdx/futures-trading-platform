@@ -4,7 +4,7 @@ export interface Alert {
   ticker: string
   source: string
   message: string
-  direction: 'bullish' | 'bearish' | null
+  direction: 'long' | 'short' | null
   confidence: number | null  // Legacy field, deprecated
   price: number | null
   alert_type: 'trade' | 'level' | 'zone' | 'price'

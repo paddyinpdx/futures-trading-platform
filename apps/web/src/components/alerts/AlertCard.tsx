@@ -27,8 +27,8 @@ export function AlertCard({ alert }: AlertCardProps) {
   const dateStr = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
   const timeStr = date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
 
-  const isBullish = alert.direction === 'bullish'
-  const isBearish = alert.direction === 'bearish'
+  const isBullish = alert.direction === 'long'
+  const isBearish = alert.direction === 'short'
   const msg = (alert.message || '').toLowerCase()
 
   // Parse qualification_details if it's a JSON string

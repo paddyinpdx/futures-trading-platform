@@ -1,7 +1,7 @@
 """
 Trade Monitoring Service for Keryx
 
-Monitors open trades and determines exit conditions.
+Monitors open trades for futures (MES1, MNQ1) and stocks/ETFs (SPY, QQQ).
 Returns decisions for TradeManager to act upon (doesn't close trades directly).
 
 ===============================================================================
@@ -27,19 +27,14 @@ import pytz
 from core.exit_checker import (
     ExitCheckResult,
     check_ema_exit,
-    check_exit_conditions,
-    check_option_price_exit,
-    check_spx_price_exit,
+    check_price_exit,
 )
 from core.exit_condition_checker import (
     check_exit_conditions as check_condition_based_exits,
 )
-from core.pnl_calculator import calculate_pnl_pct
 from schemas.trading_profiles import ExitSettings
 from core.historical_time_context import HistoricalTimeContext
-from options.types import OptionQuote
 from repositories import Repositories
-from services.option_pricing import OptionPricingService
 from utils.logger import log_debug, log_info
 
 
@@ -50,7 +45,6 @@ class TradeExitDecision:
     trade_id: UUID
     trade: dict
     reason: str
-    exit_quote: Optional[OptionQuote]  # None for futures/stocks
     exit_underlying: Decimal
 
 
@@ -79,6 +73,8 @@ class TradeMonitoringService:
     """
     Monitors open trades and determines when to exit.
 
+    Supports futures (MES1, MNQ1) and stocks/ETFs (SPY, QQQ).
+
     Responsibilities:
     - Check open trades against stop/target conditions
     - Check pending trades for limit price triggers
@@ -100,26 +96,19 @@ class TradeMonitoringService:
         Args:
             db_pool: asyncpg connection pool
             config: Trading configuration dict
-            schwab_clients: Dict of account_name -> SchwabClient instances
+            schwab_clients: Dict of account_name -> SchwabClient instances (for future use)
         """
         self.db = db_pool
         self.config = config
         self.tz = pytz.timezone(config.get("timezone", "America/Los_Angeles"))
         self.schwab_clients = schwab_clients or {}
 
-        # Initialize repositories container and services
+        # Initialize repositories container
         self.repos = Repositories.create(db_pool)
         self.trade_repo = self.repos.trades
-        self.pricing_service = OptionPricingService(db_pool, schwab_clients)
 
         # Parse times
         self.market_close = self._parse_time(config.get("market_close", "13:00"))
-
-        # EOD risk close config - close near-OTM options before market close
-        eod_config = config.get("eod_risk_close", {})
-        self.eod_risk_enabled = eod_config.get("enabled", True)
-        self.eod_risk_minutes = eod_config.get("minutes_before_close", 1)
-        self.eod_risk_min_itm = eod_config.get("min_itm_points", 5.0)
 
         log_info("TradeMonitoringService initialized")
 
@@ -162,7 +151,7 @@ class TradeMonitoringService:
         Get current EMA level from levels table or historical context.
 
         Args:
-            ticker: Ticker symbol (e.g., "SPX")
+            ticker: Ticker symbol (e.g., "SPX", "MES1")
             ema_name: EMA name (e.g., "5m8EMA")
             historical_context: Optional context for historical lookups
 
@@ -240,7 +229,6 @@ class TradeMonitoringService:
         market_close_dt = datetime.combine(check_date, self.market_close)
         market_close_dt = self.tz.localize(market_close_dt)
         minutes_to_close = (market_close_dt - check_time).total_seconds() / 60
-        scale_out_pct = self.config.get("scale_out_pct", 100)
 
         # =====================================================================
         # SETTLEMENT: Close all trades at/after market close
@@ -250,138 +238,34 @@ class TradeMonitoringService:
                 f"Settlement time reached ({check_time_of_day}), closing all {len(open_trades)} open trades"
             )
             for trade in open_trades:
-                # Get exit quote using same pattern as regular exit checks
-                if trade.get("instrument_type", "option") == "option":
-                    strike = Decimal(str(trade["strike"]))
-                    option_type = trade["option_type"]
-                    trade_client = self.schwab_clients.get(trade.get("trading_account"))
-                    quote = await self.pricing_service.get_option_quote(
-                        Decimal(str(current_price)),
-                        strike,
-                        option_type,
-                        current_time,
-                        trade.get("option_symbol"),
-                        trade_client,
-                        simulation_timestamp,
-                    )
-                else:
-                    quote = None  # Futures/stocks don't need option quote
-
                 result.exits.append(
                     TradeExitDecision(
                         trade_id=trade["id"],
                         trade=dict(trade),
                         reason="settlement",
-                        exit_quote=quote,
                         exit_underlying=Decimal(str(current_price)),
                     )
                 )
             return result  # All trades settled, no need for further checks
 
-        # =====================================================================
-        # EOD RISK CLOSE: Close near-OTM options before market close
-        # =====================================================================
-        if self.eod_risk_enabled and minutes_to_close <= self.eod_risk_minutes:
-            eod_closed_ids = set()
-            for trade in open_trades:
-                # Only applies to options
-                if trade.get("instrument_type", "option") != "option":
-                    continue
-
-                strike = float(trade["strike"])
-                opt_type = trade["option_type"]
-
-                # Calculate ITM amount
-                if opt_type == "call":
-                    itm_amount = current_price - strike
-                else:
-                    itm_amount = strike - current_price
-
-                # Close if not sufficiently ITM
-                if itm_amount < self.eod_risk_min_itm:
-                    trade_client = self.schwab_clients.get(trade.get("trading_account"))
-                    quote = await self.pricing_service.get_option_quote(
-                        Decimal(str(current_price)),
-                        Decimal(str(strike)),
-                        opt_type,
-                        current_time,
-                        trade.get("option_symbol"),
-                        trade_client,
-                        simulation_timestamp,
-                    )
-                    result.exits.append(
-                        TradeExitDecision(
-                            trade_id=trade["id"],
-                            trade=dict(trade),
-                            reason="eod_risk",
-                            exit_quote=quote,
-                            exit_underlying=Decimal(str(current_price)),
-                        )
-                    )
-                    eod_closed_ids.add(trade["id"])
-                    log_info(
-                        f"EOD risk close: {opt_type.upper()} {strike} "
-                        f"(ITM={itm_amount:.1f}, min={self.eod_risk_min_itm})"
-                    )
-
-            # Remove EOD-closed trades from further processing
-            open_trades = [t for t in open_trades if t["id"] not in eod_closed_ids]
-            if not open_trades:
-                return result
-
         for trade in open_trades:
             breakeven_triggered = trade.get("breakeven_triggered", False)
             peak_pnl = float(trade.get("peak_pnl_pct", 0) or 0)
 
-            # Get stop/target from trade
-            profit_target = (
-                float(trade["profit_target_pct"]) if trade["profit_target_pct"] else None
-            )
-            stop_loss = float(trade["stop_loss_pct"])
+            # Get trade direction
+            direction = trade.get("direction", "long")
+            entry_price = float(trade["entry_price"])
 
-            # Check instrument type - futures/stocks have different P&L calculation
-            instrument_type = trade.get("instrument_type", "option")
             log_debug(
                 f"Processing trade {trade.get('id')}: ticker={trade.get('ticker')}, "
-                f"instrument_type={instrument_type}, entry_option_price={trade.get('entry_option_price')}"
+                f"direction={direction}, entry_price={entry_price}"
             )
 
-            if instrument_type == "option":
-                # Options: Get current option price and calculate P&L from option price change
-                entry_option_price = float(trade["entry_option_price"])
-                strike = Decimal(str(trade["strike"]))
-                option_type = trade["option_type"]
-
-                trade_client = self.schwab_clients.get(trade.get("trading_account"))
-                quote = await self.pricing_service.get_option_quote(
-                    Decimal(str(current_price)),
-                    strike,
-                    option_type,
-                    current_time,
-                    trade.get("option_symbol"),
-                    trade_client,
-                    simulation_timestamp,
-                )
-                current_option_price = float(quote.price)
-            else:
-                # Futures/stocks: P&L from underlying price change
-                entry_option_price = float(trade["entry_price"])  # Use entry_price
-                current_option_price = current_price  # Current underlying price
-                option_type = None
-                strike = None
-                quote = None  # No option quote for futures
-
-            # Calculate P&L (for futures, need to account for direction)
-            if instrument_type != "option":
-                # Futures: direction matters for P&L
-                direction = trade.get("direction", "bullish")
-                if direction in ("bullish", "long"):
-                    pnl_pct = (current_option_price - entry_option_price) / entry_option_price * 100
-                else:  # bearish/short
-                    pnl_pct = (entry_option_price - current_option_price) / entry_option_price * 100
-            else:
-                # Options: just use price change (option going up is always good)
-                pnl_pct = calculate_pnl_pct(entry_option_price, current_option_price)
+            # Calculate P&L based on direction
+            if direction == "long":
+                pnl_pct = (current_price - entry_price) / entry_price * 100
+            else:  # short
+                pnl_pct = (entry_price - current_price) / entry_price * 100
 
             # Track peak P&L
             if pnl_pct > peak_pnl:
@@ -392,36 +276,6 @@ class TradeMonitoringService:
             current_drawdown = float(trade.get("max_drawdown_pct", 0) or 0)
             if pnl_pct < current_drawdown:
                 result.max_drawdown_updates.append((trade["id"], Decimal(str(pnl_pct))))
-
-            # Check option price stops/targets FIRST (highest priority)
-            stop_loss_option_price = (
-                float(trade["stop_loss_option_price"])
-                if trade.get("stop_loss_option_price")
-                else None
-            )
-            profit_target_option_price = (
-                float(trade["profit_target_option_price"])
-                if trade.get("profit_target_option_price")
-                else None
-            )
-
-            exit_reason = check_option_price_exit(
-                current_option_price=current_option_price,
-                stop_loss_option_price=stop_loss_option_price,
-                profit_target_option_price=profit_target_option_price,
-            )
-
-            if exit_reason:
-                result.exits.append(
-                    TradeExitDecision(
-                        trade_id=trade["id"],
-                        trade=dict(trade),
-                        reason=exit_reason,
-                        exit_quote=quote,
-                        exit_underlying=Decimal(str(current_price)),
-                    )
-                )
-                continue
 
             # =====================================================================
             # CONDITION-BASED EXITS (new system)
@@ -480,7 +334,6 @@ class TradeMonitoringService:
                                 trade_id=trade["id"],
                                 trade=dict(trade),
                                 reason=condition_result.reason,
-                                exit_quote=quote,
                                 exit_underlying=Decimal(str(current_price)),
                             )
                         )
@@ -490,49 +343,28 @@ class TradeMonitoringService:
                     continue
 
             # =====================================================================
-            # LEGACY EXIT CHECKS (percentage-based)
+            # PRICE-BASED EXIT CHECKS
             # =====================================================================
-            # Check exit conditions by target_mode
-            trade_target_mode = trade.get("target_mode", "option_pct")
             log_debug(
-                f"Trade {trade['id']}: target_mode={trade_target_mode}, "
-                f"spx_stop={trade.get('spx_stop_loss')}, spx_target={trade.get('spx_profit_target')}"
+                f"Trade {trade['id']}: "
+                f"price_stop={trade.get('price_stop_loss')}, price_target={trade.get('price_profit_target')}"
             )
 
-            if trade_target_mode == "spx_price":
-                exit_result = self._check_spx_price_exit(
-                    trade=dict(trade),
-                    current_spx_price=current_price,
-                    pnl_pct=pnl_pct,
-                    peak_pnl_pct=peak_pnl,
-                    minutes_to_close=minutes_to_close,
-                )
-            else:
-                exit_result = check_exit_conditions(
-                    pnl_pct=pnl_pct,
-                    peak_pnl_pct=peak_pnl,
-                    profit_target=profit_target,
-                    stop_loss=stop_loss,
-                    breakeven_config=self.config.get("breakeven", {}),
-                    trailing_config=self.config.get("trailing", {}),
-                    breakeven_triggered=breakeven_triggered,
-                    minutes_to_close=minutes_to_close,
-                    num_open_trades=len(open_trades),
-                    scale_out_pct=scale_out_pct,
-                )
+            exit_result = self._check_price_exit(
+                trade=dict(trade),
+                current_price=current_price,
+                direction=direction,
+                pnl_pct=pnl_pct,
+                peak_pnl_pct=peak_pnl,
+                minutes_to_close=minutes_to_close,
+            )
 
             # Track breakeven triggers
             if exit_result.breakeven_just_triggered:
                 result.breakeven_triggers.append(trade["id"])
-                # Log with appropriate format based on instrument type
-                if instrument_type == "option":
-                    log_info(
-                        f"🔒 Break even triggered for {option_type.upper()} {strike} at {pnl_pct:.1f}%"
-                    )
-                else:
-                    log_info(
-                        f"🔒 Break even triggered for {trade['ticker']} {trade['direction']} at {pnl_pct:.1f}%"
-                    )
+                log_info(
+                    f"🔒 Break even triggered for {trade['ticker']} {trade['direction']} at {pnl_pct:.1f}%"
+                )
 
             # Check EMA exit (if configured and no other exit triggered)
             ema_exit_reason = None
@@ -555,16 +387,12 @@ class TradeMonitoringService:
                     ema_level = await self._get_ema_level(ticker, ema_name, historical_context)
 
                     if ema_level:
-                        # Determine direction - from option_type for options, direction field for futures
-                        if instrument_type == "option":
-                            direction = "bullish" if option_type == "call" else "bearish"
-                        else:
-                            direction = trade["direction"]  # "bullish" or "bearish" directly
+                        trade_label = f"{trade['ticker']} {direction}"
 
                         # Check if price is on favorable side of EMA
-                        price_favorable = (
-                            direction == "bullish" and current_price > ema_level
-                        ) or (direction == "bearish" and current_price < ema_level)
+                        price_favorable = (direction == "long" and current_price > ema_level) or (
+                            direction == "short" and current_price < ema_level
+                        )
 
                         # Get EMA reclaim state from trade
                         ema_reclaimed = trade.get("ema_reclaimed", False)
@@ -576,11 +404,6 @@ class TradeMonitoringService:
                                 if ema_reclaim_start is None:
                                     # First time crossing to favorable side
                                     await self.trade_repo.update_ema_reclaim_start(trade["id"], now)
-                                    trade_label = (
-                                        f"{option_type.upper()} {strike}"
-                                        if instrument_type == "option"
-                                        else f"{trade['ticker']} {direction}"
-                                    )
                                     log_debug(
                                         f"EMA reclaim started for {trade_label} "
                                         f"(price={current_price:.2f} {'>' if direction == 'bullish' else '<'} EMA={ema_level:.2f})"
@@ -590,11 +413,6 @@ class TradeMonitoringService:
                                     elapsed_minutes = (now - ema_reclaim_start).total_seconds() / 60
                                     if elapsed_minutes >= reclaim_minutes:
                                         await self.trade_repo.mark_ema_reclaimed(trade["id"])
-                                        trade_label = (
-                                            f"{option_type.upper()} {strike}"
-                                            if instrument_type == "option"
-                                            else f"{trade['ticker']} {direction}"
-                                        )
                                         log_info(
                                             f"✅ EMA reclaimed for {trade_label} "
                                             f"after {elapsed_minutes:.1f} min"
@@ -605,11 +423,6 @@ class TradeMonitoringService:
                                 # Haven't reclaimed yet - reset the start time
                                 if ema_reclaim_start is not None:
                                     await self.trade_repo.reset_ema_reclaim_start(trade["id"])
-                                    trade_label = (
-                                        f"{option_type.upper()} {strike}"
-                                        if instrument_type == "option"
-                                        else f"{trade['ticker']} {direction}"
-                                    )
                                     log_debug(
                                         f"EMA reclaim reset for {trade_label} "
                                         f"(price crossed back before reclaim)"
@@ -623,11 +436,6 @@ class TradeMonitoringService:
                                 )
                                 if ema_exit_reason:
                                     ema_exit_reason = f"lost_5m{ema_period}ema"
-                                    trade_label = (
-                                        f"{option_type.upper()} {strike}"
-                                        if instrument_type == "option"
-                                        else f"{trade['ticker']} {direction}"
-                                    )
                                     log_info(
                                         f"📉 EMA exit: {trade_label} lost 5m{ema_period}EMA "
                                         f"(price={current_price:.2f}, EMA={ema_level:.2f})"
@@ -641,75 +449,61 @@ class TradeMonitoringService:
                         trade_id=trade["id"],
                         trade=dict(trade),
                         reason=final_exit_reason,
-                        exit_quote=quote,
                         exit_underlying=Decimal(str(current_price)),
                     )
                 )
 
         return result
 
-    def _check_spx_price_exit(
+    def _check_price_exit(
         self,
         trade: dict,
-        current_spx_price: float,
+        current_price: float,
+        direction: str,
         pnl_pct: float,
         peak_pnl_pct: float,
         minutes_to_close: float,
     ) -> ExitCheckResult:
-        """Check SPX price-based exit conditions."""
-        instrument_type = trade.get("instrument_type", "option")
+        """Check price-based exit conditions for futures/stocks."""
+        trade_label = f"{trade['ticker']} {direction}"
 
-        # Determine option_type for exit logic:
-        # - Options: use actual option_type (call/put)
-        # - Futures: map direction to call/put equivalent
-        if instrument_type == "option":
-            option_type = trade["option_type"]
-            trade_label = f"{option_type.upper()}"
-        else:
-            # Futures: bullish = call-like, bearish = put-like
-            direction = trade["direction"]
-            option_type = "call" if direction == "bullish" else "put"
-            trade_label = f"{trade['ticker']} {direction}"
-
-        spx_profit_target = (
-            float(trade["spx_profit_target"]) if trade.get("spx_profit_target") else None
+        price_profit_target = (
+            float(trade["price_profit_target"]) if trade.get("price_profit_target") else None
         )
-        spx_stop_loss = float(trade["spx_stop_loss"]) if trade.get("spx_stop_loss") else None
+        price_stop_loss = float(trade["price_stop_loss"]) if trade.get("price_stop_loss") else None
         breakeven_triggered = trade.get("breakeven_triggered", False)
-        breakeven_mode = trade.get("breakeven_mode", "option_pct")
-        spx_breakeven_price = (
-            float(trade["spx_breakeven_price"]) if trade.get("spx_breakeven_price") else None
-        )
+        breakeven_mode = trade.get("breakeven_mode", "price_pct")
+        price_breakeven = float(trade["price_breakeven"]) if trade.get("price_breakeven") else None
 
         log_debug(
-            f"SPX exit check: {trade_label} @ SPX {current_spx_price:.2f}, "
-            f"stop={spx_stop_loss}, target={spx_profit_target}, BE={breakeven_triggered}"
+            f"Price exit check: {trade_label} @ {current_price:.2f}, "
+            f"stop={price_stop_loss}, target={price_profit_target}, BE={breakeven_triggered}"
         )
 
-        result = check_spx_price_exit(
-            option_type=option_type,
-            current_spx_price=current_spx_price,
-            spx_profit_target=spx_profit_target,
-            spx_stop_loss=spx_stop_loss,
+        result = check_price_exit(
+            direction=direction,
+            current_price=current_price,
+            price_profit_target=price_profit_target,
+            price_stop_loss=price_stop_loss,
             pnl_pct=pnl_pct,
             peak_pnl_pct=peak_pnl_pct,
             breakeven_triggered=breakeven_triggered,
             breakeven_mode=breakeven_mode,
-            spx_breakeven_price=spx_breakeven_price,
+            price_breakeven=price_breakeven,
             breakeven_config=self.config.get("breakeven", {}),
             trailing_config=self.config.get("trailing", {}),
         )
 
         if result.should_exit:
-            if result.exit_reason == "spx_target":
+            if result.exit_reason == "price_target":
                 log_info(
-                    f"🎯 SPX target hit: {trade_label} target {spx_profit_target} "
-                    f"reached at SPX {current_spx_price:.2f}"
+                    f"🎯 Price target hit: {trade_label} target {price_profit_target} "
+                    f"reached at {current_price:.2f}"
                 )
-            elif result.exit_reason in ("spx_stop", "spx_breakeven"):
+            elif result.exit_reason in ("price_stop", "price_breakeven"):
                 log_info(
-                    f"🛑 SPX stop hit: {trade_label} stop {result.effective_stop} "
-                    f"triggered at SPX {current_spx_price:.2f}"
+                    f"🛑 Price stop hit: {trade_label} stop {result.effective_stop} "
+                    f"triggered at {current_price:.2f}"
                 )
 
         return result
@@ -741,15 +535,14 @@ class TradeMonitoringService:
         for pending in pending_trades:
             limit_price = float(pending["limit_price"])
             direction = pending["direction"]
-            entry_price_mode = pending.get("entry_price_mode", "limit_spx")
 
-            should_trigger = False
-
-            if entry_price_mode == "limit_spx":
-                if direction == "bullish":
-                    should_trigger = current_price <= limit_price
-                else:
-                    should_trigger = current_price >= limit_price
+            # Pending trades trigger when price reaches limit
+            # Long: trigger when price drops to/below limit (buy the dip)
+            # Short: trigger when price rises to/above limit (sell the rip)
+            if direction == "long":
+                should_trigger = current_price <= limit_price
+            else:  # short
+                should_trigger = current_price >= limit_price
 
             if should_trigger:
                 log_info(

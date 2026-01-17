@@ -2,9 +2,8 @@
 Instrument Configuration
 
 Defines configuration for different tradeable instruments:
-- Options (SPX, SPY): 0DTE options with Greeks, RTH only
-- Futures (MES1, MNQ1): E-mini futures, 23-hour trading
-- Stocks (future): Direct equity trading
+- Futures (MES1, MNQ1): Micro E-mini futures, 23-hour trading
+- Stocks/ETFs (SPY, QQQ): Regular trading hours
 
 This module provides helpers to determine instrument type and trading parameters.
 """
@@ -30,27 +29,30 @@ FUTURES_CONFIG = {
     },
 }
 
-# Options instrument configuration
-OPTIONS_CONFIG = {
+# Stock/ETF instrument configuration
+STOCKS_CONFIG = {
     "SPX": {
         "symbol": "$SPX",
         "name": "S&P 500 Index",
-        "contract_multiplier": 100,
-        "strike_width": 5,
+        "contract_multiplier": 1,  # Stocks have 1:1 P&L
     },
     "SPY": {
         "symbol": "SPY",
         "name": "SPDR S&P 500 ETF",
-        "contract_multiplier": 100,
-        "strike_width": 1,
+        "contract_multiplier": 1,  # Stocks have 1:1 P&L
+    },
+    "QQQ": {
+        "symbol": "QQQ",
+        "name": "Invesco QQQ Trust",
+        "contract_multiplier": 1,  # Stocks have 1:1 P&L
     },
 }
 
 # Market hours by instrument type (Pacific Time)
 MARKET_HOURS = {
-    "option": {
+    "stock": {
         "open": time(6, 30),  # 6:30 AM PT
-        "close": time(13, 0),  # 1:00 PM PT (SPX 0DTE expiry)
+        "close": time(13, 0),  # 1:00 PM PT
     },
     "future": {
         # Futures trade 23 hours: Sunday 6pm PT to Friday 5pm PT
@@ -66,20 +68,18 @@ def get_instrument_type(ticker: str) -> str:
     Determine instrument type from ticker.
 
     Args:
-        ticker: Symbol like SPX, SPY, MES1!, MNQ1!
+        ticker: Symbol like SPX, SPY, MES1!, MNQ1!, QQQ
 
     Returns:
-        'option' for SPX/SPY, 'future' for MES1/MNQ1, 'stock' for others
+        'future' for MES1/MNQ1, 'stock' for SPX/SPY/QQQ and others
     """
     # Normalize ticker (remove trailing !)
     normalized = ticker.rstrip("!")
 
     if normalized in FUTURES_CONFIG:
         return "future"
-    if normalized in OPTIONS_CONFIG:
-        return "option"
 
-    # Default to stock for unknown tickers (Phase 2)
+    # Everything else is a stock/ETF
     return "stock"
 
 
@@ -91,16 +91,16 @@ def get_contract_multiplier(ticker: str) -> int:
         ticker: Symbol like SPX, MES1!
 
     Returns:
-        Contract multiplier (5 for MES, 2 for MNQ, 100 for options, 1 for stocks)
+        Contract multiplier (5 for MES, 2 for MNQ, 1 for stocks/ETFs)
     """
     normalized = ticker.rstrip("!")
 
     if normalized in FUTURES_CONFIG:
         return FUTURES_CONFIG[normalized]["contract_multiplier"]
-    if normalized in OPTIONS_CONFIG:
-        return OPTIONS_CONFIG[normalized]["contract_multiplier"]
+    if normalized in STOCKS_CONFIG:
+        return STOCKS_CONFIG[normalized]["contract_multiplier"]
 
-    # Default for stocks
+    # Default for other stocks
     return 1
 
 
@@ -118,10 +118,10 @@ def get_instrument_symbol(ticker: str) -> str:
 
     if normalized in FUTURES_CONFIG:
         return FUTURES_CONFIG[normalized]["symbol"]
-    if normalized in OPTIONS_CONFIG:
-        return OPTIONS_CONFIG[normalized]["symbol"]
+    if normalized in STOCKS_CONFIG:
+        return STOCKS_CONFIG[normalized]["symbol"]
 
-    # Return as-is for stocks
+    # Return as-is for other tickers
     return ticker
 
 
@@ -130,14 +130,14 @@ def is_futures_ticker(ticker: str) -> bool:
     return ticker.rstrip("!") in FUTURES_CONFIG
 
 
-def is_options_ticker(ticker: str) -> bool:
-    """Check if ticker is an options underlying."""
-    return ticker.rstrip("!") in OPTIONS_CONFIG
+def is_stocks_ticker(ticker: str) -> bool:
+    """Check if ticker is a stock/ETF."""
+    return ticker.rstrip("!") in STOCKS_CONFIG
 
 
 def get_valid_tickers() -> list[str]:
     """Get list of all valid tickers for trading."""
-    return list(OPTIONS_CONFIG.keys()) + list(FUTURES_CONFIG.keys())
+    return list(STOCKS_CONFIG.keys()) + list(FUTURES_CONFIG.keys())
 
 
 def normalize_ticker(ticker: str) -> str:
@@ -187,7 +187,7 @@ def is_market_hours_for_ticker(
         # Options: RTH only, weekdays 6:30 AM - 1:00 PM PT
         if weekday >= 5:  # Saturday or Sunday
             return False
-        hours = MARKET_HOURS["option"]
+        hours = MARKET_HOURS["stock"]
         return hours["open"] <= current_time < hours["close"]
 
     elif instrument_type == "future":
@@ -210,5 +210,5 @@ def is_market_hours_for_ticker(
         # Stocks (Phase 2): assume RTH like options for now
         if weekday >= 5:
             return False
-        hours = MARKET_HOURS["option"]
+        hours = MARKET_HOURS["stock"]
         return hours["open"] <= current_time < hours["close"]

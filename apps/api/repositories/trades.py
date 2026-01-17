@@ -12,23 +12,29 @@ from uuid import UUID
 from .base import BaseRepository
 
 
+def _normalize_direction(direction: str) -> str:
+    """Normalize direction from bullish/bearish to long/short for storage."""
+    if direction == "bullish":
+        return "long"
+    elif direction == "bearish":
+        return "short"
+    return direction  # Already 'long' or 'short'
+
+
 class TradeRepository(BaseRepository):
     """Repository for trade data access."""
 
     # Common columns for closed trade queries
     _CLOSED_TRADE_SELECT = """
         SELECT
-            t.id, t.opened_at, t.closed_at, t.ticker, t.trading_account, t.direction, t.option_type,
-            t.strike, t.entry_price, t.exit_price, t.entry_option_price, t.exit_option_price,
-            t.entry_delta, t.entry_iv, t.entry_gamma, t.exit_iv, t.exit_gamma,
-            t.pnl_pct, t.pnl_dollars, t.exit_reason, t.management_mode,
+            t.id, t.opened_at, t.closed_at, t.ticker, t.trading_account, t.direction,
+            t.entry_price, t.exit_price,
+            t.pnl_pct, t.pnl_dollars, t.exit_reason,
             t.live, t.tags, t.manual, t.breakeven_triggered,
             t.peak_pnl_pct, t.max_drawdown_pct, t.price_source,
             t.profit_target_pct, t.stop_loss_pct,
-            t.stop_loss_option_price, t.profit_target_option_price,
-            t.target_mode, t.spx_profit_target, t.spx_stop_loss, t.breakeven_mode, t.spx_breakeven_price,
-            t.entry_quote_source, t.exit_quote_source,
-            t.instrument_type, t.contract_multiplier, t.quantity,
+            t.price_profit_target, t.price_stop_loss, t.breakeven_mode, t.price_breakeven,
+            t.quantity,
             c.raw_score, c.qualified_score, c.qualification_details
         FROM trades t
         LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
@@ -125,18 +131,23 @@ class TradeRepository(BaseRepository):
 
     async def get_closed_trades_today(self, today_start: datetime) -> List[dict]:
         """
-        Get closed trades from today with confidence data.
+        Get REAL closed trades from today with confidence data (excludes backtest trades).
+
+        This is called by get_closed_trades_for_dashboard() when NO backtest exists
+        for the given date. It returns only real auto-traded positions, not any
+        stray backtest trades that might have been created today.
 
         Args:
             today_start: Start of today (timezone-aware datetime)
 
         Returns:
-            List of closed trade dicts
+            List of closed trade dicts (excluding backtest trades)
         """
         query = f"""
             {self._CLOSED_TRADE_SELECT}
             WHERE t.status = 'closed'
             AND t.closed_at >= $1
+            AND t.backtest_run_id IS NULL
             ORDER BY t.closed_at DESC
         """
         return await self.fetch(query, today_start)
@@ -191,14 +202,12 @@ class TradeRepository(BaseRepository):
         """
         query = """
             SELECT
-                t.id, t.opened_at, t.closed_at, t.ticker, t.trading_account, t.direction, t.option_type,
-                t.strike, t.entry_price, t.exit_price, t.entry_option_price, t.exit_option_price,
-                t.entry_delta, t.entry_iv, t.entry_gamma, t.exit_iv, t.exit_gamma,
-                t.pnl_pct, t.pnl_dollars, t.exit_reason, t.management_mode,
+                t.id, t.opened_at, t.closed_at, t.ticker, t.trading_account, t.direction,
+                t.entry_price, t.exit_price,
+                t.pnl_pct, t.pnl_dollars, t.exit_reason,
                 t.live, t.tags, t.manual, t.breakeven_triggered,
                 t.peak_pnl_pct, t.max_drawdown_pct, t.price_source,
-                t.entry_quote_source, t.exit_quote_source,
-                t.instrument_type, t.contract_multiplier,
+                t.quantity,
                 c.raw_score, c.qualified_score, c.qualification_details
             FROM trades t
             LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
@@ -211,7 +220,10 @@ class TradeRepository(BaseRepository):
 
     async def get_today_closed_pnl(self, today_start: datetime) -> List[dict]:
         """
-        Get P&L for all closed trades today.
+        Get P&L for all REAL closed trades today (excludes backtest trades).
+
+        This is used for the header P&L which should always show real trading
+        results, not backtest results.
 
         Args:
             today_start: Start of today (timezone-aware datetime)
@@ -224,6 +236,7 @@ class TradeRepository(BaseRepository):
             FROM trades
             WHERE status = 'closed'
             AND closed_at >= $1
+            AND backtest_run_id IS NULL
         """
         return await self.fetch(query, today_start)
 
@@ -284,112 +297,47 @@ class TradeRepository(BaseRepository):
         """
         return await self.fetchrow(query, profit_target_pct, trade_id)
 
-    async def update_trade_spx_profit_target(
-        self, trade_id: UUID, spx_profit_target: Decimal
+    async def update_trade_price_profit_target(
+        self, trade_id: UUID, price_profit_target: Decimal
     ) -> Optional[dict]:
         """
-        Update a trade's SPX price profit target.
+        Update a trade's price-based profit target.
 
         Args:
             trade_id: The trade UUID
-            spx_profit_target: New SPX profit target price
+            price_profit_target: New profit target price
 
         Returns:
             Updated trade dict
         """
         query = """
             UPDATE trades
-            SET spx_profit_target = $1, target_mode = 'spx_price'
+            SET price_profit_target = $1
             WHERE id = $2
             RETURNING *
         """
-        return await self.fetchrow(query, spx_profit_target, trade_id)
+        return await self.fetchrow(query, price_profit_target, trade_id)
 
-    async def update_trade_spx_stop_loss(
-        self, trade_id: UUID, spx_stop_loss: Decimal
+    async def update_trade_price_stop_loss(
+        self, trade_id: UUID, price_stop_loss: Decimal
     ) -> Optional[dict]:
         """
-        Update a trade's SPX price stop loss.
+        Update a trade's price-based stop loss.
 
         Args:
             trade_id: The trade UUID
-            spx_stop_loss: New SPX stop loss price
+            price_stop_loss: New stop loss price
 
         Returns:
             Updated trade dict
         """
         query = """
             UPDATE trades
-            SET spx_stop_loss = $1, breakeven_triggered = false
+            SET price_stop_loss = $1, breakeven_triggered = false
             WHERE id = $2
             RETURNING *
         """
-        return await self.fetchrow(query, spx_stop_loss, trade_id)
-
-    async def update_trade_option_price_stop(
-        self, trade_id: UUID, option_price_stop: Decimal
-    ) -> Optional[dict]:
-        """
-        Update a trade's option price stop.
-
-        Args:
-            trade_id: The trade UUID
-            option_price_stop: New option price stop
-
-        Returns:
-            Updated trade dict
-        """
-        query = """
-            UPDATE trades
-            SET stop_loss_option_price = $1, breakeven_triggered = false
-            WHERE id = $2
-            RETURNING *
-        """
-        return await self.fetchrow(query, option_price_stop, trade_id)
-
-    async def update_trade_option_price_target(
-        self, trade_id: UUID, option_price_target: Decimal
-    ) -> Optional[dict]:
-        """
-        Update a trade's option price target.
-
-        Sets an absolute option price target (e.g., $5.00) instead of
-        a percentage-based target. Does not change target_mode since
-        profit_target_option_price is checked independently.
-
-        Args:
-            trade_id: The trade UUID
-            option_price_target: New option price target
-
-        Returns:
-            Updated trade dict
-        """
-        query = """
-            UPDATE trades
-            SET profit_target_option_price = $1
-            WHERE id = $2
-            RETURNING *
-        """
-        return await self.fetchrow(query, option_price_target, trade_id)
-
-    async def update_trade_mode(self, trade_id: UUID, mode: str) -> Optional[dict]:
-        """
-        Update a trade's management mode.
-
-        Args:
-            trade_id: The trade UUID
-            mode: New management mode
-
-        Returns:
-            Updated trade dict
-        """
-        query = """
-            UPDATE trades
-            SET management_mode = $1
-            WHERE id = $2
-            RETURNING *
-        """
-        return await self.fetchrow(query, mode, trade_id)
+        return await self.fetchrow(query, price_stop_loss, trade_id)
 
     # =========================================================================
     # Trade Monitoring Updates (moved from TradeManager)
@@ -575,68 +523,44 @@ class TradeRepository(BaseRepository):
             # This effectively "re-runs" the trade for this signal
             opened_at = trade_data.get("opened_at")
 
-            # Convert exit_settings dict to JSON string for JSONB column
-            import json
-
-            exit_settings = trade_data.get("exit_settings")
-            exit_settings_json = json.dumps(exit_settings) if exit_settings else None
-
             trade = await self.fetchrow(
                 """
                 UPDATE trades SET
                     ticker = $1, trading_account = $2, direction = $3, entry_price = $4,
-                    instrument_type = $5, contract_multiplier = $6, quantity = $7,
-                    manual = $8, option_type = $9, strike = $10, entry_option_price = $11,
-                    entry_delta = $12, entry_time_value = $13, entry_iv = $14, entry_gamma = $15,
-                    profit_target_pct = $16, stop_loss_pct = $17, management_mode = $18,
-                    option_symbol = $19, entry_order_id = $20, tags = $21, price_source = $22,
-                    config_snapshot = $23, target_mode = $24, spx_profit_target = $25,
-                    spx_stop_loss = $26, breakeven_mode = $27, spx_breakeven_price = $28,
-                    entry_quote_source = $29, status = 'open', opened_at = COALESCE($30, NOW()),
-                    backtest_run_id = $31, exit_settings = $32,
+                    quantity = $5, manual = $6,
+                    profit_target_pct = $7, stop_loss_pct = $8,
+                    entry_order_id = $9, tags = $10, price_source = $11,
+                    config_snapshot = $12, price_profit_target = $13,
+                    price_stop_loss = $14, breakeven_mode = $15, price_breakeven = $16,
+                    status = 'open', opened_at = COALESCE($17, NOW()),
+                    backtest_run_id = $18,
                     -- Reset exit fields since we're "re-opening" this trade
-                    closed_at = NULL, exit_price = NULL, exit_option_price = NULL,
-                    exit_iv = NULL, exit_gamma = NULL, exit_reason = NULL,
-                    underlying_pnl = NULL, pnl_pct = NULL, pnl_dollars = NULL,
-                    exit_order_id = NULL, exit_quote_source = NULL,
+                    closed_at = NULL, exit_price = NULL, exit_reason = NULL,
+                    pnl_pct = NULL, pnl_dollars = NULL,
                     -- Reset tracking fields
                     peak_pnl_pct = NULL, max_drawdown_pct = NULL,
                     breakeven_triggered = false, ema_reclaim_start = NULL, ema_reclaimed = false
-                WHERE id = $33
+                WHERE id = $19
                 RETURNING *
                 """,
                 trade_data.get("ticker"),
                 trade_data.get("trading_account"),
                 trade_data.get("direction"),
                 trade_data.get("entry_price"),
-                trade_data.get("instrument_type", "option"),
-                trade_data.get("contract_multiplier", 100),
                 trade_data.get("quantity", 1),
                 trade_data.get("manual", False),
-                trade_data.get("option_type"),
-                trade_data.get("strike"),
-                trade_data.get("entry_option_price"),
-                trade_data.get("entry_delta"),
-                trade_data.get("entry_time_value"),
-                trade_data.get("entry_iv"),
-                trade_data.get("entry_gamma"),
                 trade_data.get("profit_target_pct"),
                 trade_data.get("stop_loss_pct"),
-                trade_data.get("management_mode"),
-                trade_data.get("option_symbol"),
                 trade_data.get("entry_order_id"),
                 trade_data.get("tags", ""),
                 trade_data.get("price_source", "backtest"),
                 trade_data.get("config_snapshot"),
-                trade_data.get("target_mode"),
-                trade_data.get("spx_profit_target"),
-                trade_data.get("spx_stop_loss"),
+                trade_data.get("price_profit_target"),
+                trade_data.get("price_stop_loss"),
                 trade_data.get("breakeven_mode"),
-                trade_data.get("spx_breakeven_price"),
-                trade_data.get("entry_quote_source"),
+                trade_data.get("price_breakeven"),
                 opened_at,
                 trade_data.get("backtest_run_id"),
-                exit_settings_json,  # Condition-based exit settings
                 existing["id"],
             )
             return dict(trade) if trade else None
@@ -650,18 +574,16 @@ class TradeRepository(BaseRepository):
         """
         Create a new open trade.
 
-        Supports both options (SPX, SPY) and direct instruments (futures like MES1, MNQ1).
+        Supports futures (MES1, MNQ1) and stocks/ETFs (SPY, QQQ).
 
         Args:
             trade_data: Dict with trade fields:
-                - ticker, trading_account, direction, entry_price
-                - instrument_type (option, future, stock), contract_multiplier
-                - option_type, strike, entry_option_price, entry_delta (nullable for non-options)
-                - profit_target_pct, stop_loss_pct, management_mode
-                - And optional: trade_alert_qualification_id, entry_iv, entry_gamma, option_symbol,
-                  entry_order_id, live, tags, price_source, config_snapshot,
-                  target_mode, spx_profit_target, spx_stop_loss, breakeven_mode,
-                  spx_breakeven_price, manual, entry_time_value
+                - ticker, trading_account, direction, entry_price, quantity
+                - profit_target_pct, stop_loss_pct
+                - And optional: trade_alert_qualification_id, entry_order_id,
+                  live, tags, price_source, config_snapshot,
+                  price_profit_target, price_stop_loss, breakeven_mode,
+                  price_breakeven, manual
 
         Returns:
             Created trade as dict
@@ -669,70 +591,49 @@ class TradeRepository(BaseRepository):
         # For backtesting, use simulation_timestamp as opened_at; otherwise defaults to NOW()
         opened_at = trade_data.get("opened_at")
 
-        # Convert exit_settings dict to JSON string for JSONB column
-        import json
-
-        exit_settings = trade_data.get("exit_settings")
-        exit_settings_json = json.dumps(exit_settings) if exit_settings else None
+        # Normalize direction to long/short (from bullish/bearish)
+        direction = _normalize_direction(trade_data.get("direction", "long"))
 
         trade = await self.fetchrow(
             """
             INSERT INTO trades (
-                ticker, trading_account, direction, entry_price,
-                instrument_type, contract_multiplier, quantity,
-                trade_alert_qualification_id, manual, option_type, strike, entry_option_price,
-                entry_delta, entry_time_value, entry_iv, entry_gamma,
-                profit_target_pct, stop_loss_pct, management_mode,
-                option_symbol, entry_order_id, live, tags, price_source,
-                config_snapshot, target_mode, spx_profit_target, spx_stop_loss,
-                breakeven_mode, spx_breakeven_price, entry_quote_source, status, opened_at,
-                backtest_run_id, exit_settings
+                ticker, trading_account, direction, entry_price, quantity,
+                trade_alert_qualification_id, manual,
+                profit_target_pct, stop_loss_pct,
+                entry_order_id, live, tags, price_source,
+                config_snapshot, price_profit_target, price_stop_loss,
+                breakeven_mode, price_breakeven, status, opened_at,
+                backtest_run_id
             ) VALUES (
-                $1, $2, $3, $4,
-                $5, $6, $7,
-                $8, $9, $10, $11, $12,
-                $13, $14, $15, $16,
-                $17, $18, $19,
-                $20, $21, $22, $23, $24,
-                $25, $26, $27, $28,
-                $29, $30, $31, 'open', COALESCE($32, NOW()),
-                $33, $34
+                $1, $2, $3, $4, $5,
+                $6, $7,
+                $8, $9,
+                $10, $11, $12, $13,
+                $14, $15, $16,
+                $17, $18, 'open', COALESCE($19, NOW()),
+                $20
             ) RETURNING *
         """,
             trade_data.get("ticker"),
             trade_data.get("trading_account"),
-            trade_data.get("direction"),
+            direction,  # Normalized to long/short
             trade_data.get("entry_price"),
-            trade_data.get("instrument_type", "option"),
-            trade_data.get("contract_multiplier", 100),
             trade_data.get("quantity", 1),
             trade_data.get("trade_alert_qualification_id"),
             trade_data.get("manual", False),
-            trade_data.get("option_type"),  # None for futures/stocks
-            trade_data.get("strike"),  # None for futures/stocks
-            trade_data.get("entry_option_price"),  # None for futures/stocks
-            trade_data.get("entry_delta"),
-            trade_data.get("entry_time_value"),
-            trade_data.get("entry_iv"),
-            trade_data.get("entry_gamma"),
             trade_data.get("profit_target_pct"),
             trade_data.get("stop_loss_pct"),
-            trade_data.get("management_mode"),
-            trade_data.get("option_symbol"),
             trade_data.get("entry_order_id"),
             trade_data.get("live", False),
             trade_data.get("tags", ""),
             trade_data.get("price_source", "live"),
             trade_data.get("config_snapshot"),
-            trade_data.get("target_mode"),
-            trade_data.get("spx_profit_target"),
-            trade_data.get("spx_stop_loss"),
+            trade_data.get("price_profit_target"),
+            trade_data.get("price_stop_loss"),
             trade_data.get("breakeven_mode"),
-            trade_data.get("spx_breakeven_price"),
-            trade_data.get("entry_quote_source"),  # JSONB with quote source metadata
+            trade_data.get("price_breakeven"),
             opened_at,  # For backtesting, uses simulation_timestamp
             trade_data.get("backtest_run_id"),  # Link to backtest run
-            exit_settings_json,  # Condition-based exit settings
         )
         return dict(trade) if trade else None
 
@@ -740,61 +641,51 @@ class TradeRepository(BaseRepository):
         """
         Create a pending (limit order) trade.
 
-        Supports both options (SPX, SPY) and direct instruments (futures like MES1, MNQ1).
+        Supports futures (MES1, MNQ1) and stocks/ETFs (SPY, QQQ).
 
         Args:
             trade_data: Dict with trade fields:
-                - trade_alert_qualification_id, ticker, direction
-                - instrument_type, contract_multiplier
-                - option_type (nullable for non-options)
-                - entry_price (limit price), entry_price_mode, limit_price
-                - trading_account, target_mode, breakeven_mode
-                - And optional: spx_profit_target, spx_stop_loss, spx_breakeven_price
+                - trade_alert_qualification_id, ticker, direction, quantity
+                - entry_price, limit_price
+                - trading_account, breakeven_mode
+                - And optional: price_profit_target, price_stop_loss, price_breakeven
                 - And optional: opened_at (for backtesting with simulation timestamp)
 
         Returns:
             Created pending trade as dict
         """
+        # Normalize direction to long/short (from bullish/bearish)
+        direction = _normalize_direction(trade_data.get("direction", "long"))
+
         trade_id = await self.fetchval(
             """
             INSERT INTO trades (
-                trade_alert_qualification_id, ticker, direction,
-                instrument_type, contract_multiplier, quantity, option_type,
-                entry_price, strike, entry_option_price,
-                status, entry_price_mode, limit_price,
-                trading_account, target_mode, breakeven_mode,
-                spx_profit_target, spx_stop_loss, spx_breakeven_price,
+                trade_alert_qualification_id, ticker, direction, quantity,
+                entry_price, status, limit_price,
+                trading_account, breakeven_mode,
+                price_profit_target, price_stop_loss, price_breakeven,
                 profit_target_pct, stop_loss_pct, approval_required,
                 opened_at
             ) VALUES (
-                $1, $2, $3,
-                $4, $5, $6, $7,
-                $8, $9, $10,
-                'pending', $11, $12,
-                $13, $14, $15,
-                $16, $17, $18,
-                NULL, NULL, $19,
-                COALESCE($20, NOW())
+                $1, $2, $3, $4,
+                $5, 'pending', $6,
+                $7, $8,
+                $9, $10, $11,
+                NULL, NULL, $12,
+                COALESCE($13, NOW())
             ) RETURNING id
         """,
             trade_data.get("trade_alert_qualification_id"),
             trade_data.get("ticker"),
-            trade_data.get("direction"),
-            trade_data.get("instrument_type", "option"),
-            trade_data.get("contract_multiplier", 100),
+            direction,  # Normalized to long/short
             trade_data.get("quantity", 1),
-            trade_data.get("option_type"),  # None for futures/stocks
             trade_data.get("entry_price"),
-            trade_data.get("strike"),  # None for futures/stocks
-            trade_data.get("entry_option_price"),  # None for futures/stocks
-            trade_data.get("entry_price_mode", "limit"),
             trade_data.get("limit_price"),
             trade_data.get("trading_account"),
-            trade_data.get("target_mode"),
             trade_data.get("breakeven_mode"),
-            trade_data.get("spx_profit_target"),
-            trade_data.get("spx_stop_loss"),
-            trade_data.get("spx_breakeven_price"),
+            trade_data.get("price_profit_target"),
+            trade_data.get("price_stop_loss"),
+            trade_data.get("price_breakeven"),
             trade_data.get("approval_required", False),
             trade_data.get("opened_at"),  # For backtesting with simulation timestamp
         )
@@ -810,13 +701,11 @@ class TradeRepository(BaseRepository):
         Args:
             trade_id: The trade UUID to close
             exit_data: Dict with exit fields:
-                - exit_price: Underlying price at exit
-                - exit_option_price: Option price at exit
+                - exit_price: Price at exit
                 - exit_reason: Reason for exit (target, stop, eod, manual)
-                - underlying_pnl: P&L in underlying points
                 - pnl_pct: P&L percentage
                 - pnl_dollars: P&L in dollars
-                - And optional: exit_iv, exit_gamma, exit_order_id, max_drawdown_pct, closed_at
+                - And optional: max_drawdown_pct, peak_pnl_pct, closed_at
 
         Returns:
             Updated trade as dict
@@ -827,35 +716,25 @@ class TradeRepository(BaseRepository):
         updated = await self.fetchrow(
             """
             UPDATE trades
-            SET closed_at = COALESCE($13, NOW()),
+            SET closed_at = COALESCE($7, NOW()),
                 exit_price = $1,
-                exit_option_price = $2,
-                exit_iv = $3,
-                exit_gamma = $4,
-                exit_reason = $5,
-                underlying_pnl = $6,
-                pnl_pct = $7,
-                pnl_dollars = $8,
-                exit_order_id = $9,
-                max_drawdown_pct = $10,
-                exit_quote_source = $11,
+                exit_reason = $2,
+                pnl_pct = $3,
+                pnl_dollars = $4,
+                max_drawdown_pct = $5,
+                peak_pnl_pct = COALESCE($6, peak_pnl_pct),
                 status = 'closed'
-            WHERE id = $12
+            WHERE id = $8
             RETURNING *
         """,
             exit_data.get("exit_price"),
-            exit_data.get("exit_option_price"),
-            exit_data.get("exit_iv"),
-            exit_data.get("exit_gamma"),
             exit_data.get("exit_reason"),
-            exit_data.get("underlying_pnl"),
             exit_data.get("pnl_pct"),
             exit_data.get("pnl_dollars"),
-            exit_data.get("exit_order_id"),
             exit_data.get("max_drawdown_pct"),
-            exit_data.get("exit_quote_source"),  # JSONB with quote source metadata
-            trade_id,
+            exit_data.get("peak_pnl_pct"),
             closed_at,
+            trade_id,
         )
         return dict(updated) if updated else None
 
@@ -954,8 +833,8 @@ class TradeRepository(BaseRepository):
         Args:
             trade_id: The trade UUID
             updates: Dict of field -> value to update. Supported fields:
-                - direction, option_type, limit_price, entry_price
-                - spx_stop_loss, spx_profit_target, spx_breakeven_price
+                - direction, limit_price, entry_price
+                - price_stop_loss, price_profit_target, price_breakeven
 
         Returns:
             Updated trade as dict, or None if not found
@@ -967,12 +846,11 @@ class TradeRepository(BaseRepository):
 
         field_mapping = {
             "direction": "direction",
-            "option_type": "option_type",
             "limit_price": "limit_price",
             "entry_price": "entry_price",
-            "spx_stop_loss": "spx_stop_loss",
-            "spx_profit_target": "spx_profit_target",
-            "spx_breakeven_price": "spx_breakeven_price",
+            "price_stop_loss": "price_stop_loss",
+            "price_profit_target": "price_profit_target",
+            "price_breakeven": "price_breakeven",
         }
 
         for field, value in updates.items():

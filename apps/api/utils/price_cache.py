@@ -1,7 +1,7 @@
 """
 Price Cache Utilities
 
-Manages in-memory price caches for underlying assets (SPX, MES, MNQ).
+Manages in-memory price caches for underlying assets (MES1, MNQ1, SPX, SPY, QQQ).
 """
 
 from datetime import datetime
@@ -17,6 +17,8 @@ TICKER_MAP = {
     "MNQ1": "/NQ",  # Continuous contract - Schwab returns as /NQH26 etc. (NQ not MNQ)
     "SPX": "$SPX",
     "$SPX": "$SPX",
+    "SPY": "SPY",
+    "QQQ": "QQQ",
 }
 
 
@@ -31,27 +33,8 @@ def create_underlying_prices_cache() -> dict:
         "MES1": {"price": None, "schwab_symbol": "/MES", "last_update": None},
         "MNQ1": {"price": None, "schwab_symbol": "/NQ", "last_update": None},
         "SPX": {"price": None, "schwab_symbol": "$SPX", "last_update": None},
-    }
-
-
-def create_option_quotes_cache() -> dict:
-    """
-    Create the initial option quotes cache structure.
-
-    Returns:
-        Cache dict with ticker -> direction -> {strikes, last_update}
-        Also includes _status for tracking fetch errors
-    """
-    return {
-        "SPX": {
-            "bullish": {"strikes": [], "last_update": None},
-            "bearish": {"strikes": [], "last_update": None},
-        },
-        "_status": {
-            "last_error": None,  # e.g., "schwab_unavailable", "outside_rth", "no_price"
-            "last_error_time": None,
-            "last_success_time": None,
-        },
+        "SPY": {"price": None, "schwab_symbol": "SPY", "last_update": None},
+        "QQQ": {"price": None, "schwab_symbol": "QQQ", "last_update": None},
     }
 
 
@@ -86,7 +69,7 @@ async def load_latest_prices_from_db(db_pool, underlying_prices_cache: dict, spx
             row = await db_pool.fetchrow(
                 """
                 SELECT price, source, created_at
-                FROM underlying_prices
+                FROM prices
                 WHERE ticker = $1
                 ORDER BY created_at DESC
                 LIMIT 1
@@ -106,7 +89,7 @@ async def load_latest_prices_from_db(db_pool, underlying_prices_cache: dict, spx
         ref_row = await db_pool.fetchrow(
             """
             SELECT price, created_at, source
-            FROM underlying_prices
+            FROM prices
             WHERE ticker = 'SPX' AND source IN ('TV-CAG', 'TV-OAG')
                 AND DATE(created_at) = $1
             ORDER BY created_at DESC

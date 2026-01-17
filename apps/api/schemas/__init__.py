@@ -15,12 +15,10 @@ from schemas.settings import RequireApprovalUpdate
 from schemas.trading import (
     ConfirmTradeRequest,
     ManualTradeRequest,
-    OptionPriceStopUpdate,
-    OptionPriceTargetUpdate,
     PendingTradeUpdate,
+    PriceProfitTargetUpdate,
+    PriceStopLossUpdate,
     ProfitTargetUpdate,
-    SpxProfitTargetUpdate,
-    SpxStopLossUpdate,
     StopLossUpdate,
     TradeModeUpdate,
 )
@@ -30,10 +28,8 @@ __all__ = [
     # Trading
     "StopLossUpdate",
     "ProfitTargetUpdate",
-    "SpxProfitTargetUpdate",
-    "SpxStopLossUpdate",
-    "OptionPriceStopUpdate",
-    "OptionPriceTargetUpdate",
+    "PriceProfitTargetUpdate",
+    "PriceStopLossUpdate",
     "PendingTradeUpdate",
     "ManualTradeRequest",
     "ConfirmTradeRequest",

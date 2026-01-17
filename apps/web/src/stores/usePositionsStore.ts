@@ -8,16 +8,14 @@ export interface PendingOrder {
   opened_at: string
   ticker: string
   direction: string
-  option_type: string
-  strike: number
   limit_price: number
   entry_price_mode: string
   trading_account?: string
   target_mode?: string
-  spx_profit_target?: number
-  spx_stop_loss?: number
+  price_profit_target?: number
+  price_stop_loss?: number
   breakeven_mode?: string
-  spx_breakeven_price?: number
+  price_breakeven?: number
   is_live?: boolean
   approval_required?: boolean
 }

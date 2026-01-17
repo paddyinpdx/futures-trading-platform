@@ -26,6 +26,13 @@ interface TickerPrice {
   timestamp: Date | null
 }
 
+interface HistoricalPrices {
+  [ticker: string]: {
+    close: number | null
+    date: string
+  }
+}
+
 interface SystemStore {
   connected: boolean
   currentPrice: number | null
@@ -42,6 +49,11 @@ interface SystemStore {
   hasRestrictions: boolean
   globalDate: string  // YYYY-MM-DD format, used by tabs that show historical data
 
+  // Historical mode state
+  historicalPrices: HistoricalPrices
+  historicalPnL: number | null
+  backtestProfileName: string | null  // Profile used for current backtest context
+
   setConnected: (connected: boolean) => void
   updatePrice: (ticker: string, price: number, openPrice?: number, openPriceTimestamp?: string) => void
   updateTickerPrices: (tickerPrices: { [key: string]: { current: number | null, reference: number | null, reference_type: string } }) => void
@@ -53,6 +65,14 @@ interface SystemStore {
   setGlobalDate: (date: string) => void
   resetGlobalDate: () => void
   isGlobalDateToday: () => boolean
+
+  // Historical mode actions
+  setHistoricalPrices: (prices: HistoricalPrices) => void
+  setHistoricalPnL: (pnl: number | null) => void
+  setBacktestProfile: (profileName: string | null) => void
+  enterHistoricalMode: (date: string, profileName?: string, pnl?: number) => void
+  returnToLive: () => void
+  isHistoricalMode: () => boolean
 }
 
 export const useSystemStore = create<SystemStore>((set, get) => ({
@@ -70,6 +90,11 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
   activeProfileName: null,
   hasRestrictions: false,
   globalDate: getTodayDate(),
+
+  // Historical mode state
+  historicalPrices: {},
+  historicalPnL: null,
+  backtestProfileName: null,
 
   setConnected: (connected) => {
     set({ connected })
@@ -155,5 +180,40 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
 
   isGlobalDateToday: () => {
     return get().globalDate === getTodayDate()
+  },
+
+  // Historical mode actions
+  setHistoricalPrices: (prices) => {
+    set({ historicalPrices: prices })
+  },
+
+  setHistoricalPnL: (pnl) => {
+    set({ historicalPnL: pnl })
+  },
+
+  setBacktestProfile: (profileName) => {
+    set({ backtestProfileName: profileName })
+  },
+
+  enterHistoricalMode: (date, profileName, pnl) => {
+    set({
+      globalDate: date,
+      backtestProfileName: profileName ?? null,
+      historicalPrices: {},  // Will be fetched by Header
+      historicalPnL: pnl ?? null,   // Use provided P&L or fetch later
+    })
+  },
+
+  returnToLive: () => {
+    set({
+      globalDate: getTodayDate(),
+      backtestProfileName: null,
+      historicalPrices: {},
+      historicalPnL: null,
+    })
+  },
+
+  isHistoricalMode: () => {
+    return get().globalDate !== getTodayDate()
   },
 }))

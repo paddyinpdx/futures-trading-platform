@@ -126,19 +126,16 @@ class TestTransformPendingTrade:
         return {
             "id": "f5f853ea-86d3-400a-baec-92c4ad22759a",
             "opened_at": datetime(2026, 1, 8, 18, 40, 51, tzinfo=pytz.UTC),
-            "ticker": "SPX",
-            "direction": "bearish",
-            "option_type": "put",
+            "ticker": "MES1",
+            "direction": "short",  # New schema uses long/short
             "trading_account": "Brokerage",
             "status": "pending",
             "limit_price": Decimal("6940.00"),
             "entry_price": Decimal("6940.00"),
-            "entry_price_mode": "limit_spx",
-            "target_mode": "spx_price",
-            "spx_profit_target": Decimal("6905.00"),
-            "spx_stop_loss": Decimal("6950.00"),
-            "breakeven_mode": "option_pct",
-            "spx_breakeven_price": None,
+            "price_profit_target": Decimal("6905.00"),
+            "price_stop_loss": Decimal("6950.00"),
+            "breakeven_mode": "price_pct",
+            "price_breakeven": None,
             "raw_score": 75,
             "qualified_score": 80,
             "qualification_details": {"boost": 5},
@@ -158,20 +155,20 @@ class TestTransformPendingTrade:
         assert result["entry_price"] == 6940.0
         assert isinstance(result["entry_price"], float)
 
-    def test_converts_decimal_spx_targets_to_float(self, sample_pending_trade):
-        """Should convert Decimal SPX target/stop to float."""
+    def test_converts_decimal_price_targets_to_float(self, sample_pending_trade):
+        """Should convert Decimal price target/stop to float."""
         result = transform_pending_trade(sample_pending_trade)
 
-        assert result["spx_profit_target"] == 6905.0
-        assert isinstance(result["spx_profit_target"], float)
-        assert result["spx_stop_loss"] == 6950.0
-        assert isinstance(result["spx_stop_loss"], float)
+        assert result["price_profit_target"] == 6905.0
+        assert isinstance(result["price_profit_target"], float)
+        assert result["price_stop_loss"] == 6950.0
+        assert isinstance(result["price_stop_loss"], float)
 
-    def test_handles_null_spx_breakeven_price(self, sample_pending_trade):
-        """Should handle None spx_breakeven_price."""
+    def test_handles_null_price_breakeven(self, sample_pending_trade):
+        """Should handle None price_breakeven."""
         result = transform_pending_trade(sample_pending_trade)
 
-        assert result["spx_breakeven_price"] is None
+        assert result["price_breakeven"] is None
 
     def test_converts_uuid_to_string(self, sample_pending_trade):
         """Should convert id to string."""
@@ -196,17 +193,14 @@ class TestTransformPendingTrade:
             "opened_at",
             "ticker",
             "direction",
-            "option_type",
             "trading_account",
             "status",
             "limit_price",
             "entry_price",
-            "entry_price_mode",
-            "target_mode",
-            "spx_profit_target",
-            "spx_stop_loss",
+            "price_profit_target",
+            "price_stop_loss",
             "breakeven_mode",
-            "spx_breakeven_price",
+            "price_breakeven",
             "raw_score",
             "qualified_score",
             "qualification_details",
@@ -219,7 +213,7 @@ class TestTransformPendingTrade:
         minimal_trade = {
             "id": "test-id",
             "opened_at": datetime.now(pytz.UTC),
-            "ticker": "SPX",
+            "ticker": "MES1",
             "trading_account": "Test",
             "status": "pending",
         }
@@ -228,20 +222,28 @@ class TestTransformPendingTrade:
 
         assert result["id"] == "test-id"
         assert result["limit_price"] is None
-        assert result["spx_profit_target"] is None
+        assert result["price_profit_target"] is None
 
-    def test_derives_direction_from_option_type(self):
-        """Should derive direction from option_type if not present."""
+    def test_normalizes_direction_to_long_short(self):
+        """Should normalize bullish/bearish to long/short."""
+        # Test bullish -> long
         trade = {
             "id": "test-id",
             "opened_at": datetime.now(pytz.UTC),
-            "ticker": "SPX",
+            "ticker": "MES1",
             "trading_account": "Test",
             "status": "pending",
-            "option_type": "call",
-            # No direction field
+            "direction": "bullish",
         }
-
         result = transform_pending_trade(trade)
+        assert result["direction"] == "long"
 
-        assert result["direction"] == "bullish"
+        # Test bearish -> short
+        trade["direction"] = "bearish"
+        result = transform_pending_trade(trade)
+        assert result["direction"] == "short"
+
+        # Test long stays long
+        trade["direction"] = "long"
+        result = transform_pending_trade(trade)
+        assert result["direction"] == "long"

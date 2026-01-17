@@ -58,7 +58,7 @@ class DataRepository(BaseRepository):
 
             prices_deleted = await conn.execute(
                 """
-                DELETE FROM underlying_prices
+                DELETE FROM prices
                 WHERE DATE(created_at AT TIME ZONE $1) = $2
                 """,
                 str(tz),

@@ -14,14 +14,11 @@ import asyncio
 import json
 import os
 from datetime import datetime
-from decimal import Decimal
 from typing import Set
 
 import pytz
 from websockets import WebSocketServerProtocol
 
-from core.pnl_calculator import calculate_pnl
-from utils.prices import get_current_spx_price
 from utils.transformers import format_tags, safe_jsonb
 
 # Active WebSocket connections
@@ -230,14 +227,6 @@ async def broadcast_positions_snapshot(db_pool, trading_engine) -> None:
         return
 
     try:
-        # Get current SPX price
-        try:
-            current_price = await get_current_spx_price(db_pool, trading_engine)
-        except ValueError:
-            # If we can't get current price, skip this broadcast
-            return
-
-        current_time = datetime.now(trading_engine.tz).time()
         today_start = datetime.now(trading_engine.tz).replace(
             hour=0, minute=0, second=0, microsecond=0
         )
@@ -247,33 +236,20 @@ async def broadcast_positions_snapshot(db_pool, trading_engine) -> None:
         open_positions = []
 
         for trade in trades:
-            entry_option = float(trade["entry_option_price"])
-            strike = Decimal(str(trade["strike"]))
-            option_type = trade["option_type"]
+            instrument_type = trade.get("instrument_type", "future")
+            contract_multiplier = trade.get("contract_multiplier", 1)
 
-            trade_client = trading_engine.schwab_clients.get(trade.get("trading_account"))
-            price_updated_at = None
-            quote = None
+            # P&L calculation from underlying price change
+            entry_price = float(trade["entry_price"])
+            ticker = trade.get("ticker", "MES1")
+            ticker_current_price = trading_engine.price_provider.get_price(ticker) or entry_price
 
-            # Get current option price
-            if trade.get("price_source") == "simulated":
-                current_option = entry_option
-            else:
-                try:
-                    quote = await trading_engine._get_option_quote(
-                        Decimal(str(current_price)),
-                        strike,
-                        option_type,
-                        current_time,
-                        trade.get("option_symbol"),
-                        trade_client,
-                    )
-                    current_option = float(quote.price)
-                    price_updated_at = datetime.now(pytz.UTC)
-                except Exception:
-                    current_option = entry_option
-
-            _, pnl_pct, pnl_dollars = calculate_pnl(entry_option, current_option, use_decimal=False)
+            # P&L calculation
+            price_diff = ticker_current_price - entry_price
+            if trade.get("direction") == "bearish":
+                price_diff = -price_diff  # Reverse for shorts
+            pnl_pct = (price_diff / entry_price) * 100
+            pnl_dollars = price_diff * contract_multiplier * trade.get("quantity", 1)
 
             peak_pnl_pct = float(trade.get("peak_pnl_pct", 0) or 0)
             max_drawdown_pct = float(trade.get("max_drawdown_pct", 0) or 0)
@@ -281,49 +257,20 @@ async def broadcast_positions_snapshot(db_pool, trading_engine) -> None:
             if pnl_pct > peak_pnl_pct:
                 peak_pnl_pct = pnl_pct
 
-            peak_pnl_dollars = (peak_pnl_pct / 100) * entry_option * 100
-            max_drawdown_dollars = (max_drawdown_pct / 100) * entry_option * 100
+            peak_pnl_dollars = (peak_pnl_pct / 100) * entry_price * contract_multiplier
+            max_drawdown_dollars = (max_drawdown_pct / 100) * entry_price * contract_multiplier
 
-            # Greeks
-            current_delta = None
-            current_iv = None
-            current_gamma = None
-
-            if trade.get("price_source") != "simulated" and quote is not None:
-                current_delta = (
-                    float(quote.delta) if hasattr(quote, "delta") and quote.delta else None
-                )
-                current_iv = float(quote.iv) if hasattr(quote, "iv") and quote.iv else None
-                current_gamma = (
-                    float(quote.gamma) if hasattr(quote, "gamma") and quote.gamma else None
-                )
+            direction = trade.get("direction", "bullish")
 
             open_positions.append(
                 {
                     "id": str(trade["id"]),
                     "opened_at": trade["opened_at"].isoformat(),
-                    "price_updated_at": price_updated_at.isoformat() if price_updated_at else None,
-                    "ticker": trade.get("ticker", "SPX"),
+                    "ticker": trade.get("ticker", "MES1"),
                     "trading_account": trade["trading_account"],
-                    "direction": trade.get(
-                        "direction", "bullish" if trade["option_type"] == "call" else "bearish"
-                    ),
-                    "option_type": trade["option_type"],
-                    "strike": float(trade["strike"]),
+                    "direction": direction,
                     "entry_price": float(trade["entry_price"]),
-                    "entry_option_price": entry_option,
-                    "entry_delta": float(trade["entry_delta"])
-                    if trade.get("entry_delta")
-                    else None,
-                    "entry_iv": float(trade["entry_iv"]) if trade.get("entry_iv") else None,
-                    "entry_gamma": float(trade["entry_gamma"])
-                    if trade.get("entry_gamma")
-                    else None,
-                    "current_price": current_price,
-                    "current_option_price": round(current_option, 2),
-                    "current_delta": current_delta,
-                    "current_iv": current_iv,
-                    "current_gamma": current_gamma,
+                    "current_price": ticker_current_price,
                     "pnl_pct": round(pnl_pct),
                     "pnl_dollars": round(pnl_dollars, 2),
                     "peak_pnl_pct": round(peak_pnl_pct),
@@ -349,17 +296,20 @@ async def broadcast_positions_snapshot(db_pool, trading_engine) -> None:
                     else None,
                     "qualification_details": safe_jsonb(trade.get("qualification_details")),
                     "price_source": trade.get("price_source", "live"),
-                    "target_mode": trade.get("target_mode", "option_pct"),
-                    "spx_profit_target": float(trade["spx_profit_target"])
-                    if trade.get("spx_profit_target")
+                    "target_mode": trade.get("target_mode", "price_pct"),
+                    "price_profit_target": float(trade["price_profit_target"])
+                    if trade.get("price_profit_target")
                     else None,
-                    "spx_stop_loss": float(trade["spx_stop_loss"])
-                    if trade.get("spx_stop_loss")
+                    "price_stop_loss": float(trade["price_stop_loss"])
+                    if trade.get("price_stop_loss")
                     else None,
-                    "breakeven_mode": trade.get("breakeven_mode", "option_pct"),
-                    "spx_breakeven_price": float(trade["spx_breakeven_price"])
-                    if trade.get("spx_breakeven_price")
+                    "breakeven_mode": trade.get("breakeven_mode", "price_pct"),
+                    "price_breakeven": float(trade["price_breakeven"])
+                    if trade.get("price_breakeven")
                     else None,
+                    "instrument_type": instrument_type,
+                    "contract_multiplier": contract_multiplier,
+                    "quantity": trade.get("quantity", 1),
                 }
             )
 
@@ -377,23 +327,21 @@ async def broadcast_positions_snapshot(db_pool, trading_engine) -> None:
                 {
                     "id": str(order["id"]),
                     "opened_at": order["opened_at"].isoformat(),
-                    "ticker": order.get("ticker", "SPX"),
+                    "ticker": order.get("ticker", "MES1"),
                     "direction": order.get("direction", "bullish"),
-                    "option_type": order.get("option_type", "call"),
-                    "strike": float(order["strike"]) if order.get("strike") else 0,
                     "limit_price": float(order["limit_price"]) if order.get("limit_price") else 0,
-                    "entry_price_mode": order.get("entry_price_mode", "limit_spx"),
+                    "entry_price_mode": order.get("entry_price_mode", "limit_price"),
                     "trading_account": order["trading_account"],
                     "target_mode": order.get("target_mode"),
-                    "spx_profit_target": float(order["spx_profit_target"])
-                    if order.get("spx_profit_target")
+                    "price_profit_target": float(order["price_profit_target"])
+                    if order.get("price_profit_target")
                     else None,
-                    "spx_stop_loss": float(order["spx_stop_loss"])
-                    if order.get("spx_stop_loss")
+                    "price_stop_loss": float(order["price_stop_loss"])
+                    if order.get("price_stop_loss")
                     else None,
                     "breakeven_mode": order.get("breakeven_mode"),
-                    "spx_breakeven_price": float(order["spx_breakeven_price"])
-                    if order.get("spx_breakeven_price")
+                    "price_breakeven": float(order["price_breakeven"])
+                    if order.get("price_breakeven")
                     else None,
                     # Include confidence data (now available from repository)
                     "raw_score": int(order.get("raw_score"))
@@ -402,6 +350,8 @@ async def broadcast_positions_snapshot(db_pool, trading_engine) -> None:
                     "qualified_score": int(order.get("qualified_score"))
                     if order.get("qualified_score") is not None
                     else None,
+                    "is_live": order.get("live", False),
+                    "approval_required": order.get("approval_required", False),
                 }
             )
 
@@ -419,20 +369,12 @@ async def broadcast_positions_snapshot(db_pool, trading_engine) -> None:
                     "id": str(trade["id"]),
                     "opened_at": trade["opened_at"].isoformat(),
                     "closed_at": trade["closed_at"].isoformat() if trade["closed_at"] else None,
-                    "ticker": trade.get("ticker", "SPX"),
+                    "ticker": trade.get("ticker", "MES1"),
                     "trading_account": trade["trading_account"],
                     "direction": trade.get("direction", "bullish"),
-                    "option_type": trade["option_type"],
-                    "instrument_type": trade.get("instrument_type", "option"),
-                    "strike": float(trade["strike"]) if trade.get("strike") else 0,
+                    "instrument_type": trade.get("instrument_type", "future"),
                     "entry_price": float(trade["entry_price"]) if trade.get("entry_price") else 0,
                     "exit_price": float(trade["exit_price"]) if trade.get("exit_price") else 0,
-                    "entry_option_price": float(trade["entry_option_price"])
-                    if trade.get("entry_option_price")
-                    else 0,
-                    "exit_option_price": float(trade["exit_option_price"])
-                    if trade.get("exit_option_price")
-                    else 0,
                     "pnl_pct": round(float(trade["pnl_pct"] or 0), 2),
                     "pnl_dollars": round(pnl_dollars, 2),
                     "peak_pnl_pct": round(float(trade["peak_pnl_pct"] or 0), 2),

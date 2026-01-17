@@ -86,7 +86,6 @@ from utils.broadcaster import (
 )
 from utils.logger import log_debug, log_error, log_info
 from utils.speech import process_and_broadcast_alert, select_icons, select_voice
-from services.price_processor import process_price_update
 
 
 async def handle_level_alert(
@@ -297,7 +296,7 @@ async def handle_level_alert(
         # Store opening price in underlying_prices table (idempotent - ignore duplicates)
         await db_pool.execute(
             """
-            INSERT INTO underlying_prices (created_at, ticker, price, timeframe, source)
+            INSERT INTO prices (created_at, ticker, price, timeframe, source)
             VALUES (NOW(), $1, $2, $3, $4)
             ON CONFLICT (ticker, created_at, source) DO NOTHING
         """,
@@ -319,28 +318,6 @@ async def handle_level_alert(
 
         # Continue processing for gap metadata (levels/gaps are handled above)
         return {"status": "ok", "type": "open_price", "ticker": ticker, "price": open_price}
-
-    # Handle PRICE alerts from TradingView price.pine indicator
-    # Delegates to price_processor for storage, caching, broadcasting, and trade monitoring
-    if parsed["type"] == "price":
-        price = parsed.get("price")
-        timeframe = parsed.get("timeframe", "")
-
-        if ticker in underlying_prices_cache:
-            await process_price_update(
-                ticker=ticker,
-                price=price,
-                source="TV-PRICE",
-                db_pool=db_pool,
-                underlying_prices_cache=underlying_prices_cache,
-                trading_engine=trading_engine,
-                kokoro_tts=kokoro_tts,
-                timeframe=timeframe or None,
-            )
-            return {"status": "ok", "type": "price", "ticker": ticker, "price": price}
-        else:
-            log_debug(f"PRICE alert for untracked ticker (ignored): {ticker} @ {price}")
-            return {"status": "ok", "type": "price_ignored", "ticker": ticker}
 
     # Handle zone updates (FVG)
     if parsed["type"] == "zone":
@@ -597,10 +574,10 @@ async def handle_trade_alert(
 
         # Announce pending order via TTS
         direction = trade.get("direction", "bullish")
-        ticker = trade.get("ticker", "SPX")
+        ticker = trade.get("ticker", "MES1")
         limit_price = float(trade.get("limit_price", 0))
-        option_type = "call" if direction == "bullish" else "put"
-        msg = f"Pending {ticker} {option_type} order at {limit_price:.2f}. Requires approval."
+        direction_label = "long" if direction == "bullish" else "short"
+        msg = f"Pending {ticker} {direction_label} order at {limit_price:.2f}. Requires approval."
         asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, "⏳"))
         log_info(f"Pending order created (require approval): {trade_result.get('trade_id')}", "⏳")
 

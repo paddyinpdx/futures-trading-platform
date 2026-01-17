@@ -552,7 +552,7 @@ class TestTradeApprovalRequired:
             INSERT INTO trades (id, ticker, direction, status, entry_price, stop_loss_pct,
                               profit_target_pct, trade_alert_qualification_id,
                               approval_required, trading_account)
-            VALUES ($1, 'SPX', 'bullish', 'pending', 6000.00, 30, 50, $2, TRUE, 'test')
+            VALUES ($1, 'SPX', 'long', 'pending', 6000.00, 30, 50, $2, TRUE, 'test')
         """,
             trade_id,
             conf_id,
@@ -600,7 +600,7 @@ class TestTradeApprovalRequired:
             INSERT INTO trades (id, ticker, direction, status, entry_price, stop_loss_pct,
                               profit_target_pct, trade_alert_qualification_id,
                               approval_required, trading_account)
-            VALUES ($1, 'SPX', 'bullish', 'pending', 6000.00, 30, 50, $2, FALSE, 'test')
+            VALUES ($1, 'SPX', 'long', 'pending', 6000.00, 30, 50, $2, FALSE, 'test')
         """,
             trade_id,
             conf_id,
@@ -683,7 +683,7 @@ class TestTradeApprovalRequired:
             INSERT INTO trades (id, ticker, direction, status, entry_price, stop_loss_pct,
                               profit_target_pct, trade_alert_qualification_id,
                               approval_required, trading_account)
-            VALUES ($1, 'SPX', 'bullish', 'open', 6000.00, 30, 50, $2, TRUE, 'test')
+            VALUES ($1, 'SPX', 'long', 'open', 6000.00, 30, 50, $2, TRUE, 'test')
         """,
             trade_id,
             conf_id,

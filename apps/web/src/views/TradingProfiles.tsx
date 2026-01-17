@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { api } from '@/api/client'
-import type { TradingProfile, TradingProfileSettings, RestrictionCriterion, ExitSettings, ExitCondition, InstrumentType, StrikeSelection } from '@/api/types'
+import type { TradingProfile, TradingProfileSettings, RestrictionCriterion, ExitSettings, ExitCondition, InstrumentType } from '@/api/types'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -11,7 +11,6 @@ import { toast } from 'sonner'
 
 // Helper to derive instrument type from ticker
 function getInstrumentTypeFromTicker(ticker: string): InstrumentType {
-  if (ticker === 'SPX' || ticker === 'SPY') return 'option'
   if (ticker === 'MES1' || ticker === 'MNQ1') return 'future'
   return 'stock'
 }
@@ -64,7 +63,6 @@ export function TradingProfiles() {
       const restrictions = profile.settings?.management?.restrictions || []
       setActiveProfile(profile.name, restrictions.length > 0)
       await fetchProfiles()
-      toast.success(`Profile "${name}" activated`)
     } catch (error) {
       console.error('Failed to activate profile:', error)
       toast.error('Failed to activate profile')
@@ -94,7 +92,6 @@ export function TradingProfiles() {
       await fetchProfiles()
       // Re-select to get fresh data
       selectProfile(updated)
-      toast.success('Profile saved')
     } catch (error) {
       console.error('Failed to update profile:', error)
       toast.error('Failed to save profile')
@@ -111,10 +108,8 @@ export function TradingProfiles() {
       setDuplicateSource(null)
       await fetchProfiles()
       selectProfile(newProfile)
-      toast.success(`Profile duplicated as "${duplicateName.trim()}"`)
     } catch (error) {
       console.error('Failed to duplicate profile:', error)
-      toast.error('Failed to duplicate profile')
     }
   }
 
@@ -130,10 +125,8 @@ export function TradingProfiles() {
       }
       setDeleteTarget(null)
       await fetchProfiles()
-      toast.success('Profile deleted')
     } catch (error) {
       console.error('Failed to delete profile:', error)
-      toast.error('Failed to delete profile')
     }
   }
 
@@ -191,8 +184,7 @@ export function TradingProfiles() {
     )
   }
 
-  const currentTicker = editedSettings?.position?.ticker || 'SPX'
-  const isOptionTicker = currentTicker === 'SPX' || currentTicker === 'SPY'
+  const currentTicker = editedSettings?.position?.ticker || 'MES1'
 
   return (
     <div className="flex gap-6 h-full">
@@ -305,16 +297,15 @@ export function TradingProfiles() {
                           ticker,
                           instrument_type: getInstrumentTypeFromTicker(ticker),
                           quantity: editedSettings.position?.quantity || 1,
-                          strike_selection: editedSettings.position?.strike_selection || 'ATM',
                         },
                       })
                     }}
                     className="w-24 px-2 py-1 border rounded-md bg-background text-sm"
                   >
-                    <option value="SPX">SPX</option>
-                    <option value="SPY">SPY</option>
                     <option value="MES1">MES1</option>
                     <option value="MNQ1">MNQ1</option>
+                    <option value="SPY">SPY</option>
+                    <option value="QQQ">QQQ</option>
                   </select>
                 </div>
                 <span className="text-2xl text-muted-foreground mb-1">×</span>
@@ -330,7 +321,6 @@ export function TradingProfiles() {
                           ticker: currentTicker,
                           instrument_type: getInstrumentTypeFromTicker(currentTicker),
                           quantity: parseInt(e.target.value) || 1,
-                          strike_selection: editedSettings.position?.strike_selection || 'ATM',
                         },
                       })
                     }
@@ -339,28 +329,6 @@ export function TradingProfiles() {
                     max={100}
                   />
                 </div>
-                {isOptionTicker && (
-                  <div>
-                    <Label>Strike</Label>
-                    <select
-                      value={editedSettings.position?.strike_selection || 'ATM'}
-                      onChange={(e) =>
-                        updateSettings({
-                          position: {
-                            ...editedSettings.position!,
-                            strike_selection: e.target.value as StrikeSelection,
-                          },
-                        })
-                      }
-                      className="w-36 px-2 py-1 border rounded-md bg-background text-sm"
-                    >
-                      <option value="ATM">ATM</option>
-                      <option value="1_OTM">1 Strike OTM</option>
-                      <option value="2_OTM">2 Strikes OTM</option>
-                      <option value="1_ITM">1 Strike ITM</option>
-                    </select>
-                  </div>
-                )}
                 <div className="flex flex-col">
                   <Label>Max Open</Label>
                   <input

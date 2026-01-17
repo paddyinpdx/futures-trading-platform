@@ -40,12 +40,12 @@ async def process_price_update(
     Args:
         ticker: Normalized ticker symbol (e.g., MES1, MNQ1, SPX)
         price: Current price
-        source: Price source identifier (e.g., "SCHWAB", "TV-PRICE")
+        source: Price source identifier (e.g., "SCHWAB", "THETADATA")
         db_pool: Database connection pool
         underlying_prices_cache: In-memory price cache dict
         trading_engine: Trading engine instance for trade monitoring (optional)
         kokoro_tts: TTS instance for announcements (optional)
-        timeframe: Optional timeframe for TV-sourced prices (e.g., "1m", "5m")
+        timeframe: Optional timeframe (e.g., "1m", "5m")
 
     Returns:
         Dict with processing results
@@ -100,8 +100,10 @@ async def process_price_update(
             if triggered:
                 result["pending_triggered"] = len(triggered)
                 for trade in triggered:
+                    direction = trade.get("direction", "bullish")
+                    direction_label = "LONG" if direction == "bullish" else "SHORT"
                     log_info(
-                        f"Limit order triggered: {trade['option_type'].upper()} {trade['strike']}",
+                        f"Limit order triggered: {direction_label} {trade['ticker']} at {trade['entry_price']}",
                         "⚡",
                     )
                     if kokoro_tts:

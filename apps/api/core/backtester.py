@@ -61,14 +61,13 @@ import json
 import re
 from collections import defaultdict
 from datetime import date, datetime, timedelta
+from typing import TYPE_CHECKING
 
+if TYPE_CHECKING:
+    from schemas.backtest import BacktestRunConfig
 
 from core.historical_time_context import load_historical_context
-from core.instruments import (
-    get_futures_multiplier,
-    get_signal_ticker,
-    validate_instrument_mapping,
-)
+from core.instruments import get_futures_multiplier
 from utils.instruments import get_instrument_type
 from utils.logger import log_debug, log_error, log_info
 
@@ -525,19 +524,100 @@ async def run_date_range(
     }
 
 
+async def run_backtest(
+    run_config: "BacktestRunConfig", db_pool, trading_engine, config: dict
+) -> dict:
+    """
+    Run a backtest with validated configuration.
+
+    This is the primary entry point for backtests. The BacktestRunConfig model
+    contains all required parameters - no fallbacks are applied.
+
+    Args:
+        run_config: Validated backtest configuration from router
+        db_pool: Database connection pool
+        trading_engine: Trading engine instance
+        config: Global system config
+
+    Returns:
+        Dict with backtest results including trades, win_rate, total_pnl, etc.
+    """
+
+    # Track active backtest to suppress TTS announcements
+    _increment_backtest_count()
+    try:
+        return await _run_backtest_impl(run_config, db_pool, trading_engine, config)
+    finally:
+        _decrement_backtest_count()
+
+
+async def _run_backtest_impl(
+    run_config: "BacktestRunConfig", db_pool, trading_engine, config: dict
+) -> dict:
+    """Internal implementation of run_backtest."""
+
+    # Handle date range vs single day
+    if run_config.date_start != run_config.date_end:
+        # Multi-day backtest
+        dates_to_test = []
+        current = run_config.date_start
+        while current <= run_config.date_end:
+            dates_to_test.append(current)
+            current += timedelta(days=1)
+
+        # Convert to legacy params format for run_date_range
+        # TODO: Refactor run_date_range to use BacktestRunConfig directly
+        params = _config_to_params(run_config)
+        return await run_date_range(dates_to_test, params, db_pool, trading_engine, config)
+
+    # Single day backtest - convert config to params for now
+    # TODO: Refactor _run_single_day_impl to use BacktestRunConfig directly
+    params = _config_to_params(run_config)
+    return await _run_single_day_impl(params, db_pool, trading_engine, config)
+
+
+def _config_to_params(run_config: "BacktestRunConfig") -> dict:
+    """Convert BacktestRunConfig to legacy params dict.
+
+    This is a temporary bridge until _run_single_day_impl is refactored
+    to use BacktestRunConfig directly.
+    """
+    params = {
+        "date": run_config.date_start.isoformat(),
+        "ticker": run_config.position.ticker,
+        "quantity": run_config.position.quantity,
+        "position_config": {
+            "ticker": run_config.position.ticker,
+            "quantity": run_config.position.quantity,
+        },
+        "trade_alert_qualification": run_config.qualification,
+        "profit_target_pct": run_config.management.profit_target_pct,
+        "stop_loss_pct": run_config.management.stop_loss_pct,
+        "max_open_trades": run_config.management.max_open_trades,
+        "breakeven": run_config.management.breakeven,
+        "trailing": run_config.management.trailing,
+        "exit_on_loss_of_ema": run_config.management.exit_on_loss_of_ema,
+        "eod_risk_close": run_config.management.eod_risk_close,
+    }
+
+    if run_config.backtest_run_id:
+        params["backtest_run_id"] = str(run_config.backtest_run_id)
+
+    # For multi-day, also include date_range
+    if run_config.date_start != run_config.date_end:
+        params["date_range"] = {
+            "start": run_config.date_start.isoformat(),
+            "end": run_config.date_end.isoformat(),
+        }
+
+    return params
+
+
 async def run_single_day(params: dict, db_pool, trading_engine, config: dict) -> dict:
     """
+    DEPRECATED: Use run_backtest() with BacktestRunConfig instead.
+
     Backtest a single day with alternate trading/trade_alert_qualification parameters.
-
-    Backtest trades are always persisted with is_live=false. Re-running a backtest on the
-    same day will update existing backtest trades (identified by trade_alert_qualification_id)
-    rather than creating duplicates. Live trades (is_live=true) are never touched.
-
-    Params:
-        date: Single date (YYYY-MM-DD)
-        date_range: {"start": "YYYY-MM-DD", "end": "YYYY-MM-DD"}
-        trade_alert_qualification: Override qualification config
-        mode: Trading mode (scalper, runner, trailing, aggressive)
     """
     # Track active backtest to suppress TTS announcements
     _increment_backtest_count()
@@ -617,14 +697,6 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
     # but we need it here for logging and futures multiplier validation
     instrument_type = get_instrument_type(trade_ticker)
 
-    # Determine signal ticker: explicit param or infer from family
-    signal_ticker = params.get("signal_ticker") or get_signal_ticker(trade_ticker)
-
-    # Validate family relationship
-    is_valid, error_msg = validate_instrument_mapping(trade_ticker, signal_ticker)
-    if not is_valid:
-        return {"error": error_msg}
-
     # For futures, get the contract multiplier
     futures_multiplier = None
     if instrument_type == "future":
@@ -633,12 +705,12 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
             return {"error": f"{trade_ticker} is not a recognized futures ticker"}
 
     log_info(
-        f"Backtest instrument mapping: signals from {signal_ticker}, "
-        f"trading {trade_ticker} ({instrument_type})"
+        f"Backtest: trading {trade_ticker} ({instrument_type})"
         + (f" [multiplier: ${futures_multiplier}/pt]" if futures_multiplier else "")
     )
 
     # Load trade alerts from database
+    # Trade alerts must come from the same ticker as position.ticker
     raw_signals = await db_pool.fetch(
         """
         SELECT a.id, a.ticker, a.direction, a.price,
@@ -651,7 +723,7 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
           AND a.direction IS NOT NULL
         ORDER BY a.created_at
         """,
-        signal_ticker,
+        trade_ticker,
         str(tz),
         backtest_date,
     )
@@ -671,27 +743,17 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
     # =======================================================================
     # LOAD SIMULATION CONTEXT
     # Uses HistoricalTimeContext for time-aware historical data lookups.
-    # - Levels: Use trade_ticker (e.g., MES1 for futures, SPX for options)
-    # - Prices: Use family leader (SPX) for instruments in SPX family
-    #   because ThetaData only provides index prices, not futures prices.
-    #   MES1/ES track SPX, so SPX prices are valid for backtesting.
+    # All data (prices, levels, zones) comes from the same ticker (position.ticker).
+    # The DA checker handles backfilling from ThetaData if data is missing.
     # =======================================================================
-    # For price data, use family leader (e.g., SPX for MES1/ES futures)
-    price_ticker = get_signal_ticker(trade_ticker)
     historical_context = await load_historical_context(
         db_pool,
         backtest_date,
-        ticker=trade_ticker,  # Levels from trade ticker
+        ticker=trade_ticker,
         tz=tz,
-        price_ticker=price_ticker,  # Prices from family leader (SPX for MES1)
     )
 
     if not historical_context.prices:
-        if price_ticker != trade_ticker:
-            return {
-                "error": f"No price data for {price_ticker} on {date_str} "
-                f"(needed for backtesting {trade_ticker})"
-            }
         return {"error": f"No price data for {trade_ticker} on {date_str}"}
 
     # Price timeline for interleaved processing
@@ -822,7 +884,7 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
         raw_confidence = signal["confidence"] or 50
 
         # Build alert dict for process_trade_alert
-        # Use trade_ticker (MES1, etc.) not signal_ticker (SPX) - we're trading the target instrument
+        # Trade alerts come from the same ticker as position.ticker
         # NOTE: instrument_type is NOT passed here - TradeManager derives it from ticker
         alert_for_processing = {
             "ticker": trade_ticker,

@@ -28,7 +28,6 @@ from routers.backtest import router as backtest_router
 from routers.conditions import router as conditions_router
 from routers.gaps import router as gaps_router
 from routers.levels import router as levels_router
-from routers.options import router as options_router
 from routers.positions import router as positions_router
 from routers.settings import is_approval_required
 from routers.settings import router as settings_router
@@ -36,13 +35,9 @@ from routers.health import router as health_router
 from routers.trading import router as trading_router
 from routers.trading_profiles import router as trading_profiles_router
 from routers.zones import router as zones_router
-from schedulers import (
-    announcement_scheduler,
-    option_quotes_scheduler,
-    price_polling_scheduler,
-    schwab_auth_monitor,
-    time_decay_warning_scheduler,
-)
+from schedulers import announcement_scheduler, schwab_auth_monitor
+from schedulers.prices import price_polling_scheduler
+from services.price_service import get_price_service
 from schemas.webhook import TTSAnnounceRequest, WebhookPayload
 from utils.broadcaster import add_websocket, remove_websocket
 from utils.exceptions import KeryxError
@@ -50,7 +45,6 @@ from utils.logger import log_debug, log_error, log_info, log_warning
 from utils.notify import notify
 from utils.price_cache import (
     TICKER_MAP,
-    create_option_quotes_cache,
     create_spx_price_cache,
     create_underlying_prices_cache,
     load_latest_prices_from_db,
@@ -65,9 +59,6 @@ trading_engine: Optional[TradeManager] = None
 
 # Cache for SPX opening price (fetched once per day)
 spx_price_cache = create_spx_price_cache()
-
-# Cache for option quotes (updated every 30s during RTH)
-option_quotes_cache = create_option_quotes_cache()
 
 # Cache for underlying prices (MES, MNQ, SPX)
 underlying_prices_cache = create_underlying_prices_cache()
@@ -210,8 +201,19 @@ async def get_db_pool():
             set_profile_config_service(profile_config_service)
 
             # Initialize trade manager with profile-merged config
-            engine_config = profile_config_service.get_config()
+            engine_config = await profile_config_service.get_config()
             trading_engine = TradeManager(db_pool, engine_config, schwab_clients, price_provider)
+
+            # Initialize PriceService (singleton for unified price operations)
+            from services.price_service import init_price_service
+
+            init_price_service(
+                get_db_pool=_get_db_pool,
+                get_schwab_client=_get_schwab_client,
+                underlying_prices_cache=underlying_prices_cache,
+                get_trading_engine=_get_trading_engine,
+                get_kokoro_tts=_get_kokoro_tts,
+            )
 
             # Store in app.state for dependency injection in routers
             app.state.db_pool = db_pool
@@ -221,7 +223,9 @@ async def get_db_pool():
             app.state.schwab_clients = schwab_clients
             app.state.profile_config_service = profile_config_service
 
-            profile_name = profile_config_service.get_active_profile_name() or "system defaults"
+            profile_name = (
+                await profile_config_service.get_active_profile_name() or "system defaults"
+            )
             log_info(f"Database connected, trade manager initialized with profile: {profile_name}")
             return db_pool
         except Exception as e:
@@ -422,7 +426,6 @@ app.include_router(levels_router)
 app.include_router(zones_router)
 app.include_router(gaps_router)
 app.include_router(conditions_router)
-app.include_router(options_router)
 app.include_router(accounts_router)
 app.include_router(health_router)
 app.include_router(positions_router)
@@ -475,7 +478,6 @@ async def startup_event():
 
     # Store in app.state for dependency injection
     app.state.kokoro_tts = kokoro_tts
-    app.state.option_quotes_cache = option_quotes_cache
     app.state.schwab_clients = schwab_clients
     app.state.price_cache = underlying_prices_cache
 
@@ -502,29 +504,20 @@ async def startup_event():
     await load_latest_prices_from_db(db_pool, underlying_prices_cache, spx_price_cache)
 
     # Start schedulers
+    def is_price_polling_enabled():
+        trading_config = config.get("trading", {})
+        polling_config = trading_config.get("price_polling", {})
+        return polling_config.get("enabled", False)
+
     asyncio.create_task(
         price_polling_scheduler(
-            config,
-            _get_schwab_client,
-            underlying_prices_cache,
-            _get_db_pool,
-            _get_trading_engine,
-            _get_kokoro_tts,
-        )
-    )
-    asyncio.create_task(
-        option_quotes_scheduler(
-            config,
-            _get_trading_engine,
-            _get_schwab_client,
-            _get_db_pool,
-            option_quotes_cache,
-            underlying_prices_cache,
+            price_service=get_price_service(),
+            underlying_prices_cache=underlying_prices_cache,
+            enabled_check=is_price_polling_enabled,
         )
     )
     # TTS-related schedulers (skip if TTS is disabled)
     if kokoro_tts:
-        asyncio.create_task(time_decay_warning_scheduler(_get_trading_engine, _get_db_pool))
         # Trade monitoring is now event-driven (triggered by PRICE alerts in alert handler)
         # Time-based events (settlement, EOD risk) are handled by TradeMonitoringService
         asyncio.create_task(announcement_scheduler(voice_config, _get_kokoro_tts))

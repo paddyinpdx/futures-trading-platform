@@ -99,19 +99,6 @@ class BrokerInterface(ABC):
         pass
 
     @abstractmethod
-    def get_option_quote(self, option_symbol: str) -> Optional[Quote]:
-        """
-        Get current quote for an option.
-
-        Args:
-            option_symbol: OCC option symbol (e.g., "SPXW  251231C06000000")
-
-        Returns:
-            Quote with bid/ask/last, or None if unavailable
-        """
-        pass
-
-    @abstractmethod
     def place_market_order(
         self, symbol: str, quantity: int, side: OrderSide, account_hash: str
     ) -> OrderResult:
@@ -241,9 +228,6 @@ class SimulatedBroker(BrokerInterface):
 
     def get_underlying_price(self, ticker: str) -> Optional[float]:
         raise NotImplementedError("Simulated broker uses cached prices, not live API")
-
-    def get_option_quote(self, option_symbol: str) -> Optional[Quote]:
-        raise NotImplementedError("Simulated broker uses cached quotes, not live API")
 
     def place_market_order(
         self, symbol: str, quantity: int, side: OrderSide, account_hash: str

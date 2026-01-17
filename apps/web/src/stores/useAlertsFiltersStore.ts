@@ -32,7 +32,7 @@ export const useAlertsFiltersStore = create<AlertsFiltersStore>()(
       minConfidence: 0,
       setMinConfidence: (confidence) => set({ minConfidence: confidence }),
 
-      selectedDirections: ['bullish', 'bearish'],
+      selectedDirections: ['long', 'short'],
       setSelectedDirections: (directions) => set({ selectedDirections: directions }),
       toggleDirection: (direction) =>
         set((state) => {

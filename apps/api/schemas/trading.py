@@ -22,82 +22,73 @@ class ProfitTargetUpdate(BaseModel):
     profit_target_pct: float = Field(ge=10, le=500)
 
 
-class SpxProfitTargetUpdate(BaseModel):
-    """Update SPX price profit target."""
+class PriceProfitTargetUpdate(BaseModel):
+    """Update price-based profit target."""
 
-    spx_profit_target: Decimal
-
-
-class SpxStopLossUpdate(BaseModel):
-    """Update SPX price stop loss."""
-
-    spx_stop_loss: Decimal
+    price_profit_target: Decimal
 
 
-class OptionPriceStopUpdate(BaseModel):
-    """Update option price stop."""
+class PriceStopLossUpdate(BaseModel):
+    """Update price-based stop loss."""
 
-    option_price_stop: Decimal = Field(ge=Decimal("0.01"))
-
-
-class OptionPriceTargetUpdate(BaseModel):
-    """Update option price target."""
-
-    option_price_target: Decimal = Field(ge=Decimal("0.01"))
+    price_stop_loss: Decimal
 
 
 class PendingTradeUpdate(BaseModel):
     """Update a pending limit order."""
 
-    direction: Optional[Literal["bullish", "bearish"]] = None
+    direction: Optional[Literal["long", "short"]] = None
     limit_price: Optional[Decimal] = None
-    spx_stop_loss: Optional[Decimal] = None
-    spx_profit_target: Optional[Decimal] = None
-    spx_breakeven_price: Optional[Decimal] = None
+    price_stop_loss: Optional[Decimal] = None
+    price_profit_target: Optional[Decimal] = None
+    price_breakeven: Optional[Decimal] = None
 
 
 class ManualTradeRequest(BaseModel):
-    """Request to open a manual trade."""
+    """Request to open a manual trade.
 
-    ticker: str = "SPX"
+    Direction uses long/short terminology matching trade storage.
+    Price targets are always resolved at entry time.
+    """
+
+    ticker: str = "MES1"
     account: Optional[str] = None
-    direction: Literal["bullish", "bearish"]
+    direction: Literal["long", "short"]
     price: float
-    entry_price_mode: Literal["option", "spx"] = "option"
-    target_mode: Literal["spx_price", "option_pct"] = "option_pct"
-    spx_profit_target: Optional[float] = None
-    spx_stop_loss: Optional[float] = None
-    breakeven_mode: Literal["option_pct", "spx_price"] = "option_pct"
-    spx_breakeven_price: Optional[float] = None
+    price_profit_target: Optional[float] = None
+    price_stop_loss: Optional[float] = None
+    breakeven_mode: Literal["price_pct", "price_level"] = "price_pct"
+    price_breakeven: Optional[float] = None
 
     @field_validator("ticker")
     @classmethod
     def validate_ticker(cls, v: str) -> str:
-        """Validate ticker is supported (SPX, SPY, MES1, MNQ1)."""
+        """Validate ticker is supported (SPY, QQQ, MES1, MNQ1)."""
         valid_tickers = get_valid_tickers()
         if v not in valid_tickers:
             raise ValueError(f"Invalid ticker '{v}'. Must be one of: {', '.join(valid_tickers)}")
         return v
 
     @model_validator(mode="after")
-    def validate_spx_levels(self):
-        """Validate SPX stop/profit levels based on direction."""
-        if self.target_mode != "spx_price":
-            return self
+    def validate_price_levels(self):
+        """Validate price stop/profit levels based on direction."""
+        # Validate stop loss position relative to price
+        if self.price_stop_loss:
+            if self.direction == "long":
+                if self.price_stop_loss >= self.price:
+                    raise ValueError("For long, stop_loss must be below current price")
+            else:
+                if self.price_stop_loss <= self.price:
+                    raise ValueError("For short, stop_loss must be above current price")
 
-        if not self.spx_stop_loss:
-            raise ValueError("spx_stop_loss required when target_mode = 'spx_price'")
-
-        if self.direction == "bullish":
-            if self.spx_stop_loss >= self.price:
-                raise ValueError("For bullish, stop_loss must be below current price")
-            if self.spx_profit_target and self.spx_profit_target <= self.price:
-                raise ValueError("For bullish, profit_target must be above current price")
-        else:
-            if self.spx_stop_loss <= self.price:
-                raise ValueError("For bearish, stop_loss must be above current price")
-            if self.spx_profit_target and self.spx_profit_target >= self.price:
-                raise ValueError("For bearish, profit_target must be below current price")
+        # Validate profit target position relative to price
+        if self.price_profit_target:
+            if self.direction == "long":
+                if self.price_profit_target <= self.price:
+                    raise ValueError("For long, profit_target must be above current price")
+            else:
+                if self.price_profit_target >= self.price:
+                    raise ValueError("For short, profit_target must be below current price")
 
         return self
 

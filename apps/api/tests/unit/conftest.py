@@ -180,7 +180,7 @@ async def db(postgres_container):
 @pytest.fixture
 async def db_with_sample_data(db):
     """
-    Database connection with sample levels and zones data inserted.
+    Database connection with sample levels, zones, and prices data inserted.
     """
     # Insert sample levels
     await db.execute("""
@@ -193,13 +193,42 @@ async def db_with_sample_data(db):
             ('SPY', 'PrevHigh', 'Previous Day High', 605.00, 'KDL', NOW())
     """)
 
-    # Insert sample zones
+    # Insert sample zones (both current and historical for test dates)
     await db.execute("""
         INSERT INTO zones (ticker, name, top_price, bottom_price, created_at)
         VALUES
             ('SPX', 'BullFVG', 6020.00, 6015.00, NOW()),
             ('SPX', 'BearFVG', 5990.00, 5985.00, NOW()),
-            ('SPX', 'OldZone', 5900.00, 5895.00, NOW() - INTERVAL '1 day')
+            ('SPX', 'OldZone', 5900.00, 5895.00, NOW() - INTERVAL '1 day'),
+            ('SPX', 'HistoricalDemand', 6000.00, 5995.00, '2025-01-15 14:30:00+00'),
+            ('SPX', 'HistoricalSupply', 6050.00, 6045.00, '2025-01-15 14:30:00+00')
+    """)
+
+    # Insert sample MES1 prices for 2025-01-15 (sparse 5-minute intervals)
+    # Market hours: 6:30 AM - 1:00 PM PT = 14:30 - 21:00 UTC (during PST)
+    await db.execute("""
+        INSERT INTO prices (ticker, price, source, created_at)
+        VALUES
+            ('MES1', 5998.25, 'SCHWAB', '2025-01-15 14:30:00+00'),
+            ('MES1', 6001.25, 'SCHWAB', '2025-01-15 14:35:00+00'),
+            ('MES1', 6001.75, 'SCHWAB', '2025-01-15 14:40:00+00'),
+            ('MES1', 6000.50, 'SCHWAB', '2025-01-15 14:45:00+00'),
+            ('MES1', 6003.50, 'SCHWAB', '2025-01-15 14:50:00+00'),
+            ('MES1', 6007.00, 'SCHWAB', '2025-01-15 14:55:00+00'),
+            ('MES1', 6008.50, 'SCHWAB', '2025-01-15 15:00:00+00'),
+            ('MES1', 6006.25, 'SCHWAB', '2025-01-15 15:05:00+00'),
+            ('MES1', 6005.75, 'SCHWAB', '2025-01-15 15:10:00+00'),
+            ('MES1', 6005.50, 'SCHWAB', '2025-01-15 15:15:00+00'),
+            ('MES1', 6005.25, 'SCHWAB', '2025-01-15 15:20:00+00'),
+            ('MES1', 6002.75, 'SCHWAB', '2025-01-15 15:25:00+00'),
+            ('MES1', 5998.50, 'SCHWAB', '2025-01-15 15:30:00+00'),
+            ('MES1', 5999.75, 'SCHWAB', '2025-01-15 15:35:00+00'),
+            ('MES1', 6002.50, 'SCHWAB', '2025-01-15 15:40:00+00'),
+            ('MES1', 6002.50, 'SCHWAB', '2025-01-15 15:45:00+00'),
+            ('MES1', 6003.00, 'SCHWAB', '2025-01-15 15:50:00+00'),
+            ('MES1', 6006.75, 'SCHWAB', '2025-01-15 15:55:00+00'),
+            ('MES1', 6001.75, 'SCHWAB', '2025-01-15 16:00:00+00'),
+            ('MES1', 6009.50, 'SCHWAB', '2025-01-15 16:05:00+00')
     """)
 
     yield db

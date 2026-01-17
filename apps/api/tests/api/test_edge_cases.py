@@ -124,12 +124,13 @@ class TestDecimalPrecision:
         response = await client.post(
             "trades/manual",
             json={
-                "direction": "bullish",
+                "ticker": "MES1",
+                "direction": "long",
                 "price": 6000.123456789,
             },
         )
-        # Returns 400 if options provider not available
-        assert response.status_code in [200, 400]
+        # 200 = success, 400 = market closed, 503 = no price data
+        assert response.status_code in [200, 400, 503]
 
     @pytest.mark.asyncio
     async def test_scientific_notation(self, client):
@@ -137,12 +138,13 @@ class TestDecimalPrecision:
         response = await client.post(
             "trades/manual",
             json={
-                "direction": "bullish",
+                "ticker": "MES1",
+                "direction": "long",
                 "price": 6e3,  # 6000
             },
         )
-        # Returns 400 if options provider not available
-        assert response.status_code in [200, 400]
+        # 200 = success, 400 = market closed, 503 = no price data
+        assert response.status_code in [200, 400, 503]
 
 
 class TestConcurrentRequests:

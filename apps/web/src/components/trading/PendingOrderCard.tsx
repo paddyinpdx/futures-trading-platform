@@ -25,7 +25,7 @@ export function PendingOrderCard({ order, onCancel, onEdit }: PendingOrderCardPr
   const [showCancelConfirm, setShowCancelConfirm] = useState(false)
   const [cancelling, setCancelling] = useState(false)
 
-  const direction = (order.direction || (order.option_type?.toLowerCase() === 'call' ? 'bullish' : 'bearish')) as 'bullish' | 'bearish'
+  const direction = order.direction as 'long' | 'short'
   const entryTime = formatTime(order.opened_at)
 
   const handleCancel = async () => {
@@ -54,9 +54,9 @@ export function PendingOrderCard({ order, onCancel, onEdit }: PendingOrderCardPr
             <span>{order.ticker}</span>
             <span className={cn(
               "font-bold",
-              order.option_type?.toLowerCase() === 'call' ? "text-green-500" : "text-red-500"
+              direction === 'long' ? "text-green-500" : "text-red-500"
             )}>
-              {order.option_type?.toUpperCase()}
+              {direction === 'long' ? 'LONG' : 'SHORT'}
             </span>
             {order.approval_required && (
               <Badge className="bg-red-600 text-white text-xs">Approval Required</Badge>
@@ -86,36 +86,36 @@ export function PendingOrderCard({ order, onCancel, onEdit }: PendingOrderCardPr
         </div>
       </CardHeader>
       <CardContent className="space-y-3">
-        {/* SPX Limit Order - combined line */}
+        {/* Limit Order - combined line */}
         <div className="flex justify-between items-center">
-          <span className="text-sm text-muted-foreground">SPX Limit Order</span>
+          <span className="text-sm text-muted-foreground">Limit Order</span>
           <span className="text-lg font-bold text-yellow-500">
             {formatPrice(order.limit_price)}
           </span>
         </div>
 
-        {/* SPX Stop Loss */}
+        {/* Stop Loss */}
         <div className="flex justify-between items-center text-sm">
           <span className="text-muted-foreground">Stop Loss</span>
           <span className="font-mono font-medium text-red-500">
-            {order.spx_stop_loss ? formatPrice(order.spx_stop_loss) : 'None'}
+            {order.price_stop_loss ? formatPrice(order.price_stop_loss) : 'None'}
           </span>
         </div>
 
-        {/* SPX Profit Target */}
+        {/* Profit Target */}
         <div className="flex justify-between items-center text-sm">
           <span className="text-muted-foreground">Take Profit</span>
           <span className="font-mono font-medium text-green-500">
-            {order.spx_profit_target ? formatPrice(order.spx_profit_target) : 'None'}
+            {order.price_profit_target ? formatPrice(order.price_profit_target) : 'None'}
           </span>
         </div>
 
         {/* Breakeven */}
-        {order.spx_breakeven_price && (
+        {order.price_breakeven && (
           <div className="flex justify-between items-center text-sm">
             <span className="text-muted-foreground">Breakeven Price</span>
             <span className="font-mono font-medium text-blue-500">
-              {formatPrice(order.spx_breakeven_price)}
+              {formatPrice(order.price_breakeven)}
             </span>
           </div>
         )}
@@ -146,7 +146,7 @@ export function PendingOrderCard({ order, onCancel, onEdit }: PendingOrderCardPr
         open={showCancelConfirm}
         onOpenChange={setShowCancelConfirm}
         title="Cancel Pending Order"
-        description={`Are you sure you want to cancel this ${direction} limit order at SPX ${formatPrice(order.limit_price)}?`}
+        description={`Are you sure you want to cancel this ${direction} limit order at ${formatPrice(order.limit_price)}?`}
         confirmText="Cancel Order"
         cancelText="Keep Order"
         variant="destructive"

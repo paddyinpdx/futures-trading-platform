@@ -20,7 +20,7 @@ class BacktestRunRepository(BaseRepository):
         """Parse JSONB fields from string to dict."""
         if row is None:
             return None
-        for field in ("config_snapshot", "results"):
+        for field in ("config_snapshot", "results", "data_availability"):
             if row.get(field) and isinstance(row[field], str):
                 row[field] = json.loads(row[field])
         return row
@@ -55,11 +55,11 @@ class BacktestRunRepository(BaseRepository):
         where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
 
         query = f"""
-            SELECT id, config_snapshot,
+            SELECT id, profile_name, config_snapshot,
                    date_range_start, date_range_end,
-                   ticker, instrument_type, quantity,
+                   ticker, quantity,
                    status, started_at, completed_at, error_message,
-                   results
+                   results, data_availability
             FROM backtest_runs
             {where_clause}
             ORDER BY started_at DESC
@@ -72,11 +72,11 @@ class BacktestRunRepository(BaseRepository):
     async def get_by_id(self, run_id: UUID) -> Optional[dict]:
         """Get a backtest run by ID."""
         query = """
-            SELECT id, config_snapshot,
+            SELECT id, profile_name, config_snapshot,
                    date_range_start, date_range_end,
-                   ticker, instrument_type, quantity,
+                   ticker, quantity,
                    status, started_at, completed_at, error_message,
-                   results
+                   results, data_availability
             FROM backtest_runs
             WHERE id = $1
         """
@@ -99,11 +99,11 @@ class BacktestRunRepository(BaseRepository):
             Latest run dict or None if no runs include that date
         """
         query = """
-            SELECT id, config_snapshot,
+            SELECT id, profile_name, config_snapshot,
                    date_range_start, date_range_end,
-                   ticker, instrument_type, quantity,
+                   ticker, quantity,
                    status, started_at, completed_at, error_message,
-                   results
+                   results, data_availability
             FROM backtest_runs
             WHERE date_range_start <= $1
               AND date_range_end >= $1
@@ -119,9 +119,10 @@ class BacktestRunRepository(BaseRepository):
         config_snapshot: dict,
         date_range_start: date,
         date_range_end: date,
-        ticker: str = "SPX",
-        instrument_type: str = "option",
+        ticker: str = "MES1",
         quantity: int = 1,
+        profile_name: Optional[str] = None,
+        data_availability: Optional[dict] = None,
     ) -> dict:
         """
         Create a new backtest run record.
@@ -131,8 +132,9 @@ class BacktestRunRepository(BaseRepository):
             date_range_start: First date of backtest period
             date_range_end: Last date of backtest period
             ticker: Ticker symbol
-            instrument_type: Type of instrument (option, stock, future)
             quantity: Contracts/shares per trade
+            profile_name: Name of the trading profile used
+            data_availability: DA check results for frontend rehydration
 
         Returns:
             Created run record with status='running'
@@ -141,14 +143,15 @@ class BacktestRunRepository(BaseRepository):
             INSERT INTO backtest_runs (
                 config_snapshot,
                 date_range_start, date_range_end,
-                ticker, instrument_type, quantity
+                ticker, quantity,
+                profile_name, data_availability
             )
-            VALUES ($1, $2, $3, $4, $5, $6)
-            RETURNING id, config_snapshot,
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            RETURNING id, profile_name, config_snapshot,
                       date_range_start, date_range_end,
-                      ticker, instrument_type, quantity,
+                      ticker, quantity,
                       status, started_at, completed_at, error_message,
-                      results
+                      results, data_availability
         """
         row = await self.fetchrow(
             query,
@@ -156,8 +159,9 @@ class BacktestRunRepository(BaseRepository):
             date_range_start,
             date_range_end,
             ticker,
-            instrument_type,
             quantity,
+            profile_name,
+            json.dumps(data_availability) if data_availability else None,
         )
         return self._parse_run(row)
 
@@ -178,11 +182,11 @@ class BacktestRunRepository(BaseRepository):
                 completed_at = NOW(),
                 results = $2
             WHERE id = $1
-            RETURNING id, config_snapshot,
+            RETURNING id, profile_name, config_snapshot,
                       date_range_start, date_range_end,
-                      ticker, instrument_type, quantity,
+                      ticker, quantity,
                       status, started_at, completed_at, error_message,
-                      results
+                      results, data_availability
         """
         row = await self.fetchrow(query, run_id, json.dumps(results))
         return self._parse_run(row)
@@ -204,11 +208,11 @@ class BacktestRunRepository(BaseRepository):
                 completed_at = NOW(),
                 error_message = $2
             WHERE id = $1
-            RETURNING id, config_snapshot,
+            RETURNING id, profile_name, config_snapshot,
                       date_range_start, date_range_end,
-                      ticker, instrument_type, quantity,
+                      ticker, quantity,
                       status, started_at, completed_at, error_message,
-                      results
+                      results, data_availability
         """
         row = await self.fetchrow(query, run_id, error_message)
         return self._parse_run(row)
@@ -228,11 +232,11 @@ class BacktestRunRepository(BaseRepository):
             SET status = 'cancelled',
                 completed_at = NOW()
             WHERE id = $1 AND status = 'running'
-            RETURNING id, config_snapshot,
+            RETURNING id, profile_name, config_snapshot,
                       date_range_start, date_range_end,
-                      ticker, instrument_type, quantity,
+                      ticker, quantity,
                       status, started_at, completed_at, error_message,
-                      results
+                      results, data_availability
         """
         row = await self.fetchrow(query, run_id)
         return self._parse_run(row)
@@ -265,11 +269,7 @@ class BacktestRunRepository(BaseRepository):
             SELECT t.id, t.ticker, t.direction, t.entry_price, t.exit_price,
                    t.pnl_dollars, t.pnl_pct, t.exit_reason,
                    t.opened_at, t.closed_at,
-                   t.option_type, t.strike,
-                   t.entry_option_price, t.exit_option_price,
-                   t.entry_delta, t.entry_iv,
-                   t.quantity, t.instrument_type, t.contract_multiplier,
-                   t.stop_loss_pct, t.tags, t.trading_account
+                   t.quantity, t.stop_loss_pct, t.tags, t.trading_account
             FROM trades t
             WHERE t.backtest_run_id = $1
             ORDER BY t.opened_at

@@ -88,17 +88,17 @@ class TestBackfillCSVRouting:
         mac_in_trade_alerts = await db_pool.fetchval(
             "SELECT COUNT(*) FROM trade_alerts WHERE ticker = 'TESTSPX' AND source = 'MAC'"
         )
-        assert (
-            mac_in_trade_alerts == 2
-        ), f"Expected 2 MAC records in trade_alerts, got {mac_in_trade_alerts}"
+        assert mac_in_trade_alerts == 2, (
+            f"Expected 2 MAC records in trade_alerts, got {mac_in_trade_alerts}"
+        )
 
         # CRITICAL: Verify MAC records are NOT in levels table
         mac_in_levels = await db_pool.fetchval(
             "SELECT COUNT(*) FROM levels WHERE ticker = 'TESTSPX' AND source = 'MAC'"
         )
-        assert (
-            mac_in_levels == 0
-        ), f"MAC records should NOT be in levels table, found {mac_in_levels}"
+        assert mac_in_levels == 0, (
+            f"MAC records should NOT be in levels table, found {mac_in_levels}"
+        )
 
         # Verify MA records are in levels table
         ma_in_levels = await db_pool.fetchval(
@@ -110,9 +110,9 @@ class TestBackfillCSVRouting:
         ma_in_trade_alerts = await db_pool.fetchval(
             "SELECT COUNT(*) FROM trade_alerts WHERE ticker = 'TESTSPX' AND source = 'MA'"
         )
-        assert (
-            ma_in_trade_alerts == 0
-        ), f"MA records should NOT be in trade_alerts table, found {ma_in_trade_alerts}"
+        assert ma_in_trade_alerts == 0, (
+            f"MA records should NOT be in trade_alerts table, found {ma_in_trade_alerts}"
+        )
 
         # Cleanup test data
         await db_pool.execute("DELETE FROM trade_alerts WHERE ticker = 'TESTSPX'")

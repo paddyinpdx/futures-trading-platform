@@ -102,6 +102,16 @@ class KeryxAPI {
     return this.request('/positions/summary')
   }
 
+  async getHistoricalSummary(date: string): Promise<{
+    date: string
+    closed_count: number
+    wins: number
+    losses: number
+    total_pnl_dollars: number
+  }> {
+    return this.request(`/positions/summary/historical?date=${date}`)
+  }
+
   // Trades
   async getTrades(): Promise<Trade[]> {
     const response = await this.request<{ open_trades: Trade[] }>('/trades')
@@ -131,9 +141,9 @@ class KeryxAPI {
   async updatePendingOrder(tradeId: string, updates: {
     direction?: string
     limit_price?: number
-    spx_profit_target?: number | null
-    spx_stop_loss?: number | null
-    spx_breakeven_price?: number | null
+    price_profit_target?: number | null
+    price_stop_loss?: number | null
+    price_breakeven?: number | null
   }): Promise<void> {
     await this.request(`/trades/${tradeId}/pending`, {
       method: 'PATCH',
@@ -170,51 +180,27 @@ class KeryxAPI {
     }
   }
 
-  async updateSPXProfitTarget(tradeId: string, spxProfitTarget: number | null): Promise<void> {
-    await this.request(`/trades/${tradeId}/spx-profit-target`, {
+  async updatePriceProfitTarget(tradeId: string, priceProfitTarget: number | null): Promise<void> {
+    await this.request(`/trades/${tradeId}/price-profit-target`, {
       method: 'PATCH',
-      body: JSON.stringify({ spx_profit_target: spxProfitTarget }),
+      body: JSON.stringify({ price_profit_target: priceProfitTarget }),
     }, true)
-    if (spxProfitTarget === null) {
-      toast.success('SPX profit target removed')
+    if (priceProfitTarget === null) {
+      toast.success('Profit target removed')
     } else {
-      toast.success(`SPX profit target set to $${spxProfitTarget.toFixed(2)}`)
+      toast.success(`Profit target set to $${priceProfitTarget.toFixed(2)}`)
     }
   }
 
-  async updateSPXStopLoss(tradeId: string, spxStopLoss: number | null): Promise<void> {
-    await this.request(`/trades/${tradeId}/spx-stop-loss`, {
+  async updatePriceStopLoss(tradeId: string, priceStopLoss: number | null): Promise<void> {
+    await this.request(`/trades/${tradeId}/price-stop-loss`, {
       method: 'PATCH',
-      body: JSON.stringify({ spx_stop_loss: spxStopLoss }),
+      body: JSON.stringify({ price_stop_loss: priceStopLoss }),
     }, true)
-    if (spxStopLoss !== null) {
-      toast.success(`SPX stop loss set to $${spxStopLoss.toFixed(2)}`)
+    if (priceStopLoss !== null) {
+      toast.success(`Stop loss set to $${priceStopLoss.toFixed(2)}`)
     } else {
-      toast.success(`SPX stop loss cleared`)
-    }
-  }
-
-  async updateOptionPriceStop(tradeId: string, optionPrice: number | null): Promise<void> {
-    await this.request(`/trades/${tradeId}/option-price-stop`, {
-      method: 'PATCH',
-      body: JSON.stringify({ stop_loss_option_price: optionPrice }),
-    }, true)
-    if (optionPrice !== null) {
-      toast.success(`Option stop set to $${optionPrice.toFixed(2)}`)
-    } else {
-      toast.success(`Option stop cleared`)
-    }
-  }
-
-  async updateOptionPriceTarget(tradeId: string, optionPrice: number | null): Promise<void> {
-    await this.request(`/trades/${tradeId}/option-price-target`, {
-      method: 'PATCH',
-      body: JSON.stringify({ profit_target_option_price: optionPrice }),
-    }, true)
-    if (optionPrice !== null) {
-      toast.success(`Option target set to $${optionPrice.toFixed(2)}`)
-    } else {
-      toast.success(`Option target cleared`)
+      toast.success(`Stop loss cleared`)
     }
   }
 
@@ -229,10 +215,10 @@ class KeryxAPI {
     price: number
     entry_price_mode?: string
     target_mode?: string
-    spx_profit_target?: number
-    spx_stop_loss?: number
+    price_profit_target?: number
+    price_stop_loss?: number
     breakeven_mode?: string
-    spx_breakeven_price?: number
+    price_breakeven?: number
   }): Promise<Trade> {
     return this.request('/trades/manual', {
       method: 'POST',
@@ -251,10 +237,6 @@ class KeryxAPI {
       method: 'POST',
       body: JSON.stringify(params),
     })
-  }
-
-  async getOptionQuotes(ticker: string, price: number, direction: string): Promise<any> {
-    return this.request(`/options/quotes?ticker=${ticker}&price=${price}&direction=${direction}`)
   }
 
   async getAccounts(): Promise<{
@@ -357,7 +339,7 @@ class KeryxAPI {
 
   async submitManualAlert(params: {
     ticker: string
-    direction: 'bullish' | 'bearish'
+    direction: 'long' | 'short'
     pattern: string
     confidence: number
     price: number

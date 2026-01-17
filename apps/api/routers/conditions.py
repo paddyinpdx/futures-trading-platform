@@ -33,7 +33,7 @@ async def get_conditions_criteria() -> ConditionsCriteriaResponse:
     """Get the trading criteria thresholds from active profile configuration."""
     profile_service = get_profile_config_service()
     if profile_service:
-        config = profile_service.get_config()
+        config = await profile_service.get_config()
         qual_config = config.get("trade_alert_qualification", {})
     else:
         qual_config = {}

@@ -16,7 +16,6 @@ COPY brokers/ ./brokers/
 COPY core/ ./core/
 COPY domain/ ./domain/
 COPY handlers/ ./handlers/
-COPY options/ ./options/
 COPY repositories/ ./repositories/
 COPY routers/ ./routers/
 COPY schedulers/ ./schedulers/

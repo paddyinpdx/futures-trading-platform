@@ -5,7 +5,7 @@ Handles CRUD operations for trading profiles.
 """
 
 from asyncpg.exceptions import UniqueViolationError
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException
 
 from repositories import Repositories
 from schemas.trading_profiles import (
@@ -15,19 +15,10 @@ from schemas.trading_profiles import (
     TradingProfileResponse,
     TradingProfileUpdate,
 )
-from services.profile_config import ProfileConfigService
 from utils.dependencies import get_repositories
 from utils.logger import log_info
 
 router = APIRouter(prefix="/trading-profiles", tags=["TradingProfiles"])
-
-
-def get_profile_config_service(request: Request) -> ProfileConfigService:
-    """Get ProfileConfigService from app state."""
-    service = getattr(request.app.state, "profile_config_service", None)
-    if not service:
-        raise HTTPException(status_code=503, detail="Profile config service not initialized")
-    return service
 
 
 @router.get("", response_model=TradingProfileListResponse)
@@ -106,6 +97,7 @@ async def update_profile(
     Update a trading profile's settings and/or description.
 
     All profiles can be updated, including DEFAULT.
+    Changes take effect immediately (no caching).
     """
     # Check if profile exists
     existing = await repos.trading_profiles.get_by_name(name)
@@ -117,6 +109,7 @@ async def update_profile(
         settings=request.settings.model_dump(),
         description=request.description,
     )
+
     return profile
 
 
@@ -148,21 +141,19 @@ async def delete_profile(name: str, repos: Repositories = Depends(get_repositori
 async def activate_profile(
     name: str,
     repos: Repositories = Depends(get_repositories),
-    config_service: ProfileConfigService = Depends(get_profile_config_service),
 ):
     """
     Set a profile as active for live trading.
 
     Only one profile can be active at a time. Activating a profile
     deactivates any previously active profile.
+    Changes take effect immediately (no caching).
     """
     profile = await repos.trading_profiles.activate(name)
     if not profile:
         raise HTTPException(status_code=404, detail=f"Profile '{name}' not found")
 
-    # Reload config service to pick up new active profile
-    await config_service.reload()
-    log_info(f"Activated profile '{name}' and reloaded trading configuration")
+    log_info(f"Activated profile '{name}'")
 
     return profile
 

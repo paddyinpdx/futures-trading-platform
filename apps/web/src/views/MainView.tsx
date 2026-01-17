@@ -60,7 +60,7 @@ function isMarketOpen(): boolean {
 }
 
 export function MainView() {
-  const { activeTab, setActiveTab, activeProfileName, hasRestrictions, setActiveProfile, globalDate } = useSystemStore()
+  const { activeTab, setActiveTab, activeProfileName, hasRestrictions, setActiveProfile, globalDate, isHistoricalMode } = useSystemStore()
   const { summary } = usePositionsStore()
   const { getTodayAlertsCount } = useAlertsStore()
   const [showManualTrade, setShowManualTrade] = useState(false)
@@ -69,6 +69,10 @@ export function MainView() {
 
   const todayAlertsCount = getTodayAlertsCount()
   const dateTitle = formatDateForTitle(globalDate)
+  const isHistorical = isHistoricalMode()
+
+  // Can only open positions when market is open AND viewing live (today)
+  const canOpenPosition = marketOpen && !isHistorical
 
   // Fetch active profile on mount
   useEffect(() => {
@@ -94,11 +98,11 @@ export function MainView() {
     setEditingOrder({
       id: order.id,
       ticker: order.ticker,
-      direction: order.direction || (order.option_type?.toLowerCase() === 'call' ? 'bullish' : 'bearish'),
+      direction: order.direction,
       limit_price: order.limit_price,
-      spx_stop_loss: order.spx_stop_loss,
-      spx_profit_target: order.spx_profit_target,
-      spx_breakeven_price: order.spx_breakeven_price,
+      price_stop_loss: order.price_stop_loss,
+      price_profit_target: order.price_profit_target,
+      price_breakeven: order.price_breakeven,
       trading_account: order.trading_account,
     })
     setShowManualTrade(true)
@@ -116,8 +120,8 @@ export function MainView() {
       {/* Tab Navigation Row */}
       <div className="flex items-start justify-between gap-4 mb-6">
         {/* Left side: Tab groups */}
-        <div className="flex items-stretch gap-4">
-          {/* Group 1: Date-dependent tabs with date picker - single bordered container */}
+        <div className="flex items-start gap-4">
+          {/* Group 1: Date-dependent tabs with date picker and profiles */}
           <div className="border border-border/50 rounded-lg p-2 bg-card/30">
             <Tabs className="w-auto">
               <TabsList>
@@ -169,52 +173,55 @@ export function MainView() {
                 >
                   Conditions
                 </TabsTrigger>
-              </TabsList>
-            </Tabs>
-            <div className="mt-2 ml-[5px]">
-              <GlobalDatePicker />
-            </div>
-          </div>
-
-          {/* Group 3: Tools (own date handling) with active profile display */}
-          <div className="border border-border/50 rounded-lg p-2 bg-card/30">
-            <Tabs className="w-auto">
-              <TabsList>
                 <TabsTrigger
                   active={activeTab === 'profiles'}
                   onClick={() => setActiveTab('profiles')}
                 >
                   Profiles
                 </TabsTrigger>
-                <TabsTrigger
-                  active={activeTab === 'backtest'}
-                  onClick={() => setActiveTab('backtest')}
-                >
-                  Backtester
-                </TabsTrigger>
               </TabsList>
             </Tabs>
-            <div className="mt-[15px] ml-[5px] flex items-center gap-2 text-sm">
-              <span className="text-muted-foreground">Active Profile:</span>
-              <span className="font-medium">{activeProfileName || 'None'}</span>
-              {hasRestrictions && (
-                <span className="text-red-500 font-medium">Auto-trading restrictions in place.</span>
+            <div className="mt-2 ml-[5px] flex items-center justify-between">
+              <GlobalDatePicker />
+              {!isHistorical && (
+                <div className="flex items-center gap-2 text-sm mr-2">
+                  <span className="text-muted-foreground">Active:</span>
+                  <span className="font-medium">{activeProfileName || 'None'}</span>
+                  {hasRestrictions && (
+                    <span className="text-red-500 font-medium">Restrictions active</span>
+                  )}
+                </div>
               )}
             </div>
           </div>
+
+          {/* Backtester tab - standalone */}
+          <Tabs className="w-auto mt-[9px]">
+            <TabsList>
+              <TabsTrigger
+                active={activeTab === 'backtest'}
+                onClick={() => setActiveTab('backtest')}
+                className="bg-black text-green-600 hover:bg-gray-900 hover:text-green-500"
+              >
+                Backtester
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
         </div>
 
-        {/* Right side: Open Position button */}
-        <div className="flex flex-col items-center gap-2 shrink-0">
-          <Button
-            onClick={() => setShowManualTrade(true)}
-            disabled={!marketOpen}
-            className="mt-[5px] bg-green-600 hover:bg-green-700 text-white font-semibold shadow-lg whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
-            size="lg"
-          >
-            Open Position
-          </Button>
-        </div>
+        {/* Right side: Open Position button - hidden in historical mode */}
+        {!isHistorical && (
+          <div className="flex flex-col items-center gap-2 shrink-0">
+            <Button
+              onClick={() => setShowManualTrade(true)}
+              disabled={!canOpenPosition}
+              className="mt-[5px] bg-green-600 hover:bg-green-700 text-white font-semibold shadow-lg whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+              size="lg"
+            >
+              Open Position
+            </Button>
+          </div>
+        )}
       </div>
 
       {activeTab === 'dashboard' && <Dashboard onEditPendingOrder={handleEditPendingOrder} />}

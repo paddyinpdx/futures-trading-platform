@@ -1,14 +1,11 @@
 // Trading Profile Types
 
-export type InstrumentType = 'option' | 'future' | 'stock'
-
-export type StrikeSelection = 'ATM' | '1_OTM' | '2_OTM' | '1_ITM'
+export type InstrumentType = 'future' | 'stock'
 
 export interface PositionSettings {
-  ticker: string                              // 'SPX', 'SPY', 'MES1', 'MNQ1', etc.
-  instrument_type: InstrumentType             // 'option', 'future', or 'stock'
+  ticker: string                              // 'SPY', 'QQQ', 'MES1', 'MNQ1'
+  instrument_type: InstrumentType             // 'future' or 'stock'
   quantity: number                            // Number of contracts/shares
-  strike_selection: StrikeSelection           // For options: ATM, 1_OTM, etc.
 }
 
 export interface ExitCondition {

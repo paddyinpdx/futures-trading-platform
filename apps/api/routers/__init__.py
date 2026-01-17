@@ -11,7 +11,6 @@ Current routers:
 - zones: FVG zones
 - gaps: Open and Gap data
 - conditions: Market conditions
-- options: Option quotes
 - accounts: Trading accounts
 - health: Status and health checks
 - positions: Open/closed positions and P&L
@@ -25,7 +24,6 @@ from .conditions import router as conditions_router
 from .gaps import router as gaps_router
 from .health import router as health_router
 from .levels import router as levels_router
-from .options import router as options_router
 from .positions import router as positions_router
 from .settings import router as settings_router
 from .trading import router as trading_router
@@ -39,7 +37,6 @@ __all__ = [
     "zones_router",
     "gaps_router",
     "conditions_router",
-    "options_router",
     "accounts_router",
     "health_router",
     "positions_router",

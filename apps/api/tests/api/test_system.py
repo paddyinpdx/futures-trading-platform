@@ -52,39 +52,20 @@ class TestConditionsAPI:
         # Returns conditions object or null
 
 
-class TestOptionsAPI:
-    """Tests for options endpoints."""
-
-    @pytest.mark.asyncio
-    async def test_get_option_quotes(self, client):
-        """GET options/quotes - get cached option quotes"""
-        response = await client.get(
-            "options/quotes", params={"ticker": "SPX", "direction": "bullish"}
-        )
-
-        # Returns 200 with quotes, or 503 if no cached quotes available
-        assert response.status_code in [200, 503]
-        data = response.json()
-        if response.status_code == 200:
-            assert "ticker" in data
-        else:
-            assert data["error"] == "quote_error"
-            assert data["code"] == "QUOTE_NOT_AVAILABLE"
-
-
 class TestBacktestAPI:
     """Tests for backtest endpoints."""
 
     @pytest.mark.asyncio
-    async def test_backtest_no_data(self, client):
-        """POST backtest - no data for today (empty params defaults to today)"""
+    async def test_backtest_requires_date(self, client):
+        """POST backtest - empty params returns 422 (date required)"""
         response = await client.post("backtest", json={})
 
-        # Returns 200 with result
-        assert response.status_code == 200
+        # Returns 422 validation error
+        assert response.status_code == 422
         data = response.json()
-        # Either error message (no data), message (no trades), or valid backtest result with alerts_found
-        assert "error" in data or "message" in data or "alerts_found" in data
+        assert "detail" in data
+        # Should have error about missing date
+        assert "errors" in data["detail"]
 
     @pytest.mark.asyncio
     async def test_backtest_available_dates(self, client):

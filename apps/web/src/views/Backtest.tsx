@@ -1,9 +1,9 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Settings, PlayCircle, Database, ArrowRight } from 'lucide-react'
+import { Settings, PlayCircle, Database, ArrowRight, RefreshCw } from 'lucide-react'
 import { api } from '@/api/client'
 import { useSystemStore } from '@/stores/useSystemStore'
 import type { TradingProfile, PreflightResponse } from '@/api/types'
@@ -27,6 +27,7 @@ const getToday = () => {
 }
 
 interface BacktestResult {
+  run_id?: string
   date?: string
   date_range?: { start: string; end: string; days: number }
   params: any
@@ -50,23 +51,40 @@ interface BacktestResult {
   skipped_alerts?: any[]
 }
 
-export function Backtest() {
-  const { setActiveTab, setGlobalDate } = useSystemStore()
+// localStorage key for persisting backtest state - just the run ID
+const BACKTEST_RUN_ID_KEY = 'keryx_backtest_run_id'
+const BACKTEST_SELECTED_PROFILE_TAB_KEY = 'keryx_backtest_selected_profile_tab'
 
-  // Date selection state - always use start/end (if equal = single day)
+export function Backtest() {
+  const { setActiveTab, enterHistoricalMode } = useSystemStore()
+
+  // Saved run ID for rehydration
+  const [savedRunId, setSavedRunId] = useState<string | null>(() => {
+    return localStorage.getItem(BACKTEST_RUN_ID_KEY)
+  })
+  const [isRehydrating, setIsRehydrating] = useState(!!localStorage.getItem(BACKTEST_RUN_ID_KEY))
+
+  // Date selection state - will be rehydrated from saved run if exists
   const [startDate, setStartDate] = useState<string>(getToday())
   const [endDate, setEndDate] = useState<string>(getToday())
 
   // UI state
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string>('')
-  const abortControllerRef = useRef<AbortController | null>(null)
-  const [resultsTab, setResultsTab] = useState<'latest' | 'datacheck'>('datacheck')
+  const abortControllerRef = React.useRef<AbortController | null>(null)
+  // Track if user has manually changed dates (vs restored from saved run)
+  const [datesChangedByUser, setDatesChangedByUser] = useState(false)
+  const [resultsTab, setResultsTab] = useState<'latest' | 'datacheck'>(() => {
+    // Show Results tab if we have a saved run
+    return localStorage.getItem(BACKTEST_RUN_ID_KEY) ? 'latest' : 'datacheck'
+  })
 
-  // Results state
+  // Results state - will be rehydrated from saved run
   const [result, setResult] = useState<BacktestResult | null>(null)
   const [multiProfileResults, setMultiProfileResults] = useState<Record<string, BacktestResult> | null>(null)
-  const [selectedProfileTab, setSelectedProfileTab] = useState<string>('')
+  const [selectedProfileTab, setSelectedProfileTab] = useState<string>(() => {
+    return localStorage.getItem(BACKTEST_SELECTED_PROFILE_TAB_KEY) || ''
+  })
 
   // Profile selection (up to 4 profiles for comparison)
   const [profiles, setProfiles] = useState<TradingProfile[]>([])
@@ -83,6 +101,7 @@ export function Backtest() {
     market_conditions: PreflightResponse['market_conditions']
     levels: PreflightResponse['levels']
     zones: PreflightResponse['zones']
+    prices: PreflightResponse['prices']
   }
   const [preflightData, setPreflightData] = useState<Map<string, PreflightDateEntry>>(new Map())
 
@@ -121,18 +140,91 @@ export function Backtest() {
     loadProfiles()
   }, [loadProfiles])
 
+  // Rehydrate from saved run on mount
+  useEffect(() => {
+    const rehydrate = async () => {
+      const runId = localStorage.getItem(BACKTEST_RUN_ID_KEY)
+      if (!runId) {
+        setIsRehydrating(false)
+        return
+      }
+
+      try {
+        const run = await api.getBacktestRun(runId)
+        if (run) {
+          // Rehydrate dates
+          setStartDate(run.date_range_start)
+          setEndDate(run.date_range_end)
+
+          // Rehydrate results
+          if (run.results) {
+            setResult(run.results as unknown as BacktestResult)
+          }
+
+          // Rehydrate DA data
+          if (run.data_availability) {
+            const daMap = new Map<string, PreflightDateEntry>()
+            for (const [date, data] of Object.entries(run.data_availability)) {
+              daMap.set(date, data as PreflightDateEntry)
+            }
+            setPreflightData(daMap)
+          }
+
+          // Rehydrate profile selection
+          if (run.profile_name) {
+            setSelectedProfiles([run.profile_name])
+            setSelectedProfileTab(run.profile_name)
+          }
+
+          setResultsTab('latest')
+        }
+      } catch (err) {
+        console.error('Failed to rehydrate from saved run:', err)
+        // Clear invalid run ID
+        localStorage.removeItem(BACKTEST_RUN_ID_KEY)
+        setSavedRunId(null)
+      } finally {
+        setIsRehydrating(false)
+      }
+    }
+
+    rehydrate()
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // Persist selected profile tab to localStorage
+  useEffect(() => {
+    if (selectedProfileTab) {
+      localStorage.setItem(BACKTEST_SELECTED_PROFILE_TAB_KEY, selectedProfileTab)
+    }
+  }, [selectedProfileTab])
+
   // Auto-run data check when dates change (debounced)
+  // Only run if user manually changed dates OR we don't have saved results
   useEffect(() => {
     if (!startDate || !endDate) return
 
+    // Skip DA check while rehydrating from saved run
+    if (isRehydrating) return
+
+    // Skip DA check if:
+    // 1. Dates weren't changed by user (restored from saved run on mount)
+    // 2. AND we have saved results from a previous backtest
+    if (!datesChangedByUser && (result || multiProfileResults)) {
+      return // Keep showing Results tab
+    }
+
+    // Clear error when dates change - new DA check will validate
+    setError('')
+
     // Debounce to avoid excessive API calls when typing dates
     const timer = setTimeout(() => {
-      runPreflightCheck(false)
+      runPreflightCheck()
     }, 500)
 
     return () => clearTimeout(timer)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [startDate, endDate])
+  }, [startDate, endDate, datesChangedByUser, isRehydrating])
 
   // Generate all dates between start and end (inclusive)
   const getDateRange = (start: string, end: string): string[] => {
@@ -177,6 +269,7 @@ export function Backtest() {
           market_conditions: result.market_conditions,
           levels: result.levels,
           zones: result.zones,
+          prices: result.prices,
         })
       }
       setPreflightData(newData)
@@ -209,6 +302,9 @@ export function Backtest() {
     setResult(null)
     setMultiProfileResults(null)
     setResultsTab('latest')
+    // Clear previous run ID - will be replaced when new run completes
+    localStorage.removeItem(BACKTEST_RUN_ID_KEY)
+    setSavedRunId(null)
 
     // Create AbortController for this run
     const controller = new AbortController()
@@ -218,11 +314,18 @@ export function Backtest() {
     const isSingleDay = startDate === endDate
 
     try {
+      // Convert preflight data to object for backend storage
+      const dataAvailability: Record<string, PreflightDateEntry> = {}
+      preflightData.forEach((data, date) => {
+        dataAvailability[date] = data
+      })
+
       // Helper to build request body for a profile
       const buildRequestBody = (profileName: string) => {
         const requestBody: any = {
           profile_name: profileName,
-          save_run: true // Always save runs for history
+          save_run: true, // Always save runs for history
+          data_availability: Object.keys(dataAvailability).length > 0 ? dataAvailability : undefined
         }
 
         // Add date or date_range based on whether start == end
@@ -267,13 +370,22 @@ export function Backtest() {
 
         setMultiProfileResults(results)
         // Default to the profile with highest P&L
-        const bestProfile = Object.entries(results)
-          .sort(([, a], [, b]) => b.total_pnl_dollars - a.total_pnl_dollars)[0]?.[0]
+        const sortedResults = Object.entries(results)
+          .sort(([, a], [, b]) => b.total_pnl_dollars - a.total_pnl_dollars)
+        const bestProfile = sortedResults[0]?.[0]
+        const bestResult = sortedResults[0]?.[1]
+        // Get first day's P&L from daily_results, or total if single day
+        const firstDayPnL = bestResult?.daily_results?.[0]?.pnl_dollars ?? bestResult?.total_pnl_dollars
         if (bestProfile) {
           setSelectedProfileTab(bestProfile)
         }
-        // Auto-update historical date so user can view results in Dashboard/Trades
-        setGlobalDate(endDate)
+        // Store run_id from best result for rehydration
+        if (bestResult?.run_id) {
+          localStorage.setItem(BACKTEST_RUN_ID_KEY, bestResult.run_id)
+          setSavedRunId(bestResult.run_id)
+        }
+        // Enter historical mode with first day of range and first day's P&L
+        enterHistoricalMode(startDate, bestProfile, firstDayPnL)
       } else {
         // Single profile backtest
         const profileName = selectedProfiles[0]
@@ -296,8 +408,15 @@ export function Backtest() {
           setError(data.error)
         } else {
           setResult(data)
-          // Auto-update historical date so user can view results in Dashboard/Trades
-          setGlobalDate(endDate)
+          // Store run_id for rehydration
+          if (data.run_id) {
+            localStorage.setItem(BACKTEST_RUN_ID_KEY, data.run_id)
+            setSavedRunId(data.run_id)
+          }
+          // Get first day's P&L from daily_results, or total if single day
+          const firstDayPnL = data.daily_results?.[0]?.pnl_dollars ?? data.total_pnl_dollars
+          // Enter historical mode with first day of range and first day's P&L
+          enterHistoricalMode(startDate, profileName, firstDayPnL)
         }
       }
 
@@ -353,7 +472,10 @@ export function Backtest() {
                       <input
                         type="date"
                         value={startDate}
-                        onChange={(e) => setStartDate(e.target.value)}
+                        onChange={(e) => {
+                          setStartDate(e.target.value)
+                          setDatesChangedByUser(true)
+                        }}
                         min={getTwoYearsAgo()}
                         max={endDate || getToday()}
                         disabled={loading}
@@ -366,7 +488,10 @@ export function Backtest() {
                       <input
                         type="date"
                         value={endDate}
-                        onChange={(e) => setEndDate(e.target.value)}
+                        onChange={(e) => {
+                          setEndDate(e.target.value)
+                          setDatesChangedByUser(true)
+                        }}
                         min={startDate || getTwoYearsAgo()}
                         max={getToday()}
                         disabled={loading}
@@ -466,23 +591,36 @@ export function Backtest() {
 
         {/* Right Panel - Results */}
         <div className="lg:col-span-2">
-          {/* Results Tabs */}
-          <Tabs className="mb-4">
-            <TabsList>
-              <TabsTrigger
-                active={resultsTab === 'datacheck'}
-                onClick={() => setResultsTab('datacheck')}
+          {/* Results Tabs with Recheck button */}
+          <div className="flex items-center justify-between mb-4">
+            <Tabs>
+              <TabsList>
+                <TabsTrigger
+                  active={resultsTab === 'datacheck'}
+                  onClick={() => setResultsTab('datacheck')}
+                >
+                  Available Data
+                </TabsTrigger>
+                <TabsTrigger
+                  active={resultsTab === 'latest'}
+                  onClick={() => setResultsTab('latest')}
+                >
+                  Results
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+            {resultsTab === 'datacheck' && (
+              <Button
+                onClick={() => runPreflightCheck()}
+                disabled={preflightLoading || !startDate || !endDate}
+                className="bg-orange-500 hover:bg-orange-600 text-white cursor-pointer px-2 py-1 h-7 gap-[3px]"
+                size="sm"
               >
-                Available Data
-              </TabsTrigger>
-              <TabsTrigger
-                active={resultsTab === 'latest'}
-                onClick={() => setResultsTab('latest')}
-              >
-                Results
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
+                <RefreshCw className="w-3.5 h-3.5" />
+                <Database className="w-3.5 h-3.5" />
+              </Button>
+            )}
+          </div>
 
           {/* Results Tab */}
           {resultsTab === 'latest' && (
@@ -656,7 +794,9 @@ export function Backtest() {
                       <Button
                         onClick={() => {
                           const select = document.getElementById('dashboard-date-select') as HTMLSelectElement
-                          setGlobalDate(select.value)
+                          const selectedDate = select.value
+                          const dayResult = result.daily_results?.find(d => d.date === selectedDate)
+                          enterHistoricalMode(selectedDate, selectedProfiles[0], dayResult?.pnl_dollars)
                           setActiveTab('dashboard')
                         }}
                         className="bg-green-600 hover:bg-green-700"
@@ -669,7 +809,7 @@ export function Backtest() {
                   ) : (
                     <Button
                       onClick={() => {
-                        setGlobalDate(startDate)
+                        enterHistoricalMode(startDate, selectedProfiles[0], result.total_pnl_dollars)
                         setActiveTab('dashboard')
                       }}
                       className="w-full bg-green-600 hover:bg-green-700"
@@ -739,7 +879,7 @@ export function Backtest() {
                 {/* Empty state */}
                 {cachedInRange.length === 0 && !preflightLoading && (
                   <div className="flex items-center justify-center h-32 text-muted-foreground text-sm">
-                    No data available for selected dates. Data will load automatically.
+                    No data available. Click the refresh button above to check.
                   </div>
                 )}
 
@@ -760,7 +900,7 @@ export function Backtest() {
                           <div className="mb-2">
                             <span className="font-medium">{date}</span>
                           </div>
-                              <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
+                              <div className="grid grid-cols-2 md:grid-cols-5 gap-2 text-xs">
                                 <div>
                                   <span className="text-muted-foreground">Alerts: </span>
                                   <span className={data.trade_alerts.total > 0 ? 'text-green-500' : 'text-red-500'}>
@@ -814,6 +954,19 @@ export function Backtest() {
                                   {data.zones.by_type && Object.keys(data.zones.by_type).length > 0 && (
                                     <span className="text-muted-foreground ml-1">
                                       ({Object.entries(data.zones.by_type)
+                                        .filter(([, v]) => v > 0)
+                                        .map(([k, v]) => `${k}: ${v}`).join(', ')})
+                                    </span>
+                                  )}
+                                </div>
+                                <div>
+                                  <span className="text-muted-foreground">Prices: </span>
+                                  <span className={data.prices?.total > 0 ? 'text-green-500' : 'text-red-500'}>
+                                    {data.prices?.total ?? 0}
+                                  </span>
+                                  {data.prices?.by_type && Object.keys(data.prices.by_type).length > 0 && (
+                                    <span className="text-muted-foreground ml-1">
+                                      ({Object.entries(data.prices.by_type)
                                         .filter(([, v]) => v > 0)
                                         .map(([k, v]) => `${k}: ${v}`).join(', ')})
                                     </span>

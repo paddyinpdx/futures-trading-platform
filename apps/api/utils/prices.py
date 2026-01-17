@@ -29,7 +29,7 @@ def get_spx_open_price_timestamp() -> Optional[datetime]:
 
 async def get_current_spx_price(db_pool, trading_engine) -> float:
     """
-    Get most recent SPX price from underlying_prices or option_quotes tables.
+    Get most recent SPX price from underlying_prices table.
 
     Uses PriceRepository for database queries with Schwab API fallback.
 

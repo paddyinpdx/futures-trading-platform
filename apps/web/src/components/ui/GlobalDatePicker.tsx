@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react'
+import { RotateCw } from 'lucide-react'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { Button } from './button'
 
 export function GlobalDatePicker() {
-  const { globalDate, setGlobalDate, resetGlobalDate, isGlobalDateToday } = useSystemStore()
+  const { globalDate, setGlobalDate, returnToLive, isGlobalDateToday } = useSystemStore()
 
   // Local state for the picker - only applied when Set is clicked
   const [pendingDate, setPendingDate] = useState(globalDate)
@@ -26,7 +27,7 @@ export function GlobalDatePicker() {
   }
 
   const handleReset = () => {
-    resetGlobalDate()
+    returnToLive()
     // pendingDate will sync via useEffect
   }
 
@@ -62,11 +63,11 @@ export function GlobalDatePicker() {
       <Button
         onClick={handleReset}
         size="sm"
-        variant="outline"
-        className="px-3"
+        className="px-3 bg-green-600 hover:bg-green-700 text-white"
         disabled={isToday && !hasPendingChanges}
       >
-        Reset
+        <RotateCw className="w-3.5 h-3.5 mr-1" />
+        Today
       </Button>
     </div>
   )

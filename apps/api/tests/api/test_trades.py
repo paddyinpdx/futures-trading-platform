@@ -88,21 +88,21 @@ class TestTradeOperationsAPI:
         assert response.status_code == 404
 
     @pytest.mark.asyncio
-    async def test_update_spx_profit_target_nonexistent(self, client):
-        """PATCH trades/{id}/spx-profit-target - nonexistent trade"""
+    async def test_update_price_profit_target_nonexistent(self, client):
+        """PATCH trades/{id}/price-profit-target - nonexistent trade"""
         fake_id = str(uuid4())
         response = await client.patch(
-            f"trades/{fake_id}/spx-profit-target", json={"spx_profit_target": 6050.00}
+            f"trades/{fake_id}/price-profit-target", json={"price_profit_target": 6050.00}
         )
 
         assert response.status_code == 404
 
     @pytest.mark.asyncio
-    async def test_update_spx_stop_loss_nonexistent(self, client):
-        """PATCH trades/{id}/spx-stop-loss - nonexistent trade"""
+    async def test_update_price_stop_loss_nonexistent(self, client):
+        """PATCH trades/{id}/price-stop-loss - nonexistent trade"""
         fake_id = str(uuid4())
         response = await client.patch(
-            f"trades/{fake_id}/spx-stop-loss", json={"spx_stop_loss": 5950.00}
+            f"trades/{fake_id}/price-stop-loss", json={"price_stop_loss": 5950.00}
         )
 
         assert response.status_code == 404
@@ -150,9 +150,7 @@ class TestManualTradeAPI:
     @pytest.mark.asyncio
     async def test_open_manual_trade_missing_price(self, client):
         """POST trades/manual - missing required price returns 422"""
-        response = await client.post(
-            "trades/manual", json={"ticker": "SPX", "direction": "bullish"}
-        )
+        response = await client.post("trades/manual", json={"ticker": "SPX", "direction": "long"})
 
         assert response.status_code == 422  # Pydantic validation error
         data = response.json()
@@ -208,21 +206,21 @@ class TestPendingTradesDataTypes:
         # If there are pending trades, verify limit_price is a number
         for trade in data.get("pending_trades", []):
             if trade.get("limit_price") is not None:
-                assert isinstance(
-                    trade["limit_price"], (int, float)
-                ), f"limit_price should be numeric, got {type(trade['limit_price'])}"
+                assert isinstance(trade["limit_price"], (int, float)), (
+                    f"limit_price should be numeric, got {type(trade['limit_price'])}"
+                )
             if trade.get("entry_price") is not None:
-                assert isinstance(
-                    trade["entry_price"], (int, float)
-                ), f"entry_price should be numeric, got {type(trade['entry_price'])}"
-            if trade.get("spx_profit_target") is not None:
-                assert isinstance(
-                    trade["spx_profit_target"], (int, float)
-                ), f"spx_profit_target should be numeric, got {type(trade['spx_profit_target'])}"
-            if trade.get("spx_stop_loss") is not None:
-                assert isinstance(
-                    trade["spx_stop_loss"], (int, float)
-                ), f"spx_stop_loss should be numeric, got {type(trade['spx_stop_loss'])}"
+                assert isinstance(trade["entry_price"], (int, float)), (
+                    f"entry_price should be numeric, got {type(trade['entry_price'])}"
+                )
+            if trade.get("price_profit_target") is not None:
+                assert isinstance(trade["price_profit_target"], (int, float)), (
+                    f"price_profit_target should be numeric, got {type(trade['price_profit_target'])}"
+                )
+            if trade.get("price_stop_loss") is not None:
+                assert isinstance(trade["price_stop_loss"], (int, float)), (
+                    f"price_stop_loss should be numeric, got {type(trade['price_stop_loss'])}"
+                )
 
     @pytest.mark.asyncio
     async def test_get_pending_trades_response_structure(self, client):
@@ -232,22 +230,17 @@ class TestPendingTradesDataTypes:
         assert response.status_code == 200
         data = response.json()
 
+        # Expected fields match PendingTradeItem schema in schemas/responses.py
         expected_fields = [
             "id",
-            "opened_at",
             "ticker",
             "direction",
-            "option_type",
-            "trading_account",
             "status",
+            "quantity",
             "limit_price",
-            "entry_price",
-            "entry_price_mode",
-            "target_mode",
-            "spx_profit_target",
-            "spx_stop_loss",
-            "breakeven_mode",
-            "spx_breakeven_price",
+            "price_profit_target",
+            "price_stop_loss",
+            "created_at",
         ]
 
         for trade in data.get("pending_trades", []):
@@ -259,28 +252,25 @@ class TestManualTradeLimitOrders:
     """Tests for manual trade limit order behavior."""
 
     @pytest.mark.asyncio
-    async def test_manual_trade_with_spx_mode_validation(self, client):
-        """POST trades/manual - SPX entry mode with valid params is accepted.
+    async def test_manual_trade_with_price_targets_validation(self, client):
+        """POST trades/manual - price level targets with valid params is accepted.
 
-        This test verifies that valid SPX entry mode params pass validation.
+        This test verifies that valid price target params pass validation.
         The actual trade creation may fail due to missing dependencies (Schwab,
         trading engine, etc.) in test environment - that's expected.
         """
         response = await client.post(
             "trades/manual",
             json={
-                "ticker": "SPX",
-                "direction": "bearish",
+                "ticker": "MES1",
+                "direction": "short",
                 "price": 6950.0,
-                "entry_price_mode": "spx",
-                "target_mode": "spx_price",
-                "spx_profit_target": 6920.0,
-                "spx_stop_loss": 6970.0,
+                "price_profit_target": 6920.0,
+                "price_stop_loss": 6970.0,
             },
         )
 
-        # 200 = success, 503 = service unavailable (no price/quotes)
-        # 500 = internal error (missing dependencies in test env)
+        # 200 = success, 400 = market closed, 503 = service unavailable (no price data)
         # The key is it doesn't return 422 (validation error) for valid params
         assert response.status_code != 422, "Valid params should not fail validation"
 

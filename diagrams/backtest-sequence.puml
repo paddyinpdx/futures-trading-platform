@@ -27,24 +27,28 @@ participant "ProfileConfigService\n(services/profile_config.py)" as PCS
 autonumber
 == Phase 1: Initialization ==
 
-FE -> Router: POST /backtest\n{date, profile_name, ticker, ...}
+FE -> Router: POST /backtest\n{date, profile_name, ...}
 activate Router
 
-Router -> Router: _build_run_config()\nextract profile settings
+Router -> Router: _build_run_config()\nresolve profile settings
 Router -> DB: SELECT profile by name
 DB --> Router: profile config (position, qualification, management)
 
-Router -> Router: _build_legacy_params()\nresolve ticker from profile.position
+Router -> Router: _validate_backtest_request()
 note right
-  **Ticker Resolution**
-  position.ticker (from profile)
-  takes priority over request.ticker
+  **Validation (422 if fails)**
+  - date or date_range required
+  - profile must exist
+  - profile.position.ticker required
+  - at least one alert type enabled
 end note
 
 Router -> DB: INSERT backtest_runs\n(config_snapshot, dates, profile)
 DB --> Router: run_id
 
-Router -> BT: run_single_day(params, db, engine)
+Router -> Router: Build BacktestRunConfig\n(Pydantic model)
+
+Router -> BT: run_backtest(BacktestRunConfig, db, engine)
 activate BT
 
 ' ============================================================================
@@ -52,32 +56,51 @@ activate BT
 ' ============================================================================
 == Phase 2: Load Historical Context ==
 
-BT -> BT: Determine instrument mapping\ntrade_ticker = params["ticker"]\nsignal_ticker = get_signal_ticker()
+BT -> BT: Extract ticker from config\nticker = config.position.ticker
 note right
-  **Instrument Mapping**
-  trade_ticker: what we trade (MES1)
-  signal_ticker: where alerts come from (SPX)
-  price_ticker: for price data (SPX family leader)
+  **Single Ticker**
+  All data uses position.ticker (e.g., MES1):
+  - Trade alerts
+  - Prices
+  - Levels
+  - Zones
+
+  DA checker backfills from ThetaData if needed.
 end note
 
-BT -> HTC: load_historical_context(date, ticker, price_ticker)
+BT -> HTC: load_historical_context(date, ticker)
 activate HTC
 HTC -> DB: SELECT prices WHERE date = X
+note right
+  **Price Data Volume**
+  ~4,680 prices per day
+  (every 5 seconds × 6.5 hours)
+end note
 HTC -> DB: SELECT levels WHERE date = X
 HTC -> DB: SELECT zones WHERE date = X
 HTC --> BT: HistoricalTimeContext\n{prices[], levels[], zones[]}
 deactivate HTC
 
-BT -> DB: SELECT trade_alerts WHERE ticker = signal_ticker\nAND date = backtest_date
-DB --> BT: signals[] (raw alerts from TradingView)
+BT -> DB: SELECT trade_alerts WHERE ticker = trade_ticker\nAND date = backtest_date
+DB --> BT: trade_alerts[] (e.g., 3 alerts for the day)
 
 BT -> BT: _create_interleaved_timeline()\nmerge signals + prices chronologically
 note right
   **Interleaved Timeline**
-  Prices interleaved with signals so
-  exit checks happen before new entries.
-  Prevents max_open blocking when
-  EMA exits could free slots.
+  Total events: ~4,683 (3 alerts + 4,680 prices)
+
+  Example timeline:
+  06:30:00 price  $6050.00
+  06:30:05 price  $6050.25
+  ...
+  06:45:00 **ALERT** bullish conf=75
+  06:45:00 price  $6052.00
+  ...
+  07:02:00 **ALERT** bearish conf=80
+  ...
+  07:15:00 **ALERT** bullish conf=70
+  ...
+  13:00:00 price  $6100.00 (market close)
 end note
 
 ' ============================================================================
@@ -85,7 +108,13 @@ end note
 ' ============================================================================
 == Phase 3: Process Timeline Events ==
 
-loop for each event in timeline (chronological)
+note over BT
+  **CURRENT BEHAVIOR**
+  Loop processes ALL ~4,683 events
+  regardless of whether trades are open
+end note
+
+loop for each event in timeline (chronological order)
     alt event_type == "price"
         ' =====================================================================
         ' PRICE EVENT: Check exits
@@ -93,47 +122,57 @@ loop for each event in timeline (chronological)
         BT -> TM: check_open_trades(ticker, price, historical_context)
         activate TM
 
-        TM -> PCS: get_position_settings()
-        PCS --> TM: {ticker, quantity}
-
-        TM -> TM: _resolve_ticker()\nprofile.position.ticker > alert.ticker
-
         TM -> TMS: check_open_trades(ticker, price, historical_context)
         activate TMS
 
-        TMS -> DB: SELECT open trades WHERE ticker = X
-        DB --> TMS: open_trades[]
+        TMS -> DB: SELECT open trades\nWHERE ticker = X AND account = 'Backtest'
+        DB --> TMS: open_trades[] (may be empty!)
 
-        loop for each trade
-            TMS -> TMS: check_exit_conditions()\nstop_loss, profit_target
-            TMS -> TMS: check_ema_exit()\nusing historical_context levels
-            TMS -> TMS: check_breakeven_trigger()
-            TMS -> TMS: check_trailing_stop()
-            TMS -> TMS: check_eod_risk()
-            TMS -> TMS: update peak_pnl, max_drawdown
+        note right
+          **DB Query on EVERY price tick**
+          Even when open_trades = []
+          this query still runs ~4,680 times
+        end note
+
+        alt open_trades is NOT empty
+            loop for each open trade
+                TMS -> TMS: check_exit_conditions()\nstop_loss, profit_target
+                TMS -> TMS: check_ema_exit()\nusing historical_context levels
+                TMS -> TMS: check_breakeven_trigger()
+                TMS -> TMS: check_trailing_stop()
+                TMS -> TMS: check_eod_risk()
+                TMS -> TMS: update peak_pnl, max_drawdown
+            end
+            TMS --> TM: TradeMonitoringResult\n{exits[], breakeven_triggers[]}
+        else open_trades is EMPTY (common case)
+            TMS --> TM: TradeMonitoringResult\n{exits=[], breakeven_triggers=[]}
+            note right
+              **No-Op Path**
+              If trades closed at 7:30 AM,
+              remaining ~4,000 price events
+              still execute this path
+            end note
         end
-
-        TMS --> TM: TradeMonitoringResult\n{exits[], breakeven_triggers[]}
         deactivate TMS
 
         loop for each exit decision
-            TM -> TM: close_trade(trade_id, exit_reason, historical_context)
-            TM -> DB: UPDATE trades SET status='closed', exit_reason, closed_at
+            TM -> TM: close_trade(trade_id, exit_reason)
+            TM -> DB: UPDATE trades SET status='closed'
         end
 
         TM --> BT: closed_trades[]
         deactivate TM
 
-    else event_type == "signal"
+    else event_type == "trade_alert"
         ' =====================================================================
-        ' SIGNAL EVENT: Qualify and potentially open trade
+        ' TRADE ALERT EVENT: Qualify and potentially open trade
         ' =====================================================================
-        BT -> BT: Build alert_for_processing\nalert["ticker"] = trade_ticker (from profile)
+        BT -> BT: Build alert_for_processing\nalert["ticker"] = trade_ticker
         note right
           **Key Ticker Injection**
           Backtester sets alert.ticker to
-          trade_ticker (e.g., MES1) which
-          came from profile.position.ticker
+          trade_ticker (e.g., MES1) from
+          profile.position.ticker
         end note
 
         BT -> TM: process_trade_alert(alert, historical_context,\naccount="Backtest", backtest_run_id)
@@ -157,38 +196,25 @@ loop for each event in timeline (chronological)
             APS -> TAQ: qualify(alert, raw_confidence, historical_context)
             activate TAQ
 
-            TAQ -> TAQ: Apply level_context rules\nCheck proximity to support/resistance
-            note right
-              **Level Context**
-              Near support + bullish: +bonus
-              Near resistance + bullish: -penalty
-              Uses levels from historical_context
-            end note
-
-            TAQ -> TAQ: Apply zone rules\nCheck FVG/gap proximity
-
-            TAQ -> TAQ: Apply market_conditions\nCheck trend, volatility
-
-            TAQ -> TAQ: Apply opinion rules\nBias alignment
-
-            TAQ -> TAQ: Apply time_of_day rules\nMorning premium, late penalties
-
-            TAQ -> TAQ: Check hard_rejections\nCounter-trend near level, overextension
+            TAQ -> TAQ: Apply level_context rules\nproximity to support/resistance
+            TAQ -> TAQ: Apply zone rules\nFVG/gap proximity
+            TAQ -> TAQ: Apply market_conditions\ntrend, volatility
+            TAQ -> TAQ: Apply opinion rules\nbias alignment
+            TAQ -> TAQ: Apply time_of_day rules\nmorning premium, late penalties
+            TAQ -> TAQ: Check hard_rejections\ncounter-trend, overextension
 
             TAQ --> APS: TradeAlertQualificationResult\n{confidence, tags[], action, skip_reason}
             deactivate TAQ
         end
 
-        APS -> DB: INSERT trade_alert_qualifications\n(alert_id, raw_score, qualified_score, tags)
+        APS -> DB: INSERT trade_alert_qualifications
 
         ' =====================================================================
         ' EXECUTION DECISIONS
         ' =====================================================================
         group Execution Decisions
             APS -> APS: Check trading_enabled
-            APS -> APS: Check market_hours (ticker-aware)
-            APS -> APS: Check allowed_tickers
-            APS -> APS: Check qualification.action != "skip"
+            APS -> APS: Check market_hours
             APS -> APS: Check min_confidence threshold
             APS -> DB: SELECT COUNT open_trades
             APS -> APS: Check max_open_trades
@@ -205,53 +231,47 @@ loop for each event in timeline (chronological)
         ' TRADE OPENING
         ' =====================================================================
         alt action == "ready_to_trade"
-            TM -> TM: check_restrictions()\nprofile-level restrictions
-
             TM -> PCS: get_position_settings()
-            PCS --> TM: {ticker, quantity, instrument_type}
-
-            TM -> TM: _resolve_ticker()\nprofile > account > alert > SPX
-
-            TM -> TM: get_instrument_type(ticker)\noption vs future vs stock
-
-            alt instrument_type == "option"
-                TM -> TM: _get_atm_quote()\nget option pricing
-            end
-
-            TM -> DB: INSERT trades (status='open', ticker, entry_price,\nstop_loss, profit_target, opened_at=historical_time)
-            DB --> TM: trade record
-
+            PCS --> TM: {ticker, quantity}
+            TM -> DB: INSERT trades (status='open',\nopened_at=historical_context.current_time)
             TM --> BT: {action: "opened", trade: {...}}
         else action == "skip"
             TM --> BT: {action: "skip", reason: "..."}
         end
         deactivate TM
 
-        BT -> BT: Record to trade_log[]\nqualification_results[]
+        BT -> BT: Record to trade_log[], qualification_results[]
+        BT -> BT: Add signal_id to processed_signal_ids
     end
 end
 
 ' ============================================================================
 ' PHASE 4: FINALIZATION
 ' ============================================================================
-== Phase 4: End of Day / Finalization ==
+== Phase 4: End of Day Settlement ==
 
-BT -> TM: check_open_trades() with EOD flag
-TM -> TMS: Force close remaining trades
-TMS --> TM: remaining exits
-TM -> DB: UPDATE trades SET closed, exit_reason='eod'
+BT -> DB: SELECT open trades WHERE account = 'Backtest'
+DB --> BT: remaining_open[] (trades still open at EOD)
+
+alt remaining_open is NOT empty
+    BT -> BT: Force settlement at market close price
+    loop for each remaining trade
+        BT -> TM: close_trade(trade_id, "settlement")
+        TM -> DB: UPDATE trades SET status='closed'
+    end
+end
 
 BT -> BT: Calculate summary statistics\nwin_rate, total_pnl, trade_count
 
-BT --> Router: BacktestResult\n{trades[], pnl, win_rate, qualification_results[]}
+BT --> Router: BacktestResult\n{trades, pnl, win_rate, daily_results}
 deactivate BT
 
-Router -> DB: UPDATE backtest_runs SET results
+Router -> DB: UPDATE backtest_runs SET results, status='completed'
 Router --> FE: BacktestResultResponse
 deactivate Router
 
 ' ============================================================================
-' LEGEND
+' LEGEND & OPTIMIZATION NOTES
 ' ============================================================================
 legend right
   |= Color |= Meaning |
@@ -261,9 +281,16 @@ legend right
   **Key Architectural Principles:**
   1. Backtester is DUMB - only orchestrates
   2. TradeManager is authoritative for trade logic
-  3. Profile ticker always takes priority
-  4. Qualification always runs (creates records)
-  5. Execution decisions happen AFTER qualification
+  3. Single ticker: ALL data uses position.ticker
+     (trade alerts, prices, levels, zones)
+  4. DA checker backfills from ThetaData if needed
+  5. Qualification always runs (creates records)
+  6. Execution decisions happen AFTER qualification
+
+  **Potential Optimization:**
+  If all trade_alerts processed AND no open trades,
+  remaining price events are no-ops.
+  Could exit loop early to skip ~4,000 DB queries.
 endlegend
 
 @enduml

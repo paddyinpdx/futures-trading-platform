@@ -50,19 +50,9 @@ trading:
       strike_width: 1
       option_prefix: "SPY"
 
-  # Simulation configuration
-  # Controls how frequently prices are checked and trades are monitored
-  simulation:
-    # Option quote updates (how often to fetch new quotes)
-    quote_update_interval: 30  # seconds
-
-    # Trade monitoring (how often to check stop/target conditions)
-    # Lower = faster reaction to price moves, but more API calls
-    # For "live simulation": 5-10 seconds
-    # For backtesting: match your bar frequency (60, 300, etc)
-    trade_check_interval: 10  # seconds (was 60, now faster for better stops)
-
   # Price polling configuration
+  # Single source of truth for price fetching interval.
+  # Trade monitoring is triggered automatically when price arrives.
   # Polls Schwab API for underlying prices (MES, MNQ, SPX)
   price_polling:
     enabled: true

@@ -6,6 +6,10 @@ configuration to TradeManager and related services.
 
 This service bridges the gap between database-stored profiles and
 the in-memory configuration used by the trading engine.
+
+DESIGN NOTE: No caching! All methods fetch fresh data from the database.
+DB calls are cheap and caching creates stale data bugs (e.g., profile
+quantity changes not being reflected in new trades).
 """
 
 from typing import Optional
@@ -26,6 +30,8 @@ class ProfileConfigService:
     - Exit: When to exit (long_exit_settings for bullish, short_exit_settings for bearish)
 
     Only one profile can be active at a time (is_active=true).
+
+    IMPORTANT: All methods query fresh data from the database. No caching.
     """
 
     def __init__(self, db_pool: asyncpg.Pool, system_config: dict):
@@ -40,40 +46,41 @@ class ProfileConfigService:
         self.db = db_pool
         self.system_config = system_config
         self._profile_repo = TradingProfileRepository(db_pool)
-        self._active_profile: Optional[dict] = None
-        self._merged_config: Optional[dict] = None
 
     async def load_active_profile(self) -> Optional[dict]:
         """
-        Load the active profile from database.
-
-        Uses is_active column on trading_profiles as the source of truth.
+        Load the active profile from database (for startup logging only).
 
         Returns:
             Active profile dict or None if no active profile
         """
-        self._active_profile = await self._profile_repo.get_active()
+        profile = await self._profile_repo.get_active()
 
-        if self._active_profile:
-            log_info(f"Loaded active profile: {self._active_profile['name']}")
-            self._merged_config = self._merge_config()
+        if profile:
+            log_info(f"Loaded active profile: {profile['name']}")
         else:
             log_warning("No active profile found, using hardcoded defaults")
-            self._merged_config = self._build_default_config()
 
-        return self._active_profile
+        return profile
 
-    def _merge_config(self) -> dict:
+    async def _get_active_profile(self) -> Optional[dict]:
+        """Fetch fresh active profile from database."""
+        return await self._profile_repo.get_active()
+
+    def _merge_config(self, profile: Optional[dict]) -> dict:
         """
-        Merge system config with active profile settings.
+        Merge system config with profile settings.
+
+        Args:
+            profile: Active profile dict or None
 
         Returns:
             Merged configuration dict for trading components
         """
-        if not self._active_profile:
+        if not profile:
             return self._build_default_config()
 
-        settings = self._active_profile["settings"]
+        settings = profile["settings"]
         qualification = settings.get("qualification", {})
         management = settings.get("management", {})
 
@@ -131,49 +138,49 @@ class ProfileConfigService:
 
         return merged
 
-    def get_config(self) -> dict:
+    async def get_config(self) -> dict:
         """
-        Get the current merged configuration.
+        Get the current merged configuration (fresh from database).
 
         Returns:
             Merged config dict for trading components
         """
-        if self._merged_config is None:
-            return self._build_default_config()
-        return self._merged_config
+        profile = await self._get_active_profile()
+        return self._merge_config(profile)
 
-    def get_active_profile(self) -> Optional[dict]:
-        """Get the currently loaded active profile."""
-        return self._active_profile
+    async def get_active_profile(self) -> Optional[dict]:
+        """Get the currently active profile (fresh from database)."""
+        return await self._get_active_profile()
 
-    def get_active_profile_name(self) -> Optional[str]:
+    async def get_active_profile_name(self) -> Optional[str]:
         """Get the name of the active profile."""
-        return self._active_profile["name"] if self._active_profile else None
+        profile = await self._get_active_profile()
+        return profile["name"] if profile else None
 
     async def reload(self) -> dict:
         """
         Reload configuration from database.
 
-        Call this after activating a new profile to update in-memory config.
+        Note: With no caching, this is equivalent to get_config().
+        Kept for API compatibility.
 
         Returns:
             New merged configuration
         """
-        await self.load_active_profile()
-        return self.get_config()
+        return await self.get_config()
 
-    def get_qualification_settings(self) -> dict:
+    async def get_qualification_settings(self) -> dict:
         """Get the qualification settings from active profile."""
-        if self._active_profile:
-            return self._build_qualification_config(
-                self._active_profile["settings"].get("qualification", {})
-            )
+        profile = await self._get_active_profile()
+        if profile:
+            return self._build_qualification_config(profile["settings"].get("qualification", {}))
         return {"min_confidence": 65}
 
-    def get_management_settings(self) -> dict:
+    async def get_management_settings(self) -> dict:
         """Get the management settings from active profile."""
-        if self._active_profile:
-            return self._active_profile["settings"].get("management", {})
+        profile = await self._get_active_profile()
+        if profile:
+            return profile["settings"].get("management", {})
         # Hardcoded defaults
         return {
             "profit_target_pct": None,
@@ -189,49 +196,50 @@ class ProfileConfigService:
             },
         }
 
-    def get_position_settings(self) -> dict:
+    async def get_position_settings(self) -> dict:
         """
-        Get position configuration from active profile.
+        Get position configuration from active profile (fresh from database).
 
         Position settings define WHAT to trade:
-        - ticker: Default instrument (SPX, SPY, MES1, etc.)
-        - instrument_type: option, future, or stock
+        - ticker: Default instrument (MES1, MNQ1, SPY, QQQ)
+        - instrument_type: future or stock
         - quantity: Number of contracts/shares per trade
-        - strike_selection: For options (ATM, 1_OTM, etc.)
 
         Returns:
             Position settings dict with defaults if not configured
         """
         defaults = {
-            "ticker": "SPX",
-            "instrument_type": "option",
+            "ticker": "MES1",
+            "instrument_type": "future",
             "quantity": 1,
-            "strike_selection": "ATM",
         }
 
-        if self._active_profile:
-            position = self._active_profile["settings"].get("position", {})
+        profile = await self._get_active_profile()
+        if profile:
+            position = profile["settings"].get("position", {})
             return {**defaults, **position}
 
         return defaults
 
-    def get_restrictions(self) -> list:
+    async def get_restrictions(self) -> list:
         """
         Get the auto-trade restrictions from active profile.
 
         Returns:
             List of restriction criterion dicts, or empty list if none
         """
-        if self._active_profile:
-            management = self._active_profile["settings"].get("management", {})
+        profile = await self._get_active_profile()
+        if profile:
+            management = profile["settings"].get("management", {})
             return management.get("restrictions", [])
         return []
 
-    def has_restrictions(self) -> bool:
+    async def has_restrictions(self) -> bool:
         """Check if the active profile has any auto-trade restrictions."""
-        return len(self.get_restrictions()) > 0
+        restrictions = await self.get_restrictions()
+        return len(restrictions) > 0
 
-    def get_exit_settings_for_direction(self, direction: str) -> dict | None:
+    async def get_exit_settings_for_direction(self, direction: str) -> dict | None:
         """
         Get exit settings for a specific trade direction.
 
@@ -242,10 +250,11 @@ class ProfileConfigService:
             ExitSettings dict for the direction, or None if not configured.
             Falls back to legacy exit_settings if direction-specific not set.
         """
-        if not self._active_profile:
+        profile = await self._get_active_profile()
+        if not profile:
             return None
 
-        management = self._active_profile["settings"].get("management", {})
+        management = profile["settings"].get("management", {})
 
         # Try direction-specific exit settings first
         if direction == "bullish":

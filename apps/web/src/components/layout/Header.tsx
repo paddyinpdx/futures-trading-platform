@@ -9,17 +9,39 @@ import { PnLDisplay } from '@/components/trading/PnLDisplay'
 import { TickerDisplay } from '@/components/layout/TickerDisplay'
 import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
+import { api } from '@/api/client'
+
+// Format YYYY-MM-DD to readable date
+const formatDate = (dateStr: string): string => {
+  const [year, month, day] = dateStr.split('-').map(Number)
+  const date = new Date(year, month - 1, day)
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+}
 
 export function Header() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const { summary, fetchAll } = usePositionsStore()
-  const { tickerPrices } = useSystemStore()
+  const { tickerPrices, globalDate, isHistoricalMode, historicalPnL, setHistoricalPnL } = useSystemStore()
+  const isHistorical = isHistoricalMode()
 
   useEffect(() => {
     // Fetch all positions data immediately on mount
     // Real-time updates are now handled by WebSocket positions_snapshot messages
     fetchAll()
   }, [fetchAll])
+
+  // Fetch historical P&L when in historical mode (only if not already set from backtest)
+  useEffect(() => {
+    if (isHistorical && historicalPnL === null) {
+      api.getHistoricalSummary(globalDate)
+        .then(data => setHistoricalPnL(data.total_pnl_dollars))
+        .catch(() => setHistoricalPnL(null))
+    }
+  }, [isHistorical, globalDate, historicalPnL, setHistoricalPnL])
+
+  // Determine which P&L value to show
+  const displayPnL = isHistorical ? historicalPnL : summary?.total_pnl_dollars
+  const pnlLabel = isHistorical ? `P&L for ${formatDate(globalDate)}` : "Today's P&L"
 
   return (
     <header className="border-b bg-card">
@@ -32,36 +54,38 @@ export function Header() {
           />
         </div>
 
-        {/* Ticker Prices Area */}
-        <div className="ml-6 flex items-center gap-6 border-l pl-6">
-          {tickerPrices['SPX'] && (
-            <TickerDisplay
-              ticker="SPX"
-              current={tickerPrices['SPX'].current}
-              reference={tickerPrices['SPX'].reference}
-              referenceType={tickerPrices['SPX'].referenceType}
-              timestamp={tickerPrices['SPX'].timestamp}
-            />
-          )}
-          {tickerPrices['MES1'] && (
-            <TickerDisplay
-              ticker="MES"
-              current={tickerPrices['MES1'].current}
-              reference={tickerPrices['MES1'].reference}
-              referenceType={tickerPrices['MES1'].referenceType}
-              timestamp={tickerPrices['MES1'].timestamp}
-            />
-          )}
-          {tickerPrices['MNQ1'] && (
-            <TickerDisplay
-              ticker="MNQ"
-              current={tickerPrices['MNQ1'].current}
-              reference={tickerPrices['MNQ1'].reference}
-              referenceType={tickerPrices['MNQ1'].referenceType}
-              timestamp={tickerPrices['MNQ1'].timestamp}
-            />
-          )}
-        </div>
+        {/* Ticker Prices Area - hidden in historical mode */}
+        {!isHistorical && (
+          <div className="ml-6 flex items-center gap-6 border-l pl-6">
+            {tickerPrices['SPX'] && (
+              <TickerDisplay
+                ticker="SPX"
+                current={tickerPrices['SPX'].current}
+                reference={tickerPrices['SPX'].reference}
+                referenceType={tickerPrices['SPX'].referenceType}
+                timestamp={tickerPrices['SPX'].timestamp}
+              />
+            )}
+            {tickerPrices['MES1'] && (
+              <TickerDisplay
+                ticker="MES"
+                current={tickerPrices['MES1'].current}
+                reference={tickerPrices['MES1'].reference}
+                referenceType={tickerPrices['MES1'].referenceType}
+                timestamp={tickerPrices['MES1'].timestamp}
+              />
+            )}
+            {tickerPrices['MNQ1'] && (
+              <TickerDisplay
+                ticker="MNQ"
+                current={tickerPrices['MNQ1'].current}
+                reference={tickerPrices['MNQ1'].reference}
+                referenceType={tickerPrices['MNQ1'].referenceType}
+                timestamp={tickerPrices['MNQ1'].timestamp}
+              />
+            )}
+          </div>
+        )}
 
         <div className="ml-5">
           <AnnouncementDisplay />
@@ -69,11 +93,11 @@ export function Header() {
         <div className="ml-auto flex items-center space-x-6">
           <ErrorIndicator />
           <div className="flex items-center space-x-6">
-            {summary && (
+            {(summary || displayPnL !== undefined) && (
               <div className="flex flex-col items-end">
-                <span className="text-xs text-muted-foreground">Today's P&L</span>
+                <span className="text-xs text-muted-foreground">{pnlLabel}</span>
                 <div className="text-lg font-bold">
-                  <PnLDisplay value={summary.total_pnl_dollars} type="currency" />
+                  <PnLDisplay value={displayPnL ?? 0} type="currency" />
                 </div>
               </div>
             )}
