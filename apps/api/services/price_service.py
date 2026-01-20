@@ -2,7 +2,10 @@
 Unified Price Service - Single source of truth for all price operations.
 
 Fetches prices every 5 seconds with fallback chain:
-Memory cache → DB → Schwab API → ThetaData → graceful failure
+Memory cache → DB → Schwab API → graceful failure
+
+IMPORTANT: ThetaData is for HISTORICAL data only (past dates). It never has
+today's prices. Do not use ThetaData as a fallback for live/intraday prices.
 
 When price arrives, triggers downstream events:
 - Store to database
@@ -67,10 +70,11 @@ class PriceService:
 
         Fallback order:
         1. Memory cache (if fresh, < PRICE_CACHE_TTL_SECONDS old)
-        2. Database (most recent price)
+        2. Database (most recent price from last minute)
         3. Schwab API
-        4. ThetaData
-        5. None (graceful failure)
+        4. None (graceful failure)
+
+        Note: ThetaData is NOT used for live prices - it only has historical data.
 
         Args:
             ticker: Ticker symbol (e.g., "SPX", "MES1")
@@ -272,28 +276,18 @@ class PriceService:
             return None
 
     async def _get_thetadata_price(self, ticker: str) -> Optional[float]:
-        """Get price from ThetaData (last resort for live data)."""
-        try:
-            from brokers.thetadata.client import get_theta_client
+        """
+        Get price from ThetaData.
 
-            theta_client = get_theta_client()
-            if not await theta_client.health_check():
-                return None
+        IMPORTANT: ThetaData only has HISTORICAL data - it never has today's prices.
+        This method should NOT be called for live/intraday prices. It's only useful
+        for fetching yesterday's closing price or earlier historical data.
 
-            # Get today's prices and return the most recent
-            today = date.today()
-            prices = await theta_client.get_historical_index_prices(
-                ticker=ticker,
-                target_date=today,
-                interval_ms=PRICE_INTERVAL_SECONDS * 1000,
-            )
-
-            if prices:
-                # Return most recent price
-                return prices[-1]["price"]
-        except Exception as e:
-            log_error(f"ThetaData price fetch failed for {ticker}: {e}")
-
+        For live prices, use Schwab API instead.
+        """
+        # ThetaData never has today's prices - don't even try during market hours
+        # This prevents spamming the API with requests that will always fail
+        log_debug(f"Skipping ThetaData for {ticker} - ThetaData has no live/today data")
         return None
 
     def _get_schwab_symbol(self, ticker: str) -> Optional[str]:

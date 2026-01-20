@@ -22,25 +22,6 @@ function formatDateForTitle(dateStr: string): string {
 const STATIC_SOURCES = ['KDL', 'MPL']
 const DYNAMIC_SOURCES = ['MA', 'RVW', 'DVW']
 
-// Check if market is currently open (6:30 AM - 1:00 PM PT)
-function isMarketOpen(): boolean {
-  const now = new Date()
-  const pt = new Date(now.toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }))
-  const hours = pt.getHours()
-  const minutes = pt.getMinutes()
-  const timeInMinutes = hours * 60 + minutes
-
-  // 6:30 AM = 390 minutes, 1:00 PM = 780 minutes
-  const marketOpen = 6 * 60 + 30
-  const marketClose = 13 * 60
-
-  // Also check if it's a weekday
-  const dayOfWeek = pt.getDay()
-  const isWeekday = dayOfWeek >= 1 && dayOfWeek <= 5
-
-  return isWeekday && timeInMinutes >= marketOpen && timeInMinutes < marketClose
-}
-
 // Check if viewing today's date
 function isToday(dateStr: string): boolean {
   const today = new Date()
@@ -57,7 +38,7 @@ export function Levels() {
     searchText,
     setSearchText,
   } = useLevelsFiltersStore()
-  const { globalDate, setGlobalDate } = useSystemStore()
+  const { globalDate, setGlobalDate, isMarketOpen } = useSystemStore()
 
   // Non-persisted state
   const [levels, setLevels] = useState<Level[]>([])

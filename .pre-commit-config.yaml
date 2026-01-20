@@ -21,7 +21,7 @@ repos:
       # Check import architecture
       - id: import-linter
         name: import-linter (architecture)
-        entry: bash -c 'cd apps/api && /path/to/Library/Python/3.12/bin/lint-imports'
+        entry: bash -c 'cd apps/api && ../../venv-client/bin/lint-imports'
         language: system
         types: [python]
         files: ^apps/api/

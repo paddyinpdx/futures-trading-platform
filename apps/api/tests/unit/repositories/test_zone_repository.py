@@ -20,8 +20,9 @@ class TestGetCurrentZones:
 
         zones = await repo.get_current_zones("SPX")
 
-        # Should have 3 zones (none invalidated)
-        assert len(zones) == 3
+        # Should have 5 zones (none invalidated)
+        # BullFVG, BearFVG, OldZone, HistoricalDemand, HistoricalSupply
+        assert len(zones) == 5
 
     @pytest.mark.asyncio
     async def test_excludes_invalidated_zones(self, db_with_sample_data):
@@ -38,7 +39,8 @@ class TestGetCurrentZones:
 
         zone_types = [z["zone_type"] for z in zones]
         assert "BullFVG" not in zone_types
-        assert len(zones) == 2
+        # 5 zones - 1 invalidated = 4 remaining
+        assert len(zones) == 4
 
     @pytest.mark.asyncio
     async def test_filters_by_ticker(self, db_with_sample_data):
@@ -101,8 +103,10 @@ class TestGetZonesContainingPrice:
         """Should return empty when price is not in any zone."""
         repo = ZoneRepository(db_with_sample_data)
 
-        # Price 6000 is not in any zone
-        zones = await repo.get_zones_containing_price("SPX", 6000.00)
+        # Price 6030 is not in any zone:
+        # BullFVG: 6015-6020, BearFVG: 5985-5990, OldZone: 5895-5900,
+        # HistoricalDemand: 5995-6000, HistoricalSupply: 6045-6050
+        zones = await repo.get_zones_containing_price("SPX", 6030.00)
 
         assert zones == []
 

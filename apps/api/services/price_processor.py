@@ -11,8 +11,8 @@ from typing import Optional
 
 import pytz
 
-from repositories import Repositories
-from utils.broadcaster import broadcast_price_update
+from events import PriceUpdatedEvent, get_event_bus
+from repositories.prices import PriceRepository
 from utils.instruments import is_market_hours_for_ticker
 from utils.logger import log_debug, log_error, log_info
 from utils.speech import process_and_broadcast_alert, select_icons, select_voice
@@ -71,8 +71,8 @@ async def process_price_update(
     # 2. Store to database
     if db_pool:
         try:
-            repos = Repositories.create(db_pool)
-            stored = await repos.prices.insert_underlying_price(
+            price_repo = PriceRepository(db_pool)
+            stored = await price_repo.insert_underlying_price(
                 ticker=ticker,
                 price=price,
                 source=source,
@@ -82,12 +82,18 @@ async def process_price_update(
         except Exception as e:
             log_error(f"Failed to store price to DB: {e}")
 
-    # 3. Broadcast to WebSocket clients
+    # 3. Publish price event (subscriber handles WebSocket broadcast)
     try:
-        await broadcast_price_update(ticker, price)
+        price_event = PriceUpdatedEvent(
+            ticker=ticker,
+            price=price,
+            timestamp=datetime.now(pytz.UTC),
+            source=source,
+        )
+        await get_event_bus().publish("PriceUpdatedEvent", price_event)
         result["broadcast"] = True
     except Exception as e:
-        log_error(f"Failed to broadcast price update: {e}")
+        log_error(f"Failed to publish price event: {e}")
 
     # 4. Trigger trade monitoring (if market hours for this ticker)
     if trading_engine and is_market_hours_for_ticker(ticker):

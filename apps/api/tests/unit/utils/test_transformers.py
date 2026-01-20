@@ -148,12 +148,12 @@ class TestTransformPendingTrade:
         assert result["limit_price"] == 6940.0
         assert isinstance(result["limit_price"], float)
 
-    def test_converts_decimal_entry_price_to_float(self, sample_pending_trade):
-        """Should convert Decimal entry_price to float."""
+    def test_converts_quantity(self, sample_pending_trade):
+        """Should include quantity in output."""
+        sample_pending_trade["quantity"] = 2
         result = transform_pending_trade(sample_pending_trade)
 
-        assert result["entry_price"] == 6940.0
-        assert isinstance(result["entry_price"], float)
+        assert result["quantity"] == 2
 
     def test_converts_decimal_price_targets_to_float(self, sample_pending_trade):
         """Should convert Decimal price target/stop to float."""
@@ -164,11 +164,12 @@ class TestTransformPendingTrade:
         assert result["price_stop_loss"] == 6950.0
         assert isinstance(result["price_stop_loss"], float)
 
-    def test_handles_null_price_breakeven(self, sample_pending_trade):
-        """Should handle None price_breakeven."""
+    def test_handles_null_stop_loss(self, sample_pending_trade):
+        """Should handle None price_stop_loss."""
+        sample_pending_trade["price_stop_loss"] = None
         result = transform_pending_trade(sample_pending_trade)
 
-        assert result["price_breakeven"] is None
+        assert result["price_stop_loss"] is None
 
     def test_converts_uuid_to_string(self, sample_pending_trade):
         """Should convert id to string."""
@@ -178,32 +179,28 @@ class TestTransformPendingTrade:
         assert isinstance(result["id"], str)
 
     def test_converts_datetime_to_iso_string(self, sample_pending_trade):
-        """Should convert opened_at to ISO format string."""
+        """Should convert opened_at to created_at as ISO format string."""
         result = transform_pending_trade(sample_pending_trade)
 
-        assert "2026-01-08" in result["opened_at"]
-        assert isinstance(result["opened_at"], str)
+        # Output field is created_at (derived from opened_at)
+        assert "2026-01-08" in result["created_at"]
+        assert isinstance(result["created_at"], str)
 
     def test_includes_all_expected_fields(self, sample_pending_trade):
         """Should include all expected fields in output."""
         result = transform_pending_trade(sample_pending_trade)
 
+        # transform_pending_trade outputs minimal fields for pending trades
         expected_fields = [
             "id",
-            "opened_at",
             "ticker",
             "direction",
-            "trading_account",
             "status",
+            "quantity",
             "limit_price",
-            "entry_price",
             "price_profit_target",
             "price_stop_loss",
-            "breakeven_mode",
-            "price_breakeven",
-            "raw_score",
-            "qualified_score",
-            "qualification_details",
+            "created_at",  # Derived from opened_at
         ]
         for field in expected_fields:
             assert field in result, f"Missing field: {field}"

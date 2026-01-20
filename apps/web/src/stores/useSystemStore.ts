@@ -1,4 +1,6 @@
 import { create } from 'zustand'
+import type { MarketStatus } from '@/api/types'
+import { api } from '@/api/client'
 
 type TabType = 'dashboard' | 'alerts' | 'levels' | 'zones' | 'gaps' | 'conditions' | 'backtest' | 'profiles'
 
@@ -49,6 +51,9 @@ interface SystemStore {
   hasRestrictions: boolean
   globalDate: string  // YYYY-MM-DD format, used by tabs that show historical data
 
+  // Market status - SINGLE SOURCE OF TRUTH for market open/closed
+  marketStatus: MarketStatus | null
+
   // Historical mode state
   historicalPrices: HistoricalPrices
   historicalPnL: number | null
@@ -65,6 +70,10 @@ interface SystemStore {
   setGlobalDate: (date: string) => void
   resetGlobalDate: () => void
   isGlobalDateToday: () => boolean
+
+  // Market status actions
+  fetchMarketStatus: () => Promise<void>
+  isMarketOpen: () => boolean
 
   // Historical mode actions
   setHistoricalPrices: (prices: HistoricalPrices) => void
@@ -90,6 +99,9 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
   activeProfileName: null,
   hasRestrictions: false,
   globalDate: getTodayDate(),
+
+  // Market status - SINGLE SOURCE OF TRUTH
+  marketStatus: null,
 
   // Historical mode state
   historicalPrices: {},
@@ -180,6 +192,20 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
 
   isGlobalDateToday: () => {
     return get().globalDate === getTodayDate()
+  },
+
+  // Market status actions - SINGLE SOURCE OF TRUTH
+  fetchMarketStatus: async () => {
+    try {
+      const status = await api.getMarketStatus()
+      set({ marketStatus: status })
+    } catch (error) {
+      console.error('Failed to fetch market status:', error)
+    }
+  },
+
+  isMarketOpen: () => {
+    return get().marketStatus?.is_open ?? false
   },
 
   // Historical mode actions

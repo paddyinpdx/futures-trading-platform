@@ -46,6 +46,30 @@ class HealthResponse(BaseModel):
     tunnel: Optional[TunnelHealth] = Field(default=None, description="Cloudflare tunnel status")
 
 
+# --- Market Status ---
+
+
+class MarketStatusResponse(BaseModel):
+    """Market status for trading decisions and UI display.
+
+    This is the SINGLE SOURCE OF TRUTH for market open/closed status.
+    Uses pandas_market_calendars for accurate holiday detection.
+    """
+
+    is_open: bool = Field(description="Whether the market is open RIGHT NOW")
+    is_trading_day: bool = Field(description="Whether today is a trading day (not weekend/holiday)")
+    market_open: Optional[str] = Field(
+        default=None, description="ISO datetime when market opens/opened today"
+    )
+    market_close: Optional[str] = Field(
+        default=None, description="ISO datetime when market closes/closed today"
+    )
+    reason: Optional[str] = Field(
+        default=None,
+        description="Reason for closure if closed (e.g., 'Weekend (Saturday)', 'Martin Luther King Jr. Day')",
+    )
+
+
 # --- Common Responses ---
 
 

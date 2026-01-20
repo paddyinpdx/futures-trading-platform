@@ -92,19 +92,23 @@ def check_price_exit(
         if price_profit_target and current_price >= price_profit_target:
             exit_reason = "price_target"
         elif effective_stop and current_price <= effective_stop:
-            # Only trigger stop if trade is actually losing money
-            # This prevents misconfigured stops (e.g., stop above entry for long) from triggering
-            if pnl_pct < 0:
-                exit_reason = "price_breakeven" if breakeven_triggered else "price_stop"
+            # For breakeven stops: exit when price hits breakeven level (lock in gains)
+            # For regular stops: only exit if actually losing money (prevents misconfigured stops)
+            if breakeven_triggered and breakeven_mode == "price_level":
+                exit_reason = "price_breakeven"
+            elif pnl_pct < 0:
+                exit_reason = "price_stop"
     else:
         # BEARISH: profit on price fall, stop on price rise
         if price_profit_target and current_price <= price_profit_target:
             exit_reason = "price_target"
         elif effective_stop and current_price >= effective_stop:
-            # Only trigger stop if trade is actually losing money
-            # This prevents misconfigured stops (e.g., stop below entry for short) from triggering
-            if pnl_pct < 0:
-                exit_reason = "price_breakeven" if breakeven_triggered else "price_stop"
+            # For breakeven stops: exit when price hits breakeven level (lock in gains)
+            # For regular stops: only exit if actually losing money (prevents misconfigured stops)
+            if breakeven_triggered and breakeven_mode == "price_level":
+                exit_reason = "price_breakeven"
+            elif pnl_pct < 0:
+                exit_reason = "price_stop"
 
     # Check % based breakeven stop (only when using price_pct mode)
     if exit_reason is None and breakeven_triggered and breakeven_mode == "price_pct":

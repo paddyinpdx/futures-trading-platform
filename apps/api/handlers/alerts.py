@@ -77,13 +77,13 @@ from core.alert_parser import (
 )
 from utils.broadcaster import (
     broadcast_alert_update,
-    broadcast_conditions_update,
     broadcast_error,
     broadcast_gap_detected,
     broadcast_json,
     broadcast_positions_snapshot,
     broadcast_trade_update,
 )
+from events import MarketConditionsChangedEvent, get_event_bus
 from utils.logger import log_debug, log_error, log_info
 from utils.speech import process_and_broadcast_alert, select_icons, select_voice
 
@@ -218,7 +218,7 @@ async def handle_level_alert(
                 "📊",
             )
 
-            # Broadcast via WebSocket
+            # Publish market conditions event (triggers WebSocket broadcast)
             conditions_data = {
                 "ticker": ticker,
                 "opinion_score": parsed["opinion_score"],
@@ -230,9 +230,15 @@ async def handle_level_alert(
                 "price_structure": parsed.get("price_structure"),
                 "time_multiplier": parsed.get("time_multiplier"),
                 "session_progress": parsed.get("session_progress"),
-                "timestamp": datetime.now(pytz.UTC).isoformat(),
             }
-            asyncio.create_task(broadcast_conditions_update(conditions_data))
+            await get_event_bus().publish(
+                "MarketConditionsChangedEvent",
+                MarketConditionsChangedEvent(
+                    ticker=ticker,
+                    conditions=conditions_data,
+                    timestamp=datetime.now(pytz.UTC),
+                ),
+            )
 
             return {
                 "status": "ok",
@@ -451,6 +457,19 @@ async def handle_trade_alert(
                         "⚠️",
                     )
                     trade_result = {"action": "skipped", "reason": "malformed reversal alert"}
+                elif source.upper() == "MAC":
+                    # MAC alerts (Golden Cross, Death Cross) are trade alerts without confidence scores
+                    # Store as trade alerts, not level alerts, with confidence=0
+                    alert["confidence"] = 0  # MAC alerts are informational, no confidence
+                    alert_id = await trading_engine.store_trade_alert(alert)
+                    trade_result = {
+                        "action": "stored",
+                        "reason": "MAC informational alert (no trade)",
+                    }
+                    log_info(
+                        f"Stored MAC alert: {ticker} {parsed.get('direction')} @ {parsed.get('price')}",
+                        "📊",
+                    )
                 else:
                     # Store informational alert to level_alerts
                     # Extract level name from message (e.g., "Golden Cross", "Death Cross", "Settlement", etc.)

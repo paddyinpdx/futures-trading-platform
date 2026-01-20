@@ -79,7 +79,13 @@ export function useWebSocket() {
         await audioService.play(message.audio, message.text)
       },
 
-      positions_snapshot: (data) => {
+      // Price Events
+      PriceUpdatedEvent: (data) => {
+        updatePrice(data.ticker, data.price)
+      },
+
+      // Position Events
+      PositionsSnapshotEvent: (data) => {
         // Update all position data from snapshot
         const positionsStore = usePositionsStore.getState()
         if (data.open_positions) {
@@ -104,34 +110,92 @@ export function useWebSocket() {
         }
       },
 
-      trade_update: (data) => {
-        console.log('[App] Trade update:', data)
-        // Trade updates now include full snapshot, no need to fetch
+      // Trade Lifecycle Events
+      TradePendingEvent: (data) => {
+        console.log('[App] Trade pending:', data)
+        // Positions snapshot will be sent separately
       },
 
-      position_update: (data) => {
-        console.log('[App] Position update:', data.id, data.pnl_pct)
-        // Update individual position in store
-        updatePosition(data.id, {
-          current_option_price: data.current_option_price,
-          pnl_pct: data.pnl_pct,
-          pnl_dollars: data.pnl_dollars,
-          peak_pnl_pct: data.peak_pnl_pct,
-          max_drawdown_pct: data.max_drawdown_pct,
-          price_updated_at: data.price_updated_at,
+      TradeTriggeredEvent: (data) => {
+        console.log('[App] Trade triggered:', data)
+        // Positions snapshot will be sent separately
+      },
+
+      TradeOpenedEvent: (data) => {
+        console.log('[App] Trade opened:', data)
+        // Positions snapshot will be sent separately
+      },
+
+      TradeClosedEvent: (data) => {
+        console.log('[App] Trade closed:', data)
+        // Positions snapshot will be sent separately
+      },
+
+      TradeSettingsChangedEvent: (data) => {
+        console.log('[App] Trade updated:', data)
+        // For individual position updates
+        if (data.id) {
+          updatePosition(data.id, data)
+        }
+      },
+
+      // Alert Events
+      TradeAlertQualifiedEvent: (data) => {
+        console.log('[App] Trade alert qualified:', data.message)
+        addAlert({
+          id: data.alert_id,
+          ticker: data.ticker,
+          source: data.source,
+          message: data.message,
+          direction: data.direction || 'bullish',
+          confidence: data.qualified_confidence,
+          price: data.price,
+          alert_type: 'trade_alert',
+          icons: data.icons,
+          timestamp: data.timestamp,
+          raw_score: data.raw_confidence,
+          qualified_score: data.qualified_confidence,
+          qualification_details: data.qualification_details,
+          has_trade: data.trade_opened,
         })
       },
 
-      price_update: (data) => {
-        updatePrice(data.ticker, data.price)
+      TradeAlertDisqualifiedEvent: (data) => {
+        console.log('[App] Trade alert disqualified:', data.message, '-', data.disqualification_reason)
+        addAlert({
+          id: data.alert_id,
+          ticker: data.ticker,
+          source: data.source,
+          message: data.message,
+          direction: data.direction || 'bullish',
+          confidence: data.qualified_confidence,
+          price: data.price,
+          alert_type: 'trade_alert',
+          icons: data.icons,
+          timestamp: data.timestamp,
+          raw_score: data.raw_confidence,
+          qualified_score: data.qualified_confidence,
+          qualification_details: data.qualification_details,
+          has_trade: false,
+        })
       },
 
-      alert: (data) => {
-        console.log('[App] Alert received:', data.message)
-        addAlert(data)
+      // Market Events
+      MarketConditionsChangedEvent: (data) => {
+        console.log('[App] Market conditions changed:', data)
+        // TODO: Update conditions store if needed
       },
 
-      error: (data) => {
+      GapDetectedEvent: (data) => {
+        console.log('[App] Gap detected:', data)
+        // Add new gap to store
+        const currentGaps = useSystemStore.getState().gaps
+        const newGaps = [data, ...currentGaps.filter(g => g.ticker !== data.ticker)]
+        useSystemStore.getState().setGaps(newGaps)
+      },
+
+      // Error Events
+      ErrorRaisedEvent: (data) => {
         console.error('[App] Server error:', data.message)
         addError({
           message: data.message,
@@ -139,7 +203,8 @@ export function useWebSocket() {
         })
       },
 
-      trade_confirmation_required: (data) => {
+      // Confirmation Events
+      TradeConfirmationRequiredEvent: (data) => {
         console.log('[App] Trade confirmation required:', data)
         setPendingTrade({
           alert_id: data.alert_id,
@@ -148,14 +213,6 @@ export function useWebSocket() {
           qualification_tags: data.qualification_tags,
           reason: data.reason,
         })
-      },
-
-      gap_detected: (data) => {
-        console.log('[App] Gap detected:', data)
-        // Add new gap to store
-        const currentGaps = useSystemStore.getState().gaps
-        const newGaps = [data, ...currentGaps.filter(g => g.ticker !== data.ticker)]
-        useSystemStore.getState().setGaps(newGaps)
       },
     })
 

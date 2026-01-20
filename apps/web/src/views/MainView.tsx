@@ -30,46 +30,17 @@ function formatDateForTitle(dateStr: string): string {
   return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
-// Check if market is open (9:30 AM - 4:00 PM ET)
-function isMarketOpen(): boolean {
-  const now = new Date()
-
-  // Get ET time components using formatToParts
-  const formatter = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/New_York',
-    hour: 'numeric',
-    minute: 'numeric',
-    weekday: 'short',
-    hour12: false
-  })
-
-  const parts = formatter.formatToParts(now)
-  const weekday = parts.find(p => p.type === 'weekday')?.value
-  const hour = parseInt(parts.find(p => p.type === 'hour')?.value || '0')
-  const minute = parseInt(parts.find(p => p.type === 'minute')?.value || '0')
-
-  // Weekend check
-  if (weekday === 'Sat' || weekday === 'Sun') return false
-
-  // Market hours: 9:30 AM - 4:00 PM ET
-  const currentMinutes = hour * 60 + minute
-  const marketOpen = 9 * 60 + 30  // 9:30 AM
-  const marketClose = 16 * 60      // 4:00 PM
-
-  return currentMinutes >= marketOpen && currentMinutes < marketClose
-}
-
 export function MainView() {
-  const { activeTab, setActiveTab, activeProfileName, hasRestrictions, setActiveProfile, globalDate, isHistoricalMode } = useSystemStore()
+  const { activeTab, setActiveTab, activeProfileName, hasRestrictions, setActiveProfile, globalDate, isHistoricalMode, fetchMarketStatus, isMarketOpen } = useSystemStore()
   const { summary } = usePositionsStore()
   const { getTodayAlertsCount } = useAlertsStore()
   const [showManualTrade, setShowManualTrade] = useState(false)
   const [editingOrder, setEditingOrder] = useState<any>(null)
-  const [marketOpen, setMarketOpen] = useState(isMarketOpen())
 
   const todayAlertsCount = getTodayAlertsCount()
   const dateTitle = formatDateForTitle(globalDate)
   const isHistorical = isHistoricalMode()
+  const marketOpen = isMarketOpen()
 
   // Can only open positions when market is open AND viewing live (today)
   const canOpenPosition = marketOpen && !isHistorical
@@ -85,14 +56,12 @@ export function MainView() {
     })
   }, [setActiveProfile])
 
-  // Update market status every minute
+  // Fetch market status on mount and poll every minute
   useEffect(() => {
-    const interval = setInterval(() => {
-      setMarketOpen(isMarketOpen())
-    }, 60000) // Check every minute
-
+    fetchMarketStatus()
+    const interval = setInterval(fetchMarketStatus, 60000) // Poll every minute
     return () => clearInterval(interval)
-  }, [])
+  }, [fetchMarketStatus])
 
   const handleEditPendingOrder = (order: any) => {
     setEditingOrder({

@@ -1,4 +1,4 @@
-import type { Position, PositionsPnL, Trade, Alert, Level, Condition, SystemStatus, TradingProfile, TradingProfileCreate, TradingProfileUpdate, TradingProfileDuplicate, BacktestRun, BacktestRunListResponse, BacktestRequest, PreflightResponse } from './types'
+import type { Position, PositionsPnL, Trade, Alert, Level, Condition, SystemStatus, MarketStatus, TradingProfile, TradingProfileCreate, TradingProfileUpdate, TradingProfileDuplicate, BacktestRun, BacktestRunListResponse, BacktestRequest, DataAvailabilityResponse } from './types'
 import { toast } from 'sonner'
 
 class KeryxAPI {
@@ -44,6 +44,16 @@ class KeryxAPI {
   // Health Status
   async getStatus(): Promise<SystemStatus> {
     return this.request('/health')
+  }
+
+  // Market Status - SINGLE SOURCE OF TRUTH for market open/closed
+  async getMarketStatus(ticker: string = 'SPX'): Promise<MarketStatus> {
+    return this.request(`/trades/market-status?ticker=${ticker}`)
+  }
+
+  // Check if a specific date is a trading day
+  async isDateTradingDay(date: string, ticker: string = 'SPX'): Promise<{ is_closed: boolean; is_trading_day: boolean; reason: string | null }> {
+    return this.request(`/trades/market-status?date=${date}&ticker=${ticker}`)
   }
 
 
@@ -330,11 +340,37 @@ class KeryxAPI {
     return this.request(`/backtest/check-missing-data?start_date=${startDate}&end_date=${endDate}&ticker=${ticker}`)
   }
 
-  async preflightCheck(date: string, endDate?: string, ticker?: string): Promise<PreflightResponse> {
-    const params = new URLSearchParams({ date })
+  /**
+   * Full data availability check with ThetaData backfill.
+   * This runs the same check as the backtest itself, including attempting
+   * to backfill missing price data from ThetaData.
+   */
+  async checkDataAvailability(date: string, profileName: string, endDate?: string): Promise<DataAvailabilityResponse> {
+    const params = new URLSearchParams({ date, profile_name: profileName })
     if (endDate) params.append('end_date', endDate)
-    if (ticker) params.append('ticker', ticker)
-    return this.request(`/backtest/preflight?${params}`)
+    return this.request(`/backtest/check-data?${params}`)
+  }
+
+  /**
+   * Get the most recent trading day (excludes weekends and market holidays).
+   * Use this to set smart defaults in date pickers.
+   */
+  async getMostRecentTradingDay(ticker = 'SPX'): Promise<{
+    date: string
+    today_is_trading_day: boolean
+    today_closed_reason: string | null
+  }> {
+    return this.request(`/backtest/most-recent-trading-day?ticker=${ticker}`)
+  }
+
+  /**
+   * Check if the market is closed on a specific date.
+   */
+  async checkMarketClosed(date: string): Promise<{
+    is_closed: boolean
+    reason: string | null
+  }> {
+    return this.request(`/trades/market-status?date=${date}`)
   }
 
   async submitManualAlert(params: {

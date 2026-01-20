@@ -4,11 +4,12 @@ Trading Router
 Handles trade CRUD operations, pending orders, and trade parameter updates.
 """
 
-import asyncio
 from datetime import datetime
 from decimal import Decimal
 from typing import Optional
 from uuid import UUID
+
+import pytz
 
 from fastapi import APIRouter, Depends
 
@@ -34,14 +35,24 @@ from schemas.trading import (
     ProfitTargetUpdate,
     StopLossUpdate,
 )
-from utils.broadcaster import broadcast_positions_snapshot, broadcast_trade_update
-from utils.instruments import is_market_hours_for_ticker, normalize_ticker
+from events import (
+    TradeClosedEvent,
+    TradeOpenedEvent,
+    TradePendingEvent,
+    TradeSettingsChangedEvent,
+    get_event_bus,
+)
+from utils.instruments import (
+    get_market_status,
+    is_market_closed,
+    is_market_hours_for_ticker,
+    normalize_ticker,
+)
 from utils.dependencies import (
     get_db,
     get_price_cache,
     get_repositories,
     get_trading_engine,
-    get_tts,
 )
 from utils.exceptions import (
     AlertNotFoundError,
@@ -54,11 +65,56 @@ from utils.exceptions import (
 )
 from utils.logger import log_error, log_info
 from utils.prices import get_ticker_price
-from utils.speech import process_and_broadcast_alert, select_icons, select_voice
 from utils.transformers import transform_open_trade, transform_pending_trade
 from utils.validation import parse_uuid, safe_float
 
 router = APIRouter(prefix="/trades", tags=["Trades"])
+
+
+@router.get("/market-status")
+async def check_market_status(date: Optional[str] = None, ticker: str = "SPX"):
+    """
+    Get market status - either current status or for a specific date.
+
+    This is the SINGLE SOURCE OF TRUTH for market open/closed status.
+    Frontend should use this instead of local isMarketOpen() functions.
+
+    Args:
+        date: Optional date string in YYYY-MM-DD format. If not provided, returns current status.
+        ticker: Symbol to check (default SPX). Affects holiday calendar (NYSE vs CME).
+
+    Returns:
+        Without date param (current status):
+            is_open: True if market is open RIGHT NOW
+            is_trading_day: True if today is a trading day
+            market_open: ISO datetime when market opens/opened today
+            market_close: ISO datetime when market closes/closed today
+            reason: Reason for closure if closed (e.g., "Weekend", "Martin Luther King Jr. Day")
+
+        With date param (date check):
+            is_closed: True if market is closed on that date
+            is_trading_day: True if that date is a trading day
+            reason: Reason for closure if closed
+    """
+    if date is None:
+        # Return current market status
+        return get_market_status(ticker)
+
+    # Check specific date (legacy behavior)
+    from datetime import datetime as dt
+
+    try:
+        check_date = dt.strptime(date, "%Y-%m-%d").date()
+    except ValueError:
+        return {
+            "is_closed": False,
+            "is_trading_day": True,
+            "reason": None,
+            "error": "Invalid date format",
+        }
+
+    is_closed, reason = is_market_closed(check_date, ticker)
+    return {"is_closed": is_closed, "is_trading_day": not is_closed, "reason": reason}
 
 
 # --- Trade-specific helpers ---
@@ -134,7 +190,12 @@ async def update_trade_stop_loss(
     trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
 
     updated = await repos.trades.update_trade_stop_loss(trade_uuid, body.stop_loss_pct)
-    await broadcast_trade_update(updated)
+
+    # Publish trade update event (triggers WebSocket broadcast)
+    await get_event_bus().publish(
+        "TradeSettingsChangedEvent",
+        TradeSettingsChangedEvent(trade=dict(updated), timestamp=datetime.now(pytz.UTC)),
+    )
 
     log_info(f"Trade {trade_id} stop loss changed to {body.stop_loss_pct}%")
     return {
@@ -154,7 +215,12 @@ async def update_trade_profit_target(
     trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
 
     updated = await repos.trades.update_trade_profit_target(trade_uuid, body.profit_target_pct)
-    await broadcast_trade_update(updated)
+
+    # Publish trade update event (triggers WebSocket broadcast)
+    await get_event_bus().publish(
+        "TradeSettingsChangedEvent",
+        TradeSettingsChangedEvent(trade=dict(updated), timestamp=datetime.now(pytz.UTC)),
+    )
 
     log_info(f"Trade {trade_id} profit target changed to {body.profit_target_pct}%")
     return {
@@ -176,7 +242,12 @@ async def update_trade_price_profit_target(
     updated = await repos.trades.update_trade_price_profit_target(
         trade_uuid, body.price_profit_target
     )
-    await broadcast_trade_update(updated)
+
+    # Publish trade update event (triggers WebSocket broadcast)
+    await get_event_bus().publish(
+        "TradeSettingsChangedEvent",
+        TradeSettingsChangedEvent(trade=dict(updated), timestamp=datetime.now(pytz.UTC)),
+    )
 
     log_info(f"Trade {trade_id} price profit target set to {body.price_profit_target}")
     return {
@@ -196,7 +267,12 @@ async def update_trade_price_stop_loss(
     trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
 
     updated = await repos.trades.update_trade_price_stop_loss(trade_uuid, body.price_stop_loss)
-    await broadcast_trade_update(updated)
+
+    # Publish trade update event (triggers WebSocket broadcast)
+    await get_event_bus().publish(
+        "TradeSettingsChangedEvent",
+        TradeSettingsChangedEvent(trade=dict(updated), timestamp=datetime.now(pytz.UTC)),
+    )
 
     log_info(f"Trade {trade_id} price stop loss set to {body.price_stop_loss}")
     return {
@@ -214,8 +290,6 @@ async def update_trade_price_stop_loss(
 async def update_pending_trade(
     trade_id: str,
     body: PendingTradeUpdate,
-    db=Depends(get_db),
-    engine=Depends(get_trading_engine),
     repos: Repositories = Depends(get_repositories),
 ):
     """Update a pending limit order."""
@@ -249,8 +323,11 @@ async def update_pending_trade(
 
     log_info(f"Updated pending order: limit=${float(updated_trade['limit_price']):.2f}")
 
-    # Broadcast positions update
-    await broadcast_positions_snapshot(db, engine)
+    # Publish pending trade update event (triggers positions broadcast)
+    await get_event_bus().publish(
+        "TradePendingEvent",
+        TradePendingEvent(trade=dict(updated_trade), timestamp=datetime.now(pytz.UTC)),
+    )
 
     return {"status": "ok", "trade": dict(updated_trade)}
 
@@ -259,7 +336,6 @@ async def update_pending_trade(
 async def open_trade_from_alert(
     alert_id: str,
     engine=Depends(get_trading_engine),
-    tts=Depends(get_tts),
     repos: Repositories = Depends(get_repositories),
 ) -> FromAlertTradeResponse:
     """
@@ -296,10 +372,11 @@ async def open_trade_from_alert(
             },
         )
 
-        # Announce via TTS
-        msg = await engine.format_trade_open_for_tts(trade)
-        voice = select_voice(msg)
-        asyncio.create_task(process_and_broadcast_alert(tts, msg, voice, "🎯"))
+        # Publish trade opened event (triggers broadcast + TTS)
+        await get_event_bus().publish(
+            "TradeOpenedEvent",
+            TradeOpenedEvent(trade=dict(trade), timestamp=datetime.now(pytz.UTC)),
+        )
 
         return {
             "status": "opened",
@@ -316,9 +393,7 @@ async def open_trade_from_alert(
 @router.post("/manual", response_model=PendingTradeResponse | ManualTradeOpenedResponse)
 async def open_manual_trade(
     body: ManualTradeRequest,
-    db=Depends(get_db),
     engine=Depends(get_trading_engine),
-    tts=Depends(get_tts),
     price_cache=Depends(get_price_cache),
 ) -> PendingTradeResponse | ManualTradeOpenedResponse:
     """
@@ -395,14 +470,11 @@ async def open_manual_trade(
             price_breakeven=body.price_breakeven,
         )
 
-        # Broadcast positions update so frontend shows the new pending order
-        await broadcast_positions_snapshot(db, engine)
-
-        # Announce pending order
-        direction_label = body.direction  # Already "long" or "short"
-        msg = f"Pending {body.ticker} {direction_label} order at {body.price:.2f}. Current {current_price:.2f}."
-        voice = select_voice(msg)
-        asyncio.create_task(process_and_broadcast_alert(tts, msg, voice, "⏳"))
+        # Publish pending order event (triggers positions broadcast + TTS)
+        await get_event_bus().publish(
+            "TradePendingEvent",
+            TradePendingEvent(trade=dict(pending_trade), timestamp=datetime.now(pytz.UTC)),
+        )
 
         return {
             "status": "pending",
@@ -411,7 +483,7 @@ async def open_manual_trade(
             "limit_price": body.price,
             "current_price": current_price,
             "ticker": body.ticker,
-            "message": f"Pending {body.ticker} {direction_label} order created at ${body.price}",
+            "message": f"Pending {body.ticker} {body.direction} order created at ${body.price}",
         }
 
     # Open the trade immediately (market order)
@@ -440,10 +512,11 @@ async def open_manual_trade(
         log_error(f"Failed to open manual trade: {e}")
         raise ServiceUnavailableError(f"Failed to open trade: {e}", code="TRADE_OPEN_FAILED")
 
-    # Announce via TTS
-    msg = await engine.format_trade_open_for_tts(trade)
-    voice = select_voice(msg)
-    asyncio.create_task(process_and_broadcast_alert(tts, msg, voice, "🎯"))
+    # Publish trade opened event (triggers broadcast + TTS)
+    await get_event_bus().publish(
+        "TradeOpenedEvent",
+        TradeOpenedEvent(trade=dict(trade), timestamp=datetime.now(pytz.UTC)),
+    )
 
     return {
         "status": "opened",
@@ -461,9 +534,7 @@ async def open_manual_trade(
 @router.post("/confirm", response_model=ConfirmTradeResponse)
 async def confirm_trade(
     body: ConfirmTradeRequest,
-    db=Depends(get_db),
     engine=Depends(get_trading_engine),
-    tts=Depends(get_tts),
     repos: Repositories = Depends(get_repositories),
 ):
     """
@@ -500,13 +571,11 @@ async def confirm_trade(
             qualification_tags=body.qualification_tags,
         )
 
-        await broadcast_trade_update(trade)
-        await broadcast_positions_snapshot(db, engine)
-
-        # Announce via TTS
-        msg = await engine.format_trade_open_for_tts(trade)
-        voice = select_voice(msg)
-        asyncio.create_task(process_and_broadcast_alert(tts, msg, voice, "🎯"))
+        # Publish trade opened event (triggers broadcast + TTS)
+        await get_event_bus().publish(
+            "TradeOpenedEvent",
+            TradeOpenedEvent(trade=dict(trade), timestamp=datetime.now(pytz.UTC)),
+        )
 
         log_info(f"Trade confirmed and opened: {trade['id']}")
 
@@ -523,7 +592,6 @@ async def close_trade_manually(
     trade_id: str,
     db=Depends(get_db),
     engine=Depends(get_trading_engine),
-    tts=Depends(get_tts),
     repos: Repositories = Depends(get_repositories),
 ):
     """Manually close an open trade."""
@@ -540,13 +608,15 @@ async def close_trade_manually(
     # Close the trade
     closed = await engine.close_trade(trade_uuid, current_price, "manual")
 
-    await broadcast_trade_update(closed)
-    await broadcast_positions_snapshot(db, engine)
-
-    # Announce via TTS
-    msg = engine.format_trade_close_for_tts(closed)
-    voice = select_voice(msg)
-    asyncio.create_task(process_and_broadcast_alert(tts, msg, voice, select_icons(msg)))
+    # Publish trade closed event (triggers broadcast + TTS)
+    await get_event_bus().publish(
+        "TradeClosedEvent",
+        TradeClosedEvent(
+            trade=dict(closed),
+            exit_reason="manual",
+            timestamp=datetime.now(pytz.UTC),
+        ),
+    )
 
     return {
         "status": "closed",
@@ -559,9 +629,7 @@ async def close_trade_manually(
 
 
 @router.post("/close-all", response_model=CloseAllResponse)
-async def close_all_trades_manually(
-    db=Depends(get_db), engine=Depends(get_trading_engine), tts=Depends(get_tts)
-):
+async def close_all_trades_manually(db=Depends(get_db), engine=Depends(get_trading_engine)):
     """Manually close all open trades."""
     # Get all open trades
     trades = await engine.get_open_trades()
@@ -570,6 +638,7 @@ async def close_all_trades_manually(
         return {"status": "ok", "count": 0, "total_pnl_dollars": 0, "trades": []}
 
     closed_trades = []
+    event_bus = get_event_bus()
 
     for trade in trades:
         # Get current price for this trade's ticker
@@ -583,8 +652,6 @@ async def close_all_trades_manually(
         # Close the trade
         closed = await engine.close_trade(trade["id"], current_price, "manual")
 
-        await broadcast_trade_update(closed)
-
         closed_trades.append(
             {
                 "trade_id": str(trade["id"]),
@@ -594,13 +661,15 @@ async def close_all_trades_manually(
             }
         )
 
-        # Announce via TTS
-        msg = engine.format_trade_close_for_tts(closed)
-        voice = select_voice(msg)
-        asyncio.create_task(process_and_broadcast_alert(tts, msg, voice, select_icons(msg)))
-
-    # Broadcast complete positions snapshot after all trades closed
-    await broadcast_positions_snapshot(db, engine)
+        # Publish trade closed event (triggers broadcast + TTS)
+        await event_bus.publish(
+            "TradeClosedEvent",
+            TradeClosedEvent(
+                trade=dict(closed),
+                exit_reason="manual",
+                timestamp=datetime.now(pytz.UTC),
+            ),
+        )
 
     total_pnl = sum(t["pnl_dollars"] for t in closed_trades)
 

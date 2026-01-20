@@ -503,6 +503,22 @@ async def startup_event():
     await get_db_pool()
     await load_latest_prices_from_db(db_pool, underlying_prices_cache, spx_price_cache)
 
+    # Initialize event bus and register subscribers
+    from events import init_event_bus
+    from subscribers import register_price_subscribers
+
+    event_bus = init_event_bus()
+    event_bus.set_db_pool(db_pool)  # Enable event persistence
+    register_price_subscribers(
+        event_bus=event_bus,
+        get_trading_engine=_get_trading_engine,
+        get_db_pool=_get_db_pool,
+        get_kokoro_tts=_get_kokoro_tts,
+        get_profile_config_service=lambda: app.state.profile_config_service
+        if hasattr(app.state, "profile_config_service")
+        else None,
+    )
+
     # Start schedulers
     def is_price_polling_enabled():
         trading_config = config.get("trading", {})

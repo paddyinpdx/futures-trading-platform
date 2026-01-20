@@ -862,15 +862,20 @@ class TradeManager:
             )
             closed.append(closed_trade)
 
-            # Broadcast trade update for UI (suppressed during backtests at broadcast layer)
-            from utils.broadcaster import broadcast_trade_update
+            # Publish trade closed event (subscriber handles WebSocket + positions snapshot)
+            from datetime import datetime
 
-            await broadcast_trade_update(closed_trade)
+            import pytz
 
-        # Broadcast position snapshot for real-time P&L updates (suppressed during backtests at broadcast layer)
-        from utils.broadcaster import broadcast_positions_snapshot
+            from events import TradeClosedEvent, get_event_bus
 
-        await broadcast_positions_snapshot(self.db, self)
+            trade_event = TradeClosedEvent(
+                trade=closed_trade,
+                exit_reason=decision.reason,
+                timestamp=datetime.now(pytz.UTC),
+                historical_context=historical_context,
+            )
+            await get_event_bus().publish("TradeClosedEvent", trade_event)
 
         return closed
 

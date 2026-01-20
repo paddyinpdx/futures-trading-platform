@@ -36,3 +36,4 @@ pre-commit>=3.6.0
 
 # Market data
 yfinance>=0.2.33
+pandas_market_calendars>=4.0.0

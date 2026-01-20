@@ -118,9 +118,13 @@ class TestPriceProcessorBasics:
         assert result["stored"] is True
 
     @pytest.mark.asyncio
-    @patch("services.price_processor.broadcast_price_update")
-    async def test_broadcasts_to_websocket(self, mock_broadcast, mock_db_pool, prices_cache):
-        """Price updates should be broadcast to WebSocket clients."""
+    @patch("services.price_processor.get_event_bus")
+    async def test_broadcasts_to_websocket(self, mock_get_bus, mock_db_pool, prices_cache):
+        """Price updates should publish events to the event bus."""
+        mock_bus = MagicMock()
+        mock_bus.publish = AsyncMock()
+        mock_get_bus.return_value = mock_bus
+
         result = await process_price_update(
             ticker="MES1",
             price=6000.50,
@@ -130,7 +134,14 @@ class TestPriceProcessorBasics:
         )
 
         assert result["broadcast"] is True
-        mock_broadcast.assert_called_once_with("MES1", 6000.50)
+        mock_bus.publish.assert_called_once()
+        # Verify the event type and data
+        call_args = mock_bus.publish.call_args
+        assert call_args[0][0] == "PriceUpdatedEvent"
+        event = call_args[0][1]
+        assert event.ticker == "MES1"
+        assert event.price == 6000.50
+        assert event.source == "SCHWAB"
 
     @pytest.mark.asyncio
     async def test_stores_timeframe_when_provided(self, mock_db_pool, prices_cache):
@@ -348,12 +359,14 @@ class TestPriceProcessorErrorHandling:
         assert result["cached"] is True
 
     @pytest.mark.asyncio
-    @patch("services.price_processor.broadcast_price_update")
+    @patch("services.price_processor.get_event_bus")
     async def test_handles_broadcast_error_gracefully(
-        self, mock_broadcast, mock_db_pool, prices_cache
+        self, mock_get_bus, mock_db_pool, prices_cache
     ):
-        """Broadcast errors should not crash the processor."""
-        mock_broadcast.side_effect = Exception("WebSocket error")
+        """Event publishing errors should not crash the processor."""
+        mock_bus = MagicMock()
+        mock_bus.publish = AsyncMock(side_effect=Exception("Event bus error"))
+        mock_get_bus.return_value = mock_bus
 
         result = await process_price_update(
             ticker="MES1",
@@ -363,7 +376,7 @@ class TestPriceProcessorErrorHandling:
             underlying_prices_cache=prices_cache,
         )
 
-        # Should still store even if broadcast fails
+        # Should still store even if event publishing fails
         assert result["broadcast"] is False
         assert result["stored"] is True
 
