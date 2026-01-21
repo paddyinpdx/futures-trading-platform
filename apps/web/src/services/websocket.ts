@@ -1,35 +1,39 @@
-export interface WebSocketMessage {
-  type: 'positions_snapshot' | 'trade_update' | 'position_update' | 'price_update' | 'alert' | 'error'
-  data: any
-}
+/**
+ * WebSocket Service
+ *
+ * Manages WebSocket connection to the backend for real-time updates.
+ * Event types and shapes are defined in @/types/events.ts
+ *
+ * Connection URL: ws://localhost:8000/ws (production) or ws://localhost:8100/ws (test)
+ *
+ * Features:
+ * - Automatic reconnection with exponential backoff (1s → 30s max)
+ * - Binary audio message support (TTS)
+ * - JSON message routing to typed handlers
+ *
+ * @see {@link @/types/events.ts} for event type definitions
+ */
+import type { WebSocketMessage, WebSocketMessageHandlers, AudioMessage } from '@/types/events'
 
-export interface AudioMessage {
-  text: string
-  audio: ArrayBuffer
-}
-
-export interface MessageHandlers {
-  positions_snapshot?: (data: any) => void
-  trade_update?: (data: any) => void
-  position_update?: (data: any) => void
-  price_update?: (data: any) => void
-  alert?: (data: any) => void
-  error?: (data: any) => void
-  onAudio?: (message: AudioMessage) => void
-  onConnect?: () => void
-  onDisconnect?: () => void
-  onError?: (error: Event) => void
-}
+// Re-export types for consumers
+export type { WebSocketMessage, WebSocketMessageHandlers as MessageHandlers, AudioMessage }
 
 export class WebSocketService {
   private ws: WebSocket | null = null
   private reconnectAttempts = 0
   private reconnectDelay = 1000
   private maxReconnectDelay = 30000 // Cap at 30 seconds
-  private handlers: MessageHandlers = {}
+  private handlers: WebSocketMessageHandlers = {}
   private url: string = ''
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null
 
-  connect(url: string, handlers: MessageHandlers) {
+  connect(url: string, handlers: WebSocketMessageHandlers) {
+    // Cancel any pending reconnect from a previous connection
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = null
+    }
+
     this.url = url
     this.handlers = handlers
 
@@ -120,6 +124,13 @@ export class WebSocketService {
   }
 
   private attemptReconnect() {
+    // Don't reconnect if we already have an active/connecting WebSocket
+    // This prevents duplicate connections from stale onclose events
+    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+      console.log('[WS] Skipping reconnect - already connected/connecting')
+      return
+    }
+
     // Calculate delay with exponential backoff, capped at maxReconnectDelay
     const delay = Math.min(
       this.reconnectDelay * Math.pow(2, this.reconnectAttempts),
@@ -128,13 +139,25 @@ export class WebSocketService {
 
     console.log(`[WS] Reconnecting in ${delay}ms... (attempt ${this.reconnectAttempts + 1})`)
 
-    setTimeout(() => {
+    // Store timer so it can be cancelled if connect() is called again
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null
+      // Double-check we still need to reconnect
+      if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+        console.log('[WS] Skipping reconnect - already connected/connecting')
+        return
+      }
       this.reconnectAttempts++
       this.connect(this.url, this.handlers)
     }, delay)
   }
 
   disconnect() {
+    // Cancel any pending reconnect
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = null
+    }
     if (this.ws) {
       this.ws.close()
       this.ws = null

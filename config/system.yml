@@ -3,7 +3,6 @@
 # This file contains SYSTEM-LEVEL settings that rarely change:
 # - Schwab API integration (accounts, ticker mappings)
 # - Market timing (hours, timezone)
-# - Price polling intervals
 # - TTS announcements
 #
 # TRADING CONFIGURATION (what/how to trade) is in Trading Profiles:
@@ -49,24 +48,6 @@ trading:
       symbol: "SPY"  # Schwab uses SPY symbol
       strike_width: 1
       option_prefix: "SPY"
-
-  # Price polling configuration
-  # Single source of truth for price fetching interval.
-  # Trade monitoring is triggered automatically when price arrives.
-  # Polls Schwab API for underlying prices (MES, MNQ, SPX)
-  price_polling:
-    enabled: true
-    interval_seconds: 5
-    tickers:
-      - MES1
-      - MNQ1
-      - SPX
-
-  allowed_tickers:
-    - "MES1"
-    - "ES1"
-    - "SPX"
-    - "SPY"
 
   trades_require_approval:
     always: false # overrides all other sibling settings

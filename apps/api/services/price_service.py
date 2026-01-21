@@ -1,13 +1,18 @@
 """
 Unified Price Service - Single source of truth for all price operations.
 
-Fetches prices every 5 seconds with fallback chain:
-Memory cache → DB → Schwab API → graceful failure
+Two modes of operation:
+1. start_polling(): Always fetches fresh from Schwab every 5 seconds (no cache/DB fallback)
+2. get_price(): Uses fallback chain for one-off lookups (cache → DB → Schwab)
+
+The polling loop intentionally bypasses the cache because we want fresh live data
+every 5 seconds. The fallback chain is only useful for one-off lookups where
+hitting Schwab unnecessarily would be wasteful.
 
 IMPORTANT: ThetaData is for HISTORICAL data only (past dates). It never has
 today's prices. Do not use ThetaData as a fallback for live/intraday prices.
 
-When price arrives, triggers downstream events:
+When a price update arrives (from polling or webhook), triggers downstream events:
 - Store to database
 - Update in-memory cache
 - Broadcast to WebSocket clients
@@ -16,18 +21,23 @@ When price arrives, triggers downstream events:
 This service provides identical behavior for live trading and backtesting.
 """
 
-from datetime import date, datetime
-from typing import Any, Callable, Dict, List, Optional
+import asyncio
+from datetime import date
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import pytz
 
+from utils.instruments import is_market_hours_for_ticker
 from utils.logger import log_debug, log_error, log_info, log_warning
 
-# Single source of truth for price polling interval (5 seconds)
-PRICE_INTERVAL_SECONDS = 5
+# Polling interval in seconds
+PRICE_POLLING_INTERVAL_SECONDS = 5
 
-# Cache staleness threshold (prices older than this are considered stale)
-PRICE_CACHE_TTL_SECONDS = 10
+# Tickers to poll for prices
+PRICE_POLLING_TICKERS = ["MES1", "MNQ1", "SPX", "SPY", "QQQ"]
+
+# Legacy alias for backwards compatibility
+PRICE_INTERVAL_SECONDS = PRICE_POLLING_INTERVAL_SECONDS
 
 
 class PriceService:
@@ -44,7 +54,6 @@ class PriceService:
         self,
         get_db_pool: Callable,
         get_schwab_client: Callable = None,
-        underlying_prices_cache: Dict[str, dict] = None,
         get_trading_engine: Callable = None,
         get_kokoro_tts: Callable = None,
     ):
@@ -54,15 +63,79 @@ class PriceService:
         Args:
             get_db_pool: Function that returns database connection pool
             get_schwab_client: Function that returns Schwab client (optional)
-            underlying_prices_cache: In-memory cache dict (optional)
             get_trading_engine: Function that returns trading engine (optional)
             get_kokoro_tts: Function that returns TTS instance (optional)
         """
         self.get_db_pool = get_db_pool
         self.get_schwab_client = get_schwab_client
-        self.underlying_prices_cache = underlying_prices_cache or {}
         self.get_trading_engine = get_trading_engine
         self.get_kokoro_tts = get_kokoro_tts
+        self._polling_task: Optional[asyncio.Task] = None
+
+    async def start_polling(self) -> None:
+        """
+        Start the price polling loop.
+
+        Polls PRICE_POLLING_TICKERS every PRICE_POLLING_INTERVAL_SECONDS during market hours.
+        Always fetches fresh prices from Schwab - no cache/DB fallback (we want live data).
+        Stores to DB, broadcasts to WebSocket, triggers trade monitoring.
+        """
+        log_info(
+            f"Price polling started (interval={PRICE_POLLING_INTERVAL_SECONDS}s, "
+            f"tickers={PRICE_POLLING_TICKERS})"
+        )
+
+        first_run = True
+
+        while True:
+            # Sleep first (except on first run to get prices immediately)
+            if not first_run:
+                await asyncio.sleep(PRICE_POLLING_INTERVAL_SECONDS)
+            first_run = False
+
+            for ticker in PRICE_POLLING_TICKERS:
+                try:
+                    # Skip if outside market hours for this ticker
+                    if not is_market_hours_for_ticker(ticker):
+                        continue
+
+                    # Always fetch fresh from Schwab for polling - no cache/DB fallback
+                    # We want live prices every 5 seconds, not stale cached data
+                    price = self._get_schwab_price(ticker)
+
+                    if price is not None:
+                        # Process the price update (store to DB, broadcast, trade monitor)
+                        await self.on_price_update(ticker, price, "SCHWAB")
+                    else:
+                        log_debug(f"No Schwab price available for {ticker}")
+
+                except Exception as e:
+                    log_error(f"Error polling price for {ticker}: {e}")
+
+    async def _fetch_price_with_source(self, ticker: str) -> Tuple[Optional[float], str]:
+        """
+        Fetch price with source tracking (for one-off lookups, not polling).
+
+        Uses DB → Schwab fallback. No in-memory cache check since:
+        1. DB is updated every 5 seconds by polling anyway
+        2. Cache adds complexity without benefit for async code
+
+        Returns:
+            Tuple of (price, source) where source is "DB", "SCHWAB", or "NONE"
+        """
+        # 1. Try database (updated every 5s by polling)
+        price = await self._get_db_price(ticker)
+        if price is not None:
+            return price, "DB"
+
+        # 2. Try Schwab API
+        price = self._get_schwab_price(ticker)
+        if price is not None:
+            return price, "SCHWAB"
+
+        # 3. No price available
+        log_warning(f"No price available for {ticker} from any source")
+        return None, "NONE"
 
     async def get_price(self, ticker: str) -> Optional[float]:
         """
@@ -74,7 +147,8 @@ class PriceService:
         3. Schwab API
         4. None (graceful failure)
 
-        Note: ThetaData is NOT used for live prices - it only has historical data.
+        Note: This method only FETCHES the price. It does NOT store or broadcast.
+        Use start_polling() for the full fetch-store-broadcast cycle.
 
         Args:
             ticker: Ticker symbol (e.g., "SPX", "MES1")
@@ -82,43 +156,16 @@ class PriceService:
         Returns:
             Price as float, or None if unavailable from all sources
         """
-        # 1. Check memory cache (if fresh)
-        price = self._get_cached_price(ticker)
+        price, source = await self._fetch_price_with_source(ticker)
         if price is not None:
-            log_debug(f"Price for {ticker}: ${price:.2f} (cache)")
-            return price
-
-        # 2. Try database
-        price = await self._get_db_price(ticker)
-        if price is not None:
-            log_debug(f"Price for {ticker}: ${price:.2f} (DB)")
-            return price
-
-        # 3. Try Schwab API
-        price = self._get_schwab_price(ticker)
-        if price is not None:
-            log_debug(f"Price for {ticker}: ${price:.2f} (Schwab)")
-            # Store to DB and cache
-            await self.on_price_update(ticker, price, "SCHWAB")
-            return price
-
-        # 4. Try ThetaData (last resort for live data)
-        price = await self._get_thetadata_price(ticker)
-        if price is not None:
-            log_debug(f"Price for {ticker}: ${price:.2f} (ThetaData)")
-            await self.on_price_update(ticker, price, "THETADATA")
-            return price
-
-        # 5. Graceful failure
-        log_warning(f"No price available for {ticker} from any source")
-        return None
+            log_debug(f"Price for {ticker}: ${price:.2f} ({source})")
+        return price
 
     async def on_price_update(
         self,
         ticker: str,
         price: float,
         source: str,
-        timeframe: Optional[str] = None,
         trigger_trade_monitoring: bool = True,
     ) -> dict:
         """
@@ -126,22 +173,18 @@ class PriceService:
 
         This is the single entry point for all price updates. It handles:
         1. Store to database
-        2. Update in-memory cache
-        3. Broadcast to WebSocket clients
-        4. Trigger trade monitoring (if enabled)
+        2. Broadcast to WebSocket clients
+        3. Trigger trade monitoring (if enabled)
 
         Args:
             ticker: Ticker symbol
             price: Current price
             source: Price source (e.g., "SCHWAB", "THETADATA")
-            timeframe: Optional timeframe (e.g., "1m", "5m")
             trigger_trade_monitoring: Whether to check trades (default True)
 
         Returns:
             Dict with processing results
         """
-        # Delegate to existing price_processor for now
-        # This keeps the downstream logic intact while we consolidate
         from services.price_processor import process_price_update
 
         db_pool = self.get_db_pool() if self.get_db_pool else None
@@ -157,10 +200,8 @@ class PriceService:
             price=price,
             source=source,
             db_pool=db_pool,
-            underlying_prices_cache=self.underlying_prices_cache,
             trading_engine=trading_engine,
             kokoro_tts=kokoro_tts,
-            timeframe=timeframe,
         )
 
     async def get_historical_prices(
@@ -207,27 +248,8 @@ class PriceService:
         return []
 
     # =========================================================================
-    # Private methods - Fallback chain implementations
+    # Private methods - Price lookup implementations
     # =========================================================================
-
-    def _get_cached_price(self, ticker: str) -> Optional[float]:
-        """Get price from memory cache if fresh."""
-        if ticker not in self.underlying_prices_cache:
-            return None
-
-        cache_entry = self.underlying_prices_cache[ticker]
-        price = cache_entry.get("price")
-        last_update = cache_entry.get("last_update")
-
-        if price is None or last_update is None:
-            return None
-
-        # Check if cache is stale
-        age = (datetime.now(pytz.UTC) - last_update).total_seconds()
-        if age > PRICE_CACHE_TTL_SECONDS:
-            return None
-
-        return price
 
     async def _get_db_price(self, ticker: str) -> Optional[float]:
         """Get most recent price from database."""
@@ -292,11 +314,6 @@ class PriceService:
 
     def _get_schwab_symbol(self, ticker: str) -> Optional[str]:
         """Map internal ticker to Schwab symbol."""
-        # Check cache for mapping
-        if ticker in self.underlying_prices_cache:
-            return self.underlying_prices_cache[ticker].get("schwab_symbol")
-
-        # Standard mappings
         mappings = {
             "SPX": "$SPX",
             "SPY": "SPY",
@@ -403,7 +420,6 @@ def get_price_service() -> Optional[PriceService]:
 def init_price_service(
     get_db_pool: Callable,
     get_schwab_client: Callable = None,
-    underlying_prices_cache: Dict[str, dict] = None,
     get_trading_engine: Callable = None,
     get_kokoro_tts: Callable = None,
 ) -> PriceService:
@@ -413,7 +429,6 @@ def init_price_service(
     Args:
         get_db_pool: Function that returns database connection pool
         get_schwab_client: Function that returns Schwab client
-        underlying_prices_cache: In-memory cache dict
         get_trading_engine: Function that returns trading engine
         get_kokoro_tts: Function that returns TTS instance
 
@@ -424,7 +439,6 @@ def init_price_service(
     _price_service = PriceService(
         get_db_pool=get_db_pool,
         get_schwab_client=get_schwab_client,
-        underlying_prices_cache=underlying_prices_cache,
         get_trading_engine=get_trading_engine,
         get_kokoro_tts=get_kokoro_tts,
     )

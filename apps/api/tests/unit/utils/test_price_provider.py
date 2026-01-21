@@ -2,52 +2,67 @@
 Unit tests for PriceProvider.
 """
 
-from utils.price_provider import CachePriceProvider
+import pytest
+from unittest.mock import AsyncMock
+
+from utils.price_provider import DbPriceProvider
 
 
-class TestCachePriceProvider:
-    """Tests for CachePriceProvider."""
+class TestDbPriceProvider:
+    """Tests for DbPriceProvider."""
 
-    def test_get_price_returns_cached_value(self):
-        """Should return price from cache."""
-        cache = {
-            "SPX": {"price": 6000.50, "last_update": None},
-            "MES1": {"price": 5998.25, "last_update": None},
-        }
-        provider = CachePriceProvider(cache)
+    @pytest.mark.asyncio
+    async def test_get_price_returns_db_value(self):
+        """Should return price from database."""
+        mock_pool = AsyncMock()
+        mock_pool.fetchrow.return_value = {"price": 6000.50}
 
-        assert provider.get_price("SPX") == 6000.50
-        assert provider.get_price("MES1") == 5998.25
+        provider = DbPriceProvider(mock_pool)
+        result = await provider.get_price("SPX")
 
-    def test_get_price_returns_none_for_missing(self):
-        """Should return None for unknown ticker."""
-        cache = {"SPX": {"price": 6000.50, "last_update": None}}
-        provider = CachePriceProvider(cache)
+        assert result == 6000.50
+        mock_pool.fetchrow.assert_called_once()
 
-        assert provider.get_price("UNKNOWN") is None
+    @pytest.mark.asyncio
+    async def test_get_price_returns_none_for_missing(self):
+        """Should return None when DB has no data."""
+        mock_pool = AsyncMock()
+        mock_pool.fetchrow.return_value = None
 
-    def test_get_price_strips_bang(self):
-        """Should handle ticker with trailing !."""
-        cache = {"MES1": {"price": 5998.25, "last_update": None}}
-        provider = CachePriceProvider(cache)
+        provider = DbPriceProvider(mock_pool)
+        result = await provider.get_price("UNKNOWN")
 
-        assert provider.get_price("MES1!") == 5998.25
+        assert result is None
 
-    def test_get_price_returns_none_when_price_is_none(self):
-        """Should return None when cache entry has no price."""
-        cache = {"SPX": {"price": None, "last_update": None}}
-        provider = CachePriceProvider(cache)
+    @pytest.mark.asyncio
+    async def test_get_price_strips_bang(self):
+        """Should normalize ticker by stripping trailing !."""
+        mock_pool = AsyncMock()
+        mock_pool.fetchrow.return_value = {"price": 5998.25}
 
-        assert provider.get_price("SPX") is None
+        provider = DbPriceProvider(mock_pool)
+        await provider.get_price("MES1!")
 
-    def test_get_price_with_ticker_map(self):
-        """Should use ticker map for alias resolution."""
-        cache = {"MES1": {"price": 5998.25, "last_update": None}}
-        ticker_map = {
-            "MES1": "/MESH25",
-            "MES": "/MESH25",  # Alias
-        }
-        provider = CachePriceProvider(cache, ticker_map)
+        # Verify the query used normalized ticker without !
+        call_args = mock_pool.fetchrow.call_args
+        assert "MES1" in str(call_args)
+        assert "MES1!" not in str(call_args)
 
-        # Direct access
-        assert provider.get_price("MES1") == 5998.25
+    @pytest.mark.asyncio
+    async def test_get_price_returns_none_when_no_pool(self):
+        """Should return None when db_pool is None."""
+        provider = DbPriceProvider(None)
+        result = await provider.get_price("SPX")
+
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_get_price_handles_exception(self):
+        """Should return None on DB error."""
+        mock_pool = AsyncMock()
+        mock_pool.fetchrow.side_effect = Exception("DB error")
+
+        provider = DbPriceProvider(mock_pool)
+        result = await provider.get_price("SPX")
+
+        assert result is None

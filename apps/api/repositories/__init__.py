@@ -113,7 +113,7 @@ class Repositories:
 
         This logic is used by:
         - /positions/closed endpoint
-        - broadcast_positions_snapshot WebSocket function
+        - PositionsSnapshotSubscriber (WebSocket broadcasts)
 
         Args:
             today_date: The date to check for backtest runs (date object)

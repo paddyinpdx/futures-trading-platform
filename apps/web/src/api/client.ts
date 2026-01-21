@@ -47,12 +47,12 @@ class KeryxAPI {
   }
 
   // Market Status - SINGLE SOURCE OF TRUTH for market open/closed
-  async getMarketStatus(ticker: string = 'SPX'): Promise<MarketStatus> {
+  async getMarketStatus(ticker: string): Promise<MarketStatus> {
     return this.request(`/trades/market-status?ticker=${ticker}`)
   }
 
   // Check if a specific date is a trading day
-  async isDateTradingDay(date: string, ticker: string = 'SPX'): Promise<{ is_closed: boolean; is_trading_day: boolean; reason: string | null }> {
+  async isDateTradingDay(date: string, ticker: string): Promise<{ is_closed: boolean; is_trading_day: boolean; reason: string | null }> {
     return this.request(`/trades/market-status?date=${date}&ticker=${ticker}`)
   }
 
@@ -293,7 +293,7 @@ class KeryxAPI {
   }
 
   // Levels
-  async getLevels(ticker = 'SPX', date?: string): Promise<Level[]> {
+  async getLevels(ticker: string, date?: string): Promise<Level[]> {
     let path = `/levels/current?ticker=${ticker}`
     if (date) {
       path += `&date=${date}`
@@ -302,7 +302,7 @@ class KeryxAPI {
     return response.items
   }
 
-  async getZones(ticker = 'SPX', startDate?: string, endDate?: string): Promise<Zone[]> {
+  async getZones(ticker: string, startDate?: string, endDate?: string): Promise<Zone[]> {
     let path = `/zones/current?ticker=${ticker}`
     if (startDate) {
       path += `&start_date=${startDate}`
@@ -314,7 +314,7 @@ class KeryxAPI {
     return response.items
   }
 
-  async getConditions(ticker = 'SPX', limit = 100): Promise<Condition[]> {
+  async getConditions(ticker: string, limit = 100): Promise<Condition[]> {
     const response = await this.request<{ items: Condition[], count: number }>(`/conditions/current?ticker=${ticker}&limit=${limit}`)
     return response.items
   }
@@ -336,7 +336,7 @@ class KeryxAPI {
     })
   }
 
-  async checkMissingData(startDate: string, endDate: string, ticker = 'SPX'): Promise<any> {
+  async checkMissingData(startDate: string, endDate: string, ticker: string): Promise<any> {
     return this.request(`/backtest/check-missing-data?start_date=${startDate}&end_date=${endDate}&ticker=${ticker}`)
   }
 
@@ -355,7 +355,7 @@ class KeryxAPI {
    * Get the most recent trading day (excludes weekends and market holidays).
    * Use this to set smart defaults in date pickers.
    */
-  async getMostRecentTradingDay(ticker = 'SPX'): Promise<{
+  async getMostRecentTradingDay(ticker: string): Promise<{
     date: string
     today_is_trading_day: boolean
     today_closed_reason: string | null
@@ -366,11 +366,11 @@ class KeryxAPI {
   /**
    * Check if the market is closed on a specific date.
    */
-  async checkMarketClosed(date: string): Promise<{
+  async checkMarketClosed(date: string, ticker: string): Promise<{
     is_closed: boolean
     reason: string | null
   }> {
-    return this.request(`/trades/market-status?date=${date}`)
+    return this.request(`/trades/market-status?date=${date}&ticker=${ticker}`)
   }
 
   async submitManualAlert(params: {

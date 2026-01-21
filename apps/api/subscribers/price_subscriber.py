@@ -47,6 +47,7 @@ from events import (
 from utils.instruments import is_market_hours_for_ticker
 from utils.logger import log_debug, log_error, log_info
 from utils.speech import process_and_broadcast_alert, select_icons, select_voice
+from utils.transformers import serialize_for_json
 from utils.tts_formatters import format_trade_close_for_tts, format_trade_open_for_tts
 
 
@@ -167,9 +168,9 @@ class PositionsSnapshotSubscriber:
         if db_pool is None:
             return None
 
-        def price_provider(ticker: str):
+        async def price_provider(ticker: str):
             if trading_engine and trading_engine.price_provider:
-                return trading_engine.price_provider.get_price(ticker)
+                return await trading_engine.price_provider.get_price(ticker)
             return None
 
         return PositionsService(
@@ -193,9 +194,8 @@ class PositionsSnapshotSubscriber:
 
             open_trades = await trading_engine.get_open_trades()
 
-            # Only broadcast if this price update is for a ticker with open positions
-            position_tickers = {t.get("ticker") for t in open_trades if t.get("ticker")}
-            if event.ticker not in position_tickers:
+            # Skip if no open positions - nothing to update
+            if not open_trades:
                 return
 
             positions_service = self._get_positions_service()
@@ -236,7 +236,7 @@ class TradePendingSubscriber:
 
         try:
             if not should_suppress_broadcast():
-                await send_to_frontend("TradePendingEvent", event.trade)
+                await send_to_frontend("TradePendingEvent", serialize_for_json(event.trade))
                 await self._broadcast_positions_snapshot()
 
             if kokoro_tts:
@@ -263,9 +263,9 @@ class TradePendingSubscriber:
         if not db_pool or not trading_engine:
             return
 
-        def price_provider(ticker: str):
+        async def price_provider(ticker: str):
             if trading_engine and trading_engine.price_provider:
-                return trading_engine.price_provider.get_price(ticker)
+                return await trading_engine.price_provider.get_price(ticker)
             return None
 
         positions_service = PositionsService(
@@ -300,7 +300,7 @@ class TradeTriggeredSubscriber:
 
         try:
             if not should_suppress_broadcast():
-                await send_to_frontend("TradeTriggeredEvent", event.trade)
+                await send_to_frontend("TradeTriggeredEvent", serialize_for_json(event.trade))
 
             if kokoro_tts and db_pool:
                 msg = await format_trade_open_for_tts(event.trade, db_pool)
@@ -335,7 +335,7 @@ class TradeOpenedSubscriber:
 
         try:
             if not should_suppress_broadcast():
-                await send_to_frontend("TradeOpenedEvent", event.trade)
+                await send_to_frontend("TradeOpenedEvent", serialize_for_json(event.trade))
                 await self._broadcast_positions_snapshot()
 
             if kokoro_tts and db_pool:
@@ -358,9 +358,9 @@ class TradeOpenedSubscriber:
         if not db_pool or not trading_engine:
             return
 
-        def price_provider(ticker: str):
+        async def price_provider(ticker: str):
             if trading_engine and trading_engine.price_provider:
-                return trading_engine.price_provider.get_price(ticker)
+                return await trading_engine.price_provider.get_price(ticker)
             return None
 
         positions_service = PositionsService(
@@ -396,7 +396,7 @@ class TradeClosedSubscriber:
 
         try:
             if not should_suppress_broadcast():
-                await send_to_frontend("TradeClosedEvent", event.trade)
+                await send_to_frontend("TradeClosedEvent", serialize_for_json(event.trade))
                 await self._broadcast_positions_snapshot()
 
             if kokoro_tts:
@@ -420,9 +420,9 @@ class TradeClosedSubscriber:
         if not db_pool or not trading_engine:
             return
 
-        def price_provider(ticker: str):
+        async def price_provider(ticker: str):
             if trading_engine and trading_engine.price_provider:
-                return trading_engine.price_provider.get_price(ticker)
+                return await trading_engine.price_provider.get_price(ticker)
             return None
 
         positions_service = PositionsService(
@@ -443,7 +443,7 @@ class TradeSettingsChangedSubscriber:
         """Handle trade update: broadcast only."""
         try:
             if not should_suppress_broadcast():
-                await send_to_frontend("TradeSettingsChangedEvent", event.trade)
+                await send_to_frontend("TradeSettingsChangedEvent", serialize_for_json(event.trade))
         except Exception as e:
             log_error(f"Error in TradeSettingsChangedSubscriber: {e}")
 

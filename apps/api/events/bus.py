@@ -114,13 +114,18 @@ class EventBus:
             event_type: Event class name (e.g., "PriceUpdatedEvent")
             data: Event instance (e.g., PriceUpdatedEvent(...))
         """
+        from utils.transformers import serialize_for_json
+
         handlers = self._subscribers.get(event_type, [])
 
-        # Format payload for logging and persistence
+        # Format payload for logging and persistence (serialize for JSON)
         if hasattr(data, "__dict__"):
-            payload = {k: v for k, v in data.__dict__.items() if not k.startswith("_")}
+            raw_payload = {k: v for k, v in data.__dict__.items() if not k.startswith("_")}
         else:
-            payload = data
+            raw_payload = data
+
+        # Serialize to JSON-compatible types (UUID, Decimal, datetime -> str/float)
+        payload = serialize_for_json(raw_payload)
 
         # Extract timestamp for persistence (backtesting uses historical time)
         event_timestamp = self._extract_event_timestamp(data)

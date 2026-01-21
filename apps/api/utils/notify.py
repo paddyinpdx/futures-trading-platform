@@ -4,13 +4,12 @@ Use from any component to send TTS notifications.
 All notifications are throttled to prevent spam.
 """
 
-import logging
 import threading
 import time
 
 import requests
 
-logger = logging.getLogger("keryx.notify")
+from utils.logger import log_debug, log_error
 
 WEBHOOK_URL = "http://localhost:8000/tts/announce"  # Use announce endpoint (no database storage)
 
@@ -40,12 +39,12 @@ class _NotificationThrottler:
 
             # Skip if any message too soon
             if time_since_last < self._any_message_cooldown:
-                logger.debug(f"Throttled (too soon): {message[:50]}")
+                log_debug(f"Throttled (too soon): {message[:50]}")
                 return False
 
             # Skip if same message within cooldown
             if message == self._last_message and time_since_last < self._same_message_cooldown:
-                logger.debug(f"Throttled (same): {message[:50]}")
+                log_debug(f"Throttled (same): {message[:50]}")
                 return False
 
             self._last_notify_time = now
@@ -74,4 +73,4 @@ def notify(message: str, voice: str = None):
             payload["voice"] = voice
         requests.post(WEBHOOK_URL, json=payload, timeout=5)
     except Exception as e:
-        logger.error(f"Failed to send notification: {e}")
+        log_error(f"Failed to send notification: {e}")

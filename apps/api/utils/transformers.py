@@ -6,7 +6,48 @@ field handling and null-safe conversions.
 """
 
 import json
+from datetime import date, datetime
+from decimal import Decimal
 from typing import Any, Optional
+from uuid import UUID
+
+
+def serialize_for_json(obj: Any) -> Any:
+    """
+    Recursively convert an object to JSON-serializable types.
+
+    Handles:
+    - UUID -> str
+    - Decimal -> float
+    - datetime/date -> ISO string
+    - dict -> recursively serialize values
+    - list -> recursively serialize items
+    - asyncpg.Record -> dict (then recursively serialize)
+
+    Use this when passing data to EventBus or WebSocket that may contain
+    database types like UUID, Decimal, or datetime.
+    """
+    if obj is None:
+        return None
+    if isinstance(obj, (str, int, float, bool)):
+        return obj
+    if isinstance(obj, UUID):
+        return str(obj)
+    if isinstance(obj, Decimal):
+        return float(obj)
+    if isinstance(obj, datetime):
+        return obj.isoformat()
+    if isinstance(obj, date):
+        return obj.isoformat()
+    if isinstance(obj, dict):
+        return {k: serialize_for_json(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [serialize_for_json(item) for item in obj]
+    # Handle asyncpg.Record and similar dict-like objects
+    if hasattr(obj, "keys") and callable(obj.keys):
+        return {k: serialize_for_json(obj[k]) for k in obj.keys()}
+    # Fallback: try str()
+    return str(obj)
 
 
 def safe_jsonb(value: Any) -> Optional[dict]:

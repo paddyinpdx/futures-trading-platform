@@ -1,21 +1,23 @@
 """
 Price Provider Interface
 
-Provides an abstraction for accessing cached prices, breaking the circular
-dependency between TradeManager and main.py.
+Provides an abstraction for accessing prices from the database.
+All price lookups are async since they hit the DB (updated every 5s by polling).
 """
 
 from abc import ABC, abstractmethod
 from typing import Optional
 
+from utils.ticker import normalize_ticker
+
 
 class PriceProvider(ABC):
-    """Abstract interface for accessing cached prices."""
+    """Abstract interface for accessing prices."""
 
     @abstractmethod
-    def get_price(self, ticker: str) -> Optional[float]:
+    async def get_price(self, ticker: str) -> Optional[float]:
         """
-        Get the cached price for a ticker.
+        Get the current price for a ticker from the database.
 
         Args:
             ticker: Ticker symbol (e.g., "MES1", "SPX")
@@ -26,39 +28,44 @@ class PriceProvider(ABC):
         pass
 
 
-class CachePriceProvider(PriceProvider):
+class DbPriceProvider(PriceProvider):
     """
-    Price provider backed by an in-memory cache dict.
+    Price provider backed by database lookups.
 
-    Wraps the underlying_prices_cache from main.py to provide
-    a clean interface without circular imports.
+    Queries the prices table which is updated every 5 seconds by the
+    Schwab polling loop. No in-memory cache needed.
     """
 
-    def __init__(self, cache: dict, ticker_map: dict = None):
+    def __init__(self, db_pool):
         """
-        Initialize with a price cache dict.
+        Initialize with a database connection pool.
 
         Args:
-            cache: Dict with ticker -> {price, schwab_symbol, last_update}
-            ticker_map: Optional mapping of ticker aliases
+            db_pool: asyncpg connection pool
         """
-        self._cache = cache
-        self._ticker_map = ticker_map or {}
+        self._db_pool = db_pool
 
-    def get_price(self, ticker: str) -> Optional[float]:
-        """Get cached price for a ticker, handling ticker variations."""
+    async def get_price(self, ticker: str) -> Optional[float]:
+        """Get current price from database."""
+        if not self._db_pool:
+            return None
+
         # Normalize ticker (handle variations like MES1 vs MES1!)
-        normalized = ticker.rstrip("!")
+        ticker = normalize_ticker(ticker)
 
-        # Check for mapping to canonical form
-        if normalized in self._ticker_map:
-            for cache_ticker in self._cache.keys():
-                if self._ticker_map.get(normalized) == self._ticker_map.get(cache_ticker):
-                    normalized = cache_ticker
-                    break
-
-        # Get from cache
-        if normalized in self._cache:
-            return self._cache[normalized].get("price")
+        try:
+            row = await self._db_pool.fetchrow(
+                """
+                SELECT price FROM prices
+                WHERE ticker = $1
+                ORDER BY created_at DESC
+                LIMIT 1
+                """,
+                ticker,
+            )
+            if row and row["price"] is not None:
+                return float(row["price"])
+        except Exception:
+            pass
 
         return None

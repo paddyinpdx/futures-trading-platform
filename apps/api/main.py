@@ -36,20 +36,15 @@ from routers.trading import router as trading_router
 from routers.trading_profiles import router as trading_profiles_router
 from routers.zones import router as zones_router
 from schedulers import announcement_scheduler, schwab_auth_monitor
-from schedulers.prices import price_polling_scheduler
 from services.price_service import get_price_service
 from schemas.webhook import TTSAnnounceRequest, WebhookPayload
 from utils.broadcaster import add_websocket, remove_websocket
+from utils.config import load_config
 from utils.exceptions import KeryxError
 from utils.logger import log_debug, log_error, log_info, log_warning
 from utils.notify import notify
-from utils.price_cache import (
-    TICKER_MAP,
-    create_spx_price_cache,
-    create_underlying_prices_cache,
-    load_latest_prices_from_db,
-)
-from utils.price_provider import CachePriceProvider
+from utils.price_cache import create_spx_price_cache, load_spx_price_from_db
+from utils.price_provider import DbPriceProvider
 from utils.speech import DEFAULT_VOICE, ICON_INFO, process_and_broadcast_alert
 
 DEBUG = os.getenv("DEBUG", "false").lower() in ("true", "1", "yes")
@@ -60,31 +55,12 @@ trading_engine: Optional[TradeManager] = None
 # Cache for SPX opening price (fetched once per day)
 spx_price_cache = create_spx_price_cache()
 
-# Cache for underlying prices (MES, MNQ, SPX)
-underlying_prices_cache = create_underlying_prices_cache()
-
 # --- Configuration ---
 WS_PORT = 8001
 WS_HOST = "0.0.0.0"
 MODEL_PATH = "./models/kokoro-v1.0.onnx"
 VOICES_PATH = "./models/voices-v1.0.bin"
 SAMPLE_RATE = 24000
-
-
-def load_config() -> dict:
-    """Load system configuration from YAML file."""
-    config_paths = [
-        "/config/system.yml",
-        "./config/system.yml",
-    ]
-    for path in config_paths:
-        if os.path.exists(path):
-            with open(path) as f:
-                config = yaml.safe_load(f)
-                log_info(f"Loaded config from {path}")
-                return config
-    log_info("No config file found, using defaults", "⚠️")
-    return {"trading": {"enabled": False}}
 
 
 config = load_config()
@@ -186,8 +162,8 @@ async def get_db_pool():
             # Keep backward compatibility: set schwab_client to first non-demo client
             schwab_client = next(iter(schwab_clients.values()), None)
 
-            # Create price provider for TradeManager (breaks circular import)
-            price_provider = CachePriceProvider(underlying_prices_cache, TICKER_MAP)
+            # Create price provider for TradeManager (DB-backed, no cache)
+            price_provider = DbPriceProvider(db_pool)
 
             # Initialize ProfileConfigService and load active profile
             from services.profile_config import ProfileConfigService, set_profile_config_service
@@ -210,7 +186,6 @@ async def get_db_pool():
             init_price_service(
                 get_db_pool=_get_db_pool,
                 get_schwab_client=_get_schwab_client,
-                underlying_prices_cache=underlying_prices_cache,
                 get_trading_engine=_get_trading_engine,
                 get_kokoro_tts=_get_kokoro_tts,
             )
@@ -371,7 +346,6 @@ async def receive_tradingview_alert(request: Request):
                 message=message,
                 db_pool=db_pool,
                 trading_engine=trading_engine,
-                underlying_prices_cache=underlying_prices_cache,
                 spx_price_cache=spx_price_cache,
                 kokoro_tts=kokoro_tts,
             )
@@ -479,7 +453,6 @@ async def startup_event():
     # Store in app.state for dependency injection
     app.state.kokoro_tts = kokoro_tts
     app.state.schwab_clients = schwab_clients
-    app.state.price_cache = underlying_prices_cache
 
     # Start WebSocket server
     log_debug(f"Starting WebSocket server on port {WS_PORT}")
@@ -499,9 +472,9 @@ async def startup_event():
     asyncio.create_task(schwab_auth_monitor(_get_trading_engine, _get_kokoro_tts))
     log_info("Schwab auth monitor started", "🔐")
 
-    # Load latest prices from database into cache (must complete before accepting requests)
+    # Load SPX reference price from database (must complete before accepting requests)
     await get_db_pool()
-    await load_latest_prices_from_db(db_pool, underlying_prices_cache, spx_price_cache)
+    await load_spx_price_from_db(db_pool, spx_price_cache)
 
     # Initialize event bus and register subscribers
     from events import init_event_bus
@@ -519,19 +492,9 @@ async def startup_event():
         else None,
     )
 
-    # Start schedulers
-    def is_price_polling_enabled():
-        trading_config = config.get("trading", {})
-        polling_config = trading_config.get("price_polling", {})
-        return polling_config.get("enabled", False)
+    # Start price polling (always enabled during market hours)
+    asyncio.create_task(get_price_service().start_polling())
 
-    asyncio.create_task(
-        price_polling_scheduler(
-            price_service=get_price_service(),
-            underlying_prices_cache=underlying_prices_cache,
-            enabled_check=is_price_polling_enabled,
-        )
-    )
     # TTS-related schedulers (skip if TTS is disabled)
     if kokoro_tts:
         # Trade monitoring is now event-driven (triggered by PRICE alerts in alert handler)

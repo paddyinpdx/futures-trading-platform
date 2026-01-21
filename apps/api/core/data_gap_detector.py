@@ -50,7 +50,7 @@ class DataGapDetector:
         self.db = db_pool
 
     async def check_alerts_coverage(
-        self, start_date: date, end_date: date, ticker: str = "SPX"
+        self, start_date: date, end_date: date, ticker: str
     ) -> List[DataGap]:
         """
         Check for missing or sparse alert data.
@@ -58,7 +58,7 @@ class DataGapDetector:
         Args:
             start_date: Start of date range
             end_date: End of date range
-            ticker: Symbol to check (default: SPX)
+            ticker: Symbol to check (required)
 
         Returns:
             List of DataGap objects for missing alerts
@@ -125,7 +125,7 @@ class DataGapDetector:
         return self._merge_consecutive_gaps(gaps)
 
     async def check_price_snapshots_coverage(
-        self, start_date: date, end_date: date, ticker: str = "SPX"
+        self, start_date: date, end_date: date, ticker: str
     ) -> List[DataGap]:
         """
         Check for missing price snapshot data.
@@ -133,7 +133,7 @@ class DataGapDetector:
         Args:
             start_date: Start of date range
             end_date: End of date range
-            ticker: Symbol to check (default: SPX)
+            ticker: Symbol to check (required)
 
         Returns:
             List of DataGap objects for missing price snapshots
@@ -199,7 +199,7 @@ class DataGapDetector:
         return self._merge_consecutive_gaps(gaps)
 
     async def check_levels_coverage(
-        self, start_date: date, end_date: date, ticker: str = "SPX"
+        self, start_date: date, end_date: date, ticker: str
     ) -> List[DataGap]:
         """
         Check for missing indicator levels/zones data.
@@ -207,7 +207,7 @@ class DataGapDetector:
         Args:
             start_date: Start of date range
             end_date: End of date range
-            ticker: Symbol to check (default: SPX)
+            ticker: Symbol to check (required)
 
         Returns:
             List of DataGap objects for missing levels
@@ -262,7 +262,7 @@ class DataGapDetector:
         return self._merge_consecutive_gaps(gaps)
 
     async def generate_gap_report(
-        self, start_date: date, end_date: date, ticker: str = "SPX"
+        self, start_date: date, end_date: date, ticker: str
     ) -> Dict[str, Any]:
         """
         Generate comprehensive data gap report for date range.
@@ -270,7 +270,7 @@ class DataGapDetector:
         Args:
             start_date: Start of date range
             end_date: End of date range
-            ticker: Symbol to check (default: SPX)
+            ticker: Symbol to check (required)
 
         Returns:
             Dict with gap report and summary statistics

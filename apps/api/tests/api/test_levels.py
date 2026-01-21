@@ -17,13 +17,13 @@ class TestLevelsAPI:
     """Tests for levels endpoints."""
 
     @pytest.mark.asyncio
-    async def test_get_current_levels_default_ticker(self, client):
-        """GET levels/current - default ticker (SPX)
+    async def test_get_current_levels_with_ticker(self, client):
+        """GET levels/current?ticker=SPX - ticker is required
 
         Validates structure against LevelItem schema.
         REQUIRES: Seed data with SPX levels.
         """
-        response = await client.get("levels/current")
+        response = await client.get("levels/current", params={"ticker": "SPX"})
 
         assert response.status_code == 200
         data = response.json()
@@ -46,20 +46,6 @@ class TestLevelsAPI:
         assert "price" in level, "LevelItem missing 'price'"
         assert "source" in level, "LevelItem missing 'source'"
         assert "icons" in level, "LevelItem missing 'icons'"
-
-    @pytest.mark.asyncio
-    async def test_get_current_levels_with_ticker(self, client):
-        """GET levels/current?ticker=SPX - explicit ticker parameter
-
-        REQUIRES: Seed data with SPX levels.
-        """
-        response = await client.get("levels/current", params={"ticker": "SPX"})
-
-        assert response.status_code == 200
-        data = response.json()
-        assert "items" in data
-        assert isinstance(data["items"], list)
-        assert len(data["items"]) > 0, "No SPX levels in test database"
 
     @pytest.mark.asyncio
     async def test_get_current_levels_ticker_with_bang(self, client):

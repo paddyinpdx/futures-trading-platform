@@ -16,7 +16,7 @@ router = APIRouter(prefix="/zones", tags=["Zones"])
 
 @router.get("/current", response_model=ZonesResponse)
 async def get_current_zones(
-    ticker: str = Query(default="SPX", description="Ticker symbol"),
+    ticker: str = Query(..., description="Ticker symbol (e.g., SPX, MES1, SPY)"),
     start_date: str = Query(default=None, description="Start date (YYYY-MM-DD) in PT"),
     end_date: str = Query(default=None, description="End date (YYYY-MM-DD) in PT"),
     repos: Repositories = Depends(get_repositories),

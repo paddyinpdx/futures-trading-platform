@@ -11,7 +11,7 @@ from uuid import UUID
 
 import pytz
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from repositories import Repositories
 from schemas.responses import (
@@ -36,8 +36,6 @@ from schemas.trading import (
     StopLossUpdate,
 )
 from events import (
-    TradeClosedEvent,
-    TradeOpenedEvent,
     TradePendingEvent,
     TradeSettingsChangedEvent,
     get_event_bus,
@@ -72,7 +70,10 @@ router = APIRouter(prefix="/trades", tags=["Trades"])
 
 
 @router.get("/market-status")
-async def check_market_status(date: Optional[str] = None, ticker: str = "SPX"):
+async def check_market_status(
+    ticker: str = Query(..., description="Ticker symbol (e.g., SPX, MES1, SPY)"),
+    date: Optional[str] = Query(default=None, description="Date in YYYY-MM-DD format"),
+):
     """
     Get market status - either current status or for a specific date.
 
@@ -80,8 +81,8 @@ async def check_market_status(date: Optional[str] = None, ticker: str = "SPX"):
     Frontend should use this instead of local isMarketOpen() functions.
 
     Args:
+        ticker: Symbol to check. Affects holiday calendar (NYSE vs CME).
         date: Optional date string in YYYY-MM-DD format. If not provided, returns current status.
-        ticker: Symbol to check (default SPX). Affects holiday calendar (NYSE vs CME).
 
     Returns:
         Without date param (current status):
@@ -362,6 +363,7 @@ async def open_trade_from_alert(
 
     try:
         # Open the trade
+        # TradeOpenedEvent is published internally by trade_service._create_trade()
         trade = await engine.open_trade(
             alert_uuid,
             {
@@ -370,12 +372,6 @@ async def open_trade_from_alert(
                 "price": float(alert["price"]),
                 "confidence": alert["confidence"],
             },
-        )
-
-        # Publish trade opened event (triggers broadcast + TTS)
-        await get_event_bus().publish(
-            "TradeOpenedEvent",
-            TradeOpenedEvent(trade=dict(trade), timestamp=datetime.now(pytz.UTC)),
         )
 
         return {
@@ -453,6 +449,7 @@ async def open_manual_trade(
             f"Creating pending {body.direction} order for {body.ticker} at ${body.price} (current: ${current_price:.2f})"
         )
 
+        # TradePendingEvent is published internally by trade_service.create_pending_trade()
         pending_trade = await engine.create_pending_trade(
             alert_id,
             {
@@ -468,12 +465,6 @@ async def open_manual_trade(
             price_stop_loss=body.price_stop_loss,
             breakeven_mode=body.breakeven_mode,
             price_breakeven=body.price_breakeven,
-        )
-
-        # Publish pending order event (triggers positions broadcast + TTS)
-        await get_event_bus().publish(
-            "TradePendingEvent",
-            TradePendingEvent(trade=dict(pending_trade), timestamp=datetime.now(pytz.UTC)),
         )
 
         return {
@@ -512,12 +503,7 @@ async def open_manual_trade(
         log_error(f"Failed to open manual trade: {e}")
         raise ServiceUnavailableError(f"Failed to open trade: {e}", code="TRADE_OPEN_FAILED")
 
-    # Publish trade opened event (triggers broadcast + TTS)
-    await get_event_bus().publish(
-        "TradeOpenedEvent",
-        TradeOpenedEvent(trade=dict(trade), timestamp=datetime.now(pytz.UTC)),
-    )
-
+    # TradeOpenedEvent is published internally by trade_service._create_trade()
     return {
         "status": "opened",
         "trade_id": str(trade["id"]),
@@ -564,17 +550,12 @@ async def confirm_trade(
         }
 
     try:
+        # TradeOpenedEvent is published internally by trade_service._create_trade()
         trade = await engine.open_trade(
             alert_uuid,
             alert,
             confidence_id=confidence_uuid,
             qualification_tags=body.qualification_tags,
-        )
-
-        # Publish trade opened event (triggers broadcast + TTS)
-        await get_event_bus().publish(
-            "TradeOpenedEvent",
-            TradeOpenedEvent(trade=dict(trade), timestamp=datetime.now(pytz.UTC)),
         )
 
         log_info(f"Trade confirmed and opened: {trade['id']}")
@@ -605,18 +586,8 @@ async def close_trade_manually(
         raise QuoteNotAvailableError(symbol=ticker, reason="No price available")
     current_price = Decimal(str(ticker_price))
 
-    # Close the trade
+    # TradeClosedEvent is published internally by trade_service.close_trade()
     closed = await engine.close_trade(trade_uuid, current_price, "manual")
-
-    # Publish trade closed event (triggers broadcast + TTS)
-    await get_event_bus().publish(
-        "TradeClosedEvent",
-        TradeClosedEvent(
-            trade=dict(closed),
-            exit_reason="manual",
-            timestamp=datetime.now(pytz.UTC),
-        ),
-    )
 
     return {
         "status": "closed",
@@ -638,7 +609,6 @@ async def close_all_trades_manually(db=Depends(get_db), engine=Depends(get_tradi
         return {"status": "ok", "count": 0, "total_pnl_dollars": 0, "trades": []}
 
     closed_trades = []
-    event_bus = get_event_bus()
 
     for trade in trades:
         # Get current price for this trade's ticker
@@ -649,7 +619,7 @@ async def close_all_trades_manually(db=Depends(get_db), engine=Depends(get_tradi
             continue
         current_price = Decimal(str(ticker_price))
 
-        # Close the trade
+        # TradeClosedEvent is published internally by trade_service.close_trade()
         closed = await engine.close_trade(trade["id"], current_price, "manual")
 
         closed_trades.append(
@@ -659,16 +629,6 @@ async def close_all_trades_manually(db=Depends(get_db), engine=Depends(get_tradi
                 "pnl_pct": float(closed["pnl_pct"]),
                 "pnl_dollars": float(closed["pnl_dollars"]),
             }
-        )
-
-        # Publish trade closed event (triggers broadcast + TTS)
-        await event_bus.publish(
-            "TradeClosedEvent",
-            TradeClosedEvent(
-                trade=dict(closed),
-                exit_reason="manual",
-                timestamp=datetime.now(pytz.UTC),
-            ),
         )
 
     total_pnl = sum(t["pnl_dollars"] for t in closed_trades)

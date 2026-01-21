@@ -11,9 +11,9 @@ class TestConditionsCurrentAPI:
     """Tests for current conditions endpoint."""
 
     @pytest.mark.asyncio
-    async def test_get_current_conditions_default(self, client):
-        """GET conditions/current - default ticker (SPX)"""
-        response = await client.get("conditions/current")
+    async def test_get_current_conditions_with_required_ticker(self, client):
+        """GET conditions/current?ticker=SPX - ticker is required"""
+        response = await client.get("conditions/current", params={"ticker": "SPX"})
 
         assert response.status_code == 200
         data = response.json()
@@ -42,8 +42,8 @@ class TestConditionsCurrentAPI:
 
     @pytest.mark.asyncio
     async def test_get_current_conditions_with_limit(self, client):
-        """GET conditions/current?limit=10"""
-        response = await client.get("conditions/current", params={"limit": 10})
+        """GET conditions/current?ticker=SPX&limit=10"""
+        response = await client.get("conditions/current", params={"ticker": "SPX", "limit": 10})
 
         assert response.status_code == 200
         data = response.json()

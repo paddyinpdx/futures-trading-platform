@@ -298,9 +298,9 @@ class TestBacktestProfileTickerResolution:
                 },
             },
         )
-        assert create_response.status_code == 201, (
-            f"Failed to create profile: {create_response.text}"
-        )
+        assert (
+            create_response.status_code == 201
+        ), f"Failed to create profile: {create_response.text}"
 
         try:
             # Run backtest with the profile (don't save to avoid polluting DB)
@@ -323,9 +323,9 @@ class TestBacktestProfileTickerResolution:
             # If there's no MES1 data, we should get an error mentioning MES1, not SPX
             if "error" in data:
                 # Error should reference MES1 (the profile ticker), not SPX
-                assert "MES1" in data["error"] or "No" in data["error"], (
-                    f"Expected error to reference MES1 ticker, got: {data['error']}"
-                )
+                assert (
+                    "MES1" in data["error"] or "No" in data["error"]
+                ), f"Expected error to reference MES1 ticker, got: {data['error']}"
         finally:
             # Cleanup: delete the test profile
             await client.delete(f"trading-profiles/{profile_name}")
@@ -537,17 +537,17 @@ class TestBacktestFuturesInstrumentType:
                     },
                 },
             )
-            assert create_response.status_code == 201, (
-                f"Profile creation failed: {create_response.text}"
-            )
+            assert (
+                create_response.status_code == 201
+            ), f"Profile creation failed: {create_response.text}"
 
             # Verify profile was created correctly
             verify_response = await client.get(f"trading-profiles/{profile_name}")
             assert verify_response.status_code == 200, f"Profile not found: {profile_name}"
             profile_data = verify_response.json()
-            assert profile_data["settings"]["position"]["ticker"] == "MES1", (
-                f"Profile ticker mismatch: {profile_data['settings'].get('position', {})}"
-            )
+            assert (
+                profile_data["settings"]["position"]["ticker"] == "MES1"
+            ), f"Profile ticker mismatch: {profile_data['settings'].get('position', {})}"
 
             # Run backtest on our test date with prepared data
             response = await client.post(
@@ -579,14 +579,15 @@ class TestBacktestFuturesInstrumentType:
 
                 # Entry price should be populated from underlying
                 assert trade["entry_price"] is not None, "entry_price should not be None"
-                assert trade["entry_price"] > 0, (
-                    f"entry_price should be > 0, got {trade['entry_price']}"
-                )
+                assert (
+                    trade["entry_price"] > 0
+                ), f"entry_price should be > 0, got {trade['entry_price']}"
 
                 # Direction should be set (trades use long/short)
-                assert trade["direction"] in ("long", "short"), (
-                    f"direction should be long or short, got {trade['direction']}"
-                )
+                assert trade["direction"] in (
+                    "long",
+                    "short",
+                ), f"direction should be long or short, got {trade['direction']}"
 
         finally:
             await client.delete(f"trading-profiles/{profile_name}")
@@ -655,9 +656,9 @@ class TestBacktestFuturesInstrumentType:
 
             # Verify ALL trades are MES1
             mes1_trades = [t for t in trades_data["trades"] if t["ticker"] == "MES1"]
-            assert len(mes1_trades) == trades_data["total"], (
-                f"Not all trades are MES1. Total: {trades_data['total']}, MES1: {len(mes1_trades)}"
-            )
+            assert (
+                len(mes1_trades) == trades_data["total"]
+            ), f"Not all trades are MES1. Total: {trades_data['total']}, MES1: {len(mes1_trades)}"
 
         finally:
             await client.delete(f"trading-profiles/{profile_name}")
@@ -891,9 +892,9 @@ class TestBacktestRunTradesLinkage:
             run_response = await client.get(f"backtest/runs/{run_id}")
             assert run_response.status_code == 200
             run_data = run_response.json()
-            assert run_data["status"] == "completed", (
-                f"Run should be 'completed', got {run_data['status']}"
-            )
+            assert (
+                run_data["status"] == "completed"
+            ), f"Run should be 'completed', got {run_data['status']}"
 
             # Verify trades endpoint returns linked trades
             trades_response = await client.get(f"backtest/runs/{run_id}/trades")

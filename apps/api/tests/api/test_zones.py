@@ -17,13 +17,13 @@ class TestZonesAPI:
     """Tests for zones endpoints."""
 
     @pytest.mark.asyncio
-    async def test_get_current_zones_default(self, client):
-        """GET zones/current - default parameters (SPX)
+    async def test_get_current_zones_with_required_ticker(self, client):
+        """GET zones/current?ticker=SPX - ticker is required
 
         Validates structure against ZoneItem schema.
         REQUIRES: Seed data with SPX zones.
         """
-        response = await client.get("zones/current")
+        response = await client.get("zones/current", params={"ticker": "SPX"})
 
         assert response.status_code == 200
         data = response.json()
@@ -73,7 +73,7 @@ class TestZonesAPI:
         week_ago = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d")
 
         response = await client.get(
-            "zones/current", params={"start_date": week_ago, "end_date": today}
+            "zones/current", params={"ticker": "SPX", "start_date": week_ago, "end_date": today}
         )
 
         assert response.status_code == 200
@@ -86,7 +86,9 @@ class TestZonesAPI:
     @pytest.mark.asyncio
     async def test_get_current_zones_invalid_date(self, client):
         """GET zones/current with invalid date format - should return 400"""
-        response = await client.get("zones/current", params={"start_date": "invalid-date"})
+        response = await client.get(
+            "zones/current", params={"ticker": "SPX", "start_date": "invalid-date"}
+        )
 
         assert response.status_code == 400
         data = response.json()

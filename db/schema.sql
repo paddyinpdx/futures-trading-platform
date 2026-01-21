@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict RpWMEV8sqXsetwMpaUFF6T2Txqs1HgozOPgDN2kBtJj9MjNuTaAExpxhP1WqpxF
+\restrict kz7aroMbjPjbZm3gh353NLCqj5XCWLLanxqhOcdI0HsaOYAhftiZ5rXKRPgF9WS
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -77,6 +77,7 @@ CREATE TABLE public.backtest_runs (
     completed_at timestamp with time zone,
     error_message text,
     results jsonb,
+    data_availability jsonb,
     CONSTRAINT check_backtest_status CHECK (((status)::text = ANY ((ARRAY['running'::character varying, 'completed'::character varying, 'failed'::character varying, 'cancelled'::character varying])::text[])))
 );
 
@@ -154,6 +155,13 @@ COMMENT ON COLUMN public.backtest_runs.results IS 'JSONB containing metrics, ana
 
 
 --
+-- Name: COLUMN backtest_runs.data_availability; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.backtest_runs.data_availability IS 'Data availability check results (DA) stored as JSONB for frontend rehydration';
+
+
+--
 -- Name: daily_reports; Type: TABLE; Schema: public; Owner: keryx
 --
 
@@ -198,6 +206,41 @@ ALTER SEQUENCE public.daily_reports_id_seq OWNER TO keryx;
 --
 
 ALTER SEQUENCE public.daily_reports_id_seq OWNED BY public.daily_reports.id;
+
+
+--
+-- Name: events; Type: TABLE; Schema: public; Owner: keryx
+--
+
+CREATE TABLE public.events (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    event_type character varying(50) NOT NULL,
+    payload jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+ALTER TABLE public.events OWNER TO keryx;
+
+--
+-- Name: TABLE events; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON TABLE public.events IS 'Durable log of application events for audit and debugging';
+
+
+--
+-- Name: COLUMN events.event_type; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.events.event_type IS 'Event type (e.g., trade_lifecycle, trade_alert_received, error)';
+
+
+--
+-- Name: COLUMN events.payload; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.events.payload IS 'Event payload as JSON';
 
 
 --
@@ -542,6 +585,7 @@ CREATE TABLE public.trades (
     approval_required boolean DEFAULT false NOT NULL,
     quantity integer DEFAULT 1 NOT NULL,
     CONSTRAINT check_breakeven_mode CHECK (((breakeven_mode)::text = ANY ((ARRAY['price_pct'::character varying, 'price_level'::character varying])::text[]))),
+    CONSTRAINT check_direction CHECK (((direction)::text = ANY ((ARRAY['long'::character varying, 'short'::character varying])::text[]))),
     CONSTRAINT trades_status_check CHECK (((status)::text = ANY ((ARRAY['open'::character varying, 'closed'::character varying, 'pending'::character varying])::text[])))
 );
 
@@ -955,6 +999,14 @@ ALTER TABLE ONLY public.daily_reports
 
 
 --
+-- Name: events events_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.events
+    ADD CONSTRAINT events_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: gaps gaps_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -1061,6 +1113,27 @@ CREATE INDEX idx_backtest_runs_started_at ON public.backtest_runs USING btree (s
 --
 
 CREATE INDEX idx_backtest_runs_status ON public.backtest_runs USING btree (status);
+
+
+--
+-- Name: idx_events_created_at; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_events_created_at ON public.events USING btree (created_at DESC);
+
+
+--
+-- Name: idx_events_event_type; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_events_event_type ON public.events USING btree (event_type);
+
+
+--
+-- Name: idx_events_type_time; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_events_type_time ON public.events USING btree (event_type, created_at DESC);
 
 
 --
@@ -1339,5 +1412,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict RpWMEV8sqXsetwMpaUFF6T2Txqs1HgozOPgDN2kBtJj9MjNuTaAExpxhP1WqpxF
+\unrestrict kz7aroMbjPjbZm3gh353NLCqj5XCWLLanxqhOcdI0HsaOYAhftiZ5rXKRPgF9WS
 

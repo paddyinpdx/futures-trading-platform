@@ -20,8 +20,8 @@ class TestHistoricalTimeContext:
     """Tests for HistoricalTimeContext."""
 
     def test_create_empty_context(self):
-        """Context can be created with no data."""
-        context = HistoricalTimeContext()
+        """Context can be created with just ticker (minimal)."""
+        context = HistoricalTimeContext(ticker="SPX")
         assert context.current_time is None
         assert context.prices == []
         assert context.levels == []
@@ -29,9 +29,9 @@ class TestHistoricalTimeContext:
         assert context.ticker == "SPX"
 
     def test_create_context_with_current_time(self):
-        """Context can be created with just current_time (for simulation)."""
+        """Context can be created with ticker and current_time (for simulation)."""
         now = datetime.now(pytz.UTC)
-        context = HistoricalTimeContext(current_time=now)
+        context = HistoricalTimeContext(ticker="SPX", current_time=now)
         assert context.current_time == now
 
     def test_current_time_is_mutable(self):
@@ -40,11 +40,18 @@ class TestHistoricalTimeContext:
         t1 = tz.localize(datetime(2026, 1, 5, 7, 0, 0))
         t2 = tz.localize(datetime(2026, 1, 5, 7, 30, 0))
 
-        context = HistoricalTimeContext(current_time=t1)
+        context = HistoricalTimeContext(ticker="SPX", current_time=t1)
         assert context.current_time == t1
 
         context.current_time = t2
         assert context.current_time == t2
+
+    def test_ticker_is_required(self):
+        """Context raises error if ticker not provided."""
+        import pytest
+
+        with pytest.raises(ValueError, match="ticker is required"):
+            HistoricalTimeContext()
 
 
 class TestHistoricalTimeContextPrices:
@@ -232,7 +239,7 @@ class TestHistoricalTimeContextUsagePattern:
         tz = pytz.timezone("America/Los_Angeles")
         signal_time = tz.localize(datetime(2026, 1, 5, 7, 30, 0))
 
-        context = HistoricalTimeContext(current_time=signal_time)
+        context = HistoricalTimeContext(ticker="SPX", current_time=signal_time)
 
         # In actual code, this would be:
         # await trade_repo.create_trade({
@@ -242,9 +249,9 @@ class TestHistoricalTimeContextUsagePattern:
         assert context.current_time == signal_time
 
     def test_minimal_context_for_simulation(self):
-        """Simulation can use minimal context with just current_time."""
+        """Simulation can use minimal context with ticker and current_time."""
         now = datetime.now(pytz.UTC)
-        context = HistoricalTimeContext(current_time=now)
+        context = HistoricalTimeContext(ticker="SPX", current_time=now)
 
         # Services should be able to use context even without pre-loaded data
         assert context.current_time == now

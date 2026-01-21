@@ -16,7 +16,6 @@ External code should use:
 ===============================================================================
 """
 
-import logging
 from dataclasses import dataclass, field
 from datetime import datetime, time
 from typing import Optional
@@ -25,8 +24,6 @@ import pytz
 
 from core.trace_builder import QualificationTrace
 from utils.logger import log_info
-
-logger = logging.getLogger(__name__)
 
 
 class QualificationConstants:

@@ -4,12 +4,29 @@ Configuration loader for multi-account trading.
 Parses system.yml and provides helpers for account management.
 """
 
-import logging
 import os
 import re
 from typing import Dict, List, Optional
 
-logger = logging.getLogger(__name__)
+import yaml
+
+from utils.logger import log_info, log_warning
+
+
+def load_config() -> dict:
+    """Load system configuration from YAML file."""
+    config_paths = [
+        "/config/system.yml",
+        "./config/system.yml",
+    ]
+    for path in config_paths:
+        if os.path.exists(path):
+            with open(path) as f:
+                config = yaml.safe_load(f)
+                log_info(f"Loaded config from {path}")
+                return config
+    log_warning("No config file found, using defaults")
+    return {"trading": {"enabled": False}}
 
 
 class AccountConfig:
@@ -84,11 +101,11 @@ class TradingConfig:
                 enabled=acc.get("enabled", True),
             )
             self.accounts[account.name] = account
-            logger.info(f"Loaded account: {account}")
+            log_info(f"Loaded account: {account}")
 
         # Validate active account exists
         if self.active_account_name not in self.accounts:
-            logger.warning(
+            log_warning(
                 f"Active account '{self.active_account_name}' not found in accounts list. "
                 f"Using first available account."
             )
@@ -159,7 +176,7 @@ class TradingConfig:
             env_var = match.group(1)
             result = os.getenv(env_var)
             if result is None:
-                logger.warning(
+                log_warning(
                     f"⚠️ Environment variable '{env_var}' not set for account hash! "
                     f"This account will not be able to place orders."
                 )

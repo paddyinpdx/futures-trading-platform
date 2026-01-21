@@ -3,17 +3,14 @@ Background Schedulers
 
 This package contains background task schedulers for the trading platform.
 
-Note: Trade monitoring is now event-driven (triggered by PRICE alerts).
-The old trade_monitor_scheduler was removed in favor of calling
-TradeMonitoringService directly from the alert handler.
+Note: Price polling is now built into PriceService.start_polling().
+Trade monitoring is event-driven (triggered by price updates).
 """
 
 from .announcements import announcement_scheduler
 from .auth import schwab_auth_monitor
-from .prices import price_polling_scheduler
 
 __all__ = [
-    "price_polling_scheduler",
     "announcement_scheduler",
     "schwab_auth_monitor",
 ]

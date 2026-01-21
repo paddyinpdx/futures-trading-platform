@@ -50,8 +50,12 @@ class HistoricalTimeContext:
     # Current simulation time (updated as backtest progresses)
     current_time: Optional[datetime] = None
 
-    # Ticker for this simulation (for validation)
-    ticker: str = "SPX"
+    # Ticker for this simulation (for validation) - REQUIRED
+    ticker: str = ""  # Empty string sentinel - must be set by caller
+
+    def __post_init__(self):
+        if not self.ticker:
+            raise ValueError("ticker is required for HistoricalTimeContext")
 
     def get_price(self, ticker: str = None) -> Optional[float]:
         """

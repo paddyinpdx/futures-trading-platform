@@ -123,16 +123,14 @@ class PriceRepository(BaseRepository):
         ticker: str,
         price: float,
         source: str,
-        timeframe: Optional[str] = None,
     ) -> bool:
         """
-        Insert a price update into underlying_prices table.
+        Insert a price update into prices table.
 
         Args:
             ticker: Ticker symbol
             price: Current price
             source: Price source identifier (e.g., "SCHWAB", "THETADATA")
-            timeframe: Optional timeframe
 
         Returns:
             True if insert succeeded
@@ -142,14 +140,16 @@ class PriceRepository(BaseRepository):
         try:
             await self.execute(
                 """
-                INSERT INTO prices (created_at, ticker, price, timeframe, source)
-                VALUES (NOW(), $1, $2, $3, $4)
+                INSERT INTO prices (created_at, ticker, price, source)
+                VALUES (NOW(), $1, $2, $3)
                 """,
                 ticker,
                 price,
-                timeframe,
                 source,
             )
             return True
-        except Exception:
+        except Exception as e:
+            from utils.logger import log_error
+
+            log_error(f"Failed to insert price into DB: {ticker} @ {price} - {e}")
             return False

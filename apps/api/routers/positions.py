@@ -53,13 +53,22 @@ async def get_open_positions(
     total_pnl_dollars = 0
 
     # Get a reference price for the header (use MES1 as default)
-    current_price = await get_ticker_price(db, "MES1") or 0
+    current_price = (
+        (await engine.price_provider.get_price("MES1") if engine.price_provider else None)
+        or await get_ticker_price(db, "MES1")
+        or 0
+    )
 
     for trade in trades:
         # P&L from underlying price change
         entry_price = float(trade["entry_price"])
         ticker = trade.get("ticker", "MES1")
-        ticker_current_price = await get_ticker_price(db, ticker) or entry_price
+        # Get current price from DB
+        ticker_current_price = (
+            (await engine.price_provider.get_price(ticker) if engine.price_provider else None)
+            or await get_ticker_price(db, ticker)
+            or entry_price
+        )
 
         # P&L calculation: (current - entry) / entry * 100
         pnl_pct = ((ticker_current_price - entry_price) / entry_price) * 100 if entry_price else 0
@@ -111,12 +120,15 @@ async def get_open_positions(
     open_price = get_spx_open_price(engine)
     open_price_timestamp = get_spx_open_price_timestamp()
 
-    # Get previous close prices from levels table for all tickers
-    spx_current = await get_ticker_price(db, "SPX")
+    # Get current prices from DB, previous close from levels table
+    async def get_live_price(ticker: str):
+        return await engine.price_provider.get_price(ticker) if engine.price_provider else None
+
+    spx_current = await get_live_price("SPX") or await get_ticker_price(db, "SPX")
     spx_close = await get_reference_close_price(db, "SPX")
-    mes_current = await get_ticker_price(db, "MES1")
+    mes_current = await get_live_price("MES1") or await get_ticker_price(db, "MES1")
     mes_close = await get_reference_close_price(db, "MES1")
-    mnq_current = await get_ticker_price(db, "MNQ1")
+    mnq_current = await get_live_price("MNQ1") or await get_ticker_price(db, "MNQ1")
     mnq_close = await get_reference_close_price(db, "MNQ1")
 
     return {
@@ -238,7 +250,12 @@ async def get_positions_summary(
         # P&L from underlying price change
         entry_price = float(trade["entry_price"])
         ticker = trade.get("ticker", "MES1")
-        ticker_current_price = await get_ticker_price(db, ticker) or entry_price
+        # Get current price from DB
+        ticker_current_price = (
+            (await engine.price_provider.get_price(ticker) if engine.price_provider else None)
+            or await get_ticker_price(db, ticker)
+            or entry_price
+        )
         from utils.instruments import get_contract_multiplier
 
         contract_multiplier = get_contract_multiplier(ticker)

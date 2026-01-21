@@ -13,9 +13,9 @@ class TestGapsAPI:
     """Tests for gaps endpoints."""
 
     @pytest.mark.asyncio
-    async def test_get_current_gap_default(self, client):
-        """GET gaps/current - default ticker"""
-        response = await client.get("gaps/current")
+    async def test_get_current_gap_with_required_ticker(self, client):
+        """GET gaps/current?ticker=SPX - ticker is required"""
+        response = await client.get("gaps/current", params={"ticker": "SPX"})
 
         assert response.status_code == 200
         data = response.json()
@@ -38,8 +38,8 @@ class TestGapsAPI:
 
     @pytest.mark.asyncio
     async def test_get_today_gap(self, client):
-        """GET gaps/today - today's gap"""
-        response = await client.get("gaps/today")
+        """GET gaps/today?ticker=SPX - today's gap"""
+        response = await client.get("gaps/today", params={"ticker": "SPX"})
 
         assert response.status_code == 200
         data = response.json()
@@ -60,9 +60,9 @@ class TestGapsAPI:
         # Returns null or gap object
 
     @pytest.mark.asyncio
-    async def test_get_gap_history_default(self, client):
-        """GET gaps/history - default parameters"""
-        response = await client.get("gaps/history")
+    async def test_get_gap_history_with_required_ticker(self, client):
+        """GET gaps/history?ticker=SPX - ticker is required"""
+        response = await client.get("gaps/history", params={"ticker": "SPX"})
 
         assert response.status_code == 200
         data = response.json()
@@ -73,8 +73,8 @@ class TestGapsAPI:
 
     @pytest.mark.asyncio
     async def test_get_gap_history_with_limit(self, client):
-        """GET gaps/history?limit=5"""
-        response = await client.get("gaps/history", params={"limit": 5})
+        """GET gaps/history?ticker=SPX&limit=5"""
+        response = await client.get("gaps/history", params={"ticker": "SPX", "limit": 5})
 
         assert response.status_code == 200
         data = response.json()
@@ -90,7 +90,8 @@ class TestGapsAPI:
         month_ago = (datetime.now() - timedelta(days=30)).strftime("%Y-%m-%d")
 
         response = await client.get(
-            "gaps/history", params={"start_date": month_ago, "end_date": today, "limit": 10}
+            "gaps/history",
+            params={"ticker": "SPX", "start_date": month_ago, "end_date": today, "limit": 10},
         )
 
         assert response.status_code == 200

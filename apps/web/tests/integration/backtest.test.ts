@@ -202,7 +202,7 @@ describe('Backtester API', () => {
       expect(response.status).toBe(422)
     })
 
-    it('should use default config for non-existent profile', async () => {
+    it('should reject non-existent profile', async () => {
       const requestBody = {
         date: '2026-01-09',
         profile_name: 'NON_EXISTENT_PROFILE',
@@ -215,8 +215,8 @@ describe('Backtester API', () => {
         body: JSON.stringify(requestBody)
       })
 
-      // API falls back to default config for unknown profiles
-      expect(response.ok).toBe(true)
+      // API validates profile exists and returns 422 validation error
+      expect(response.status).toBe(422)
     })
   })
 

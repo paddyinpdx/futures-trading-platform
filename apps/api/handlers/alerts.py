@@ -75,15 +75,14 @@ from core.alert_parser import (
     parse_level_alert,
     parse_trade_alert,
 )
-from utils.broadcaster import (
-    broadcast_alert_update,
-    broadcast_error,
-    broadcast_gap_detected,
-    broadcast_json,
-    broadcast_positions_snapshot,
-    broadcast_trade_update,
+from events import (
+    ErrorRaisedEvent,
+    MarketConditionsChangedEvent,
+    TradeAlertQualifiedEvent,
+    TradeConfirmationRequiredEvent,
+    get_event_bus,
 )
-from events import MarketConditionsChangedEvent, get_event_bus
+from utils.broadcaster import send_to_frontend
 from utils.logger import log_debug, log_error, log_info
 from utils.speech import process_and_broadcast_alert, select_icons, select_voice
 
@@ -92,7 +91,6 @@ async def handle_level_alert(
     message: str,
     db_pool,
     trading_engine,
-    underlying_prices_cache: dict,
     spx_price_cache: dict,
     kokoro_tts=None,
 ) -> dict:
@@ -104,7 +102,6 @@ async def handle_level_alert(
         message: Raw alert message from TradingView
         db_pool: Database pool
         trading_engine: Trading engine instance
-        underlying_prices_cache: Cache for underlying prices
         spx_price_cache: Dict with keys 'price', 'date', 'timestamp' for SPX open price
         kokoro_tts: Kokoro TTS instance for trade exit announcements
 
@@ -279,7 +276,7 @@ async def handle_level_alert(
                     "fill_price": float(fill_price),
                     "created_at": datetime.now(pytz.UTC).isoformat(),
                 }
-                asyncio.create_task(broadcast_gap_detected(gap_message))
+                asyncio.create_task(send_to_frontend("GapDetectedEvent", gap_message))
 
         log_debug(f"Stored {len(parsed.get('levels', {}))} levels for {ticker}")
         return {"status": "ok", "type": "levels", "count": len(parsed.get("levels", {}))}
@@ -547,58 +544,72 @@ async def handle_trade_alert(
             log_error(error_msg)
             log_error(f"Alert data: {alert}")
             log_error(f"Parsed data: {parsed}")
-            # Broadcast error to WebSocket clients
-            asyncio.create_task(broadcast_error(error_msg))
+            # Publish error event (subscribers handle WebSocket broadcast)
+            asyncio.create_task(
+                get_event_bus().publish(
+                    "ErrorRaisedEvent",
+                    ErrorRaisedEvent(
+                        message=error_msg,
+                        timestamp=datetime.now(pytz.UTC),
+                        context="alert_processing",
+                    ),
+                )
+            )
             trade_result = {"action": "error", "reason": str(e)}
 
-        # Broadcast alert to WebSocket clients
+        # Publish alert event (subscribers handle WebSocket broadcast)
         if alert_id:
-            alert["id"] = str(alert_id)
-            alert["icons"] = icons
-            await broadcast_alert_update(alert)
+            await get_event_bus().publish(
+                "TradeAlertQualifiedEvent",
+                TradeAlertQualifiedEvent(
+                    alert_id=str(alert_id),
+                    ticker=ticker,
+                    source=alert.get("source") or "",
+                    message=alert.get("message") or "",
+                    direction=alert.get("direction"),
+                    raw_confidence=alert.get("confidence") or 0,
+                    qualified_confidence=trade_result.get("qualified_confidence")
+                    or alert.get("confidence")
+                    or 0,
+                    price=alert.get("price"),
+                    icons=icons,
+                    timestamp=datetime.now(pytz.UTC),
+                    qualification_details=trade_result.get("qualification_details"),
+                    qualification_tags=trade_result.get("qualification_tags"),
+                    trade_opened=trade_result.get("action") == "opened",
+                    trade_id=str(trade_result.get("trade_id"))
+                    if trade_result.get("trade_id")
+                    else None,
+                ),
+            )
 
     if trade_result.get("action") == "opened":
-        trade = trade_result.get("trade", {})
-
-        # Broadcast trade update to WebSocket clients
-        await broadcast_trade_update(trade)
-
-        # Broadcast complete positions snapshot
-        await broadcast_positions_snapshot(db_pool, trading_engine)
-
-        msg = await trading_engine.format_trade_open_for_tts(trade)
-        asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, "🎯"))
+        # TradeOpenedEvent is published by trade_service._create_trade()
+        # Subscribers handle WebSocket broadcast, TTS, and positions snapshot
+        pass
 
     elif trade_result.get("action") == "requires_confirmation":
-        # Broadcast confirmation request to WebSocket clients
-        confirmation_data = {
-            "type": "trade_confirmation_required",
-            "alert_id": trade_result.get("alert_id"),
-            "alert": trade_result.get("alert"),
-            "qualified_confidence": trade_result.get("qualified_confidence"),
-            "qualification_tags": trade_result.get("qualification_tags"),
-            "reason": trade_result.get("reason"),
-        }
-        await broadcast_json(confirmation_data)
+        # Publish confirmation required event (subscribers handle WebSocket broadcast)
+        await get_event_bus().publish(
+            "TradeConfirmationRequiredEvent",
+            TradeConfirmationRequiredEvent(
+                alert_id=str(trade_result.get("alert_id") or ""),
+                alert=trade_result.get("alert") or {},
+                qualified_confidence=trade_result.get("qualified_confidence") or 0,
+                qualification_tags=trade_result.get("qualification_tags") or [],
+                reason=trade_result.get("reason") or "requires confirmation",
+                timestamp=datetime.now(pytz.UTC),
+            ),
+        )
         log_info(
             f"Trade requires confirmation (past last entry time): {trade_result.get('alert_id')}",
             "⚠️",
         )
 
     elif trade_result.get("action") == "pending":
-        trade = trade_result.get("trade", {})
-
-        # Broadcast positions snapshot (includes pending orders)
-        await broadcast_positions_snapshot(db_pool, trading_engine)
-
-        # Announce pending order via TTS
-        direction = trade.get("direction", "bullish")
-        ticker = trade.get("ticker", "MES1")
-        limit_price = float(trade.get("limit_price", 0))
-        direction_label = "long" if direction == "bullish" else "short"
-        msg = f"Pending {ticker} {direction_label} order at {limit_price:.2f}. Requires approval."
-        asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, "⏳"))
-        log_info(f"Pending order created (require approval): {trade_result.get('trade_id')}", "⏳")
+        # TradePendingEvent is published by trade_service.create_pending_trade()
+        # Subscribers handle WebSocket broadcast, TTS, and positions snapshot
+        log_info(f"Pending order created: {trade_result.get('trade_id')}", "⏳")
 
     from os import getenv
 

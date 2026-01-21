@@ -88,17 +88,17 @@ class TestBackfillCSVRouting:
         mac_in_trade_alerts = await db_pool.fetchval(
             "SELECT COUNT(*) FROM trade_alerts WHERE ticker = 'TESTSPX' AND source = 'MAC'"
         )
-        assert mac_in_trade_alerts == 2, (
-            f"Expected 2 MAC records in trade_alerts, got {mac_in_trade_alerts}"
-        )
+        assert (
+            mac_in_trade_alerts == 2
+        ), f"Expected 2 MAC records in trade_alerts, got {mac_in_trade_alerts}"
 
         # CRITICAL: Verify MAC records are NOT in levels table
         mac_in_levels = await db_pool.fetchval(
             "SELECT COUNT(*) FROM levels WHERE ticker = 'TESTSPX' AND source = 'MAC'"
         )
-        assert mac_in_levels == 0, (
-            f"MAC records should NOT be in levels table, found {mac_in_levels}"
-        )
+        assert (
+            mac_in_levels == 0
+        ), f"MAC records should NOT be in levels table, found {mac_in_levels}"
 
         # Verify MA records are in levels table
         ma_in_levels = await db_pool.fetchval(
@@ -110,11 +110,18 @@ class TestBackfillCSVRouting:
         ma_in_trade_alerts = await db_pool.fetchval(
             "SELECT COUNT(*) FROM trade_alerts WHERE ticker = 'TESTSPX' AND source = 'MA'"
         )
-        assert ma_in_trade_alerts == 0, (
-            f"MA records should NOT be in trade_alerts table, found {ma_in_trade_alerts}"
-        )
+        assert (
+            ma_in_trade_alerts == 0
+        ), f"MA records should NOT be in trade_alerts table, found {ma_in_trade_alerts}"
 
-        # Cleanup test data
+        # Cleanup test data - qualifications first due to FK constraint
+        await db_pool.execute(
+            """
+            DELETE FROM trade_alert_qualifications WHERE trade_alert_id IN (
+                SELECT id FROM trade_alerts WHERE ticker = 'TESTSPX'
+            )
+            """
+        )
         await db_pool.execute("DELETE FROM trade_alerts WHERE ticker = 'TESTSPX'")
         await db_pool.execute("DELETE FROM levels WHERE ticker = 'TESTSPX'")
 
@@ -146,10 +153,18 @@ class TestBackfillCSVRouting:
         assert record is not None, "MAC record not found in trade_alerts"
         assert record["source"] == "MAC"
         assert record["ticker"] == "TESTSPX2"
-        assert record["direction"] == "bullish"
+        # Direction normalized from 'bullish' to 'long' for database storage
+        assert record["direction"] == "long"
         assert float(record["price"]) == 6123.45
 
-        # Cleanup
+        # Cleanup - qualifications first due to FK constraint
+        await db_pool.execute(
+            """
+            DELETE FROM trade_alert_qualifications WHERE trade_alert_id IN (
+                SELECT id FROM trade_alerts WHERE ticker = 'TESTSPX2'
+            )
+            """
+        )
         await db_pool.execute("DELETE FROM trade_alerts WHERE ticker = 'TESTSPX2'")
 
     @pytest.mark.asyncio
@@ -208,8 +223,151 @@ class TestBackfillCSVRouting:
         )
         assert count == 1, f"REV record should be in trade_alerts, found {count}"
 
-        # Cleanup
+        # Cleanup - must delete qualifications first due to FK constraint
+        await db_pool.execute(
+            """
+            DELETE FROM trade_alert_qualifications WHERE trade_alert_id IN (
+                SELECT id FROM trade_alerts WHERE ticker = 'TESTSPX4'
+            )
+            """
+        )
         await db_pool.execute("DELETE FROM trade_alerts WHERE ticker = 'TESTSPX4'")
+
+    @pytest.mark.asyncio
+    async def test_rev_confidence_stored_in_qualifications(self, client, db_pool):
+        """
+        CRITICAL TEST: REV alerts must have their confidence stored.
+
+        When uploading REV trade alerts with confidence scores, the backfill
+        must create trade_alert_qualifications records with:
+        - raw_score = confidence from CSV
+        - qualified_score = confidence from CSV
+
+        This test exists because on 2026-01-20 we discovered that REV alerts
+        uploaded via CSV were not showing in the UI because confidence was
+        being parsed but never stored.
+        """
+        base_time = datetime.now() - timedelta(days=150)
+
+        # Upload multiple REV alerts with different confidence scores
+        csv_rows = [
+            self._create_csv_row(base_time, "REV,TESTCONF1,bullish,6000.00,75,Pin Bar"),
+            self._create_csv_row(
+                base_time + timedelta(minutes=30), "REV,TESTCONF1,bearish,6010.00,82,Engulfment"
+            ),
+            self._create_csv_row(
+                base_time + timedelta(hours=1), "REV,TESTCONF1,bullish,5995.00,68,Hammer"
+            ),
+        ]
+        csv_content = self._create_csv_content(csv_rows)
+
+        files = {"file": ("test_rev_conf.csv", io.BytesIO(csv_content.encode()), "text/csv")}
+        response = await client.post("/backfill/upload", files=files)
+
+        assert response.status_code == 200, f"Upload failed: {response.text}"
+        result = response.json()
+        assert result["inserted"] == 3, f"Expected 3 inserts, got {result['inserted']}"
+
+        # CRITICAL: Verify qualification records exist with correct confidence scores
+        qualifications = await db_pool.fetch(
+            """
+            SELECT ta.direction, ta.price, taq.raw_score, taq.qualified_score
+            FROM trade_alerts ta
+            JOIN trade_alert_qualifications taq ON taq.trade_alert_id = ta.id
+            WHERE ta.ticker = 'TESTCONF1' AND ta.source = 'REV'
+            ORDER BY ta.created_at
+            """
+        )
+
+        assert len(qualifications) == 3, (
+            f"Expected 3 qualification records, got {len(qualifications)}. "
+            "REV alerts must have their confidence stored in trade_alert_qualifications!"
+        )
+
+        # Verify each confidence score was stored correctly
+        # Direction normalized: bullish -> long, bearish -> short
+        expected = [
+            ("long", 6000.00, 75),
+            ("short", 6010.00, 82),
+            ("long", 5995.00, 68),
+        ]
+
+        for i, (direction, price, confidence) in enumerate(expected):
+            q = qualifications[i]
+            assert q["direction"] == direction, f"Row {i}: direction mismatch"
+            assert float(q["price"]) == price, f"Row {i}: price mismatch"
+            assert (
+                q["raw_score"] == confidence
+            ), f"Row {i}: raw_score should be {confidence}, got {q['raw_score']}"
+            assert (
+                q["qualified_score"] == confidence
+            ), f"Row {i}: qualified_score should be {confidence}, got {q['qualified_score']}"
+
+        # Cleanup - qualifications first due to FK constraint
+        await db_pool.execute(
+            """
+            DELETE FROM trade_alert_qualifications WHERE trade_alert_id IN (
+                SELECT id FROM trade_alerts WHERE ticker = 'TESTCONF1'
+            )
+            """
+        )
+        await db_pool.execute("DELETE FROM trade_alerts WHERE ticker = 'TESTCONF1'")
+
+    @pytest.mark.asyncio
+    async def test_rev_direction_normalized_to_long_short(self, client, db_pool):
+        """
+        CRITICAL TEST: Direction must be normalized from bullish/bearish to long/short.
+
+        The CSV contains 'bullish' or 'bearish' but the database and frontend
+        expect 'long' or 'short'. The backfill must normalize this.
+
+        This test exists because on 2026-01-20 we discovered REV alerts were
+        stored with 'bullish'/'bearish' instead of 'long'/'short', causing
+        the AlertCard to show generic badges instead of direction-specific ones.
+        """
+        base_time = datetime.now() - timedelta(days=151)
+
+        csv_rows = [
+            # CSV has 'bullish' - should be stored as 'long'
+            self._create_csv_row(base_time, "REV,TESTDIR1,bullish,6000.00,75,Pin Bar"),
+            # CSV has 'bearish' - should be stored as 'short'
+            self._create_csv_row(
+                base_time + timedelta(minutes=30), "REV,TESTDIR1,bearish,6010.00,80,Engulfment"
+            ),
+        ]
+        csv_content = self._create_csv_content(csv_rows)
+
+        files = {"file": ("test_dir.csv", io.BytesIO(csv_content.encode()), "text/csv")}
+        response = await client.post("/backfill/upload", files=files)
+
+        assert response.status_code == 200, f"Upload failed: {response.text}"
+
+        # CRITICAL: Verify direction is normalized to long/short
+        directions = await db_pool.fetch(
+            """
+            SELECT direction FROM trade_alerts
+            WHERE ticker = 'TESTDIR1' AND source = 'REV'
+            ORDER BY created_at
+            """
+        )
+
+        assert len(directions) == 2, f"Expected 2 records, got {len(directions)}"
+        assert (
+            directions[0]["direction"] == "long"
+        ), f"'bullish' should be normalized to 'long', got '{directions[0]['direction']}'"
+        assert (
+            directions[1]["direction"] == "short"
+        ), f"'bearish' should be normalized to 'short', got '{directions[1]['direction']}'"
+
+        # Cleanup
+        await db_pool.execute(
+            """
+            DELETE FROM trade_alert_qualifications WHERE trade_alert_id IN (
+                SELECT id FROM trade_alerts WHERE ticker = 'TESTDIR1'
+            )
+            """
+        )
+        await db_pool.execute("DELETE FROM trade_alerts WHERE ticker = 'TESTDIR1'")
 
     @pytest.mark.asyncio
     async def test_kdl_routing_to_levels(self, client, db_pool):
@@ -448,7 +606,14 @@ class TestBackfillAllSourcePrefixes:
             )
             assert count == 1, f"{source} should be in trade_alerts, found {count}"
 
-        # Cleanup
+        # Cleanup - qualifications first due to FK constraint
+        await db_pool.execute(
+            """
+            DELETE FROM trade_alert_qualifications WHERE trade_alert_id IN (
+                SELECT id FROM trade_alerts WHERE ticker = 'TESTALL1'
+            )
+            """
+        )
         await db_pool.execute("DELETE FROM trade_alerts WHERE ticker = 'TESTALL1'")
 
     @pytest.mark.asyncio

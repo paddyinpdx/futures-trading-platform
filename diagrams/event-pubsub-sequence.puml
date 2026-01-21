@@ -1,0 +1,201 @@
+@startuml event-pubsub-sequence
+title Event Pub/Sub Architecture
+
+skinparam backgroundColor #FEFEFE
+skinparam sequenceArrowThickness 2
+
+participant "Publishers" as Publishers
+participant "EventBus\n(events/bus.py)" as EventBus
+participant "EventRepository\n(repositories/events.py)" as EventRepo
+participant "Database\n(events table)" as DB
+participant "Subscribers\n(subscribers/price_subscriber.py)" as Subscribers
+participant "WebSocket\n(utils/broadcaster.py)" as WebSocket
+participant "Frontend" as Frontend
+participant "KokoroTTS" as TTS
+
+== ARCHITECTURE OVERVIEW ==
+
+note over Publishers
+    **Publishers (emit events at operation source):**
+    - TradeService._create_trade() -> TradeOpenedEvent
+    - TradeService.create_pending_trade() -> TradePendingEvent
+    - TradeService.close_trade() -> TradeClosedEvent
+    - AlertHandler -> MarketConditionsChangedEvent
+    - PriceProcessor -> PriceUpdatedEvent
+    - TradingRouter -> TradeSettingsChangedEvent
+end note
+
+note over Subscribers
+    **Subscribers (react to events):**
+    - WebSocket broadcast
+    - TTS announcements
+    - Trade monitoring
+    - Positions snapshot
+end note
+
+== PUBLISH FLOW: TradeOpenedEvent (example) ==
+
+Publishers -> EventBus: publish("TradeOpenedEvent", event)
+activate EventBus
+
+EventBus -> EventBus: extract_event_timestamp(event)
+note right: Uses historical_context.current_time\nfor backtest events
+
+alt event_type NOT in _SKIP_PERSISTENCE
+    EventBus -> EventBus: log_info("Event: TradeOpenedEvent | {payload}")
+
+    EventBus ->> EventRepo: asyncio.create_task(insert(...))
+    note right: Fire and forget\n(don't block delivery)
+    activate EventRepo
+    EventRepo -> DB: INSERT INTO events\n(event_type, payload, created_at)
+    DB --> EventRepo: success
+    deactivate EventRepo
+end
+
+EventBus -> EventBus: Get subscribers for "TradeOpenedEvent"
+
+loop for each subscriber handler (concurrent)
+    EventBus ->> Subscribers: asyncio.create_task(handler(event))
+end
+
+EventBus -> EventBus: await asyncio.gather(*tasks)
+note right: Wait for all handlers\nwith error handling
+
+deactivate EventBus
+
+== SUBSCRIBER: TradeOpenedSubscriber ==
+
+Subscribers -> Subscribers: TradeOpenedSubscriber.handle(event)
+activate Subscribers
+
+alt historical_context is NOT None
+    Subscribers -> Subscribers: return (skip backtest)
+else live mode
+
+    alt should_suppress_broadcast() is False
+        Subscribers -> WebSocket: send_to_frontend("TradeOpenedEvent", trade)
+        WebSocket -> Frontend: JSON {type: "TradeOpenedEvent", data: {...}}
+
+        Subscribers -> Subscribers: _broadcast_positions_snapshot()
+        Subscribers -> WebSocket: send_to_frontend("PositionsSnapshotEvent", snapshot)
+        WebSocket -> Frontend: JSON {type: "PositionsSnapshotEvent", data: {...}}
+    end
+
+    alt kokoro_tts available
+        Subscribers -> TTS: process_and_broadcast_alert(msg, voice, icons)
+        note right: "Opening MES1 long at 6050"
+    end
+end
+
+deactivate Subscribers
+
+== EVENT TYPES & PERSISTENCE ==
+
+note over EventBus, EventRepo
+    **Persisted Events (stored in database):**
+    - TradeOpenedEvent
+    - TradePendingEvent
+    - TradeTriggeredEvent
+    - TradeClosedEvent
+    - TradeSettingsChangedEvent
+    - TradeAlertQualifiedEvent
+    - TradeAlertDisqualifiedEvent
+    - TradeConfirmationRequiredEvent
+    - MarketConditionsChangedEvent
+    - GapDetectedEvent
+    - ProfileConfigChangedEvent
+    - ErrorRaisedEvent
+
+    **Skipped (too frequent):**
+    - PriceUpdatedEvent (_SKIP_PERSISTENCE set)
+end note
+
+== PRICE EVENT: Multiple Subscribers ==
+
+Publishers -> EventBus: publish("PriceUpdatedEvent", event)
+activate EventBus
+
+note over EventBus: NOT persisted (in _SKIP_PERSISTENCE)
+
+EventBus -> EventBus: Get 3 subscribers for "PriceUpdatedEvent"
+
+par PriceUpdatedSubscriber
+    EventBus ->> Subscribers: PriceUpdatedSubscriber.handle(event)
+    Subscribers -> WebSocket: send_to_frontend("PriceUpdatedEvent", {...})
+    WebSocket -> Frontend: Price update for header display
+end
+par TradeMonitoringSubscriber
+    EventBus ->> Subscribers: TradeMonitoringSubscriber.handle(event)
+    Subscribers -> Subscribers: check_pending_trades(ticker, price)
+    Subscribers -> Subscribers: check_open_trades(ticker, price)
+    note right: Exit condition checking
+end
+par PositionsSnapshotSubscriber
+    EventBus ->> Subscribers: PositionsSnapshotSubscriber.handle(event)
+    alt open_trades exist
+        Subscribers -> WebSocket: send_to_frontend("PositionsSnapshotEvent", {...})
+        WebSocket -> Frontend: Live P&L updates
+    end
+end
+
+deactivate EventBus
+
+== BACKTEST MODE ==
+
+note over Publishers, Frontend
+    **Backtest Behavior:**
+    - Events carry historical_context with simulated time
+    - Events ARE persisted with historical timestamps
+    - WebSocket broadcasts are SKIPPED
+    - TTS announcements are SKIPPED
+    - Trade monitoring still runs (for exit simulation)
+end note
+
+== SUBSCRIBER REGISTRATION (main.py startup) ==
+
+note over EventBus, Subscribers
+    **register_subscribers() creates:**
+
+    PriceUpdatedEvent:
+      1. PriceUpdatedSubscriber (WebSocket)
+      2. TradeMonitoringSubscriber (exits)
+      3. PositionsSnapshotSubscriber (P&L)
+
+    TradePendingEvent:
+      1. TradePendingSubscriber (WS + TTS)
+
+    TradeTriggeredEvent:
+      1. TradeTriggeredSubscriber (WS + TTS)
+
+    TradeOpenedEvent:
+      1. TradeOpenedSubscriber (WS + TTS + snapshot)
+
+    TradeClosedEvent:
+      1. TradeClosedSubscriber (WS + TTS + snapshot)
+
+    TradeSettingsChangedEvent:
+      1. TradeSettingsChangedSubscriber (WS only)
+
+    TradeAlertQualifiedEvent:
+      1. TradeAlertQualifiedSubscriber (WS)
+
+    TradeAlertDisqualifiedEvent:
+      1. TradeAlertDisqualifiedSubscriber (WS)
+
+    ProfileConfigChangedEvent:
+      1. ProfileConfigChangedSubscriber (config + TTS)
+
+    MarketConditionsChangedEvent:
+      1. MarketConditionsChangedSubscriber (WS)
+
+    GapDetectedEvent:
+      1. GapDetectedSubscriber (WS)
+
+    ErrorRaisedEvent:
+      1. ErrorRaisedSubscriber (WS)
+
+    TradeConfirmationRequiredEvent:
+      1. TradeConfirmationRequiredSubscriber (WS)
+end note
+
+@enduml

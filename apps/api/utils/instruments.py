@@ -235,13 +235,13 @@ def _get_market_calendar(exchange: str):
     return mcal.get_calendar(exchange)
 
 
-def is_market_closed(check_date: date, ticker: str = "SPX") -> tuple[bool, str | None]:
+def is_market_closed(check_date: date, ticker: str) -> tuple[bool, str | None]:
     """
     Check if the market is closed on a given date (weekend or holiday).
 
     Args:
         check_date: The date to check
-        ticker: Symbol like SPX, SPY, MES1! (default SPX for stock market hours)
+        ticker: Symbol like SPX, SPY, MES1! - determines exchange (NYSE vs CME)
 
     Returns:
         Tuple of (is_closed: bool, reason: str | None)
@@ -299,14 +299,14 @@ def is_market_closed(check_date: date, ticker: str = "SPX") -> tuple[bool, str |
         return False, None
 
 
-def get_trading_days(start_date: date, end_date: date, ticker: str = "SPX") -> list[date]:
+def get_trading_days(start_date: date, end_date: date, ticker: str) -> list[date]:
     """
     Get list of trading days (non-holiday weekdays) in a date range.
 
     Args:
         start_date: Start of range
         end_date: End of range
-        ticker: Symbol to check holiday schedule for (default SPX)
+        ticker: Symbol to check holiday schedule for - determines exchange (NYSE vs CME)
 
     Returns:
         List of dates that are trading days
@@ -336,14 +336,14 @@ def get_trading_days(start_date: date, end_date: date, ticker: str = "SPX") -> l
         return trading_days
 
 
-def count_trading_days(start_date: date, end_date: date, ticker: str = "SPX") -> int:
+def count_trading_days(start_date: date, end_date: date, ticker: str) -> int:
     """
     Count trading days (non-holiday weekdays) in a date range.
 
     Args:
         start_date: Start of range
         end_date: End of range
-        ticker: Symbol to check holiday schedule for (default SPX)
+        ticker: Symbol to check holiday schedule for - determines exchange (NYSE vs CME)
 
     Returns:
         Number of trading days
@@ -351,7 +351,7 @@ def count_trading_days(start_date: date, end_date: date, ticker: str = "SPX") ->
     return len(get_trading_days(start_date, end_date, ticker))
 
 
-def get_most_recent_trading_day(as_of: date | None = None, ticker: str = "SPX") -> date:
+def get_most_recent_trading_day(ticker: str, as_of: date | None = None) -> date:
     """
     Get the most recent trading day on or before the given date.
 
@@ -359,8 +359,8 @@ def get_most_recent_trading_day(as_of: date | None = None, ticker: str = "SPX") 
     If as_of is a weekend or holiday, returns the previous trading day.
 
     Args:
+        ticker: Symbol to check holiday schedule for - determines exchange (NYSE vs CME)
         as_of: Date to check (default: today)
-        ticker: Symbol to check holiday schedule for (default SPX)
 
     Returns:
         Most recent trading day
@@ -381,7 +381,7 @@ def get_most_recent_trading_day(as_of: date | None = None, ticker: str = "SPX") 
     return as_of
 
 
-def get_market_status(ticker: str = "SPX") -> dict:
+def get_market_status(ticker: str) -> dict:
     """
     Get comprehensive market status for display and trading decisions.
 
@@ -391,7 +391,7 @@ def get_market_status(ticker: str = "SPX") -> dict:
     Uses pandas_market_calendars for accurate holiday detection.
 
     Args:
-        ticker: Symbol to check (default SPX for stock market hours)
+        ticker: Symbol to check - determines exchange hours (NYSE vs CME)
 
     Returns:
         dict with:

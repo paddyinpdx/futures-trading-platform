@@ -44,8 +44,8 @@ class TestConditionsAPI:
 
     @pytest.mark.asyncio
     async def test_get_current_conditions(self, client):
-        """GET conditions/current - market conditions"""
-        response = await client.get("conditions/current")
+        """GET conditions/current?ticker=SPX - market conditions"""
+        response = await client.get("conditions/current", params={"ticker": "SPX"})
 
         assert response.status_code == 200
         response.json()

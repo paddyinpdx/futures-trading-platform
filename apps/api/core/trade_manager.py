@@ -203,10 +203,10 @@ class TradeManager:
                 # Price-based restriction
                 ticker = restriction.get("ticker", "SPX")
 
-                # Get current price from cache
+                # Get current price from DB
                 current_price = None
                 if self.price_provider:
-                    current_price = self.price_provider.get_price(ticker)
+                    current_price = await self.price_provider.get_price(ticker)
 
                 if current_price is None:
                     # Can't check restriction without price - default to requiring approval
@@ -1058,7 +1058,9 @@ class TradeManager:
         for trade in open_trades:
             # Get ticker-specific price if available
             ticker = trade.get("ticker", "MES1")
-            ticker_price = self.price_provider.get_price(ticker) if self.price_provider else None
+            ticker_price = (
+                await self.price_provider.get_price(ticker) if self.price_provider else None
+            )
             if ticker_price:
                 exit_price = Decimal(str(ticker_price))
             else:

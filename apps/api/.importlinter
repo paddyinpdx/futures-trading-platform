@@ -47,6 +47,9 @@ forbidden_modules =
     core.exit_checker
     services.alert_processing
     services.trading
+# Backfill router needs TradeAlertQualifier for historical data import
+ignore_imports =
+    routers.backfill -> core.trade_alert_qualifier
 
 [importlinter:contract:handlers-use-facade]
 name = Handlers cannot import internal trading services
