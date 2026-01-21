@@ -212,7 +212,9 @@ class AlertRepository(BaseRepository):
     # Storage Methods (moved from TradeManager)
     # =========================================================================
 
-    async def store_trade_alert(self, alert: dict, timezone: str = "America/Los_Angeles") -> UUID:
+    async def store_trade_alert(
+        self, alert: dict, timezone: str = "America/Los_Angeles"
+    ) -> tuple[UUID, bool]:
         """
         Store trade alert (actionable signal) with deduplication.
 
@@ -224,10 +226,11 @@ class AlertRepository(BaseRepository):
             timezone: Timezone for timestamp parsing
 
         Returns:
-            UUID of trade_alert record
+            Tuple of (alert_id, is_new) where is_new indicates if this was a new insert
         """
         tz = pytz.timezone(timezone)
         ticker = alert.get("ticker")
+        source = alert.get("source", "REV")
         message = alert.get("message", "")
         price = Decimal(str(alert["price"])) if alert.get("price") else None
         direction = alert.get("direction")
@@ -250,25 +253,28 @@ class AlertRepository(BaseRepository):
                 log_debug(f"Failed to parse custom timestamp: {e}")
 
         # Check for recent duplicate (within last 60 seconds)
+        # Includes source to catch duplicate indicators on the same chart
         existing = await self.fetchrow(
             """
             SELECT id
             FROM trade_alerts
             WHERE ticker = $1
-            AND price = $2
-            AND direction = $3
+            AND source = $2
+            AND price = $3
+            AND direction = $4
             AND created_at > NOW() - INTERVAL '60 seconds'
             ORDER BY created_at DESC
             LIMIT 1
         """,
             ticker,
+            source,
             price,
             direction,
         )
 
         if existing:
             log_debug(f"Duplicate trade alert detected, using existing ID: {existing['id']}")
-            return existing["id"]
+            return existing["id"], False
 
         # No recent duplicate found, insert new trade alert
         if custom_timestamp:
@@ -280,7 +286,7 @@ class AlertRepository(BaseRepository):
             """,
                 custom_timestamp,
                 ticker,
-                alert.get("source", "REV"),
+                source,
                 direction,
                 price,
                 message,
@@ -294,13 +300,13 @@ class AlertRepository(BaseRepository):
                 RETURNING id
             """,
                 ticker,
-                alert.get("source", "REV"),
+                source,
                 direction,
                 price,
                 message,
                 alert.get("icons"),
             )
-        return row["id"]
+        return row["id"], True
 
     async def store_level_alert(
         self,

@@ -57,7 +57,7 @@ def mock_db_pool():
 def mock_alert_repo():
     """Mock AlertRepository."""
     repo = AsyncMock()
-    repo.store_trade_alert = AsyncMock(return_value=uuid4())
+    repo.store_trade_alert = AsyncMock(return_value=(uuid4(), True))
     repo.store_confidence = AsyncMock(return_value=uuid4())
     return repo
 

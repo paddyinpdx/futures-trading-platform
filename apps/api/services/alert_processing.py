@@ -198,9 +198,19 @@ class TradeAlertProcessingService:
             alert_id = (
                 UUID(existing_alert_id) if isinstance(existing_alert_id, str) else existing_alert_id
             )
+            is_new_alert = True  # Backtesting with existing alert - treat as new for processing
         else:
             timezone = self.config.get("timezone", "America/Los_Angeles")
-            alert_id = await self.alert_repo.store_trade_alert(alert, timezone)
+            alert_id, is_new_alert = await self.alert_repo.store_trade_alert(alert, timezone)
+
+        # Skip processing for duplicate alerts (same ticker/source/price/direction within 60s)
+        if not is_new_alert:
+            log_debug(f"Skipping duplicate alert {alert_id}")
+            return TradeAlertProcessingResult(
+                action="skip",
+                alert_id=alert_id,
+                reason="duplicate_alert",
+            )
 
         # Determine check time for market hours (used by both qualification and execution)
         check_time = self._get_check_time(alert, simulation_timestamp)
@@ -473,9 +483,10 @@ class TradeAlertProcessingService:
     # =========================================================================
 
     async def store_trade_alert(self, alert: dict) -> UUID:
-        """Store a trade alert."""
+        """Store a trade alert (returns just the ID for backwards compatibility)."""
         timezone = self.config.get("timezone", "America/Los_Angeles")
-        return await self.alert_repo.store_trade_alert(alert, timezone)
+        alert_id, _is_new = await self.alert_repo.store_trade_alert(alert, timezone)
+        return alert_id
 
     async def store_level_alert(
         self,

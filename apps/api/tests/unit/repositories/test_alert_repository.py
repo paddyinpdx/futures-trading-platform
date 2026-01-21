@@ -223,9 +223,10 @@ class TestStoreTradeAlert:
             "icons": "🔥",
         }
 
-        alert_id = await repo.store_trade_alert(alert)
+        alert_id, is_new = await repo.store_trade_alert(alert)
 
         assert alert_id is not None
+        assert is_new is True
 
         # Verify alert was stored
         row = await db.fetchrow("SELECT * FROM trade_alerts WHERE id = $1", alert_id)
@@ -245,10 +246,12 @@ class TestStoreTradeAlert:
             "message": "Bullish signal",
         }
 
-        first_id = await repo.store_trade_alert(alert)
-        second_id = await repo.store_trade_alert(alert)
+        first_id, first_is_new = await repo.store_trade_alert(alert)
+        second_id, second_is_new = await repo.store_trade_alert(alert)
 
         assert first_id == second_id
+        assert first_is_new is True
+        assert second_is_new is False
 
     @pytest.mark.asyncio
     async def test_stores_alert_with_custom_timestamp(self, db):
@@ -264,8 +267,9 @@ class TestStoreTradeAlert:
             "timestamp": "2025-01-02T10:30:00-08:00",
         }
 
-        alert_id = await repo.store_trade_alert(alert)
+        alert_id, is_new = await repo.store_trade_alert(alert)
 
+        assert is_new is True
         row = await db.fetchrow("SELECT * FROM trade_alerts WHERE id = $1", alert_id)
         assert row is not None
 
@@ -306,7 +310,7 @@ class TestStoreConfidence:
         repo = AlertRepository(db)
 
         # First create an alert
-        alert_id = await repo.store_trade_alert(
+        alert_id, _ = await repo.store_trade_alert(
             {
                 "ticker": "SPX",
                 "source": "REV",
@@ -524,7 +528,7 @@ class TestTradeApprovalRequired:
         repo = AlertRepository(db)
 
         # Create a trade alert
-        alert_id = await repo.store_trade_alert(
+        alert_id, _ = await repo.store_trade_alert(
             {
                 "ticker": "SPX",
                 "source": "REV",
@@ -572,7 +576,7 @@ class TestTradeApprovalRequired:
         repo = AlertRepository(db)
 
         # Create a trade alert
-        alert_id = await repo.store_trade_alert(
+        alert_id, _ = await repo.store_trade_alert(
             {
                 "ticker": "SPX",
                 "source": "REV",
@@ -620,7 +624,7 @@ class TestTradeApprovalRequired:
         repo = AlertRepository(db)
 
         # Create a trade alert
-        alert_id = await repo.store_trade_alert(
+        alert_id, _ = await repo.store_trade_alert(
             {
                 "ticker": "SPX",
                 "source": "REV",
@@ -655,7 +659,7 @@ class TestTradeApprovalRequired:
         repo = AlertRepository(db)
 
         # Create a trade alert
-        alert_id = await repo.store_trade_alert(
+        alert_id, _ = await repo.store_trade_alert(
             {
                 "ticker": "SPX",
                 "source": "REV",
