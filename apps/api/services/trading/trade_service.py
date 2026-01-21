@@ -1522,10 +1522,9 @@ class TradeService:
         }
 
         # Create trade via repository
-        if is_backtest:
-            trade = await self.trade_repo.upsert_backtest_trade(trade_data)
-        else:
-            trade = await self.trade_repo.create_trade(trade_data)
+        # All trades (backtest or live) use create_trade(). The backtest_run_id
+        # field distinguishes backtest trades - no special upsert logic needed.
+        trade = await self.trade_repo.create_trade(trade_data)
 
         # Log the trade
         target_str = f"{profit_target_pct}%" if profit_target_pct else "runner"
@@ -1769,3 +1768,13 @@ class TradeService:
     def _current_time(self) -> time:
         """Get current time (just time component)."""
         return self._now().time()
+
+    # =========================================================================
+    # Method Aliases (for backward compatibility with TradeManager API)
+    # =========================================================================
+
+    # Callers use check_pending_trades, TradeService uses trigger_pending_orders
+    check_pending_trades = trigger_pending_orders
+
+    # Callers use check_live_trades, TradeService uses check_live_orders
+    check_live_trades = check_live_orders

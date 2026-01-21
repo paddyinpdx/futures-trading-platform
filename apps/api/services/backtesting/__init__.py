@@ -16,6 +16,7 @@ from .backtest_service import (
     get_available_dates,
     is_backtest_running,
     cancel_backtest,
+    deep_merge,
 )
 
 __all__ = [
@@ -24,4 +25,5 @@ __all__ = [
     "get_available_dates",
     "is_backtest_running",
     "cancel_backtest",
+    "deep_merge",
 ]

@@ -51,20 +51,32 @@ interface BacktestResult {
   skipped_alerts?: any[]
 }
 
-// localStorage key for persisting backtest state - just the run ID
-const BACKTEST_RUN_ID_KEY = 'keryx_backtest_run_id'
-const BACKTEST_SELECTED_PROFILE_TAB_KEY = 'keryx_backtest_selected_profile_tab'
+// localStorage keys
+const BACKTEST_RUN_ID_KEY = 'backtest-run-id'
+const BACKTEST_SELECTED_PROFILE_KEY = 'backtest-selected-profile'
+
+// Legacy keys to clean up
+const LEGACY_KEYS = [
+  'keryx_backtest_run_id',
+  'keryx_backtest_selected_profile_tab',
+  'keryx_backtest_state',
+]
 
 export function Backtest() {
   const { setActiveTab, enterHistoricalMode } = useSystemStore()
 
+  // Clean up legacy localStorage keys on mount
+  useEffect(() => {
+    LEGACY_KEYS.forEach(key => localStorage.removeItem(key))
+  }, [])
+
   // Saved run ID for rehydration
-  const [savedRunId, setSavedRunId] = useState<string | null>(() => {
+  const [, setSavedRunId] = useState<string | null>(() => {
     return localStorage.getItem(BACKTEST_RUN_ID_KEY)
   })
-  const [isRehydrating, setIsRehydrating] = useState(!!localStorage.getItem(BACKTEST_RUN_ID_KEY))
+  const [, setIsRehydrating] = useState(!!localStorage.getItem(BACKTEST_RUN_ID_KEY))
 
-  // Date selection state - will be rehydrated from saved run if exists
+  // Date selection state - will be rehydrated from saved run or set to most recent trading day
   const [startDate, setStartDate] = useState<string>(getToday())
   const [endDate, setEndDate] = useState<string>(getToday())
 
@@ -72,8 +84,8 @@ export function Backtest() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string>('')
   const abortControllerRef = React.useRef<AbortController | null>(null)
-  // Track if user has manually changed dates (vs restored from saved run)
-  const [datesChangedByUser, setDatesChangedByUser] = useState(false)
+  // Track if user has manually changed dates (for future use)
+  const [, setDatesChangedByUser] = useState(false)
   const [resultsTab, setResultsTab] = useState<'latest' | 'datacheck'>(() => {
     // Show Results tab if we have a saved run
     return localStorage.getItem(BACKTEST_RUN_ID_KEY) ? 'latest' : 'datacheck'
@@ -83,7 +95,7 @@ export function Backtest() {
   const [result, setResult] = useState<BacktestResult | null>(null)
   const [multiProfileResults, setMultiProfileResults] = useState<Record<string, BacktestResult> | null>(null)
   const [selectedProfileTab, setSelectedProfileTab] = useState<string>(() => {
-    return localStorage.getItem(BACKTEST_SELECTED_PROFILE_TAB_KEY) || ''
+    return localStorage.getItem(BACKTEST_SELECTED_PROFILE_KEY) || ''
   })
 
   // Profile selection (up to 4 profiles for comparison)
@@ -91,8 +103,8 @@ export function Backtest() {
   const [selectedProfiles, setSelectedProfiles] = useState<string[]>([])
 
   // Preflight check state
-  const [preflightResult, setPreflightResult] = useState<PreflightResponse | null>(null)
-  const [preflightCheckedAt, setPreflightCheckedAt] = useState<Date | null>(null)
+  const [, setPreflightResult] = useState<PreflightResponse | null>(null)
+  const [, setPreflightCheckedAt] = useState<Date | null>(null)
   const [preflightLoading, setPreflightLoading] = useState(false)
 
   // Store fetched preflight data by date (no localStorage cache)
@@ -113,118 +125,137 @@ export function Backtest() {
       .sort((a, b) => a.date.localeCompare(b.date))
   }
 
-  // Load profiles
-  const loadProfiles = useCallback(async () => {
+  // Load profiles and return the selected profile's ticker
+  const loadProfiles = useCallback(async (): Promise<{ profiles: TradingProfile[]; selectedTicker: string }> => {
     try {
       const data = await api.getTradingProfiles()
       setProfiles(data.profiles)
+
+      let selectedProfile: TradingProfile | undefined
+
       // Auto-select BACKTEST profile if available, otherwise DEFAULT
       if (data.profiles.length > 0) {
         const backtestProfile = data.profiles.find(p => p.name === 'BACKTEST')
         const defaultProfile = data.profiles.find(p => p.name === 'DEFAULT')
         if (backtestProfile) {
+          selectedProfile = backtestProfile
           setSelectedProfiles([backtestProfile.name])
         } else if (defaultProfile) {
+          selectedProfile = defaultProfile
           setSelectedProfiles([defaultProfile.name])
         } else {
-          // Fall back to first profile
+          selectedProfile = data.profiles[0]
           setSelectedProfiles([data.profiles[0].name])
         }
       }
+
+      // Get ticker from selected profile (default to SPY)
+      const ticker = selectedProfile?.settings?.position?.ticker || 'SPY'
+      return { profiles: data.profiles, selectedTicker: ticker }
     } catch (error) {
       console.error('Failed to load profiles:', error)
+      return { profiles: [], selectedTicker: 'SPY' }
     }
   }, [])
 
-  useEffect(() => {
-    loadProfiles()
-  }, [loadProfiles])
+  // Find the most recent trading day by checking market status
+  const getMostRecentTradingDay = useCallback(async (ticker: string): Promise<string> => {
+    const today = new Date()
+    const checkDate = new Date(today)
 
-  // Rehydrate from saved run on mount
-  useEffect(() => {
-    const rehydrate = async () => {
-      const runId = localStorage.getItem(BACKTEST_RUN_ID_KEY)
-      if (!runId) {
-        setIsRehydrating(false)
-        return
-      }
-
+    // Try up to 10 days back to find a trading day
+    for (let i = 0; i < 10; i++) {
+      const dateStr = checkDate.toISOString().split('T')[0]
       try {
-        const run = await api.getBacktestRun(runId)
-        if (run) {
-          // Rehydrate dates
-          setStartDate(run.date_range_start)
-          setEndDate(run.date_range_end)
-
-          // Rehydrate results
-          if (run.results) {
-            setResult(run.results as unknown as BacktestResult)
-          }
-
-          // Rehydrate DA data
-          if (run.data_availability) {
-            const daMap = new Map<string, PreflightDateEntry>()
-            for (const [date, data] of Object.entries(run.data_availability)) {
-              daMap.set(date, data as PreflightDateEntry)
-            }
-            setPreflightData(daMap)
-          }
-
-          // Rehydrate profile selection
-          if (run.profile_name) {
-            setSelectedProfiles([run.profile_name])
-            setSelectedProfileTab(run.profile_name)
-          }
-
-          setResultsTab('latest')
+        const status = await api.isDateTradingDay(dateStr, ticker)
+        if (status.is_trading_day) {
+          return dateStr
         }
       } catch (err) {
-        console.error('Failed to rehydrate from saved run:', err)
-        // Clear invalid run ID
-        localStorage.removeItem(BACKTEST_RUN_ID_KEY)
-        setSavedRunId(null)
-      } finally {
-        setIsRehydrating(false)
+        console.error(`Failed to check market status for ${dateStr}:`, err)
       }
+      // Go back one day
+      checkDate.setDate(checkDate.getDate() - 1)
     }
 
-    rehydrate()
+    // Fallback to today if we can't determine
+    return getToday()
+  }, [])
+
+  // Initialize page on mount - load profiles, rehydrate or set defaults
+  useEffect(() => {
+    const initialize = async () => {
+      // Load profiles first to get the ticker
+      const { selectedTicker } = await loadProfiles()
+
+      // Check if we have a saved run to rehydrate
+      const runId = localStorage.getItem(BACKTEST_RUN_ID_KEY)
+
+      if (runId) {
+        // Rehydrate from saved run
+        try {
+          const run = await api.getBacktestRun(runId)
+          if (run) {
+            // Rehydrate dates
+            setStartDate(run.date_range_start)
+            setEndDate(run.date_range_end)
+
+            // Rehydrate results
+            if (run.results) {
+              setResult(run.results as unknown as BacktestResult)
+            }
+
+            // Check if DA data is in date-keyed format (has date strings as keys)
+            if (run.data_availability) {
+              const keys = Object.keys(run.data_availability)
+              // Check if first key looks like a date (YYYY-MM-DD format)
+              if (keys.length > 0 && /^\d{4}-\d{2}-\d{2}$/.test(keys[0])) {
+                const daMap = new Map<string, PreflightDateEntry>()
+                for (const [date, data] of Object.entries(run.data_availability)) {
+                  daMap.set(date, data as PreflightDateEntry)
+                }
+                setPreflightData(daMap)
+                // Mark this end date as already checked
+                setLastCheckedEndDate(run.date_range_end)
+              }
+            }
+
+            // Rehydrate profile selection
+            if (run.profile_name) {
+              setSelectedProfiles([run.profile_name])
+              setSelectedProfileTab(run.profile_name)
+            }
+
+            setResultsTab('latest')
+            setIsRehydrating(false)
+            return
+          }
+        } catch (err) {
+          console.error('Failed to rehydrate from saved run:', err)
+          // Clear invalid run ID
+          localStorage.removeItem(BACKTEST_RUN_ID_KEY)
+          setSavedRunId(null)
+        }
+      }
+
+      // No saved run - set dates to most recent trading day
+      const recentTradingDay = await getMostRecentTradingDay(selectedTicker)
+      setStartDate(recentTradingDay)
+      setEndDate(recentTradingDay)
+      setIsRehydrating(false)
+      // User will need to click Set to run DA check
+    }
+
+    initialize()
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   // Persist selected profile tab to localStorage
   useEffect(() => {
     if (selectedProfileTab) {
-      localStorage.setItem(BACKTEST_SELECTED_PROFILE_TAB_KEY, selectedProfileTab)
+      localStorage.setItem(BACKTEST_SELECTED_PROFILE_KEY, selectedProfileTab)
     }
   }, [selectedProfileTab])
-
-  // Auto-run data check when dates change (debounced)
-  // Only run if user manually changed dates OR we don't have saved results
-  useEffect(() => {
-    if (!startDate || !endDate) return
-
-    // Skip DA check while rehydrating from saved run
-    if (isRehydrating) return
-
-    // Skip DA check if:
-    // 1. Dates weren't changed by user (restored from saved run on mount)
-    // 2. AND we have saved results from a previous backtest
-    if (!datesChangedByUser && (result || multiProfileResults)) {
-      return // Keep showing Results tab
-    }
-
-    // Clear error when dates change - new DA check will validate
-    setError('')
-
-    // Debounce to avoid excessive API calls when typing dates
-    const timer = setTimeout(() => {
-      runPreflightCheck()
-    }, 500)
-
-    return () => clearTimeout(timer)
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [startDate, endDate, datesChangedByUser, isRehydrating])
 
   // Generate all dates between start and end (inclusive)
   const getDateRange = (start: string, end: string): string[] => {
@@ -239,24 +270,33 @@ export function Backtest() {
     return dates
   }
 
+  // Track the last checked date range
+  const [lastCheckedEndDate, setLastCheckedEndDate] = useState<string | null>(null)
+
   const runPreflightCheck = async () => {
     // Switch to data check tab
     setResultsTab('datacheck')
 
     if (!startDate || !endDate) return
+    if (selectedProfiles.length === 0) return
 
     const datesToCheck = getDateRange(startDate, endDate)
+    const profileName = selectedProfiles[0]
 
     setPreflightLoading(true)
     setPreflightResult(null)
     setPreflightCheckedAt(null)
     setPreflightData(new Map()) // Clear previous data
 
+    // Get ticker from selected profile
+    const selectedProfile = profiles.find(p => p.name === profileName)
+    const ticker = selectedProfile?.settings?.position?.ticker
+
     try {
-      // Fetch all dates in parallel
+      // Fetch all dates in parallel using preflight endpoint
       const results = await Promise.all(
         datesToCheck.map(async (date) => {
-          const result = await api.preflightCheck(date)
+          const result = await api.preflight(date, ticker)
           return { date, result }
         })
       )
@@ -274,6 +314,7 @@ export function Backtest() {
       }
       setPreflightData(newData)
       setPreflightCheckedAt(new Date())
+      setLastCheckedEndDate(endDate)
 
       // Set first result as the main result for backward compatibility
       if (results.length > 0) {
@@ -285,6 +326,9 @@ export function Backtest() {
       setPreflightLoading(false)
     }
   }
+
+  // Check if the Set button should be enabled (dates changed from last check)
+  const isSetButtonEnabled = endDate !== lastCheckedEndDate && !preflightLoading
 
   const runBacktest = async () => {
     if (!startDate || !endDate) {
@@ -504,6 +548,21 @@ export function Backtest() {
                         {Math.ceil((new Date(endDate).getTime() - new Date(startDate).getTime()) / (1000 * 60 * 60 * 24)) + 1} days selected
                       </div>
                     )}
+                    {/* Set button - triggers DA check when dates change */}
+                    <div className="flex justify-end mt-3">
+                      <Button
+                        onClick={() => runPreflightCheck()}
+                        disabled={!isSetButtonEnabled || loading || !startDate || !endDate}
+                        size="sm"
+                        className={`px-3 ${
+                          isSetButtonEnabled
+                            ? 'bg-yellow-600 hover:bg-yellow-700 text-white'
+                            : 'bg-blue-600 hover:bg-blue-700 text-white'
+                        }`}
+                      >
+                        Set
+                      </Button>
+                    </div>
                   </div>
                 </div>
               </div>

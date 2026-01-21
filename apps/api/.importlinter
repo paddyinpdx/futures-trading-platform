@@ -9,13 +9,14 @@ root_packages =
 
 # =============================================================================
 # Backtester Encapsulation
+# Backtester lives in services/backtesting, not core/
 # =============================================================================
 
 [importlinter:contract:backtester-encapsulation]
 name = Backtester cannot import internal TradeManager modules
 type = forbidden
 source_modules =
-    core.backtester
+    services.backtesting
 forbidden_modules =
     core.trade_alert_qualifier
     core.exit_checker
@@ -26,7 +27,7 @@ forbidden_modules =
 name = Backtester cannot import repositories directly
 type = forbidden
 source_modules =
-    core.backtester
+    services.backtesting
 forbidden_modules =
     repositories.trades
     repositories.alerts
@@ -34,7 +35,7 @@ forbidden_modules =
 
 # =============================================================================
 # Router/Handler Encapsulation
-# Routers and handlers must use TradeManager facade, not internal services
+# Routers and handlers must use TradeService facade, not internal services
 # =============================================================================
 
 [importlinter:contract:routers-use-facade]
@@ -46,7 +47,6 @@ forbidden_modules =
     core.trade_alert_qualifier
     core.exit_checker
     services.alert_processing
-    services.trading
 # Backfill router needs TradeAlertQualifier for historical data import
 ignore_imports =
     routers.backfill -> core.trade_alert_qualifier
@@ -60,7 +60,6 @@ forbidden_modules =
     core.trade_alert_qualifier
     core.exit_checker
     services.alert_processing
-    services.trading
 
 # =============================================================================
 # Internal Service Boundaries

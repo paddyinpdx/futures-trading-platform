@@ -16,7 +16,7 @@ import traceback
 import numpy as np
 import soundfile as sf
 
-from core.backtester import is_backtest_running
+from services.backtesting import is_backtest_running
 from utils.broadcaster import get_websockets
 from utils.logger import log_debug, log_error, log_info
 

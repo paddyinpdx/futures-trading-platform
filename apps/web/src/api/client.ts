@@ -1,4 +1,4 @@
-import type { Position, PositionsPnL, Trade, Alert, Level, Condition, SystemStatus, MarketStatus, TradingProfile, TradingProfileCreate, TradingProfileUpdate, TradingProfileDuplicate, BacktestRun, BacktestRunListResponse, BacktestRequest, DataAvailabilityResponse } from './types'
+import type { Position, PositionsPnL, Trade, Alert, Level, Condition, SystemStatus, MarketStatus, TradingProfile, TradingProfileCreate, TradingProfileUpdate, TradingProfileDuplicate, BacktestRun, BacktestRunListResponse, BacktestRequest, PreflightResponse } from './types'
 import { toast } from 'sonner'
 
 class KeryxAPI {
@@ -341,14 +341,13 @@ class KeryxAPI {
   }
 
   /**
-   * Full data availability check with ThetaData backfill.
-   * This runs the same check as the backtest itself, including attempting
-   * to backfill missing price data from ThetaData.
+   * Preflight data availability check for a backtest date.
+   * Returns counts of trade alerts, market conditions, levels, zones, and prices.
    */
-  async checkDataAvailability(date: string, profileName: string, endDate?: string): Promise<DataAvailabilityResponse> {
-    const params = new URLSearchParams({ date, profile_name: profileName })
-    if (endDate) params.append('end_date', endDate)
-    return this.request(`/backtest/check-data?${params}`)
+  async preflight(date: string, ticker?: string): Promise<PreflightResponse> {
+    const params = new URLSearchParams({ date })
+    if (ticker) params.append('ticker', ticker)
+    return this.request(`/backtest/preflight?${params}`)
   }
 
   /**

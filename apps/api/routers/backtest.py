@@ -9,7 +9,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from core import backtester
+from services import backtesting
 from repositories import Repositories
 from schemas.backtest import (
     BacktestAvailableDatesResponse,
@@ -45,7 +45,7 @@ async def get_backtest_available_dates(
     engine=Depends(get_trading_engine),
 ) -> BacktestAvailableDatesResponse:
     """Get all weekdays available for backtesting (excludes weekends and holidays)."""
-    return await backtester.get_available_dates(db, engine.tz, days)
+    return await backtesting.get_available_dates(db, engine.tz, days)
 
 
 @router.post("", response_model=BacktestResultResponse)
@@ -171,7 +171,7 @@ async def run_backtest(
     )
 
     try:
-        result = await backtester.run_backtest(backtest_config, db, engine, config)
+        result = await backtesting.run_backtest(backtest_config, db, engine, config)
 
         # Update run record with results
         if run_id and "error" not in result:
@@ -222,13 +222,13 @@ async def _build_run_config(
 
     # Apply settings_override if provided
     if body.settings_override:
-        run_config = backtester.deep_merge(run_config, body.settings_override)
+        run_config = backtesting.deep_merge(run_config, body.settings_override)
 
     # Legacy: apply trade_alert_qualification override
     if body.trade_alert_qualification:
         if "qualification" not in run_config:
             run_config["qualification"] = {}
-        run_config["qualification"] = backtester.deep_merge(
+        run_config["qualification"] = backtesting.deep_merge(
             run_config.get("qualification", {}), body.trade_alert_qualification
         )
 
@@ -365,7 +365,7 @@ async def cancel_backtest_run(run_id: UUID):
     Marks the backtest for cancellation. The backtest will stop at the next
     event in its timeline and return partial results.
     """
-    from core.backtester import cancel_backtest
+    from services.backtesting import cancel_backtest
 
     cancel_backtest(str(run_id))
     log_info(f"Backtest run {run_id} cancellation requested")

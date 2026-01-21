@@ -19,7 +19,7 @@ from websockets.server import serve as ws_serve
 from brokers.schwab.auth import router as schwab_router
 from brokers.schwab.client import SchwabClient
 from core.alert_parser import is_level_alert
-from core.trade_manager import TradeManager
+from services.trading import TradeService
 from handlers.alerts import handle_level_alert, handle_trade_alert
 from routers.accounts import router as accounts_router
 from routers.alerts import router as alerts_router
@@ -50,7 +50,7 @@ from utils.speech import DEFAULT_VOICE, ICON_INFO, process_and_broadcast_alert
 DEBUG = os.getenv("DEBUG", "false").lower() in ("true", "1", "yes")
 
 db_pool: Optional[asyncpg.Pool] = None
-trading_engine: Optional[TradeManager] = None
+trading_engine: Optional[TradeService] = None
 
 # Cache for SPX opening price (fetched once per day)
 spx_price_cache = create_spx_price_cache()
@@ -176,9 +176,9 @@ async def get_db_pool():
             await profile_config_service.load_active_profile()
             set_profile_config_service(profile_config_service)
 
-            # Initialize trade manager with profile-merged config
+            # Initialize trade service with profile-merged config
             engine_config = await profile_config_service.get_config()
-            trading_engine = TradeManager(db_pool, engine_config, schwab_clients, price_provider)
+            trading_engine = TradeService(db_pool, engine_config, schwab_clients, price_provider)
 
             # Initialize PriceService (singleton for unified price operations)
             from services.price_service import init_price_service
@@ -201,7 +201,7 @@ async def get_db_pool():
             profile_name = (
                 await profile_config_service.get_active_profile_name() or "system defaults"
             )
-            log_info(f"Database connected, trade manager initialized with profile: {profile_name}")
+            log_info(f"Database connected, trade service initialized with profile: {profile_name}")
             return db_pool
         except Exception as e:
             log_error(f"Database connection failed: {e}")
