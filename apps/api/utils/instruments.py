@@ -2,16 +2,18 @@
 Instrument Configuration
 
 Defines configuration for different tradeable instruments:
-- Options (SPX, SPY): 0DTE options with Greeks, RTH only
-- Futures (MES1, MNQ1): E-mini futures, 23-hour trading
-- Stocks (future): Direct equity trading
+- Futures (MES1, MNQ1): Micro E-mini futures, 23-hour trading
+- Stocks/ETFs (SPY, QQQ): Regular trading hours
 
-This module provides helpers to determine instrument type and trading parameters.
+This module provides helpers to determine instrument type and trading parameters,
+including market holiday detection using the pandas_market_calendars library.
 """
 
-from datetime import datetime, time
+from datetime import date, datetime, time
+from functools import lru_cache
 from typing import Optional
 
+import pandas_market_calendars as mcal
 import pytz
 
 # Futures instrument configuration
@@ -30,27 +32,30 @@ FUTURES_CONFIG = {
     },
 }
 
-# Options instrument configuration
-OPTIONS_CONFIG = {
+# Stock/ETF instrument configuration
+STOCKS_CONFIG = {
     "SPX": {
         "symbol": "$SPX",
         "name": "S&P 500 Index",
-        "contract_multiplier": 100,
-        "strike_width": 5,
+        "contract_multiplier": 1,  # Stocks have 1:1 P&L
     },
     "SPY": {
         "symbol": "SPY",
         "name": "SPDR S&P 500 ETF",
-        "contract_multiplier": 100,
-        "strike_width": 1,
+        "contract_multiplier": 1,  # Stocks have 1:1 P&L
+    },
+    "QQQ": {
+        "symbol": "QQQ",
+        "name": "Invesco QQQ Trust",
+        "contract_multiplier": 1,  # Stocks have 1:1 P&L
     },
 }
 
 # Market hours by instrument type (Pacific Time)
 MARKET_HOURS = {
-    "option": {
+    "stock": {
         "open": time(6, 30),  # 6:30 AM PT
-        "close": time(13, 0),  # 1:00 PM PT (SPX 0DTE expiry)
+        "close": time(13, 0),  # 1:00 PM PT
     },
     "future": {
         # Futures trade 23 hours: Sunday 6pm PT to Friday 5pm PT
@@ -66,20 +71,18 @@ def get_instrument_type(ticker: str) -> str:
     Determine instrument type from ticker.
 
     Args:
-        ticker: Symbol like SPX, SPY, MES1!, MNQ1!
+        ticker: Symbol like SPX, SPY, MES1!, MNQ1!, QQQ
 
     Returns:
-        'option' for SPX/SPY, 'future' for MES1/MNQ1, 'stock' for others
+        'future' for MES1/MNQ1, 'stock' for SPX/SPY/QQQ and others
     """
     # Normalize ticker (remove trailing !)
     normalized = ticker.rstrip("!")
 
     if normalized in FUTURES_CONFIG:
         return "future"
-    if normalized in OPTIONS_CONFIG:
-        return "option"
 
-    # Default to stock for unknown tickers (Phase 2)
+    # Everything else is a stock/ETF
     return "stock"
 
 
@@ -91,16 +94,16 @@ def get_contract_multiplier(ticker: str) -> int:
         ticker: Symbol like SPX, MES1!
 
     Returns:
-        Contract multiplier (5 for MES, 2 for MNQ, 100 for options, 1 for stocks)
+        Contract multiplier (5 for MES, 2 for MNQ, 1 for stocks/ETFs)
     """
     normalized = ticker.rstrip("!")
 
     if normalized in FUTURES_CONFIG:
         return FUTURES_CONFIG[normalized]["contract_multiplier"]
-    if normalized in OPTIONS_CONFIG:
-        return OPTIONS_CONFIG[normalized]["contract_multiplier"]
+    if normalized in STOCKS_CONFIG:
+        return STOCKS_CONFIG[normalized]["contract_multiplier"]
 
-    # Default for stocks
+    # Default for other stocks
     return 1
 
 
@@ -118,10 +121,10 @@ def get_instrument_symbol(ticker: str) -> str:
 
     if normalized in FUTURES_CONFIG:
         return FUTURES_CONFIG[normalized]["symbol"]
-    if normalized in OPTIONS_CONFIG:
-        return OPTIONS_CONFIG[normalized]["symbol"]
+    if normalized in STOCKS_CONFIG:
+        return STOCKS_CONFIG[normalized]["symbol"]
 
-    # Return as-is for stocks
+    # Return as-is for other tickers
     return ticker
 
 
@@ -130,14 +133,14 @@ def is_futures_ticker(ticker: str) -> bool:
     return ticker.rstrip("!") in FUTURES_CONFIG
 
 
-def is_options_ticker(ticker: str) -> bool:
-    """Check if ticker is an options underlying."""
-    return ticker.rstrip("!") in OPTIONS_CONFIG
+def is_stocks_ticker(ticker: str) -> bool:
+    """Check if ticker is a stock/ETF."""
+    return ticker.rstrip("!") in STOCKS_CONFIG
 
 
 def get_valid_tickers() -> list[str]:
     """Get list of all valid tickers for trading."""
-    return list(OPTIONS_CONFIG.keys()) + list(FUTURES_CONFIG.keys())
+    return list(STOCKS_CONFIG.keys()) + list(FUTURES_CONFIG.keys())
 
 
 def normalize_ticker(ticker: str) -> str:
@@ -187,7 +190,7 @@ def is_market_hours_for_ticker(
         # Options: RTH only, weekdays 6:30 AM - 1:00 PM PT
         if weekday >= 5:  # Saturday or Sunday
             return False
-        hours = MARKET_HOURS["option"]
+        hours = MARKET_HOURS["stock"]
         return hours["open"] <= current_time < hours["close"]
 
     elif instrument_type == "future":
@@ -210,5 +213,272 @@ def is_market_hours_for_ticker(
         # Stocks (Phase 2): assume RTH like options for now
         if weekday >= 5:
             return False
-        hours = MARKET_HOURS["option"]
+        hours = MARKET_HOURS["stock"]
         return hours["open"] <= current_time < hours["close"]
+
+
+# Market calendar configuration
+# Stocks (SPX, SPY, QQQ) trade on NYSE schedule
+# Futures (MES, MNQ) trade on CME schedule
+EXCHANGE_MAP = {
+    "SPX": "NYSE",
+    "SPY": "NYSE",
+    "QQQ": "NYSE",
+    "MES1": "CME_Equity",
+    "MNQ1": "CME_Equity",
+}
+
+
+@lru_cache(maxsize=4)
+def _get_market_calendar(exchange: str):
+    """Get a cached market calendar for an exchange."""
+    return mcal.get_calendar(exchange)
+
+
+def is_market_closed(check_date: date, ticker: str) -> tuple[bool, str | None]:
+    """
+    Check if the market is closed on a given date (weekend or holiday).
+
+    Args:
+        check_date: The date to check
+        ticker: Symbol like SPX, SPY, MES1! - determines exchange (NYSE vs CME)
+
+    Returns:
+        Tuple of (is_closed: bool, reason: str | None)
+        - (True, "Weekend") for Saturday/Sunday
+        - (True, "Martin Luther King Jr. Day") for holidays
+        - (False, None) for regular trading days
+    """
+    # Check weekends first (cheapest check)
+    if check_date.weekday() >= 5:
+        day_name = "Saturday" if check_date.weekday() == 5 else "Sunday"
+        return True, f"Weekend ({day_name})"
+
+    normalized = ticker.rstrip("!")
+    exchange = EXCHANGE_MAP.get(normalized, "NYSE")
+
+    try:
+        calendar = _get_market_calendar(exchange)
+
+        # Get schedule for the specific date
+        schedule = calendar.schedule(
+            start_date=check_date.isoformat(), end_date=check_date.isoformat()
+        )
+
+        # If schedule is empty on a weekday, it's a holiday
+        if schedule.empty:
+            # Try to get the holiday name
+            import pandas as pd
+
+            holiday_name = None
+
+            # Check regular holidays rules (recurring rules like MLK Day)
+            # Rules are in calendar.regular_holidays.rules
+            if hasattr(calendar.regular_holidays, "rules"):
+                for rule in calendar.regular_holidays.rules:
+                    try:
+                        dates = rule.dates(f"{check_date.year}-01-01", f"{check_date.year}-12-31")
+                        if pd.Timestamp(check_date) in dates:
+                            holiday_name = rule.name
+                            break
+                    except Exception:
+                        continue
+
+            # Check adhoc holidays if not found in regular
+            if not holiday_name:
+                adhoc = getattr(calendar, "adhoc_holidays", [])
+                if pd.Timestamp(check_date) in [pd.Timestamp(h) for h in adhoc]:
+                    holiday_name = "Market Holiday"
+
+            return True, holiday_name or "Market Holiday"
+
+        return False, None
+
+    except Exception:
+        # If calendar lookup fails, assume trading day
+        return False, None
+
+
+def get_trading_days(start_date: date, end_date: date, ticker: str) -> list[date]:
+    """
+    Get list of trading days (non-holiday weekdays) in a date range.
+
+    Args:
+        start_date: Start of range
+        end_date: End of range
+        ticker: Symbol to check holiday schedule for - determines exchange (NYSE vs CME)
+
+    Returns:
+        List of dates that are trading days
+    """
+    normalized = ticker.rstrip("!")
+    exchange = EXCHANGE_MAP.get(normalized, "NYSE")
+
+    try:
+        calendar = _get_market_calendar(exchange)
+        schedule = calendar.schedule(
+            start_date=start_date.isoformat(), end_date=end_date.isoformat()
+        )
+
+        # Extract dates from the schedule index
+        return [d.date() for d in schedule.index]
+
+    except Exception:
+        # Fallback to simple weekday counting
+        from datetime import timedelta
+
+        trading_days = []
+        current = start_date
+        while current <= end_date:
+            if current.weekday() < 5:
+                trading_days.append(current)
+            current = current + timedelta(days=1)
+        return trading_days
+
+
+def count_trading_days(start_date: date, end_date: date, ticker: str) -> int:
+    """
+    Count trading days (non-holiday weekdays) in a date range.
+
+    Args:
+        start_date: Start of range
+        end_date: End of range
+        ticker: Symbol to check holiday schedule for - determines exchange (NYSE vs CME)
+
+    Returns:
+        Number of trading days
+    """
+    return len(get_trading_days(start_date, end_date, ticker))
+
+
+def get_most_recent_trading_day(ticker: str, as_of: date | None = None) -> date:
+    """
+    Get the most recent trading day on or before the given date.
+
+    If as_of is a trading day, returns as_of.
+    If as_of is a weekend or holiday, returns the previous trading day.
+
+    Args:
+        ticker: Symbol to check holiday schedule for - determines exchange (NYSE vs CME)
+        as_of: Date to check (default: today)
+
+    Returns:
+        Most recent trading day
+    """
+    from datetime import timedelta
+
+    if as_of is None:
+        as_of = date.today()
+
+    # Check up to 10 days back (covers worst case: Friday holiday + weekend + Thursday holiday)
+    for days_back in range(10):
+        check_date = as_of - timedelta(days=days_back)
+        is_closed, _ = is_market_closed(check_date, ticker)
+        if not is_closed:
+            return check_date
+
+    # Fallback: shouldn't happen, but return the original date
+    return as_of
+
+
+def get_market_status(ticker: str) -> dict:
+    """
+    Get comprehensive market status for display and trading decisions.
+
+    This is the SINGLE SOURCE OF TRUTH for market open/closed status.
+    Frontend and backend should both use this (frontend via API endpoint).
+
+    Uses pandas_market_calendars for accurate holiday detection.
+
+    Args:
+        ticker: Symbol to check - determines exchange hours (NYSE vs CME)
+
+    Returns:
+        dict with:
+            is_open: bool - is the market open RIGHT NOW
+            is_trading_day: bool - is today a trading day (not weekend/holiday)
+            market_open: str | None - ISO datetime when market opens/opened today
+            market_close: str | None - ISO datetime when market closes/closed today
+            reason: str | None - if closed, why (e.g., "Weekend", "Martin Luther King Jr. Day")
+    """
+    from datetime import datetime
+
+    # Get current time in ET (market timezone)
+    et_tz = pytz.timezone("America/New_York")
+    now_et = datetime.now(et_tz)
+    today = now_et.date()
+
+    # Check if today is a trading day
+    is_closed, reason = is_market_closed(today, ticker)
+    is_trading_day = not is_closed
+
+    # Get exchange calendar for market hours
+    normalized = ticker.rstrip("!")
+    exchange = EXCHANGE_MAP.get(normalized, "NYSE")
+
+    market_open_dt = None
+    market_close_dt = None
+
+    if is_trading_day:
+        try:
+            calendar = _get_market_calendar(exchange)
+            schedule = calendar.schedule(start_date=today.isoformat(), end_date=today.isoformat())
+
+            if not schedule.empty:
+                # Schedule has market_open and market_close columns (UTC timestamps)
+                market_open_utc = schedule.iloc[0]["market_open"]
+                market_close_utc = schedule.iloc[0]["market_close"]
+
+                # Convert to ISO strings
+                market_open_dt = market_open_utc.isoformat()
+                market_close_dt = market_close_utc.isoformat()
+
+                # Check if market is currently open
+                now_utc = datetime.now(pytz.UTC)
+                is_open = market_open_utc <= now_utc < market_close_utc
+            else:
+                is_open = False
+        except Exception:
+            # Fallback: use hardcoded hours if calendar fails
+            is_open = _check_market_hours_fallback(now_et, ticker)
+            # Set approximate hours
+            market_open_dt = now_et.replace(hour=9, minute=30, second=0, microsecond=0).isoformat()
+            market_close_dt = now_et.replace(hour=16, minute=0, second=0, microsecond=0).isoformat()
+    else:
+        is_open = False
+
+    return {
+        "is_open": is_open,
+        "is_trading_day": is_trading_day,
+        "market_open": market_open_dt,
+        "market_close": market_close_dt,
+        "reason": reason,
+    }
+
+
+def _check_market_hours_fallback(now_et: datetime, ticker: str) -> bool:
+    """
+    Fallback market hours check when calendar is unavailable.
+
+    Args:
+        now_et: Current time in Eastern timezone
+        ticker: Symbol to check
+
+    Returns:
+        True if within trading hours
+    """
+    weekday = now_et.weekday()
+    if weekday >= 5:  # Weekend
+        return False
+
+    current_time = now_et.time()
+    instrument_type = get_instrument_type(ticker)
+
+    if instrument_type == "future":
+        # Futures: complex schedule, assume open on weekdays for simplicity
+        if weekday == 4:  # Friday closes at 5pm
+            return current_time < time(17, 0)
+        return True
+    else:
+        # Stocks: 9:30 AM - 4:00 PM ET
+        return time(9, 30) <= current_time < time(16, 0)

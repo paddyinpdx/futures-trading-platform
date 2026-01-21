@@ -27,7 +27,7 @@ class GapSeverity(str, Enum):
 class DataGap:
     """Represents a detected data gap"""
 
-    gap_type: str  # "alerts", "option_quotes", "price_snapshots", "levels"
+    gap_type: str  # "alerts", "price_snapshots", "levels"
     severity: GapSeverity
     date_start: date
     date_end: date
@@ -50,7 +50,7 @@ class DataGapDetector:
         self.db = db_pool
 
     async def check_alerts_coverage(
-        self, start_date: date, end_date: date, ticker: str = "SPX"
+        self, start_date: date, end_date: date, ticker: str
     ) -> List[DataGap]:
         """
         Check for missing or sparse alert data.
@@ -58,7 +58,7 @@ class DataGapDetector:
         Args:
             start_date: Start of date range
             end_date: End of date range
-            ticker: Symbol to check (default: SPX)
+            ticker: Symbol to check (required)
 
         Returns:
             List of DataGap objects for missing alerts
@@ -124,86 +124,8 @@ class DataGapDetector:
         # Merge consecutive gaps
         return self._merge_consecutive_gaps(gaps)
 
-    async def check_option_quotes_coverage(
-        self, start_date: date, end_date: date, ticker: str = "SPX"
-    ) -> List[DataGap]:
-        """
-        Check for missing option quote data.
-
-        Args:
-            start_date: Start of date range
-            end_date: End of date range
-            ticker: Underlying symbol (default: SPX)
-
-        Returns:
-            List of DataGap objects for missing option quotes
-        """
-        gaps = []
-
-        # Get daily option quote counts
-        query = """
-            SELECT
-                DATE(quote_time) as date,
-                COUNT(*) as quote_count,
-                COUNT(DISTINCT (strike, option_type)) as unique_contracts
-            FROM option_quotes
-            WHERE ticker = $1
-              AND quote_time::date BETWEEN $2 AND $3
-            GROUP BY DATE(quote_time)
-            ORDER BY date
-        """
-
-        rows = await self.db.fetch(query, ticker, start_date, end_date)
-        dates_with_quotes = {
-            row["date"]: {"count": row["quote_count"], "contracts": row["unique_contracts"]}
-            for row in rows
-        }
-
-        # Check each date in range
-        current = start_date
-        while current <= end_date:
-            # Skip weekends
-            if current.weekday() >= 5:
-                current += timedelta(days=1)
-                continue
-
-            quote_data = dates_with_quotes.get(current)
-
-            if not quote_data:
-                # Critical: No option quotes
-                gaps.append(
-                    DataGap(
-                        gap_type="option_quotes",
-                        severity=GapSeverity.CRITICAL,
-                        date_start=current,
-                        date_end=current,
-                        description=f"No option quotes for {current}",
-                        impact="Cannot price options - replay will fail or use fallback pricing",
-                        recommendation="Download option data from ThetaData for this date",
-                        count=0,
-                    )
-                )
-            elif quote_data["contracts"] < 20:
-                # Warning: Very sparse option chain
-                gaps.append(
-                    DataGap(
-                        gap_type="option_quotes",
-                        severity=GapSeverity.WARNING,
-                        date_start=current,
-                        date_end=current,
-                        description=f"Only {quote_data['contracts']} option contracts for {current} (expected 100+)",
-                        impact="Limited strike selection may affect trade entry",
-                        recommendation="Download full option chain from ThetaData",
-                        count=quote_data["contracts"],
-                    )
-                )
-
-            current += timedelta(days=1)
-
-        return self._merge_consecutive_gaps(gaps)
-
     async def check_price_snapshots_coverage(
-        self, start_date: date, end_date: date, ticker: str = "SPX"
+        self, start_date: date, end_date: date, ticker: str
     ) -> List[DataGap]:
         """
         Check for missing price snapshot data.
@@ -211,7 +133,7 @@ class DataGapDetector:
         Args:
             start_date: Start of date range
             end_date: End of date range
-            ticker: Symbol to check (default: SPX)
+            ticker: Symbol to check (required)
 
         Returns:
             List of DataGap objects for missing price snapshots
@@ -223,7 +145,7 @@ class DataGapDetector:
             SELECT
                 DATE(created_at) as date,
                 COUNT(*) as snapshot_count
-            FROM underlying_prices
+            FROM prices
             WHERE ticker = $1
               AND created_at::date BETWEEN $2 AND $3
             GROUP BY DATE(created_at)
@@ -277,7 +199,7 @@ class DataGapDetector:
         return self._merge_consecutive_gaps(gaps)
 
     async def check_levels_coverage(
-        self, start_date: date, end_date: date, ticker: str = "SPX"
+        self, start_date: date, end_date: date, ticker: str
     ) -> List[DataGap]:
         """
         Check for missing indicator levels/zones data.
@@ -285,7 +207,7 @@ class DataGapDetector:
         Args:
             start_date: Start of date range
             end_date: End of date range
-            ticker: Symbol to check (default: SPX)
+            ticker: Symbol to check (required)
 
         Returns:
             List of DataGap objects for missing levels
@@ -340,7 +262,7 @@ class DataGapDetector:
         return self._merge_consecutive_gaps(gaps)
 
     async def generate_gap_report(
-        self, start_date: date, end_date: date, ticker: str = "SPX"
+        self, start_date: date, end_date: date, ticker: str
     ) -> Dict[str, Any]:
         """
         Generate comprehensive data gap report for date range.
@@ -348,7 +270,7 @@ class DataGapDetector:
         Args:
             start_date: Start of date range
             end_date: End of date range
-            ticker: Symbol to check (default: SPX)
+            ticker: Symbol to check (required)
 
         Returns:
             Dict with gap report and summary statistics
@@ -356,14 +278,13 @@ class DataGapDetector:
         log_info(f"Checking data coverage for {ticker} from {start_date} to {end_date}")
 
         # Check all data types in parallel
-        alerts_gaps, quotes_gaps, prices_gaps, levels_gaps = await asyncio.gather(
+        alerts_gaps, prices_gaps, levels_gaps = await asyncio.gather(
             self.check_alerts_coverage(start_date, end_date, ticker),
-            self.check_option_quotes_coverage(start_date, end_date, ticker),
             self.check_price_snapshots_coverage(start_date, end_date, ticker),
             self.check_levels_coverage(start_date, end_date, ticker),
         )
 
-        all_gaps = alerts_gaps + quotes_gaps + prices_gaps + levels_gaps
+        all_gaps = alerts_gaps + prices_gaps + levels_gaps
 
         # Count by severity
         critical_count = sum(1 for g in all_gaps if g.severity == GapSeverity.CRITICAL)
@@ -396,7 +317,6 @@ class DataGapDetector:
             },
             "gaps": {
                 "alerts": [self._gap_to_dict(g) for g in alerts_gaps],
-                "option_quotes": [self._gap_to_dict(g) for g in quotes_gaps],
                 "price_snapshots": [self._gap_to_dict(g) for g in prices_gaps],
                 "levels": [self._gap_to_dict(g) for g in levels_gaps],
             },

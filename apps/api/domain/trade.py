@@ -2,6 +2,7 @@
 Trade Domain Model
 
 Represents a trade (open, closed, or pending) with type safety and helper methods.
+Supports futures (MES1, MNQ1) and stocks/ETFs (SPY, QQQ).
 """
 
 from dataclasses import dataclass, field
@@ -16,47 +17,32 @@ class Trade:
     """
     Domain model for a trade.
 
-    Supports both options (SPX, SPY) and direct instruments (futures like MES1, MNQ1).
+    Supports futures (MES1, MNQ1) and stocks/ETFs (SPY, QQQ).
     Provides type safety and helper properties for trade state and P&L.
     """
 
     # Primary key
     id: UUID
 
-    # Required fields (all instrument types)
+    # Required fields
     opened_at: datetime
     ticker: str
-    direction: str  # "bullish" or "bearish" (or "long"/"short")
+    direction: str  # "long" or "short"
     entry_price: Decimal
     trading_account: str
 
-    # Instrument type discriminator
-    instrument_type: str = "option"  # "option", "future", "stock"
-    contract_multiplier: int = 100  # Options=100, MES=5, MNQ=2, stocks=1
+    # Quantity (number of contracts/shares)
+    quantity: int = 1
 
-    # Option-specific fields (None for futures/stocks)
-    option_type: Optional[str] = None  # "call" or "put"
-    strike: Optional[Decimal] = None
-    entry_option_price: Optional[Decimal] = None
-
-    # Entry greeks (optional, options only)
-    entry_delta: Optional[Decimal] = None
-    entry_time_value: Optional[Decimal] = None
-    entry_iv: Optional[Decimal] = None
-    entry_gamma: Optional[Decimal] = None
-
-    # Risk management
+    # Risk management (percentage-based, legacy)
     profit_target_pct: Optional[Decimal] = None
     stop_loss_pct: Optional[Decimal] = None
-    stop_loss_option_price: Optional[Decimal] = None
-    profit_target_option_price: Optional[Decimal] = None
 
-    # SPX price-based exits
-    target_mode: str = "option_pct"
-    spx_profit_target: Optional[Decimal] = None
-    spx_stop_loss: Optional[Decimal] = None
-    breakeven_mode: str = "option_pct"
-    spx_breakeven_price: Optional[Decimal] = None
+    # Price-based exits (primary)
+    price_profit_target: Optional[Decimal] = None
+    price_stop_loss: Optional[Decimal] = None
+    breakeven_mode: str = "price_pct"  # "price_pct" or "price_level"
+    price_breakeven: Optional[Decimal] = None
 
     # Trade state
     status: str = "open"  # "open", "closed", "pending"
@@ -67,29 +53,25 @@ class Trade:
     # Exit fields (None if still open)
     closed_at: Optional[datetime] = None
     exit_price: Optional[Decimal] = None
-    exit_option_price: Optional[Decimal] = None
     exit_reason: Optional[str] = None
-    underlying_pnl: Optional[Decimal] = None
-    option_pnl_pct: Optional[Decimal] = None
-    option_pnl_dollars: Optional[Decimal] = None
-    exit_iv: Optional[Decimal] = None
-    exit_gamma: Optional[Decimal] = None
+    pnl_pct: Optional[Decimal] = None
+    pnl_dollars: Optional[Decimal] = None
 
     # Execution tracking
-    management_mode: Optional[str] = None
-    option_symbol: Optional[str] = None
     entry_order_id: Optional[str] = None
-    exit_order_id: Optional[str] = None
     live: bool = False
     price_source: str = "simulated"
     manual: bool = False
-    entry_price_mode: str = "market"
     limit_price: Optional[Decimal] = None
+
+    # EMA tracking
+    ema_reclaimed: bool = False
+    ema_reclaim_start: Optional[datetime] = None
 
     # Metadata
     tags: str = ""
     config_snapshot: Optional[dict] = None
-    trade_alert_confidence_id: Optional[UUID] = None
+    trade_alert_qualification_id: Optional[UUID] = None
 
     # =========================================================================
     # State Properties
@@ -132,82 +114,62 @@ class Trade:
     @property
     def is_profitable(self) -> bool:
         """Trade closed with profit (only meaningful for closed trades)."""
-        if self.option_pnl_pct is None:
+        if self.pnl_pct is None:
             return False
-        return self.option_pnl_pct > 0
+        return self.pnl_pct > 0
 
     @property
     def is_loser(self) -> bool:
         """Trade closed with loss (only meaningful for closed trades)."""
-        if self.option_pnl_pct is None:
+        if self.pnl_pct is None:
             return False
-        return self.option_pnl_pct < 0
+        return self.pnl_pct < 0
 
     @property
     def is_breakeven(self) -> bool:
         """Trade closed at breakeven (only meaningful for closed trades)."""
-        if self.option_pnl_pct is None:
+        if self.pnl_pct is None:
             return False
         # Consider anything within ±1% as breakeven
-        return -1 <= float(self.option_pnl_pct) <= 1
-
-    @property
-    def pnl_pct(self) -> Optional[Decimal]:
-        """Alias for option_pnl_pct."""
-        return self.option_pnl_pct
-
-    @property
-    def pnl_dollars(self) -> Optional[Decimal]:
-        """Alias for option_pnl_dollars."""
-        return self.option_pnl_dollars
+        return -1 <= float(self.pnl_pct) <= 1
 
     # =========================================================================
-    # Instrument Type Properties
+    # Instrument Type Properties (derived from ticker)
     # =========================================================================
-
-    @property
-    def is_option(self) -> bool:
-        """Trade is an option (SPX, SPY)."""
-        return self.instrument_type == "option"
 
     @property
     def is_future(self) -> bool:
         """Trade is a futures contract (MES1, MNQ1)."""
-        return self.instrument_type == "future"
+        from utils.instruments import is_futures_ticker
+
+        return is_futures_ticker(self.ticker)
 
     @property
     def is_stock(self) -> bool:
-        """Trade is a direct stock position."""
-        return self.instrument_type == "stock"
+        """Trade is a stock/ETF position (SPY, QQQ)."""
+        from utils.instruments import is_stocks_ticker
 
-    # =========================================================================
-    # Option Properties (only meaningful for options)
-    # =========================================================================
+        return is_stocks_ticker(self.ticker)
 
     @property
-    def is_call(self) -> bool:
-        """Trade is a call option (only for options)."""
-        return self.option_type == "call" if self.option_type else False
+    def contract_multiplier(self) -> int:
+        """Get contract multiplier from ticker (MES=5, MNQ=2, stocks=1)."""
+        from utils.instruments import get_contract_multiplier
 
-    @property
-    def is_put(self) -> bool:
-        """Trade is a put option (only for options)."""
-        return self.option_type == "put" if self.option_type else False
+        return get_contract_multiplier(self.ticker)
+
+    # =========================================================================
+    # Direction Properties
+    # =========================================================================
 
     @property
     def is_bullish(self) -> bool:
-        """Trade direction is bullish."""
-        if self.is_option:
-            return self.direction == "long" and self.is_call
-        # For futures/stocks, check direction directly
+        """Trade direction is bullish (long)."""
         return self.direction in ("bullish", "long")
 
     @property
     def is_bearish(self) -> bool:
-        """Trade direction is bearish."""
-        if self.is_option:
-            return self.direction == "long" and self.is_put
-        # For futures/stocks, check direction directly
+        """Trade direction is bearish (short)."""
         return self.direction in ("bearish", "short")
 
     # =========================================================================
@@ -220,90 +182,71 @@ class Trade:
         Create a Trade from a database row dict.
 
         Handles type conversions and None values.
-        Supports both options and direct instruments (futures/stocks).
         """
+        # Normalize direction (support both old and new values)
+        direction = data["direction"]
+        if direction == "bullish":
+            direction = "long"
+        elif direction == "bearish":
+            direction = "short"
+
         return cls(
             id=data["id"],
             opened_at=data["opened_at"],
             ticker=data["ticker"],
-            direction=data["direction"],
+            direction=direction,
             entry_price=Decimal(str(data["entry_price"])),
             trading_account=data["trading_account"],
-            # Instrument type fields
-            instrument_type=data.get("instrument_type", "option"),
-            contract_multiplier=data.get("contract_multiplier", 100),
-            # Option-specific fields (nullable for non-options)
-            option_type=data.get("option_type"),
-            strike=Decimal(str(data["strike"])) if data.get("strike") else None,
-            entry_option_price=Decimal(str(data["entry_option_price"]))
-            if data.get("entry_option_price")
-            else None,
-            entry_delta=Decimal(str(data["entry_delta"])) if data.get("entry_delta") else None,
-            entry_time_value=Decimal(str(data["entry_time_value"]))
-            if data.get("entry_time_value")
-            else None,
-            entry_iv=Decimal(str(data["entry_iv"])) if data.get("entry_iv") else None,
-            entry_gamma=Decimal(str(data["entry_gamma"])) if data.get("entry_gamma") else None,
+            quantity=data.get("quantity", 1),
+            # Risk management (legacy percentage-based)
             profit_target_pct=Decimal(str(data["profit_target_pct"]))
             if data.get("profit_target_pct")
             else None,
             stop_loss_pct=Decimal(str(data["stop_loss_pct"]))
             if data.get("stop_loss_pct")
             else None,
-            stop_loss_option_price=Decimal(str(data["stop_loss_option_price"]))
-            if data.get("stop_loss_option_price")
+            # Price-based exits
+            price_profit_target=Decimal(str(data["price_profit_target"]))
+            if data.get("price_profit_target")
             else None,
-            profit_target_option_price=Decimal(str(data["profit_target_option_price"]))
-            if data.get("profit_target_option_price")
+            price_stop_loss=Decimal(str(data["price_stop_loss"]))
+            if data.get("price_stop_loss")
             else None,
-            target_mode=data.get("target_mode", "option_pct"),
-            spx_profit_target=Decimal(str(data["spx_profit_target"]))
-            if data.get("spx_profit_target")
+            breakeven_mode=data.get("breakeven_mode", "price_pct"),
+            price_breakeven=Decimal(str(data["price_breakeven"]))
+            if data.get("price_breakeven")
             else None,
-            spx_stop_loss=Decimal(str(data["spx_stop_loss"]))
-            if data.get("spx_stop_loss")
-            else None,
-            breakeven_mode=data.get("breakeven_mode", "option_pct"),
-            spx_breakeven_price=Decimal(str(data["spx_breakeven_price"]))
-            if data.get("spx_breakeven_price")
-            else None,
+            # Trade state
             status=data.get("status", "open"),
             breakeven_triggered=data.get("breakeven_triggered", False),
             max_drawdown_pct=Decimal(str(data.get("max_drawdown_pct", 0) or 0)),
             peak_pnl_pct=Decimal(str(data.get("peak_pnl_pct", 0) or 0)),
+            # Exit fields
             closed_at=data.get("closed_at"),
             exit_price=Decimal(str(data["exit_price"])) if data.get("exit_price") else None,
-            exit_option_price=Decimal(str(data["exit_option_price"]))
-            if data.get("exit_option_price")
-            else None,
             exit_reason=data.get("exit_reason"),
-            underlying_pnl=Decimal(str(data["underlying_pnl"]))
-            if data.get("underlying_pnl")
-            else None,
-            option_pnl_pct=Decimal(str(data["option_pnl_pct"]))
-            if data.get("option_pnl_pct")
-            else None,
-            option_pnl_dollars=Decimal(str(data["option_pnl_dollars"]))
-            if data.get("option_pnl_dollars")
-            else None,
-            exit_iv=Decimal(str(data["exit_iv"])) if data.get("exit_iv") else None,
-            exit_gamma=Decimal(str(data["exit_gamma"])) if data.get("exit_gamma") else None,
-            management_mode=data.get("management_mode"),
-            option_symbol=data.get("option_symbol"),
+            pnl_pct=Decimal(str(data["pnl_pct"])) if data.get("pnl_pct") else None,
+            pnl_dollars=Decimal(str(data["pnl_dollars"])) if data.get("pnl_dollars") else None,
+            # Execution tracking
             entry_order_id=data.get("entry_order_id"),
-            exit_order_id=data.get("exit_order_id"),
             live=data.get("live", False),
             price_source=data.get("price_source", "simulated"),
             manual=data.get("manual", False),
-            entry_price_mode=data.get("entry_price_mode", "market"),
             limit_price=Decimal(str(data["limit_price"])) if data.get("limit_price") else None,
+            # EMA tracking
+            ema_reclaimed=data.get("ema_reclaimed", False),
+            ema_reclaim_start=data.get("ema_reclaim_start"),
+            # Metadata
             tags=data.get("tags", ""),
             config_snapshot=data.get("config_snapshot"),
-            trade_alert_confidence_id=data.get("trade_alert_confidence_id"),
+            trade_alert_qualification_id=data.get("trade_alert_qualification_id")
+            or data.get("trade_alert_confidence_id"),
         )
 
     def to_dict(self) -> dict:
         """Convert to dictionary for API responses."""
+        from utils.instruments import get_instrument_type
+
         return {
             "id": str(self.id),
             "opened_at": self.opened_at.isoformat(),
@@ -311,42 +254,31 @@ class Trade:
             "direction": self.direction,
             "entry_price": float(self.entry_price),
             "trading_account": self.trading_account,
-            # Instrument type fields
-            "instrument_type": self.instrument_type,
+            # Instrument info (derived from ticker)
+            "instrument_type": get_instrument_type(self.ticker),
             "contract_multiplier": self.contract_multiplier,
-            # Option-specific fields (null for non-options)
-            "option_type": self.option_type,
-            "strike": float(self.strike) if self.strike else None,
-            "entry_option_price": float(self.entry_option_price)
-            if self.entry_option_price
-            else None,
-            "entry_delta": float(self.entry_delta) if self.entry_delta else None,
-            "entry_time_value": float(self.entry_time_value) if self.entry_time_value else None,
-            "entry_iv": float(self.entry_iv) if self.entry_iv else None,
-            "entry_gamma": float(self.entry_gamma) if self.entry_gamma else None,
+            "quantity": self.quantity,
+            # Risk management
             "profit_target_pct": float(self.profit_target_pct) if self.profit_target_pct else None,
             "stop_loss_pct": float(self.stop_loss_pct) if self.stop_loss_pct else None,
-            "target_mode": self.target_mode,
-            "spx_profit_target": float(self.spx_profit_target) if self.spx_profit_target else None,
-            "spx_stop_loss": float(self.spx_stop_loss) if self.spx_stop_loss else None,
-            "breakeven_mode": self.breakeven_mode,
-            "spx_breakeven_price": float(self.spx_breakeven_price)
-            if self.spx_breakeven_price
+            "price_profit_target": float(self.price_profit_target)
+            if self.price_profit_target
             else None,
+            "price_stop_loss": float(self.price_stop_loss) if self.price_stop_loss else None,
+            "breakeven_mode": self.breakeven_mode,
+            "price_breakeven": float(self.price_breakeven) if self.price_breakeven else None,
+            # Trade state
             "status": self.status,
             "breakeven_triggered": self.breakeven_triggered,
             "max_drawdown_pct": float(self.max_drawdown_pct),
             "peak_pnl_pct": float(self.peak_pnl_pct),
+            # Exit fields
             "closed_at": self.closed_at.isoformat() if self.closed_at else None,
             "exit_price": float(self.exit_price) if self.exit_price else None,
-            "exit_option_price": float(self.exit_option_price) if self.exit_option_price else None,
             "exit_reason": self.exit_reason,
-            "underlying_pnl": float(self.underlying_pnl) if self.underlying_pnl else None,
-            "option_pnl_pct": float(self.option_pnl_pct) if self.option_pnl_pct else None,
-            "option_pnl_dollars": float(self.option_pnl_dollars)
-            if self.option_pnl_dollars
-            else None,
-            "management_mode": self.management_mode,
+            "pnl_pct": float(self.pnl_pct) if self.pnl_pct else None,
+            "pnl_dollars": float(self.pnl_dollars) if self.pnl_dollars else None,
+            # Execution tracking
             "live": self.live,
             "manual": self.manual,
             "tags": self.tags,

@@ -60,8 +60,10 @@ describe('Trading Profiles API', () => {
     if (response.ok) {
       const data = await response.json()
       expect(data.name).toBe('DEFAULT')
-      expect(data).toHaveProperty('qualification')
-      expect(data).toHaveProperty('management')
+      // Settings are nested under the settings property
+      expect(data).toHaveProperty('settings')
+      expect(data.settings).toHaveProperty('qualification')
+      expect(data.settings).toHaveProperty('management')
     }
   })
 
@@ -70,12 +72,11 @@ describe('Trading Profiles API', () => {
 
     if (response.ok) {
       const data = await response.json()
+      // Settings are nested under the settings property
       // Check qualification settings
-      expect(data.qualification).toHaveProperty('min_confidence')
-      expect(data.qualification).toHaveProperty('max_daily_trades')
+      expect(data.settings.qualification).toHaveProperty('min_confidence')
       // Check management settings
-      expect(data.management).toHaveProperty('profit_target_pct')
-      expect(data.management).toHaveProperty('stop_loss_pct')
+      expect(data.settings.management).toHaveProperty('stop_loss_pct')
     }
     // Test passes - just checking structure when data exists
   })

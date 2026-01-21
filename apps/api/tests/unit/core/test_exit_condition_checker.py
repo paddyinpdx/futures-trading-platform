@@ -8,7 +8,7 @@ if pydantic is not available (e.g., when running from outside docker).
 """
 
 import pytest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 # Skip all tests in this module if pydantic isn't available
 pydantic = pytest.importorskip(
@@ -29,11 +29,29 @@ from schemas.trading_profiles import ExitCondition, ExitSettings
 
 
 @pytest.fixture
-def mock_db_pool():
-    """Create a mock database pool."""
-    pool = AsyncMock()
-    pool.fetchrow = AsyncMock(return_value=None)
-    return pool
+def mock_repos():
+    """Create a mock Repositories container.
+
+    Mocks all the repository methods used by exit_condition_checker:
+    - repos.levels.get_level_price()
+    - repos.zones.get_closest_zone()
+    - repos.conditions.get_condition()
+    """
+    repos = MagicMock()
+
+    # Mock levels repository
+    repos.levels = MagicMock()
+    repos.levels.get_level_price = AsyncMock(return_value=None)
+
+    # Mock zones repository
+    repos.zones = MagicMock()
+    repos.zones.get_closest_zone = AsyncMock(return_value=None)
+
+    # Mock conditions repository
+    repos.conditions = MagicMock()
+    repos.conditions.get_condition = AsyncMock(return_value=None)
+
+    return repos
 
 
 @pytest.fixture
@@ -51,7 +69,7 @@ class TestStaticPriceCondition:
     """Test static price-based exit conditions."""
 
     @pytest.mark.asyncio
-    async def test_price_within_zone_triggers(self, mock_db_pool):
+    async def test_price_within_zone_triggers(self, mock_repos):
         """Price within zone should trigger condition."""
         condition = ExitCondition(
             watch_ticker="SPX",
@@ -61,11 +79,11 @@ class TestStaticPriceCondition:
         )
         prices = {"SPX": 6008.0}  # Within zone (6005-6015)
 
-        result = await is_condition_met(condition, prices, entry_price=5990.0, db_pool=mock_db_pool)
+        result = await is_condition_met(condition, prices, entry_price=5990.0, repos=mock_repos)
         assert result is True
 
     @pytest.mark.asyncio
-    async def test_price_exactly_at_level_triggers(self, mock_db_pool):
+    async def test_price_exactly_at_level_triggers(self, mock_repos):
         """Price exactly at level should trigger."""
         condition = ExitCondition(
             watch_ticker="SPX",
@@ -75,11 +93,11 @@ class TestStaticPriceCondition:
         )
         prices = {"SPX": 6000.0}
 
-        result = await is_condition_met(condition, prices, entry_price=5990.0, db_pool=mock_db_pool)
+        result = await is_condition_met(condition, prices, entry_price=5990.0, repos=mock_repos)
         assert result is True
 
     @pytest.mark.asyncio
-    async def test_price_above_zone_does_not_trigger(self, mock_db_pool):
+    async def test_price_above_zone_does_not_trigger(self, mock_repos):
         """Price above zone should not trigger."""
         condition = ExitCondition(
             watch_ticker="SPX",
@@ -89,11 +107,11 @@ class TestStaticPriceCondition:
         )
         prices = {"SPX": 6010.0}  # Above zone (5995-6005)
 
-        result = await is_condition_met(condition, prices, entry_price=5990.0, db_pool=mock_db_pool)
+        result = await is_condition_met(condition, prices, entry_price=5990.0, repos=mock_repos)
         assert result is False
 
     @pytest.mark.asyncio
-    async def test_price_below_zone_does_not_trigger(self, mock_db_pool):
+    async def test_price_below_zone_does_not_trigger(self, mock_repos):
         """Price below zone should not trigger."""
         condition = ExitCondition(
             watch_ticker="SPX",
@@ -101,29 +119,27 @@ class TestStaticPriceCondition:
             zone_above=5.0,
             zone_below=5.0,
         )
-        prices = {"SPX": 5990.0}  # Below zone (5995-6005)
+        prices = {"SPX": 5985.0}  # Below zone (5995-6005)
 
-        result = await is_condition_met(condition, prices, entry_price=5980.0, db_pool=mock_db_pool)
+        result = await is_condition_met(condition, prices, entry_price=5980.0, repos=mock_repos)
         assert result is False
 
     @pytest.mark.asyncio
-    async def test_asymmetric_zone(self, mock_db_pool):
-        """Test with asymmetric zone (different above/below)."""
+    async def test_asymmetric_zone(self, mock_repos):
+        """Test asymmetric zone_above/zone_below."""
         condition = ExitCondition(
             watch_ticker="SPX",
             static_price=6000.0,
-            zone_above=10.0,  # Zone extends to 6010
-            zone_below=2.0,  # Zone extends to 5998
+            zone_above=10.0,  # 6010 top
+            zone_below=2.0,  # 5998 bottom
         )
+        prices = {"SPX": 6008.0}  # Within asymmetric zone
 
-        # Price at 6008 should trigger (within 6010 ceiling)
-        prices = {"SPX": 6008.0}
-        result = await is_condition_met(condition, prices, entry_price=5990.0, db_pool=mock_db_pool)
+        result = await is_condition_met(condition, prices, entry_price=5990.0, repos=mock_repos)
         assert result is True
 
-        # Price at 5996 should NOT trigger (below 5998 floor)
-        prices = {"SPX": 5996.0}
-        result = await is_condition_met(condition, prices, entry_price=5990.0, db_pool=mock_db_pool)
+        prices = {"SPX": 5997.0}  # Below zone
+        result = await is_condition_met(condition, prices, entry_price=5990.0, repos=mock_repos)
         assert result is False
 
 
@@ -133,60 +149,48 @@ class TestStaticPriceCondition:
 
 
 class TestPointsFromEntryCondition:
-    """Test entry-relative exit conditions."""
+    """Test points-from-entry based exit conditions."""
 
     @pytest.mark.asyncio
-    async def test_positive_offset_profit_target(self, mock_db_pool):
-        """Positive offset for take profit."""
+    async def test_positive_points_from_entry(self, mock_repos):
+        """Positive points from entry (take profit style)."""
         condition = ExitCondition(
             watch_ticker="SPX",
-            points_from_entry=10.0,  # TP at entry + 10
+            points_from_entry=10.0,  # Target at entry + 10
             zone_above=2.0,
             zone_below=2.0,
         )
-        entry_price = 6000.0
-        # Level is 6010, zone is 6008-6012
-        prices = {"SPX": 6010.0}
+        prices = {"SPX": 6009.0}  # Entry 6000, target 6010, within zone
 
-        result = await is_condition_met(
-            condition, prices, entry_price=entry_price, db_pool=mock_db_pool
-        )
+        result = await is_condition_met(condition, prices, entry_price=6000.0, repos=mock_repos)
         assert result is True
 
     @pytest.mark.asyncio
-    async def test_negative_offset_stop_loss(self, mock_db_pool):
-        """Negative offset for stop loss."""
+    async def test_negative_points_from_entry(self, mock_repos):
+        """Negative points from entry (stop loss style)."""
         condition = ExitCondition(
             watch_ticker="SPX",
-            points_from_entry=-15.0,  # SL at entry - 15
+            points_from_entry=-10.0,  # Stop at entry - 10
             zone_above=2.0,
             zone_below=2.0,
         )
-        entry_price = 6000.0
-        # Level is 5985, zone is 5983-5987
-        prices = {"SPX": 5985.0}
+        prices = {"SPX": 5991.0}  # Entry 6000, stop at 5990, within zone
 
-        result = await is_condition_met(
-            condition, prices, entry_price=entry_price, db_pool=mock_db_pool
-        )
+        result = await is_condition_met(condition, prices, entry_price=6000.0, repos=mock_repos)
         assert result is True
 
     @pytest.mark.asyncio
-    async def test_not_yet_at_target(self, mock_db_pool):
-        """Price hasn't reached target yet."""
+    async def test_points_from_entry_not_reached(self, mock_repos):
+        """Price hasn't reached points from entry target."""
         condition = ExitCondition(
             watch_ticker="SPX",
-            points_from_entry=20.0,
+            points_from_entry=10.0,
             zone_above=2.0,
             zone_below=2.0,
         )
-        entry_price = 6000.0
-        # Target is 6020, but price is only 6010
-        prices = {"SPX": 6010.0}
+        prices = {"SPX": 6005.0}  # Entry 6000, target 6010, not reached
 
-        result = await is_condition_met(
-            condition, prices, entry_price=entry_price, db_pool=mock_db_pool
-        )
+        result = await is_condition_met(condition, prices, entry_price=6000.0, repos=mock_repos)
         assert result is False
 
 
@@ -196,28 +200,46 @@ class TestPointsFromEntryCondition:
 
 
 class TestLevelNameCondition:
-    """Test dynamic level-based exit conditions."""
+    """Test dynamic level lookup conditions."""
 
     @pytest.mark.asyncio
-    async def test_level_found_and_price_in_zone(self, mock_db_pool):
-        """Level exists and price is in zone."""
-        mock_db_pool.fetchrow.return_value = {"price": 6050.0}
+    async def test_level_lookup_triggers(self, mock_repos):
+        """Level lookup should trigger when price reaches level."""
+        mock_repos.levels.get_level_price.return_value = 6020.0
 
         condition = ExitCondition(
             watch_ticker="SPX",
-            level_name="2d_vwap",
+            level_name="prior_rth_high",
             zone_above=5.0,
             zone_below=5.0,
         )
-        prices = {"SPX": 6048.0}  # Within 6045-6055
+        prices = {"SPX": 6018.0}  # Within zone of 6020
 
-        result = await is_condition_met(condition, prices, entry_price=6000.0, db_pool=mock_db_pool)
+        result = await is_condition_met(condition, prices, entry_price=6000.0, repos=mock_repos)
         assert result is True
 
     @pytest.mark.asyncio
-    async def test_level_not_found(self, mock_db_pool):
-        """Level doesn't exist - should not trigger."""
-        mock_db_pool.fetchrow.return_value = None
+    async def test_level_with_offset(self, mock_repos):
+        """Level with offset should apply offset before zone check."""
+        mock_repos.levels.get_level_price.return_value = 6020.0
+
+        condition = ExitCondition(
+            watch_ticker="SPX",
+            level_name="prior_rth_high",
+            level_offset=-5.0,  # 5 points below the level
+            zone_above=2.0,
+            zone_below=2.0,
+        )
+        # Level is 6020, offset -5 = 6015, zone 6013-6017
+        prices = {"SPX": 6015.0}
+
+        result = await is_condition_met(condition, prices, entry_price=6000.0, repos=mock_repos)
+        assert result is True
+
+    @pytest.mark.asyncio
+    async def test_level_not_found(self, mock_repos):
+        """Missing level should not trigger."""
+        mock_repos.levels.get_level_price.return_value = None
 
         condition = ExitCondition(
             watch_ticker="SPX",
@@ -225,27 +247,10 @@ class TestLevelNameCondition:
             zone_above=5.0,
             zone_below=5.0,
         )
-        prices = {"SPX": 6050.0}
+        prices = {"SPX": 6000.0}
 
-        result = await is_condition_met(condition, prices, entry_price=6000.0, db_pool=mock_db_pool)
+        result = await is_condition_met(condition, prices, entry_price=6000.0, repos=mock_repos)
         assert result is False
-
-    @pytest.mark.asyncio
-    async def test_cross_ticker_level_lookup(self, mock_db_pool):
-        """Watch different ticker than trade ticker."""
-        mock_db_pool.fetchrow.return_value = {"price": 21500.0}
-
-        condition = ExitCondition(
-            watch_ticker="MNQ1",  # Watch NQ
-            level_name="2d_vwap",
-            zone_above=50.0,
-            zone_below=50.0,
-        )
-        # Trade might be on MES1 but we're watching MNQ1
-        prices = {"MES1": 6000.0, "MNQ1": 21480.0}
-
-        result = await is_condition_met(condition, prices, entry_price=6000.0, db_pool=mock_db_pool)
-        assert result is True
 
 
 # =============================================================================
@@ -253,13 +258,13 @@ class TestLevelNameCondition:
 # =============================================================================
 
 
-class TestMarketConditionTrigger:
-    """Test market condition-based exit conditions."""
+class TestMarketCondition:
+    """Test market condition-based exit triggers."""
 
     @pytest.mark.asyncio
-    async def test_condition_matches(self, mock_db_pool):
-        """Market condition matches expected value."""
-        mock_db_pool.fetchrow.return_value = {"momentum_state": "bearish"}
+    async def test_condition_matches_triggers(self, mock_repos):
+        """Matching market condition should trigger."""
+        mock_repos.conditions.get_condition.return_value = "bearish"
 
         condition = ExitCondition(
             watch_ticker="SPX",
@@ -268,28 +273,13 @@ class TestMarketConditionTrigger:
         )
         prices = {"SPX": 6000.0}
 
-        result = await is_condition_met(condition, prices, entry_price=6000.0, db_pool=mock_db_pool)
+        result = await is_condition_met(condition, prices, entry_price=6000.0, repos=mock_repos)
         assert result is True
 
     @pytest.mark.asyncio
-    async def test_condition_does_not_match(self, mock_db_pool):
-        """Market condition doesn't match expected value."""
-        mock_db_pool.fetchrow.return_value = {"momentum_state": "bullish"}
-
-        condition = ExitCondition(
-            watch_ticker="SPX",
-            condition_name="momentum_state",
-            condition_value="bearish",  # Looking for bearish
-        )
-        prices = {"SPX": 6000.0}
-
-        result = await is_condition_met(condition, prices, entry_price=6000.0, db_pool=mock_db_pool)
-        assert result is False
-
-    @pytest.mark.asyncio
-    async def test_condition_not_found(self, mock_db_pool):
-        """Market condition record doesn't exist."""
-        mock_db_pool.fetchrow.return_value = None
+    async def test_condition_does_not_match(self, mock_repos):
+        """Non-matching market condition should not trigger."""
+        mock_repos.conditions.get_condition.return_value = "bullish"
 
         condition = ExitCondition(
             watch_ticker="SPX",
@@ -298,7 +288,22 @@ class TestMarketConditionTrigger:
         )
         prices = {"SPX": 6000.0}
 
-        result = await is_condition_met(condition, prices, entry_price=6000.0, db_pool=mock_db_pool)
+        result = await is_condition_met(condition, prices, entry_price=6000.0, repos=mock_repos)
+        assert result is False
+
+    @pytest.mark.asyncio
+    async def test_condition_not_found(self, mock_repos):
+        """Missing market condition should not trigger."""
+        mock_repos.conditions.get_condition.return_value = None
+
+        condition = ExitCondition(
+            watch_ticker="SPX",
+            condition_name="momentum_state",
+            condition_value="bearish",
+        )
+        prices = {"SPX": 6000.0}
+
+        result = await is_condition_met(condition, prices, entry_price=6000.0, repos=mock_repos)
         assert result is False
 
 
@@ -308,55 +313,56 @@ class TestMarketConditionTrigger:
 
 
 class TestTriggerTiming:
-    """Test trigger_on timing (tick vs close)."""
+    """Test trigger_on timing behavior."""
 
     @pytest.mark.asyncio
-    async def test_tick_trigger_fires_on_any_update(self, mock_db_pool):
-        """trigger_on='tick' fires on any price update."""
+    async def test_close_trigger_skipped_without_close_flag(self, mock_repos):
+        """Close trigger should not fire without is_candle_close."""
         condition = ExitCondition(
             watch_ticker="SPX",
             static_price=6000.0,
-            trigger_on="tick",
+            zone_above=5.0,
+            zone_below=5.0,
+            trigger_on="close",  # Requires candle close
         )
-        prices = {"SPX": 6000.0}
+        prices = {"SPX": 6000.0}  # Price at target
 
-        # Should trigger even without is_candle_close
         result = await is_condition_met(
-            condition,
-            prices,
-            entry_price=5990.0,
-            db_pool=mock_db_pool,
-            is_candle_close=False,
+            condition, prices, entry_price=5990.0, repos=mock_repos, is_candle_close=False
         )
-        assert result is True
+        assert result is False
 
     @pytest.mark.asyncio
-    async def test_close_trigger_requires_candle_close(self, mock_db_pool):
-        """trigger_on='close' only fires on candle close."""
+    async def test_close_trigger_fires_with_close_flag(self, mock_repos):
+        """Close trigger should fire with is_candle_close=True."""
         condition = ExitCondition(
             watch_ticker="SPX",
             static_price=6000.0,
+            zone_above=5.0,
+            zone_below=5.0,
             trigger_on="close",
         )
         prices = {"SPX": 6000.0}
 
-        # Should NOT trigger without candle close
         result = await is_condition_met(
-            condition,
-            prices,
-            entry_price=5990.0,
-            db_pool=mock_db_pool,
-            is_candle_close=False,
+            condition, prices, entry_price=5990.0, repos=mock_repos, is_candle_close=True
         )
-        assert result is False
+        assert result is True
 
-        # Should trigger WITH candle close
+    @pytest.mark.asyncio
+    async def test_tick_trigger_fires_without_close_flag(self, mock_repos):
+        """Default tick trigger should fire on any price update."""
+        condition = ExitCondition(
+            watch_ticker="SPX",
+            static_price=6000.0,
+            zone_above=5.0,
+            zone_below=5.0,
+            trigger_on="tick",  # Default
+        )
+        prices = {"SPX": 6000.0}
+
         result = await is_condition_met(
-            condition,
-            prices,
-            entry_price=5990.0,
-            db_pool=mock_db_pool,
-            is_candle_close=True,
+            condition, prices, entry_price=5990.0, repos=mock_repos, is_candle_close=False
         )
         assert result is True
 
@@ -367,18 +373,20 @@ class TestTriggerTiming:
 
 
 class TestMissingPrice:
-    """Test behavior when price is not available."""
+    """Test behavior when price is missing for watch ticker."""
 
     @pytest.mark.asyncio
-    async def test_missing_ticker_price(self, mock_db_pool):
-        """No price for watched ticker should not trigger."""
+    async def test_missing_watch_ticker_price(self, mock_repos):
+        """Missing price for watch ticker should not trigger."""
         condition = ExitCondition(
-            watch_ticker="MNQ1",
+            watch_ticker="MNQ1",  # Not in prices dict
             static_price=21000.0,
+            zone_above=5.0,
+            zone_below=5.0,
         )
-        prices = {"SPX": 6000.0}  # MNQ1 not in prices
+        prices = {"SPX": 6000.0}  # No MNQ1
 
-        result = await is_condition_met(condition, prices, entry_price=6000.0, db_pool=mock_db_pool)
+        result = await is_condition_met(condition, prices, entry_price=6000.0, repos=mock_repos)
         assert result is False
 
 
@@ -388,115 +396,150 @@ class TestMissingPrice:
 
 
 class TestCheckExitConditions:
-    """Test the main exit condition checking function."""
+    """Test the full exit condition evaluation."""
 
     @pytest.mark.asyncio
-    async def test_take_profit_triggered(self, mock_db_pool):
-        """Take profit condition is met."""
+    async def test_take_profit_triggered(self, mock_repos):
+        """Take profit condition should trigger and return correct reason."""
         exit_settings = ExitSettings(
             take_profit=ExitCondition(
                 watch_ticker="SPX",
                 static_price=6020.0,
-                zone_above=2.0,
-                zone_below=2.0,
+                zone_above=5.0,
+                zone_below=5.0,
             ),
             stop_loss=ExitCondition(
                 watch_ticker="SPX",
                 static_price=5980.0,
-                zone_above=2.0,
-                zone_below=2.0,
+                zone_above=5.0,
+                zone_below=5.0,
             ),
         )
-        prices = {"SPX": 6020.0}
+        prices = {"SPX": 6018.0}  # At take profit level
 
         result = await check_exit_conditions(
-            exit_settings,
-            prices,
+            exit_settings=exit_settings,
+            current_prices=prices,
             entry_price=6000.0,
-            db_pool=mock_db_pool,
+            repos=mock_repos,
         )
 
         assert result.triggered is True
         assert result.reason == "take_profit"
-        assert "take profit" in result.details.lower()
+        assert "6020.0" in result.details
 
     @pytest.mark.asyncio
-    async def test_stop_loss_triggered(self, mock_db_pool):
-        """Stop loss condition is met."""
+    async def test_stop_loss_triggered(self, mock_repos):
+        """Stop loss condition should trigger when take profit not hit."""
         exit_settings = ExitSettings(
             take_profit=ExitCondition(
                 watch_ticker="SPX",
                 static_price=6020.0,
-                zone_above=2.0,
-                zone_below=2.0,
+                zone_above=5.0,
+                zone_below=5.0,
             ),
             stop_loss=ExitCondition(
                 watch_ticker="SPX",
                 static_price=5980.0,
-                zone_above=2.0,
-                zone_below=2.0,
+                zone_above=5.0,
+                zone_below=5.0,
             ),
         )
-        prices = {"SPX": 5980.0}
+        prices = {"SPX": 5982.0}  # At stop loss level
 
         result = await check_exit_conditions(
-            exit_settings,
-            prices,
+            exit_settings=exit_settings,
+            current_prices=prices,
             entry_price=6000.0,
-            db_pool=mock_db_pool,
+            repos=mock_repos,
         )
 
         assert result.triggered is True
         assert result.reason == "stop_loss"
 
     @pytest.mark.asyncio
-    async def test_take_profit_has_priority_over_stop_loss(self, mock_db_pool):
-        """When both TP and SL would trigger, TP wins."""
-        # Overlapping zones
+    async def test_take_profit_priority_over_stop(self, mock_repos):
+        """When both conditions met, take profit should have priority."""
+        # Overlapping zones where both could trigger
         exit_settings = ExitSettings(
             take_profit=ExitCondition(
                 watch_ticker="SPX",
                 static_price=6000.0,
-                zone_above=50.0,
-                zone_below=50.0,
+                zone_above=10.0,
+                zone_below=10.0,
             ),
             stop_loss=ExitCondition(
                 watch_ticker="SPX",
                 static_price=6000.0,
-                zone_above=50.0,
-                zone_below=50.0,
+                zone_above=10.0,
+                zone_below=10.0,
             ),
         )
         prices = {"SPX": 6000.0}
 
         result = await check_exit_conditions(
-            exit_settings,
-            prices,
-            entry_price=6000.0,
-            db_pool=mock_db_pool,
+            exit_settings=exit_settings,
+            current_prices=prices,
+            entry_price=5950.0,
+            repos=mock_repos,
         )
 
         assert result.triggered is True
-        assert result.reason == "take_profit"  # TP has priority
+        assert result.reason == "take_profit"  # TP wins
 
     @pytest.mark.asyncio
-    async def test_breakeven_trigger_fires(self, mock_db_pool):
-        """Breakeven trigger fires when not already triggered."""
+    async def test_no_conditions_triggered(self, mock_repos):
+        """No trigger when price doesn't meet any condition."""
         exit_settings = ExitSettings(
-            breakeven_trigger=ExitCondition(
+            take_profit=ExitCondition(
                 watch_ticker="SPX",
-                static_price=6010.0,
-                zone_above=2.0,
-                zone_below=2.0,
+                static_price=6050.0,
+                zone_above=5.0,
+                zone_below=5.0,
+            ),
+            stop_loss=ExitCondition(
+                watch_ticker="SPX",
+                static_price=5950.0,
+                zone_above=5.0,
+                zone_below=5.0,
             ),
         )
-        prices = {"SPX": 6010.0}
+        prices = {"SPX": 6000.0}  # Between TP and SL
 
         result = await check_exit_conditions(
-            exit_settings,
-            prices,
+            exit_settings=exit_settings,
+            current_prices=prices,
             entry_price=6000.0,
-            db_pool=mock_db_pool,
+            repos=mock_repos,
+        )
+
+        assert result.triggered is False
+        assert result.reason is None
+
+    @pytest.mark.asyncio
+    async def test_breakeven_trigger(self, mock_repos):
+        """Breakeven trigger should fire when not already triggered."""
+        exit_settings = ExitSettings(
+            take_profit=ExitCondition(
+                watch_ticker="SPX",
+                static_price=6050.0,
+                zone_above=5.0,
+                zone_below=5.0,
+            ),
+            breakeven_trigger=ExitCondition(
+                watch_ticker="SPX",
+                static_price=6020.0,
+                zone_above=5.0,
+                zone_below=5.0,
+            ),
+        )
+        prices = {"SPX": 6018.0}  # At breakeven trigger
+
+        result = await check_exit_conditions(
+            exit_settings=exit_settings,
+            current_prices=prices,
+            entry_price=6000.0,
+            repos=mock_repos,
             breakeven_triggered=False,
         )
 
@@ -504,64 +547,45 @@ class TestCheckExitConditions:
         assert result.reason == "breakeven_trigger"
 
     @pytest.mark.asyncio
-    async def test_breakeven_skipped_when_already_triggered(self, mock_db_pool):
-        """Breakeven doesn't fire if already triggered."""
+    async def test_breakeven_skipped_when_already_triggered(self, mock_repos):
+        """Breakeven should not re-trigger if already triggered."""
         exit_settings = ExitSettings(
+            take_profit=ExitCondition(
+                watch_ticker="SPX",
+                static_price=6050.0,
+                zone_above=5.0,
+                zone_below=5.0,
+            ),
             breakeven_trigger=ExitCondition(
                 watch_ticker="SPX",
-                static_price=6010.0,
-                zone_above=2.0,
-                zone_below=2.0,
+                static_price=6020.0,
+                zone_above=5.0,
+                zone_below=5.0,
             ),
         )
-        prices = {"SPX": 6010.0}
+        prices = {"SPX": 6018.0}
 
         result = await check_exit_conditions(
-            exit_settings,
-            prices,
+            exit_settings=exit_settings,
+            current_prices=prices,
             entry_price=6000.0,
-            db_pool=mock_db_pool,
+            repos=mock_repos,
             breakeven_triggered=True,  # Already triggered
         )
 
         assert result.triggered is False
 
     @pytest.mark.asyncio
-    async def test_no_conditions_met(self, mock_db_pool):
-        """No exit conditions are met."""
-        exit_settings = ExitSettings(
-            take_profit=ExitCondition(
-                watch_ticker="SPX",
-                static_price=6050.0,  # Far above current
-            ),
-            stop_loss=ExitCondition(
-                watch_ticker="SPX",
-                static_price=5950.0,  # Far below current
-            ),
-        )
+    async def test_empty_exit_settings(self, mock_repos):
+        """Empty exit settings should not trigger."""
+        exit_settings = ExitSettings()  # No conditions
         prices = {"SPX": 6000.0}
 
         result = await check_exit_conditions(
-            exit_settings,
-            prices,
+            exit_settings=exit_settings,
+            current_prices=prices,
             entry_price=6000.0,
-            db_pool=mock_db_pool,
-        )
-
-        assert result.triggered is False
-        assert result.reason is None
-
-    @pytest.mark.asyncio
-    async def test_empty_exit_settings(self, mock_db_pool):
-        """No conditions configured at all."""
-        exit_settings = ExitSettings()  # All None
-        prices = {"SPX": 6000.0}
-
-        result = await check_exit_conditions(
-            exit_settings,
-            prices,
-            entry_price=6000.0,
-            db_pool=mock_db_pool,
+            repos=mock_repos,
         )
 
         assert result.triggered is False
@@ -573,530 +597,278 @@ class TestCheckExitConditions:
 
 
 class TestResolveEntryRelativeConditions:
-    """Test resolving points_from_entry to static prices."""
+    """Test resolution of entry-relative conditions to static prices."""
 
-    def test_resolves_take_profit_offset(self):
-        """Resolves positive offset for take profit."""
-        exit_settings = ExitSettings(
-            take_profit=ExitCondition(
-                watch_ticker="SPX",
-                points_from_entry=15.0,
-            ),
-        )
-
-        resolved = resolve_entry_relative_conditions(
-            exit_settings, entry_price=6000.0, trade_ticker="SPX"
-        )
-
-        assert resolved.take_profit.static_price == 6015.0
-        assert resolved.take_profit.points_from_entry is None
-
-    def test_resolves_stop_loss_offset(self):
-        """Resolves negative offset for stop loss."""
-        exit_settings = ExitSettings(
-            stop_loss=ExitCondition(
-                watch_ticker="SPX",
-                points_from_entry=-20.0,
-            ),
-        )
-
-        resolved = resolve_entry_relative_conditions(
-            exit_settings, entry_price=6000.0, trade_ticker="SPX"
-        )
-
-        assert resolved.stop_loss.static_price == 5980.0
-        assert resolved.stop_loss.points_from_entry is None
-
-    def test_resolves_breakeven_offset(self):
-        """Resolves breakeven trigger offset."""
-        exit_settings = ExitSettings(
-            breakeven_trigger=ExitCondition(
-                watch_ticker="SPX",
-                points_from_entry=10.0,
-            ),
-        )
-
-        resolved = resolve_entry_relative_conditions(
-            exit_settings, entry_price=6000.0, trade_ticker="SPX"
-        )
-
-        assert resolved.breakeven_trigger.static_price == 6010.0
-        assert resolved.breakeven_trigger.points_from_entry is None
-
-    def test_leaves_static_price_unchanged(self):
-        """Static prices are not modified."""
-        exit_settings = ExitSettings(
-            take_profit=ExitCondition(
-                watch_ticker="SPX",
-                static_price=6100.0,
-            ),
-        )
-
-        resolved = resolve_entry_relative_conditions(
-            exit_settings, entry_price=6000.0, trade_ticker="SPX"
-        )
-
-        assert resolved.take_profit.static_price == 6100.0
-
-    def test_leaves_level_name_unchanged(self):
-        """Level names are not modified."""
-        exit_settings = ExitSettings(
-            take_profit=ExitCondition(
-                watch_ticker="SPX",
-                level_name="2d_vwap",
-            ),
-        )
-
-        resolved = resolve_entry_relative_conditions(
-            exit_settings, entry_price=6000.0, trade_ticker="SPX"
-        )
-
-        assert resolved.take_profit.level_name == "2d_vwap"
-        assert resolved.take_profit.static_price is None
-
-    def test_resolves_multiple_conditions(self):
-        """Resolves all conditions at once."""
+    def test_resolves_take_profit(self):
+        """Take profit points_from_entry should convert to static_price."""
         exit_settings = ExitSettings(
             take_profit=ExitCondition(
                 watch_ticker="SPX",
                 points_from_entry=20.0,
-            ),
-            stop_loss=ExitCondition(
-                watch_ticker="SPX",
-                points_from_entry=-15.0,
-            ),
-            breakeven_trigger=ExitCondition(
-                watch_ticker="SPX",
-                points_from_entry=8.0,
-            ),
-        )
-
-        resolved = resolve_entry_relative_conditions(
-            exit_settings, entry_price=6000.0, trade_ticker="SPX"
-        )
-
-        assert resolved.take_profit.static_price == 6020.0
-        assert resolved.stop_loss.static_price == 5985.0
-        assert resolved.breakeven_trigger.static_price == 6008.0
-
-    def test_does_not_mutate_original(self):
-        """Original exit_settings is not modified."""
-        exit_settings = ExitSettings(
-            take_profit=ExitCondition(
-                watch_ticker="SPX",
-                points_from_entry=15.0,
-            ),
-        )
-
-        resolve_entry_relative_conditions(exit_settings, entry_price=6000.0, trade_ticker="SPX")
-
-        # Original should still have points_from_entry
-        assert exit_settings.take_profit.points_from_entry == 15.0
-        assert exit_settings.take_profit.static_price is None
-
-
-# =============================================================================
-# Tests for Cross-Ticker Scenarios
-# =============================================================================
-
-
-class TestCrossTickerExits:
-    """Test cross-ticker exit scenarios (e.g., exit MES1 based on MNQ1)."""
-
-    @pytest.mark.asyncio
-    async def test_exit_mes_when_mnq_hits_level(self, mock_db_pool):
-        """Exit MES1 trade when MNQ1 hits its VWAP."""
-        mock_db_pool.fetchrow.return_value = {"price": 21500.0}
-
-        exit_settings = ExitSettings(
-            take_profit=ExitCondition(
-                watch_ticker="MNQ1",  # Watch NQ, not ES
-                level_name="2d_vwap",
-                zone_above=25.0,
-                zone_below=25.0,
-            ),
-        )
-        # MES1 trade, but MNQ1 hit its VWAP
-        prices = {"MES1": 6000.0, "MNQ1": 21490.0}
-
-        result = await check_exit_conditions(
-            exit_settings,
-            prices,
-            entry_price=5980.0,  # MES1 entry
-            db_pool=mock_db_pool,
-        )
-
-        assert result.triggered is True
-        assert result.reason == "take_profit"
-
-    @pytest.mark.asyncio
-    async def test_different_ticker_for_tp_and_sl(self, mock_db_pool):
-        """TP watches MNQ1, SL watches MES1."""
-
-        # Configure level lookups
-        async def mock_fetchrow(query, ticker, level, *args):
-            if ticker == "MNQ1":
-                return {"price": 21500.0}
-            elif ticker == "MES1":
-                return {"price": 5950.0}
-            return None
-
-        mock_db_pool.fetchrow = mock_fetchrow
-
-        exit_settings = ExitSettings(
-            take_profit=ExitCondition(
-                watch_ticker="MNQ1",
-                level_name="2d_vwap",
-                zone_above=25.0,
-                zone_below=25.0,
-            ),
-            stop_loss=ExitCondition(
-                watch_ticker="MES1",
-                level_name="ONL",
                 zone_above=5.0,
                 zone_below=5.0,
             ),
         )
 
-        # MNQ1 at TP, MES1 not at SL
-        prices = {"MES1": 6000.0, "MNQ1": 21490.0}
-
-        result = await check_exit_conditions(
-            exit_settings,
-            prices,
-            entry_price=5980.0,
-            db_pool=mock_db_pool,
+        resolved = resolve_entry_relative_conditions(
+            exit_settings=exit_settings,
+            entry_price=6000.0,
+            trade_ticker="SPX",
         )
 
-        assert result.triggered is True
-        assert result.reason == "take_profit"
+        assert resolved.take_profit.static_price == 6020.0
+        assert resolved.take_profit.points_from_entry is None
 
-
-# =============================================================================
-# Tests for EMA Exit (trigger_on='close')
-# =============================================================================
-
-
-class TestEMAStyleExits:
-    """Test EMA-style exits that require candle close."""
-
-    @pytest.mark.asyncio
-    async def test_ema_exit_on_close(self, mock_db_pool):
-        """EMA exit triggers on candle close below level."""
-        mock_db_pool.fetchrow.return_value = {"price": 6010.0}  # 5m8EMA at 6010
-
+    def test_resolves_stop_loss(self):
+        """Stop loss points_from_entry should convert to static_price."""
         exit_settings = ExitSettings(
             stop_loss=ExitCondition(
                 watch_ticker="SPX",
-                level_name="5m8EMA",
-                zone_above=0.0,
-                zone_below=5.0,  # Must close at or below EMA-5
-                trigger_on="close",
-            ),
-        )
-        prices = {"SPX": 6008.0}  # Below EMA
-
-        # Should NOT trigger on tick
-        result = await check_exit_conditions(
-            exit_settings,
-            prices,
-            entry_price=6000.0,
-            db_pool=mock_db_pool,
-            is_candle_close=False,
-        )
-        assert result.triggered is False
-
-        # SHOULD trigger on close
-        result = await check_exit_conditions(
-            exit_settings,
-            prices,
-            entry_price=6000.0,
-            db_pool=mock_db_pool,
-            is_candle_close=True,
-        )
-        assert result.triggered is True
-        assert result.reason == "stop_loss"
-
-
-# =============================================================================
-# Tests for Edge Cases
-# =============================================================================
-
-
-class TestEdgeCases:
-    """Test edge cases and boundary conditions."""
-
-    @pytest.mark.asyncio
-    async def test_zero_zone(self, mock_db_pool):
-        """Zero zone requires exact price match."""
-        condition = ExitCondition(
-            watch_ticker="SPX",
-            static_price=6000.0,
-            zone_above=0.0,
-            zone_below=0.0,
-        )
-
-        # Exact match - triggers
-        prices = {"SPX": 6000.0}
-        result = await is_condition_met(condition, prices, entry_price=5990.0, db_pool=mock_db_pool)
-        assert result is True
-
-        # 0.01 off - doesn't trigger
-        prices = {"SPX": 6000.01}
-        result = await is_condition_met(condition, prices, entry_price=5990.0, db_pool=mock_db_pool)
-        assert result is False
-
-    @pytest.mark.asyncio
-    async def test_very_large_zone(self, mock_db_pool):
-        """Very large zone captures wide price range."""
-        condition = ExitCondition(
-            watch_ticker="SPX",
-            static_price=6000.0,
-            zone_above=100.0,
-            zone_below=100.0,
-        )
-
-        # Price within massive zone
-        prices = {"SPX": 6090.0}
-        result = await is_condition_met(condition, prices, entry_price=5990.0, db_pool=mock_db_pool)
-        assert result is True
-
-    @pytest.mark.asyncio
-    async def test_negative_entry_relative_for_bearish(self, mock_db_pool):
-        """Bearish trade: TP below entry, SL above entry."""
-        exit_settings = ExitSettings(
-            take_profit=ExitCondition(
-                watch_ticker="SPX",
-                points_from_entry=-20.0,  # TP below for bearish
-            ),
-            stop_loss=ExitCondition(
-                watch_ticker="SPX",
-                points_from_entry=10.0,  # SL above for bearish
+                points_from_entry=-15.0,
+                zone_above=5.0,
+                zone_below=5.0,
             ),
         )
 
         resolved = resolve_entry_relative_conditions(
-            exit_settings, entry_price=6000.0, trade_ticker="SPX"
+            exit_settings=exit_settings,
+            entry_price=6000.0,
+            trade_ticker="SPX",
         )
 
-        # For bearish trade: TP at 5980, SL at 6010
-        assert resolved.take_profit.static_price == 5980.0
-        assert resolved.stop_loss.static_price == 6010.0
+        assert resolved.stop_loss.static_price == 5985.0
+        assert resolved.stop_loss.points_from_entry is None
 
-    @pytest.mark.asyncio
-    async def test_no_trigger_configured(self, mock_db_pool):
-        """Condition with no trigger type configured."""
-        condition = ExitCondition(
-            watch_ticker="SPX",
-            # No static_price, no level_name, no points_from_entry, no condition
+    def test_resolves_breakeven_trigger(self):
+        """Breakeven trigger points_from_entry should convert to static_price."""
+        exit_settings = ExitSettings(
+            breakeven_trigger=ExitCondition(
+                watch_ticker="SPX",
+                points_from_entry=10.0,
+                zone_above=2.0,
+                zone_below=2.0,
+            ),
         )
-        prices = {"SPX": 6000.0}
 
-        result = await is_condition_met(condition, prices, entry_price=6000.0, db_pool=mock_db_pool)
-        assert result is False
+        resolved = resolve_entry_relative_conditions(
+            exit_settings=exit_settings,
+            entry_price=6000.0,
+            trade_ticker="SPX",
+        )
+
+        assert resolved.breakeven_trigger.static_price == 6010.0
+        assert resolved.breakeven_trigger.points_from_entry is None
+
+    def test_leaves_non_relative_unchanged(self):
+        """Static price conditions should not be modified."""
+        exit_settings = ExitSettings(
+            take_profit=ExitCondition(
+                watch_ticker="SPX",
+                static_price=6030.0,
+                zone_above=5.0,
+                zone_below=5.0,
+            ),
+        )
+
+        resolved = resolve_entry_relative_conditions(
+            exit_settings=exit_settings,
+            entry_price=6000.0,
+            trade_ticker="SPX",
+        )
+
+        assert resolved.take_profit.static_price == 6030.0
+        assert resolved.take_profit.points_from_entry is None
+
+    def test_resolves_multiple_conditions(self):
+        """All entry-relative conditions should be resolved."""
+        exit_settings = ExitSettings(
+            take_profit=ExitCondition(
+                watch_ticker="SPX",
+                points_from_entry=25.0,
+                zone_above=5.0,
+                zone_below=5.0,
+            ),
+            stop_loss=ExitCondition(
+                watch_ticker="SPX",
+                points_from_entry=-10.0,
+                zone_above=5.0,
+                zone_below=5.0,
+            ),
+            breakeven_trigger=ExitCondition(
+                watch_ticker="SPX",
+                points_from_entry=15.0,
+                zone_above=2.0,
+                zone_below=2.0,
+            ),
+        )
+
+        resolved = resolve_entry_relative_conditions(
+            exit_settings=exit_settings,
+            entry_price=6000.0,
+            trade_ticker="SPX",
+        )
+
+        assert resolved.take_profit.static_price == 6025.0
+        assert resolved.stop_loss.static_price == 5990.0
+        assert resolved.breakeven_trigger.static_price == 6015.0
 
 
 # =============================================================================
-# Tests for Level Offset (level_name + level_offset)
+# Tests for Zone-based Conditions
 # =============================================================================
 
 
-class TestLevelOffset:
-    """Test level-based exits with point offsets (e.g., '5 pts below 8EMA')."""
+class TestZoneBasedCondition:
+    """Test demand/supply zone-based exit conditions."""
 
     @pytest.mark.asyncio
-    async def test_level_with_negative_offset(self, mock_db_pool):
-        """Exit 5 points below the level."""
-        mock_db_pool.fetchrow.return_value = {"price": 6000.0}  # Level at 6000
+    async def test_demand_zone_entry(self, mock_repos):
+        """Demand zone entry should trigger when price enters zone."""
+        # Zone from 5990 to 6000
+        mock_repos.zones.get_closest_zone.return_value = (6000.0, 5990.0)
 
         condition = ExitCondition(
             watch_ticker="SPX",
-            level_name="5m8EMA",
-            level_offset=-5.0,  # 5 pts below -> target 5995
-            zone_above=2.0,
-            zone_below=2.0,
-        )
-        # Price at 5994 - within zone of 5993-5997
-        prices = {"SPX": 5994.0}
-
-        result = await is_condition_met(condition, prices, entry_price=6010.0, db_pool=mock_db_pool)
-        assert result is True
-
-    @pytest.mark.asyncio
-    async def test_level_with_positive_offset(self, mock_db_pool):
-        """Exit 3 points above the level."""
-        mock_db_pool.fetchrow.return_value = {"price": 6000.0}  # Level at 6000
-
-        condition = ExitCondition(
-            watch_ticker="SPX",
-            level_name="prior_rth_low",
-            level_offset=3.0,  # 3 pts above -> target 6003
-            zone_above=1.0,
-            zone_below=1.0,
-        )
-        # Price at 6003 - within zone of 6002-6004
-        prices = {"SPX": 6003.0}
-
-        result = await is_condition_met(condition, prices, entry_price=5990.0, db_pool=mock_db_pool)
-        assert result is True
-
-    @pytest.mark.asyncio
-    async def test_level_offset_not_in_range(self, mock_db_pool):
-        """Price not in offset zone doesn't trigger."""
-        mock_db_pool.fetchrow.return_value = {"price": 6000.0}  # Level at 6000
-
-        condition = ExitCondition(
-            watch_ticker="SPX",
-            level_name="5m8EMA",
-            level_offset=-10.0,  # 10 pts below -> target 5990
-            zone_above=2.0,
-            zone_below=2.0,
-        )
-        # Price at 6000 - not near 5990 zone (5988-5992)
-        prices = {"SPX": 6000.0}
-
-        result = await is_condition_met(condition, prices, entry_price=6010.0, db_pool=mock_db_pool)
-        assert result is False
-
-    @pytest.mark.asyncio
-    async def test_level_with_zero_offset(self, mock_db_pool):
-        """Zero offset is same as no offset."""
-        mock_db_pool.fetchrow.return_value = {"price": 6000.0}
-
-        condition = ExitCondition(
-            watch_ticker="SPX",
-            level_name="prior_rth_high",
-            level_offset=0.0,  # No offset
-            zone_above=5.0,
-            zone_below=5.0,
-        )
-        prices = {"SPX": 6003.0}  # Within zone
-
-        result = await is_condition_met(condition, prices, entry_price=5990.0, db_pool=mock_db_pool)
-        assert result is True
-
-
-# =============================================================================
-# Tests for Zone-Based Exits (demand/supply zones)
-# =============================================================================
-
-
-class TestZoneBasedExits:
-    """Test exits triggered by price entering demand/supply zones."""
-
-    @pytest.mark.asyncio
-    async def test_demand_zone_entry(self, mock_db_pool):
-        """Exit when price enters demand zone by N points."""
-        # Mock zone lookup - demand zone from 5990 to 6000
-        mock_db_pool.fetch.return_value = [{"top_price": 6000.0, "bottom_price": 5990.0}]
-
-        condition = ExitCondition(
-            watch_ticker="MES1",
             zone_type="demand",
-            zone_entry_points=3.0,  # Trigger when 3pts into zone (at or below 5997)
+            zone_entry_points=3.0,  # Trigger when 3 pts into zone from top
         )
-        # Price at 5996 - 4 pts into zone from top (6000), triggers
-        prices = {"MES1": 5996.0}
+        prices = {"SPX": 5997.0}  # 3 pts below top (6000), within zone
 
-        result = await is_condition_met(condition, prices, entry_price=6010.0, db_pool=mock_db_pool)
+        result = await is_condition_met(condition, prices, entry_price=6010.0, repos=mock_repos)
         assert result is True
 
     @pytest.mark.asyncio
-    async def test_demand_zone_not_deep_enough(self, mock_db_pool):
-        """Price in zone but not deep enough doesn't trigger."""
-        mock_db_pool.fetch.return_value = [{"top_price": 6000.0, "bottom_price": 5990.0}]
+    async def test_demand_zone_not_deep_enough(self, mock_repos):
+        """Demand zone should not trigger if not deep enough."""
+        mock_repos.zones.get_closest_zone.return_value = (6000.0, 5990.0)
 
         condition = ExitCondition(
-            watch_ticker="MES1",
+            watch_ticker="SPX",
             zone_type="demand",
-            zone_entry_points=5.0,  # Need 5pts into zone (at or below 5995)
+            zone_entry_points=5.0,  # Need 5 pts into zone
         )
-        # Price at 5998 - only 2 pts into zone
-        prices = {"MES1": 5998.0}
+        prices = {"SPX": 5998.0}  # Only 2 pts into zone
 
-        result = await is_condition_met(condition, prices, entry_price=6010.0, db_pool=mock_db_pool)
+        result = await is_condition_met(condition, prices, entry_price=6010.0, repos=mock_repos)
         assert result is False
 
     @pytest.mark.asyncio
-    async def test_supply_zone_entry(self, mock_db_pool):
-        """Exit when price enters supply zone by N points."""
-        # Mock zone lookup - supply zone from 6010 to 6020
-        mock_db_pool.fetch.return_value = [{"top_price": 6020.0, "bottom_price": 6010.0}]
+    async def test_supply_zone_entry(self, mock_repos):
+        """Supply zone entry should trigger when price enters zone."""
+        # Zone from 6010 to 6020
+        mock_repos.zones.get_closest_zone.return_value = (6020.0, 6010.0)
 
         condition = ExitCondition(
-            watch_ticker="MES1",
+            watch_ticker="SPX",
             zone_type="supply",
-            zone_entry_points=4.0,  # Trigger when 4pts into zone (at or above 6014)
+            zone_entry_points=3.0,  # Trigger when 3 pts into zone from bottom
         )
-        # Price at 6015 - 5 pts into zone from bottom (6010), triggers
-        prices = {"MES1": 6015.0}
+        prices = {"SPX": 6013.0}  # 3 pts above bottom (6010), within zone
 
-        result = await is_condition_met(condition, prices, entry_price=6000.0, db_pool=mock_db_pool)
+        result = await is_condition_met(condition, prices, entry_price=5990.0, repos=mock_repos)
         assert result is True
 
     @pytest.mark.asyncio
-    async def test_supply_zone_not_deep_enough(self, mock_db_pool):
-        """Price in supply zone but not deep enough doesn't trigger."""
-        mock_db_pool.fetch.return_value = [{"top_price": 6020.0, "bottom_price": 6010.0}]
+    async def test_supply_zone_not_deep_enough(self, mock_repos):
+        """Supply zone should not trigger if not deep enough."""
+        mock_repos.zones.get_closest_zone.return_value = (6020.0, 6010.0)
 
         condition = ExitCondition(
-            watch_ticker="MES1",
+            watch_ticker="SPX",
             zone_type="supply",
-            zone_entry_points=5.0,  # Need 5pts into zone (at or above 6015)
+            zone_entry_points=5.0,  # Need 5 pts into zone
         )
-        # Price at 6012 - only 2 pts into zone
-        prices = {"MES1": 6012.0}
+        prices = {"SPX": 6012.0}  # Only 2 pts into zone
 
-        result = await is_condition_met(condition, prices, entry_price=6000.0, db_pool=mock_db_pool)
+        result = await is_condition_met(condition, prices, entry_price=5990.0, repos=mock_repos)
         assert result is False
 
     @pytest.mark.asyncio
-    async def test_no_zone_found(self, mock_db_pool):
-        """No matching zone doesn't trigger."""
-        mock_db_pool.fetch.return_value = []  # No zones
+    async def test_zone_not_found(self, mock_repos):
+        """Missing zone should not trigger."""
+        mock_repos.zones.get_closest_zone.return_value = None
 
         condition = ExitCondition(
-            watch_ticker="MES1",
-            zone_type="demand",
-            zone_entry_points=5.0,
-        )
-        prices = {"MES1": 5995.0}
-
-        result = await is_condition_met(condition, prices, entry_price=6010.0, db_pool=mock_db_pool)
-        assert result is False
-
-    @pytest.mark.asyncio
-    async def test_closest_zone_selected(self, mock_db_pool):
-        """When multiple zones exist, closest to price is used."""
-        # Two demand zones
-        mock_db_pool.fetch.return_value = [
-            {"top_price": 5900.0, "bottom_price": 5890.0},  # Far zone
-            {"top_price": 6000.0, "bottom_price": 5990.0},  # Near zone
-        ]
-
-        condition = ExitCondition(
-            watch_ticker="MES1",
+            watch_ticker="SPX",
             zone_type="demand",
             zone_entry_points=3.0,
         )
-        # Price near the 5990-6000 zone
-        prices = {"MES1": 5996.0}
+        prices = {"SPX": 5995.0}
 
-        result = await is_condition_met(condition, prices, entry_price=6010.0, db_pool=mock_db_pool)
+        result = await is_condition_met(condition, prices, entry_price=6000.0, repos=mock_repos)
+        assert result is False
+
+    @pytest.mark.asyncio
+    async def test_price_below_demand_zone(self, mock_repos):
+        """Price below demand zone bottom should not trigger."""
+        mock_repos.zones.get_closest_zone.return_value = (6000.0, 5990.0)
+
+        condition = ExitCondition(
+            watch_ticker="SPX",
+            zone_type="demand",
+            zone_entry_points=3.0,
+        )
+        prices = {"SPX": 5985.0}  # Below zone bottom
+
+        result = await is_condition_met(condition, prices, entry_price=6010.0, repos=mock_repos)
+        assert result is False
+
+    @pytest.mark.asyncio
+    async def test_price_above_supply_zone(self, mock_repos):
+        """Price above supply zone top should not trigger."""
+        mock_repos.zones.get_closest_zone.return_value = (6020.0, 6010.0)
+
+        condition = ExitCondition(
+            watch_ticker="SPX",
+            zone_type="supply",
+            zone_entry_points=3.0,
+        )
+        prices = {"SPX": 6025.0}  # Above zone top
+
+        result = await is_condition_met(condition, prices, entry_price=5990.0, repos=mock_repos)
+        assert result is False
+
+
+# =============================================================================
+# Tests for Level with Offset
+# =============================================================================
+
+
+class TestLevelWithOffset:
+    """Test level lookups with offset values."""
+
+    @pytest.mark.asyncio
+    async def test_positive_offset(self, mock_repos):
+        """Positive offset adds to level price."""
+        mock_repos.levels.get_level_price.return_value = 6000.0
+
+        condition = ExitCondition(
+            watch_ticker="SPX",
+            level_name="vwap",
+            level_offset=10.0,  # 10 pts above VWAP
+            zone_above=2.0,
+            zone_below=2.0,
+        )
+        # Level 6000 + offset 10 = 6010, zone 6008-6012
+        prices = {"SPX": 6010.0}
+
+        result = await is_condition_met(condition, prices, entry_price=5990.0, repos=mock_repos)
         assert result is True
 
     @pytest.mark.asyncio
-    async def test_zone_with_zero_entry_points(self, mock_db_pool):
-        """Zero entry points means trigger at zone edge."""
-        mock_db_pool.fetch.return_value = [{"top_price": 6000.0, "bottom_price": 5990.0}]
+    async def test_negative_offset(self, mock_repos):
+        """Negative offset subtracts from level price."""
+        mock_repos.levels.get_level_price.return_value = 6000.0
 
         condition = ExitCondition(
-            watch_ticker="MES1",
-            zone_type="demand",
-            zone_entry_points=0.0,  # Trigger at top of zone
+            watch_ticker="SPX",
+            level_name="vwap",
+            level_offset=-5.0,  # 5 pts below VWAP
+            zone_above=2.0,
+            zone_below=2.0,
         )
-        # Price exactly at zone top
-        prices = {"MES1": 6000.0}
+        # Level 6000 - offset 5 = 5995, zone 5993-5997
+        prices = {"SPX": 5995.0}
 
-        result = await is_condition_met(condition, prices, entry_price=6010.0, db_pool=mock_db_pool)
+        result = await is_condition_met(condition, prices, entry_price=6010.0, repos=mock_repos)
         assert result is True

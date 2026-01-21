@@ -10,7 +10,7 @@ from datetime import datetime, time
 
 import pytz
 
-from utils.broadcaster import broadcast_json
+from utils.broadcaster import send_to_frontend
 from utils.logger import log_error, log_info, log_warning
 from utils.speech import process_and_broadcast_alert, select_voice
 
@@ -34,13 +34,13 @@ def is_market_hours() -> bool:
 
 async def broadcast_auth_status(authenticated: bool, message: str):
     """Broadcast auth status to web app for banner display."""
-    await broadcast_json(
+    await send_to_frontend(
+        "SchwabAuthStatus",
         {
-            "type": "schwab_auth_status",
             "authenticated": authenticated,
             "message": message,
             "timestamp": datetime.now(pytz.UTC).isoformat(),
-        }
+        },
     )
 
 

@@ -1,9 +1,8 @@
 """
 Announcement Schedulers
 
-Time-based announcements and warnings:
+Time-based announcements:
 - announcement_scheduler: Scheduled announcements from voice.yml
-- time_decay_warning_scheduler: Warning 30 min before market close
 """
 
 import asyncio
@@ -14,46 +13,7 @@ from datetime import time as dt_time
 import pytz
 
 from utils.logger import log_debug, log_error, log_info
-from utils.notify import notify
 from utils.speech import DEFAULT_VOICE, process_and_broadcast_alert
-
-
-async def time_decay_warning_scheduler(get_trading_engine, get_db_pool):
-    """
-    Announce time decay warning 30 minutes before market close (only if open positions).
-
-    Args:
-        get_trading_engine: Function that returns trading engine
-        get_db_pool: Function that returns database pool
-    """
-    while True:
-        now = datetime.now(pytz.timezone("America/Los_Angeles"))
-
-        # Skip on weekends
-        if now.weekday() >= 5:  # Saturday = 5, Sunday = 6
-            await asyncio.sleep(60)
-            continue
-
-        # Warning time: 30 minutes before market close (12:30 PM PT)
-        warning_time = dt_time(12, 30)
-
-        if now.time().hour == warning_time.hour and now.time().minute == warning_time.minute:
-            trading_engine = get_trading_engine()
-            db_pool = get_db_pool()
-
-            if trading_engine and db_pool:
-                # Check if there are any open positions
-                open_positions = await db_pool.fetch("SELECT id FROM trades WHERE status = 'open'")
-
-                if open_positions:
-                    log_info("Announcing time decay warning (30 min before close)", "⚠️")
-                    notify(
-                        "Market closes in 30 minutes. Time delay can greatly impact your open positions."
-                    )
-
-            await asyncio.sleep(60)  # Don't trigger again this minute
-
-        await asyncio.sleep(30)
 
 
 async def announcement_scheduler(voice_config: dict, get_kokoro_tts):

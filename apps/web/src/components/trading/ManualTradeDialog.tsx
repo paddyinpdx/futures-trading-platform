@@ -5,25 +5,14 @@ import { useSystemStore } from '@/stores/useSystemStore'
 import { api } from '@/api/client'
 import { toast } from 'sonner'
 
-interface OptionQuote {
-  strike: number
-  offset: number
-  bid: number
-  ask: number
-  mark: number
-  last: number
-  delta: number
-  symbol: string
-}
-
 interface PendingOrderValues {
   id: string
   ticker: string
-  direction: 'bullish' | 'bearish'
+  direction: 'long' | 'short'
   limit_price: number
-  spx_stop_loss?: number | null
-  spx_profit_target?: number | null
-  spx_breakeven_price?: number | null
+  price_stop_loss?: number | null
+  price_profit_target?: number | null
+  price_breakeven?: number | null
   trading_account?: string
 }
 
@@ -33,39 +22,29 @@ interface ManualTradeDialogProps {
   editingOrder?: PendingOrderValues | null
 }
 
+const SUPPORTED_TICKERS = ['MES1', 'MNQ1', 'SPY', 'QQQ'] as const
+type SupportedTicker = typeof SUPPORTED_TICKERS[number]
+
 export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTradeDialogProps) {
-  const { currentPrice } = useSystemStore()
-  const [direction, setDirection] = useState<'bullish' | 'bearish'>('bullish')
+  const { tickerPrices } = useSystemStore()
+  const [direction, setDirection] = useState<'long' | 'short'>('long')
   const [limitPrice, setLimitPrice] = useState<string>('')
   const [submitting, setSubmitting] = useState(false)
   const [showConfirmation, setShowConfirmation] = useState(false)
-  const [quotes, setQuotes] = useState<OptionQuote[]>([])
-  const [loadingQuotes, setLoadingQuotes] = useState(false)
-  const [lastFetchedPrice, setLastFetchedPrice] = useState<number | null>(null)
-  const [quoteError, setQuoteError] = useState<string | null>(null)
-  const [quoteLoadStartTime, setQuoteLoadStartTime] = useState<number | null>(null)
 
-  // Multi-account and ticker support
-  const [ticker, setTicker] = useState<'SPX' | 'SPY'>('SPX')
+  // Ticker and account
+  const [ticker, setTicker] = useState<SupportedTicker>('MES1')
   const [account, setAccount] = useState<string>('')
   const [accounts, setAccounts] = useState<any[]>([])
   const [loadingAccounts, setLoadingAccounts] = useState(false)
 
-  // SPX price management
-  const [targetMode, setTargetMode] = useState<'spx_price' | 'option_pct'>('spx_price')
-  const [spxProfitTarget, setSpxProfitTarget] = useState<string>('')
-  const [spxStopLoss, setSpxStopLoss] = useState<string>('')
-  const [breakevenMode, setBreakevenMode] = useState<'option_pct' | 'spx_price'>('option_pct')
-  const [spxBreakevenPrice, setSpxBreakevenPrice] = useState<string>('')
+  // Price management
+  const [priceProfitTarget, setPriceProfitTarget] = useState<string>('')
+  const [priceStopLoss, setPriceStopLoss] = useState<string>('')
+  const [priceBreakeven, setPriceBreakeven] = useState<string>('')
 
-  // Entry price mode: 'option' (enter option limit price) or 'spx' (enter SPX price)
-  const [entryPriceMode, setEntryPriceMode] = useState<'option' | 'spx'>('option')
-  const [customSpxPrice, setCustomSpxPrice] = useState<string>('')
-
-  // Get the effective SPX price for fetching quotes
-  const effectivePrice = entryPriceMode === 'spx' && customSpxPrice
-    ? parseFloat(customSpxPrice)
-    : currentPrice
+  // Get current price for selected ticker
+  const currentPrice = tickerPrices?.[ticker]?.current || null
 
   // Fetch accounts when dialog opens
   useEffect(() => {
@@ -76,7 +55,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
       try {
         const data = await api.getAccounts()
         setAccounts(data.accounts)
-        setAccount(data.active_account) // Default to active account
+        setAccount(data.active_account)
       } catch (error) {
         console.error('Failed to fetch accounts:', error)
         toast.error('Failed to load accounts')
@@ -92,13 +71,13 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
   useEffect(() => {
     if (editingOrder && open) {
       setDirection(editingOrder.direction)
-      setTicker(editingOrder.ticker as 'SPX' | 'SPY')
-      setEntryPriceMode('spx')
-      setCustomSpxPrice(editingOrder.limit_price.toString())
-      setTargetMode('spx_price')
-      setSpxStopLoss(editingOrder.spx_stop_loss?.toString() || '')
-      setSpxProfitTarget(editingOrder.spx_profit_target?.toString() || '')
-      setSpxBreakevenPrice(editingOrder.spx_breakeven_price?.toString() || '')
+      if (SUPPORTED_TICKERS.includes(editingOrder.ticker as SupportedTicker)) {
+        setTicker(editingOrder.ticker as SupportedTicker)
+      }
+      setLimitPrice(editingOrder.limit_price.toString())
+      setPriceStopLoss(editingOrder.price_stop_loss?.toString() || '')
+      setPriceProfitTarget(editingOrder.price_profit_target?.toString() || '')
+      setPriceBreakeven(editingOrder.price_breakeven?.toString() || '')
       if (editingOrder.trading_account) {
         setAccount(editingOrder.trading_account)
       }
@@ -106,71 +85,52 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
   }, [editingOrder, open])
 
   const handleInitialSubmit = () => {
-    if (!effectivePrice) {
-      toast.error(entryPriceMode === 'spx' ? 'Please enter an SPX price' : 'Current price not available')
+    if (!limitPrice) {
+      toast.error('Please enter a limit price')
       return
     }
 
-    if (entryPriceMode === 'option' && !limitPrice) {
-      toast.error('Please enter an option limit price')
+    const price = parseFloat(limitPrice)
+    if (isNaN(price) || price <= 0) {
+      toast.error('Invalid limit price')
       return
-    }
-
-    // Log the API request details
-    const requestData = {
-      ticker,
-      account,
-      direction,
-      price: effectivePrice,
-      optionType: direction === 'bullish' ? 'CALL' : 'PUT',
-      dte: 0,
     }
 
     console.log('=== Trade Request Preview ===')
-    console.log('Trade Parameters:', requestData)
-    console.log('Endpoint: POST /trades/manual')
-    console.log(`Will fetch ATM strike for ${ticker} at $${effectivePrice.toFixed(2)}${entryPriceMode === 'spx' ? ' (SPX PRICE MODE)' : ''}`)
-    console.log('Option Type:', requestData.optionType)
+    console.log('Ticker:', ticker)
+    console.log('Direction:', direction)
+    console.log('Limit Price:', price)
     console.log('Account:', account)
-    console.log('Expiration: DTE0 (same day)')
-    console.log('Entry Mode:', entryPriceMode === 'spx' ? 'SPX Price' : 'Option Limit Price')
-    if (entryPriceMode === 'option') {
-      console.log('Option Limit Price: $' + limitPrice)
-    }
     console.log('================================')
 
     setShowConfirmation(true)
   }
 
   const handleFinalConfirm = async () => {
-    if (!effectivePrice) return
+    const price = parseFloat(limitPrice)
+    if (isNaN(price) || price <= 0) return
 
-    // Validate SPX inputs if in spx_price mode
-    if (targetMode === 'spx_price') {
-      if (!spxStopLoss) {
-        toast.error('Stop loss required for SPX price mode')
-        return
-      }
+    // Validate price inputs
+    const stopVal = priceStopLoss ? parseFloat(priceStopLoss) : null
+    const targetVal = priceProfitTarget ? parseFloat(priceProfitTarget) : null
 
-      const stopVal = parseFloat(spxStopLoss)
-      const targetVal = spxProfitTarget ? parseFloat(spxProfitTarget) : null
-
-      if (direction === 'bullish') {
-        if (stopVal >= effectivePrice) {
-          toast.error('For calls, stop must be below entry price')
+    if (stopVal) {
+      if (direction === 'long') {
+        if (stopVal >= price) {
+          toast.error('For long positions, stop must be below entry price')
           return
         }
-        if (targetVal && targetVal <= effectivePrice) {
-          toast.error('For calls, target must be above entry price')
+        if (targetVal && targetVal <= price) {
+          toast.error('For long positions, target must be above entry price')
           return
         }
       } else {
-        if (stopVal <= effectivePrice) {
-          toast.error('For puts, stop must be above entry price')
+        if (stopVal <= price) {
+          toast.error('For short positions, stop must be above entry price')
           return
         }
-        if (targetVal && targetVal >= effectivePrice) {
-          toast.error('For puts, target must be below entry price')
+        if (targetVal && targetVal >= price) {
+          toast.error('For short positions, target must be below entry price')
           return
         }
       }
@@ -182,42 +142,38 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
         // Update existing pending order
         await api.updatePendingOrder(editingOrder.id, {
           direction,
-          limit_price: effectivePrice,
-          spx_profit_target: spxProfitTarget ? parseFloat(spxProfitTarget) : null,
-          spx_stop_loss: spxStopLoss ? parseFloat(spxStopLoss) : null,
-          spx_breakeven_price: spxBreakevenPrice ? parseFloat(spxBreakevenPrice) : null,
+          limit_price: price,
+          price_profit_target: targetVal,
+          price_stop_loss: stopVal,
+          price_breakeven: priceBreakeven ? parseFloat(priceBreakeven) : null,
         })
-        toast.success(`Pending order updated`)
+        toast.success('Pending order updated')
       } else {
         // Create new trade
         await api.openManualTrade({
           ticker,
           account,
           direction,
-          price: effectivePrice,
-          entry_price_mode: entryPriceMode,
-          target_mode: targetMode,
-          spx_profit_target: spxProfitTarget ? parseFloat(spxProfitTarget) : undefined,
-          spx_stop_loss: spxStopLoss ? parseFloat(spxStopLoss) : undefined,
-          breakeven_mode: breakevenMode,
-          spx_breakeven_price: spxBreakevenPrice ? parseFloat(spxBreakevenPrice) : undefined,
+          price,
+          entry_price_mode: 'price_level',
+          target_mode: 'price_level',
+          price_profit_target: targetVal || undefined,
+          price_stop_loss: stopVal || undefined,
+          breakeven_mode: 'price_level',
+          price_breakeven: priceBreakeven ? parseFloat(priceBreakeven) : undefined,
         })
         toast.success(
-          `${direction === 'bullish' ? 'Call' : 'Put'} trade opened on ${ticker} via ${account} at SPX $${effectivePrice.toFixed(2)}${entryPriceMode === 'spx' ? ' (custom)' : ''}`
+          `${direction === 'long' ? 'Long' : 'Short'} position opened on ${ticker} at $${price.toFixed(2)}`
         )
       }
       onOpenChange(false)
       setShowConfirmation(false)
-      // Reset form (keep account - it comes from API)
-      setDirection('bullish')
-      setTicker('SPX')
-      setTargetMode('spx_price')
-      setSpxProfitTarget('')
-      setSpxStopLoss('')
-      setBreakevenMode('option_pct')
-      setSpxBreakevenPrice('')
-      setEntryPriceMode('option')
-      setCustomSpxPrice('')
+      // Reset form
+      setDirection('long')
+      setTicker('MES1')
+      setPriceProfitTarget('')
+      setPriceStopLoss('')
+      setPriceBreakeven('')
       setLimitPrice('')
     } catch (error) {
       console.error(editingOrder ? 'Failed to update pending order:' : 'Failed to open manual trade:', error)
@@ -230,109 +186,29 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
   const handleDialogClose = (open: boolean) => {
     if (!open) {
       setShowConfirmation(false)
-      setQuotes([])
       setLimitPrice('')
-      setLastFetchedPrice(null)
-      setEntryPriceMode('option')
-      setCustomSpxPrice('')
-      setQuoteError(null)
-      setQuoteLoadStartTime(null)
+      setPriceProfitTarget('')
+      setPriceStopLoss('')
+      setPriceBreakeven('')
     }
     onOpenChange(open)
   }
 
-  // Fetch option quotes when dialog opens or when price/direction changes
-  useEffect(() => {
-    const fetchQuotes = async () => {
-      if (!open || !effectivePrice) return
-
-      // Only fetch if price changed significantly or direction changed
-      if (lastFetchedPrice && Math.abs(effectivePrice - lastFetchedPrice) < 1) {
-        return
-      }
-
-      // Set start time if not already set
-      if (!quoteLoadStartTime) {
-        setQuoteLoadStartTime(Date.now())
-      }
-
-      setLoadingQuotes(true)
-      setQuoteError(null)
-
-      try {
-        const data = await api.getOptionQuotes('SPX', effectivePrice, direction)
-        if (data.error) {
-          console.error('Quote API error:', data.error)
-
-          // Check if 20 seconds have passed since we started loading
-          const timeElapsed = Date.now() - (quoteLoadStartTime || Date.now())
-          if (timeElapsed > 20000) {
-            setQuoteError('Failed to load quotes: ' + data.error)
-          }
-        } else if (data.strikes) {
-          setQuotes(data.strikes)
-          setLastFetchedPrice(effectivePrice)
-          setQuoteError(null)
-          setQuoteLoadStartTime(null)
-
-          // Auto-set limit price to ATM mark if not set
-          if (!limitPrice) {
-            const atmQuote = data.strikes.find((q: OptionQuote) => q.offset === 0)
-            if (atmQuote && atmQuote.mark > 0) {
-              setLimitPrice(atmQuote.mark.toFixed(2))
-            }
-          }
-        }
-      } catch (error) {
-        console.error('Failed to fetch option quotes:', error)
-
-        // Check if 20 seconds have passed since we started loading
-        const timeElapsed = Date.now() - (quoteLoadStartTime || Date.now())
-        if (timeElapsed > 20000) {
-          setQuoteError('Failed to load option quotes. Check Schwab authentication.')
-        }
-      } finally {
-        setLoadingQuotes(false)
-      }
-    }
-
-    fetchQuotes()
-  }, [open, effectivePrice, direction])
-
-  // Refresh quotes every 10 seconds while dialog is open
-  useEffect(() => {
-    if (!open) return
-
-    const interval = setInterval(async () => {
-      if (!effectivePrice) return
-
-      try {
-        const data = await api.getOptionQuotes('SPX', effectivePrice, direction)
-        if (data.strikes) {
-          setQuotes(data.strikes)
-        }
-      } catch (error) {
-        console.error('Failed to refresh quotes:', error)
-      }
-    }, 10000)
-
-    return () => clearInterval(interval)
-  }, [open, effectivePrice, direction])
-
   if (showConfirmation) {
+    const price = parseFloat(limitPrice)
     return (
       <Dialog open={open} onOpenChange={handleDialogClose}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{editingOrder ? 'Confirm Changes' : 'Confirm Trade'}</DialogTitle>
             <DialogDescription>
-              {editingOrder ? 'Review your changes before saving' : 'Review your order before submitting to Schwab'}
+              {editingOrder ? 'Review your changes before saving' : 'Review your order before submitting'}
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 py-4">
             <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-md p-4">
-              <div className="text-sm font-semibold text-yellow-600 mb-2">⚠️ Order Preview</div>
+              <div className="text-sm font-semibold text-yellow-600 mb-2">Order Preview</div>
               <div className="space-y-2 text-sm">
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Account</span>
@@ -343,68 +219,34 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
                   <span className="font-mono font-medium">{ticker}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-muted-foreground">Option Type</span>
-                  <span className={`font-medium ${direction === 'bullish' ? 'text-green-500' : 'text-red-500'}`}>
-                    {direction === 'bullish' ? 'CALL' : 'PUT'}
+                  <span className="text-muted-foreground">Direction</span>
+                  <span className={`font-medium ${direction === 'long' ? 'text-green-500' : 'text-red-500'}`}>
+                    {direction === 'long' ? 'LONG' : 'SHORT'}
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-muted-foreground">Expiration</span>
-                  <span className="font-medium">DTE0 (Today)</span>
+                  <span className="text-muted-foreground">Limit Price</span>
+                  <span className="font-mono font-medium">${price.toFixed(2)}</span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Entry Mode</span>
-                  <span className={`font-medium ${entryPriceMode === 'spx' ? 'text-blue-500' : ''}`}>
-                    {entryPriceMode === 'spx' ? 'SPX Price' : 'Option Price'}
-                  </span>
-                </div>
-                {entryPriceMode === 'spx' ? (
+                {priceStopLoss && (
                   <div className="flex justify-between">
-                    <span className="text-muted-foreground">SPX Entry Price</span>
-                    <span className="font-mono font-medium text-blue-500">${effectivePrice?.toFixed(2)}</span>
+                    <span className="text-muted-foreground">Stop Loss</span>
+                    <span className="font-mono font-medium text-red-500">${parseFloat(priceStopLoss).toFixed(2)}</span>
                   </div>
-                ) : (
-                  <>
-                    <div className="flex justify-between">
-                      <span className="text-muted-foreground">Current SPX Price</span>
-                      <span className="font-mono font-medium">${currentPrice?.toFixed(2)}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-muted-foreground">Option Limit Price</span>
-                      <span className="font-mono font-medium">${limitPrice || 'Market'}</span>
-                    </div>
-                  </>
                 )}
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Strike Selection</span>
-                  <span className="font-medium">ATM (Auto)</span>
-                </div>
-                {targetMode === 'spx_price' && (
-                  <>
-                    <div className="border-t border-yellow-500/20 mt-2 pt-2"></div>
-                    <div className="flex justify-between">
-                      <span className="text-muted-foreground font-semibold">Management Mode</span>
-                      <span className="font-medium">SPX Price Levels</span>
-                    </div>
-                    {spxStopLoss && (
-                      <div className="flex justify-between">
-                        <span className="text-muted-foreground">Stop Loss</span>
-                        <span className="font-mono font-medium text-red-500">${parseFloat(spxStopLoss).toFixed(2)}</span>
-                      </div>
-                    )}
-                    {spxProfitTarget && (
-                      <div className="flex justify-between">
-                        <span className="text-muted-foreground">Profit Target</span>
-                        <span className="font-mono font-medium text-green-500">${parseFloat(spxProfitTarget).toFixed(2)}</span>
-                      </div>
-                    )}
-                  </>
+                {priceProfitTarget && (
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Profit Target</span>
+                    <span className="font-mono font-medium text-green-500">${parseFloat(priceProfitTarget).toFixed(2)}</span>
+                  </div>
+                )}
+                {priceBreakeven && (
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Breakeven</span>
+                    <span className="font-mono font-medium text-blue-500">${parseFloat(priceBreakeven).toFixed(2)}</span>
+                  </div>
                 )}
               </div>
-            </div>
-
-            <div className="text-xs text-muted-foreground">
-              Check the browser console for full API request details.
             </div>
           </div>
 
@@ -418,7 +260,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
             </Button>
             <Button
               onClick={handleFinalConfirm}
-              disabled={!currentPrice || submitting}
+              disabled={submitting}
               className="bg-green-600 hover:bg-green-700 text-white"
             >
               {submitting ? 'Submitting...' : 'Confirm & Submit'}
@@ -435,13 +277,9 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
         <DialogHeader>
           <DialogTitle>{editingOrder ? 'Edit Pending Order' : 'Open Manual Trade'}</DialogTitle>
           <div className="flex items-center gap-2 mt-1">
-            <span className={`text-xs px-2 py-0.5 rounded-full border ${
-              entryPriceMode === 'spx' ? 'bg-blue-500/10 border-blue-500/30 text-blue-600' : 'bg-muted'
-            }`}>
-              SPX: ${effectivePrice?.toFixed(2) ?? '—'}
-              {entryPriceMode === 'spx' && <span className="ml-1 font-semibold">(CUSTOM)</span>}
+            <span className="text-xs px-2 py-0.5 rounded-full border bg-muted">
+              {ticker}: ${currentPrice?.toFixed(2) ?? '—'}
             </span>
-            <span className="text-xs text-muted-foreground">DTE0</span>
           </div>
         </DialogHeader>
 
@@ -449,29 +287,24 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
           {/* Ticker Selection */}
           <div>
             <label className="text-sm font-medium mb-2 block">Ticker</label>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setTicker('SPX')}
-                className={`py-3 px-4 rounded-md border-2 font-medium transition-all ${
-                  ticker === 'SPX'
-                    ? 'border-primary bg-primary/10 text-primary'
-                    : 'border-border bg-background hover:bg-muted'
-                }`}
-              >
-                SPX (Index)
-              </button>
-              <button
-                type="button"
-                onClick={() => setTicker('SPY')}
-                className={`py-3 px-4 rounded-md border-2 font-medium transition-all ${
-                  ticker === 'SPY'
-                    ? 'border-primary bg-primary/10 text-primary'
-                    : 'border-border bg-background hover:bg-muted'
-                }`}
-              >
-                SPY (ETF)
-              </button>
+            <div className="grid grid-cols-4 gap-2">
+              {SUPPORTED_TICKERS.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setTicker(t)}
+                  className={`py-2 px-3 rounded-md border-2 font-medium transition-all text-sm ${
+                    ticker === t
+                      ? 'border-primary bg-primary/10 text-primary'
+                      : 'border-border bg-background hover:bg-muted'
+                  }`}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+            <div className="text-xs text-muted-foreground mt-1">
+              {ticker.startsWith('M') ? 'Micro E-mini Future' : 'ETF'}
             </div>
           </div>
 
@@ -487,13 +320,13 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
               {accounts.map((acc) => (
                 <option key={acc.name} value={acc.name}>
                   {acc.name} ({acc.type}) - Default: {acc.default_ticker}
-                  {acc.is_demo ? ' [DEMO - No Real Orders]' : ''}
+                  {acc.is_demo ? ' [DEMO]' : ''}
                 </option>
               ))}
             </select>
             {accounts.find((a) => a.name === account)?.is_demo && (
               <div className="text-xs text-yellow-600 mt-1">
-                ⚠️ Demo account: uses real pricing but NEVER places real orders
+                Demo account: uses real pricing but NEVER places real orders
               </div>
             )}
           </div>
@@ -504,331 +337,180 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => setDirection('bullish')}
+                onClick={() => setDirection('long')}
                 className={`py-3 px-4 rounded-md border-2 font-medium transition-all ${
-                  direction === 'bullish'
+                  direction === 'long'
                     ? 'border-green-500 bg-green-500/10 text-green-500'
                     : 'border-border bg-background hover:bg-muted'
                 }`}
               >
-                Call (Bullish)
+                Long (Bullish)
               </button>
               <button
                 type="button"
-                onClick={() => setDirection('bearish')}
+                onClick={() => setDirection('short')}
                 className={`py-3 px-4 rounded-md border-2 font-medium transition-all ${
-                  direction === 'bearish'
+                  direction === 'short'
                     ? 'border-red-500 bg-red-500/10 text-red-500'
                     : 'border-border bg-background hover:bg-muted'
                 }`}
               >
-                Put (Bearish)
+                Short (Bearish)
               </button>
             </div>
           </div>
 
-          {/* Option Quotes Table */}
+          {/* Entry Price */}
           <div>
-            <label className="text-sm font-medium mb-2 block">
-              Option Prices
-            </label>
-            {quoteError ? (
-              <div className="border border-red-500/30 bg-red-500/10 rounded-md p-6 text-center">
-                <div className="text-red-600 font-medium mb-2">⚠️ Failed to Load Quotes</div>
-                <div className="text-sm text-red-600/80">{quoteError}</div>
-                <div className="text-xs text-muted-foreground mt-2">
-                  Check Schwab authentication or try again later
-                </div>
-              </div>
-            ) : loadingQuotes && quotes.length === 0 ? (
-              <div className="border rounded-md p-8 text-center bg-muted/30">
-                <div className="flex flex-col items-center gap-3">
-                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
-                  <div className="text-sm text-muted-foreground">
-                    Loading option quotes from Schwab...
-                  </div>
-                  <div className="text-xs text-muted-foreground">
-                    This usually takes a few seconds
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <>
-                <div className="border rounded-md overflow-hidden">
-                  <table className="w-full text-xs">
-                    <thead className="bg-muted">
-                      <tr>
-                        <th className="px-2 py-1 text-left">Strike</th>
-                        <th className="px-2 py-1 text-right">Bid</th>
-                        <th className="px-2 py-1 text-right">Mark</th>
-                        <th className="px-2 py-1 text-right">Ask</th>
-                        <th className="px-2 py-1 text-right">Delta</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {quotes.length === 0 ? (
-                        <tr>
-                          <td colSpan={5} className="px-2 py-4 text-center text-muted-foreground">
-                            No quotes available
-                          </td>
-                        </tr>
-                      ) : (
-                        quotes.map((quote) => (
-                          <tr
-                            key={quote.strike}
-                            className={`border-t hover:bg-muted/50 ${
-                              quote.offset === 0 ? 'bg-primary/5 font-semibold' : ''
-                            }`}
-                          >
-                            <td className="px-2 py-1">
-                              {quote.strike.toFixed(0)}
-                              {quote.offset === 0 && <span className="ml-1 text-xs text-primary">ATM</span>}
-                            </td>
-                            <td className="px-2 py-1 text-right">${quote.bid.toFixed(2)}</td>
-                            <td className="px-2 py-1 text-right">${quote.mark.toFixed(2)}</td>
-                            <td className="px-2 py-1 text-right">${quote.ask.toFixed(2)}</td>
-                            <td className="px-2 py-1 text-right">{quote.delta.toFixed(3)}</td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-                <div className="text-xs text-muted-foreground mt-1 flex items-center justify-between">
-                  <span>Prices update every 10 seconds or when SPX price changes</span>
-                  {loadingQuotes && <span className="text-primary">Refreshing...</span>}
-                </div>
-              </>
-            )}
-          </div>
-
-          {/* Entry Price Mode */}
-          <div>
-            <label className="text-sm font-medium mb-2 block">Entry Price</label>
-            <div className="grid grid-cols-2 gap-2 mb-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setEntryPriceMode('option')
-                  setCustomSpxPrice('')
-                }}
-                className={`py-2 px-4 rounded-md border-2 font-medium transition-all text-sm ${
-                  entryPriceMode === 'option'
-                    ? 'border-primary bg-primary/10 text-primary'
-                    : 'border-border bg-background hover:bg-muted'
-                }`}
-              >
-                Option Price
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setEntryPriceMode('spx')
-                  setLimitPrice('')
-                }}
-                className={`py-2 px-4 rounded-md border-2 font-medium transition-all text-sm ${
-                  entryPriceMode === 'spx'
-                    ? 'border-primary bg-primary/10 text-primary'
-                    : 'border-border bg-background hover:bg-muted'
-                }`}
-              >
-                SPX Price
-              </button>
-            </div>
-
-            {entryPriceMode === 'option' ? (
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-sm">$</span>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={limitPrice}
-                    onChange={(e) => setLimitPrice(e.target.value)}
-                    placeholder="Enter option limit price"
-                    className="flex-1 px-3 py-2 bg-background border rounded-md text-sm"
-                  />
-                </div>
-                <div className="text-xs text-muted-foreground mt-1">
-                  Option limit price (defaults to ATM mark)
-                </div>
-              </div>
-            ) : (
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-sm">$</span>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={customSpxPrice}
-                    onChange={(e) => setCustomSpxPrice(e.target.value)}
-                    placeholder={`Current: ${currentPrice?.toFixed(2) || '—'}`}
-                    className="flex-1 px-3 py-2 bg-background border rounded-md text-sm"
-                  />
-                </div>
-                <div className="text-xs text-muted-foreground mt-1">
-                  SPX price for trade entry (quotes will refresh)
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Target Mode Toggle */}
-          <div>
-            <label className="text-sm font-medium mb-2 block">Trade Management Mode</label>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setTargetMode('spx_price')}
-                className={`py-3 px-4 rounded-md border-2 font-medium transition-all ${
-                  targetMode === 'spx_price'
-                    ? 'border-primary bg-primary/10 text-primary'
-                    : 'border-border bg-background hover:bg-muted'
-                }`}
-              >
-                SPX Price Levels
-              </button>
-              <button
-                type="button"
-                onClick={() => setTargetMode('option_pct')}
-                className={`py-3 px-4 rounded-md border-2 font-medium transition-all ${
-                  targetMode === 'option_pct'
-                    ? 'border-primary bg-primary/10 text-primary'
-                    : 'border-border bg-background hover:bg-muted'
-                }`}
-              >
-                Option % Gains
-              </button>
+            <label className="text-sm font-medium mb-2 block">Limit Price</label>
+            <div className="flex items-center gap-2">
+              <span className="text-sm">$</span>
+              <input
+                type="number"
+                step="0.25"
+                value={limitPrice}
+                onChange={(e) => setLimitPrice(e.target.value)}
+                placeholder={currentPrice ? `Current: ${currentPrice.toFixed(2)}` : 'Enter price'}
+                className="flex-1 px-3 py-2 bg-background border rounded-md text-sm font-mono"
+              />
             </div>
             <div className="text-xs text-muted-foreground mt-1">
-              {targetMode === 'spx_price'
-                ? 'Exit when SPX hits price levels (easier to watch on charts)'
-                : 'Exit when option gains/loses % value (legacy mode)'}
+              Order will be placed as a limit order at this price
             </div>
           </div>
 
-          {/* SPX Price Inputs (conditional) */}
-          {targetMode === 'spx_price' && (
-            <div className="space-y-4 border-t pt-4">
-              {/* Current Price Reference */}
-              <div className="bg-muted p-3 rounded">
-                <div className="text-xs text-muted-foreground mb-1">Current SPX</div>
-                <div className="text-lg font-mono font-semibold">${currentPrice?.toFixed(2) || '—'}</div>
-              </div>
+          {/* Price Management */}
+          <div className="space-y-4 border-t pt-4">
+            <div className="text-sm font-medium">Exit Settings</div>
 
-              {/* Profit Target (optional) */}
-              <div>
-                <label className="text-sm font-medium mb-2 block">
-                  Profit Target (SPX Price) <span className="text-xs text-muted-foreground">Optional</span>
-                </label>
+            {/* Stop Loss */}
+            <div>
+              <label className="text-sm text-muted-foreground mb-1 block">
+                Stop Loss <span className="text-xs">(optional)</span>
+              </label>
+              <div className="flex items-center gap-2">
+                <span className="text-sm">$</span>
                 <input
                   type="number"
                   step="0.25"
-                  value={spxProfitTarget}
-                  onChange={(e) => setSpxProfitTarget(e.target.value)}
-                  placeholder={direction === 'bullish'
-                    ? `e.g., ${currentPrice ? (currentPrice + 25).toFixed(2) : '—'} (+25 pts)`
-                    : `e.g., ${currentPrice ? (currentPrice - 25).toFixed(2) : '—'} (-25 pts)`}
-                  className="w-full px-3 py-2 border rounded font-mono"
+                  value={priceStopLoss}
+                  onChange={(e) => setPriceStopLoss(e.target.value)}
+                  placeholder={
+                    direction === 'long'
+                      ? 'Below entry (e.g., entry - 10)'
+                      : 'Above entry (e.g., entry + 10)'
+                  }
+                  className="flex-1 px-3 py-2 border rounded font-mono text-sm"
                 />
-                <div className="text-xs text-muted-foreground mt-1">
-                  {direction === 'bullish'
-                    ? '↑ Call exits when SPX rises to this price'
-                    : '↓ Put exits when SPX falls to this price'}
-                </div>
               </div>
+            </div>
 
-              {/* Stop Loss (required) */}
-              <div>
-                <label className="text-sm font-medium mb-2 block">
-                  Stop Loss (SPX Price) <span className="text-xs text-red-500">Required</span>
-                </label>
+            {/* Profit Target */}
+            <div>
+              <label className="text-sm text-muted-foreground mb-1 block">
+                Profit Target <span className="text-xs">(optional)</span>
+              </label>
+              <div className="flex items-center gap-2">
+                <span className="text-sm">$</span>
                 <input
                   type="number"
                   step="0.25"
-                  value={spxStopLoss}
-                  onChange={(e) => setSpxStopLoss(e.target.value)}
-                  placeholder={direction === 'bullish'
-                    ? `e.g., ${currentPrice ? (currentPrice - 15).toFixed(2) : '—'} (-15 pts)`
-                    : `e.g., ${currentPrice ? (currentPrice + 15).toFixed(2) : '—'} (+15 pts)`}
-                  className="w-full px-3 py-2 border rounded font-mono"
+                  value={priceProfitTarget}
+                  onChange={(e) => setPriceProfitTarget(e.target.value)}
+                  placeholder={
+                    direction === 'long'
+                      ? 'Above entry (e.g., entry + 25)'
+                      : 'Below entry (e.g., entry - 25)'
+                  }
+                  className="flex-1 px-3 py-2 border rounded font-mono text-sm"
                 />
-                <div className="text-xs text-muted-foreground mt-1">
-                  {direction === 'bullish'
-                    ? '↓ Call exits when SPX falls to this price'
-                    : '↑ Put exits when SPX rises to this price'}
-                </div>
               </div>
+            </div>
 
-              {/* Quick Presets */}
+            {/* Breakeven */}
+            <div>
+              <label className="text-sm text-muted-foreground mb-1 block">
+                Breakeven Trigger <span className="text-xs">(optional)</span>
+              </label>
+              <div className="flex items-center gap-2">
+                <span className="text-sm">$</span>
+                <input
+                  type="number"
+                  step="0.25"
+                  value={priceBreakeven}
+                  onChange={(e) => setPriceBreakeven(e.target.value)}
+                  placeholder="Move stop to entry when price reaches this level"
+                  className="flex-1 px-3 py-2 border rounded font-mono text-sm"
+                />
+              </div>
+            </div>
+
+            {/* Quick Presets */}
+            {limitPrice && (
               <div>
                 <label className="text-xs text-muted-foreground mb-2 block">Quick Set:</label>
                 <div className="grid grid-cols-3 gap-2">
                   <button
                     type="button"
                     onClick={() => {
-                      if (currentPrice) {
-                        const dir = direction === 'bullish' ? 1 : -1
-                        setSpxProfitTarget((currentPrice + (25 * dir)).toFixed(2))
-                        setSpxStopLoss((currentPrice - (15 * dir)).toFixed(2))
+                      const price = parseFloat(limitPrice)
+                      if (price) {
+                        const dir = direction === 'long' ? 1 : -1
+                        setPriceProfitTarget((price + (25 * dir)).toFixed(2))
+                        setPriceStopLoss((price - (15 * dir)).toFixed(2))
                       }
                     }}
                     className="px-2 py-1 text-xs border rounded hover:bg-muted"
                   >
-                    ±25 / ∓15
+                    +25 / -15
                   </button>
                   <button
                     type="button"
                     onClick={() => {
-                      if (currentPrice) {
-                        const dir = direction === 'bullish' ? 1 : -1
-                        setSpxProfitTarget((currentPrice + (50 * dir)).toFixed(2))
-                        setSpxStopLoss((currentPrice - (25 * dir)).toFixed(2))
+                      const price = parseFloat(limitPrice)
+                      if (price) {
+                        const dir = direction === 'long' ? 1 : -1
+                        setPriceProfitTarget((price + (50 * dir)).toFixed(2))
+                        setPriceStopLoss((price - (25 * dir)).toFixed(2))
                       }
                     }}
                     className="px-2 py-1 text-xs border rounded hover:bg-muted"
                   >
-                    ±50 / ∓25
+                    +50 / -25
                   </button>
                   <button
                     type="button"
                     onClick={() => {
-                      if (currentPrice) {
-                        const dir = direction === 'bullish' ? 1 : -1
-                        setSpxProfitTarget('')
-                        setSpxStopLoss((currentPrice - (30 * dir)).toFixed(2))
+                      const price = parseFloat(limitPrice)
+                      if (price) {
+                        const dir = direction === 'long' ? 1 : -1
+                        setPriceProfitTarget('')
+                        setPriceStopLoss((price - (30 * dir)).toFixed(2))
                       }
                     }}
                     className="px-2 py-1 text-xs border rounded hover:bg-muted"
                   >
-                    Runner ∓30
+                    Runner -30
                   </button>
-                </div>
-                <div className="text-xs text-muted-foreground mt-1">
-                  ± means in profit direction, ∓ means against
                 </div>
               </div>
-            </div>
-          )}
+            )}
+          </div>
 
-          {/* Trade Details */}
+          {/* Trade Summary */}
           <div className="bg-muted rounded-md p-4 space-y-2 text-sm">
             <div className="flex justify-between">
               <span className="text-muted-foreground">Ticker</span>
-              <span className="font-medium">SPX</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">Expiration</span>
-              <span className="font-medium">DTE0 (Today)</span>
+              <span className="font-medium">{ticker}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-muted-foreground">Current Price</span>
               <span className="font-medium">${currentPrice?.toFixed(2) ?? '—'}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-muted-foreground">Type</span>
-              <span className={`font-medium ${direction === 'bullish' ? 'text-green-500' : 'text-red-500'}`}>
-                {direction === 'bullish' ? 'Call' : 'Put'}
+              <span className="text-muted-foreground">Direction</span>
+              <span className={`font-medium ${direction === 'long' ? 'text-green-500' : 'text-red-500'}`}>
+                {direction === 'long' ? 'Long' : 'Short'}
               </span>
             </div>
           </div>
@@ -844,7 +526,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
           </Button>
           <Button
             onClick={handleInitialSubmit}
-            disabled={!currentPrice || submitting}
+            disabled={!limitPrice || submitting}
             className="bg-green-600 hover:bg-green-700 text-white"
           >
             Review Order

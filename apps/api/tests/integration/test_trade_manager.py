@@ -206,18 +206,18 @@ class TestGetOpenTrades:
         # Insert a test trade
         await db.execute("""
             INSERT INTO trades (
-                ticker, trading_account, direction, option_type, strike,
-                entry_price, entry_option_price, status
+                ticker, trading_account, direction,
+                entry_price, status
             ) VALUES (
-                'SPX', 'Test', 'bullish', 'call', 6000,
-                5995, 2.50, 'open'
+                'MES1', 'Test', 'bullish',
+                5995, 'open'
             )
         """)
 
         trades = await trade_manager.get_open_trades()
 
         assert len(trades) == 1
-        assert trades[0]["ticker"] == "SPX"
+        assert trades[0]["ticker"] == "MES1"
         assert trades[0]["status"] == "open"
 
 
@@ -251,11 +251,11 @@ class TestRepositoryDelegation:
         # Insert test trade
         await db.execute("""
             INSERT INTO trades (
-                ticker, trading_account, direction, option_type, strike,
-                entry_price, entry_option_price, status, management_mode
+                ticker, trading_account, direction,
+                entry_price, status, management_mode
             ) VALUES (
-                'SPX', 'Test', 'bullish', 'call', 6000,
-                5995, 2.50, 'open', 'runner'
+                'MES1', 'Test', 'bullish',
+                5995, 'open', 'runner'
             )
         """)
 
@@ -315,7 +315,7 @@ class TestConfidenceStorage:
 
         # Verify in database
         row = await db.fetchrow(
-            "SELECT * FROM trade_alert_confidences WHERE id = $1", confidence_id
+            "SELECT * FROM trade_alert_qualifications WHERE id = $1", confidence_id
         )
         assert row is not None
         assert row["raw_score"] == 75

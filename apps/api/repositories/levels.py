@@ -4,7 +4,7 @@ Level Repository
 Handles all database operations for levels (static and dynamic price levels).
 """
 
-from datetime import date
+from datetime import date, datetime
 from typing import List, Optional
 
 from .base import BaseRepository
@@ -12,6 +12,58 @@ from .base import BaseRepository
 
 class LevelRepository(BaseRepository):
     """Repository for level data access."""
+
+    async def get_level_price(
+        self,
+        ticker: str,
+        level_name: str,
+        as_of_time: Optional[datetime] = None,
+    ) -> Optional[float]:
+        """
+        Get the price of a level from the database.
+
+        This is the SINGLE SOURCE OF TRUTH for level price lookups.
+        Supports both current lookups and historical lookups for backtesting.
+
+        Args:
+            ticker: Ticker symbol (e.g., "MES1", "SPX")
+            level_name: Level name (e.g., "2d_vwap", "ONL", "5m21EMA")
+            as_of_time: For backtesting - get level as of this time
+
+        Returns:
+            Level price or None if not found
+        """
+        ticker = self.normalize_ticker(ticker)
+
+        if as_of_time:
+            # Historical lookup for backtesting
+            row = await self.fetchrow(
+                """
+                SELECT price FROM levels
+                WHERE ticker = $1 AND name = $2 AND created_at <= $3
+                ORDER BY created_at DESC
+                LIMIT 1
+                """,
+                ticker,
+                level_name,
+                as_of_time,
+            )
+        else:
+            # Current level
+            row = await self.fetchrow(
+                """
+                SELECT price FROM levels
+                WHERE ticker = $1 AND name = $2
+                ORDER BY created_at DESC
+                LIMIT 1
+                """,
+                ticker,
+                level_name,
+            )
+
+        if row and row["price"] is not None:
+            return float(row["price"])
+        return None
 
     async def get_current_levels(
         self, ticker: str, target_date: Optional[date] = None

@@ -1,333 +1,333 @@
-    //@version=6
-    indicator("PB Rolling VWAP", overlay=true)
+//@version=6
+indicator("PB Rolling VWAP", overlay=true)
 
-    import algotraderdev/polylineplus/1 as pp
-    import paddyinpdx/PBUtilsLib/20 as utils
+import algotraderdev/polylineplus/1 as pp
+import paddyinpdx/PBUtilsLib/22 as utils
 
-    var time_zone = "America/Los_Angeles"
+var time_zone = "America/Los_Angeles"
 
-    // Version tracking
-    indicator_version = input.string("v1.0", "Indicator Version",
-        tooltip="Version tag for this indicator configuration")
+// Version tracking
+indicator_version = input.string("v1.1", "Indicator Version",
+    tooltip="Version tag for this indicator configuration")
 
-    // CSV Logging
-    group_csv = "CSV Logging"
-    use_csv_logging = input.bool(false, "Generate CSV for Backfill", group=group_csv,
-        tooltip="Enable to generate downloadable CSV from Pine Logs")
-    csv_mode = input.string("All", "CSV Mode", options=["All", "Date Range"], group=group_csv,
-        tooltip="'All' logs entire chart history, 'Date Range' logs specific period")
-    csv_start_date = input.time(timestamp("2024-12-01 00:00"), "Start Date", group=group_csv)
-    csv_end_date = input.time(timestamp("2024-12-31 23:59"), "End Date", group=group_csv)
+// CSV Logging
+group_csv = "CSV Logging"
+use_csv_logging = input.bool(false, "Generate CSV for Backfill", group=group_csv,
+    tooltip="Enable to generate downloadable CSV from Pine Logs")
+csv_mode = input.string("All", "CSV Mode", options=["All", "Date Range"], group=group_csv,
+    tooltip="'All' logs entire chart history, 'Date Range' logs specific period")
+csv_start_date = input.time(timestamp("2024-12-01 00:00"), "Start Date", group=group_csv)
+csv_end_date = input.time(timestamp("2024-12-31 23:59"), "End Date", group=group_csv)
 
-    var color_poly_1d_vwap_upper = color.red
-    var color_poly_1d_vwap_upper2 = color.new(color_poly_1d_vwap_upper, 30)
-    var color_poly_1d_vwap_upper1 = color.new(color_poly_1d_vwap_upper, 50)
-    var color_poly_1d_vwap = color.black
-    var color_poly_1d_vwap_lower = color.green
-    var color_poly_1d_vwap_lower1 = color.new(color_poly_1d_vwap_lower, 50)
-    var color_poly_1d_vwap_lower2 = color.new(color_poly_1d_vwap_lower, 30)
-    var color_poly_1d_alternate_vwap = color.new(color.black, 50)
-    var color_poly_weekly_vwap = color.teal
-    var color_poly_monthly_vwap = color.purple
-    var color_poly_quarterly_vwap = color.aqua
-    var color_poly_yearly_vwap = color.olive
+var color_poly_1d_vwap_upper = color.red
+var color_poly_1d_vwap_upper2 = color.new(color_poly_1d_vwap_upper, 30)
+var color_poly_1d_vwap_upper1 = color.new(color_poly_1d_vwap_upper, 50)
+var color_poly_1d_vwap = color.black
+var color_poly_1d_vwap_lower = color.green
+var color_poly_1d_vwap_lower1 = color.new(color_poly_1d_vwap_lower, 50)
+var color_poly_1d_vwap_lower2 = color.new(color_poly_1d_vwap_lower, 30)
+var color_poly_1d_alternate_vwap = color.new(color.black, 50)
+var color_poly_weekly_vwap = color.teal
+var color_poly_monthly_vwap = color.purple
+var color_poly_quarterly_vwap = color.aqua
+var color_poly_yearly_vwap = color.olive
 
-    var poly_buffer_size = 5
-    var DAY_IN_MILLISECONDS = 23 * 60 * 60 * 1000
+var poly_buffer_size = 5
+var DAY_IN_MILLISECONDS = 23 * 60 * 60 * 1000
 
-    var poly_1d_vwap_stdev_upper3 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 2, line_color = color_poly_1d_vwap_upper, lines_buffer_size = poly_buffer_size)
-    var poly_1d_vwap_stdev_upper2 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 1, line_color = color_poly_1d_vwap_upper2, lines_buffer_size = poly_buffer_size)
-    var poly_1d_vwap_stdev_upper1 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 1, line_color = color_poly_1d_vwap_upper1, lines_buffer_size = poly_buffer_size)
-    var poly_1d_vwap = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 3, line_color = color_poly_1d_vwap, lines_buffer_size = poly_buffer_size)
-    var poly_1d_vwap_stdev_lower1 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 1, line_color = color_poly_1d_vwap_lower1, lines_buffer_size = poly_buffer_size)
-    var poly_1d_vwap_stdev_lower2 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 1, line_color = color_poly_1d_vwap_lower2, lines_buffer_size = poly_buffer_size)
-    var poly_1d_vwap_stdev_lower3 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 2, line_color = color_poly_1d_vwap_lower, lines_buffer_size = poly_buffer_size)
-    var poly_1d_alternate_vwap = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 2, line_color = color_poly_1d_alternate_vwap, lines_buffer_size = poly_buffer_size)
-    var poly_weekly_vwap = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 4, line_color = color_poly_weekly_vwap, lines_buffer_size = poly_buffer_size)
-    var poly_monthly_vwap = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 4, line_color = color_poly_monthly_vwap, lines_buffer_size = poly_buffer_size)
-    var poly_quarterly_vwap = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 4, line_color = color_poly_quarterly_vwap, lines_buffer_size = poly_buffer_size)
-    var poly_yearly_vwap = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 4, line_color = color_poly_yearly_vwap, lines_buffer_size = poly_buffer_size)
+var poly_1d_vwap_stdev_upper3 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 2, line_color = color_poly_1d_vwap_upper, lines_buffer_size = poly_buffer_size)
+var poly_1d_vwap_stdev_upper2 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 1, line_color = color_poly_1d_vwap_upper2, lines_buffer_size = poly_buffer_size)
+var poly_1d_vwap_stdev_upper1 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 1, line_color = color_poly_1d_vwap_upper1, lines_buffer_size = poly_buffer_size)
+var poly_1d_vwap = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 3, line_color = color_poly_1d_vwap, lines_buffer_size = poly_buffer_size)
+var poly_1d_vwap_stdev_lower1 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 1, line_color = color_poly_1d_vwap_lower1, lines_buffer_size = poly_buffer_size)
+var poly_1d_vwap_stdev_lower2 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 1, line_color = color_poly_1d_vwap_lower2, lines_buffer_size = poly_buffer_size)
+var poly_1d_vwap_stdev_lower3 = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 2, line_color = color_poly_1d_vwap_lower, lines_buffer_size = poly_buffer_size)
+var poly_1d_alternate_vwap = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 2, line_color = color_poly_1d_alternate_vwap, lines_buffer_size = poly_buffer_size)
+var poly_weekly_vwap = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 4, line_color = color_poly_weekly_vwap, lines_buffer_size = poly_buffer_size)
+var poly_monthly_vwap = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 4, line_color = color_poly_monthly_vwap, lines_buffer_size = poly_buffer_size)
+var poly_quarterly_vwap = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 4, line_color = color_poly_quarterly_vwap, lines_buffer_size = poly_buffer_size)
+var poly_yearly_vwap = pp.PolylinePlus.new(xloc = xloc.bar_time, line_width = 4, line_color = color_poly_yearly_vwap, lines_buffer_size = poly_buffer_size)
 
-    var input_1d_vwap_anchor_hour = input.int(21, title = "Main Daily VWAP Anchor Hour", tooltip = "Most people use 6pm EST (15:00 PST assuming standard time or 16:00 PDT) as the anchor point for a new day, but ShadowTrader.net uses midnight EST.")
-    var input_1d_alternate_vwap_anchor_hour = input.int(15, title = "Main Daily VWAP Anchor Hour", tooltip = "Most people use 6pm EST (15:00 PST assuming standard time or 16:00 PDT) as the anchor point for a new day, but ShadowTrader.net uses midnight EST.")
-    var input_show_1d_alternate_vwap = input.bool(true, title = "Show 1D Alternate VWAP")
-    var input_show_1d_vwap_deviation_lines = input.bool(false, title = "Show Main 1D VWAP Standard Deviation Lines")
-    var input_stdev_multiplier1 = input.float(1.0, "Daily VWAP Std Dev Mult #1")
-    var input_stdev_multiplier2 = input.float(2.0, "Daily VWAP Std Dev Mult #2")
-    var input_stdev_multiplier3 = input.float(3.0, "Daily VWAP Std Dev Mult #3")
-    var input_offset_vwap_labels = input(false, title = "Offset right the 1d VWAP labels")
-    var input_debug_mode = input.bool(false, "Debug Mode")
+var input_1d_vwap_anchor_hour = input.int(21, title = "Main Daily VWAP Anchor Hour", tooltip = "Most people use 6pm EST (15:00 PST assuming standard time or 16:00 PDT) as the anchor point for a new day, but ShadowTrader.net uses midnight EST.")
+var input_1d_alternate_vwap_anchor_hour = input.int(15, title = "Main Daily VWAP Anchor Hour", tooltip = "Most people use 6pm EST (15:00 PST assuming standard time or 16:00 PDT) as the anchor point for a new day, but ShadowTrader.net uses midnight EST.")
+var input_show_1d_alternate_vwap = input.bool(true, title = "Show 1D Alternate VWAP")
+var input_show_1d_vwap_deviation_lines = input.bool(false, title = "Show Main 1D VWAP Standard Deviation Lines")
+var input_stdev_multiplier1 = input.float(1.0, "Daily VWAP Std Dev Mult #1")
+var input_stdev_multiplier2 = input.float(2.0, "Daily VWAP Std Dev Mult #2")
+var input_stdev_multiplier3 = input.float(3.0, "Daily VWAP Std Dev Mult #3")
+var input_offset_vwap_labels = input(false, title = "Offset right the 1d VWAP labels")
+var input_debug_mode = input.bool(false, "Debug Mode")
 
-    log(msg) =>
-        if input_debug_mode
-            log.info(str.format("{0}", msg))
+log(msg) =>
+    if input_debug_mode
+        log.info(str.format("{0}", msg))
 
-    // Check if we're on 5m timeframe for Keryx alerts
-    is_5m_timeframe = timeframe.isminutes and timeframe.multiplier == 5
+// Check if we're on 5m timeframe for Keryx alerts
+is_5m_timeframe = timeframe.isminutes and timeframe.multiplier == 5
 
-    // ============================================================================
-    // SETTINGS LOGGING - Log configuration once at chart start
-    // ============================================================================
-    if barstate.isfirst
-        var string settings_str = na
-        settings_str := "anchor_hour=" + str.tostring(input_1d_vwap_anchor_hour)
-        settings_str := settings_str + ",alt_anchor_hour=" + str.tostring(input_1d_alternate_vwap_anchor_hour)
-        settings_str := settings_str + ",show_alt_vwap=" + str.tostring(input_show_1d_alternate_vwap)
-        settings_str := settings_str + ",show_dev_lines=" + str.tostring(input_show_1d_vwap_deviation_lines)
-        settings_str := settings_str + ",stdev_mult1=" + str.tostring(input_stdev_multiplier1, "#.#")
-        settings_str := settings_str + ",stdev_mult2=" + str.tostring(input_stdev_multiplier2, "#.#")
-        settings_str := settings_str + ",stdev_mult3=" + str.tostring(input_stdev_multiplier3, "#.#")
-        utils.log_settings(indicator_version, settings_str)
+// ============================================================================
+// SETTINGS LOGGING - Log configuration once at chart start
+// ============================================================================
+if barstate.isfirst
+    var string settings_str = na
+    settings_str := "anchor_hour=" + str.tostring(input_1d_vwap_anchor_hour)
+    settings_str := settings_str + ",alt_anchor_hour=" + str.tostring(input_1d_alternate_vwap_anchor_hour)
+    settings_str := settings_str + ",show_alt_vwap=" + str.tostring(input_show_1d_alternate_vwap)
+    settings_str := settings_str + ",show_dev_lines=" + str.tostring(input_show_1d_vwap_deviation_lines)
+    settings_str := settings_str + ",stdev_mult1=" + str.tostring(input_stdev_multiplier1, "#.#")
+    settings_str := settings_str + ",stdev_mult2=" + str.tostring(input_stdev_multiplier2, "#.#")
+    settings_str := settings_str + ",stdev_mult3=" + str.tostring(input_stdev_multiplier3, "#.#")
+    utils.log_settings(indicator_version, settings_str)
 
-    // var arr_supported_intraday_timeframes_for_1d_vwap = array.from('30S', '1','5','15')
-    var show_1d_vwap = timeframe.isseconds or timeframe.isminutes //array.includes(arr_supported_intraday_timeframes_for_1d_vwap, timeframe.period)
-    var start_time = time
-    var date_1d_vwap = 0
-    var num_1d_resets = 0
-    var date_weekly_vwap = 0
-    var date_monthly_vwap = 0
-    var date_quarterly_vwap = 0
-    var date_yearly_vwap = 0
+// var arr_supported_intraday_timeframes_for_1d_vwap = array.from('30S', '1','5','15')
+var show_1d_vwap = timeframe.isseconds or timeframe.isminutes //array.includes(arr_supported_intraday_timeframes_for_1d_vwap, timeframe.period)
+var start_time = time
+var date_1d_vwap = 0
+var num_1d_resets = 0
+var date_weekly_vwap = 0
+var date_monthly_vwap = 0
+var date_quarterly_vwap = 0
+var date_yearly_vwap = 0
 
-    [hour_tz, minute_tz] = utils.current_hour_and_minute()
+[hour_tz, minute_tz] = utils.current_hour_and_minute()
 
-    // This is always a number 1-6 corresponding to Sun-Fri
-    current_day_of_week = dayofweek(time, time_zone)
-    current_day_of_month = dayofmonth(time, time_zone)
-    current_month = month(time, time_zone)
+// This is always a number 1-6 corresponding to Sun-Fri
+current_day_of_week = dayofweek(time, time_zone)
+current_day_of_month = dayofmonth(time, time_zone)
+current_month = month(time, time_zone)
 
-    is_1500_reset = utils.is_1500_reset()
+is_1500_reset = utils.is_1500_reset()
 
-    is_1d_vwap_reset() => hour_tz == input_1d_vwap_anchor_hour and minute_tz == 0
-    is_1d_vwap_reset = is_1d_vwap_reset()
+is_1d_vwap_reset() => hour_tz == input_1d_vwap_anchor_hour and minute_tz == 0
+is_1d_vwap_reset = is_1d_vwap_reset()
 
-    is_1d_alternate_vwap_reset() => hour_tz == input_1d_alternate_vwap_anchor_hour and minute_tz == 0
-    is_1d_alternate_vwap_reset = is_1d_alternate_vwap_reset()
+is_1d_alternate_vwap_reset() => hour_tz == input_1d_alternate_vwap_anchor_hour and minute_tz == 0
+is_1d_alternate_vwap_reset = is_1d_alternate_vwap_reset()
 
-    // Reset weekly VWAP on the 1st or 2nd day (if holiday).
-    is_weekly_vwap_reset() => is_1500_reset and time - date_weekly_vwap > DAY_IN_MILLISECONDS * 3 and array.includes(array.from(1,2), current_day_of_week)
-    is_weekly_vwap_reset = is_weekly_vwap_reset()
+// Reset weekly VWAP on the 1st or 2nd day (if holiday).
+is_weekly_vwap_reset() => is_1500_reset and time - date_weekly_vwap > DAY_IN_MILLISECONDS * 3 and array.includes(array.from(1,2), current_day_of_week)
+is_weekly_vwap_reset = is_weekly_vwap_reset()
 
-    // Reset monthly VWAP on the 1st, 2nd or 3rd day (if 1st fell on a weekend, and/or with Monday holiday).
-    is_monthly_vwap_reset() => ta.change(time("M")) != 0 and is_1500_reset
-    is_monthly_vwap_reset = is_monthly_vwap_reset()
+// Reset monthly VWAP on the 1st, 2nd or 3rd day (if 1st fell on a weekend, and/or with Monday holiday).
+is_monthly_vwap_reset() => ta.change(time("M")) != 0 and is_1500_reset
+is_monthly_vwap_reset = is_monthly_vwap_reset()
 
-    is_quarterly_vwap_reset() =>
-        is_monthly_vwap_reset and (current_month == 1 or (current_month == 3 and current_day_of_month > 25) or (current_month > 3 and current_month - month(date_quarterly_vwap, time_zone) >= 2))
+is_quarterly_vwap_reset() =>
+    is_monthly_vwap_reset and (current_month == 1 or (current_month == 3 and current_day_of_month > 25) or (current_month > 3 and current_month - month(date_quarterly_vwap, time_zone) >= 2))
 
-    is_quarterly_vwap_reset = is_quarterly_vwap_reset()
+is_quarterly_vwap_reset = is_quarterly_vwap_reset()
 
-    is_yearly_vwap_reset() => is_monthly_vwap_reset and array.includes(array.from(1), current_month)
-    is_yearly_vwap_reset = is_yearly_vwap_reset()
+is_yearly_vwap_reset() => is_monthly_vwap_reset and array.includes(array.from(1), current_month)
+is_yearly_vwap_reset = is_yearly_vwap_reset()
 
-    if is_1d_vwap_reset
-        date_1d_vwap := time
+if is_1d_vwap_reset
+    date_1d_vwap := time
 
+    poly_1d_vwap_stdev_upper3.delete()
+    poly_1d_vwap_stdev_upper2.delete()
+    poly_1d_vwap_stdev_upper1.delete()
+    poly_1d_vwap.delete()
+    poly_1d_vwap_stdev_lower1.delete()
+    poly_1d_vwap_stdev_lower2.delete()
+    poly_1d_vwap_stdev_lower3.delete()
+
+if is_1d_alternate_vwap_reset
+    poly_1d_alternate_vwap.delete()
+
+if is_weekly_vwap_reset
+    date_weekly_vwap := time
+    poly_weekly_vwap.delete()
+
+if is_monthly_vwap_reset
+    date_monthly_vwap := time
+    poly_monthly_vwap.delete()
+
+if is_quarterly_vwap_reset
+    date_quarterly_vwap := time
+    poly_quarterly_vwap.delete()
+
+if is_yearly_vwap_reset
+    date_yearly_vwap := time
+    poly_yearly_vwap.delete()
+
+[price_1d_vwap, price_1d_vwap_upper_dev1, price_1d_vwap_lower_dev1] = ta.vwap(hlc3, is_1d_vwap_reset, input_stdev_multiplier1)
+[_, price_1d_vwap_upper_dev2, price_1d_vwap_lower_dev2] = ta.vwap(hlc3, is_1d_vwap_reset, input_stdev_multiplier2)
+[_, price_1d_vwap_upper_dev3, price_1d_vwap_lower_dev3] = ta.vwap(hlc3, is_1d_vwap_reset, input_stdev_multiplier3)
+
+price_1d_alternate_vwap = ta.vwap(hlc3, is_1d_alternate_vwap_reset)
+
+price_weekly_vwap = ta.vwap(hlc3, is_weekly_vwap_reset)
+
+price_monthly_vwap = ta.vwap(hlc3, is_monthly_vwap_reset)
+
+price_quarterly_vwap = ta.vwap(hlc3, is_quarterly_vwap_reset)
+
+price_yearly_vwap = ta.vwap(hlc3, is_yearly_vwap_reset)
+
+if not na(price_1d_vwap)
+    poly_1d_vwap.push_point(chart.point.new(time, bar_index, price_1d_vwap))
+
+    if (input_show_1d_vwap_deviation_lines)
+        poly_1d_vwap_stdev_upper3.push_point(chart.point.new(time, bar_index, price_1d_vwap_upper_dev3))
+        poly_1d_vwap_stdev_upper2.push_point(chart.point.new(time, bar_index, price_1d_vwap_upper_dev2))
+        poly_1d_vwap_stdev_upper1.push_point(chart.point.new(time, bar_index, price_1d_vwap_upper_dev1))
+        poly_1d_vwap_stdev_lower1.push_point(chart.point.new(time, bar_index, price_1d_vwap_lower_dev1))
+        poly_1d_vwap_stdev_lower2.push_point(chart.point.new(time, bar_index, price_1d_vwap_lower_dev2))
+        poly_1d_vwap_stdev_lower3.push_point(chart.point.new(time, bar_index, price_1d_vwap_lower_dev3))
+
+    poly_1d_alternate_vwap.push_point(chart.point.new(time, bar_index, price_1d_alternate_vwap))
+
+// Only show weekly VWAP after day 3 of the week b/c it will often overlap with 2d VWAP (from "PB 1-3 Daily VWAP" indicator) prior to that.
+if not na(price_weekly_vwap)
+    var label_weekly_vwap = utils.create_label(price_weekly_vwap, color_poly_weekly_vwap)
+    if current_day_of_week > 3
+        poly_weekly_vwap.push_point(chart.point.new(time, bar_index, price_weekly_vwap))
+        utils.update_label(label_weekly_vwap, price_weekly_vwap, str.format("Week-to-Date VWAP ({0})", str.format_time(date_weekly_vwap, 'MM/dd')), offset = 23)
+        utils.emphasize_label(label_weekly_vwap, color.new(color_poly_weekly_vwap, 70), color_poly_weekly_vwap)
+    else
+        utils.update_label(label_weekly_vwap, 0, "", offset = 23)
+
+if not na(price_monthly_vwap)
+    poly_monthly_vwap.push_point(chart.point.new(time, bar_index, price_monthly_vwap))
+
+if not na(price_quarterly_vwap)
+    poly_quarterly_vwap.push_point(chart.point.new(time, bar_index, price_quarterly_vwap))
+
+if not na(price_yearly_vwap)
+    poly_yearly_vwap.push_point(chart.point.new(time, bar_index, price_yearly_vwap))
+
+if show_1d_vwap
+    var label_1d_vwap = utils.create_label(price_1d_vwap, color_poly_1d_vwap)
+    utils.update_label(label_1d_vwap, price_1d_vwap, str.format("1d VWAP ({0}00)", input_1d_vwap_anchor_hour), offset = 1)
+    utils.emphasize_label(label_1d_vwap, color_poly_1d_vwap, color.white)
+
+    var label_1d_vwap_upper3 = utils.create_label(price_1d_vwap_upper_dev3, color_poly_1d_vwap_upper)
+    var label_1d_vwap_upper2 = utils.create_label(price_1d_vwap_upper_dev2, color_poly_1d_vwap_upper2)
+    var label_1d_vwap_upper1 = utils.create_label(price_1d_vwap_upper_dev1, color_poly_1d_vwap_upper1)
+    var label_1d_vwap_lower1 = utils.create_label(price_1d_vwap_lower_dev1, color_poly_1d_vwap_lower1)
+    var label_1d_vwap_lower2 = utils.create_label(price_1d_vwap_lower_dev2, color_poly_1d_vwap_lower2)
+    var label_1d_vwap_lower3 = utils.create_label(price_1d_vwap_lower_dev3, color_poly_1d_vwap_lower)
+
+    var label_1d_alternate_vwap = utils.create_label(price_1d_alternate_vwap, color_poly_1d_alternate_vwap)
+    utils.update_label(label_1d_alternate_vwap, price_1d_alternate_vwap, str.format("1d VWAP ({0}00)", input_1d_vwap_anchor_hour), offset = 1)
+    utils.emphasize_label(label_1d_alternate_vwap, color_poly_1d_alternate_vwap, color.white)
+    if input_show_1d_alternate_vwap
+        utils.update_label(label_1d_alternate_vwap, price_1d_alternate_vwap, str.format("1d VWAP ({0}00)", input_1d_alternate_vwap_anchor_hour))
+    else
+        poly_1d_alternate_vwap.delete()
+        label_1d_alternate_vwap.delete()
+
+    if input_show_1d_vwap_deviation_lines
+        utils.update_label(label_1d_vwap_upper3, price_1d_vwap_upper_dev3, "1d VWAP +3", offset = input_offset_vwap_labels ? 22 : 0)
+        utils.update_label(label_1d_vwap_upper2, price_1d_vwap_upper_dev2, "1d VWAP +2", offset = input_offset_vwap_labels ? 22 : 0)
+        utils.update_label(label_1d_vwap_upper1, price_1d_vwap_upper_dev1, "1d VWAP +1", offset = input_offset_vwap_labels ? 22 : 0)
+        utils.update_label(label_1d_vwap_lower1, price_1d_vwap_lower_dev1, "1d VWAP -1", offset = input_offset_vwap_labels ? 22 : 0)
+        utils.update_label(label_1d_vwap_lower2, price_1d_vwap_lower_dev2, "1d VWAP -2", offset = input_offset_vwap_labels ? 22 : 0)
+        utils.update_label(label_1d_vwap_lower3, price_1d_vwap_lower_dev3, "1d VWAP -3", offset = input_offset_vwap_labels ? 22 : 0)
+    else
         poly_1d_vwap_stdev_upper3.delete()
         poly_1d_vwap_stdev_upper2.delete()
         poly_1d_vwap_stdev_upper1.delete()
-        poly_1d_vwap.delete()
         poly_1d_vwap_stdev_lower1.delete()
         poly_1d_vwap_stdev_lower2.delete()
         poly_1d_vwap_stdev_lower3.delete()
+        label_1d_vwap_upper3.delete()
+        label_1d_vwap_upper2.delete()
+        label_1d_vwap_upper1.delete()
+        label_1d_vwap_lower1.delete()
+        label_1d_vwap_lower2.delete()
+        label_1d_vwap_lower3.delete()
 
-    if is_1d_alternate_vwap_reset
-        poly_1d_alternate_vwap.delete()
+var label_monthly_vwap = utils.create_label(price_monthly_vwap, color_poly_monthly_vwap)
+utils.update_label(label_monthly_vwap, price_monthly_vwap, str.format("MTD VWAP ({0})", str.format_time(date_monthly_vwap, 'MM/dd')), offset = utils.price_too_close(price_monthly_vwap, price_weekly_vwap) ? 49: 23)
+utils.emphasize_label(label_monthly_vwap, color.new(color_poly_monthly_vwap, 70), color_poly_monthly_vwap)
 
-    if is_weekly_vwap_reset
-        date_weekly_vwap := time
-        poly_weekly_vwap.delete()
+var label_quarterly_vwap = utils.create_label(price_quarterly_vwap, color_poly_quarterly_vwap)
+utils.update_label(label_quarterly_vwap, price_quarterly_vwap, str.format("Qtly VWAP ({0})", str.format_time(date_quarterly_vwap, 'MM/dd')), offset = utils.price_too_close(price_monthly_vwap, price_quarterly_vwap) ? 49: 23)
+utils.emphasize_label(label_quarterly_vwap, color.new(color_poly_quarterly_vwap, 70), color_poly_quarterly_vwap)
 
-    if is_monthly_vwap_reset
-        date_monthly_vwap := time
-        poly_monthly_vwap.delete()
+var label_yearly_vwap = utils.create_label(price_yearly_vwap, color_poly_yearly_vwap)
+utils.update_label(label_yearly_vwap, price_yearly_vwap, "YTD VWAP", offset = 0, bold = true)
+utils.emphasize_label(label_yearly_vwap, color.new(color_poly_yearly_vwap, 70), color_poly_yearly_vwap)
 
-    if is_quarterly_vwap_reset
-        date_quarterly_vwap := time
-        poly_quarterly_vwap.delete()
+// Add plots so that data shows up in the Data Window (only) and can be used as outputs to other indicators
+plot(price_1d_vwap, "1d VWAP", color.white, display = display.data_window)
+plot(price_1d_alternate_vwap, "1d Alt VWAP", color.white, display = display.data_window)
+plot(price_weekly_vwap, "Weekly VWAP", color_poly_weekly_vwap, display = display.data_window)
+plot(price_monthly_vwap, "Monthly VWAP", color_poly_monthly_vwap, display = display.data_window)
+plot(price_quarterly_vwap, "Quarterly VWAP", color_poly_quarterly_vwap, display = display.data_window)
+plot(price_yearly_vwap, "Yearly VWAP", color_poly_yearly_vwap, display = display.data_window)
 
-    if is_yearly_vwap_reset
-        date_yearly_vwap := time
-        poly_yearly_vwap.delete()
+// ALERTS
+[_hour_tz, _minute_tz] = utils.current_hour_and_minute()
 
-    [price_1d_vwap, price_1d_vwap_upper_dev1, price_1d_vwap_lower_dev1] = ta.vwap(hlc3, is_1d_vwap_reset, input_stdev_multiplier1)
-    [_, price_1d_vwap_upper_dev2, price_1d_vwap_lower_dev2] = ta.vwap(hlc3, is_1d_vwap_reset, input_stdev_multiplier2)
-    [_, price_1d_vwap_upper_dev3, price_1d_vwap_lower_dev3] = ta.vwap(hlc3, is_1d_vwap_reset, input_stdev_multiplier3)
+var map<string, int>map_alert_tracker = map.new<string, int>()
+CLEAR_MAP_EVERY_N_MIN = 15
+if _minute_tz % CLEAR_MAP_EVERY_N_MIN == 0
+    map.clear(map_alert_tracker)
 
-    price_1d_alternate_vwap = ta.vwap(hlc3, is_1d_alternate_vwap_reset)
+if barstate.isconfirmed
+    utils.maybe_trigger_level_alert("RVW", low, price_1d_vwap, "1d VWAP", map_alert_tracker, 1.5, 10)
+    utils.maybe_trigger_level_alert("RVW", high, price_1d_vwap, "1d VWAP", map_alert_tracker, 1.5, 10)
+    utils.maybe_trigger_level_alert("RVW", low, price_weekly_vwap, "Weekly VWAP", map_alert_tracker, 1.5, 10)
+    utils.maybe_trigger_level_alert("RVW", high, price_weekly_vwap, "Weekly VWAP", map_alert_tracker, 1.5, 10)
+    utils.maybe_trigger_level_alert("RVW", low, price_monthly_vwap, "Monthly VWAP", map_alert_tracker, 1.5, 10)
+    utils.maybe_trigger_level_alert("RVW", high, price_monthly_vwap, "Monthly VWAP", map_alert_tracker, 1.5, 10)
+    utils.maybe_trigger_level_alert("RVW", low, price_quarterly_vwap, "Quarterly VWAP", map_alert_tracker, 1.5, 10)
+    utils.maybe_trigger_level_alert("RVW", high, price_quarterly_vwap, "Quarterly VWAP", map_alert_tracker, 1.5, 10)
+    utils.maybe_trigger_level_alert("RVW", low, price_yearly_vwap, "Yearly VWAP", map_alert_tracker, 1.5, 10)
+    utils.maybe_trigger_level_alert("RVW", high, price_yearly_vwap, "Yearly VWAP", map_alert_tracker, 1.5, 10)
 
-    price_weekly_vwap = ta.vwap(hlc3, is_weekly_vwap_reset)
-
-    price_monthly_vwap = ta.vwap(hlc3, is_monthly_vwap_reset)
-
-    price_quarterly_vwap = ta.vwap(hlc3, is_quarterly_vwap_reset)
-
-    price_yearly_vwap = ta.vwap(hlc3, is_yearly_vwap_reset)
-
+// ============================================================================
+// KERYX DYNAMIC LEVEL ALERTS (5m timeframe only)
+// ============================================================================
+if barstate.isconfirmed and is_5m_timeframe
+    // Daily VWAPs (source prefix for smart routing)
     if not na(price_1d_vwap)
-        poly_1d_vwap.push_point(chart.point.new(time, bar_index, price_1d_vwap))
+        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "D", price_1d_vwap, "Daily VWAP")
+        alert("RVW|" + syminfo.ticker + "|D|" + str.tostring(price_1d_vwap), alert.freq_once_per_bar)
 
-        if (input_show_1d_vwap_deviation_lines)
-            poly_1d_vwap_stdev_upper3.push_point(chart.point.new(time, bar_index, price_1d_vwap_upper_dev3))
-            poly_1d_vwap_stdev_upper2.push_point(chart.point.new(time, bar_index, price_1d_vwap_upper_dev2))
-            poly_1d_vwap_stdev_upper1.push_point(chart.point.new(time, bar_index, price_1d_vwap_upper_dev1))
-            poly_1d_vwap_stdev_lower1.push_point(chart.point.new(time, bar_index, price_1d_vwap_lower_dev1))
-            poly_1d_vwap_stdev_lower2.push_point(chart.point.new(time, bar_index, price_1d_vwap_lower_dev2))
-            poly_1d_vwap_stdev_lower3.push_point(chart.point.new(time, bar_index, price_1d_vwap_lower_dev3))
+    if input_show_1d_alternate_vwap and not na(price_1d_alternate_vwap)
+        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "DAlt", price_1d_alternate_vwap, "Daily Alt VWAP")
+        alert("RVW|" + syminfo.ticker + "|DAlt|" + str.tostring(price_1d_alternate_vwap), alert.freq_once_per_bar)
 
-        poly_1d_alternate_vwap.push_point(chart.point.new(time, bar_index, price_1d_alternate_vwap))
+    // Deviation bands (only if enabled)
+    if input_show_1d_vwap_deviation_lines
+        if not na(price_1d_vwap_upper_dev1)
+            utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "D+1", price_1d_vwap_upper_dev1, "Daily VWAP +1")
+            alert("RVW|" + syminfo.ticker + "|D+1|" + str.tostring(price_1d_vwap_upper_dev1), alert.freq_once_per_bar)
+        if not na(price_1d_vwap_upper_dev2)
+            utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "D+2", price_1d_vwap_upper_dev2, "Daily VWAP +2")
+            alert("RVW|" + syminfo.ticker + "|D+2|" + str.tostring(price_1d_vwap_upper_dev2), alert.freq_once_per_bar)
+        if not na(price_1d_vwap_upper_dev3)
+            utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "D+3", price_1d_vwap_upper_dev3, "Daily VWAP +3")
+            alert("RVW|" + syminfo.ticker + "|D+3|" + str.tostring(price_1d_vwap_upper_dev3), alert.freq_once_per_bar)
+        if not na(price_1d_vwap_lower_dev1)
+            utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "D-1", price_1d_vwap_lower_dev1, "Daily VWAP -1")
+            alert("RVW|" + syminfo.ticker + "|D-1|" + str.tostring(price_1d_vwap_lower_dev1), alert.freq_once_per_bar)
+        if not na(price_1d_vwap_lower_dev2)
+            utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "D-2", price_1d_vwap_lower_dev2, "Daily VWAP -2")
+            alert("RVW|" + syminfo.ticker + "|D-2|" + str.tostring(price_1d_vwap_lower_dev2), alert.freq_once_per_bar)
+        if not na(price_1d_vwap_lower_dev3)
+            utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "D-3", price_1d_vwap_lower_dev3, "Daily VWAP -3")
+            alert("RVW|" + syminfo.ticker + "|D-3|" + str.tostring(price_1d_vwap_lower_dev3), alert.freq_once_per_bar)
 
-    // Only show weekly VWAP after day 3 of the week b/c it will often overlap with 2d VWAP (from "PB 1-3 Daily VWAP" indicator) prior to that.
+    // Weekly VWAP
     if not na(price_weekly_vwap)
-        var label_weekly_vwap = utils.create_label(price_weekly_vwap, color_poly_weekly_vwap)
-        if current_day_of_week > 3
-            poly_weekly_vwap.push_point(chart.point.new(time, bar_index, price_weekly_vwap))
-            utils.update_label(label_weekly_vwap, price_weekly_vwap, str.format("Week-to-Date VWAP ({0})", str.format_time(date_weekly_vwap, 'MM/dd')), offset = 23)
-            utils.emphasize_label(label_weekly_vwap, color.new(color_poly_weekly_vwap, 70), color_poly_weekly_vwap)
-        else
-            utils.update_label(label_weekly_vwap, 0, "", offset = 23)
+        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "W", price_weekly_vwap, "Weekly VWAP")
+        alert("RVW|" + syminfo.ticker + "|W|" + str.tostring(price_weekly_vwap), alert.freq_once_per_bar)
 
+    // Monthly VWAP
     if not na(price_monthly_vwap)
-        poly_monthly_vwap.push_point(chart.point.new(time, bar_index, price_monthly_vwap))
+        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "M", price_monthly_vwap, "Monthly VWAP")
+        alert("RVW|" + syminfo.ticker + "|M|" + str.tostring(price_monthly_vwap), alert.freq_once_per_bar)
 
+    // Quarterly VWAP
     if not na(price_quarterly_vwap)
-        poly_quarterly_vwap.push_point(chart.point.new(time, bar_index, price_quarterly_vwap))
+        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "Q", price_quarterly_vwap, "Quarterly VWAP")
+        alert("RVW|" + syminfo.ticker + "|Q|" + str.tostring(price_quarterly_vwap), alert.freq_once_per_bar)
 
+    // Yearly VWAP
     if not na(price_yearly_vwap)
-        poly_yearly_vwap.push_point(chart.point.new(time, bar_index, price_yearly_vwap))
-
-    if show_1d_vwap
-        var label_1d_vwap = utils.create_label(price_1d_vwap, color_poly_1d_vwap)
-        utils.update_label(label_1d_vwap, price_1d_vwap, str.format("1d VWAP ({0}00)", input_1d_vwap_anchor_hour), offset = 1)
-        utils.emphasize_label(label_1d_vwap, color_poly_1d_vwap, color.white)
-
-        var label_1d_vwap_upper3 = utils.create_label(price_1d_vwap_upper_dev3, color_poly_1d_vwap_upper)
-        var label_1d_vwap_upper2 = utils.create_label(price_1d_vwap_upper_dev2, color_poly_1d_vwap_upper2)
-        var label_1d_vwap_upper1 = utils.create_label(price_1d_vwap_upper_dev1, color_poly_1d_vwap_upper1)
-        var label_1d_vwap_lower1 = utils.create_label(price_1d_vwap_lower_dev1, color_poly_1d_vwap_lower1)
-        var label_1d_vwap_lower2 = utils.create_label(price_1d_vwap_lower_dev2, color_poly_1d_vwap_lower2)
-        var label_1d_vwap_lower3 = utils.create_label(price_1d_vwap_lower_dev3, color_poly_1d_vwap_lower)
-
-        var label_1d_alternate_vwap = utils.create_label(price_1d_alternate_vwap, color_poly_1d_alternate_vwap)
-        utils.update_label(label_1d_alternate_vwap, price_1d_alternate_vwap, str.format("1d VWAP ({0}00)", input_1d_vwap_anchor_hour), offset = 1)
-        utils.emphasize_label(label_1d_alternate_vwap, color_poly_1d_alternate_vwap, color.white)
-        if input_show_1d_alternate_vwap
-            utils.update_label(label_1d_alternate_vwap, price_1d_alternate_vwap, str.format("1d VWAP ({0}00)", input_1d_alternate_vwap_anchor_hour))
-        else
-            poly_1d_alternate_vwap.delete()
-            label_1d_alternate_vwap.delete()
-
-        if input_show_1d_vwap_deviation_lines
-            utils.update_label(label_1d_vwap_upper3, price_1d_vwap_upper_dev3, "1d VWAP +3", offset = input_offset_vwap_labels ? 22 : 0)
-            utils.update_label(label_1d_vwap_upper2, price_1d_vwap_upper_dev2, "1d VWAP +2", offset = input_offset_vwap_labels ? 22 : 0)
-            utils.update_label(label_1d_vwap_upper1, price_1d_vwap_upper_dev1, "1d VWAP +1", offset = input_offset_vwap_labels ? 22 : 0)
-            utils.update_label(label_1d_vwap_lower1, price_1d_vwap_lower_dev1, "1d VWAP -1", offset = input_offset_vwap_labels ? 22 : 0)
-            utils.update_label(label_1d_vwap_lower2, price_1d_vwap_lower_dev2, "1d VWAP -2", offset = input_offset_vwap_labels ? 22 : 0)
-            utils.update_label(label_1d_vwap_lower3, price_1d_vwap_lower_dev3, "1d VWAP -3", offset = input_offset_vwap_labels ? 22 : 0)
-        else
-            poly_1d_vwap_stdev_upper3.delete()
-            poly_1d_vwap_stdev_upper2.delete()
-            poly_1d_vwap_stdev_upper1.delete()
-            poly_1d_vwap_stdev_lower1.delete()
-            poly_1d_vwap_stdev_lower2.delete()
-            poly_1d_vwap_stdev_lower3.delete()
-            label_1d_vwap_upper3.delete()
-            label_1d_vwap_upper2.delete()
-            label_1d_vwap_upper1.delete()
-            label_1d_vwap_lower1.delete()
-            label_1d_vwap_lower2.delete()
-            label_1d_vwap_lower3.delete()
-
-    var label_monthly_vwap = utils.create_label(price_monthly_vwap, color_poly_monthly_vwap)
-    utils.update_label(label_monthly_vwap, price_monthly_vwap, str.format("MTD VWAP ({0})", str.format_time(date_monthly_vwap, 'MM/dd')), offset = utils.price_too_close(price_monthly_vwap, price_weekly_vwap) ? 49: 23)
-    utils.emphasize_label(label_monthly_vwap, color.new(color_poly_monthly_vwap, 70), color_poly_monthly_vwap)
-
-    var label_quarterly_vwap = utils.create_label(price_quarterly_vwap, color_poly_quarterly_vwap)
-    utils.update_label(label_quarterly_vwap, price_quarterly_vwap, str.format("Qtly VWAP ({0})", str.format_time(date_quarterly_vwap, 'MM/dd')), offset = utils.price_too_close(price_monthly_vwap, price_quarterly_vwap) ? 49: 23)
-    utils.emphasize_label(label_quarterly_vwap, color.new(color_poly_quarterly_vwap, 70), color_poly_quarterly_vwap)
-
-    var label_yearly_vwap = utils.create_label(price_yearly_vwap, color_poly_yearly_vwap)
-    utils.update_label(label_yearly_vwap, price_yearly_vwap, "YTD VWAP", offset = 0, bold = true)
-    utils.emphasize_label(label_yearly_vwap, color.new(color_poly_yearly_vwap, 70), color_poly_yearly_vwap)
-
-    // Add plots so that data shows up in the Data Window (only) and can be used as outputs to other indicators
-    plot(price_1d_vwap, "1d VWAP", color.white, display = display.data_window)
-    plot(price_1d_alternate_vwap, "1d Alt VWAP", color.white, display = display.data_window)
-    plot(price_weekly_vwap, "Weekly VWAP", color_poly_weekly_vwap, display = display.data_window)
-    plot(price_monthly_vwap, "Monthly VWAP", color_poly_monthly_vwap, display = display.data_window)
-    plot(price_quarterly_vwap, "Quarterly VWAP", color_poly_quarterly_vwap, display = display.data_window)
-    plot(price_yearly_vwap, "Yearly VWAP", color_poly_yearly_vwap, display = display.data_window)
-
-    // ALERTS
-    [_hour_tz, _minute_tz] = utils.current_hour_and_minute()
-
-    var map<string, int>map_alert_tracker = map.new<string, int>()
-    CLEAR_MAP_EVERY_N_MIN = 15
-    if _minute_tz % CLEAR_MAP_EVERY_N_MIN == 0
-        map.clear(map_alert_tracker)
-
-    if barstate.isconfirmed
-        utils.maybe_trigger_level_alert("RVW", low, price_1d_vwap, "1d VWAP", map_alert_tracker, 1.5, 10)
-        utils.maybe_trigger_level_alert("RVW", high, price_1d_vwap, "1d VWAP", map_alert_tracker, 1.5, 10)
-        utils.maybe_trigger_level_alert("RVW", low, price_weekly_vwap, "Weekly VWAP", map_alert_tracker, 1.5, 10)
-        utils.maybe_trigger_level_alert("RVW", high, price_weekly_vwap, "Weekly VWAP", map_alert_tracker, 1.5, 10)
-        utils.maybe_trigger_level_alert("RVW", low, price_monthly_vwap, "Monthly VWAP", map_alert_tracker, 1.5, 10)
-        utils.maybe_trigger_level_alert("RVW", high, price_monthly_vwap, "Monthly VWAP", map_alert_tracker, 1.5, 10)
-        utils.maybe_trigger_level_alert("RVW", low, price_quarterly_vwap, "Quarterly VWAP", map_alert_tracker, 1.5, 10)
-        utils.maybe_trigger_level_alert("RVW", high, price_quarterly_vwap, "Quarterly VWAP", map_alert_tracker, 1.5, 10)
-        utils.maybe_trigger_level_alert("RVW", low, price_yearly_vwap, "Yearly VWAP", map_alert_tracker, 1.5, 10)
-        utils.maybe_trigger_level_alert("RVW", high, price_yearly_vwap, "Yearly VWAP", map_alert_tracker, 1.5, 10)
-
-    // ============================================================================
-    // KERYX DYNAMIC LEVEL ALERTS (5m timeframe only)
-    // ============================================================================
-    if barstate.isconfirmed and is_5m_timeframe
-        // Daily VWAPs (source prefix for smart routing)
-        if not na(price_1d_vwap)
-            utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "D", price_1d_vwap, "Daily VWAP")
-            alert("RVW|" + syminfo.ticker + "|D|" + str.tostring(price_1d_vwap), alert.freq_once_per_bar)
-
-        if input_show_1d_alternate_vwap and not na(price_1d_alternate_vwap)
-            utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "DAlt", price_1d_alternate_vwap, "Daily Alt VWAP")
-            alert("RVW|" + syminfo.ticker + "|DAlt|" + str.tostring(price_1d_alternate_vwap), alert.freq_once_per_bar)
-
-        // Deviation bands (only if enabled)
-        if input_show_1d_vwap_deviation_lines
-            if not na(price_1d_vwap_upper_dev1)
-                utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "D+1", price_1d_vwap_upper_dev1, "Daily VWAP +1")
-                alert("RVW|" + syminfo.ticker + "|D+1|" + str.tostring(price_1d_vwap_upper_dev1), alert.freq_once_per_bar)
-            if not na(price_1d_vwap_upper_dev2)
-                utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "D+2", price_1d_vwap_upper_dev2, "Daily VWAP +2")
-                alert("RVW|" + syminfo.ticker + "|D+2|" + str.tostring(price_1d_vwap_upper_dev2), alert.freq_once_per_bar)
-            if not na(price_1d_vwap_upper_dev3)
-                utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "D+3", price_1d_vwap_upper_dev3, "Daily VWAP +3")
-                alert("RVW|" + syminfo.ticker + "|D+3|" + str.tostring(price_1d_vwap_upper_dev3), alert.freq_once_per_bar)
-            if not na(price_1d_vwap_lower_dev1)
-                utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "D-1", price_1d_vwap_lower_dev1, "Daily VWAP -1")
-                alert("RVW|" + syminfo.ticker + "|D-1|" + str.tostring(price_1d_vwap_lower_dev1), alert.freq_once_per_bar)
-            if not na(price_1d_vwap_lower_dev2)
-                utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "D-2", price_1d_vwap_lower_dev2, "Daily VWAP -2")
-                alert("RVW|" + syminfo.ticker + "|D-2|" + str.tostring(price_1d_vwap_lower_dev2), alert.freq_once_per_bar)
-            if not na(price_1d_vwap_lower_dev3)
-                utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "D-3", price_1d_vwap_lower_dev3, "Daily VWAP -3")
-                alert("RVW|" + syminfo.ticker + "|D-3|" + str.tostring(price_1d_vwap_lower_dev3), alert.freq_once_per_bar)
-
-        // Weekly VWAP
-        if not na(price_weekly_vwap)
-            utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "W", price_weekly_vwap, "Weekly VWAP")
-            alert("RVW|" + syminfo.ticker + "|W|" + str.tostring(price_weekly_vwap), alert.freq_once_per_bar)
-
-        // Monthly VWAP
-        if not na(price_monthly_vwap)
-            utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "M", price_monthly_vwap, "Monthly VWAP")
-            alert("RVW|" + syminfo.ticker + "|M|" + str.tostring(price_monthly_vwap), alert.freq_once_per_bar)
-
-        // Quarterly VWAP
-        if not na(price_quarterly_vwap)
-            utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "Q", price_quarterly_vwap, "Quarterly VWAP")
-            alert("RVW|" + syminfo.ticker + "|Q|" + str.tostring(price_quarterly_vwap), alert.freq_once_per_bar)
-
-        // Yearly VWAP
-        if not na(price_yearly_vwap)
-            utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "Y", price_yearly_vwap, "Yearly VWAP")
-            alert("RVW|" + syminfo.ticker + "|Y|" + str.tostring(price_yearly_vwap), alert.freq_once_per_bar)
+        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "Y", price_yearly_vwap, "Yearly VWAP")
+        alert("RVW|" + syminfo.ticker + "|Y|" + str.tostring(price_yearly_vwap), alert.freq_once_per_bar)

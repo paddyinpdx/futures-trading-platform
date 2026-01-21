@@ -51,7 +51,12 @@ class TradingProfileRepository(BaseRepository):
         return self._parse_profile(row)
 
     async def get_active(self) -> Optional[dict]:
-        """Get the currently active base profile (legacy - uses is_active column)."""
+        """
+        Get the currently active profile.
+
+        Uses is_active column as the source of truth.
+        Only one profile can be active at a time.
+        """
         query = """
             SELECT name, profile_type, settings, is_active, is_system, description,
                    created_at, updated_at
@@ -60,76 +65,6 @@ class TradingProfileRepository(BaseRepository):
         """
         row = await self.fetchrow(query)
         return self._parse_profile(row)
-
-    async def get_by_type(self, profile_type: str) -> list[dict]:
-        """Get all profiles of a specific type."""
-        query = """
-            SELECT name, profile_type, settings, is_active, is_system, description,
-                   created_at, updated_at
-            FROM trading_profiles
-            WHERE profile_type = $1
-            ORDER BY name
-        """
-        rows = await self.fetch(query, profile_type)
-        return self._parse_profiles(rows)
-
-    async def get_active_by_type(self, profile_type: str) -> Optional[dict]:
-        """Get the active profile for a specific type from active_profiles table."""
-        query = """
-            SELECT tp.name, tp.profile_type, tp.settings, tp.is_active, tp.is_system,
-                   tp.description, tp.created_at, tp.updated_at
-            FROM active_profiles ap
-            JOIN trading_profiles tp ON tp.name = ap.profile_name
-            WHERE ap.profile_type = $1
-        """
-        row = await self.fetchrow(query, profile_type)
-        return self._parse_profile(row)
-
-    async def get_all_active_profiles(self) -> dict[str, Optional[dict]]:
-        """Get active profiles for all types (base, long, short)."""
-        result = {"base": None, "long": None, "short": None}
-        for profile_type in result:
-            result[profile_type] = await self.get_active_by_type(profile_type)
-        return result
-
-    async def activate_for_type(self, name: str, profile_type: str) -> Optional[dict]:
-        """
-        Set a profile as active for a specific type.
-        Uses the active_profiles table to track 3 active profiles simultaneously.
-
-        Args:
-            name: Profile name to activate
-            profile_type: Which slot to activate for (base, long, short)
-
-        Returns:
-            Activated profile or None if not found or type mismatch
-        """
-        # Verify the profile exists and has matching type
-        profile = await self.get_by_name(name)
-        if not profile:
-            return None
-        if profile["profile_type"] != profile_type:
-            return None
-
-        # Upsert into active_profiles table
-        query = """
-            INSERT INTO active_profiles (profile_type, profile_name, updated_at)
-            VALUES ($1, $2, NOW())
-            ON CONFLICT (profile_type)
-            DO UPDATE SET profile_name = $2, updated_at = NOW()
-        """
-        await self.execute(query, profile_type, name)
-
-        # Also update is_active for base profile (backward compatibility)
-        if profile_type == "base":
-            await self.execute("UPDATE trading_profiles SET is_active = false")
-            await self.execute(
-                "UPDATE trading_profiles SET is_active = true WHERE LOWER(name) = LOWER($1)",
-                name,
-            )
-
-        # Refetch to get updated is_active state
-        return await self.get_by_name(name)
 
     async def create(
         self,
@@ -222,8 +157,10 @@ class TradingProfileRepository(BaseRepository):
 
     async def activate(self, name: str) -> Optional[dict]:
         """
-        Set a profile as active (legacy method - uses is_active column).
-        For multi-profile support, use activate_for_type instead.
+        Set a profile as active.
+
+        Only one profile can be active at a time. This deactivates all other
+        profiles and activates the specified one.
 
         Args:
             name: Profile name to activate

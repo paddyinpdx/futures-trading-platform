@@ -2,7 +2,7 @@
 Unit tests for the instruments module.
 
 Tests instrument type detection, contract multiplier lookup, and market hours
-for options vs futures.
+for stocks vs futures.
 """
 
 from datetime import datetime
@@ -16,7 +16,7 @@ from utils.instruments import (
     get_valid_tickers,
     is_futures_ticker,
     is_market_hours_for_ticker,
-    is_options_ticker,
+    is_stocks_ticker,
     normalize_ticker,
 )
 
@@ -24,11 +24,14 @@ from utils.instruments import (
 class TestGetInstrumentType:
     """Tests for get_instrument_type()."""
 
-    def test_spx_is_option(self):
-        assert get_instrument_type("SPX") == "option"
+    def test_spx_is_stock(self):
+        assert get_instrument_type("SPX") == "stock"
 
-    def test_spy_is_option(self):
-        assert get_instrument_type("SPY") == "option"
+    def test_spy_is_stock(self):
+        assert get_instrument_type("SPY") == "stock"
+
+    def test_qqq_is_stock(self):
+        assert get_instrument_type("QQQ") == "stock"
 
     def test_mes1_is_future(self):
         assert get_instrument_type("MES1") == "future"
@@ -44,7 +47,7 @@ class TestGetInstrumentType:
         assert get_instrument_type("MNQ1!") == "future"
 
     def test_unknown_ticker_is_stock(self):
-        """Unknown tickers default to stock (Phase 2)."""
+        """Unknown tickers default to stock."""
         assert get_instrument_type("AAPL") == "stock"
         assert get_instrument_type("TSLA") == "stock"
 
@@ -52,11 +55,17 @@ class TestGetInstrumentType:
 class TestGetContractMultiplier:
     """Tests for get_contract_multiplier()."""
 
-    def test_spx_multiplier_is_100(self):
-        assert get_contract_multiplier("SPX") == 100
+    def test_spx_multiplier_is_1(self):
+        """SPX stocks have 1:1 P&L."""
+        assert get_contract_multiplier("SPX") == 1
 
-    def test_spy_multiplier_is_100(self):
-        assert get_contract_multiplier("SPY") == 100
+    def test_spy_multiplier_is_1(self):
+        """SPY stocks have 1:1 P&L."""
+        assert get_contract_multiplier("SPY") == 1
+
+    def test_qqq_multiplier_is_1(self):
+        """QQQ stocks have 1:1 P&L."""
+        assert get_contract_multiplier("QQQ") == 1
 
     def test_mes1_multiplier_is_5(self):
         """MES is $5 per point."""
@@ -83,6 +92,9 @@ class TestGetInstrumentSymbol:
     def test_spy_symbol(self):
         assert get_instrument_symbol("SPY") == "SPY"
 
+    def test_qqq_symbol(self):
+        assert get_instrument_symbol("QQQ") == "QQQ"
+
     def test_mes1_symbol(self):
         assert get_instrument_symbol("MES1") == "/MES"
 
@@ -106,7 +118,7 @@ class TestNormalizeTicker:
 
 
 class TestIsTickerChecks:
-    """Tests for is_futures_ticker() and is_options_ticker()."""
+    """Tests for is_futures_ticker() and is_stocks_ticker()."""
 
     def test_is_futures_ticker_true(self):
         assert is_futures_ticker("MES1") is True
@@ -117,22 +129,24 @@ class TestIsTickerChecks:
         assert is_futures_ticker("SPX") is False
         assert is_futures_ticker("AAPL") is False
 
-    def test_is_options_ticker_true(self):
-        assert is_options_ticker("SPX") is True
-        assert is_options_ticker("SPY") is True
+    def test_is_stocks_ticker_true(self):
+        assert is_stocks_ticker("SPX") is True
+        assert is_stocks_ticker("SPY") is True
+        assert is_stocks_ticker("QQQ") is True
 
-    def test_is_options_ticker_false(self):
-        assert is_options_ticker("MES1") is False
-        assert is_options_ticker("AAPL") is False
+    def test_is_stocks_ticker_false(self):
+        assert is_stocks_ticker("MES1") is False
+        assert is_stocks_ticker("AAPL") is False
 
 
 class TestGetValidTickers:
     """Tests for get_valid_tickers()."""
 
-    def test_contains_options(self):
+    def test_contains_stocks(self):
         tickers = get_valid_tickers()
         assert "SPX" in tickers
         assert "SPY" in tickers
+        assert "QQQ" in tickers
 
     def test_contains_futures(self):
         tickers = get_valid_tickers()
@@ -148,28 +162,28 @@ class TestIsMarketHoursForTicker:
         tz = pytz.timezone(tz_str)
         return tz.localize(datetime(year, month, day, hour, minute))
 
-    # Options market hours tests (weekdays 6:30 AM - 1:00 PM PT)
+    # Stock market hours tests (weekdays 6:30 AM - 1:00 PM PT)
 
-    def test_options_open_during_rth(self):
-        """Options should be open during RTH."""
+    def test_stocks_open_during_rth(self):
+        """Stocks should be open during RTH."""
         # Monday 10:00 AM PT
         dt = self._make_datetime(2026, 1, 5, 10, 0)
         assert is_market_hours_for_ticker("SPX", dt) is True
 
-    def test_options_closed_before_open(self):
-        """Options should be closed before 6:30 AM PT."""
+    def test_stocks_closed_before_open(self):
+        """Stocks should be closed before 6:30 AM PT."""
         # Monday 6:00 AM PT
         dt = self._make_datetime(2026, 1, 5, 6, 0)
         assert is_market_hours_for_ticker("SPX", dt) is False
 
-    def test_options_closed_after_close(self):
-        """Options should be closed after 1:00 PM PT."""
+    def test_stocks_closed_after_close(self):
+        """Stocks should be closed after 1:00 PM PT."""
         # Monday 2:00 PM PT
         dt = self._make_datetime(2026, 1, 5, 14, 0)
         assert is_market_hours_for_ticker("SPX", dt) is False
 
-    def test_options_closed_weekend(self):
-        """Options should be closed on weekends."""
+    def test_stocks_closed_weekend(self):
+        """Stocks should be closed on weekends."""
         # Saturday 10:00 AM PT
         dt = self._make_datetime(2026, 1, 3, 10, 0)
         assert is_market_hours_for_ticker("SPX", dt) is False

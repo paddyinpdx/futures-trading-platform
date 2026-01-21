@@ -102,37 +102,6 @@ class TestAlertsAPI:
         assert "items" in data
         assert isinstance(data["items"], list)
 
-    @pytest.mark.asyncio
-    async def test_get_indicator_versions(self, client):
-        """GET alerts/indicator-versions
-
-        REQUIRES: Seed data with alerts from various indicator sources.
-        """
-        response = await client.get("alerts/indicator-versions")
-
-        assert response.status_code == 200
-        data = response.json()
-        assert "items" in data
-        assert isinstance(data["items"], list)
-
-        # MUST have indicator versions if we have alerts
-        assert len(data["items"]) > 0, "No indicator versions found - seed data missing alerts"
-
-        # Validate structure
-        version = data["items"][0]
-        assert "source" in version, "Version missing 'source'"
-        assert "count" in version, "Version missing 'count'"
-
-    @pytest.mark.asyncio
-    async def test_get_indicator_versions_with_source(self, client):
-        """GET alerts/indicator-versions?source=REV"""
-        response = await client.get("alerts/indicator-versions", params={"source": "REV"})
-
-        assert response.status_code == 200
-        data = response.json()
-        assert "items" in data
-        assert isinstance(data["items"], list)
-
 
 class TestSkippedAlertsAPI:
     """Tests for skipped alerts endpoint."""

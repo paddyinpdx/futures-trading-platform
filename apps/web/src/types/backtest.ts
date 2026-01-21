@@ -21,7 +21,6 @@ export interface BacktestResults {
 
 export interface BacktestRun {
   id: string
-  name: string | null
   profile_name: string | null
   config_snapshot: Record<string, unknown>
   date_range_start: string
@@ -34,6 +33,7 @@ export interface BacktestRun {
   completed_at: string | null
   error_message: string | null
   results: BacktestResults | null
+  data_availability: Record<string, PreflightDateData> | null
 }
 
 export interface BacktestRunListResponse {
@@ -59,7 +59,7 @@ export interface BacktestRequest {
   instrument_type?: string
   quantity?: number
   save_run?: boolean
-  run_name?: string
+  data_availability?: Record<string, PreflightDateData>
 }
 
 // Preflight data check types
@@ -73,6 +73,7 @@ export interface PreflightDateData {
   market_conditions: PreflightCountsByType
   levels: PreflightCountsByType
   zones: PreflightCountsByType
+  prices: PreflightCountsByType
 }
 
 export interface PreflightResponse {
@@ -83,5 +84,6 @@ export interface PreflightResponse {
   market_conditions: PreflightCountsByType
   levels: PreflightCountsByType
   zones: PreflightCountsByType
+  prices: PreflightCountsByType
   end_date_data: PreflightDateData | null
 }

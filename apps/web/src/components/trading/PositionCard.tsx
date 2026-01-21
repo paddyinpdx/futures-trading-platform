@@ -1,23 +1,23 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { PnLDisplay } from './PnLDisplay'
 import { DirectionBadge } from './DirectionBadge'
-import { SPXTargetStopEditor } from './SPXTargetStopEditor'
-import { PriceSourceTooltip } from './PriceSourceTooltip'
+import { PriceTargetEditor } from './PriceTargetEditor'
 import { PriceAge } from '@/components/common/PriceAge'
 import { formatPrice } from '@/lib/utils'
 import type { Position } from '@/api/types'
 import { api } from '@/api/client'
-import { AlertTriangle } from 'lucide-react'
 
 // Calculate points change for futures (whole dollar change)
 function calculatePoints(entryPrice: number, currentPrice: number, direction: string): number {
   const points = currentPrice - entryPrice
   // For SHORT positions, invert the sign (gain when price drops)
-  return direction === 'bearish' ? -points : points
+  // Backend may store 'short' or 'bearish' depending on the code path
+  const isShort = direction === 'short' || direction === 'bearish'
+  return isShort ? -points : points
 }
 
 // Format points with sign
@@ -39,11 +39,19 @@ function formatDuration(startTime: string, endTime?: string): string {
 
   const hours = Math.floor(diffMs / (1000 * 60 * 60))
   const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60))
+  const seconds = Math.floor((diffMs % (1000 * 60)) / 1000)
 
   if (hours > 0) {
     return `${hours}h ${minutes}m`
   }
-  return `${minutes}m`
+  if (minutes > 0) {
+    return `${minutes}m`
+  }
+  // For very short trades, show seconds or "< 1m"
+  if (seconds > 0) {
+    return `${seconds}s`
+  }
+  return '< 1s'
 }
 
 function formatTime(timestamp: string): string {
@@ -60,53 +68,16 @@ function formatExitReason(reason: string): string {
     .join(' ')
 }
 
-// Helper function to calculate minutes until market close (4 PM ET)
-function getMinutesToClose(): number {
-  const now = new Date()
-  const et = new Date(now.toLocaleString('en-US', { timeZone: 'America/New_York' }))
-  const marketClose = new Date(et)
-  marketClose.setHours(16, 0, 0, 0) // 4 PM ET
-
-  const diffMs = marketClose.getTime() - et.getTime()
-  return Math.floor(diffMs / (1000 * 60))
-}
-
 export function PositionCard({ position, onClose, isClosed = false }: PositionCardProps) {
   const [showCloseConfirm, setShowCloseConfirm] = useState(false)
   const [closing, setClosing] = useState(false)
-  const [showSPXEditor, setShowSPXEditor] = useState(false)
-  const [spxEditorMode, setSPXEditorMode] = useState<'target' | 'stop'>('target')
-  const [minutesToClose, setMinutesToClose] = useState(getMinutesToClose())
+  const [showPriceEditor, setShowPriceEditor] = useState(false)
+  const [priceEditorMode, setPriceEditorMode] = useState<'target' | 'stop'>('target')
 
-  // Determine if this is an option or a direct instrument (futures/stocks)
-  const isOption = position.instrument_type === 'option' || !position.instrument_type  // Default to option for backwards compatibility
-
-  // Update minutes to close every minute for open positions
-  useEffect(() => {
-    if (isClosed) return
-
-    const updateMinutes = () => {
-      setMinutesToClose(getMinutesToClose())
-    }
-
-    // Update every minute
-    const interval = setInterval(updateMinutes, 60000)
-
-    return () => clearInterval(interval)
-  }, [isClosed])
-
-  // Direction: for options, derive from option_type; for futures/stocks, use direction field
-  const direction = isOption && position.option_type
-    ? (position.option_type.toLowerCase() === 'call' ? 'bullish' : 'bearish')
-    : position.direction
+  const direction = position.direction
   const duration = isClosed ? formatDuration(position.opened_at, position.closed_at) : null
   const entryTime = formatTime(position.opened_at)
   const exitTime = position.closed_at ? formatTime(position.closed_at) : null
-
-  // Entry/exit price to display (option price for options, underlying for futures)
-  const displayEntryPrice = isOption ? position.entry_option_price : position.entry_price
-  const displayCurrentPrice = isOption ? position.current_option_price : position.current_price
-  const displayExitPrice = isOption ? position.exit_option_price : position.exit_price
 
   const handleClose = async () => {
     setClosing(true)
@@ -144,16 +115,10 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
         <div className="flex flex-col gap-1">
           <CardTitle className="text-sm font-medium flex items-center gap-2">
             <span>{position.ticker}</span>
-            {isOption && position.option_type ? (
-              <span className={position.option_type.toLowerCase() === 'call' ? 'text-green-500' : 'text-red-500'}>
-                {position.option_type.toUpperCase()}
-              </span>
-            ) : (
-              <span className={direction === 'bullish' ? 'text-green-500' : 'text-red-500'}>
-                {direction === 'bullish' ? 'LONG' : 'SHORT'}
-              </span>
-            )}
-            <span className="text-muted-foreground font-normal">Qty: 1</span>
+            <span className="text-muted-foreground">×{position.quantity}</span>
+            <span className={direction === 'long' ? 'text-green-500' : 'text-red-500'}>
+              {direction === 'long' ? 'LONG' : 'SHORT'}
+            </span>
           </CardTitle>
           <div className="text-xs text-muted-foreground">
             {isClosed ? `${entryTime} - ${exitTime} • ${duration}` : `${entryTime} • ${formatDuration(position.opened_at)}`}
@@ -190,26 +155,6 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
               BE
             </span>
           )}
-          {/* TIME DECAY warning only for options near expiration */}
-          {isOption && !isClosed && minutesToClose >= 0 && minutesToClose <= 30 && (
-            <TooltipProvider>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span className="text-xs px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/40 font-semibold flex items-center gap-1 cursor-help">
-                    <AlertTriangle size={12} />
-                    TIME DECAY
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <p className="text-xs">
-                    {minutesToClose} minute{minutesToClose !== 1 ? 's' : ''} until market close
-                    <br />
-                    <span className="font-semibold">Options lose value rapidly near expiration</span>
-                  </p>
-                </TooltipContent>
-              </Tooltip>
-            </TooltipProvider>
-          )}
           <DirectionBadge direction={direction} />
         </div>
       </CardHeader>
@@ -217,20 +162,22 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
         <div className="space-y-3">
           <div className="flex items-baseline justify-between">
             <div className="flex flex-col">
-              <span className="text-2xl font-bold flex items-baseline gap-2">
+              <span className="text-2xl font-bold">
                 <PnLDisplay value={position.pnl_dollars} type="currency" />
-                {!isOption && position.current_price && (
-                  <span className={`text-sm ${position.pnl_dollars >= 0 ? 'text-green-500' : 'text-red-500'}`}>
-                    ({formatPoints(calculatePoints(position.entry_price, position.current_price, direction))})
-                  </span>
-                )}
               </span>
               {!isClosed && (
                 <PriceAge timestamp={position.price_updated_at} staleThreshold={90} className="mt-0.5" />
               )}
             </div>
             <span className="text-sm text-muted-foreground">
-              <PnLDisplay value={position.pnl_pct} type="percent" />
+              {/* Show points change for futures */}
+              <span className={position.pnl_dollars >= 0 ? 'text-green-500' : 'text-red-500'}>
+                {formatPoints(calculatePoints(
+                  position.entry_price,
+                  isClosed ? (position.exit_price ?? position.entry_price) : (position.current_price ?? position.entry_price),
+                  direction
+                ))}
+              </span>
             </span>
           </div>
 
@@ -239,28 +186,21 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
             <div className="flex items-center gap-1">
               <span className="text-muted-foreground">Peak:</span>
               <span className="font-medium text-green-500">
-                {!isOption ? (
-                  // Futures: show points
-                  `${((position.peak_pnl_pct / 100) * position.entry_price).toFixed(1)} pts`
-                ) : (
-                  <PnLDisplay value={position.peak_pnl_pct} type="percent" />
-                )}
+                {/* Show points */}
+                {`${((position.peak_pnl_pct / 100) * position.entry_price).toFixed(1)} pts`}
               </span>
             </div>
             <div className="flex items-center gap-1">
               <span className="text-muted-foreground">Drawdown:</span>
               <span className="font-medium text-red-500">
-                {!isOption ? (
-                  // Futures: show points
-                  `${((position.max_drawdown_pct / 100) * position.entry_price).toFixed(1)} pts`
-                ) : (
-                  <PnLDisplay value={position.max_drawdown_pct} type="percent" />
-                )}
+                {/* Show points */}
+                {`${((position.max_drawdown_pct / 100) * position.entry_price).toFixed(1)} pts`}
               </span>
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-2 text-sm">
+            {/* Row 1: Confidence */}
             <div>
               <p className="text-muted-foreground">Confidence</p>
               {position.manual ? (
@@ -360,75 +300,50 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
                 </div>
               )}
             </div>
-            {/* Strike - only for options */}
-            {isOption && position.strike && (
-              <div>
-                <p className="text-muted-foreground flex items-center gap-1">
-                  Strike
-                  {!isClosed && position.current_price && position.option_type && (
-                    (position.option_type === 'call' && position.current_price > position.strike) ||
-                    (position.option_type === 'put' && position.current_price < position.strike)
-                  ) && (
-                    <span className="px-1.5 py-0.5 text-xs font-semibold bg-green-500/20 text-green-600 dark:text-green-400 border border-green-500/30 rounded">
-                      ITM
+            <div></div>
+
+            {/* Row 2: Entry and Exit */}
+            <div>
+              <div className="text-muted-foreground">Entry</div>
+              <p className="font-medium">${formatPrice(position.entry_price)}</p>
+            </div>
+            <div>
+              <div className="text-muted-foreground">Exit</div>
+              <p className="font-medium">
+                {isClosed ? (
+                  <span className="flex items-center gap-1">
+                    ${formatPrice(position.exit_price ?? 0)}
+                    <span className={`text-xs ${
+                      calculatePoints(position.entry_price, position.exit_price ?? position.entry_price, direction) >= 0
+                        ? 'text-green-500'
+                        : 'text-red-500'
+                    }`}>
+                      ({formatPoints(calculatePoints(position.entry_price, position.exit_price ?? position.entry_price, direction))})
                     </span>
-                  )}
-                </p>
-                <p className="font-medium">${formatPrice(position.strike)}</p>
-              </div>
-            )}
-            <div>
-              <div className="text-muted-foreground flex items-center">
-                Entry
-                {isOption && (
-                  <PriceSourceTooltip
-                    source={position.entry_quote_source}
-                    price={displayEntryPrice ?? 0}
-                    label="Entry"
-                  />
+                  </span>
+                ) : (
+                  <span className="text-muted-foreground italic">TBD</span>
                 )}
-              </div>
-              <p className={`font-medium ${
-                isOption && position.entry_quote_source?.price_source === 'calculated' ? 'text-amber-500' : ''
-              }`}>
-                ${formatPrice(displayEntryPrice ?? 0)}
               </p>
             </div>
-            <div>
-              <div className="text-muted-foreground flex items-center">
-                {isClosed ? 'Exit' : 'Current'}
-                {isOption && (
-                  <PriceSourceTooltip
-                    source={isClosed ? position.exit_quote_source : position.current_quote_source}
-                    price={isClosed ? (displayExitPrice ?? 0) : (displayCurrentPrice ?? 0)}
-                    label={isClosed ? 'Exit' : 'Current'}
-                  />
-                )}
-              </div>
-              <p className={`font-medium ${
-                isOption && (isClosed ? position.exit_quote_source : position.current_quote_source)?.price_source === 'calculated'
-                  ? 'text-amber-500'
-                  : ''
-              }`}>
-                ${formatPrice(isClosed ? (displayExitPrice ?? 0) : (displayCurrentPrice ?? 0))}
-              </p>
-            </div>
+
+            {/* Row 3: Target and Stop */}
             <div>
               <p className="text-muted-foreground">Target</p>
               {!isClosed ? (
                 <div className="flex flex-col gap-0.5">
                   <div className="flex items-center gap-2">
                     <span className="font-medium text-green-500">
-                      {position.spx_profit_target
-                        ? `SPX $${position.spx_profit_target.toFixed(2)}`
-                        : position.profit_target && displayEntryPrice
-                        ? `$${(displayEntryPrice * (1 + position.profit_target / 100)).toFixed(2)}`
+                      {position.price_profit_target
+                        ? `$${position.price_profit_target.toFixed(2)}`
+                        : position.profit_target
+                        ? `${position.profit_target}%`
                         : 'None'}
                     </span>
                     <button
                       onClick={() => {
-                        setSPXEditorMode('target')
-                        setShowSPXEditor(true)
+                        setPriceEditorMode('target')
+                        setShowPriceEditor(true)
                       }}
                       className="px-2 py-0.5 rounded text-[10px] bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 border border-blue-500/20 font-medium whitespace-nowrap"
                       title="Set profit target"
@@ -436,18 +351,18 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
                       Edit
                     </button>
                   </div>
-                  {position.spx_profit_target && position.current_price && (
+                  {position.price_profit_target && position.current_price && (
                     <span className="text-xs text-muted-foreground">
-                      {Math.abs(position.spx_profit_target - position.current_price).toFixed(1)} pts away
+                      {Math.abs(position.price_profit_target - position.current_price).toFixed(1)} pts away
                     </span>
                   )}
                 </div>
               ) : (
                 <p className="font-medium text-green-500">
-                  {position.spx_profit_target
-                    ? `SPX $${position.spx_profit_target.toFixed(2)}`
-                    : position.profit_target && displayEntryPrice
-                    ? `$${(displayEntryPrice * (1 + position.profit_target / 100)).toFixed(2)}`
+                  {position.price_profit_target
+                    ? `$${position.price_profit_target.toFixed(2)}`
+                    : position.profit_target
+                    ? `${position.profit_target}%`
                     : 'None'}
                 </p>
               )}
@@ -458,20 +373,18 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
                 <div className="flex flex-col gap-0.5">
                   <div className="flex items-center gap-2">
                     <span className={`font-medium ${position.breakeven_triggered ? 'text-blue-500' : 'text-red-500'}`}>
-                      {position.stop_loss_option_price
-                        ? `$${position.stop_loss_option_price.toFixed(2)}`
-                        : position.spx_stop_loss
-                        ? `SPX $${position.spx_stop_loss.toFixed(2)}`
+                      {position.price_stop_loss
+                        ? `$${position.price_stop_loss.toFixed(2)}`
                         : position.breakeven_triggered
                         ? 'BE'
-                        : position.stop_loss && displayEntryPrice
-                        ? `$${(displayEntryPrice * (1 - position.stop_loss / 100)).toFixed(2)}`
+                        : position.stop_loss
+                        ? `${position.stop_loss}%`
                         : 'None'}
                     </span>
                     <button
                       onClick={() => {
-                        setSPXEditorMode('stop')
-                        setShowSPXEditor(true)
+                        setPriceEditorMode('stop')
+                        setShowPriceEditor(true)
                       }}
                       className="px-2 py-0.5 rounded text-[10px] bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 border border-blue-500/20 font-medium whitespace-nowrap"
                       title="Set stop loss"
@@ -479,142 +392,25 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
                       Edit
                     </button>
                   </div>
-                  {position.spx_stop_loss && position.current_price && !position.breakeven_triggered && (
+                  {position.price_stop_loss && position.current_price && !position.breakeven_triggered && (
                     <span className="text-xs text-muted-foreground">
-                      {Math.abs(position.spx_stop_loss - position.current_price).toFixed(1)} pts away
+                      {Math.abs(position.price_stop_loss - position.current_price).toFixed(1)} pts away
                     </span>
                   )}
                 </div>
               ) : (
                 <p className={`font-medium ${position.breakeven_triggered ? 'text-blue-500' : 'text-red-500'}`}>
-                  {position.stop_loss_option_price
-                    ? `$${position.stop_loss_option_price.toFixed(2)}`
-                    : position.spx_stop_loss
-                    ? `SPX $${position.spx_stop_loss.toFixed(2)}`
+                  {position.price_stop_loss
+                    ? `$${position.price_stop_loss.toFixed(2)}`
                     : position.breakeven_triggered
                     ? 'BE'
-                    : position.stop_loss && displayEntryPrice
-                    ? `$${(displayEntryPrice * (1 - position.stop_loss / 100)).toFixed(2)}`
+                    : position.stop_loss
+                    ? `${position.stop_loss}%`
                     : 'None'}
                 </p>
               )}
             </div>
           </div>
-
-          {/* Greeks Section - only for options */}
-          {isOption && (
-            <div className="border-t pt-3 space-y-2">
-              <div className="grid grid-cols-3 gap-3 text-sm">
-                <div>
-                  <p className="text-muted-foreground text-xs">Delta</p>
-                  <p className="font-medium">
-                    {!isClosed && position.current_delta ? (
-                      <span className="flex items-center gap-1">
-                        {position.current_delta.toFixed(3)}
-                        {position.entry_delta && position.current_delta && (() => {
-                          const changePct = ((position.current_delta - position.entry_delta) / position.entry_delta) * 100
-                          return changePct !== 0 ? (
-                            <span className={`text-xs ${changePct > 0 ? 'text-green-500' : 'text-red-500'}`}>
-                              {changePct > 0 ? '+' : ''}{changePct.toFixed(1)}%
-                            </span>
-                          ) : null
-                        })()}
-                      </span>
-                    ) : isClosed && position.entry_delta ? (
-                      <span className="flex items-center gap-1">
-                        {position.entry_delta.toFixed(3)}
-                        {position.entry_delta && position.option_type && (() => {
-                          const finalDelta = position.option_type === 'call' ? 1.0 : -1.0
-                          const changePct = ((finalDelta - position.entry_delta) / Math.abs(position.entry_delta)) * 100
-                          return (
-                            <span className={`text-xs ${changePct > 0 ? 'text-green-500' : 'text-red-500'}`}>
-                              {changePct > 0 ? '+' : ''}{changePct.toFixed(1)}%
-                            </span>
-                          )
-                        })()}
-                      </span>
-                    ) : position.entry_delta ? (
-                      position.entry_delta.toFixed(3)
-                    ) : (
-                      'N/A'
-                    )}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-muted-foreground text-xs">IV</p>
-                  <p className="font-medium">
-                    {!isClosed && position.current_iv ? (
-                      <span className="flex items-center gap-1">
-                        {position.current_iv.toFixed(1)}%
-                        {position.entry_iv && position.current_iv && (() => {
-                          const changePct = ((position.current_iv - position.entry_iv) / position.entry_iv) * 100
-                          return changePct !== 0 ? (
-                            <span className={`text-xs ${changePct > 0 ? 'text-green-500' : 'text-red-500'}`}>
-                              {changePct > 0 ? '+' : ''}{changePct.toFixed(1)}%
-                            </span>
-                          ) : null
-                        })()}
-                      </span>
-                    ) : isClosed && position.exit_iv && position.entry_iv ? (
-                      <span className="flex items-center gap-1">
-                        {position.exit_iv.toFixed(1)}%
-                        {(() => {
-                          const changePct = ((position.exit_iv - position.entry_iv) / position.entry_iv) * 100
-                          return (
-                            <span className={`text-xs ${changePct > 0 ? 'text-green-500' : 'text-red-500'}`}>
-                              {changePct > 0 ? '+' : ''}{changePct.toFixed(1)}%
-                            </span>
-                          )
-                        })()}
-                      </span>
-                    ) : isClosed && position.exit_iv ? (
-                      <span>{position.exit_iv.toFixed(1)}%</span>
-                    ) : position.entry_iv ? (
-                      `${position.entry_iv.toFixed(1)}%`
-                    ) : (
-                      'N/A'
-                    )}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-muted-foreground text-xs">Gamma</p>
-                  <p className="font-medium">
-                    {!isClosed && position.current_gamma ? (
-                      <span className="flex items-center gap-1">
-                        {position.current_gamma.toFixed(4)}
-                        {position.entry_gamma && position.current_gamma && (() => {
-                          const changePct = ((position.current_gamma - position.entry_gamma) / position.entry_gamma) * 100
-                          return changePct !== 0 ? (
-                            <span className={`text-xs ${changePct > 0 ? 'text-green-500' : 'text-red-500'}`}>
-                              {changePct > 0 ? '+' : ''}{changePct.toFixed(1)}%
-                            </span>
-                          ) : null
-                        })()}
-                      </span>
-                    ) : isClosed && position.exit_gamma && position.entry_gamma ? (
-                      <span className="flex items-center gap-1">
-                        {position.exit_gamma.toFixed(4)}
-                        {(() => {
-                          const changePct = ((position.exit_gamma - position.entry_gamma) / position.entry_gamma) * 100
-                          return (
-                            <span className={`text-xs ${changePct > 0 ? 'text-green-500' : 'text-red-500'}`}>
-                              {changePct > 0 ? '+' : ''}{changePct.toFixed(1)}%
-                            </span>
-                          )
-                        })()}
-                      </span>
-                    ) : isClosed && position.exit_gamma ? (
-                      position.exit_gamma.toFixed(4)
-                    ) : position.entry_gamma ? (
-                      position.entry_gamma.toFixed(4)
-                    ) : (
-                      'N/A'
-                    )}
-                  </p>
-                </div>
-              </div>
-            </div>
-          )}
 
           {isClosed ? (
             <div className="text-sm">
@@ -636,7 +432,7 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
                 open={showCloseConfirm}
                 onOpenChange={setShowCloseConfirm}
                 title="Close Position"
-                description={`Are you sure you want to close this ${position.ticker} ${isOption && position.option_type ? position.option_type.toUpperCase() : (direction === 'bullish' ? 'LONG' : 'SHORT')} position? Current P&L: ${position.pnl_pct > 0 ? '+' : ''}${position.pnl_pct.toFixed(1)}%`}
+                description={`Are you sure you want to close this ${position.ticker} ${direction === 'long' ? 'LONG' : 'SHORT'} position? Current P&L: ${position.pnl_pct > 0 ? '+' : ''}${position.pnl_pct.toFixed(1)}%`}
                 confirmText="Close Position"
                 cancelText="Keep Open"
                 variant="destructive"
@@ -644,18 +440,16 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
                 loading={closing}
               />
 
-              <SPXTargetStopEditor
-                isOpen={showSPXEditor}
-                onClose={() => setShowSPXEditor(false)}
+              <PriceTargetEditor
+                isOpen={showPriceEditor}
+                onClose={() => setShowPriceEditor(false)}
                 tradeId={position.id}
                 currentPrice={position.current_price || position.entry_price}
-                optionType={isOption && position.option_type ? position.option_type : (direction === 'bullish' ? 'call' : 'put')}
-                currentTarget={position.spx_profit_target}
-                currentStop={position.spx_stop_loss}
-                initialMode={spxEditorMode}
+                direction={direction}
+                currentTarget={position.price_profit_target}
+                currentStop={position.price_stop_loss}
+                initialMode={priceEditorMode}
                 onUpdate={() => onClose?.()}
-                entryOptionPrice={displayEntryPrice ?? 0}
-                isOption={isOption}
               />
             </>
           )}

@@ -27,7 +27,6 @@ export interface GapReport {
   };
   gaps: {
     alerts: DataGap[];
-    option_quotes: DataGap[];
     price_snapshots: DataGap[];
     levels: DataGap[];
   };
@@ -64,7 +63,6 @@ const severityTextColors = {
 
 const GapTypeLabel: Record<string, string> = {
   alerts: 'Alerts',
-  option_quotes: 'Option Quotes',
   price_snapshots: 'Price Snapshots',
   levels: 'Indicator Levels',
 };
@@ -93,7 +91,6 @@ export const DataGapWarning: React.FC<DataGapWarningProps> = ({
 
   const allGaps = [
     ...gapReport.gaps.alerts,
-    ...gapReport.gaps.option_quotes,
     ...gapReport.gaps.price_snapshots,
     ...gapReport.gaps.levels,
   ];

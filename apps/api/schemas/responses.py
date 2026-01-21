@@ -46,6 +46,30 @@ class HealthResponse(BaseModel):
     tunnel: Optional[TunnelHealth] = Field(default=None, description="Cloudflare tunnel status")
 
 
+# --- Market Status ---
+
+
+class MarketStatusResponse(BaseModel):
+    """Market status for trading decisions and UI display.
+
+    This is the SINGLE SOURCE OF TRUTH for market open/closed status.
+    Uses pandas_market_calendars for accurate holiday detection.
+    """
+
+    is_open: bool = Field(description="Whether the market is open RIGHT NOW")
+    is_trading_day: bool = Field(description="Whether today is a trading day (not weekend/holiday)")
+    market_open: Optional[str] = Field(
+        default=None, description="ISO datetime when market opens/opened today"
+    )
+    market_close: Optional[str] = Field(
+        default=None, description="ISO datetime when market closes/closed today"
+    )
+    reason: Optional[str] = Field(
+        default=None,
+        description="Reason for closure if closed (e.g., 'Weekend (Saturday)', 'Martin Luther King Jr. Day')",
+    )
+
+
 # --- Common Responses ---
 
 
@@ -87,7 +111,6 @@ class TradeUpdateResponse(BaseModel):
     trade_id: str
     previous: Optional[float] = None
     new_value: float
-    target_mode: Optional[str] = None
 
 
 class TradeOpenedResponse(BaseModel):
@@ -96,14 +119,12 @@ class TradeOpenedResponse(BaseModel):
     status: str
     trade_id: str
     direction: str
-    strike: float
-    entry_option_price: float
+    entry_price: float
     ticker: Optional[str] = None
-    target_mode: Optional[str] = None
-    spx_profit_target: Optional[float] = None
-    spx_stop_loss: Optional[float] = None
+    price_profit_target: Optional[float] = None
+    price_stop_loss: Optional[float] = None
     breakeven_mode: Optional[str] = None
-    spx_breakeven_price: Optional[float] = None
+    price_breakeven: Optional[float] = None
 
 
 class PendingTradeResponse(BaseModel):
@@ -125,8 +146,7 @@ class FromAlertTradeResponse(BaseModel):
     trade_id: str
     alert_id: str
     direction: str
-    strike: float
-    entry_option_price: float
+    entry_price: float
 
 
 class ManualTradeOpenedResponse(BaseModel):
@@ -135,16 +155,12 @@ class ManualTradeOpenedResponse(BaseModel):
     status: str
     trade_id: str
     direction: str
-    instrument_type: Optional[str] = None
-    strike: Optional[float] = None
-    entry_option_price: Optional[float] = None
     entry_price: float
     ticker: str
-    target_mode: Optional[str] = None
-    spx_profit_target: Optional[float] = None
-    spx_stop_loss: Optional[float] = None
+    price_profit_target: Optional[float] = None
+    price_stop_loss: Optional[float] = None
     breakeven_mode: Optional[str] = None
-    spx_breakeven_price: Optional[float] = None
+    price_breakeven: Optional[float] = None
 
 
 class TradeClosedResponse(BaseModel):
@@ -154,7 +170,6 @@ class TradeClosedResponse(BaseModel):
     trade_id: str
     exit_reason: str
     exit_price: float
-    exit_option_price: float
     pnl_pct: float
     pnl_dollars: float
 
@@ -163,7 +178,7 @@ class ClosedTradeInfo(BaseModel):
     """Summary of a closed trade in close-all response."""
 
     trade_id: str = Field(description="Trade UUID")
-    exit_reason: str = Field(description="Reason for exit")
+    exit_reason: str = Field(default="manual", description="Reason for exit")
     pnl_pct: float = Field(description="P&L percentage")
     pnl_dollars: float = Field(description="P&L in dollars")
 
@@ -206,63 +221,45 @@ class TradeItem(BaseModel):
     # Core identification
     id: Any = Field(description="Trade UUID")
     ticker: str = Field(description="Ticker symbol")
-    direction: str = Field(description="Trade direction")
+    direction: str = Field(description="Trade direction (long/short)")
     status: str = Field(description="Trade status")
     trading_account: Optional[str] = Field(default=None, description="Trading account name")
-    trade_alert_confidence_id: Optional[Any] = Field(
+    trade_alert_qualification_id: Optional[Any] = Field(
         default=None, description="Linked confidence record UUID"
     )
 
-    # Option fields
-    option_type: Optional[str] = Field(default=None, description="Option type (call/put)")
-    strike: Optional[float] = Field(default=None, description="Option strike price")
-    instrument_type: Optional[str] = Field(default=None, description="Instrument type (option)")
-    contract_multiplier: Optional[int] = Field(default=None, description="Contract multiplier")
+    # Position config
+    quantity: int = Field(default=1, description="Number of contracts/shares")
+
+    # Instrument fields (derived from ticker)
+    instrument_type: Optional[str] = Field(
+        default="future", description="Instrument type (derived from ticker)"
+    )
+    contract_multiplier: Optional[int] = Field(
+        default=1, description="Contract multiplier (derived from ticker)"
+    )
 
     # Entry data
-    entry_price: Optional[float] = Field(default=None, description="Entry underlying price")
-    entry_option_price: Optional[float] = Field(default=None, description="Entry option price")
-    entry_delta: Optional[float] = Field(default=None, description="Entry delta")
-    entry_iv: Optional[float] = Field(default=None, description="Entry implied volatility")
-    entry_gamma: Optional[float] = Field(default=None, description="Entry gamma")
-    entry_quote_source: Optional[dict[str, Any]] = Field(
-        default=None, description="Entry quote source metadata"
-    )
-    entry_price_mode: Optional[str] = Field(default=None, description="Entry price mode")
+    entry_price: Optional[float] = Field(default=None, description="Entry price")
     limit_price: Optional[float] = Field(default=None, description="Limit price for pending orders")
 
     # Exit data
-    exit_price: Optional[float] = Field(default=None, description="Exit underlying price")
-    exit_option_price: Optional[float] = Field(default=None, description="Exit option price")
-    exit_iv: Optional[float] = Field(default=None, description="Exit implied volatility")
-    exit_gamma: Optional[float] = Field(default=None, description="Exit gamma")
-    exit_quote_source: Optional[dict[str, Any]] = Field(
-        default=None, description="Exit quote source metadata"
-    )
+    exit_price: Optional[float] = Field(default=None, description="Exit price")
     exit_reason: Optional[str] = Field(default=None, description="Reason for exit")
 
     # P&L
-    option_pnl_pct: Optional[float] = Field(default=None, description="Option P&L percentage")
-    option_pnl_dollars: Optional[float] = Field(default=None, description="Option P&L in dollars")
+    pnl_pct: Optional[float] = Field(default=None, description="P&L percentage")
+    pnl_dollars: Optional[float] = Field(default=None, description="P&L in dollars")
     peak_pnl_pct: Optional[float] = Field(default=None, description="Peak P&L percentage")
     max_drawdown_pct: Optional[float] = Field(default=None, description="Max drawdown percentage")
 
     # Target/stop fields
     profit_target_pct: Optional[float] = Field(default=None, description="Profit target percentage")
     stop_loss_pct: Optional[float] = Field(default=None, description="Stop loss percentage")
-    target_mode: Optional[str] = Field(
-        default=None, description="Target mode (option_pct/spx_price)"
-    )
-    spx_profit_target: Optional[float] = Field(default=None, description="SPX profit target price")
-    spx_stop_loss: Optional[float] = Field(default=None, description="SPX stop loss price")
+    price_profit_target: Optional[float] = Field(default=None, description="Profit target price")
+    price_stop_loss: Optional[float] = Field(default=None, description="Stop loss price")
     breakeven_mode: Optional[str] = Field(default=None, description="Breakeven mode")
-    spx_breakeven_price: Optional[float] = Field(default=None, description="SPX breakeven price")
-    stop_loss_option_price: Optional[float] = Field(
-        default=None, description="Stop loss option price"
-    )
-    profit_target_option_price: Optional[float] = Field(
-        default=None, description="Profit target option price"
-    )
+    price_breakeven: Optional[float] = Field(default=None, description="Breakeven price")
     breakeven_triggered: Optional[bool] = Field(default=None, description="Breakeven triggered")
 
     # EMA tracking
@@ -270,12 +267,8 @@ class TradeItem(BaseModel):
     ema_reclaim_start: Optional[Any] = Field(default=None, description="EMA reclaim start time")
 
     # Management
-    management_mode: Optional[str] = Field(default=None, description="Trade management mode")
     config_snapshot: Optional[dict[str, Any]] = Field(
         default=None, description="Config snapshot at entry"
-    )
-    exit_settings: Optional[dict[str, Any]] = Field(
-        default=None, description="Exit conditions from profile (take_profit, stop_loss, etc.)"
     )
     price_source: Optional[str] = Field(default=None, description="Price source")
     manual: Optional[bool] = Field(default=None, description="Was trade manually created")
@@ -302,12 +295,8 @@ class TradeItem(BaseModel):
 
     # Additional fields
     tags: Optional[str] = Field(default=None, description="Trade tags")
-    option_symbol: Optional[str] = Field(default=None, description="Option symbol")
     entry_order_id: Optional[str] = Field(default=None, description="Entry order ID")
-    exit_order_id: Optional[str] = Field(default=None, description="Exit order ID")
     live: Optional[bool] = Field(default=None, description="Is live trade")
-    entry_time_value: Optional[float] = Field(default=None, description="Entry time value")
-    underlying_pnl: Optional[float] = Field(default=None, description="Underlying P&L")
 
     class Config:
         extra = "forbid"
@@ -318,13 +307,12 @@ class PendingTradeItem(BaseModel):
 
     id: Any = Field(description="Trade UUID")
     ticker: str = Field(description="Ticker symbol")
-    direction: str = Field(description="Trade direction (bullish/bearish)")
+    direction: str = Field(description="Trade direction (long/short)")
     status: str = Field(description="Trade status (pending)")
+    quantity: int = Field(default=1, description="Number of contracts/shares")
     limit_price: Optional[float] = Field(default=None, description="Limit entry price")
-    strike: Optional[float] = Field(default=None, description="Option strike price")
-    option_type: Optional[str] = Field(default=None, description="Option type (call/put)")
-    spx_profit_target: Optional[float] = Field(default=None, description="SPX profit target")
-    spx_stop_loss: Optional[float] = Field(default=None, description="SPX stop loss")
+    price_profit_target: Optional[float] = Field(default=None, description="Profit target price")
+    price_stop_loss: Optional[float] = Field(default=None, description="Stop loss price")
     created_at: Any = Field(description="When order was created")
 
     class Config:
@@ -412,39 +400,17 @@ class OpenPosition(BaseModel):
     id: Any = Field(description="Trade UUID")
     ticker: str = Field(description="Ticker symbol")
     trading_account: Optional[str] = Field(default=None, description="Trading account name")
-    direction: str = Field(description="Trade direction (bullish/bearish)")
+    direction: str = Field(description="Trade direction (long/short)")
 
-    # Option fields
-    option_type: Optional[str] = Field(default=None, description="Option type (call/put)")
-    strike: Optional[float] = Field(default=None, description="Strike price")
+    # Position config
+    quantity: int = Field(default=1, description="Number of contracts/shares")
 
     # Entry data
-    entry_price: Optional[float] = Field(default=None, description="Entry underlying price")
-    entry_option_price: Optional[float] = Field(default=None, description="Entry option price")
-    entry_delta: Optional[float] = Field(default=None, description="Entry delta")
-    entry_iv: Optional[float] = Field(default=None, description="Entry implied volatility")
-    entry_gamma: Optional[float] = Field(default=None, description="Entry gamma")
-    entry_quote_source: Optional[dict[str, Any]] = Field(
-        default=None, description="Entry quote source metadata"
-    )
+    entry_price: Optional[float] = Field(default=None, description="Entry price")
 
     # Current price data (live positions)
-    current_price: Optional[float] = Field(default=None, description="Current underlying price")
-    current_option_price: Optional[float] = Field(default=None, description="Current option price")
-    current_delta: Optional[float] = Field(default=None, description="Current delta")
-    current_iv: Optional[float] = Field(default=None, description="Current implied volatility")
-    current_gamma: Optional[float] = Field(default=None, description="Current gamma")
-    current_quote_source: Optional[dict[str, Any]] = Field(
-        default=None, description="Current quote source metadata"
-    )
+    current_price: Optional[float] = Field(default=None, description="Current price")
     price_updated_at: Optional[str] = Field(default=None, description="When price was last updated")
-
-    # Exit fields (null for open positions)
-    exit_iv: Optional[float] = Field(default=None, description="Exit implied volatility")
-    exit_gamma: Optional[float] = Field(default=None, description="Exit gamma")
-    exit_quote_source: Optional[dict[str, Any]] = Field(
-        default=None, description="Exit quote source metadata"
-    )
 
     # P&L
     pnl_pct: Optional[float] = Field(default=None, description="P&L percentage")
@@ -462,19 +428,15 @@ class OpenPosition(BaseModel):
     # Target/stop fields
     profit_target: Optional[float] = Field(default=None, description="Profit target percentage")
     stop_loss: Optional[float] = Field(default=None, description="Stop loss percentage")
-    target_mode: Optional[str] = Field(
-        default=None, description="Target mode (option_pct/spx_price)"
-    )
-    spx_profit_target: Optional[float] = Field(default=None, description="SPX profit target price")
-    spx_stop_loss: Optional[float] = Field(default=None, description="SPX stop loss price")
+    price_profit_target: Optional[float] = Field(default=None, description="Profit target price")
+    price_stop_loss: Optional[float] = Field(default=None, description="Stop loss price")
     breakeven_mode: Optional[str] = Field(default=None, description="Breakeven mode")
-    spx_breakeven_price: Optional[float] = Field(default=None, description="SPX breakeven price")
+    price_breakeven: Optional[float] = Field(default=None, description="Breakeven price")
 
     # Trade metadata
     breakeven_triggered: Optional[bool] = Field(
         default=False, description="Whether breakeven was triggered"
     )
-    management_mode: Optional[str] = Field(default=None, description="Trade management mode")
     is_live: Optional[bool] = Field(default=False, description="Whether trade is live")
     tags: Optional[str] = Field(default=None, description="Trade tags (comma-separated)")
     manual: Optional[bool] = Field(default=False, description="Whether manually entered")
@@ -489,9 +451,13 @@ class OpenPosition(BaseModel):
         default=None, description="Qualification decision details"
     )
 
-    # Instrument info
-    instrument_type: Optional[str] = Field(default="option", description="Instrument type")
-    contract_multiplier: Optional[int] = Field(default=100, description="Contract multiplier")
+    # Instrument info (derived from ticker)
+    instrument_type: Optional[str] = Field(
+        default="future", description="Instrument type (derived from ticker)"
+    )
+    contract_multiplier: Optional[int] = Field(
+        default=1, description="Contract multiplier (derived from ticker)"
+    )
 
     class Config:
         extra = "forbid"
@@ -504,31 +470,17 @@ class ClosedPosition(BaseModel):
     id: Any = Field(description="Trade UUID")
     ticker: str = Field(description="Ticker symbol")
     trading_account: Optional[str] = Field(default=None, description="Trading account name")
-    direction: str = Field(description="Trade direction")
+    direction: str = Field(description="Trade direction (long/short)")
 
-    # Option fields
-    option_type: Optional[str] = Field(default=None, description="Option type (call/put)")
-    strike: Optional[float] = Field(default=None, description="Strike price")
+    # Position config
+    quantity: int = Field(default=1, description="Number of contracts/shares")
 
     # Entry data
-    entry_price: Optional[float] = Field(default=None, description="Entry underlying price")
-    entry_option_price: Optional[float] = Field(default=None, description="Entry option price")
-    entry_delta: Optional[float] = Field(default=None, description="Entry delta")
-    entry_iv: Optional[float] = Field(default=None, description="Entry implied volatility")
-    entry_gamma: Optional[float] = Field(default=None, description="Entry gamma")
-    entry_quote_source: Optional[dict[str, Any]] = Field(
-        default=None, description="Entry quote source metadata"
-    )
+    entry_price: Optional[float] = Field(default=None, description="Entry price")
 
     # Exit data
-    exit_price: Optional[float] = Field(default=None, description="Exit underlying price")
-    exit_option_price: Optional[float] = Field(default=None, description="Exit option price")
-    exit_iv: Optional[float] = Field(default=None, description="Exit implied volatility")
-    exit_gamma: Optional[float] = Field(default=None, description="Exit gamma")
+    exit_price: Optional[float] = Field(default=None, description="Exit price")
     exit_reason: Optional[str] = Field(default=None, description="Reason for exit")
-    exit_quote_source: Optional[dict[str, Any]] = Field(
-        default=None, description="Exit quote source metadata"
-    )
 
     # P&L
     pnl_pct: Optional[float] = Field(default=None, description="P&L percentage")
@@ -551,25 +503,15 @@ class ClosedPosition(BaseModel):
     # Target/stop fields
     profit_target: Optional[float] = Field(default=None, description="Profit target percentage")
     stop_loss: Optional[float] = Field(default=None, description="Stop loss percentage")
-    target_mode: Optional[str] = Field(
-        default=None, description="Target mode (option_pct/spx_price)"
-    )
-    spx_profit_target: Optional[float] = Field(default=None, description="SPX profit target price")
-    spx_stop_loss: Optional[float] = Field(default=None, description="SPX stop loss price")
+    price_profit_target: Optional[float] = Field(default=None, description="Profit target price")
+    price_stop_loss: Optional[float] = Field(default=None, description="Stop loss price")
     breakeven_mode: Optional[str] = Field(default=None, description="Breakeven mode")
-    spx_breakeven_price: Optional[float] = Field(default=None, description="SPX breakeven price")
-    stop_loss_option_price: Optional[float] = Field(
-        default=None, description="Stop loss option price"
-    )
-    profit_target_option_price: Optional[float] = Field(
-        default=None, description="Profit target option price"
-    )
+    price_breakeven: Optional[float] = Field(default=None, description="Breakeven price")
 
     # Trade metadata
     breakeven_triggered: Optional[bool] = Field(
         default=False, description="Whether breakeven was triggered"
     )
-    management_mode: Optional[str] = Field(default=None, description="Trade management mode")
     is_live: Optional[bool] = Field(default=False, description="Whether trade was live")
     tags: Optional[str] = Field(default=None, description="Trade tags (comma-separated)")
     manual: Optional[bool] = Field(default=False, description="Whether manually entered")
@@ -584,9 +526,13 @@ class ClosedPosition(BaseModel):
         default=None, description="Qualification decision details"
     )
 
-    # Instrument info
-    instrument_type: Optional[str] = Field(default="option", description="Instrument type")
-    contract_multiplier: Optional[int] = Field(default=100, description="Contract multiplier")
+    # Instrument info (derived from ticker)
+    instrument_type: Optional[str] = Field(
+        default="future", description="Instrument type (derived from ticker)"
+    )
+    contract_multiplier: Optional[int] = Field(
+        default=1, description="Contract multiplier (derived from ticker)"
+    )
 
     class Config:
         extra = "forbid"
@@ -708,8 +654,8 @@ class TradeAlertItem(BaseModel):
     message: Optional[str] = Field(default=None, description="Alert message")
     alert_type: Optional[str] = Field(default=None, description="Alert type (trade/level)")
     timestamp: Optional[Any] = Field(default=None, description="Alert timestamp")
-    # Qualification data from trade_alert_confidences table
-    trade_alert_confidence_id: Optional[Any] = Field(
+    # Qualification data from trade_alert_qualifications table
+    trade_alert_qualification_id: Optional[Any] = Field(
         default=None, description="UUID of confidence record"
     )
     raw_score: Optional[int] = Field(
@@ -723,6 +669,9 @@ class TradeAlertItem(BaseModel):
     )
     trade_approval_required: Optional[bool] = Field(
         default=None, description="Whether pending trade requires manual approval"
+    )
+    trade_skip_reason: Optional[str] = Field(
+        default=None, description="If qualified but blocked from trading, stores the reason"
     )
 
     class Config:
@@ -758,20 +707,6 @@ class AlertsResponse(BaseModel):
     offset: int = Field(description="Offset used for query")
 
 
-class IndicatorVersionItem(BaseModel):
-    """Indicator version count."""
-
-    source: str = Field(description="Alert source identifier")
-    count: int = Field(description="Number of alerts from this source")
-
-
-class IndicatorVersionsResponse(BaseModel):
-    """Response from GET /alerts/indicator-versions."""
-
-    items: list[IndicatorVersionItem] = Field(description="List of indicator versions")
-    count: int = Field(description="Number of versions")
-
-
 class SkippedAlertItem(BaseModel):
     """A skipped trade alert with qualification details."""
 
@@ -782,7 +717,7 @@ class SkippedAlertItem(BaseModel):
     tv_alert_message: Optional[str] = Field(None, description="Original TradingView alert message")
     direction: Optional[str] = Field(None, description="Trade direction (bullish/bearish)")
     price: Optional[float] = Field(None, description="Price at alert time")
-    trade_alert_confidence_id: Optional[Any] = Field(None, description="Confidence record UUID")
+    trade_alert_qualification_id: Optional[Any] = Field(None, description="Confidence record UUID")
     raw_score: Optional[int] = Field(None, description="Original confidence score from indicator")
     qualified_score: Optional[int] = Field(None, description="Score after qualification")
     qualification_details: Optional[Any] = Field(
@@ -846,117 +781,6 @@ class ConditionsCriteriaResponse(BaseModel):
     overextension: dict[str, Any] = Field(description="Overextension thresholds")
     opinion_score: dict[str, Any] = Field(description="Opinion score thresholds")
     price_deviation: dict[str, Any] = Field(description="Price deviation thresholds")
-
-
-# --- Report Responses ---
-
-
-class ReportItem(BaseModel):
-    """A report date record."""
-
-    report_date: Any = Field(description="Report date")
-    total_trades: Optional[int] = Field(default=0, description="Number of trades")
-    win_rate: Optional[float] = Field(default=None, description="Win rate percentage")
-    total_pnl_dollars: Optional[float] = Field(default=None, description="Total P&L in dollars")
-
-    class Config:
-        extra = "forbid"
-
-
-class AvailableReportsResponse(BaseModel):
-    """Response from GET /reports."""
-
-    items: list[ReportItem] = Field(description="List of available report dates")
-    count: int = Field(description="Number of reports")
-    limit: int = Field(description="Limit used for query")
-    offset: int = Field(description="Offset used for query")
-
-
-class ReportTradeItem(BaseModel):
-    """A trade in a daily report."""
-
-    id: str = Field(description="Trade UUID")
-    ticker: str = Field(description="Ticker symbol")
-    direction: str = Field(description="Trade direction")
-    entry_price: float = Field(description="Entry price")
-    exit_price: Optional[float] = Field(default=None, description="Exit price")
-    pnl_pct: Optional[float] = Field(default=None, description="P&L percentage")
-    pnl_dollars: Optional[float] = Field(default=None, description="P&L in dollars")
-    exit_reason: Optional[str] = Field(default=None, description="Exit reason")
-
-    class Config:
-        extra = "forbid"
-
-
-class ReportSummary(BaseModel):
-    """Summary statistics for a daily report."""
-
-    total_trades: int = Field(description="Total number of trades")
-    wins: int = Field(description="Number of winning trades")
-    losses: int = Field(description="Number of losing trades")
-    win_rate: float = Field(description="Win rate percentage")
-    total_pnl_dollars: float = Field(description="Total P&L in dollars")
-
-    class Config:
-        extra = "forbid"
-
-
-class DailyReportResponse(BaseModel):
-    """Response from GET /reports/daily."""
-
-    date: str = Field(description="Report date")
-    trades: list[ReportTradeItem] = Field(description="List of trades")
-    summary: ReportSummary = Field(description="Summary statistics")
-
-    class Config:
-        extra = "forbid"
-
-
-class EODTriggerResponse(BaseModel):
-    """Response from POST /reports/eod."""
-
-    closed: int = Field(description="Number of trades closed")
-    report: dict[str, Any] = Field(description="Generated daily report")
-
-
-# --- Options Responses ---
-
-
-class OptionStrike(BaseModel):
-    """Option strike with quote data."""
-
-    strike: float = Field(description="Strike price")
-    bid: Optional[float] = Field(default=None, description="Bid price")
-    ask: Optional[float] = Field(default=None, description="Ask price")
-    mid: Optional[float] = Field(default=None, description="Mid price")
-    delta: Optional[float] = Field(default=None, description="Option delta")
-    volume: Optional[int] = Field(default=None, description="Volume")
-    open_interest: Optional[int] = Field(default=None, description="Open interest")
-
-    class Config:
-        extra = "forbid"
-
-
-class OptionCacheStatusResponse(BaseModel):
-    """Response from GET /options/cache-status."""
-
-    status: dict[str, Any] = Field(description="Cache status info")
-    spx_bullish_strikes: int = Field(description="Number of bullish strikes cached")
-    spx_bearish_strikes: int = Field(description="Number of bearish strikes cached")
-    spx_bullish_last_update: Optional[str] = Field(default=None, description="Last bullish update")
-    spx_bearish_last_update: Optional[str] = Field(default=None, description="Last bearish update")
-
-
-class OptionQuotesResponse(BaseModel):
-    """Response from GET /options/quotes."""
-
-    ticker: str = Field(description="Ticker symbol")
-    underlying_price: Optional[float] = Field(default=None, description="Current underlying price")
-    direction: str = Field(description="Trade direction")
-    contract_type: str = Field(description="Contract type (CALL/PUT)")
-    atm_strike: Optional[float] = Field(default=None, description="ATM strike price")
-    strikes: list[OptionStrike] = Field(description="List of strike quotes")
-    last_update: Optional[str] = Field(default=None, description="Last update timestamp")
 
 
 # --- Simulation Responses ---

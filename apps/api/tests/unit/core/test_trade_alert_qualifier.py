@@ -3,7 +3,7 @@ Unit tests for TradeAlertQualifier.
 
 Tests the trade alert qualification pipeline that processes all trade signals
 through configurable rules for confidence adjustment, level context scoring,
-time-of-day multipliers, and hard rejections.
+min confidence threshold, and hard rejections.
 """
 
 from datetime import datetime, time
@@ -56,10 +56,6 @@ def base_config():
             "bullish_at_resistance_distance": 2,
             "bearish_at_support_distance": 2,
         },
-        "time_adjustments": {
-            "lunch_doldrums_multiplier": 0.85,
-            "unfavorable_stop_modifier": 5,
-        },
         "fvg": {"in_zone_bonus": 10},
         "conditions": {
             "min_volatility_percentile": 25,
@@ -92,21 +88,6 @@ def sample_levels():
 
 class TestQualificationConstants:
     """Tests for QualificationConstants values."""
-
-    def test_time_boundaries_are_valid(self):
-        """Time boundaries should be ordered correctly."""
-        assert C.MARKET_OPEN < C.OPENING_HOUR_END
-        assert C.OPENING_HOUR_END < C.DOLDRUMS_START
-        assert C.DOLDRUMS_START < C.DOLDRUMS_END
-        assert C.DOLDRUMS_END < C.POWER_HOUR_START
-        assert C.POWER_HOUR_START < C.MARKET_CLOSE
-
-    def test_multipliers_have_correct_range(self):
-        """Time multipliers should be in valid range."""
-        assert 0 < C.MULTIPLIER_PRE_POST_MARKET <= 1.0
-        assert C.MULTIPLIER_NORMAL == 1.0
-        assert C.MULTIPLIER_OPENING_HOUR >= 1.0
-        assert C.MULTIPLIER_POWER_HOUR >= C.MULTIPLIER_OPENING_HOUR
 
     def test_stop_target_clamps_are_ordered(self):
         """Stop/target clamps should have min < max."""
@@ -155,80 +136,51 @@ class TestTradeAlertQualificationResult:
         assert d["skip_reason"] == "low_volatility"
 
 
-class TestTimeMultiplier:
-    """Tests for get_time_multiplier method."""
+class TestMinConfidenceThreshold:
+    """Tests for min confidence threshold check."""
 
-    def test_pre_market_returns_penalty(self, qualifier):
-        """Before market open should return 0.5x multiplier."""
-        et_tz = pytz.timezone("America/New_York")
-        pre_market = et_tz.localize(datetime(2026, 1, 6, 8, 30))  # 8:30 AM ET
+    def test_below_min_confidence_disqualifies(self, qualifier, sample_levels):
+        """Confidence below min_confidence should disqualify."""
+        alert = {"direction": "bullish", "confidence": 50}  # Below 65 threshold
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
-        multiplier = qualifier.get_time_multiplier(pre_market)
+        result = qualifier.process(alert, sample_levels, 6000.0, alert_time=alert_time)
 
-        assert multiplier == C.MULTIPLIER_PRE_POST_MARKET
+        assert result.action == "skip"
+        assert "below_min_confidence" in str(result.tags)
 
-    def test_post_market_returns_penalty(self, qualifier):
-        """After market close should return 0.5x multiplier."""
-        et_tz = pytz.timezone("America/New_York")
-        post_market = et_tz.localize(datetime(2026, 1, 6, 16, 30))  # 4:30 PM ET
+    def test_at_min_confidence_qualifies(self, qualifier, sample_levels):
+        """Confidence exactly at min_confidence should qualify."""
+        alert = {"direction": "bullish", "confidence": 65}  # Exactly at threshold
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
-        multiplier = qualifier.get_time_multiplier(post_market)
+        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time)
 
-        assert multiplier == C.MULTIPLIER_PRE_POST_MARKET
+        assert result.action == "trade"
 
-    def test_opening_hour_returns_boost(self, qualifier):
-        """9:30-10:00 AM ET should return 1.2x multiplier."""
-        et_tz = pytz.timezone("America/New_York")
-        opening_hour = et_tz.localize(datetime(2026, 1, 6, 9, 45))  # 9:45 AM ET
+    def test_above_min_confidence_qualifies(self, qualifier, sample_levels):
+        """Confidence above min_confidence should qualify."""
+        alert = {"direction": "bullish", "confidence": 80}
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
-        multiplier = qualifier.get_time_multiplier(opening_hour)
+        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time)
 
-        assert multiplier == C.MULTIPLIER_OPENING_HOUR
+        assert result.action == "trade"
 
-    def test_power_hour_returns_highest_boost(self, qualifier):
-        """3:00-4:00 PM ET should return 1.3x multiplier."""
-        et_tz = pytz.timezone("America/New_York")
-        power_hour = et_tz.localize(datetime(2026, 1, 6, 15, 30))  # 3:30 PM ET
+    def test_min_confidence_step_in_trace(self, qualifier, sample_levels):
+        """Min confidence check should appear in qualification trace."""
+        alert = {"direction": "bullish", "confidence": 80}
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
-        multiplier = qualifier.get_time_multiplier(power_hour)
+        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time)
 
-        assert multiplier == C.MULTIPLIER_POWER_HOUR
-
-    def test_doldrums_returns_configurable_penalty(self, qualifier):
-        """12:00-1:30 PM ET should return configurable doldrums multiplier."""
-        et_tz = pytz.timezone("America/New_York")
-        lunch_time = et_tz.localize(datetime(2026, 1, 6, 12, 30))  # 12:30 PM ET
-
-        multiplier = qualifier.get_time_multiplier(lunch_time)
-
-        assert multiplier == 0.85  # From config
-
-    def test_normal_hours_returns_neutral(self, qualifier):
-        """10:00 AM - 12:00 PM ET should return 1.0x multiplier."""
-        et_tz = pytz.timezone("America/New_York")
-        normal_time = et_tz.localize(datetime(2026, 1, 6, 11, 0))  # 11:00 AM ET
-
-        multiplier = qualifier.get_time_multiplier(normal_time)
-
-        assert multiplier == C.MULTIPLIER_NORMAL
-
-    def test_exact_market_open_is_opening_hour(self, qualifier):
-        """Exactly 9:30 AM ET should be opening hour."""
-        et_tz = pytz.timezone("America/New_York")
-        market_open = et_tz.localize(datetime(2026, 1, 6, 9, 30))
-
-        multiplier = qualifier.get_time_multiplier(market_open)
-
-        assert multiplier == C.MULTIPLIER_OPENING_HOUR
-
-    def test_exact_power_hour_start_is_power_hour(self, qualifier):
-        """Exactly 3:00 PM ET should be power hour."""
-        et_tz = pytz.timezone("America/New_York")
-        power_start = et_tz.localize(datetime(2026, 1, 6, 15, 0))
-
-        multiplier = qualifier.get_time_multiplier(power_start)
-
-        assert multiplier == C.MULTIPLIER_POWER_HOUR
+        assert result.qualification_trace is not None
+        step_checks = [s["check"] for s in result.qualification_trace["steps"]]
+        assert "Min Confidence Threshold" in step_checks
 
 
 class TestLevelContext:
@@ -775,12 +727,13 @@ class TestFullProcessPipeline:
 
     def test_confidence_clamped_to_zero_for_trades(self, qualifier):
         """Final confidence should be clamped to 0 minimum for accepted trades."""
-        alert = {"direction": "bullish", "confidence": 10}
-        # Use empty levels so trade passes but confidence stays low
+        # Use high enough confidence that it passes min_confidence check
+        # even after level context penalties
+        alert = {"direction": "bullish", "confidence": 70}
+        # Use empty levels so trade passes but confidence stays the same
         levels = {}
         pt_tz = pytz.timezone("America/Los_Angeles")
-        # Pre-market to apply 0.5x multiplier (cuts confidence in half)
-        alert_time = pt_tz.localize(datetime(2026, 1, 6, 5, 0))
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
         result = qualifier.process(alert, levels, 6000.0, alert_time=alert_time)
 
@@ -789,22 +742,21 @@ class TestFullProcessPipeline:
         # Confidence should be clamped to 0 minimum
         assert result.confidence >= 0
 
-    def test_skipped_trade_confidence_not_clamped(self, qualifier):
-        """Skipped trades don't have confidence clamped (it's irrelevant)."""
-        alert = {"direction": "bullish", "confidence": 10}
-        # Opposing levels very close to drive confidence negative AND trigger hard rejection
+    def test_skipped_trade_due_to_hard_rejection(self, qualifier):
+        """Hard rejections should skip the trade regardless of confidence."""
+        alert = {"direction": "bullish", "confidence": 90}  # High confidence
+        # Place level very close to trigger hard rejection (bullish at resistance)
         levels = {
             "prior_rth_high": {"price": 6001.0, "display_name": "Prior High"},
         }
         pt_tz = pytz.timezone("America/Los_Angeles")
-        alert_time = pt_tz.localize(datetime(2026, 1, 6, 5, 0))
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
         result = qualifier.process(alert, levels, 6000.0, alert_time=alert_time)
 
         # Should be skipped due to hard rejection
         assert result.action == "skip"
-        # Confidence may be negative for skipped trades (clamping is skipped)
-        # This is fine because the trade won't be taken anyway
+        assert "bullish_at_resistance" in result.skip_reason
 
     def test_stop_loss_clamped_to_range(self, qualifier, sample_levels):
         """Stop loss should be clamped to min/max range."""

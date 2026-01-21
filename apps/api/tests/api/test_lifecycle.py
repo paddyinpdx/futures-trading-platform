@@ -120,7 +120,7 @@ class TestMultipleTradesLifecycle:
     async def test_create_multiple_trades(self, client, test_data):
         """Create and verify multiple trades."""
         trade_ids = []
-        for direction in ["bullish", "bearish", "bullish"]:
+        for direction in ["long", "short", "long"]:
             trade_id = await test_data.create_trade(direction=direction)
             trade_ids.append(trade_id)
 

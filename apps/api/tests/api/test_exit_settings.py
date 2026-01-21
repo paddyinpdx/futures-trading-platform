@@ -361,14 +361,8 @@ class TestTradeWithExitSettings:
         assert "open_trades" in data
 
     @pytest.mark.asyncio
-    @pytest.mark.skip(reason="Pre-existing bug in simulation/engine.py: uses wrong column name")
     async def test_positions_include_exit_settings(self, client):
-        """Positions endpoint includes exit_settings for open positions.
-
-        SKIPPED: This test triggers code path through simulation engine which has
-        a pre-existing bug (references 'current_simulation_time' but column is
-        'current_replay_time'). Skip until simulation engine is fixed.
-        """
+        """Positions endpoint includes exit_settings for open positions."""
         response = await client.get("/positions/open")
         # May succeed (200) or return 503 if no SPX price available in test env
         assert response.status_code in [200, 503]

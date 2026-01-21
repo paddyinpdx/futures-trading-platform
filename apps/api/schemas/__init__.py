@@ -1,6 +1,5 @@
 # Pydantic models for API request/response validation
 
-from schemas.reports import EODTriggerRequest
 from schemas.responses import (
     CloseAllResponse,
     ConfirmTradeResponse,
@@ -13,16 +12,13 @@ from schemas.responses import (
     TradeUpdateResponse,
 )
 from schemas.settings import RequireApprovalUpdate
-from schemas.simulation import ReplaySpeedUpdate, ReplayStartRequest
 from schemas.trading import (
     ConfirmTradeRequest,
     ManualTradeRequest,
-    OptionPriceStopUpdate,
-    OptionPriceTargetUpdate,
     PendingTradeUpdate,
+    PriceProfitTargetUpdate,
+    PriceStopLossUpdate,
     ProfitTargetUpdate,
-    SpxProfitTargetUpdate,
-    SpxStopLossUpdate,
     StopLossUpdate,
     TradeModeUpdate,
 )
@@ -32,10 +28,8 @@ __all__ = [
     # Trading
     "StopLossUpdate",
     "ProfitTargetUpdate",
-    "SpxProfitTargetUpdate",
-    "SpxStopLossUpdate",
-    "OptionPriceStopUpdate",
-    "OptionPriceTargetUpdate",
+    "PriceProfitTargetUpdate",
+    "PriceStopLossUpdate",
     "PendingTradeUpdate",
     "ManualTradeRequest",
     "ConfirmTradeRequest",
@@ -45,11 +39,6 @@ __all__ = [
     "TTSAnnounceRequest",
     # Settings
     "RequireApprovalUpdate",
-    # Reports
-    "EODTriggerRequest",
-    # Simulation
-    "ReplayStartRequest",
-    "ReplaySpeedUpdate",
     # Responses
     "StatusResponse",
     "ErrorResponse",

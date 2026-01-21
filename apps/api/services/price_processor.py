@@ -2,18 +2,18 @@
 Price Processor Service
 
 Single entry point for processing price updates from any source (TradingView, Schwab API).
-Handles storage, caching, broadcasting, and triggering trade monitoring.
+Handles storage, broadcasting, and triggering trade monitoring.
 """
 
 import asyncio
 from datetime import datetime
-from typing import Optional
 
 import pytz
 
-from utils.broadcaster import broadcast_price_update
+from events import ErrorRaisedEvent, PriceUpdatedEvent, get_event_bus
+from repositories.prices import PriceRepository
 from utils.instruments import is_market_hours_for_ticker
-from utils.logger import log_debug, log_info, log_error
+from utils.logger import log_debug, log_error, log_info
 from utils.speech import process_and_broadcast_alert, select_icons, select_voice
 
 
@@ -22,29 +22,24 @@ async def process_price_update(
     price: float,
     source: str,
     db_pool,
-    underlying_prices_cache: dict,
     trading_engine=None,
     kokoro_tts=None,
-    timeframe: Optional[str] = None,
 ) -> dict:
     """
     Process a price update from any source.
 
     This is the single entry point for all price updates. It handles:
-    1. Store to database (underlying_prices table)
-    2. Update in-memory cache
-    3. Broadcast to WebSocket clients
-    4. Trigger trade monitoring (if market hours for this ticker)
+    1. Store to database (prices table)
+    2. Broadcast to WebSocket clients
+    3. Trigger trade monitoring (if market hours for this ticker)
 
     Args:
         ticker: Normalized ticker symbol (e.g., MES1, MNQ1, SPX)
         price: Current price
-        source: Price source identifier (e.g., "SCHWAB", "TV-PRICE")
+        source: Price source identifier (e.g., "SCHWAB", "THETADATA")
         db_pool: Database connection pool
-        underlying_prices_cache: In-memory price cache dict
         trading_engine: Trading engine instance for trade monitoring (optional)
         kokoro_tts: TTS instance for announcements (optional)
-        timeframe: Optional timeframe for TV-sourced prices (e.g., "1m", "5m")
 
     Returns:
         Dict with processing results
@@ -53,7 +48,6 @@ async def process_price_update(
         "ticker": ticker,
         "price": price,
         "source": source,
-        "cached": False,
         "stored": False,
         "broadcast": False,
         "trades_checked": False,
@@ -61,37 +55,53 @@ async def process_price_update(
         "trades_closed": 0,
     }
 
-    # 1. Update in-memory cache (if ticker is tracked)
-    if ticker in underlying_prices_cache:
-        underlying_prices_cache[ticker]["price"] = price
-        underlying_prices_cache[ticker]["last_update"] = datetime.now(pytz.UTC)
-        result["cached"] = True
+    # 1. Store to database (only for fresh prices from Schwab API)
+    if source == "SCHWAB":
+        if db_pool:
+            try:
+                price_repo = PriceRepository(db_pool)
+                stored = await price_repo.insert_underlying_price(
+                    ticker=ticker,
+                    price=price,
+                    source=source,
+                )
+                result["stored"] = stored
+                if stored:
+                    log_debug(f"Stored price to DB: {ticker} @ {price} (source={source})")
+                else:
+                    log_error(
+                        f"Failed to store price to DB: {ticker} @ {price} - insert returned False"
+                    )
+            except Exception as e:
+                log_error(f"Failed to store price to DB: {e}")
+        else:
+            # This is a critical error - db_pool should never be None
+            log_error("CRITICAL: db_pool is None - cannot store prices to database!")
+            # Broadcast error event so frontend can show red banner
+            try:
+                error_event = ErrorRaisedEvent(
+                    error_type="DB_POOL_NULL",
+                    message="Database connection pool is not available. Prices are not being stored.",
+                    severity="critical",
+                )
+                await get_event_bus().publish("ErrorRaisedEvent", error_event)
+            except Exception:
+                pass  # Don't fail price processing if error broadcast fails
 
-    # 2. Store to database
-    if db_pool:
-        try:
-            await db_pool.execute(
-                """
-                INSERT INTO underlying_prices (created_at, ticker, price, timeframe, source)
-                VALUES (NOW(), $1, $2, $3, $4)
-                """,
-                ticker,
-                price,
-                timeframe,
-                source,
-            )
-            result["stored"] = True
-        except Exception as e:
-            log_error(f"Failed to store price to DB: {e}")
-
-    # 3. Broadcast to WebSocket clients
+    # 2. Publish price event (subscriber handles WebSocket broadcast)
     try:
-        await broadcast_price_update(ticker, price)
+        price_event = PriceUpdatedEvent(
+            ticker=ticker,
+            price=price,
+            timestamp=datetime.now(pytz.UTC),
+            source=source,
+        )
+        await get_event_bus().publish("PriceUpdatedEvent", price_event)
         result["broadcast"] = True
     except Exception as e:
-        log_error(f"Failed to broadcast price update: {e}")
+        log_error(f"Failed to publish price event: {e}")
 
-    # 4. Trigger trade monitoring (if market hours for this ticker)
+    # 3. Trigger trade monitoring (if market hours for this ticker)
     if trading_engine and is_market_hours_for_ticker(ticker):
         result["trades_checked"] = True
         closed_trades = []
@@ -102,8 +112,10 @@ async def process_price_update(
             if triggered:
                 result["pending_triggered"] = len(triggered)
                 for trade in triggered:
+                    direction = trade.get("direction", "bullish")
+                    direction_label = "LONG" if direction == "bullish" else "SHORT"
                     log_info(
-                        f"Limit order triggered: {trade['option_type'].upper()} {trade['strike']}",
+                        f"Limit order triggered: {direction_label} {trade['ticker']} at {trade['entry_price']}",
                         "⚡",
                     )
                     if kokoro_tts:
@@ -143,7 +155,6 @@ async def process_price_update(
             log_error(f"Error in trade monitoring: {e}")
 
     # Log the update
-    tf_str = f" {timeframe}" if timeframe else ""
-    log_debug(f"Price update: {ticker}{tf_str} ${price:.2f} {source}")
+    log_debug(f"Price update: {ticker} ${price:.2f} {source}")
 
     return result

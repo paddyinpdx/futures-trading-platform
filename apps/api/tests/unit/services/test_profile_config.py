@@ -5,6 +5,9 @@ Tests the profile configuration service including:
 - Loading active profile from database
 - Merging system config with profile settings
 - Retrieving restrictions from active profile
+
+DESIGN NOTE: ProfileConfigService has no caching - all methods fetch fresh data
+from the database. Tests mock _get_active_profile() to simulate DB responses.
 """
 
 from unittest.mock import AsyncMock, MagicMock
@@ -96,14 +99,15 @@ def profile_without_restrictions():
 class TestGetRestrictions:
     """Tests for ProfileConfigService.get_restrictions()."""
 
-    def test_returns_restrictions_when_profile_has_them(
+    @pytest.mark.asyncio
+    async def test_returns_restrictions_when_profile_has_them(
         self, mock_db_pool, system_config, profile_with_restrictions
     ):
         """Should return list of restrictions from active profile."""
         service = ProfileConfigService(mock_db_pool, system_config)
-        service._active_profile = profile_with_restrictions
+        service._get_active_profile = AsyncMock(return_value=profile_with_restrictions)
 
-        restrictions = service.get_restrictions()
+        restrictions = await service.get_restrictions()
 
         assert len(restrictions) == 2
         assert restrictions[0]["type"] == "price"
@@ -114,44 +118,56 @@ class TestGetRestrictions:
         assert restrictions[1]["operator"] == "after"
         assert restrictions[1]["value"] == "09:00"
 
-    def test_returns_empty_list_when_no_restrictions(
+    @pytest.mark.asyncio
+    async def test_returns_empty_list_when_no_restrictions(
         self, mock_db_pool, system_config, profile_without_restrictions
     ):
         """Should return empty list when profile has no restrictions."""
         service = ProfileConfigService(mock_db_pool, system_config)
-        service._active_profile = profile_without_restrictions
+        service._get_active_profile = AsyncMock(return_value=profile_without_restrictions)
 
-        restrictions = service.get_restrictions()
+        restrictions = await service.get_restrictions()
 
         assert restrictions == []
 
-    def test_returns_empty_list_when_no_active_profile(self, mock_db_pool, system_config):
+    @pytest.mark.asyncio
+    async def test_returns_empty_list_when_no_active_profile(self, mock_db_pool, system_config):
         """Should return empty list when no active profile is loaded."""
         service = ProfileConfigService(mock_db_pool, system_config)
-        service._active_profile = None
+        service._get_active_profile = AsyncMock(return_value=None)
 
-        restrictions = service.get_restrictions()
+        restrictions = await service.get_restrictions()
 
         assert restrictions == []
 
-    def test_returns_empty_list_when_management_section_missing(self, mock_db_pool, system_config):
+    @pytest.mark.asyncio
+    async def test_returns_empty_list_when_management_section_missing(
+        self, mock_db_pool, system_config
+    ):
         """Should return empty list when management section is missing."""
         service = ProfileConfigService(mock_db_pool, system_config)
-        service._active_profile = {
-            "name": "MINIMAL",
-            "settings": {"qualification": {"min_confidence": 65}},
-        }
+        service._get_active_profile = AsyncMock(
+            return_value={
+                "name": "MINIMAL",
+                "settings": {"qualification": {"min_confidence": 65}},
+            }
+        )
 
-        restrictions = service.get_restrictions()
+        restrictions = await service.get_restrictions()
 
         assert restrictions == []
 
-    def test_returns_empty_list_when_settings_has_no_management(self, mock_db_pool, system_config):
+    @pytest.mark.asyncio
+    async def test_returns_empty_list_when_settings_has_no_management(
+        self, mock_db_pool, system_config
+    ):
         """Should return empty list when settings has no management section."""
         service = ProfileConfigService(mock_db_pool, system_config)
-        service._active_profile = {"name": "NO_MANAGEMENT", "settings": {}}
+        service._get_active_profile = AsyncMock(
+            return_value={"name": "NO_MANAGEMENT", "settings": {}}
+        )
 
-        restrictions = service.get_restrictions()
+        restrictions = await service.get_restrictions()
 
         assert restrictions == []
 
@@ -164,43 +180,49 @@ class TestGetRestrictions:
 class TestHasRestrictions:
     """Tests for ProfileConfigService.has_restrictions()."""
 
-    def test_returns_true_when_restrictions_exist(
+    @pytest.mark.asyncio
+    async def test_returns_true_when_restrictions_exist(
         self, mock_db_pool, system_config, profile_with_restrictions
     ):
         """Should return True when profile has restrictions."""
         service = ProfileConfigService(mock_db_pool, system_config)
-        service._active_profile = profile_with_restrictions
+        service._get_active_profile = AsyncMock(return_value=profile_with_restrictions)
 
-        assert service.has_restrictions() is True
+        assert await service.has_restrictions() is True
 
-    def test_returns_false_when_no_restrictions(
+    @pytest.mark.asyncio
+    async def test_returns_false_when_no_restrictions(
         self, mock_db_pool, system_config, profile_without_restrictions
     ):
         """Should return False when profile has no restrictions."""
         service = ProfileConfigService(mock_db_pool, system_config)
-        service._active_profile = profile_without_restrictions
+        service._get_active_profile = AsyncMock(return_value=profile_without_restrictions)
 
-        assert service.has_restrictions() is False
+        assert await service.has_restrictions() is False
 
-    def test_returns_false_when_no_active_profile(self, mock_db_pool, system_config):
+    @pytest.mark.asyncio
+    async def test_returns_false_when_no_active_profile(self, mock_db_pool, system_config):
         """Should return False when no active profile is loaded."""
         service = ProfileConfigService(mock_db_pool, system_config)
-        service._active_profile = None
+        service._get_active_profile = AsyncMock(return_value=None)
 
-        assert service.has_restrictions() is False
+        assert await service.has_restrictions() is False
 
-    def test_returns_false_when_restrictions_list_is_empty(self, mock_db_pool, system_config):
+    @pytest.mark.asyncio
+    async def test_returns_false_when_restrictions_list_is_empty(self, mock_db_pool, system_config):
         """Should return False when restrictions list is explicitly empty."""
         service = ProfileConfigService(mock_db_pool, system_config)
-        service._active_profile = {
-            "name": "EMPTY_RESTRICTIONS",
-            "settings": {
-                "qualification": {"min_confidence": 65},
-                "management": {"restrictions": []},
-            },
-        }
+        service._get_active_profile = AsyncMock(
+            return_value={
+                "name": "EMPTY_RESTRICTIONS",
+                "settings": {
+                    "qualification": {"min_confidence": 65},
+                    "management": {"restrictions": []},
+                },
+            }
+        )
 
-        assert service.has_restrictions() is False
+        assert await service.has_restrictions() is False
 
 
 # =============================================================================
@@ -215,7 +237,7 @@ class TestLoadActiveProfile:
     async def test_loads_active_profile_from_database(
         self, mock_db_pool, system_config, profile_with_restrictions
     ):
-        """Should load active profile from database and set _active_profile."""
+        """Should load active profile from database."""
         service = ProfileConfigService(mock_db_pool, system_config)
 
         # Mock the repository
@@ -226,12 +248,11 @@ class TestLoadActiveProfile:
         result = await service.load_active_profile()
 
         assert result == profile_with_restrictions
-        assert service._active_profile == profile_with_restrictions
         mock_repo.get_active.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_returns_none_when_no_active_profile(self, mock_db_pool, system_config):
-        """Should return None and use defaults when no active profile exists."""
+        """Should return None when no active profile exists."""
         service = ProfileConfigService(mock_db_pool, system_config)
 
         mock_repo = AsyncMock()
@@ -241,9 +262,6 @@ class TestLoadActiveProfile:
         result = await service.load_active_profile()
 
         assert result is None
-        assert service._active_profile is None
-        # Should still have merged config from defaults
-        assert service._merged_config is not None
 
 
 # =============================================================================
@@ -259,9 +277,8 @@ class TestMergeConfig:
     ):
         """Should include management settings in merged config."""
         service = ProfileConfigService(mock_db_pool, system_config)
-        service._active_profile = profile_with_restrictions
 
-        merged = service._merge_config()
+        merged = service._merge_config(profile_with_restrictions)
 
         # Verify management settings are merged
         assert merged["stop_loss_pct"] == 30
@@ -272,9 +289,8 @@ class TestMergeConfig:
     ):
         """Should preserve system config values in merged config."""
         service = ProfileConfigService(mock_db_pool, system_config)
-        service._active_profile = profile_with_restrictions
 
-        merged = service._merge_config()
+        merged = service._merge_config(profile_with_restrictions)
 
         assert merged["timezone"] == "America/Los_Angeles"
         assert merged["market_open"] == "06:30"
@@ -283,7 +299,7 @@ class TestMergeConfig:
     def test_profile_settings_override_defaults(self, mock_db_pool, system_config):
         """Should apply profile qualification and management settings."""
         service = ProfileConfigService(mock_db_pool, system_config)
-        service._active_profile = {
+        profile = {
             "name": "CUSTOM",
             "settings": {
                 "qualification": {"min_confidence": 85},
@@ -291,9 +307,78 @@ class TestMergeConfig:
             },
         }
 
-        merged = service._merge_config()
+        merged = service._merge_config(profile)
 
         # Qualification settings are nested under trade_alert_qualification
         assert merged["trade_alert_qualification"]["min_confidence"] == 85
         # Management settings are at top level
         assert merged["stop_loss_pct"] == 20
+
+    def test_returns_defaults_when_profile_is_none(self, mock_db_pool, system_config):
+        """Should return default config when profile is None."""
+        service = ProfileConfigService(mock_db_pool, system_config)
+
+        merged = service._merge_config(None)
+
+        # Should have default values
+        assert merged["stop_loss_pct"] == 30
+        assert merged["max_open_trades"] == 3
+        assert merged["trade_alert_qualification"]["min_confidence"] == 65
+
+
+# =============================================================================
+# get_position_settings() Tests
+# =============================================================================
+
+
+class TestGetPositionSettings:
+    """Tests for ProfileConfigService.get_position_settings()."""
+
+    @pytest.mark.asyncio
+    async def test_returns_position_from_profile(self, mock_db_pool, system_config):
+        """Should return position settings from active profile."""
+        service = ProfileConfigService(mock_db_pool, system_config)
+        service._get_active_profile = AsyncMock(
+            return_value={
+                "name": "FUTURES_PROFILE",
+                "settings": {
+                    "position": {
+                        "ticker": "MES1",
+                        "quantity": 10,
+                        "instrument_type": "future",
+                    },
+                },
+            }
+        )
+
+        settings = await service.get_position_settings()
+
+        assert settings["ticker"] == "MES1"
+        assert settings["quantity"] == 10
+        assert settings["instrument_type"] == "future"
+
+    @pytest.mark.asyncio
+    async def test_returns_defaults_when_no_position(self, mock_db_pool, system_config):
+        """Should return default position settings when not in profile."""
+        service = ProfileConfigService(mock_db_pool, system_config)
+        service._get_active_profile = AsyncMock(
+            return_value={"name": "NO_POSITION", "settings": {}}
+        )
+
+        settings = await service.get_position_settings()
+
+        assert settings["ticker"] == "MES1"
+        assert settings["quantity"] == 1
+        assert settings["instrument_type"] == "future"
+
+    @pytest.mark.asyncio
+    async def test_returns_defaults_when_no_active_profile(self, mock_db_pool, system_config):
+        """Should return default position settings when no active profile."""
+        service = ProfileConfigService(mock_db_pool, system_config)
+        service._get_active_profile = AsyncMock(return_value=None)
+
+        settings = await service.get_position_settings()
+
+        assert settings["ticker"] == "MES1"
+        assert settings["quantity"] == 1
+        assert settings["instrument_type"] == "future"

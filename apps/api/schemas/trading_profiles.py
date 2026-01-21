@@ -1,5 +1,8 @@
 """
 Pydantic models for trading profile endpoints.
+
+This module defines the complete schema for trading profiles, which are the
+single source of truth for all trading configuration.
 """
 
 from datetime import datetime
@@ -11,6 +14,29 @@ from pydantic import BaseModel, Field
 # === Profile Type ===
 
 ProfileType = Literal["base", "long", "short"]
+
+# === Instrument Types ===
+
+InstrumentType = Literal["future", "stock"]
+
+
+# === Position Settings (NEW - what instrument to trade) ===
+
+
+class PositionSettings(BaseModel):
+    """
+    Position configuration - defines WHAT to trade.
+
+    This is the key configuration that determines:
+    - Which ticker/instrument to trade
+    - Position sizing (quantity)
+    """
+
+    ticker: str = Field("MES1", description="Default ticker to trade (SPY, QQQ, MES1, MNQ1)")
+    instrument_type: InstrumentType = Field(
+        "future", description="Instrument type: future or stock"
+    )
+    quantity: int = Field(1, ge=1, le=100, description="Number of contracts/shares per trade")
 
 
 # === Nested Settings Models ===
@@ -80,17 +106,6 @@ class FVGSettings(BaseModel):
     in_zone_bonus: int = 10
 
 
-class TimeAdjustmentsSettings(BaseModel):
-    """Time-based confidence adjustments."""
-
-    early_session: int = -5
-    early_session_stop_modifier: int = 5
-    lunch_session: int = -5
-    late_session: int = -10
-    unfavorable_stop_modifier: int = 5
-    lunch_doldrums_multiplier: float = 0.85
-
-
 class HardRejectionsSettings(BaseModel):
     """Hard rejection thresholds."""
 
@@ -134,7 +149,6 @@ class QualificationSettings(BaseModel):
     alert_types: AlertTypesSettings = Field(default_factory=AlertTypesSettings)
     level_context: LevelContextSettings = Field(default_factory=LevelContextSettings)
     fvg: FVGSettings = Field(default_factory=FVGSettings)
-    time_adjustments: TimeAdjustmentsSettings = Field(default_factory=TimeAdjustmentsSettings)
     hard_rejections: HardRejectionsSettings = Field(default_factory=HardRejectionsSettings)
     conditions: ConditionsSettings = Field(default_factory=ConditionsSettings)
 
@@ -321,10 +335,20 @@ class ManagementSettings(BaseModel):
     # === Kept for now (trailing deferred to Phase 2) ===
     trailing: TrailingSettings = Field(default_factory=TrailingSettings)
 
-    # === New condition-based exits ===
+    # === Direction-specific exit settings ===
+    long_exit_settings: Optional[ExitSettings] = Field(
+        None,
+        description="Exit conditions for bullish/long trades",
+    )
+    short_exit_settings: Optional[ExitSettings] = Field(
+        None,
+        description="Exit conditions for bearish/short trades",
+    )
+
+    # === Legacy exit_settings (deprecated - use long/short_exit_settings) ===
     exit_settings: Optional[ExitSettings] = Field(
         None,
-        description="Condition-based exit configuration (replaces legacy percentage-based exits)",
+        description="[DEPRECATED] Use long_exit_settings and short_exit_settings instead",
     )
 
     # === Other settings ===
@@ -337,8 +361,27 @@ class ManagementSettings(BaseModel):
 
 
 class ProfileSettings(BaseModel):
-    """Complete profile settings (qualification + management)."""
+    """
+    Complete profile settings.
 
+    A profile is organized into three logical sections:
+
+    **Position** (what to trade):
+    - Ticker, quantity, instrument type, strike selection
+
+    **Entry** (when to enter):
+    - Qualification: confidence thresholds, level context, time adjustments
+    - Restrictions: price/time conditions that require manual approval if not met
+
+    **Exit** (when to exit):
+    - long_exit_settings: Take profit, stop loss, breakeven for bullish trades
+    - short_exit_settings: Take profit, stop loss, breakeven for bearish trades
+
+    Note: "Entry" settings are split between qualification and management.restrictions
+    in the data model, but presented together in the UI.
+    """
+
+    position: PositionSettings = Field(default_factory=PositionSettings)
     qualification: QualificationSettings = Field(default_factory=QualificationSettings)
     management: ManagementSettings = Field(default_factory=ManagementSettings)
 

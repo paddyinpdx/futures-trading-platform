@@ -24,22 +24,26 @@ class DateRange(BaseModel):
 
 
 class BacktestRequest(BaseModel):
-    """Request to run a backtest."""
+    """Request to run a backtest.
 
-    # Date selection
+    Requires either 'date' or 'date_range', and a valid trading profile
+    (either specified by name or the active profile).
+    """
+
+    # Date selection - one is required
     date: Optional[DateType] = Field(
         default=None,
-        description="Single date to backtest (YYYY-MM-DD). Defaults to today if not provided.",
+        description="Single date to backtest (YYYY-MM-DD). Required if date_range not provided.",
     )
     date_range: Optional[DateRange] = Field(
         default=None,
-        description="Date range for multi-day backtest. Mutually exclusive with 'date'.",
+        description="Date range for multi-day backtest. Required if date not provided.",
     )
 
-    # Profile selection (new)
+    # Profile selection - profile must exist and have position.ticker configured
     profile_name: Optional[str] = Field(
         default=None,
-        description="Name of trading profile to use. Uses active profile if not specified.",
+        description="Name of trading profile to use. Falls back to active profile if not specified.",
     )
     settings_override: Optional[dict] = Field(
         default=None,
@@ -52,22 +56,27 @@ class BacktestRequest(BaseModel):
         description="Override trade alert qualification config (legacy - prefer settings_override).",
     )
 
-    # Trade parameters
-    ticker: str = Field(default="SPX", description="Ticker symbol for backtest.")
-    signal_ticker: Optional[str] = Field(
+    # Deprecated trade parameters - values come from profile.position
+    ticker: Optional[str] = Field(
         default=None,
-        description="Ticker for signal source. Defaults to family leader of trade ticker "
-        "(e.g., SPX for MES1). Must be in same instrument family as ticker.",
+        description="DEPRECATED: Ignored. Ticker comes from profile.position.ticker.",
     )
-    instrument_type: str = Field(
-        default="option", description="Instrument type (option, stock, future)."
+    quantity: Optional[int] = Field(
+        default=None,
+        ge=1,
+        le=100,
+        description="DEPRECATED: Ignored. Quantity comes from profile.position.quantity.",
     )
-    quantity: int = Field(default=1, ge=1, le=100, description="Contracts/shares per trade.")
 
     # Run options
     save_run: bool = Field(default=True, description="Whether to persist run to history.")
-    run_name: Optional[str] = Field(
-        default=None, max_length=200, description="Optional name for this run."
+    skip_data_check: bool = Field(
+        default=False,
+        description="Skip data availability check. Use if you know data exists.",
+    )
+    data_availability: Optional[dict] = Field(
+        default=None,
+        description="DA check results from frontend preflight. Stored with run for rehydration.",
     )
 
     @model_validator(mode="after")
@@ -78,6 +87,57 @@ class BacktestRequest(BaseModel):
         return self
 
 
+# === Internal Models (used by backtester, not exposed via API) ===
+
+
+class PositionConfig(BaseModel):
+    """Position configuration from trading profile."""
+
+    ticker: str = Field(description="Ticker to trade (e.g., MES1)")
+    quantity: int = Field(default=1, ge=1, description="Contracts per trade")
+
+
+class ManagementConfig(BaseModel):
+    """Trade management configuration from trading profile."""
+
+    profit_target_pct: Optional[float] = Field(default=50, description="Profit target %")
+    stop_loss_pct: float = Field(default=30, description="Stop loss %")
+    max_open_trades: int = Field(default=10, description="Max concurrent trades")
+    breakeven: dict = Field(default_factory=dict, description="Breakeven trigger config")
+    trailing: dict = Field(default_factory=dict, description="Trailing stop config")
+    exit_on_loss_of_ema: dict = Field(default_factory=dict, description="EMA exit config")
+    eod_risk_close: dict = Field(default_factory=dict, description="EOD risk close config")
+
+
+class BacktestRunConfig(BaseModel):
+    """Validated configuration for running a backtest.
+
+    This is the internal model passed to the backtester after all validation
+    and profile resolution has been completed by the router. No fallbacks
+    are needed in the backtester - all required values are present.
+    """
+
+    # Date range (always present - validated by router)
+    date_start: DateType
+    date_end: DateType
+
+    # Profile info
+    profile_name: str
+
+    # Position config (from profile.position)
+    # Trade alerts must come from this same ticker
+    position: PositionConfig
+
+    # Qualification rules (from profile.qualification)
+    qualification: dict = Field(default_factory=dict)
+
+    # Management config (from profile.management)
+    management: ManagementConfig = Field(default_factory=ManagementConfig)
+
+    # Run tracking
+    backtest_run_id: Optional[UUID] = None
+
+
 # === Response Models ===
 
 
@@ -85,19 +145,18 @@ class BacktestRunResponse(BaseModel):
     """Response model for a backtest run."""
 
     id: UUID
-    name: Optional[str]
-    profile_name: Optional[str]
+    profile_name: Optional[str] = None
     config_snapshot: dict[str, Any]
     date_range_start: DateType
     date_range_end: DateType
     ticker: str
-    instrument_type: str
     quantity: int
     status: str
     started_at: datetime
     completed_at: Optional[datetime]
     error_message: Optional[str]
     results: Optional[dict[str, Any]]
+    data_availability: Optional[dict[str, Any]] = None
 
 
 class BacktestRunListResponse(BaseModel):
@@ -146,6 +205,15 @@ class BacktestDailyResult(BaseModel):
         extra = "allow"
 
 
+class DataAvailabilityInfo(BaseModel):
+    """Summary of data availability for a backtest."""
+
+    can_proceed: bool = Field(description="Whether enough data exists to run")
+    has_gaps: bool = Field(default=False, description="Whether there are data gaps")
+    coverage_pct: float = Field(default=0, description="Overall price data coverage percentage")
+    summary: str = Field(default="", description="Human-readable summary")
+
+
 class BacktestResultResponse(BaseModel):
     """Response from POST /backtest."""
 
@@ -157,12 +225,16 @@ class BacktestResultResponse(BaseModel):
     profit_factor: float = Field(default=0, description="Profit factor (gross profit / gross loss)")
     max_drawdown_pct: float = Field(default=0, description="Maximum drawdown percentage")
     alerts_found: int = Field(default=0, description="Number of alerts processed")
+    alerts_by_source: dict[str, int] = Field(default={}, description="Alert counts by source type")
     alerts_skipped: int = Field(default=0, description="Number of alerts skipped")
     daily_results: list[BacktestDailyResult] = Field(
         default=[], description="Results broken down by day"
     )
     run_id: Optional[str] = Field(default=None, description="ID of saved run (if save_run=True)")
     error: Optional[str] = Field(default=None, description="Error message if backtest failed")
+    data_availability: Optional[DataAvailabilityInfo] = Field(
+        default=None, description="Data availability check result (if check was run)"
+    )
 
     class Config:
         extra = "allow"
@@ -173,13 +245,22 @@ class BacktestTradeItem(BaseModel):
 
     id: UUID = Field(description="Trade UUID")
     ticker: str = Field(description="Ticker symbol")
-    direction: str = Field(description="Trade direction (bullish/bearish)")
+    direction: str = Field(description="Trade direction (long/short)")
     entry_price: float = Field(description="Entry underlying price")
     exit_price: Optional[float] = Field(default=None, description="Exit underlying price")
     pnl_dollars: Optional[float] = Field(default=None, description="P&L in dollars")
     pnl_pct: Optional[float] = Field(default=None, description="P&L percentage")
     exit_reason: Optional[str] = Field(default=None, description="Reason for exit")
-    created_at: datetime = Field(description="Trade creation timestamp")
+    opened_at: datetime = Field(description="Trade open timestamp")
+    closed_at: Optional[datetime] = Field(default=None, description="Trade close timestamp")
+
+    # Position sizing
+    quantity: Optional[int] = Field(default=None, description="Number of contracts/shares")
+
+    # Trade parameters
+    stop_loss_pct: Optional[float] = Field(default=None, description="Stop loss percentage")
+    tags: Optional[str] = Field(default=None, description="Trade tags")
+    trading_account: Optional[str] = Field(default=None, description="Trading account")
 
     class Config:
         extra = "allow"
@@ -196,8 +277,6 @@ class BacktestCompareItem(BaseModel):
     """Comparison data for a single backtest run."""
 
     id: str = Field(description="Run UUID")
-    name: str = Field(description="Run name or date range")
-    profile_name: Optional[str] = Field(default=None, description="Profile used")
     date_range: str = Field(description="Date range string")
     total_trades: int = Field(description="Total trades")
     wins: int = Field(description="Winning trades")
@@ -247,6 +326,7 @@ class PreflightDateData(BaseModel):
     )
     levels: PreflightCountsByType = Field(description="Level counts by source|name")
     zones: PreflightCountsByType = Field(description="Zone counts by name")
+    prices: PreflightCountsByType = Field(description="Price snapshot counts by ticker")
 
 
 class PreflightResponse(BaseModel):
@@ -262,6 +342,7 @@ class PreflightResponse(BaseModel):
     )
     levels: PreflightCountsByType = Field(description="Level counts by source|name")
     zones: PreflightCountsByType = Field(description="Zone counts by name")
+    prices: PreflightCountsByType = Field(description="Price snapshot counts by ticker")
     # End date data (only present if end_date provided)
     end_date_data: Optional[PreflightDateData] = Field(
         default=None, description="Data for end date (only if range)"

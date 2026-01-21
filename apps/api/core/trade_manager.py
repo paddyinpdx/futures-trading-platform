@@ -1,48 +1,37 @@
 """
 Trade Manager for Keryx
 
-Manages simulated 0DTE option trades based on indicator alerts.
+Manages simulated trades for futures (MES1, MNQ1) and stocks/ETFs (SPY, QQQ).
 Handles trade entry, exit logic, P&L tracking, and daily reporting.
-
-Now supports live Schwab data via options_service with simulator fallback.
 """
 
-from datetime import date, datetime, time, timedelta
+from datetime import datetime, time, timedelta
 from decimal import Decimal
 from uuid import UUID
 
 import asyncpg
 import pytz
 
-from core.pnl_calculator import calculate_pnl
 from core.historical_time_context import HistoricalTimeContext
-from core.exit_condition_checker import resolve_entry_relative_conditions
-from options.types import OptionQuote
 from repositories.alerts import AlertRepository
 from repositories.trades import TradeRepository
-from services.option_pricing import OptionPricingService
 from services.profile_config import get_profile_config_service
-from services.reporting import ReportingService
 from services.alert_processing import TradeAlertProcessingService
 from services.trade_monitoring import TradeMonitoringService
-from utils.instruments import get_contract_multiplier, get_instrument_type
 from utils.logger import log_error, log_info, log_warning
 from utils.price_provider import PriceProvider
-from utils.transformers import build_quote_source_metadata
 
 
 class TradeManager:
     """
-    Manages simulated options trades.
+    Manages simulated trades for futures and stocks/ETFs.
 
     Flow:
-    1. Signal arrives with confidence score
+    1. Trade alert arrives with confidence score
     2. If confidence >= threshold, open simulated trade
     3. Monitor price updates, check stop/target based on management mode
     4. Close trade when target/stop hit or at EOD
     5. Generate daily report
-
-    Uses live Schwab data when available, falls back to simulator.
     """
 
     def __init__(
@@ -58,7 +47,7 @@ class TradeManager:
         Args:
             db_pool: asyncpg connection pool
             config: Trading configuration dict
-            schwab_clients: Dict of account_name -> SchwabClient instances
+            schwab_clients: Dict of account_name -> SchwabClient instances (for future use)
             price_provider: Provider for cached underlying prices (breaks circular import)
         """
         self.db = db_pool
@@ -70,7 +59,7 @@ class TradeManager:
 
         self.trading_config = TradingConfig(config)
 
-        # Schwab clients for live data and orders (one per account)
+        # Schwab clients (for future stock trading)
         self.schwab_clients = schwab_clients or {}
         self.live_trading = config.get("live_trading", False)
 
@@ -85,15 +74,8 @@ class TradeManager:
         # Initialize trade alert processing service (handles qualification pipeline)
         self.alert_service = TradeAlertProcessingService(db_pool, config, price_provider)
 
-        # Initialize option pricing service
-        self.pricing_service = OptionPricingService(db_pool, schwab_clients)
-
         # Initialize trade monitoring service
         self.monitoring_service = TradeMonitoringService(db_pool, config, schwab_clients)
-
-        # Initialize reporting service
-        timezone = config.get("timezone", "America/Los_Angeles")
-        self.reporting_service = ReportingService(db_pool, timezone)
 
         # Initialize repositories
         self.alert_repo = AlertRepository(db_pool)
@@ -157,6 +139,40 @@ class TradeManager:
         """Check if past last entry time (no new trades)."""
         return self._current_time() >= self.last_entry_time
 
+    def _resolve_ticker(
+        self,
+        explicit_ticker: str | None,
+        position_config: dict,
+        account,
+        alert: dict,
+    ) -> str:
+        """
+        Resolve which ticker to use for a trade.
+
+        Priority order (profile is the authority):
+        1. Explicit ticker (passed directly to the method)
+        2. Profile position setting (e.g., MES1 from trading profile)
+        3. Account default ticker
+        4. Alert ticker (where the signal came from, e.g., SPX)
+        5. Fallback to SPX
+
+        Args:
+            explicit_ticker: Ticker passed directly to the calling method
+            position_config: Position settings from profile (has 'ticker' key)
+            account: Account object (has 'default_ticker' attribute) or None
+            alert: Alert dict (has 'ticker' key for signal source)
+
+        Returns:
+            Resolved ticker string
+        """
+        return (
+            explicit_ticker
+            or position_config.get("ticker")
+            or (account.default_ticker if account else None)
+            or alert.get("ticker")
+            or "SPX"
+        )
+
     async def check_restrictions(self) -> bool:
         """
         Check if any auto-trade restrictions are not met.
@@ -172,7 +188,7 @@ class TradeManager:
         if not config_service:
             return False
 
-        restrictions = config_service.get_restrictions()
+        restrictions = await config_service.get_restrictions()
         if not restrictions:
             return False
 
@@ -187,10 +203,10 @@ class TradeManager:
                 # Price-based restriction
                 ticker = restriction.get("ticker", "SPX")
 
-                # Get current price from cache
+                # Get current price from DB
                 current_price = None
                 if self.price_provider:
-                    current_price = self.price_provider.get_price(ticker)
+                    current_price = await self.price_provider.get_price(ticker)
 
                 if current_price is None:
                     # Can't check restriction without price - default to requiring approval
@@ -235,62 +251,6 @@ class TradeManager:
                     return True
 
         return False
-
-    # =========================================================================
-    # Option Quote Helpers (delegated to OptionPricingService)
-    # =========================================================================
-
-    async def _get_historical_quote(
-        self, underlying: Decimal, strike: Decimal, option_type: str, timestamp: datetime
-    ) -> OptionQuote:
-        """Delegate to pricing service."""
-        return await self.pricing_service.get_historical_quote(
-            underlying, strike, option_type, timestamp
-        )
-
-    async def _get_option_quote(
-        self,
-        underlying: Decimal,
-        strike: Decimal,
-        option_type: str,
-        current_time: time,
-        option_symbol: str = None,
-        schwab_client=None,
-        simulation_timestamp: datetime = None,
-        skip_thetadata: bool = False,
-    ) -> OptionQuote:
-        """Delegate to pricing service."""
-        return await self.pricing_service.get_option_quote(
-            underlying,
-            strike,
-            option_type,
-            current_time,
-            option_symbol,
-            schwab_client,
-            simulation_timestamp,
-            skip_thetadata,
-        )
-
-    async def _get_atm_quote(
-        self,
-        underlying: Decimal,
-        direction: str,
-        current_time: time,
-        schwab_client=None,
-        simulation_timestamp: datetime = None,
-    ) -> tuple:
-        """Delegate to pricing service."""
-        return await self.pricing_service.get_atm_quote(
-            underlying, direction, current_time, schwab_client, simulation_timestamp
-        )
-
-    def _calc_intrinsic(self, underlying, strike, option_type) -> Decimal:
-        """Delegate to pricing service."""
-        return self.pricing_service.calc_intrinsic(underlying, strike, option_type)
-
-    def is_using_live_data(self) -> bool:
-        """Delegate to pricing service."""
-        return self.pricing_service.is_using_live_data()
 
     # =========================================================================
     # Database Operations (delegated to TradeAlertProcessingService)
@@ -399,41 +359,6 @@ class TradeManager:
             ticker, include_live, account_name=account_name, today_start=today_start
         )
 
-    async def get_option_quote(
-        self,
-        underlying: Decimal,
-        strike: Decimal,
-        option_type: str,
-        current_time: time = None,
-        simulation_timestamp: datetime = None,
-    ) -> dict:
-        """
-        Get option quote for pricing.
-
-        Public wrapper around internal pricing service.
-
-        Args:
-            underlying: Underlying price
-            strike: Strike price
-            option_type: "call" or "put"
-            current_time: Time of day (defaults to market_close for historical)
-            simulation_timestamp: Historical timestamp for backtesting
-
-        Returns:
-            Dict with bid, ask, mid, intrinsic, time_value, etc.
-        """
-        if current_time is None:
-            current_time = self.market_close
-
-        quote = await self._get_option_quote(
-            underlying=underlying,
-            strike=strike,
-            option_type=option_type,
-            current_time=current_time,
-            simulation_timestamp=simulation_timestamp,
-        )
-        return quote.to_dict() if quote else None
-
     async def get_alert_confidence(self, alert_id: str) -> tuple | None:
         """
         Get existing confidence record for an alert.
@@ -459,6 +384,7 @@ class TradeManager:
         account_name: str = None,
         backtest_run_id: str = None,
         existing_alert_id: str = None,
+        position_config: dict = None,
     ) -> dict:
         """
         Process incoming trade alert and potentially open trade.
@@ -475,6 +401,8 @@ class TradeManager:
             account_name: Account to use (e.g., "Backtest" for backtesting)
             backtest_run_id: UUID of backtest run (for linking trades to runs)
             existing_alert_id: Use existing alert ID instead of storing new (for backtesting)
+            position_config: Position settings override (ticker, quantity, instrument_type).
+                            Used by backtester to pass the backtest profile's settings.
         """
         # Delegate alert processing to service
         result = await self.alert_service.process_trade_alert(
@@ -529,9 +457,8 @@ class TradeManager:
                     account_name=account_name,
                     approval_required=True,
                     historical_context=historical_context,
+                    position_config=position_config,
                 )
-                # Mark the alert as traded so it shows the pending status
-                await self.alert_repo.mark_alert_traded(result.alert_id)
                 return {
                     "action": "approval_required",
                     "trade_id": str(trade["id"]),
@@ -551,6 +478,7 @@ class TradeManager:
                     entry_price_mode="limit_spx",
                     confidence_id=result.confidence_id,
                     historical_context=historical_context,
+                    position_config=position_config,
                 )
                 return {
                     "action": "pending",
@@ -570,6 +498,7 @@ class TradeManager:
                 historical_context=historical_context,
                 account_name=account_name,
                 backtest_run_id=backtest_run_id,
+                position_config=position_config,
             )
             return {
                 "action": "opened",
@@ -591,17 +520,16 @@ class TradeManager:
         alert_id: UUID,
         alert: dict,
         limit_price: float,
-        entry_price_mode: str = "limit_spx",
         confidence_id: UUID = None,
         account_name: str = None,
         ticker: str = None,
-        target_mode: str = None,
-        spx_profit_target: float = None,
-        spx_stop_loss: float = None,
+        price_profit_target: float = None,
+        price_stop_loss: float = None,
         breakeven_mode: str = None,
-        spx_breakeven_price: float = None,
+        price_breakeven: float = None,
         approval_required: bool = False,
         historical_context: HistoricalTimeContext = None,
+        position_config: dict = None,
     ) -> dict:
         """
         Create a pending limit order that will open when limit price is reached.
@@ -609,15 +537,23 @@ class TradeManager:
         Args:
             alert_id: Alert UUID
             alert: Alert data dict
-            limit_price: SPX or option price to wait for
-            entry_price_mode: 'limit_spx' or 'limit_option'
+            limit_price: Price to wait for
             confidence_id: UUID of confidence record
             account_name: Account to use
             ticker: Ticker symbol
-            target_mode, spx_profit_target, etc: Trade parameters (same as open_trade)
+            price_profit_target, price_stop_loss, etc: Trade parameters
             historical_context: HistoricalTimeContext for backtesting/simulation.
                                When provided, context.current_time is used for opened_at.
+            position_config: Position settings override (ticker, quantity).
+                            Used by backtester to pass the backtest profile's settings.
         """
+        # Get position config from profile or use provided override
+        if position_config is None:
+            position_config = {"ticker": "SPX", "quantity": 1}
+            config_service = get_profile_config_service()
+            if config_service:
+                position_config = await config_service.get_position_settings()
+
         # Determine account
         # Special case: "Backtest" is a virtual account for simulation/backtesting
         is_backtest = account_name == "Backtest"
@@ -632,18 +568,14 @@ class TradeManager:
             if not account:
                 raise ValueError(f"Unknown account: {account_name}")
 
-        ticker = ticker or alert.get("ticker") or (account.default_ticker if account else "SPX")
+        ticker = self._resolve_ticker(ticker, position_config, account, alert)
+        trade_quantity = position_config.get("quantity", 1)
         direction = alert.get("direction", "bullish")
-        option_type = "call" if direction == "bullish" else "put"
-
-        # Determine target_mode (default to option_pct)
-        if target_mode is None:
-            target_mode = "option_pct"
 
         # Determine breakeven_mode from config
         if breakeven_mode is None:
             be_config = self.config.get("breakeven", {})
-            breakeven_mode = be_config.get("mode", "option_pct")
+            breakeven_mode = be_config.get("mode", "price_pct")
 
         # Extract timestamp from historical context if provided (for backtesting)
         simulation_timestamp = historical_context.current_time if historical_context else None
@@ -651,28 +583,26 @@ class TradeManager:
         # Create pending trade via repository
         trade = await self.trade_repo.create_pending_trade(
             {
-                "trade_alert_confidence_id": confidence_id,
+                "trade_alert_qualification_id": confidence_id,
                 "ticker": ticker,
                 "direction": direction,
-                "option_type": option_type,
                 "entry_price": Decimal(str(limit_price)),
-                "entry_price_mode": entry_price_mode,
                 "limit_price": Decimal(str(limit_price)),
                 "trading_account": account_name,
-                "target_mode": target_mode,
+                "quantity": trade_quantity,
                 "breakeven_mode": breakeven_mode,
-                "spx_profit_target": Decimal(str(spx_profit_target)) if spx_profit_target else None,
-                "spx_stop_loss": Decimal(str(spx_stop_loss)) if spx_stop_loss else None,
-                "spx_breakeven_price": Decimal(str(spx_breakeven_price))
-                if spx_breakeven_price
+                "price_profit_target": Decimal(str(price_profit_target))
+                if price_profit_target
                 else None,
+                "price_stop_loss": Decimal(str(price_stop_loss)) if price_stop_loss else None,
+                "price_breakeven": Decimal(str(price_breakeven)) if price_breakeven else None,
                 "approval_required": approval_required,
                 # For backtesting, use simulation_timestamp as opened_at
                 "opened_at": simulation_timestamp,
             }
         )
 
-        log_info(f"⏳ Created pending {direction} order for {ticker} at SPX ${limit_price}")
+        log_info(f"⏳ Created pending {direction} order for {ticker} at ${limit_price}")
 
         return trade
 
@@ -684,14 +614,14 @@ class TradeManager:
         qualification_tags: list = None,
         account_name: str = None,
         ticker: str = None,
-        # NEW PARAMETERS (for manual trades to override)
-        target_mode: str = None,
-        spx_profit_target: float = None,
-        spx_stop_loss: float = None,
+        # Parameters for manual trades to override
+        price_profit_target: float = None,
+        price_stop_loss: float = None,
         breakeven_mode: str = None,
-        spx_breakeven_price: float = None,
+        price_breakeven: float = None,
         historical_context: HistoricalTimeContext = None,
         backtest_run_id: str = None,
+        position_config: dict = None,
     ) -> dict:
         """
         Open a new trade (simulated or live).
@@ -703,103 +633,67 @@ class TradeManager:
             qualification_tags: List of qualification tag strings
             account_name: Account to use (uses active account if not specified)
             ticker: Ticker to trade (uses account default or alert ticker if not specified)
-            target_mode: "spx_price" or "option_pct" (overrides config default)
-            spx_profit_target: SPX profit target price (overrides config calculation)
-            spx_stop_loss: SPX stop loss price (overrides config calculation)
+            price_profit_target: Profit target price (overrides config calculation)
+            price_stop_loss: Stop loss price (overrides config calculation)
             historical_context: HistoricalTimeContext for backtesting/simulation.
                                When provided, context.current_time is the authority
                                for all timestamps (opened_at, etc.)
-            breakeven_mode: "spx_price" or "option_pct" (overrides config default)
-            spx_breakeven_price: SPX breakeven price (overrides config calculation)
+            breakeven_mode: "price_level" or "price_pct" (overrides config default)
+            price_breakeven: Breakeven price (overrides config calculation)
             backtest_run_id: UUID of the backtest run (for linking trades to runs)
+            position_config: Position settings override (ticker, quantity).
+                            Used by backtester to pass the backtest profile's settings.
         """
         # Extract timestamp from historical context if provided
         simulation_timestamp = historical_context.current_time if historical_context else None
+
+        # Get position config from profile or use provided override
+        if position_config is None:
+            position_config = {"ticker": "MES1", "quantity": 1, "instrument_type": "future"}
+            config_service = get_profile_config_service()
+            if config_service:
+                position_config = await config_service.get_position_settings()
+
         # Determine account (use active if not specified)
         # Special case: "Backtest" is a virtual account for simulation/backtesting
         is_backtest = account_name == "Backtest"
 
         if is_backtest:
             account = None
-            # Use provided ticker or default to SPX for backtest
-            ticker = ticker or alert.get("ticker") or "SPX"
-            schwab_client = None
         elif account_name is None:
             account = self.trading_config.get_active_account()
             account_name = account.name
-            ticker = ticker or alert.get("ticker") or account.default_ticker
-            schwab_client = self.schwab_clients.get(account_name)
         else:
             account = self.trading_config.get_account(account_name)
             if not account:
                 raise ValueError(f"Unknown account: {account_name}")
             if not account.enabled:
                 raise ValueError(f"Account disabled: {account_name}")
-            ticker = ticker or alert.get("ticker") or account.default_ticker
-            schwab_client = self.schwab_clients.get(account_name)
+
+        ticker = self._resolve_ticker(ticker, position_config, account, alert)
+
+        # Get quantity from position config
+        trade_quantity = position_config.get("quantity", 1)
 
         direction = alert.get("direction", "bullish")
         entry_price = Decimal(str(alert["price"]))
         tags = ",".join(qualification_tags) if qualification_tags else ""
-        current_time = self._current_time()
-
-        # Determine instrument type (option, future, stock)
-        instrument_type = get_instrument_type(ticker)
-        contract_multiplier = get_contract_multiplier(ticker)
-
-        # For options: get ATM quote with strike, Greeks, etc.
-        # For futures/stocks: no option quote needed
-        if instrument_type == "option":
-            # Get ATM quote (returns tuple now)
-            quote, option_symbol = await self._get_atm_quote(
-                entry_price, direction, current_time, schwab_client, simulation_timestamp
-            )
-            trade_direction = direction  # bullish or bearish (market direction)
-            option_type = "call" if direction == "bullish" else "put"
-        else:
-            # Futures/stocks: no option quote, use underlying price directly
-            quote = None
-            option_symbol = None
-            trade_direction = direction  # bullish or bearish (market direction)
-            option_type = None
 
         # Close opposite direction trades before opening new one
         open_trades = await self.get_open_trades(ticker)
 
-        if instrument_type == "option":
-            opposite_type = "put" if option_type == "call" else "call"
-            for trade in open_trades:
-                if trade.get("option_type") == opposite_type:
-                    trade_client = self.schwab_clients.get(trade.get("trading_account"))
-                    exit_quote = await self._get_option_quote(
-                        entry_price,
-                        trade["strike"],
-                        trade["option_type"],
-                        current_time,
-                        trade.get("option_symbol"),
-                        trade_client,
-                        simulation_timestamp,
-                    )
-                    await self.close_trade(
-                        trade["id"], entry_price, exit_quote, "direction_change", historical_context
-                    )
-                    log_info(
-                        f"Closed {opposite_type} trade due to direction change to {option_type}"
-                    )
-        else:
-            # For futures: close trades in opposite direction
-            opposite_direction = "bearish" if direction == "bullish" else "bullish"
-            for trade in open_trades:
-                if trade.get("direction") in (
-                    opposite_direction,
-                    "short" if direction == "bullish" else "long",
-                ):
-                    await self.close_trade(
-                        trade["id"], entry_price, None, "direction_change", historical_context
-                    )
-                    log_info(
-                        f"Closed {trade.get('direction')} trade due to direction change to {direction}"
-                    )
+        opposite_direction = "bearish" if direction == "bullish" else "bullish"
+        for trade in open_trades:
+            if trade.get("direction") in (
+                opposite_direction,
+                "short" if direction == "bullish" else "long",
+            ):
+                await self.close_trade(
+                    trade["id"], entry_price, "direction_change", historical_context
+                )
+                log_info(
+                    f"Closed {trade.get('direction')} trade due to direction change to {direction}"
+                )
 
         # Get management settings directly from config (set by ProfileConfigService)
         profit_target = self.config.get("profit_target_pct")
@@ -809,92 +703,45 @@ class TradeManager:
         profit_target_pct = Decimal(str(profit_target)) if profit_target is not None else None
         stop_loss_pct = Decimal(str(stop_loss))
 
-        # Determine target_mode (manual override or default to option_pct)
-        if target_mode is None:
-            target_mode = "option_pct"
-
-        # Determine breakeven mode (manual override or config default)
+        # Determine breakeven mode (manual override or default to price-based)
         if breakeven_mode is None:
             be_config = self.config.get("breakeven", {})
-            breakeven_mode = be_config.get("mode", "option_pct")
+            breakeven_mode = be_config.get("mode", "price_pct")
 
-        # Calculate SPX breakeven price if in spx_price mode and not manually provided
-        if breakeven_mode == "spx_price" and spx_breakeven_price is None:
+        # Calculate price-based stop loss if not manually provided
+        if price_stop_loss is None:
+            # Use point-based stop (default 30 points)
+            stop_points = self.config.get("stop_loss_points", 30)
+            if direction == "bullish":
+                price_stop_loss = float(entry_price) - stop_points
+            else:
+                price_stop_loss = float(entry_price) + stop_points
+
+        # Calculate price-based profit target if not manually provided
+        if price_profit_target is None:
+            # Use point-based target (default 50 points)
+            target_points = self.config.get("profit_target_points", 50)
+            if direction == "bullish":
+                price_profit_target = float(entry_price) + target_points
+            else:
+                price_profit_target = float(entry_price) - target_points
+
+        # Calculate breakeven price if enabled and not manually provided
+        if price_breakeven is None:
             be_config = self.config.get("breakeven", {})
             if be_config.get("enabled"):
                 trigger_offset = be_config.get("trigger_offset", 20)
                 if direction == "bullish":
-                    spx_breakeven_price = float(entry_price) + trigger_offset
+                    price_breakeven = float(entry_price) + trigger_offset
                 else:
-                    spx_breakeven_price = float(entry_price) - trigger_offset
+                    price_breakeven = float(entry_price) - trigger_offset
 
-        # Place real order if live trading is enabled
-        entry_order_id = None
-        live = False
-
-        # CRITICAL SAFETY CHECK: Demo/Backtest accounts NEVER place real orders
-        # Also: Futures cannot place orders (Schwab doesn't support)
-        if is_backtest:
-            can_place_orders = False
-        elif instrument_type == "future":
-            # Schwab doesn't support futures orders - always simulated
-            can_place_orders = False
-        elif account and account.is_demo():
-            if self.live_trading:
-                log_warning(
-                    f"⚠️ SAFETY: Demo account '{account_name}' blocked from placing real orders"
-                )
-            can_place_orders = False
-        else:
-            can_place_orders = self.live_trading and schwab_client and option_symbol
-
-        if can_place_orders:
-            try:
-                order_result = schwab_client.place_option_order(
-                    option_symbol=option_symbol, direction="BUY", quantity=1
-                )
-                entry_order_id = order_result.order_id
-                live = True
-                log_info(
-                    f"🔴 LIVE ORDER PLACED: {option_symbol} on {account_name}, Order ID: {entry_order_id}"
-                )
-            except Exception as e:
-                log_error(f"Failed to place live order: {e}")
-                log_info("Falling back to simulated trade")
-
-        # Determine price source: 'backtest' for simulation, 'live' if we have schwab_client, else 'simulated'
+        # Determine price source: 'backtest' for simulation, else 'simulated'
+        # Note: Live trading for futures/stocks not yet implemented
         if is_backtest:
             price_source = "backtest"
-        elif schwab_client and option_symbol:
-            price_source = "live"
         else:
             price_source = "simulated"
-
-        # For simulated/backtest OPTIONS trades, calculate IV and Gamma if missing
-        # Futures don't have Greeks
-        if (
-            instrument_type == "option"
-            and price_source in ("simulated", "backtest")
-            and quote
-            and (
-                not hasattr(quote, "iv")
-                or not hasattr(quote, "gamma")
-                or quote.iv is None
-                or quote.gamma is None
-            )
-        ):
-            from core.greeks_calculator import calculate_greeks_for_simulation
-
-            iv, gamma = calculate_greeks_for_simulation(
-                underlying_price=float(entry_price),
-                strike=float(quote.strike),
-                option_price=float(quote.price),
-                option_type=option_type,
-                minutes_to_expiry=150,  # Typical 2.5 hours for intraday entry
-            )
-            if iv is not None and gamma is not None:
-                quote.iv = iv
-                quote.gamma = gamma
 
         # Capture config snapshot for audit trail
         config_snapshot = {
@@ -911,76 +758,38 @@ class TradeManager:
 
         config_json = json.dumps(config_snapshot)
 
-        # Get exit_settings from direction-specific profile (long/short)
-        # Falls back to base profile if direction profile has no exit_settings
-        exit_settings_json = None
-        config_service = get_profile_config_service()
-        if config_service:
-            profile_exit_settings = config_service.get_exit_settings_for_direction(direction)
-            if profile_exit_settings:
-                from schemas.trading_profiles import ExitSettings
-
-                # Parse and resolve entry-relative conditions
-                exit_settings_obj = ExitSettings(**profile_exit_settings)
-                resolved_exit_settings = resolve_entry_relative_conditions(
-                    exit_settings_obj,
-                    float(entry_price),
-                    ticker,
-                )
-                exit_settings_json = resolved_exit_settings.model_dump(exclude_none=True)
-
         # Determine if this is a manual trade (no confidence_id means manually opened)
         is_manual = confidence_id is None
 
         # Build trade data dict
-        import json as json_module
-
         trade_data = {
             "ticker": ticker,
             "trading_account": account_name,
-            "direction": trade_direction,
+            "direction": direction,
             "entry_price": entry_price,
-            # Instrument type fields
-            "instrument_type": instrument_type,
-            "contract_multiplier": contract_multiplier,
-            "trade_alert_confidence_id": confidence_id,
+            "quantity": trade_quantity,
+            "trade_alert_qualification_id": confidence_id,
             "manual": is_manual,
-            # Option-specific fields (None for futures/stocks)
-            "option_type": option_type,
-            "strike": quote.strike if quote else None,
-            "entry_option_price": quote.price if quote else None,
-            "entry_delta": quote.delta if quote else None,
-            "entry_time_value": quote.extrinsic if quote else None,
-            "entry_iv": (quote.iv if hasattr(quote, "iv") else None) if quote else None,
-            "entry_gamma": (quote.gamma if hasattr(quote, "gamma") else None) if quote else None,
             "profit_target_pct": profit_target_pct,
             "stop_loss_pct": stop_loss_pct,
-            "management_mode": None,  # Deprecated - settings come from profile
-            "option_symbol": option_symbol,
-            "entry_order_id": entry_order_id,
-            "live": live,
+            "live": False,  # Live trading not yet implemented for futures/stocks
             "tags": tags,
             "price_source": price_source,
             "config_snapshot": config_json,
-            "target_mode": target_mode,
-            "spx_profit_target": Decimal(str(spx_profit_target))
-            if spx_profit_target is not None
+            "price_profit_target": Decimal(str(price_profit_target))
+            if price_profit_target is not None
             else None,
-            "spx_stop_loss": Decimal(str(spx_stop_loss)) if spx_stop_loss is not None else None,
+            "price_stop_loss": Decimal(str(price_stop_loss))
+            if price_stop_loss is not None
+            else None,
             "breakeven_mode": breakeven_mode,
-            "spx_breakeven_price": Decimal(str(spx_breakeven_price))
-            if spx_breakeven_price is not None
-            else None,
-            # Quote source metadata for transparency (None for futures)
-            "entry_quote_source": json_module.dumps(build_quote_source_metadata(quote))
-            if quote
+            "price_breakeven": Decimal(str(price_breakeven))
+            if price_breakeven is not None
             else None,
             # For backtesting, use simulation_timestamp as opened_at
             "opened_at": simulation_timestamp,
             # Link to backtest run (for persistent backtest history)
             "backtest_run_id": backtest_run_id,
-            # Condition-based exit settings (copied from profile at entry)
-            "exit_settings": exit_settings_json,
         }
 
         # Create trade via repository
@@ -991,27 +800,14 @@ class TradeManager:
         else:
             trade = await self.trade_repo.create_trade(trade_data)
 
-        # Mark the alert as having triggered a trade
-        if alert_id:
-            await self.alert_repo.mark_alert_traded(alert_id)
-
-        execution_mode = "LIVE" if live else "PAPER"
-
-        # Build log message based on instrument type
+        # Build log message
         target_str = f"{profit_target_pct}%" if profit_target_pct else "runner"
         stop_str = f"{stop_loss_pct}%"
 
-        if instrument_type == "option":
-            log_info(
-                f"[{execution_mode}] Opened trade: {option_type.upper()} {quote.strike} @ ${quote.price:.2f} "
-                f"(underlying: {entry_price}, target: {target_str}, stop: {stop_str})"
-            )
-        else:
-            # Futures/stocks: simpler log message
-            log_info(
-                f"[{execution_mode}] Opened {instrument_type} trade: {ticker} {direction} @ ${entry_price:.2f} "
-                f"(target: {target_str}, stop: {stop_str})"
-            )
+        log_info(
+            f"[PAPER] Opened trade: {ticker} {direction} @ ${entry_price:.2f} "
+            f"(target: {target_str}, stop: {stop_str})"
+        )
 
         return trade
 
@@ -1061,22 +857,25 @@ class TradeManager:
             closed_trade = await self.close_trade(
                 decision.trade_id,
                 decision.exit_underlying,
-                decision.exit_quote,
                 decision.reason,
+                historical_context,  # Pass through for backtest timestamp
             )
             closed.append(closed_trade)
 
-            # Broadcast trade update for UI (skip during backtesting)
-            if not historical_context:
-                from utils.broadcaster import broadcast_trade_update
+            # Publish trade closed event (subscriber handles WebSocket + positions snapshot)
+            from datetime import datetime
 
-                await broadcast_trade_update(closed_trade)
+            import pytz
 
-        # Broadcast position snapshot for real-time P&L updates (skip during backtesting)
-        if not historical_context:
-            from utils.broadcaster import broadcast_positions_snapshot
+            from events import TradeClosedEvent, get_event_bus
 
-            await broadcast_positions_snapshot(self.db, self)
+            trade_event = TradeClosedEvent(
+                trade=closed_trade,
+                exit_reason=decision.reason,
+                timestamp=datetime.now(pytz.UTC),
+                historical_context=historical_context,
+            )
+            await get_event_bus().publish("TradeClosedEvent", trade_event)
 
         return closed
 
@@ -1120,15 +919,15 @@ class TradeManager:
                 account_name=pending.get("trading_account"),
                 ticker=ticker,
                 target_mode=pending.get("target_mode"),
-                spx_profit_target=float(pending["spx_profit_target"])
-                if pending.get("spx_profit_target")
+                spx_profit_target=float(pending["price_profit_target"])
+                if pending.get("price_profit_target")
                 else None,
-                spx_stop_loss=float(pending["spx_stop_loss"])
-                if pending.get("spx_stop_loss")
+                spx_stop_loss=float(pending["price_stop_loss"])
+                if pending.get("price_stop_loss")
                 else None,
                 breakeven_mode=pending.get("breakeven_mode"),
-                spx_breakeven_price=float(pending["spx_breakeven_price"])
-                if pending.get("spx_breakeven_price")
+                spx_breakeven_price=float(pending["price_breakeven"])
+                if pending.get("price_breakeven")
                 else None,
             )
 
@@ -1153,19 +952,17 @@ class TradeManager:
     async def close_trade(
         self,
         trade_id: UUID,
-        exit_underlying: Decimal,
-        exit_quote: OptionQuote,
+        exit_price: Decimal,
         reason: str,
         historical_context: HistoricalTimeContext = None,
     ) -> dict:
-        """Close an open trade (simulated or live).
+        """Close an open trade.
 
-        Supports both options (SPX, SPY) and direct instruments (futures like MES1, MNQ1).
+        Supports futures (MES1, MNQ1) and stocks/ETFs (SPY, QQQ).
 
         Args:
             trade_id: Trade UUID to close
-            exit_underlying: Underlying price at exit
-            exit_quote: Option quote at exit (None for futures/stocks)
+            exit_price: Price at exit
             reason: Exit reason (target, stop_loss, direction_change, etc.)
             historical_context: HistoricalTimeContext for backtesting/simulation.
                                When provided, context.current_time is used for closed_at.
@@ -1178,61 +975,33 @@ class TradeManager:
             log_error(f"Cannot close trade: trade {trade_id} not found")
             raise ValueError(f"Trade {trade_id} not found")
 
-        instrument_type = trade.get("instrument_type", "option")
+        # Derive instrument type and contract multiplier from ticker
+        from utils.instruments import get_contract_multiplier, get_instrument_type
 
-        underlying_pnl = exit_underlying - trade["entry_price"]
+        ticker = trade.get("ticker", "MES1")
+        instrument_type = get_instrument_type(ticker)
+        contract_multiplier = get_contract_multiplier(ticker)
 
-        # Calculate P&L based on instrument type
-        if instrument_type == "option" and exit_quote:
-            # Options: P&L based on option price
-            option_pnl, option_pnl_pct, option_pnl_dollars = calculate_pnl(
-                trade["entry_option_price"], exit_quote.price, use_decimal=True
-            )
-            exit_option_price = exit_quote.price
+        underlying_pnl = exit_price - trade["entry_price"]
 
-            # For simulated trades, calculate IV and Gamma if missing
-            price_source = trade.get("price_source", "schwab")
-            if price_source == "simulated" and (
-                not hasattr(exit_quote, "iv")
-                or not hasattr(exit_quote, "gamma")
-                or exit_quote.iv is None
-                or exit_quote.gamma is None
-            ):
-                from core.greeks_calculator import calculate_greeks_for_simulation
+        # Calculate P&L based on underlying price change
+        entry_price = float(trade["entry_price"])
+        exit_price_float = float(exit_price)
+        direction = trade.get("direction", "bullish")
+        quantity = trade.get("quantity", 1)
 
-                iv, gamma = calculate_greeks_for_simulation(
-                    underlying_price=float(exit_underlying),
-                    strike=float(trade["strike"]),
-                    option_price=float(exit_quote.price),
-                    option_type=trade["option_type"],
-                    minutes_to_expiry=30,  # Assume minimal time remaining at exit
-                )
-                if iv is not None and gamma is not None:
-                    exit_quote.iv = iv
-                    exit_quote.gamma = gamma
+        # Calculate P&L based on direction
+        if direction in ("bullish", "long"):
+            raw_pnl = exit_price_float - entry_price
         else:
-            # Futures/stocks: P&L based on underlying price change
-            entry_price = float(trade["entry_price"])
-            exit_price = float(exit_underlying)
-            direction = trade.get("direction", "bullish")
-            contract_multiplier = trade.get("contract_multiplier", 1)
+            raw_pnl = entry_price - exit_price_float
 
-            # Calculate P&L based on direction
-            if direction in ("bullish", "long"):
-                raw_pnl = exit_price - entry_price
-            else:
-                raw_pnl = entry_price - exit_price
-
-            option_pnl_pct = Decimal(str((raw_pnl / entry_price) * 100))
-            option_pnl_dollars = Decimal(str(raw_pnl * contract_multiplier))
-            exit_option_price = None
-
-        # Get Schwab client for this trade's account
-        trade_client = self.schwab_clients.get(trade.get("trading_account"))
+        pnl_pct = Decimal(str((raw_pnl / entry_price) * 100))
+        pnl_dollars = Decimal(str(raw_pnl * contract_multiplier * quantity))
 
         # Update max drawdown if final P&L is worse than previous drawdown
         current_drawdown = float(trade.get("max_drawdown_pct") or 0)
-        final_pnl_pct = float(option_pnl_pct)
+        final_pnl_pct = float(pnl_pct)
 
         # If final P&L is negative and worse than current drawdown, update it
         if final_pnl_pct < current_drawdown:
@@ -1240,70 +1009,35 @@ class TradeManager:
         else:
             max_drawdown_pct = current_drawdown
 
-        # Place real exit order if this is a live OPTIONS trade
-        # (Futures don't have live orders via Schwab)
-        exit_order_id = None
-        if (
-            instrument_type == "option"
-            and trade.get("live")
-            and trade_client
-            and trade.get("option_symbol")
-        ):
-            try:
-                order_result = trade_client.place_option_order(
-                    option_symbol=trade["option_symbol"], direction="SELL", quantity=1
-                )
-                exit_order_id = order_result.order_id
-                log_info(
-                    f"🔴 LIVE EXIT ORDER PLACED: {trade['option_symbol']}, Order ID: {exit_order_id}"
-                )
-            except Exception as e:
-                log_error(f"Failed to place live exit order: {e}")
+        # Ensure peak P&L is at least equal to final P&L for profitable trades
+        # Peak might have been tracked during trade lifetime, but we ensure consistency
+        current_peak = float(trade.get("peak_pnl_pct") or 0)
+        if final_pnl_pct > current_peak:
+            peak_pnl_pct = final_pnl_pct
+        else:
+            peak_pnl_pct = current_peak
 
         # Close trade via repository
-        import json as json_module
-
         updated = await self.trade_repo.close_trade(
             trade_id,
             {
-                "exit_price": exit_underlying,
-                "exit_option_price": exit_option_price,
-                "exit_iv": (exit_quote.iv if hasattr(exit_quote, "iv") else None)
-                if exit_quote
-                else None,
-                "exit_gamma": (exit_quote.gamma if hasattr(exit_quote, "gamma") else None)
-                if exit_quote
-                else None,
+                "exit_price": exit_price,
                 "exit_reason": reason,
                 "underlying_pnl": underlying_pnl,
-                "option_pnl_pct": option_pnl_pct,
-                "option_pnl_dollars": option_pnl_dollars,
-                "exit_order_id": exit_order_id,
+                "pnl_pct": pnl_pct,
+                "pnl_dollars": pnl_dollars,
                 "max_drawdown_pct": Decimal(str(max_drawdown_pct)),
-                # Quote source metadata for transparency (None for futures)
-                "exit_quote_source": json_module.dumps(build_quote_source_metadata(exit_quote))
-                if exit_quote
-                else None,
+                "peak_pnl_pct": Decimal(str(peak_pnl_pct)),
                 # For backtesting, use simulation_timestamp as closed_at
                 "closed_at": simulation_timestamp,
             },
         )
 
-        # Log message based on instrument type
-        execution_mode = "LIVE" if trade.get("live") else "PAPER"
-
-        if instrument_type == "option" and exit_quote:
-            log_info(
-                f"[{execution_mode}] Closed trade ({reason}): {trade['option_type'].upper()} {trade['strike']} "
-                f"@ ${exit_quote.price:.2f} (P&L: {option_pnl_pct:+.1f}%, ${option_pnl_dollars:+.2f})",
-                "💰" if option_pnl_pct > 0 else "📉",
-            )
-        else:
-            log_info(
-                f"[{execution_mode}] Closed {instrument_type} trade ({reason}): {trade['ticker']} "
-                f"@ ${exit_underlying:.2f} (P&L: {option_pnl_pct:+.1f}%, ${option_pnl_dollars:+.2f})",
-                "💰" if option_pnl_pct > 0 else "📉",
-            )
+        log_info(
+            f"[PAPER] Closed {instrument_type} trade ({reason}): {trade['ticker']} "
+            f"@ ${exit_price:.2f} (P&L: {pnl_pct:+.1f}%, ${pnl_dollars:+.2f})",
+            "💰" if pnl_pct > 0 else "📉",
+        )
 
         return dict(updated)
 
@@ -1311,51 +1045,39 @@ class TradeManager:
         self, current_price: float, simulation_timestamp: datetime = None
     ) -> list:
         """
-        Close all open trades at end of day using settlement.
+        Close all open trades at end of day.
 
         Args:
-            current_price: Settlement price
+            current_price: Settlement price (SPX or reference price)
             simulation_timestamp: Timestamp for historical simulation (if in simulation mode)
         """
-        current_price = Decimal(str(current_price))
-        expiry_time = self.market_close
         closed_trades = []
 
         open_trades = await self.trade_repo.get_all_open_trades()
 
         for trade in open_trades:
-            instrument_type = trade.get("instrument_type", "option")
-
-            if instrument_type == "future":
-                # Futures: close using current ticker price, no option quote needed
-                ticker = trade.get("ticker", "MES1")
-                ticker_price = (
-                    self.price_provider.get_price(ticker) if self.price_provider else None
-                )
-                if ticker_price:
-                    exit_underlying = Decimal(str(ticker_price))
-                else:
-                    exit_underlying = current_price  # Fallback to SPX price
-                exit_quote = None
+            # Get ticker-specific price if available
+            ticker = trade.get("ticker", "MES1")
+            ticker_price = (
+                await self.price_provider.get_price(ticker) if self.price_provider else None
+            )
+            if ticker_price:
+                exit_price = Decimal(str(ticker_price))
             else:
-                # Options: get settlement quote
-                trade_client = self.schwab_clients.get(trade.get("trading_account"))
-                exit_quote = await self._get_option_quote(
-                    underlying=current_price,
-                    strike=trade["strike"],
-                    option_type=trade["option_type"],
-                    current_time=expiry_time,
-                    option_symbol=trade.get("option_symbol"),
-                    schwab_client=trade_client,
-                    simulation_timestamp=simulation_timestamp,
-                )
-                exit_underlying = current_price
+                exit_price = Decimal(str(current_price))  # Fallback to provided price
 
-            result = await self.close_trade(trade["id"], exit_underlying, exit_quote, "settlement")
+            # Create historical context if simulation_timestamp provided
+            historical_context = None
+            if simulation_timestamp:
+                historical_context = HistoricalTimeContext(current_time=simulation_timestamp)
+
+            result = await self.close_trade(
+                trade["id"], exit_price, "settlement", historical_context
+            )
             closed_trades.append(result)
 
         if closed_trades:
-            log_info(f"Settlement: Closed {len(closed_trades)} positions at intrinsic value")
+            log_info(f"Settlement: Closed {len(closed_trades)} positions")
 
         return closed_trades
 
@@ -1363,87 +1085,93 @@ class TradeManager:
         self, current_price: float, simulation_timestamp: datetime = None
     ) -> list:
         """
-        Close positions near expiry that aren't sufficiently ITM.
+        Close positions near end of day.
+
+        Note: This was originally for options ITM checking. For futures/stocks,
+        this now just returns an empty list as the concept doesn't apply.
 
         Args:
-            current_price: Current underlying price
-            simulation_timestamp: Timestamp for historical simulation (if in simulation mode)
+            current_price: Current underlying price (unused)
+            simulation_timestamp: Timestamp for historical simulation (unused)
         """
-        risk_config = self.config.get("eod_risk_close", {})
-        if not risk_config.get("enabled", False):
-            return []
-
-        minutes_before = risk_config.get("minutes_before_close", 1)
-        risk_time = (
-            datetime.combine(date.today(), self.market_close) - timedelta(minutes=minutes_before)
-        ).time()
-
-        current = self._current_time()
-        if current < risk_time:
-            return []
-
-        current_price_dec = Decimal(str(current_price))
-        min_itm = Decimal(str(risk_config.get("min_itm_points", 5.0)))
-        closed = []
-
-        open_trades = await self.get_open_trades()
-
-        for trade in open_trades:
-            # Skip non-options (futures don't have strikes/ITM concept)
-            if trade.get("instrument_type") != "option":
-                continue
-
-            strike = trade["strike"]
-            option_type = trade["option_type"]
-
-            if option_type == "call":
-                itm_amount = current_price_dec - strike
-            else:
-                itm_amount = strike - current_price_dec
-
-            if itm_amount < min_itm:
-                trade_client = self.schwab_clients.get(trade.get("trading_account"))
-                exit_quote = await self._get_option_quote(
-                    current_price_dec,
-                    strike,
-                    option_type,
-                    current,
-                    trade.get("option_symbol"),
-                    trade_client,
-                    simulation_timestamp,
-                )
-
-                result = await self.close_trade(
-                    trade["id"], current_price_dec, exit_quote, "eod_risk"
-                )
-                closed.append(result)
-                log_info(
-                    f"Closed {option_type} {strike} for EOD risk management "
-                    f"({itm_amount:.1f} pts ITM, need {min_itm})"
-                )
-
-        return closed
+        # EOD risk close was for options ITM checking - not applicable to futures/stocks
+        return []
 
     # =========================================================================
-    # Reporting (delegated to ReportingService)
     # =========================================================================
-
-    async def generate_daily_report(self, report_date: date = None) -> dict:
-        """Delegate to reporting service."""
-        return await self.reporting_service.generate_daily_report(report_date)
-
+    # TTS Formatting
     # =========================================================================
-    # TTS Formatting (delegated to ReportingService)
-    # =========================================================================
-
-    def format_report_for_tts(self, report: dict) -> str:
-        """Delegate to reporting service."""
-        return self.reporting_service.format_report_for_tts(report)
 
     async def format_trade_open_for_tts(self, trade: dict) -> str:
-        """Delegate to reporting service."""
-        return await self.reporting_service.format_trade_open_for_tts(trade)
+        """
+        Format trade open for TTS announcement.
+
+        Args:
+            trade: Trade dict with keys: ticker, direction, entry_price,
+                   trade_alert_qualification_id
+
+        Returns:
+            TTS-friendly string
+        """
+        # Fetch confidence if this trade has a trade_alert_qualification_id
+        confidence_text = ""
+        if trade.get("trade_alert_qualification_id"):
+            confidence_row = await self.db.fetchrow(
+                """
+                SELECT qualified_score FROM trade_alert_qualifications WHERE id = $1
+            """,
+                trade["trade_alert_qualification_id"],
+            )
+            if confidence_row:
+                confidence_text = f"Confidence {confidence_row['qualified_score']}. "
+
+        ticker = trade.get("ticker", "futures")
+        direction = trade.get("direction", "")
+        entry_price = trade.get("entry_price", 0)
+        return f"Opened {ticker} {direction} at {entry_price:.2f}. {confidence_text}"
 
     def format_trade_close_for_tts(self, trade: dict) -> str:
-        """Delegate to reporting service."""
-        return self.reporting_service.format_trade_close_for_tts(trade)
+        """
+        Format trade close for TTS announcement.
+
+        Args:
+            trade: Trade dict with keys: ticker, direction, exit_reason,
+                   pnl_pct, pnl_dollars
+
+        Returns:
+            TTS-friendly string
+        """
+        pnl_word = "profit" if trade["pnl_dollars"] >= 0 else "loss"
+
+        reason_map = {
+            "target": "target hit",
+            "stop_loss": "stop loss",
+            "breakeven": "break even stop",
+            "trailing_stop": "trailing stop",
+            "eod_close": "end of day",
+            "settlement": "settlement",
+            "direction_change": "direction change",
+            "manual": "manually closed",
+            "price_target": "price target hit",
+            "price_stop": "price stop loss",
+            "price_breakeven": "price break even stop",
+            # EMA exit reasons (dynamically generated as lost_5m{period}ema)
+            "lost_5m8ema": "lost the 5 minute 8 E M A",
+            "lost_5m21ema": "lost the 5 minute 21 E M A",
+            "lost_ema": "lost the E M A",
+        }
+        reason_text = reason_map.get(trade["exit_reason"], trade["exit_reason"])
+
+        # Fallback for any EMA exit reason not in map (e.g., lost_5m13ema)
+        if reason_text == trade["exit_reason"] and trade["exit_reason"].startswith("lost_"):
+            if "ema" in trade["exit_reason"].lower():
+                reason_text = "lost the 5 minute E M A"
+
+        ticker = trade.get("ticker", "futures")
+        direction = trade.get("direction", "")
+        return (
+            f"Closed {ticker} {direction}. "
+            f"{reason_text}. "
+            f"{abs(trade['pnl_pct']):.0f} percent {pnl_word}. "
+            f"{abs(trade['pnl_dollars']):.0f} dollars."
+        )

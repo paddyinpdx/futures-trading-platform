@@ -11,22 +11,28 @@ SET search_path TO public;
 BEGIN;
 
 -- Trade Alerts
-INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message, icons, traded) VALUES
-  ('6efc264f-ab1a-438f-b409-f5fef17b28d6', '2026-01-09T18:35:01.616034+00:00', 'SPX', 'REV', 'bullish', 6967.98, 'REV|SPX|bullish|Pinbar (95%)|6967.98', '🟢', TRUE),
-  ('0207b78f-3531-401e-bae4-bd868885d751', '2026-01-09T15:50:01.418252+00:00', 'SPX', 'REV', 'bearish', 6940.84, 'REV|SPX|bearish|Multi-Candle Reversal (100%)|6940.84', '🔴', TRUE),
-  ('bc8b7d78-37e6-4a8a-b3f4-fc3941e90c80', '2026-01-08T19:25:00.849647+00:00', 'SPX', 'REV', 'bullish', 6915.31, 'REV|SPX|bullish|Pinbar (87%)|6915.31', '🟢', TRUE);
+INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message, icons) VALUES
+  ('6efc264f-ab1a-438f-b409-f5fef17b28d6', '2026-01-09T18:35:01.616034+00:00', 'SPX', 'REV', 'bullish', 6967.98, 'REV|SPX|bullish|Pinbar (95%)|6967.98', '🟢'),
+  ('0207b78f-3531-401e-bae4-bd868885d751', '2026-01-09T15:50:01.418252+00:00', 'SPX', 'REV', 'bearish', 6940.84, 'REV|SPX|bearish|Multi-Candle Reversal (100%)|6940.84', '🔴'),
+  ('bc8b7d78-37e6-4a8a-b3f4-fc3941e90c80', '2026-01-08T19:25:00.849647+00:00', 'SPX', 'REV', 'bullish', 6915.31, 'REV|SPX|bullish|Pinbar (87%)|6915.31', '🟢');
 
 -- Trade Alert Confidences
-INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score, qualification_details, qualification_trace, created_at) VALUES
+INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details, qualification_trace, created_at) VALUES
   ('b587efbe-7add-404f-aea8-19f52cd87f1c', '0207b78f-3531-401e-bae4-bd868885d751', 100, 85, '{"tags": ["conditions:weak:3.0:-15"], "action": "trade", "skip_reason": null, "stop_loss_pct": 30.0, "nearest_support": null, "confluence_count": 1, "directional_bias": null, "profit_target_pct": 50.0, "nearest_resistance": null}', '{"steps": [{"check": "Level Context", "effect": "No effect (1 levels nearby)", "against": "SPX:5m21EMA", "reported_at": "2026-01-09T15:50:01.410069+00:00", "score_after": 100}, {"check": "Support Proximity", "effect": "N/A (no support levels)", "against": null, "reported_at": null, "score_after": 100}, {"check": "Resistance Proximity", "effect": "N/A (no resistance levels)", "against": null, "reported_at": null, "score_after": 100}, {"check": "Volatility Check", "effect": "Pass (92%ile)", "against": "MES1:volatility", "reported_at": null, "score_after": 100}, {"check": "Momentum Check", "effect": "Pass (BearAccel)", "against": "MES1:BearAccel", "reported_at": null, "score_after": 100}, {"check": "Weak Conditions", "effect": "-15 (opinion 3.0)", "against": "MES1:opinion", "reported_at": null, "score_after": 85}, {"check": "Overextension", "effect": "Normal (0.3\u03c3)", "against": "MES1:overextension", "reported_at": null, "score_after": 85}, {"check": "Trend Deceleration", "effect": "N/A (BearAccel)", "against": "MES1:BearAccel", "reported_at": null, "score_after": 85}, {"check": "FVG Zone", "effect": "N/A (no active zones)", "against": null, "reported_at": null, "score_after": 85}, {"check": "Session Time (07:50 PT)", "effect": "Normal session (1.0x)", "against": "time:session", "reported_at": "2026-01-09T07:50:01.418252-08:00", "score_after": 85}], "result": {"action": "trade", "change": "-15", "final_confidence": 85}, "signal": {"direction": "bearish", "original_confidence": 100}}', '2026-01-10T05:34:48.876973+00:00'),
   ('ad7f8381-527f-4997-90da-5e4d45ff3f4d', '6efc264f-ab1a-438f-b409-f5fef17b28d6', 95, 81, '{"tags": ["level_context:+1:1_levels", "conditions:weak:1.2:-15"], "action": "trade", "skip_reason": null, "stop_loss_pct": 30.0, "nearest_support": null, "confluence_count": 1, "directional_bias": null, "profit_target_pct": 50.0, "nearest_resistance": null}', '{"steps": [{"check": "Level Context", "effect": "+1 (1 supportive levels)", "against": "SPX:5m8EMA", "reported_at": "2026-01-09T18:35:01.215308+00:00", "score_after": 96}, {"check": "Support Proximity", "effect": "N/A (no support levels)", "against": null, "reported_at": null, "score_after": 96}, {"check": "Resistance Proximity", "effect": "N/A (no resistance levels)", "against": null, "reported_at": null, "score_after": 96}, {"check": "Volatility Check", "effect": "Pass (47%ile)", "against": "MES1:volatility", "reported_at": null, "score_after": 96}, {"check": "Momentum Check", "effect": "Pass (BullAccel)", "against": "MES1:BullAccel", "reported_at": null, "score_after": 96}, {"check": "Weak Conditions", "effect": "-15 (opinion 1.2)", "against": "MES1:opinion", "reported_at": null, "score_after": 81}, {"check": "Overextension", "effect": "Normal (0.3\u03c3)", "against": "MES1:overextension", "reported_at": null, "score_after": 81}, {"check": "Trend Deceleration", "effect": "N/A (BullAccel)", "against": "MES1:BullAccel", "reported_at": null, "score_after": 81}, {"check": "FVG Zone", "effect": "N/A (no active zones)", "against": null, "reported_at": null, "score_after": 81}, {"check": "Session Time (10:35 PT)", "effect": "Normal session (1.0x)", "against": "time:session", "reported_at": "2026-01-09T10:35:01.616034-08:00", "score_after": 81}], "result": {"action": "trade", "change": "-14", "final_confidence": 81}, "signal": {"direction": "bullish", "original_confidence": 95}}', '2026-01-10T05:34:48.932126+00:00'),
   ('fdf57cb8-c0b0-47a6-b155-f5ffaaab86d8', 'bc8b7d78-37e6-4a8a-b3f4-fc3941e90c80', 87, 100, '{"tags": ["level_price:SPX@6921.38", "level_context:+3:3_levels", "momentum:decel:BearDecel:+10"], "action": "trade", "skip_reason": null, "stop_loss_pct": 30.0, "nearest_support": null, "confluence_count": 3, "directional_bias": null, "profit_target_pct": 50.0, "nearest_resistance": null}', '{"steps": [{"check": "Level Context", "effect": "+3 (3 supportive levels)", "against": "SPX:5m21EMA", "reported_at": "2026-01-08T19:20:04.684001+00:00", "score_after": 90}, {"check": "Support Proximity", "effect": "N/A (no support levels)", "against": null, "reported_at": null, "score_after": 90}, {"check": "Resistance Proximity", "effect": "N/A (no resistance levels)", "against": null, "reported_at": null, "score_after": 90}, {"check": "Volatility Check", "effect": "Pass (58%ile)", "against": "MES1:volatility", "reported_at": null, "score_after": 90}, {"check": "Momentum Check", "effect": "Pass (BearDecel)", "against": "MES1:BearDecel", "reported_at": null, "score_after": 90}, {"check": "Opinion Score", "effect": "Neutral (5.0)", "against": "MES1:opinion", "reported_at": null, "score_after": 90}, {"check": "Overextension", "effect": "Normal (0.4\u03c3)", "against": "MES1:overextension", "reported_at": null, "score_after": 90}, {"check": "Trend Deceleration", "effect": "+10 (BearDecel)", "against": "MES1:BearDecel", "reported_at": null, "score_after": 100}, {"check": "FVG Zone", "effect": "N/A (no active zones)", "against": null, "reported_at": null, "score_after": 100}, {"check": "Session Time (11:25 PT)", "effect": "Normal session (1.0x)", "against": "time:session", "reported_at": "2026-01-08T11:25:00.849647-08:00", "score_after": 100}], "result": {"action": "trade", "change": "+13", "final_confidence": 100}, "signal": {"direction": "bullish", "original_confidence": 87}}', '2026-01-09T01:50:53.581363+00:00');
 
 -- Trades
-INSERT INTO trades (id, opened_at, ticker, direction, entry_price, option_type, strike, entry_option_price, entry_delta, entry_time_value, profit_target_pct, stop_loss_pct, closed_at, exit_price, exit_option_price, exit_reason, underlying_pnl, option_pnl_pct, option_pnl_dollars, status, breakeven_triggered, max_drawdown_pct, tags, peak_pnl_pct, management_mode, option_symbol, entry_order_id, exit_order_id, live, price_source, trading_account, config_snapshot, entry_iv, entry_gamma, exit_iv, exit_gamma, target_mode, spx_profit_target, spx_stop_loss, breakeven_mode, spx_breakeven_price, trade_alert_confidence_id, manual, entry_price_mode, limit_price, stop_loss_option_price, profit_target_option_price, entry_quote_source, exit_quote_source, ema_reclaimed, ema_reclaim_start, instrument_type, contract_multiplier, backtest_run_id, approval_required, exit_settings) VALUES
-  ('f0bddc53-1614-4f87-8deb-156b0fca5315', '2026-01-09T18:35:01.616034+00:00', 'SPX', 'bullish', 6967.98, 'call', 6970.00, 3.85, 0.437, 3.85, NULL, 30.00, '2026-01-10T05:34:49.052883+00:00', 6972.04, 3.40, 'breakeven', 4.06, -11.69, -45.00, 'closed', TRUE, -11.69, 'level_context:+1:1_levels,conditions:weak:1.2:-15', 124.68, NULL, NULL, NULL, NULL, FALSE, 'backtest', 'TestAccount', '{"trailing": {"enabled": false, "trail_pct": 15.0, "trigger_pct": 30.0}, "breakeven": {"enabled": true, "lock_pct": 5.0, "trigger_pct": 35.0}, "stop_loss_pct": 30.0, "eod_risk_close": {"enabled": true, "min_itm_points": 5.0, "minutes_before_close": 1}, "max_open_trades": 3, "profit_target_pct": null, "exit_on_loss_of_ema": {"ema": 8, "reclaim_minutes": 10}}', 10.021, 0.03200, 8.136, 0.07800, 'option_pct', NULL, NULL, 'option_pct', NULL, 'ad7f8381-527f-4997-90da-5e4d45ff3f4d', FALSE, 'market', NULL, NULL, NULL, '{"iv_source": "stored", "price_source": "db", "greeks_source": "stored", "fallback_chain": [{"source": "db", "status": "success"}], "price_source_timestamp": "2026-01-09T18:35:03.399332+00:00"}', '{"iv_source": "stored", "price_source": "db", "greeks_source": "stored", "fallback_chain": [{"source": "db", "status": "success"}], "price_source_timestamp": "2026-01-09T20:50:47.829602+00:00"}', FALSE, NULL, 'option', 100, NULL, FALSE, NULL),
-  ('89e06d44-94c3-422c-807b-6299f514e8bd', '2026-01-09T15:50:01.418252+00:00', 'SPX', 'bearish', 6940.84, 'put', 6940.00, 10.95, -0.499, 10.95, NULL, 30.00, '2026-01-10T05:34:48.893590+00:00', 6945.74, 7.15, 'stop_loss', 4.90, -34.70, -380.00, 'closed', FALSE, -34.70, 'conditions:weak:3.0:-15', 1.37, NULL, NULL, NULL, NULL, FALSE, 'backtest', 'TestAccount', '{"trailing": {"enabled": false, "trail_pct": 15.0, "trigger_pct": 30.0}, "breakeven": {"enabled": true, "lock_pct": 5.0, "trigger_pct": 35.0}, "stop_loss_pct": 30.0, "eod_risk_close": {"enabled": true, "min_itm_points": 5.0, "minutes_before_close": 1}, "max_open_trades": 3, "profit_target_pct": null, "exit_on_loss_of_ema": {"ema": 8, "reclaim_minutes": 10}}', 16.057, 0.01400, 14.879, 0.01500, 'option_pct', NULL, NULL, 'option_pct', NULL, 'b587efbe-7add-404f-aea8-19f52cd87f1c', FALSE, 'market', NULL, NULL, NULL, '{"iv_source": "stored", "price_source": "db", "greeks_source": "stored", "fallback_chain": [{"source": "db", "status": "success"}], "price_source_timestamp": "2026-01-09T15:49:47.413104+00:00"}', '{"iv_source": "stored", "price_source": "db", "greeks_source": "stored", "fallback_chain": [{"source": "db", "status": "success"}], "price_source_timestamp": "2026-01-09T16:00:29.866454+00:00"}', FALSE, '2026-01-10T05:34:48.881851+00:00', 'option', 100, NULL, FALSE, NULL),
-  ('e8b643fd-310f-4633-a511-09a50c8169a8', '2026-01-09T01:50:53.582126+00:00', 'SPX', 'bullish', 6915.31, 'call', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'pending', FALSE, 0.00, '', 0.00, NULL, NULL, NULL, NULL, FALSE, 'live', 'TestAccount', NULL, NULL, NULL, NULL, NULL, 'option_pct', NULL, NULL, 'option_pct', NULL, 'fdf57cb8-c0b0-47a6-b155-f5ffaaab86d8', FALSE, 'limit_spx', 6915.31, NULL, NULL, NULL, NULL, FALSE, NULL, 'option', 100, NULL, TRUE, NULL);
+-- Note: Schema simplified - direction uses long/short, instrument_type/contract_multiplier derived from ticker
+-- P&L calculated as: (exit - entry) * multiplier * quantity * direction_sign
+-- MES1 multiplier = $5/point
+INSERT INTO trades (id, opened_at, ticker, direction, entry_price, profit_target_pct, stop_loss_pct, closed_at, exit_price, exit_reason, pnl_pct, pnl_dollars, status, breakeven_triggered, max_drawdown_pct, tags, peak_pnl_pct, entry_order_id, live, price_source, trading_account, config_snapshot, price_profit_target, price_stop_loss, breakeven_mode, price_breakeven, trade_alert_qualification_id, manual, limit_price, ema_reclaimed, ema_reclaim_start, backtest_run_id, approval_required, quantity) VALUES
+  -- Trade 1: LONG from 6967.98 to 6972.04 (+4.06 pts) = +$20.30 profit (breakeven exit)
+  ('f0bddc53-1614-4f87-8deb-156b0fca5315', '2026-01-09T18:35:01.616034+00:00', 'MES1', 'long', 6967.98, NULL, 30.00, '2026-01-10T05:34:49.052883+00:00', 6972.04, 'breakeven', 0.06, 20.30, 'closed', TRUE, 0.00, 'level_context:+1:1_levels,conditions:weak:1.2:-15', 0.10, NULL, FALSE, 'backtest', 'TestAccount', '{"trailing": {"enabled": false, "trail_pct": 15.0, "trigger_pct": 30.0}, "breakeven": {"enabled": true, "lock_pct": 5.0, "trigger_pct": 35.0}, "stop_loss_pct": 30.0, "max_open_trades": 3, "profit_target_pct": null, "exit_on_loss_of_ema": {"ema": 8, "reclaim_minutes": 10}}', NULL, NULL, 'price_pct', NULL, 'ad7f8381-527f-4997-90da-5e4d45ff3f4d', FALSE, NULL, FALSE, NULL, NULL, FALSE, 1),
+  -- Trade 2: SHORT from 6940.84 to 6945.74 (+4.90 pts = loss for short) = -$24.50 loss (stop loss exit)
+  ('89e06d44-94c3-422c-807b-6299f514e8bd', '2026-01-09T15:50:01.418252+00:00', 'MES1', 'short', 6940.84, NULL, 30.00, '2026-01-10T05:34:48.893590+00:00', 6945.74, 'stop_loss', -0.07, -24.50, 'closed', FALSE, -0.07, 'conditions:weak:3.0:-15', 0.02, NULL, FALSE, 'backtest', 'TestAccount', '{"trailing": {"enabled": false, "trail_pct": 15.0, "trigger_pct": 30.0}, "breakeven": {"enabled": true, "lock_pct": 5.0, "trigger_pct": 35.0}, "stop_loss_pct": 30.0, "max_open_trades": 3, "profit_target_pct": null, "exit_on_loss_of_ema": {"ema": 8, "reclaim_minutes": 10}}', NULL, NULL, 'price_pct', NULL, 'b587efbe-7add-404f-aea8-19f52cd87f1c', FALSE, NULL, FALSE, '2026-01-10T05:34:48.881851+00:00', NULL, FALSE, 1),
+  -- Trade 3: Pending LONG order (no P&L yet)
+  ('e8b643fd-310f-4633-a511-09a50c8169a8', '2026-01-09T01:50:53.582126+00:00', 'MES1', 'long', 6915.31, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'pending', FALSE, 0.00, '', 0.00, NULL, FALSE, 'live', 'TestAccount', NULL, NULL, NULL, 'price_level', NULL, 'fdf57cb8-c0b0-47a6-b155-f5ffaaab86d8', FALSE, 6915.31, FALSE, NULL, NULL, TRUE, 1);
 
 -- Market Conditions
 INSERT INTO market_conditions (id, ticker, created_at, opinion_score, overextension, momentum_state, volatility_percentile, price_deviation, volume_surge, price_structure, time_multiplier, session_progress, source) VALUES
@@ -74,6 +80,170 @@ INSERT INTO level_alerts (id, created_at, ticker, source, level_name, level_pric
   ('23e804ce-6dbb-40aa-ad38-1dbc7d14e913', '2026-01-12T15:24:30.501102+00:00', 'MNQ1', 'KDL', 'settlement', 0.00, 0.00, 0.00, 'near', 'MNQ1! approaching Settlement', '📍📏');
 
 
+-- MES1 Prices for backtest tests (2025-01-15 and 2025-01-16)
+-- Price data extracted from production and backdated for test fixtures
+INSERT INTO prices (ticker, price, source, created_at) VALUES
+  -- 2025-01-15 market hours (UTC times cover 14:30-21:00 = 9:30am-4pm ET)
+  ('MES1', 5998.25, 'SCHWAB', '2025-01-15 14:30:00+00'),
+  ('MES1', 6001.25, 'SCHWAB', '2025-01-15 14:35:00+00'),
+  ('MES1', 6001.75, 'SCHWAB', '2025-01-15 14:40:00+00'),
+  ('MES1', 6000.50, 'SCHWAB', '2025-01-15 14:45:00+00'),
+  ('MES1', 6003.50, 'SCHWAB', '2025-01-15 14:50:00+00'),
+  ('MES1', 6007.00, 'SCHWAB', '2025-01-15 14:55:00+00'),
+  ('MES1', 6008.50, 'SCHWAB', '2025-01-15 15:00:00+00'),
+  ('MES1', 6006.25, 'SCHWAB', '2025-01-15 15:05:00+00'),
+  ('MES1', 6005.75, 'SCHWAB', '2025-01-15 15:10:00+00'),
+  ('MES1', 6005.50, 'SCHWAB', '2025-01-15 15:15:00+00'),
+  ('MES1', 6005.25, 'SCHWAB', '2025-01-15 15:20:00+00'),
+  ('MES1', 6002.75, 'SCHWAB', '2025-01-15 15:25:00+00'),
+  ('MES1', 5998.50, 'SCHWAB', '2025-01-15 15:30:00+00'),
+  ('MES1', 5999.75, 'SCHWAB', '2025-01-15 15:35:00+00'),
+  ('MES1', 6002.50, 'SCHWAB', '2025-01-15 15:40:00+00'),
+  ('MES1', 6002.50, 'SCHWAB', '2025-01-15 15:45:00+00'),
+  ('MES1', 6003.00, 'SCHWAB', '2025-01-15 15:50:00+00'),
+  ('MES1', 6006.75, 'SCHWAB', '2025-01-15 15:55:00+00'),
+  ('MES1', 6001.75, 'SCHWAB', '2025-01-15 16:00:00+00'),
+  ('MES1', 6009.50, 'SCHWAB', '2025-01-15 16:05:00+00'),
+  ('MES1', 6009.00, 'SCHWAB', '2025-01-15 16:10:00+00'),
+  ('MES1', 6001.00, 'SCHWAB', '2025-01-15 16:15:00+00'),
+  ('MES1', 5995.00, 'SCHWAB', '2025-01-15 16:20:00+00'),
+  ('MES1', 5996.50, 'SCHWAB', '2025-01-15 16:25:00+00'),
+  ('MES1', 6006.50, 'SCHWAB', '2025-01-15 16:30:00+00'),
+  ('MES1', 6011.00, 'SCHWAB', '2025-01-15 16:35:00+00'),
+  ('MES1', 6009.00, 'SCHWAB', '2025-01-15 16:40:00+00'),
+  ('MES1', 6007.75, 'SCHWAB', '2025-01-15 16:45:00+00'),
+  ('MES1', 6011.50, 'SCHWAB', '2025-01-15 16:50:00+00'),
+  ('MES1', 6012.00, 'SCHWAB', '2025-01-15 16:55:00+00'),
+  ('MES1', 6011.00, 'SCHWAB', '2025-01-15 17:00:00+00'),
+  ('MES1', 6008.50, 'SCHWAB', '2025-01-15 17:05:00+00'),
+  ('MES1', 6011.75, 'SCHWAB', '2025-01-15 17:10:00+00'),
+  ('MES1', 6012.50, 'SCHWAB', '2025-01-15 17:15:00+00'),
+  ('MES1', 6014.00, 'SCHWAB', '2025-01-15 17:20:00+00'),
+  ('MES1', 6013.00, 'SCHWAB', '2025-01-15 17:25:00+00'),
+  ('MES1', 6012.75, 'SCHWAB', '2025-01-15 17:30:00+00'),
+  ('MES1', 6016.75, 'SCHWAB', '2025-01-15 17:35:00+00'),
+  ('MES1', 6015.50, 'SCHWAB', '2025-01-15 17:40:00+00'),
+  ('MES1', 6013.25, 'SCHWAB', '2025-01-15 17:45:00+00'),
+  ('MES1', 6013.00, 'SCHWAB', '2025-01-15 17:50:00+00'),
+  ('MES1', 6011.25, 'SCHWAB', '2025-01-15 17:55:00+00'),
+  ('MES1', 6007.50, 'SCHWAB', '2025-01-15 18:00:00+00'),
+  ('MES1', 6006.50, 'SCHWAB', '2025-01-15 18:05:00+00'),
+  ('MES1', 6007.50, 'SCHWAB', '2025-01-15 18:10:00+00'),
+  ('MES1', 6009.50, 'SCHWAB', '2025-01-15 18:15:00+00'),
+  ('MES1', 6008.50, 'SCHWAB', '2025-01-15 18:20:00+00'),
+  ('MES1', 6006.75, 'SCHWAB', '2025-01-15 18:25:00+00'),
+  ('MES1', 6002.50, 'SCHWAB', '2025-01-15 18:30:00+00'),
+  ('MES1', 6008.25, 'SCHWAB', '2025-01-15 18:35:00+00'),
+  ('MES1', 6010.00, 'SCHWAB', '2025-01-15 18:40:00+00'),
+  ('MES1', 6008.25, 'SCHWAB', '2025-01-15 18:45:00+00'),
+  ('MES1', 6008.25, 'SCHWAB', '2025-01-15 18:50:00+00'),
+  ('MES1', 6010.00, 'SCHWAB', '2025-01-15 18:55:00+00'),
+  ('MES1', 6011.75, 'SCHWAB', '2025-01-15 19:00:00+00'),
+  ('MES1', 6013.75, 'SCHWAB', '2025-01-15 19:05:00+00'),
+  ('MES1', 6011.75, 'SCHWAB', '2025-01-15 19:10:00+00'),
+  ('MES1', 6013.25, 'SCHWAB', '2025-01-15 19:15:00+00'),
+  ('MES1', 6011.00, 'SCHWAB', '2025-01-15 19:20:00+00'),
+  ('MES1', 6009.75, 'SCHWAB', '2025-01-15 19:25:00+00'),
+  ('MES1', 6008.25, 'SCHWAB', '2025-01-15 19:30:00+00'),
+  ('MES1', 6004.50, 'SCHWAB', '2025-01-15 19:35:00+00'),
+  ('MES1', 6007.25, 'SCHWAB', '2025-01-15 19:40:00+00'),
+  ('MES1', 6006.00, 'SCHWAB', '2025-01-15 19:45:00+00'),
+  ('MES1', 6005.00, 'SCHWAB', '2025-01-15 19:50:00+00'),
+  ('MES1', 6004.00, 'SCHWAB', '2025-01-15 19:55:00+00'),
+  ('MES1', 5997.50, 'SCHWAB', '2025-01-15 20:00:00+00'),
+  ('MES1', 5994.50, 'SCHWAB', '2025-01-15 20:05:00+00'),
+  ('MES1', 5996.50, 'SCHWAB', '2025-01-15 20:10:00+00'),
+  ('MES1', 5996.00, 'SCHWAB', '2025-01-15 20:15:00+00'),
+  ('MES1', 5993.75, 'SCHWAB', '2025-01-15 20:20:00+00'),
+  ('MES1', 5987.75, 'SCHWAB', '2025-01-15 20:25:00+00'),
+  ('MES1', 5989.50, 'SCHWAB', '2025-01-15 20:30:00+00'),
+  ('MES1', 5987.00, 'SCHWAB', '2025-01-15 20:35:00+00'),
+  ('MES1', 5986.25, 'SCHWAB', '2025-01-15 20:40:00+00'),
+  ('MES1', 5981.00, 'SCHWAB', '2025-01-15 20:45:00+00'),
+  ('MES1', 5984.75, 'SCHWAB', '2025-01-15 20:50:00+00'),
+  ('MES1', 5984.75, 'SCHWAB', '2025-01-15 20:55:00+00'),
+  ('MES1', 5984.50, 'SCHWAB', '2025-01-15 21:00:00+00'),
+  -- 2025-01-16 market hours
+  ('MES1', 5900.00, 'SCHWAB', '2025-01-16 14:30:00+00'),
+  ('MES1', 5905.00, 'SCHWAB', '2025-01-16 14:35:00+00'),
+  ('MES1', 5910.00, 'SCHWAB', '2025-01-16 14:40:00+00'),
+  ('MES1', 5915.00, 'SCHWAB', '2025-01-16 14:45:00+00'),
+  ('MES1', 5920.00, 'SCHWAB', '2025-01-16 14:50:00+00'),
+  ('MES1', 5925.00, 'SCHWAB', '2025-01-16 14:55:00+00'),
+  ('MES1', 5930.00, 'SCHWAB', '2025-01-16 15:00:00+00'),
+  ('MES1', 5935.00, 'SCHWAB', '2025-01-16 15:05:00+00'),
+  ('MES1', 5940.00, 'SCHWAB', '2025-01-16 15:10:00+00'),
+  ('MES1', 5945.00, 'SCHWAB', '2025-01-16 15:15:00+00'),
+  ('MES1', 5950.00, 'SCHWAB', '2025-01-16 15:20:00+00'),
+  ('MES1', 5955.00, 'SCHWAB', '2025-01-16 15:25:00+00'),
+  ('MES1', 5960.00, 'SCHWAB', '2025-01-16 15:30:00+00'),
+  ('MES1', 5965.00, 'SCHWAB', '2025-01-16 15:35:00+00'),
+  ('MES1', 5970.00, 'SCHWAB', '2025-01-16 15:40:00+00'),
+  ('MES1', 5975.00, 'SCHWAB', '2025-01-16 15:45:00+00'),
+  ('MES1', 5980.00, 'SCHWAB', '2025-01-16 15:50:00+00'),
+  ('MES1', 5985.00, 'SCHWAB', '2025-01-16 15:55:00+00'),
+  ('MES1', 5990.00, 'SCHWAB', '2025-01-16 16:00:00+00'),
+  ('MES1', 5995.00, 'SCHWAB', '2025-01-16 16:05:00+00'),
+  ('MES1', 6000.00, 'SCHWAB', '2025-01-16 16:10:00+00'),
+  ('MES1', 6005.00, 'SCHWAB', '2025-01-16 16:15:00+00'),
+  ('MES1', 6010.00, 'SCHWAB', '2025-01-16 16:20:00+00'),
+  ('MES1', 6015.00, 'SCHWAB', '2025-01-16 16:25:00+00'),
+  ('MES1', 6020.00, 'SCHWAB', '2025-01-16 16:30:00+00'),
+  ('MES1', 6025.00, 'SCHWAB', '2025-01-16 16:35:00+00'),
+  ('MES1', 6030.00, 'SCHWAB', '2025-01-16 16:40:00+00'),
+  ('MES1', 6035.00, 'SCHWAB', '2025-01-16 16:45:00+00'),
+  ('MES1', 6040.00, 'SCHWAB', '2025-01-16 16:50:00+00'),
+  ('MES1', 6045.00, 'SCHWAB', '2025-01-16 16:55:00+00'),
+  ('MES1', 6050.00, 'SCHWAB', '2025-01-16 17:00:00+00'),
+  ('MES1', 6055.00, 'SCHWAB', '2025-01-16 17:05:00+00'),
+  ('MES1', 6060.00, 'SCHWAB', '2025-01-16 17:10:00+00'),
+  ('MES1', 6065.00, 'SCHWAB', '2025-01-16 17:15:00+00'),
+  ('MES1', 6070.00, 'SCHWAB', '2025-01-16 17:20:00+00'),
+  ('MES1', 6075.00, 'SCHWAB', '2025-01-16 17:25:00+00'),
+  ('MES1', 6080.00, 'SCHWAB', '2025-01-16 17:30:00+00'),
+  ('MES1', 6085.00, 'SCHWAB', '2025-01-16 17:35:00+00'),
+  ('MES1', 6090.00, 'SCHWAB', '2025-01-16 17:40:00+00'),
+  ('MES1', 6095.00, 'SCHWAB', '2025-01-16 17:45:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 17:50:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 17:55:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 18:00:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 18:05:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 18:10:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 18:15:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 18:20:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 18:25:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 18:30:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 18:35:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 18:40:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 18:45:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 18:50:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 18:55:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 19:00:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 19:05:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 19:10:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 19:15:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 19:20:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 19:25:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 19:30:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 19:35:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 19:40:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 19:45:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 19:50:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 19:55:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 20:00:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 20:05:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 20:10:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 20:15:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 20:20:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 20:25:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 20:30:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 20:35:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 20:40:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 20:45:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 20:50:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 20:55:00+00'),
+  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 21:00:00+00');
+
 -- Dynamic date adjustments for time-sensitive tests
 -- Updates closed trades to appear as closed TODAY
 UPDATE trades SET closed_at = NOW() - INTERVAL '1 hour'
@@ -81,9 +251,18 @@ WHERE status = 'closed' AND closed_at IS NOT NULL;
 UPDATE market_conditions SET created_at = NOW() - INTERVAL '30 minutes'
 WHERE created_at < NOW() - INTERVAL '1 day';
 
--- Synthetic daily report for tests
-INSERT INTO daily_reports (report_date, total_trades, wins, losses, breakevens, win_rate, total_pnl_pct, total_pnl_dollars, avg_win_pct, avg_loss_pct, profit_factor, largest_win_pct, largest_loss_pct, generated_at)
-VALUES (CURRENT_DATE, 2, 1, 1, 0, 50.0, -5.0, -100.00, 25.0, 30.0, 0.83, 25.0, 30.0, NOW())
-ON CONFLICT (report_date) DO NOTHING;
+-- Trading Profiles
+INSERT INTO trading_profiles (name, settings, is_active, is_system, description) VALUES
+  ('DEFAULT', '{
+    "position": {"ticker": "MES1", "quantity": 10},
+    "qualification": {"min_confidence": 65, "alert_types": {"reversals": true, "death_cross": true, "golden_cross": true, "orb": false}},
+    "management": {"profit_target_pct": null, "stop_loss_pct": 30, "max_open_trades": 3, "breakeven": {"enabled": true, "trigger_pct": 35, "lock_pct": 5}}
+  }'::jsonb, true, true, 'System default profile'),
+  ('BACKTEST', '{
+    "position": {"ticker": "MES1", "quantity": 10},
+    "qualification": {"min_confidence": 65, "alert_types": {"reversals": true, "death_cross": true, "golden_cross": true, "orb": false}},
+    "management": {"profit_target_pct": null, "stop_loss_pct": 30, "max_open_trades": 3, "breakeven": {"enabled": true, "trigger_pct": 35, "lock_pct": 5}}
+  }'::jsonb, false, false, 'Dedicated profile for backtesting experiments')
+ON CONFLICT (name) DO NOTHING;
 
 COMMIT;

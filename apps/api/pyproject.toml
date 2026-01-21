@@ -1,0 +1,68 @@
+# apps/api/pyproject.toml
+
+[tool.importlinter]
+root_packages = ["services", "repositories", "domain", "routers", "handlers", "schedulers", "subscribers"]
+include_external_packages = false
+
+# Layer architecture: orchestration → services → repositories → domain
+[[tool.importlinter.contracts]]
+name = "Layer architecture is respected"
+type = "layers"
+layers = [
+    "routers : handlers : schedulers : subscribers",
+    "services",
+    "repositories",
+    "domain",
+]
+
+# Forbid importing private modules from outside their package
+[[tool.importlinter.contracts]]
+name = "No importing private modules from orchestration layer"
+type = "forbidden"
+source_modules = [
+    "routers",
+    "handlers",
+    "schedulers",
+    "subscribers",
+]
+forbidden_modules = [
+    "services.trading._exit_rules",
+    "services.trading._qualification",
+    "services.trading._pnl",
+    "services.alerts._parser",
+    "services.backtesting._time_context",
+]
+
+# Services cannot import from orchestration layer
+[[tool.importlinter.contracts]]
+name = "Services don't import from orchestration layer"
+type = "forbidden"
+source_modules = ["services"]
+forbidden_modules = [
+    "routers",
+    "handlers",
+    "schedulers",
+    "subscribers",
+]
+
+# Repositories cannot import from services
+[[tool.importlinter.contracts]]
+name = "Repositories don't import from services"
+type = "forbidden"
+source_modules = ["repositories"]
+forbidden_modules = ["services"]
+
+# Domain is pure - no imports from other layers (except utils)
+[[tool.importlinter.contracts]]
+name = "Domain has no internal dependencies"
+type = "forbidden"
+source_modules = ["domain"]
+forbidden_modules = [
+    "services",
+    "repositories",
+    "routers",
+    "handlers",
+    "schedulers",
+    "subscribers",
+]
+# Note: utils is allowed everywhere as shared utilities

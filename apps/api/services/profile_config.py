@@ -6,6 +6,10 @@ configuration to TradeManager and related services.
 
 This service bridges the gap between database-stored profiles and
 the in-memory configuration used by the trading engine.
+
+DESIGN NOTE: No caching! All methods fetch fresh data from the database.
+DB calls are cheap and caching creates stale data bugs (e.g., profile
+quantity changes not being reflected in new trades).
 """
 
 from typing import Optional
@@ -20,11 +24,14 @@ class ProfileConfigService:
     """
     Manages trading configuration from database profiles.
 
-    Responsibilities:
-    - Load active profiles (base, long, short) from database on startup
-    - Provide merged config (system + profile) to trading components
-    - Provide direction-aware exit settings (long for bullish, short for bearish)
-    - Reload configuration when profiles are activated
+    A profile contains:
+    - Position: What to trade (ticker, quantity, instrument type)
+    - Entry: When to enter (qualification + restrictions)
+    - Exit: When to exit (long_exit_settings for bullish, short_exit_settings for bearish)
+
+    Only one profile can be active at a time (is_active=true).
+
+    IMPORTANT: All methods query fresh data from the database. No caching.
     """
 
     def __init__(self, db_pool: asyncpg.Pool, system_config: dict):
@@ -33,67 +40,47 @@ class ProfileConfigService:
 
         Args:
             db_pool: asyncpg connection pool
-            system_config: Base system configuration from trading.yml
+            system_config: Base system configuration from system.yml
                           (contains timezone, market hours, accounts, etc.)
         """
         self.db = db_pool
         self.system_config = system_config
         self._profile_repo = TradingProfileRepository(db_pool)
-        # Legacy single active profile (base profile)
-        self._active_profile: Optional[dict] = None
-        self._merged_config: Optional[dict] = None
-        # Multi-profile support: track all 3 active profiles
-        self._active_base: Optional[dict] = None
-        self._active_long: Optional[dict] = None
-        self._active_short: Optional[dict] = None
 
     async def load_active_profile(self) -> Optional[dict]:
         """
-        Load the active profile from database.
+        Load the active profile from database (for startup logging only).
 
         Returns:
             Active profile dict or None if no active profile
         """
-        # Load base profile (legacy is_active column)
-        self._active_profile = await self._profile_repo.get_active()
-        if self._active_profile:
-            log_info(f"Loaded active profile: {self._active_profile['name']}")
-            self._merged_config = self._merge_config()
+        profile = await self._profile_repo.get_active()
+
+        if profile:
+            log_info(f"Loaded active profile: {profile['name']}")
         else:
             log_warning("No active profile found, using hardcoded defaults")
-            self._merged_config = self._build_default_config()
 
-        # Load all active profiles from active_profiles table
-        await self._load_all_active_profiles()
+        return profile
 
-        return self._active_profile
+    async def _get_active_profile(self) -> Optional[dict]:
+        """Fetch fresh active profile from database."""
+        return await self._profile_repo.get_active()
 
-    async def _load_all_active_profiles(self):
-        """Load all active profiles (base, long, short) from active_profiles table."""
-        all_active = await self._profile_repo.get_all_active_profiles() or {}
-        self._active_base = all_active.get("base")
-        self._active_long = all_active.get("long")
-        self._active_short = all_active.get("short")
-
-        # Log what's loaded
-        if self._active_base:
-            log_info(f"Active base profile: {self._active_base['name']}")
-        if self._active_long:
-            log_info(f"Active long profile: {self._active_long['name']}")
-        if self._active_short:
-            log_info(f"Active short profile: {self._active_short['name']}")
-
-    def _merge_config(self) -> dict:
+    def _merge_config(self, profile: Optional[dict]) -> dict:
         """
-        Merge system config with active profile settings.
+        Merge system config with profile settings.
+
+        Args:
+            profile: Active profile dict or None
 
         Returns:
             Merged configuration dict for trading components
         """
-        if not self._active_profile:
+        if not profile:
             return self._build_default_config()
 
-        settings = self._active_profile["settings"]
+        settings = profile["settings"]
         qualification = settings.get("qualification", {})
         management = settings.get("management", {})
 
@@ -127,7 +114,6 @@ class ProfileConfigService:
             "min_confidence": qualification.get("min_confidence", 65),
             "level_context": qualification.get("level_context", {}),
             "fvg": qualification.get("fvg", {}),
-            "time_adjustments": qualification.get("time_adjustments", {}),
             "hard_rejections": qualification.get("hard_rejections", {}),
             "conditions": qualification.get("conditions", {}),
         }
@@ -152,49 +138,49 @@ class ProfileConfigService:
 
         return merged
 
-    def get_config(self) -> dict:
+    async def get_config(self) -> dict:
         """
-        Get the current merged configuration.
+        Get the current merged configuration (fresh from database).
 
         Returns:
             Merged config dict for trading components
         """
-        if self._merged_config is None:
-            return self._build_default_config()
-        return self._merged_config
+        profile = await self._get_active_profile()
+        return self._merge_config(profile)
 
-    def get_active_profile(self) -> Optional[dict]:
-        """Get the currently loaded active profile."""
-        return self._active_profile
+    async def get_active_profile(self) -> Optional[dict]:
+        """Get the currently active profile (fresh from database)."""
+        return await self._get_active_profile()
 
-    def get_active_profile_name(self) -> Optional[str]:
+    async def get_active_profile_name(self) -> Optional[str]:
         """Get the name of the active profile."""
-        return self._active_profile["name"] if self._active_profile else None
+        profile = await self._get_active_profile()
+        return profile["name"] if profile else None
 
     async def reload(self) -> dict:
         """
         Reload configuration from database.
 
-        Call this after activating a new profile to update in-memory config.
+        Note: With no caching, this is equivalent to get_config().
+        Kept for API compatibility.
 
         Returns:
             New merged configuration
         """
-        await self.load_active_profile()
-        return self.get_config()
+        return await self.get_config()
 
-    def get_qualification_settings(self) -> dict:
+    async def get_qualification_settings(self) -> dict:
         """Get the qualification settings from active profile."""
-        if self._active_profile:
-            return self._build_qualification_config(
-                self._active_profile["settings"].get("qualification", {})
-            )
+        profile = await self._get_active_profile()
+        if profile:
+            return self._build_qualification_config(profile["settings"].get("qualification", {}))
         return {"min_confidence": 65}
 
-    def get_management_settings(self) -> dict:
+    async def get_management_settings(self) -> dict:
         """Get the management settings from active profile."""
-        if self._active_profile:
-            return self._active_profile["settings"].get("management", {})
+        profile = await self._get_active_profile()
+        if profile:
+            return profile["settings"].get("management", {})
         # Hardcoded defaults
         return {
             "profit_target_pct": None,
@@ -210,68 +196,78 @@ class ProfileConfigService:
             },
         }
 
-    def get_restrictions(self) -> list:
+    async def get_position_settings(self) -> dict:
+        """
+        Get position configuration from active profile (fresh from database).
+
+        Position settings define WHAT to trade:
+        - ticker: Default instrument (MES1, MNQ1, SPY, QQQ)
+        - instrument_type: future or stock
+        - quantity: Number of contracts/shares per trade
+
+        Returns:
+            Position settings dict with defaults if not configured
+        """
+        defaults = {
+            "ticker": "MES1",
+            "instrument_type": "future",
+            "quantity": 1,
+        }
+
+        profile = await self._get_active_profile()
+        if profile:
+            position = profile["settings"].get("position", {})
+            return {**defaults, **position}
+
+        return defaults
+
+    async def get_restrictions(self) -> list:
         """
         Get the auto-trade restrictions from active profile.
 
         Returns:
             List of restriction criterion dicts, or empty list if none
         """
-        if self._active_profile:
-            management = self._active_profile["settings"].get("management", {})
+        profile = await self._get_active_profile()
+        if profile:
+            management = profile["settings"].get("management", {})
             return management.get("restrictions", [])
         return []
 
-    def has_restrictions(self) -> bool:
+    async def has_restrictions(self) -> bool:
         """Check if the active profile has any auto-trade restrictions."""
-        return len(self.get_restrictions()) > 0
+        restrictions = await self.get_restrictions()
+        return len(restrictions) > 0
 
-    def get_exit_settings(self) -> dict | None:
+    async def get_exit_settings_for_direction(self, direction: str) -> dict | None:
         """
-        Get the exit_settings from active base profile.
-
-        Returns:
-            ExitSettings dict or None if not configured
-        """
-        # Use _active_base for consistency with multi-profile system
-        if self._active_base:
-            management = self._active_base.get("settings", {}).get("management", {})
-            return management.get("exit_settings")
-        return None
-
-    def get_exit_settings_for_direction(self, direction: str) -> dict | None:
-        """
-        Get exit_settings from the direction-specific profile.
+        Get exit settings for a specific trade direction.
 
         Args:
             direction: Trade direction ("bullish" or "bearish")
 
         Returns:
-            ExitSettings dict from long profile (bullish) or short profile (bearish),
-            or None if not configured
+            ExitSettings dict for the direction, or None if not configured.
+            Falls back to legacy exit_settings if direction-specific not set.
         """
-        profile = self._active_long if direction == "bullish" else self._active_short
-        if profile:
-            management = profile.get("settings", {}).get("management", {})
-            exit_settings = management.get("exit_settings")
+        profile = await self._get_active_profile()
+        if not profile:
+            return None
+
+        management = profile["settings"].get("management", {})
+
+        # Try direction-specific exit settings first
+        if direction == "bullish":
+            exit_settings = management.get("long_exit_settings")
+            if exit_settings:
+                return exit_settings
+        else:  # bearish
+            exit_settings = management.get("short_exit_settings")
             if exit_settings:
                 return exit_settings
 
-        # Fall back to base profile if direction profile has no exit_settings
-        return self.get_exit_settings()
-
-    def get_active_profiles(self) -> dict[str, Optional[dict]]:
-        """
-        Get all active profiles.
-
-        Returns:
-            Dict with keys 'base', 'long', 'short' and profile dicts or None
-        """
-        return {
-            "base": self._active_base,
-            "long": self._active_long,
-            "short": self._active_short,
-        }
+        # Fall back to legacy exit_settings (for backward compatibility)
+        return management.get("exit_settings")
 
 
 # Global instance (set during startup)

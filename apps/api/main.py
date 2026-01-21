@@ -28,36 +28,23 @@ from routers.backtest import router as backtest_router
 from routers.conditions import router as conditions_router
 from routers.gaps import router as gaps_router
 from routers.levels import router as levels_router
-from routers.options import router as options_router
 from routers.positions import router as positions_router
-from routers.reports import router as reports_router
 from routers.settings import is_approval_required
 from routers.settings import router as settings_router
-from routers.simulation import router as simulation_router
 from routers.health import router as health_router
 from routers.trading import router as trading_router
 from routers.trading_profiles import router as trading_profiles_router
 from routers.zones import router as zones_router
-from schedulers import (
-    announcement_scheduler,
-    option_quotes_scheduler,
-    price_polling_scheduler,
-    schwab_auth_monitor,
-    time_decay_warning_scheduler,
-)
+from schedulers import announcement_scheduler, schwab_auth_monitor
+from services.price_service import get_price_service
 from schemas.webhook import TTSAnnounceRequest, WebhookPayload
 from utils.broadcaster import add_websocket, remove_websocket
+from utils.config import load_config
 from utils.exceptions import KeryxError
 from utils.logger import log_debug, log_error, log_info, log_warning
 from utils.notify import notify
-from utils.price_cache import (
-    TICKER_MAP,
-    create_option_quotes_cache,
-    create_spx_price_cache,
-    create_underlying_prices_cache,
-    load_latest_prices_from_db,
-)
-from utils.price_provider import CachePriceProvider
+from utils.price_cache import create_spx_price_cache, load_spx_price_from_db
+from utils.price_provider import DbPriceProvider
 from utils.speech import DEFAULT_VOICE, ICON_INFO, process_and_broadcast_alert
 
 DEBUG = os.getenv("DEBUG", "false").lower() in ("true", "1", "yes")
@@ -68,34 +55,12 @@ trading_engine: Optional[TradeManager] = None
 # Cache for SPX opening price (fetched once per day)
 spx_price_cache = create_spx_price_cache()
 
-# Cache for option quotes (updated every 30s during RTH)
-option_quotes_cache = create_option_quotes_cache()
-
-# Cache for underlying prices (MES, MNQ, SPX)
-underlying_prices_cache = create_underlying_prices_cache()
-
 # --- Configuration ---
 WS_PORT = 8001
 WS_HOST = "0.0.0.0"
 MODEL_PATH = "./models/kokoro-v1.0.onnx"
 VOICES_PATH = "./models/voices-v1.0.bin"
 SAMPLE_RATE = 24000
-
-
-def load_config() -> dict:
-    """Load trading configuration from YAML file."""
-    config_paths = [
-        "/config/trading.yml",
-        "./config/trading.yml",
-    ]
-    for path in config_paths:
-        if os.path.exists(path):
-            with open(path) as f:
-                config = yaml.safe_load(f)
-                log_info(f"Loaded config from {path}")
-                return config
-    log_info("No config file found, using defaults", "⚠️")
-    return {"trading": {"enabled": False}}
 
 
 config = load_config()
@@ -197,8 +162,8 @@ async def get_db_pool():
             # Keep backward compatibility: set schwab_client to first non-demo client
             schwab_client = next(iter(schwab_clients.values()), None)
 
-            # Create price provider for TradeManager (breaks circular import)
-            price_provider = CachePriceProvider(underlying_prices_cache, TICKER_MAP)
+            # Create price provider for TradeManager (DB-backed, no cache)
+            price_provider = DbPriceProvider(db_pool)
 
             # Initialize ProfileConfigService and load active profile
             from services.profile_config import ProfileConfigService, set_profile_config_service
@@ -212,8 +177,18 @@ async def get_db_pool():
             set_profile_config_service(profile_config_service)
 
             # Initialize trade manager with profile-merged config
-            engine_config = profile_config_service.get_config()
+            engine_config = await profile_config_service.get_config()
             trading_engine = TradeManager(db_pool, engine_config, schwab_clients, price_provider)
+
+            # Initialize PriceService (singleton for unified price operations)
+            from services.price_service import init_price_service
+
+            init_price_service(
+                get_db_pool=_get_db_pool,
+                get_schwab_client=_get_schwab_client,
+                get_trading_engine=_get_trading_engine,
+                get_kokoro_tts=_get_kokoro_tts,
+            )
 
             # Store in app.state for dependency injection in routers
             app.state.db_pool = db_pool
@@ -223,7 +198,9 @@ async def get_db_pool():
             app.state.schwab_clients = schwab_clients
             app.state.profile_config_service = profile_config_service
 
-            profile_name = profile_config_service.get_active_profile_name() or "system defaults"
+            profile_name = (
+                await profile_config_service.get_active_profile_name() or "system defaults"
+            )
             log_info(f"Database connected, trade manager initialized with profile: {profile_name}")
             return db_pool
         except Exception as e:
@@ -314,34 +291,49 @@ async def receive_tradingview_alert(request: Request):
         # Parse payload with fallback for malformed input
         payload = None
         message = None
+        raw_payload = None
 
+        # First, try to read the body (can only be read once)
         try:
-            raw_payload = await request.json()
-            # Check length before parsing to avoid logging huge messages
-            raw_message = raw_payload.get("message", "") if isinstance(raw_payload, dict) else ""
-            if len(str(raw_message)) > MAX_WEBHOOK_MESSAGE_LENGTH:
-                return JSONResponse(
-                    status_code=400,
-                    content={
-                        "error": f"Message exceeds maximum length of {MAX_WEBHOOK_MESSAGE_LENGTH} characters"
-                    },
+            body = await request.body()
+        except Exception:
+            body = b""
+
+        # Try JSON parsing
+        try:
+            if body:
+                raw_payload = json.loads(body)
+                # Check length before parsing to avoid logging huge messages
+                raw_message = (
+                    raw_payload.get("message", "") if isinstance(raw_payload, dict) else ""
                 )
-            payload = WebhookPayload(**raw_payload)
-            message = payload.message
-        except (json.JSONDecodeError, ValidationError):
-            # Fallback for plain text or malformed JSON
-            try:
-                body = await request.body()
-                if body and len(body) > MAX_WEBHOOK_MESSAGE_LENGTH:
+                if len(str(raw_message)) > MAX_WEBHOOK_MESSAGE_LENGTH:
                     return JSONResponse(
                         status_code=400,
                         content={
                             "error": f"Message exceeds maximum length of {MAX_WEBHOOK_MESSAGE_LENGTH} characters"
                         },
                     )
-                message = body.decode("utf-8") if body else None
-            except Exception:
-                message = None
+                payload = WebhookPayload(**raw_payload)
+                message = payload.message
+        except json.JSONDecodeError:
+            # Not JSON - treat body as plain text message
+            if body and len(body) > MAX_WEBHOOK_MESSAGE_LENGTH:
+                return JSONResponse(
+                    status_code=400,
+                    content={
+                        "error": f"Message exceeds maximum length of {MAX_WEBHOOK_MESSAGE_LENGTH} characters"
+                    },
+                )
+            message = body.decode("utf-8") if body else None
+        except ValidationError:
+            # JSON parsed but didn't match WebhookPayload schema
+            # Try to extract message from raw_payload if it's a dict
+            if isinstance(raw_payload, dict):
+                msg = raw_payload.get("message")
+                if msg is not None:
+                    message = str(msg) if not isinstance(msg, str) else msg
+            # If no message field, return OK (webhook must never fail for TradingView)
 
         if not message:
             return {"status": "ok", "message": "No message provided (ignored)"}
@@ -354,7 +346,6 @@ async def receive_tradingview_alert(request: Request):
                 message=message,
                 db_pool=db_pool,
                 trading_engine=trading_engine,
-                underlying_prices_cache=underlying_prices_cache,
                 spx_price_cache=spx_price_cache,
                 kokoro_tts=kokoro_tts,
             )
@@ -409,14 +400,11 @@ app.include_router(levels_router)
 app.include_router(zones_router)
 app.include_router(gaps_router)
 app.include_router(conditions_router)
-app.include_router(options_router)
 app.include_router(accounts_router)
 app.include_router(health_router)
 app.include_router(positions_router)
-app.include_router(reports_router)
 app.include_router(backtest_router)
 app.include_router(backfill_router)
-app.include_router(simulation_router)
 app.include_router(trading_profiles_router)
 
 schwab_client: SchwabClient = None
@@ -464,9 +452,7 @@ async def startup_event():
 
     # Store in app.state for dependency injection
     app.state.kokoro_tts = kokoro_tts
-    app.state.option_quotes_cache = option_quotes_cache
     app.state.schwab_clients = schwab_clients
-    app.state.price_cache = underlying_prices_cache
 
     # Start WebSocket server
     log_debug(f"Starting WebSocket server on port {WS_PORT}")
@@ -486,34 +472,31 @@ async def startup_event():
     asyncio.create_task(schwab_auth_monitor(_get_trading_engine, _get_kokoro_tts))
     log_info("Schwab auth monitor started", "🔐")
 
-    # Load latest prices from database into cache (must complete before accepting requests)
+    # Load SPX reference price from database (must complete before accepting requests)
     await get_db_pool()
-    await load_latest_prices_from_db(db_pool, underlying_prices_cache, spx_price_cache)
+    await load_spx_price_from_db(db_pool, spx_price_cache)
 
-    # Start schedulers
-    asyncio.create_task(
-        price_polling_scheduler(
-            config,
-            _get_schwab_client,
-            underlying_prices_cache,
-            _get_db_pool,
-            _get_trading_engine,
-            _get_kokoro_tts,
-        )
+    # Initialize event bus and register subscribers
+    from events import init_event_bus
+    from subscribers import register_price_subscribers
+
+    event_bus = init_event_bus()
+    event_bus.set_db_pool(db_pool)  # Enable event persistence
+    register_price_subscribers(
+        event_bus=event_bus,
+        get_trading_engine=_get_trading_engine,
+        get_db_pool=_get_db_pool,
+        get_kokoro_tts=_get_kokoro_tts,
+        get_profile_config_service=lambda: app.state.profile_config_service
+        if hasattr(app.state, "profile_config_service")
+        else None,
     )
-    asyncio.create_task(
-        option_quotes_scheduler(
-            config,
-            _get_trading_engine,
-            _get_schwab_client,
-            _get_db_pool,
-            option_quotes_cache,
-            underlying_prices_cache,
-        )
-    )
+
+    # Start price polling (always enabled during market hours)
+    asyncio.create_task(get_price_service().start_polling())
+
     # TTS-related schedulers (skip if TTS is disabled)
     if kokoro_tts:
-        asyncio.create_task(time_decay_warning_scheduler(_get_trading_engine, _get_db_pool))
         # Trade monitoring is now event-driven (triggered by PRICE alerts in alert handler)
         # Time-based events (settlement, EOD risk) are handled by TradeMonitoringService
         asyncio.create_task(announcement_scheduler(voice_config, _get_kokoro_tts))

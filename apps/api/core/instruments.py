@@ -75,25 +75,6 @@ def get_family_name(ticker: str) -> Optional[str]:
     return family["name"] if family else None
 
 
-def get_signal_ticker(ticker: str) -> str:
-    """
-    Get the signal source ticker (family leader) for a trade ticker.
-
-    For instruments in a family, returns the family leader (e.g., SPX).
-    For unknown instruments, returns the ticker itself.
-
-    Args:
-        ticker: Trade instrument ticker
-
-    Returns:
-        Signal source ticker (family leader or original ticker)
-    """
-    family = get_family(ticker)
-    if family:
-        return family["leader"]
-    return ticker
-
-
 def are_same_family(ticker1: str, ticker2: str) -> bool:
     """
     Check if two tickers are in the same instrument family.

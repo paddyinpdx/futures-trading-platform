@@ -37,16 +37,6 @@ describe('Alerts API', () => {
     }
   })
 
-  it('should return indicator versions', async () => {
-    const response = await fetch(`${TEST_API_BASE}/alerts/indicator-versions`)
-    expect(response.ok).toBe(true)
-
-    const data = await response.json()
-    expect(data).toHaveProperty('items')
-    expect(data).toHaveProperty('count')
-    expect(Array.isArray(data.items)).toBe(true)
-  })
-
   it('should return skipped alerts', async () => {
     const response = await fetch(`${TEST_API_BASE}/alerts/skipped?limit=10`)
     expect(response.ok).toBe(true)

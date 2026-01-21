@@ -1,0 +1,360 @@
+"""
+Event Types - Dataclass definitions for all application events.
+
+Naming convention: [Resource][PastTenseVerb]Event
+- The event class name IS the event name used everywhere
+- publish("PriceUpdatedEvent", event)
+- subscribe("PriceUpdatedEvent", handler)
+- send_to_frontend("PriceUpdatedEvent", data)
+- Frontend type: "PriceUpdatedEvent"
+
+Keep in sync with apps/web/src/types/events.ts for WebSocket events.
+"""
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import TYPE_CHECKING, List, Optional
+
+if TYPE_CHECKING:
+    from core.historical_time_context import HistoricalTimeContext
+
+
+# =============================================================================
+# Price Events
+# =============================================================================
+
+
+@dataclass
+class PriceUpdatedEvent:
+    """
+    Price updated - emitted on every price tick from data providers.
+
+    Publishers:
+        - services/price_processor.py
+
+    Subscribers:
+        - WebSocket broadcast (PriceUpdate to frontend)
+        - Trade monitoring (check exits)
+        - Positions snapshot (P&L updates)
+    """
+
+    ticker: str
+    price: float
+    timestamp: datetime
+    source: Optional[str] = None
+    # For backtesting: provides historical data lookups at simulated time
+    historical_context: Optional["HistoricalTimeContext"] = None
+    # Account filter for trade monitoring (e.g., "Backtest" for backtesting)
+    account_name: Optional[str] = None
+
+
+# =============================================================================
+# Trade Lifecycle Events
+# =============================================================================
+
+
+@dataclass
+class TradePendingEvent:
+    """
+    Trade pending - limit order created, waiting for trigger price.
+
+    Publishers:
+        - handlers/alerts.py (when entry_price_mode is limit)
+
+    Subscribers:
+        - WebSocket broadcast
+        - TTS announcement
+    """
+
+    trade: dict  # Full trade data
+    timestamp: datetime
+    historical_context: Optional["HistoricalTimeContext"] = None
+
+
+@dataclass
+class TradeTriggeredEvent:
+    """
+    Trade triggered - pending limit order hit its price, now opening.
+
+    Publishers:
+        - services/trading/trade_service.py (pending order monitoring)
+
+    Subscribers:
+        - WebSocket broadcast
+        - TTS announcement
+    """
+
+    trade: dict  # Full trade data
+    timestamp: datetime
+    historical_context: Optional["HistoricalTimeContext"] = None
+
+
+@dataclass
+class TradeOpenedEvent:
+    """
+    Trade opened - trade entry executed.
+
+    Publishers:
+        - handlers/alerts.py (immediate entry)
+        - services/trading/trade_service.py (triggered from pending)
+
+    Subscribers:
+        - WebSocket broadcast
+        - TTS announcement
+        - Positions snapshot update
+    """
+
+    trade: dict  # Full trade data
+    timestamp: datetime
+    historical_context: Optional["HistoricalTimeContext"] = None
+
+
+@dataclass
+class TradeClosedEvent:
+    """
+    Trade closed - trade exited (stop, target, manual, EOD).
+
+    Publishers:
+        - services/trading/trade_service.py (exit conditions)
+        - routers/trading.py (manual close)
+
+    Subscribers:
+        - WebSocket broadcast
+        - TTS announcement
+        - Positions snapshot update
+    """
+
+    trade: dict  # Full trade data including exit info
+    exit_reason: str  # "stop_loss", "profit_target", "manual", "eod", etc.
+    timestamp: datetime
+    historical_context: Optional["HistoricalTimeContext"] = None
+
+
+@dataclass
+class TradeSettingsChangedEvent:
+    """
+    Trade settings changed - stop/target/breakeven settings modified on open trade.
+
+    Publishers:
+        - routers/trading.py (PATCH endpoints)
+
+    Subscribers:
+        - WebSocket broadcast
+    """
+
+    trade: dict  # Full trade data
+    timestamp: datetime
+    changed_fields: Optional[List[str]] = None
+
+
+# =============================================================================
+# Alert Events
+# =============================================================================
+
+
+@dataclass
+class TradeAlertQualifiedEvent:
+    """
+    Trade alert qualified - alert passed qualification, may open trade.
+
+    Publishers:
+        - handlers/alerts.py (after qualification)
+
+    Subscribers:
+        - WebSocket broadcast (alert list update)
+    """
+
+    alert_id: str
+    ticker: str
+    source: str
+    message: str
+    direction: Optional[str]
+    raw_confidence: int
+    qualified_confidence: int
+    price: Optional[float]
+    icons: str
+    timestamp: datetime
+    qualification_details: Optional[dict] = None
+    qualification_tags: Optional[List[str]] = None
+    # If a trade was opened as a result
+    trade_opened: bool = False
+    trade_id: Optional[str] = None
+
+
+@dataclass
+class TradeAlertDisqualifiedEvent:
+    """
+    Trade alert disqualified - alert failed qualification, no trade.
+
+    Publishers:
+        - handlers/alerts.py (after qualification)
+
+    Subscribers:
+        - WebSocket broadcast (alert list update)
+    """
+
+    alert_id: str
+    ticker: str
+    source: str
+    message: str
+    direction: Optional[str]
+    raw_confidence: int
+    qualified_confidence: int
+    price: Optional[float]
+    icons: str
+    timestamp: datetime
+    disqualification_reason: str
+    qualification_details: Optional[dict] = None
+
+
+# =============================================================================
+# Configuration Events
+# =============================================================================
+
+
+@dataclass
+class ProfileConfigChangedEvent:
+    """
+    Profile configuration changed - emitted on profile activation or settings update.
+
+    Publishers:
+        - routers/trading_profiles.py (profile activation/update)
+
+    Subscribers:
+        - Config reload
+        - TTS announcement
+    """
+
+    profile_name: str
+    reason: str  # "activated", "settings_updated"
+    timestamp: datetime
+    changed_fields: Optional[List[str]] = None
+
+
+# =============================================================================
+# Market Events
+# =============================================================================
+
+
+@dataclass
+class MarketConditionsChangedEvent:
+    """
+    Market conditions changed - emitted when TradingView sends conditions update.
+
+    Publishers:
+        - handlers/alerts.py (MAC alert type)
+
+    Subscribers:
+        - WebSocket broadcast
+    """
+
+    ticker: str
+    conditions: dict  # opinion_score, momentum, volatility, etc.
+    timestamp: datetime
+
+
+@dataclass
+class ZoneFilledEvent:
+    """
+    Zone filled - price filled an FVG or gap zone.
+
+    Publishers:
+        - schedulers/prices.py (zone fill detection)
+
+    Subscribers:
+        - WebSocket broadcast (future)
+    """
+
+    ticker: str
+    zone_id: str
+    zone_type: str  # "fvg_up", "fvg_down", "gap_up", "gap_down"
+    top_price: float
+    bottom_price: float
+    fill_price: float
+    timestamp: datetime
+
+
+@dataclass
+class GapDetectedEvent:
+    """
+    Session gap detected - emitted at market open when price gaps.
+
+    Publishers:
+        - handlers/alerts.py (gap detection from TradingView)
+
+    Subscribers:
+        - WebSocket broadcast
+    """
+
+    ticker: str
+    gap_type: str  # "gap_up", "gap_down"
+    gap_size: float
+    open_price: float
+    previous_close: float
+    timestamp: datetime
+
+
+@dataclass
+class GapFilledEvent:
+    """
+    Session gap filled - emitted when price fills the opening gap.
+
+    Publishers:
+        - schedulers/prices.py (gap fill detection)
+
+    Subscribers:
+        - WebSocket broadcast
+    """
+
+    ticker: str
+    gap_type: str  # "gap_up", "gap_down"
+    gap_size: float
+    fill_price: float
+    timestamp: datetime
+
+
+# =============================================================================
+# Error Events
+# =============================================================================
+
+
+@dataclass
+class ErrorRaisedEvent:
+    """
+    Error raised - emitted when an error occurs that the frontend should know about.
+
+    Publishers:
+        - Various error handlers
+
+    Subscribers:
+        - WebSocket broadcast
+    """
+
+    message: str
+    timestamp: datetime
+    context: Optional[str] = None  # e.g., "alert_processing", "trade_execution"
+
+
+# =============================================================================
+# Confirmation Events
+# =============================================================================
+
+
+@dataclass
+class TradeConfirmationRequiredEvent:
+    """
+    Trade confirmation required - emitted when a trade needs manual approval.
+
+    Publishers:
+        - handlers/alerts.py (when trade is past last entry time)
+
+    Subscribers:
+        - WebSocket broadcast
+    """
+
+    alert_id: str
+    alert: dict
+    qualified_confidence: int
+    qualification_tags: List[str]
+    reason: str
+    timestamp: datetime

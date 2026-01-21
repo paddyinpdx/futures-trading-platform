@@ -4,7 +4,6 @@ Backtest Router
 Handles backtesting operations for historical trading analysis.
 """
 
-from datetime import date
 from datetime import date as dt_date
 from uuid import UUID
 
@@ -18,16 +17,21 @@ from schemas.backtest import (
     BacktestCompareResponse,
     BacktestRequest,
     BacktestResultResponse,
+    BacktestRunConfig,
     BacktestRunListResponse,
     BacktestRunResponse,
     BacktestRunTradesResponse,
+    DataAvailabilityInfo,
+    ManagementConfig,
+    PositionConfig,
     PreflightCountsByType,
     PreflightDateData,
     PreflightResponse,
 )
+from services.data_availability import check_backtest_requirements, DataType
 from utils.dependencies import get_config, get_db, get_repositories, get_trading_engine
 from utils.exceptions import ServiceUnavailableError, ValidationError
-from utils.logger import log_error, log_info
+from utils.logger import log_error, log_info, log_warning
 
 router = APIRouter(prefix="/backtest", tags=["Backtest"])
 
@@ -53,49 +57,121 @@ async def run_backtest(
     config=Depends(get_config),
     repos: Repositories = Depends(get_repositories),
 ) -> BacktestResultResponse:
-    """Run a backtest with optional profile and persist to history."""
-    # Determine date range
+    """Run a backtest with a trading profile and persist to history."""
+    # Build config for this run (resolves profile)
+    run_config, resolved_profile_name = await _build_run_config(body, request, repos, config)
+
+    # Validate all requirements are met (raises 422 if not)
+    _validate_backtest_request(body, run_config, resolved_profile_name)
+
+    # Determine date range (validation ensures at least one is set)
     if body.date_range:
         date_start = body.date_range.start
         date_end = body.date_range.end
-    elif body.date:
+    else:
         date_start = body.date
         date_end = body.date
-    else:
-        date_start = date.today()
-        date_end = date.today()
 
-    # Build config for this run
-    run_config = await _build_run_config(body, request, repos, config)
+    # Get ticker from profile (validation ensures it exists)
+    resolved_ticker = run_config["position"]["ticker"]
+
+    # --- Data Availability Check ---
+    data_availability_info = None
+    if not body.skip_data_check:
+        log_info(f"Checking data availability for {resolved_ticker} ({date_start} to {date_end})")
+
+        da_report = await check_backtest_requirements(
+            db_pool=db,
+            profile_name=resolved_profile_name,
+            profile_settings=run_config,
+            date_range=(date_start, date_end),
+        )
+
+        # Calculate overall price coverage
+        price_results = [r for r in da_report.results if r.requirement.data_type == DataType.PRICES]
+        overall_coverage = 0.0
+        if price_results:
+            total_available = sum(r.available for r in price_results)
+            total_expected = sum(r.expected for r in price_results)
+            if total_expected > 0:
+                overall_coverage = round(100 * total_available / total_expected, 1)
+
+        data_availability_info = DataAvailabilityInfo(
+            can_proceed=da_report.can_proceed,
+            has_gaps=da_report.has_gaps,
+            coverage_pct=overall_coverage,
+            summary=da_report.summary,
+        )
+
+        if not da_report.can_proceed:
+            log_warning(f"Data availability check failed: {da_report.summary}")
+            return BacktestResultResponse(
+                error="Data availability check failed - insufficient price data",
+                data_availability=data_availability_info,
+            )
+
+        if da_report.has_gaps:
+            log_warning(
+                f"Data availability check passed with gaps ({overall_coverage:.1f}% coverage)"
+            )
 
     # Create backtest run record (if saving)
     run_id = None
     if body.save_run:
         try:
+            # Convert DA info to dict for storage
+            da_to_store = None
+            if body.data_availability:
+                # Frontend sent preflight data - use that
+                da_to_store = body.data_availability
+            elif data_availability_info:
+                # Use backend DA check results
+                da_to_store = data_availability_info.model_dump()
+
+            # Get quantity from profile (default to 1)
+            resolved_quantity = run_config.get("position", {}).get("quantity", 1)
+
             run_record = await repos.backtest_runs.create(
                 config_snapshot=run_config,
                 date_range_start=date_start,
                 date_range_end=date_end,
-                name=body.run_name,
-                profile_name=body.profile_name,
-                ticker=body.ticker,
-                instrument_type=body.instrument_type,
-                quantity=body.quantity,
+                ticker=resolved_ticker,
+                quantity=resolved_quantity,
+                profile_name=resolved_profile_name,
+                data_availability=da_to_store,
             )
             run_id = run_record["id"]
             log_info(f"Created backtest run {run_id}")
         except Exception as e:
             log_error(f"Failed to create backtest run record: {e}")
 
-    # Convert to legacy params format for backtester
-    params = _build_legacy_params(body, run_config)
+    # Build validated config for backtester
+    position = run_config.get("position", {})
+    management = run_config.get("management", {})
 
-    # Pass run_id to backtester for trade linkage
-    if run_id:
-        params["backtest_run_id"] = str(run_id)
+    backtest_config = BacktestRunConfig(
+        date_start=date_start,
+        date_end=date_end,
+        profile_name=resolved_profile_name,
+        position=PositionConfig(
+            ticker=position["ticker"],
+            quantity=position.get("quantity", 1),
+        ),
+        qualification=run_config.get("qualification", {}),
+        management=ManagementConfig(
+            profit_target_pct=management.get("profit_target_pct", 50),
+            stop_loss_pct=management.get("stop_loss_pct", 30),
+            max_open_trades=management.get("max_open_trades", 10),
+            breakeven=management.get("breakeven", {}),
+            trailing=management.get("trailing", {}),
+            exit_on_loss_of_ema=management.get("exit_on_loss_of_ema", {}),
+            eod_risk_close=management.get("eod_risk_close", {}),
+        ),
+        backtest_run_id=run_id,
+    )
 
     try:
-        result = await backtester.run_single_day(params, db, engine, config)
+        result = await backtester.run_backtest(backtest_config, db, engine, config)
 
         # Update run record with results
         if run_id and "error" not in result:
@@ -105,6 +181,10 @@ async def run_backtest(
 
         elif run_id and "error" in result:
             await repos.backtest_runs.fail(run_id, result["error"])
+
+        # Include data availability info in response
+        if data_availability_info:
+            result["data_availability"] = data_availability_info.model_dump()
 
         return result
 
@@ -116,22 +196,29 @@ async def run_backtest(
 
 async def _build_run_config(
     body: BacktestRequest, request: Request, repos: Repositories, config: dict
-) -> dict:
-    """Build the configuration for a backtest run."""
+) -> tuple[dict, str | None]:
+    """Build the configuration for a backtest run.
+
+    Returns:
+        Tuple of (run_config dict, resolved profile name or None)
+    """
     run_config = {}
+    resolved_profile_name = None
 
     # Start with profile settings if specified
     if body.profile_name:
         profile = await repos.trading_profiles.get_by_name(body.profile_name)
         if profile:
             run_config = profile["settings"].copy()
+            resolved_profile_name = body.profile_name
     else:
         # Use active profile from config service
         config_service = getattr(request.app.state, "profile_config_service", None)
         if config_service:
-            active_profile = config_service.get_active_profile()
+            active_profile = await config_service.get_active_profile()
             if active_profile:
                 run_config = active_profile["settings"].copy()
+                resolved_profile_name = active_profile.get("name")
 
     # Apply settings_override if provided
     if body.settings_override:
@@ -145,43 +232,56 @@ async def _build_run_config(
             run_config.get("qualification", {}), body.trade_alert_qualification
         )
 
-    return run_config
+    return run_config, resolved_profile_name
 
 
-def _build_legacy_params(body: BacktestRequest, run_config: dict) -> dict:
-    """Convert new request format to legacy backtester params."""
-    params = {}
+def _validate_backtest_request(
+    body: BacktestRequest, run_config: dict, resolved_profile_name: str | None
+) -> None:
+    """Validate that all required data is present for a backtest.
 
-    if body.date:
-        params["date"] = body.date.isoformat()
-    if body.date_range:
-        params["date_range"] = {
-            "start": body.date_range.start.isoformat(),
-            "end": body.date_range.end.isoformat(),
-        }
+    Raises HTTPException 422 if validation fails.
+    """
+    errors = []
 
-    # Instrument mapping params
-    params["ticker"] = body.ticker
-    params["instrument_type"] = body.instrument_type
-    if body.signal_ticker:
-        params["signal_ticker"] = body.signal_ticker
+    # 1. Must have a date
+    if not body.date and not body.date_range:
+        errors.append("Either 'date' or 'date_range' is required")
 
-    # Extract qualification settings for legacy format
-    if "qualification" in run_config:
-        params["trade_alert_qualification"] = run_config["qualification"]
+    # 2. Must have a resolved profile
+    if not resolved_profile_name:
+        if body.profile_name:
+            errors.append(f"Profile '{body.profile_name}' not found")
+        else:
+            errors.append("No profile specified and no active profile configured")
 
-    # Extract management settings from profile
-    if "management" in run_config:
-        management = run_config["management"]
-        params["profit_target_pct"] = management.get("profit_target_pct")
-        params["stop_loss_pct"] = management.get("stop_loss_pct", 30)
-        params["max_open_trades"] = management.get("max_open_trades", 10)
-        params["breakeven"] = management.get("breakeven", {})
-        params["trailing"] = management.get("trailing", {})
-        params["exit_on_loss_of_ema"] = management.get("exit_on_loss_of_ema", {})
-        params["eod_risk_close"] = management.get("eod_risk_close", {})
+    # 3. Profile must have position.ticker
+    position = run_config.get("position", {})
+    if not position.get("ticker"):
+        errors.append("Profile is missing 'position.ticker' configuration")
 
-    return params
+    # 4. At least one alert type must be enabled
+    qualification = run_config.get("qualification", {})
+    alert_types = qualification.get("alert_types", {})
+    enabled_alert_types = [
+        name
+        for name in ["reversals", "death_cross", "golden_cross", "orb"]
+        if alert_types.get(name, False)
+    ]
+    if not enabled_alert_types:
+        errors.append(
+            "Profile must have at least one alert type enabled in qualification.alert_types "
+            "(reversals, death_cross, golden_cross, or orb)"
+        )
+
+    if errors:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "Backtest request validation failed",
+                "errors": errors,
+            },
+        )
 
 
 def _extract_results(result: dict) -> dict:
@@ -258,6 +358,20 @@ async def delete_backtest_run(
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
 
 
+@router.post("/runs/{run_id}/cancel")
+async def cancel_backtest_run(run_id: UUID):
+    """Cancel a running backtest.
+
+    Marks the backtest for cancellation. The backtest will stop at the next
+    event in its timeline and return partial results.
+    """
+    from core.backtester import cancel_backtest
+
+    cancel_backtest(str(run_id))
+    log_info(f"Backtest run {run_id} cancellation requested")
+    return {"status": "cancellation_requested", "run_id": str(run_id)}
+
+
 @router.post("/compare", response_model=BacktestCompareResponse)
 async def compare_backtest_runs(
     body: BacktestCompareRequest,
@@ -278,8 +392,6 @@ async def compare_backtest_runs(
         comparison.append(
             {
                 "id": str(run["id"]),
-                "name": run.get("name") or f"{run['date_range_start']} to {run['date_range_end']}",
-                "profile_name": run.get("profile_name"),
                 "date_range": f"{run['date_range_start']} - {run['date_range_end']}",
                 "total_trades": results.get("total_trades", 0),
                 "wins": results.get("wins", 0),
@@ -301,19 +413,17 @@ async def _fetch_preflight_data_for_date(
     ticker_filter = "AND ticker = $2" if ticker else ""
     params_base = [target_date, ticker] if ticker else [target_date]
 
-    # Trade alerts by source (only count alerts with confidence score > 0, matching available-dates logic)
+    # Trade alerts by source (count raw alerts - backtester will qualify them during run)
     trade_alerts_query = f"""
         WITH all_sources AS (
             SELECT DISTINCT source FROM trade_alerts
         ),
         date_counts AS (
-            SELECT a.source, COUNT(DISTINCT a.id) as count
-            FROM trade_alerts a
-            JOIN trade_alert_confidences c ON c.alert_id = a.id
-            WHERE DATE(a.created_at AT TIME ZONE 'America/Los_Angeles') = $1
-            {ticker_filter.replace("ticker", "a.ticker") if ticker_filter else ""}
-            AND c.raw_score > 0
-            GROUP BY a.source
+            SELECT source, COUNT(*) as count
+            FROM trade_alerts
+            WHERE DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $1
+            {ticker_filter}
+            GROUP BY source
         )
         SELECT s.source, COALESCE(c.count, 0) as count
         FROM all_sources s
@@ -389,11 +499,35 @@ async def _fetch_preflight_data_for_date(
     zones_by_type = {row["name"]: row["count"] for row in zones_rows}
     zones_total = sum(zones_by_type.values())
 
+    # Prices by ticker (SCHWAB and THETADATA sources only - used by backtester)
+    prices_query = f"""
+        WITH all_tickers AS (
+            SELECT DISTINCT ticker FROM prices
+            WHERE source IN ('SCHWAB', 'THETADATA')
+        ),
+        date_counts AS (
+            SELECT ticker, COUNT(*) as count
+            FROM prices
+            WHERE DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $1
+            AND source IN ('SCHWAB', 'THETADATA')
+            {ticker_filter}
+            GROUP BY ticker
+        )
+        SELECT t.ticker, COALESCE(c.count, 0) as count
+        FROM all_tickers t
+        LEFT JOIN date_counts c ON t.ticker = c.ticker
+        ORDER BY t.ticker
+    """
+    prices_rows = await db.fetch(prices_query, *params_base)
+    prices_by_type = {row["ticker"]: row["count"] for row in prices_rows}
+    prices_total = sum(prices_by_type.values())
+
     return PreflightDateData(
         trade_alerts=PreflightCountsByType(total=trade_alerts_total, by_type=trade_alerts_by_type),
         market_conditions=PreflightCountsByType(total=conditions_total, by_type=conditions_by_type),
         levels=PreflightCountsByType(total=levels_total, by_type=levels_by_type),
         zones=PreflightCountsByType(total=zones_total, by_type=zones_by_type),
+        prices=PreflightCountsByType(total=prices_total, by_type=prices_by_type),
     )
 
 
@@ -444,6 +578,7 @@ async def preflight_data_check(
             market_conditions=start_data.market_conditions,
             levels=start_data.levels,
             zones=start_data.zones,
+            prices=start_data.prices,
             end_date_data=end_data,
         )
 

@@ -1,9 +1,8 @@
 # apps/api/requirements.txt
 fastapi
+pydantic>=2.0.0
 python-multipart
 uvicorn[standard]
-websockets
-requests
 
 # TTS and Audio Processing Libraries
 numpy
@@ -37,3 +36,4 @@ pre-commit>=3.6.0
 
 # Market data
 yfinance>=0.2.33
+pandas_market_calendars>=4.0.0

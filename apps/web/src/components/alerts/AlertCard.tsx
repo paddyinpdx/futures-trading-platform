@@ -1,7 +1,12 @@
 import { useState } from 'react'
 import type { Alert } from '@/api/types'
 import { cn } from '@/lib/utils'
-import { TooltipProvider } from '@/components/ui/tooltip'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import { Info } from 'lucide-react'
 import { QualificationTable } from './QualificationTable'
 
@@ -22,8 +27,9 @@ export function AlertCard({ alert }: AlertCardProps) {
   const dateStr = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
   const timeStr = date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
 
-  const isBullish = alert.direction === 'bullish'
-  const isBearish = alert.direction === 'bearish'
+  // Handle both normalized (long/short) and legacy (bullish/bearish) direction values
+  const isBullish = alert.direction === 'long' || alert.direction === 'bullish'
+  const isBearish = alert.direction === 'short' || alert.direction === 'bearish'
   const msg = (alert.message || '').toLowerCase()
 
   // Parse qualification_details if it's a JSON string
@@ -251,18 +257,32 @@ export function AlertCard({ alert }: AlertCardProps) {
         />
       )}
 
-      {/* Trade Badge */}
-      {alert.has_trade && (
+      {/* Trade Badge - shows trade status for qualified alerts */}
+      {/* Priority: 1. Traded (green check), 2. Pending approval (orange), 3. Blocked (red X) */}
+      {(alert.has_trade || alert.traded) ? (
         alert.trade_approval_required ? (
           <span className="px-2.5 py-1 rounded-full bg-orange-500/20 text-orange-600 dark:text-orange-400 border border-orange-500/30 text-xs font-bold whitespace-nowrap">
-            ! Pending trade
+            ! Pending
           </span>
         ) : (
           <span className="px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 text-xs font-bold whitespace-nowrap">
             ✓ Trade
           </span>
         )
-      )}
+      ) : alert.trade_skip_reason ? (
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span className="px-2.5 py-1 rounded-full bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30 text-xs font-bold whitespace-nowrap cursor-pointer">
+                🚫 Blocked
+              </span>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" className="bg-blue-600 text-white border-blue-700">
+              {alert.trade_skip_reason}
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      ) : null}
 
       {/* Price Badge */}
       {alert.price != null && (

@@ -1,0 +1,160 @@
+@startuml price-flow-sequence
+title Price Flow: Live Polling & Backtest Historical Prices
+
+participant "PriceService\n(services/price_service.py)" as PriceService
+participant "PriceRepository\n(repositories/prices.py)" as PriceRepo
+participant "Database\n(prices table)" as DB
+participant "SchwabClient\n(brokers/schwab/client.py)" as Schwab
+participant "ThetaData\n(brokers/thetadata/client.py)" as ThetaData
+participant "process_price_update\n(services/price_processor.py)" as Processor
+participant "EventBus" as Events
+participant "Subscribers\n(subscribers/price_subscriber.py)" as Subscribers
+participant "TradeService" as Trading
+participant "PositionsService" as Positions
+participant "Frontend" as Frontend
+
+== LIVE MODE: PriceService.start_polling() - runs every 5 seconds ==
+
+loop for each ticker in [MES1, MNQ1, SPX, SPY, QQQ]
+
+    PriceService -> PriceService: is_market_hours_for_ticker(ticker)?
+
+    alt outside market hours
+        PriceService -> PriceService: skip
+    else during market hours
+
+        ' Always fetch fresh from Schwab (no cache)
+        PriceService -> Schwab: _get_schwab_price(ticker)
+        Schwab -> Schwab: get_quotes([symbol])
+        Schwab --> PriceService: price or None
+
+        alt price is not None
+            == on_price_update(ticker, price, "SCHWAB") ==
+
+            PriceService -> Processor: process_price_update(\n  ticker, price, "SCHWAB", db_pool)
+
+            ' Step 1: Store to DB
+            alt db_pool is not None
+                Processor -> PriceRepo: insert_underlying_price(ticker, price, "SCHWAB")
+                PriceRepo -> DB: INSERT INTO prices\n(created_at, ticker, price, source)\nVALUES (NOW(), $1, $2, 'SCHWAB')
+                DB --> PriceRepo: success
+                note right: Logs: "Stored price to DB:\n{ticker} @ {price} (source=SCHWAB)"
+            else db_pool is None
+                Processor -> Events: publish("ErrorRaisedEvent", critical)
+                note right #red: **CRITICAL ERROR**\ndb_pool is None!
+            end
+
+            ' Step 2: Publish PriceUpdatedEvent - subscribers handle the rest
+            Processor -> Events: publish("PriceUpdatedEvent", event)
+            note right: Logs: "Price update: {ticker} ${price} SCHWAB"
+
+            Processor --> PriceService: result dict
+
+            == Event Subscribers (async, parallel) ==
+
+            Events -> Subscribers: PriceUpdatedEvent
+
+            ' Subscriber 1: WebSocket broadcast
+            Subscribers -> Frontend: send_to_frontend("PriceUpdatedEvent")
+            note right: PriceUpdatedSubscriber\nHeader price display
+
+            ' Subscriber 2: Trade monitoring
+            alt market hours for ticker
+                Subscribers -> Trading: check_pending_trades(ticker, price)
+                Trading --> Subscribers: triggered orders
+
+                Subscribers -> Trading: check_open_trades(ticker, price)
+                Trading --> Subscribers: closed trades
+                note right: TradeMonitoringSubscriber\nExit condition checking
+            end
+
+            ' Subscriber 3: Positions snapshot (P&L updates)
+            alt open positions exist
+                Subscribers -> Positions: get_positions_snapshot(open_trades)
+                Positions -> DB: fetch current prices
+                Positions --> Subscribers: snapshot with live P&L
+
+                Subscribers -> Frontend: send_to_frontend("PositionsSnapshotEvent")
+                note right: PositionsSnapshotSubscriber\nPosition card P&L updates
+            end
+
+        else price is None
+            note right: Logs: "No Schwab price available for {ticker}"
+        end
+    end
+end
+
+== BACKTEST MODE: PriceService.get_historical_prices() ==
+
+note over PriceService
+    Called by Backtester at start of simulation
+    to load all prices for the target date
+end note
+
+PriceService -> PriceService: get_historical_prices(ticker, target_date)
+
+' Step 1: Try database first
+PriceService -> DB: SELECT price, created_at FROM prices\nWHERE ticker=$1 AND DATE(created_at)=$2\nORDER BY created_at
+DB --> PriceService: rows[]
+
+alt DB has data
+    PriceService --> PriceService: return prices[]
+    note right: "Loaded N historical prices for {ticker} from DB"
+else DB empty for this date
+
+    ' Step 2: Fallback to ThetaData (historical data API)
+    PriceService -> ThetaData: get_historical_index_prices(\n  ticker, target_date, interval_ms)
+    ThetaData -> ThetaData: Query ThetaData Terminal API
+    ThetaData --> PriceService: prices[] or []
+
+    alt ThetaData success
+        ' Store to DB for future backtest runs
+        loop for each price in prices[]
+            PriceService -> DB: INSERT INTO prices\n(ticker, price, created_at, source)\nVALUES ($1, $2, $3, 'THETADATA')\nON CONFLICT DO NOTHING
+        end
+        note right: "Loaded N historical prices for {ticker} from ThetaData"
+        PriceService --> PriceService: return prices[]
+    else ThetaData unavailable
+        note right: "No historical prices available"
+        PriceService --> PriceService: return []
+    end
+end
+
+== ONE-OFF LOOKUPS: DbPriceProvider.get_price() ==
+
+note over PriceService
+    Used by TradeService, PositionsService, etc.
+    for current price lookups.
+    Always queries DB (updated every 5s by polling).
+end note
+
+PriceService -> PriceRepo: get_ticker_price(ticker)
+PriceRepo -> DB: SELECT price FROM prices\nWHERE ticker=$1\nORDER BY created_at DESC\nLIMIT 1
+DB --> PriceRepo: price or None
+PriceRepo --> PriceService: float or None
+
+alt price not in DB
+    PriceService -> Schwab: _get_schwab_price(ticker)
+    Schwab --> PriceService: price or None
+end
+
+== Architecture Notes ==
+
+note over Events, Subscribers
+    **Event-Driven Architecture**
+    All broadcasts flow through EventBus → Subscribers → WebSocket.
+    No legacy broadcast_* helpers - everything uses events.
+
+    **Registered Subscribers for PriceUpdatedEvent:**
+    1. PriceUpdatedSubscriber - WebSocket price broadcast
+    2. TradeMonitoringSubscriber - Check exits
+    3. PositionsSnapshotSubscriber - P&L updates
+end note
+
+note over PriceService
+    **Constants (hardcoded in services/price_service.py):**
+    PRICE_POLLING_INTERVAL_SECONDS = 5
+    PRICE_POLLING_TICKERS = ["MES1", "MNQ1", "SPX", "SPY", "QQQ"]
+end note
+
+@enduml

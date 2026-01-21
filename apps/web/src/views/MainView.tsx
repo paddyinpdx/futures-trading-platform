@@ -8,17 +8,13 @@ import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useAlertsStore } from '@/stores/useAlertsStore'
 import { api } from '@/api/client'
 import { Dashboard } from './Dashboard'
-import { Trades } from './Trades'
 import { Alerts } from './Alerts'
 import { Levels } from './Levels'
 import { Zones } from './Zones'
 import { Gaps } from './Gaps'
 import { Conditions } from './Conditions'
-import { Report } from './Report'
 import { Backtest } from './Backtest'
-import { Simulator } from './Simulator'
 import { TradingProfiles } from './TradingProfiles'
-import { BacktestHistory } from './BacktestHistory'
 import { ManualTradeDialog } from '@/components/trading/ManualTradeDialog'
 
 // Format date for tab titles
@@ -34,45 +30,20 @@ function formatDateForTitle(dateStr: string): string {
   return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
-// Check if market is open (9:30 AM - 4:00 PM ET)
-function isMarketOpen(): boolean {
-  const now = new Date()
-
-  // Get ET time components using formatToParts
-  const formatter = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/New_York',
-    hour: 'numeric',
-    minute: 'numeric',
-    weekday: 'short',
-    hour12: false
-  })
-
-  const parts = formatter.formatToParts(now)
-  const weekday = parts.find(p => p.type === 'weekday')?.value
-  const hour = parseInt(parts.find(p => p.type === 'hour')?.value || '0')
-  const minute = parseInt(parts.find(p => p.type === 'minute')?.value || '0')
-
-  // Weekend check
-  if (weekday === 'Sat' || weekday === 'Sun') return false
-
-  // Market hours: 9:30 AM - 4:00 PM ET
-  const currentMinutes = hour * 60 + minute
-  const marketOpen = 9 * 60 + 30  // 9:30 AM
-  const marketClose = 16 * 60      // 4:00 PM
-
-  return currentMinutes >= marketOpen && currentMinutes < marketClose
-}
-
 export function MainView() {
-  const { activeTab, setActiveTab, activeProfileName, hasRestrictions, setActiveProfile, globalDate } = useSystemStore()
+  const { activeTab, setActiveTab, activeProfileName, hasRestrictions, setActiveProfile, globalDate, isHistoricalMode, fetchMarketStatus, isMarketOpen } = useSystemStore()
   const { summary } = usePositionsStore()
   const { getTodayAlertsCount } = useAlertsStore()
   const [showManualTrade, setShowManualTrade] = useState(false)
   const [editingOrder, setEditingOrder] = useState<any>(null)
-  const [marketOpen, setMarketOpen] = useState(isMarketOpen())
 
   const todayAlertsCount = getTodayAlertsCount()
   const dateTitle = formatDateForTitle(globalDate)
+  const isHistorical = isHistoricalMode()
+  const marketOpen = isMarketOpen()
+
+  // Can only open positions when market is open AND viewing live (today)
+  const canOpenPosition = marketOpen && !isHistorical
 
   // Fetch active profile on mount
   useEffect(() => {
@@ -85,24 +56,22 @@ export function MainView() {
     })
   }, [setActiveProfile])
 
-  // Update market status every minute
+  // Fetch market status on mount and poll every minute
   useEffect(() => {
-    const interval = setInterval(() => {
-      setMarketOpen(isMarketOpen())
-    }, 60000) // Check every minute
-
+    fetchMarketStatus()
+    const interval = setInterval(fetchMarketStatus, 60000) // Poll every minute
     return () => clearInterval(interval)
-  }, [])
+  }, [fetchMarketStatus])
 
   const handleEditPendingOrder = (order: any) => {
     setEditingOrder({
       id: order.id,
       ticker: order.ticker,
-      direction: order.direction || (order.option_type?.toLowerCase() === 'call' ? 'bullish' : 'bearish'),
+      direction: order.direction,
       limit_price: order.limit_price,
-      spx_stop_loss: order.spx_stop_loss,
-      spx_profit_target: order.spx_profit_target,
-      spx_breakeven_price: order.spx_breakeven_price,
+      price_stop_loss: order.price_stop_loss,
+      price_profit_target: order.price_profit_target,
+      price_breakeven: order.price_breakeven,
       trading_account: order.trading_account,
     })
     setShowManualTrade(true)
@@ -120,35 +89,23 @@ export function MainView() {
       {/* Tab Navigation Row */}
       <div className="flex items-start justify-between gap-4 mb-6">
         {/* Left side: Tab groups */}
-        <div className="flex items-stretch gap-4">
-          {/* Group 1: Dashboard */}
-          <Tabs className="w-auto self-start mt-2">
-            <TabsList className="bg-green-900/40 border border-green-500/30">
-              <TabsTrigger
-                active={activeTab === 'dashboard'}
-                onClick={() => setActiveTab('dashboard')}
-                className={activeTab === 'dashboard' ? 'bg-green-600 text-white' : ''}
-              >
-                Dashboard
-                {summary && summary.open_count > 0 && activeTab !== 'dashboard' && (
-                  <Badge variant="default" className="ml-2">
-                    {summary.open_count}
-                  </Badge>
-                )}
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
-
-          {/* Group 2: Date-dependent tabs with date picker - single bordered container */}
+        <div className="flex items-start gap-4">
+          {/* Group 1: Date-dependent tabs with date picker and profiles */}
           <div className="border border-border/50 rounded-lg p-2 bg-card/30">
             <Tabs className="w-auto">
               <TabsList>
                 <TabsTrigger
-                  active={activeTab === 'trades'}
-                  onClick={() => setActiveTab('trades')}
+                  active={activeTab === 'dashboard'}
+                  onClick={() => setActiveTab('dashboard')}
+                  className={activeTab === 'dashboard' ? 'bg-green-600 text-white' : ''}
                   style={{ borderRight: '1px solid rgba(255,255,255,0.2)', marginRight: '8px', paddingRight: '12px' }}
                 >
-                  Historical Trades
+                  Dashboard
+                  {summary && summary.open_count > 0 && dateTitle === 'Today' && activeTab !== 'dashboard' && (
+                    <Badge variant="default" className="ml-2">
+                      {summary.open_count}
+                    </Badge>
+                  )}
                 </TabsTrigger>
                 <TabsTrigger
                   active={activeTab === 'alerts'}
@@ -185,84 +142,65 @@ export function MainView() {
                 >
                   Conditions
                 </TabsTrigger>
-              </TabsList>
-            </Tabs>
-            <div className="mt-2 ml-[5px]">
-              <GlobalDatePicker />
-            </div>
-          </div>
-
-          {/* Group 3: Tools (own date handling) with active profile display */}
-          <div className="border border-border/50 rounded-lg p-2 bg-card/30">
-            <Tabs className="w-auto">
-              <TabsList>
                 <TabsTrigger
                   active={activeTab === 'profiles'}
                   onClick={() => setActiveTab('profiles')}
                 >
                   Profiles
                 </TabsTrigger>
-                <TabsTrigger
-                  active={activeTab === 'backtest'}
-                  onClick={() => setActiveTab('backtest')}
-                >
-                  Backtester
-                </TabsTrigger>
-                <TabsTrigger
-                  active={activeTab === 'history'}
-                  onClick={() => setActiveTab('history')}
-                >
-                  Backtest History
-                </TabsTrigger>
-                <TabsTrigger
-                  active={activeTab === 'reports'}
-                  onClick={() => setActiveTab('reports')}
-                >
-                  Reports
-                </TabsTrigger>
-                <TabsTrigger
-                  active={activeTab === 'simulator'}
-                  onClick={() => setActiveTab('simulator')}
-                >
-                  Simulator
-                </TabsTrigger>
               </TabsList>
             </Tabs>
-            <div className="mt-[15px] ml-[5px] flex items-center gap-2 text-sm">
-              <span className="text-muted-foreground">Active Profile:</span>
-              <span className="font-medium">{activeProfileName || 'None'}</span>
-              {hasRestrictions && (
-                <span className="text-red-500 font-medium">Auto-trading restrictions in place.</span>
+            <div className="mt-2 ml-[5px] flex items-center justify-between">
+              <GlobalDatePicker />
+              {!isHistorical && (
+                <div className="flex items-center gap-2 text-sm mr-2">
+                  <span className="text-muted-foreground">Active:</span>
+                  <span className="font-medium">{activeProfileName || 'None'}</span>
+                  {hasRestrictions && (
+                    <span className="text-red-500 font-medium">Restrictions active</span>
+                  )}
+                </div>
               )}
             </div>
           </div>
+
+          {/* Backtester tab - standalone */}
+          <Tabs className="w-auto mt-[9px]">
+            <TabsList>
+              <TabsTrigger
+                active={activeTab === 'backtest'}
+                onClick={() => setActiveTab('backtest')}
+                className="bg-black text-green-600 hover:bg-gray-900 hover:text-green-500"
+              >
+                Backtester
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
         </div>
 
-        {/* Right side: Open Position button */}
-        <div className="flex flex-col items-center gap-2 shrink-0">
-          <Button
-            onClick={() => setShowManualTrade(true)}
-            disabled={!marketOpen}
-            className="mt-[5px] bg-green-600 hover:bg-green-700 text-white font-semibold shadow-lg whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
-            size="lg"
-          >
-            Open Position
-          </Button>
-        </div>
+        {/* Right side: Open Position button - hidden in historical mode */}
+        {!isHistorical && (
+          <div className="flex flex-col items-center gap-2 shrink-0">
+            <Button
+              onClick={() => setShowManualTrade(true)}
+              disabled={!canOpenPosition}
+              className="mt-[5px] bg-green-600 hover:bg-green-700 text-white font-semibold shadow-lg whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+              size="lg"
+            >
+              Open Position
+            </Button>
+          </div>
+        )}
       </div>
 
       {activeTab === 'dashboard' && <Dashboard onEditPendingOrder={handleEditPendingOrder} />}
-      {activeTab === 'trades' && <Trades />}
       {activeTab === 'alerts' && <Alerts />}
       {activeTab === 'levels' && <Levels />}
       {activeTab === 'zones' && <Zones />}
       {activeTab === 'gaps' && <Gaps />}
       {activeTab === 'conditions' && <Conditions />}
-      {activeTab === 'reports' && <Report />}
       {activeTab === 'backtest' && <Backtest />}
-      {activeTab === 'simulator' && <Simulator />}
       {activeTab === 'profiles' && <TradingProfiles />}
-      {activeTab === 'history' && <BacktestHistory />}
 
       <ManualTradeDialog
         open={showManualTrade}

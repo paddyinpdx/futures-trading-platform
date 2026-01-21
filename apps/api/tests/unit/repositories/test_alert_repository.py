@@ -15,13 +15,13 @@ from repositories.alerts import AlertRepository
 @pytest.fixture
 async def db_with_alerts(db):
     """Database connection with sample alert data."""
-    # Insert sample trade alerts
+    # Insert sample trade alerts (traded is now computed via EXISTS on trades table)
     await db.execute("""
-        INSERT INTO trade_alerts (ticker, source, direction, price, tv_alert_message, traded, created_at)
+        INSERT INTO trade_alerts (ticker, source, direction, price, tv_alert_message, created_at)
         VALUES
-            ('SPX', 'REV', 'bullish', 6000.00, 'Bullish pin bar', FALSE, NOW()),
-            ('SPX', 'REV', 'bearish', 6010.00, 'Bearish engulfing', TRUE, NOW() - INTERVAL '1 hour'),
-            ('SPY', 'REV', 'bullish', 600.00, 'Bullish hammer', FALSE, NOW())
+            ('SPX', 'REV', 'bullish', 6000.00, 'Bullish pin bar', NOW()),
+            ('SPX', 'REV', 'bearish', 6010.00, 'Bearish engulfing', NOW() - INTERVAL '1 hour'),
+            ('SPY', 'REV', 'bullish', 600.00, 'Bullish hammer', NOW())
     """)
 
     # Insert sample level alerts
@@ -51,7 +51,7 @@ class TestGetTradeAlerts:
         assert "ticker" in alert
         assert "direction" in alert
         assert "timestamp" in alert
-        # raw_score comes from LEFT JOIN with trade_alert_confidences (may be None)
+        # raw_score comes from LEFT JOIN with trade_alert_qualifications (may be None)
 
     @pytest.mark.asyncio
     async def test_respects_limit(self, db_with_alerts):
@@ -112,30 +112,6 @@ class TestGetLevelAlerts:
         assert len(alerts) == 1
 
 
-class TestGetIndicatorVersions:
-    """Tests for get_indicator_versions method."""
-
-    @pytest.mark.asyncio
-    async def test_returns_counts_for_source(self, db_with_alerts):
-        """Should return counts for the specified source."""
-        repo = AlertRepository(db_with_alerts)
-
-        versions = await repo.get_indicator_versions("REV")
-
-        assert len(versions) == 1
-        assert versions[0]["source"] == "REV"
-        assert versions[0]["count"] == 3
-
-    @pytest.mark.asyncio
-    async def test_returns_empty_for_unknown_source(self, db):
-        """Should return empty list for unknown source."""
-        repo = AlertRepository(db)
-
-        versions = await repo.get_indicator_versions("UNKNOWN")
-
-        assert versions == []
-
-
 class TestGetSkippedAlerts:
     """Tests for get_skipped_alerts method."""
 
@@ -157,7 +133,7 @@ class TestGetSkippedAlerts:
 
         await db.execute(
             """
-            INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score, qualification_details, created_at)
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details, created_at)
             VALUES ($1, $2, 50, 40, '{"action": "skip", "reason": "Low confidence"}'::jsonb, NOW())
         """,
             conf_id,
@@ -187,7 +163,7 @@ class TestGetSkippedAlerts:
 
         await db.execute(
             """
-            INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score, qualification_details, created_at)
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details, created_at)
             VALUES ($1, $2, 80, 85, '{"action": "trade"}'::jsonb, NOW())
         """,
             conf_id,
@@ -223,39 +199,6 @@ class TestGetAlertById:
         alert = await repo.get_alert_by_id(uuid4())
 
         assert alert is None
-
-
-class TestMarkAlertTraded:
-    """Tests for mark_alert_traded method."""
-
-    @pytest.mark.asyncio
-    async def test_marks_alert_as_traded(self, db_with_alerts):
-        """Should mark an untraded alert as traded."""
-        repo = AlertRepository(db_with_alerts)
-
-        # Get an untraded alert
-        row = await db_with_alerts.fetchrow(
-            "SELECT id FROM trade_alerts WHERE traded = FALSE LIMIT 1"
-        )
-
-        result = await repo.mark_alert_traded(row["id"])
-
-        assert result is True
-
-        # Verify it's traded
-        updated = await db_with_alerts.fetchrow(
-            "SELECT traded FROM trade_alerts WHERE id = $1", row["id"]
-        )
-        assert updated["traded"] is True
-
-    @pytest.mark.asyncio
-    async def test_returns_false_for_nonexistent(self, db):
-        """Should return False for nonexistent alert."""
-        repo = AlertRepository(db)
-
-        result = await repo.mark_alert_traded(uuid4())
-
-        assert result is False
 
 
 # =========================================================================
@@ -392,7 +335,7 @@ class TestStoreConfidence:
 
         assert conf_id is not None
 
-        row = await db.fetchrow("SELECT * FROM trade_alert_confidences WHERE id = $1", conf_id)
+        row = await db.fetchrow("SELECT * FROM trade_alert_qualifications WHERE id = $1", conf_id)
         assert row["raw_score"] == 75
         assert row["qualified_score"] == 80
 
@@ -595,7 +538,7 @@ class TestTradeApprovalRequired:
         conf_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score, qualification_details, created_at)
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details, created_at)
             VALUES ($1, $2, 75, 80, '{"action": "trade"}'::jsonb, NOW())
         """,
             conf_id,
@@ -607,9 +550,9 @@ class TestTradeApprovalRequired:
         await db.execute(
             """
             INSERT INTO trades (id, ticker, direction, status, entry_price, stop_loss_pct,
-                              profit_target_pct, trade_alert_confidence_id,
+                              profit_target_pct, trade_alert_qualification_id,
                               approval_required, trading_account)
-            VALUES ($1, 'SPX', 'bullish', 'pending', 6000.00, 30, 50, $2, TRUE, 'test')
+            VALUES ($1, 'SPX', 'long', 'pending', 6000.00, 30, 50, $2, TRUE, 'test')
         """,
             trade_id,
             conf_id,
@@ -643,7 +586,7 @@ class TestTradeApprovalRequired:
         conf_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score, qualification_details, created_at)
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details, created_at)
             VALUES ($1, $2, 75, 80, '{"action": "trade"}'::jsonb, NOW())
         """,
             conf_id,
@@ -655,9 +598,9 @@ class TestTradeApprovalRequired:
         await db.execute(
             """
             INSERT INTO trades (id, ticker, direction, status, entry_price, stop_loss_pct,
-                              profit_target_pct, trade_alert_confidence_id,
+                              profit_target_pct, trade_alert_qualification_id,
                               approval_required, trading_account)
-            VALUES ($1, 'SPX', 'bullish', 'pending', 6000.00, 30, 50, $2, FALSE, 'test')
+            VALUES ($1, 'SPX', 'long', 'pending', 6000.00, 30, 50, $2, FALSE, 'test')
         """,
             trade_id,
             conf_id,
@@ -691,7 +634,7 @@ class TestTradeApprovalRequired:
         conf_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score, qualification_details, created_at)
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details, created_at)
             VALUES ($1, $2, 50, 40, '{"action": "skip", "reason": "Low confidence"}'::jsonb, NOW())
         """,
             conf_id,
@@ -726,7 +669,7 @@ class TestTradeApprovalRequired:
         conf_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alert_confidences (id, alert_id, raw_score, qualified_score, qualification_details, created_at)
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details, created_at)
             VALUES ($1, $2, 75, 80, '{"action": "trade"}'::jsonb, NOW())
         """,
             conf_id,
@@ -738,9 +681,9 @@ class TestTradeApprovalRequired:
         await db.execute(
             """
             INSERT INTO trades (id, ticker, direction, status, entry_price, stop_loss_pct,
-                              profit_target_pct, trade_alert_confidence_id,
+                              profit_target_pct, trade_alert_qualification_id,
                               approval_required, trading_account)
-            VALUES ($1, 'SPX', 'bullish', 'open', 6000.00, 30, 50, $2, TRUE, 'test')
+            VALUES ($1, 'SPX', 'long', 'open', 6000.00, 30, 50, $2, TRUE, 'test')
         """,
             trade_id,
             conf_id,

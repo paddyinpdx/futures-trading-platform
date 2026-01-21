@@ -1,6 +1,12 @@
 // Trading Profile Types
 
-export type ProfileType = 'base' | 'long' | 'short'
+export type InstrumentType = 'future' | 'stock'
+
+export interface PositionSettings {
+  ticker: string                              // 'SPY', 'QQQ', 'MES1', 'MNQ1'
+  instrument_type: InstrumentType             // 'future' or 'stock'
+  quantity: number                            // Number of contracts/shares
+}
 
 export interface ExitCondition {
   watch_ticker: string                           // 'SPX', 'MES1', 'MNQ1', etc.
@@ -34,6 +40,7 @@ export interface RestrictionCriterion {
 }
 
 export interface TradingProfileSettings {
+  position?: PositionSettings
   qualification: {
     min_confidence: number
     alert_types?: {
@@ -48,11 +55,6 @@ export interface TradingProfileSettings {
       max_penalty?: number
       resistance_penalty?: number
       weights?: Record<string, number>
-    }
-    time_adjustments?: {
-      early_session?: number
-      lunch_session?: number
-      late_session?: number
     }
     hard_rejections?: {
       bullish_at_resistance_distance?: number
@@ -99,6 +101,10 @@ export interface TradingProfileSettings {
       minutes_before_close?: number
       min_itm_points?: number
     }
+    // Direction-specific exit settings
+    long_exit_settings?: ExitSettings
+    short_exit_settings?: ExitSettings
+    // Legacy exit_settings (deprecated - use long/short_exit_settings)
     exit_settings?: ExitSettings
     restrictions?: RestrictionCriterion[]
   }
@@ -106,7 +112,6 @@ export interface TradingProfileSettings {
 
 export interface TradingProfile {
   name: string
-  profile_type: ProfileType
   settings: TradingProfileSettings
   is_active: boolean
   is_system: boolean
@@ -117,7 +122,6 @@ export interface TradingProfile {
 
 export interface TradingProfileCreate {
   name: string
-  profile_type?: ProfileType
   settings: TradingProfileSettings
   description?: string
 }
@@ -130,10 +134,4 @@ export interface TradingProfileUpdate {
 export interface TradingProfileDuplicate {
   new_name: string
   description?: string
-}
-
-export interface ActiveProfiles {
-  base: TradingProfile | null
-  long: TradingProfile | null
-  short: TradingProfile | null
 }

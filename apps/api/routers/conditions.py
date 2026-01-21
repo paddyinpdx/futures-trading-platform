@@ -17,7 +17,7 @@ router = APIRouter(prefix="/conditions", tags=["Conditions"])
 
 @router.get("/current", response_model=ConditionsResponse)
 async def get_conditions(
-    ticker: str = Query(default="SPX", description="Ticker symbol"),
+    ticker: str = Query(..., description="Ticker symbol (e.g., SPX, MES1, SPY)"),
     limit: int = Query(default=100, ge=1, le=1000, description="Maximum conditions to return"),
     repos: Repositories = Depends(get_repositories),
 ) -> ConditionsResponse:
@@ -33,7 +33,7 @@ async def get_conditions_criteria() -> ConditionsCriteriaResponse:
     """Get the trading criteria thresholds from active profile configuration."""
     profile_service = get_profile_config_service()
     if profile_service:
-        config = profile_service.get_config()
+        config = await profile_service.get_config()
         qual_config = config.get("trade_alert_qualification", {})
     else:
         qual_config = {}

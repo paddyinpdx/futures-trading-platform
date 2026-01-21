@@ -16,7 +16,7 @@ router = APIRouter(prefix="/gaps", tags=["Gaps"])
 
 @router.get("/current")
 async def get_current_gap(
-    ticker: str = Query(default="SPX", description="Ticker symbol"),
+    ticker: str = Query(..., description="Ticker symbol (e.g., SPX, MES1, SPY)"),
     repos: Repositories = Depends(get_repositories),
 ):
     """Get the current (unfilled) gap for a given ticker, or null if none."""
@@ -25,7 +25,7 @@ async def get_current_gap(
 
 @router.get("/today")
 async def get_today_gap(
-    ticker: str = Query(default="SPX", description="Ticker symbol"),
+    ticker: str = Query(..., description="Ticker symbol (e.g., SPX, MES1, SPY)"),
     repos: Repositories = Depends(get_repositories),
 ):
     """Get today's gap for a given ticker (filled or unfilled), or null if none."""
@@ -34,7 +34,7 @@ async def get_today_gap(
 
 @router.get("/history", response_model=GapHistoryResponse)
 async def get_gap_history(
-    ticker: str = Query(default="SPX", description="Ticker symbol"),
+    ticker: str = Query(..., description="Ticker symbol (e.g., SPX, MES1, SPY)"),
     start_date: str = Query(default=None, description="Start date (YYYY-MM-DD) in PT"),
     end_date: str = Query(default=None, description="End date (YYYY-MM-DD) in PT"),
     limit: int = Query(default=30, ge=1, le=365, description="Maximum gaps to return"),

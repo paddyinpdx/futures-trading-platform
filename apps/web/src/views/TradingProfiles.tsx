@@ -1,92 +1,100 @@
 import { useState, useEffect, useCallback } from 'react'
 import { api } from '@/api/client'
-import type { TradingProfile, TradingProfileSettings, RestrictionCriterion, ExitSettings, ExitCondition, ProfileType, ActiveProfiles } from '@/api/types'
+import type { TradingProfile, TradingProfileSettings, RestrictionCriterion, ExitSettings, ExitCondition, InstrumentType } from '@/api/types'
 import { useSystemStore } from '@/stores/useSystemStore'
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Copy, Trash2, Play, Settings2, ChevronDown, ChevronRight, Edit2, Plus, X } from 'lucide-react'
+import { Copy, Trash2, Play, Plus, X, Check } from 'lucide-react'
 import { toast } from 'sonner'
+
+// Helper to derive instrument type from ticker
+function getInstrumentTypeFromTicker(ticker: string): InstrumentType {
+  if (ticker === 'MES1' || ticker === 'MNQ1') return 'future'
+  return 'stock'
+}
 
 export function TradingProfiles() {
   const [profiles, setProfiles] = useState<TradingProfile[]>([])
-  const [activeProfiles, setActiveProfiles] = useState<ActiveProfiles>({ base: null, long: null, short: null })
   const [loading, setLoading] = useState(true)
-  const [expandedProfile, setExpandedProfile] = useState<string | null>(null)
+  const [selectedProfile, setSelectedProfile] = useState<TradingProfile | null>(null)
+  const [editedSettings, setEditedSettings] = useState<TradingProfileSettings | null>(null)
+  const [restrictions, setRestrictions] = useState<RestrictionCriterion[]>([])
+  const [hasChanges, setHasChanges] = useState(false)
   const [duplicateDialogOpen, setDuplicateDialogOpen] = useState(false)
   const [duplicateSource, setDuplicateSource] = useState<string | null>(null)
   const [duplicateName, setDuplicateName] = useState('')
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
-  const [editDialogOpen, setEditDialogOpen] = useState(false)
-  const [editingProfile, setEditingProfile] = useState<TradingProfile | null>(null)
   const setActiveProfile = useSystemStore((s) => s.setActiveProfile)
 
   const fetchProfiles = useCallback(async () => {
     try {
       setLoading(true)
-      const [data, active] = await Promise.all([
-        api.getTradingProfiles(),
-        api.getAllActiveProfiles(),
-      ])
+      const data = await api.getTradingProfiles()
       setProfiles(data.profiles)
-      setActiveProfiles(active)
+      // Auto-select first profile if none selected
+      if (!selectedProfile && data.profiles.length > 0) {
+        selectProfile(data.profiles[0])
+      }
     } catch (error) {
       console.error('Failed to fetch profiles:', error)
       toast.error('Failed to load trading profiles')
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [selectedProfile])
 
   useEffect(() => {
     fetchProfiles()
-  }, [fetchProfiles])
+  }, [])
 
-  const handleActivate = async (name: string, profileType: ProfileType) => {
+  const selectProfile = (profile: TradingProfile) => {
+    setSelectedProfile(profile)
+    setEditedSettings(JSON.parse(JSON.stringify(profile.settings)))
+    setRestrictions(profile.settings.management?.restrictions || [])
+    setHasChanges(false)
+  }
+
+  const handleActivate = async (name: string) => {
     try {
-      const profile = await api.activateProfileForType(name, profileType)
-      // Update store with new active profile if it's the base type
-      if (profileType === 'base') {
-        const restrictions = profile.settings?.management?.restrictions || []
-        setActiveProfile(profile.name, restrictions.length > 0)
-      }
+      const profile = await api.activateTradingProfile(name)
+      const restrictions = profile.settings?.management?.restrictions || []
+      setActiveProfile(profile.name, restrictions.length > 0)
       await fetchProfiles()
     } catch (error) {
       console.error('Failed to activate profile:', error)
+      toast.error('Failed to activate profile')
     }
   }
 
-  // Check if profile is active for its type
-  const isProfileActiveForType = (profile: TradingProfile): boolean => {
-    const active = activeProfiles[profile.profile_type]
-    return active?.name === profile.name
-  }
-
-  const openEditDialog = (profile: TradingProfile) => {
-    setEditingProfile(profile)
-    setEditDialogOpen(true)
-  }
-
-  const handleEditSave = async (updatedSettings: TradingProfileSettings) => {
-    if (!editingProfile) return
+  const handleSave = async () => {
+    if (!selectedProfile || !editedSettings) return
 
     try {
-      const updated = await api.updateTradingProfile(editingProfile.name, {
-        settings: updatedSettings,
-        description: editingProfile.description || undefined,
+      const settingsToSave = {
+        ...editedSettings,
+        management: {
+          ...editedSettings.management,
+          restrictions,
+        },
+      }
+      const updated = await api.updateTradingProfile(selectedProfile.name, {
+        settings: settingsToSave,
+        description: selectedProfile.description || undefined,
       })
-      // If this is the active profile, update the store
       if (updated.is_active) {
         const restrictions = updated.settings?.management?.restrictions || []
         setActiveProfile(updated.name, restrictions.length > 0)
       }
-      setEditDialogOpen(false)
-      setEditingProfile(null)
+      setHasChanges(false)
       await fetchProfiles()
+      // Re-select to get fresh data
+      selectProfile(updated)
     } catch (error) {
       console.error('Failed to update profile:', error)
+      toast.error('Failed to save profile')
     }
   }
 
@@ -94,11 +102,12 @@ export function TradingProfiles() {
     if (!duplicateSource || !duplicateName.trim()) return
 
     try {
-      await api.duplicateTradingProfile(duplicateSource, { new_name: duplicateName.trim() })
+      const newProfile = await api.duplicateTradingProfile(duplicateSource, { new_name: duplicateName.trim() })
       setDuplicateDialogOpen(false)
       setDuplicateName('')
       setDuplicateSource(null)
       await fetchProfiles()
+      selectProfile(newProfile)
     } catch (error) {
       console.error('Failed to duplicate profile:', error)
     }
@@ -110,6 +119,10 @@ export function TradingProfiles() {
     try {
       await api.deleteTradingProfile(deleteTarget)
       setDeleteDialogOpen(false)
+      if (selectedProfile?.name === deleteTarget) {
+        setSelectedProfile(null)
+        setEditedSettings(null)
+      }
       setDeleteTarget(null)
       await fetchProfiles()
     } catch (error) {
@@ -117,19 +130,50 @@ export function TradingProfiles() {
     }
   }
 
-  const openDuplicateDialog = (name: string) => {
-    setDuplicateSource(name)
-    setDuplicateName(`${name} (Copy)`)
-    setDuplicateDialogOpen(true)
+  const updateSettings = (updates: Partial<TradingProfileSettings>) => {
+    if (!editedSettings) return
+    setEditedSettings({ ...editedSettings, ...updates })
+    setHasChanges(true)
   }
 
-  const openDeleteDialog = (name: string) => {
-    setDeleteTarget(name)
-    setDeleteDialogOpen(true)
+  const updateManagement = (updates: Partial<TradingProfileSettings['management']>) => {
+    if (!editedSettings) return
+    setEditedSettings({
+      ...editedSettings,
+      management: { ...editedSettings.management, ...updates },
+    })
+    setHasChanges(true)
   }
 
-  const toggleExpand = (name: string) => {
-    setExpandedProfile(expandedProfile === name ? null : name)
+  const updateQualification = (updates: Partial<TradingProfileSettings['qualification']>) => {
+    if (!editedSettings) return
+    setEditedSettings({
+      ...editedSettings,
+      qualification: { ...editedSettings.qualification, ...updates },
+    })
+    setHasChanges(true)
+  }
+
+  const addRestriction = () => {
+    const newRestriction: RestrictionCriterion = {
+      id: crypto.randomUUID(),
+      type: 'price',
+      operator: 'above',
+      ticker: 'SPX',
+      value: 6000,
+    }
+    setRestrictions([...restrictions, newRestriction])
+    setHasChanges(true)
+  }
+
+  const removeRestriction = (id: string) => {
+    setRestrictions(restrictions.filter((r) => r.id !== id))
+    setHasChanges(true)
+  }
+
+  const updateRestriction = (id: string, updates: Partial<RestrictionCriterion>) => {
+    setRestrictions(restrictions.map((r) => (r.id === id ? { ...r, ...updates } : r)))
+    setHasChanges(true)
   }
 
   if (loading) {
@@ -140,135 +184,390 @@ export function TradingProfiles() {
     )
   }
 
-  // Profile type badge colors
-  const profileTypeBadge = (type: ProfileType) => {
-    const colors = {
-      base: 'bg-blue-100 text-blue-700 border-blue-200',
-      long: 'bg-green-100 text-green-700 border-green-200',
-      short: 'bg-red-100 text-red-700 border-red-200',
-    }
-    return colors[type]
-  }
+  const currentTicker = editedSettings?.position?.ticker || 'MES1'
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-2xl font-bold">Trading Profiles</h2>
-          <p className="text-muted-foreground">
-            Manage your trading qualification and management settings
-          </p>
-        </div>
-      </div>
-
-      {/* Active Profiles Panel */}
-      <Card className="bg-gradient-to-r from-blue-50 to-green-50 dark:from-blue-950/20 dark:to-green-950/20">
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm font-medium text-muted-foreground">Active Profiles</CardTitle>
-        </CardHeader>
-        <CardContent className="pt-0">
-          <div className="grid grid-cols-3 gap-4">
-            <div className="flex items-center gap-2">
-              <Badge className={`${profileTypeBadge('base')} border`}>Base</Badge>
-              <span className="text-sm font-medium">{activeProfiles.base?.name || '—'}</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <Badge className={`${profileTypeBadge('long')} border`}>Long</Badge>
-              <span className="text-sm font-medium">{activeProfiles.long?.name || '—'}</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <Badge className={`${profileTypeBadge('short')} border`}>Short</Badge>
-              <span className="text-sm font-medium">{activeProfiles.short?.name || '—'}</span>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      <div className="grid gap-4">
-        {profiles.map((profile) => {
-          const isActive = isProfileActiveForType(profile)
-          return (
+    <div className="flex gap-6 h-full">
+      {/* Left Column - Profile List */}
+      <div className="w-72 flex-shrink-0 space-y-2">
+        <h2 className="text-lg font-semibold mb-4">Profiles</h2>
+        {profiles.map((profile) => (
           <Card
             key={profile.name}
-            className={isActive ? 'border-green-500 border-2' : ''}
+            className={`p-3 cursor-pointer transition-colors ${
+              selectedProfile?.name === profile.name
+                ? 'border-blue-500 border-2 bg-blue-500/10'
+                : profile.is_active
+                ? 'border-green-500/50'
+                : 'hover:bg-muted/50'
+            }`}
+            onClick={() => selectProfile(profile)}
           >
-            <CardHeader className="pb-2">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <button
-                    onClick={() => toggleExpand(profile.name)}
-                    className="text-muted-foreground hover:text-foreground"
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className="font-medium">{profile.name}</span>
+                {profile.is_active && (
+                  <Badge className="bg-green-600 text-xs">Active</Badge>
+                )}
+                {profile.is_system && (
+                  <Badge variant="secondary" className="text-xs">System</Badge>
+                )}
+              </div>
+            </div>
+            <div className="flex items-center gap-1 mt-2">
+              {!profile.is_active && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    handleActivate(profile.name)
+                  }}
+                  className="h-7 px-2 text-green-600 hover:text-green-700 hover:bg-green-500/10"
+                >
+                  <Play size={12} className="mr-1" />
+                  Activate
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setDuplicateSource(profile.name)
+                  setDuplicateName(`${profile.name} (Copy)`)
+                  setDuplicateDialogOpen(true)
+                }}
+                className="h-7 px-2"
+              >
+                <Copy size={12} />
+              </Button>
+              {profile.name.toUpperCase() !== 'DEFAULT' && !profile.is_active && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setDeleteTarget(profile.name)
+                    setDeleteDialogOpen(true)
+                  }}
+                  className="h-7 px-2 text-red-600 hover:text-red-700 hover:bg-red-500/10"
+                >
+                  <Trash2 size={12} />
+                </Button>
+              )}
+            </div>
+          </Card>
+        ))}
+      </div>
+
+      {/* Right Column - Edit Form */}
+      <div className="flex-1 overflow-y-auto">
+        {selectedProfile && editedSettings ? (
+          <div className="space-y-6">
+            {/* Header */}
+            <div className="flex items-center justify-between sticky top-0 bg-background pb-4 border-b">
+              <div>
+                <h2 className="text-2xl font-bold">{selectedProfile.name}</h2>
+                {selectedProfile.description && (
+                  <p className="text-sm text-muted-foreground">{selectedProfile.description}</p>
+                )}
+              </div>
+              <Button
+                onClick={handleSave}
+                disabled={!hasChanges}
+                className="bg-blue-600 hover:bg-blue-700"
+              >
+                <Check size={16} className="mr-1" />
+                Save
+              </Button>
+            </div>
+
+            {/* Position Settings */}
+            <Section title="Position">
+              <div className="flex items-end gap-3">
+                <div className="flex flex-col">
+                  <Label>Ticker</Label>
+                  <select
+                    value={currentTicker}
+                    onChange={(e) => {
+                      const ticker = e.target.value
+                      updateSettings({
+                        position: {
+                          ticker,
+                          instrument_type: getInstrumentTypeFromTicker(ticker),
+                          quantity: editedSettings.position?.quantity || 1,
+                        },
+                      })
+                    }}
+                    className="w-24 px-2 py-1 border rounded-md bg-background text-sm"
                   >
-                    {expandedProfile === profile.name ? (
-                      <ChevronDown size={20} />
-                    ) : (
-                      <ChevronRight size={20} />
-                    )}
-                  </button>
-                  <CardTitle className="text-lg">{profile.name}</CardTitle>
-                  <Badge className={`${profileTypeBadge(profile.profile_type)} border text-xs`}>
-                    {profile.profile_type.charAt(0).toUpperCase() + profile.profile_type.slice(1)}
-                  </Badge>
-                  {isActive && (
-                    <Badge className="bg-green-600">Active</Badge>
-                  )}
-                  {profile.is_system && (
-                    <Badge variant="secondary">System</Badge>
-                  )}
+                    <option value="MES1">MES1</option>
+                    <option value="MNQ1">MNQ1</option>
+                    <option value="SPY">SPY</option>
+                    <option value="QQQ">QQQ</option>
+                  </select>
                 </div>
-                <div className="flex items-center gap-2">
-                  {!isActive && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => handleActivate(profile.name, profile.profile_type)}
-                      className="text-green-600 border-green-600 hover:bg-green-50"
-                    >
-                      <Play size={14} className="mr-1" />
-                      Activate
-                    </Button>
-                  )}
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => openEditDialog(profile)}
-                  >
-                    <Edit2 size={14} className="mr-1" />
-                    Edit
+                <span className="text-2xl text-muted-foreground mb-1">×</span>
+                <div className="flex flex-col">
+                  <Label>Qty</Label>
+                  <input
+                    type="number"
+                    value={editedSettings.position?.quantity || 1}
+                    onChange={(e) =>
+                      updateSettings({
+                        position: {
+                          ...editedSettings.position!,
+                          ticker: currentTicker,
+                          instrument_type: getInstrumentTypeFromTicker(currentTicker),
+                          quantity: parseInt(e.target.value) || 1,
+                        },
+                      })
+                    }
+                    className="w-16 px-2 py-1 border rounded-md bg-background text-sm"
+                    min={1}
+                    max={100}
+                  />
+                </div>
+                <div className="flex flex-col">
+                  <Label>Max Open</Label>
+                  <input
+                    type="number"
+                    value={editedSettings.management.max_open_trades || 3}
+                    onChange={(e) =>
+                      updateManagement({ max_open_trades: parseInt(e.target.value) || 3 })
+                    }
+                    className="w-16 px-2 py-1 border rounded-md bg-background text-sm"
+                    min={1}
+                    max={10}
+                  />
+                </div>
+              </div>
+            </Section>
+
+            {/* Auto-Trade Restrictions (above Entry Settings per Part C) */}
+            <Section title="Auto-Trade Restrictions">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-sm text-muted-foreground">
+                    When restrictions are not met, trades require manual approval
+                  </span>
+                  <Button size="sm" variant="outline" onClick={addRestriction}>
+                    <Plus size={14} className="mr-1" />
+                    Add
                   </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => openDuplicateDialog(profile.name)}
-                  >
-                    <Copy size={14} className="mr-1" />
-                    Duplicate
-                  </Button>
-                  {profile.name.toUpperCase() !== 'DEFAULT' && !isActive && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => openDeleteDialog(profile.name)}
-                      className="text-red-600 border-red-600 hover:bg-red-50"
-                    >
-                      <Trash2 size={14} />
-                    </Button>
+                </div>
+                {restrictions.length === 0 ? (
+                  <div className="text-sm text-muted-foreground italic">
+                    No restrictions. All qualified trades auto-execute.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {restrictions.map((r) => (
+                      <RestrictionRow
+                        key={r.id}
+                        restriction={r}
+                        onUpdate={(updates) => updateRestriction(r.id, updates)}
+                        onRemove={() => removeRestriction(r.id)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            </Section>
+
+            {/* Entry Settings */}
+            <Section title="Entry Settings">
+              <div className="space-y-4">
+                {/* Trade Alerts (moved above Min Confidence per Part C) */}
+                <div className="flex items-center gap-4">
+                  <Label className="w-32">Trade Alerts</Label>
+                  <div className="flex gap-4">
+                    <label className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={editedSettings.qualification.alert_types?.reversals ?? true}
+                        onChange={(e) =>
+                          updateQualification({
+                            alert_types: {
+                              ...editedSettings.qualification.alert_types,
+                              reversals: e.target.checked,
+                            },
+                          })
+                        }
+                        className="h-3.5 w-3.5"
+                      />
+                      Reversals
+                    </label>
+                    <label className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={(editedSettings.qualification.alert_types?.death_cross ?? true) && (editedSettings.qualification.alert_types?.golden_cross ?? true)}
+                        onChange={(e) =>
+                          updateQualification({
+                            alert_types: {
+                              ...editedSettings.qualification.alert_types,
+                              death_cross: e.target.checked,
+                              golden_cross: e.target.checked,
+                            },
+                          })
+                        }
+                        className="h-3.5 w-3.5"
+                      />
+                      5m 8 EMA Cross
+                    </label>
+                    <label className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={editedSettings.qualification.alert_types?.orb ?? true}
+                        onChange={(e) =>
+                          updateQualification({
+                            alert_types: {
+                              ...editedSettings.qualification.alert_types,
+                              orb: e.target.checked,
+                            },
+                          })
+                        }
+                        className="h-3.5 w-3.5"
+                      />
+                      ORB
+                    </label>
+                  </div>
+                </div>
+
+                {/* Min Confidence with helper text (Part C) */}
+                <div className="flex items-center gap-4">
+                  <Label className="w-32">Min Confidence</Label>
+                  <input
+                    type="number"
+                    value={editedSettings.qualification.min_confidence}
+                    onChange={(e) =>
+                      updateQualification({ min_confidence: parseInt(e.target.value) || 0 })
+                    }
+                    className="w-16 px-2 py-1 border rounded-md bg-background text-sm"
+                    min={0}
+                    max={100}
+                  />
+                  <span className="text-sm text-muted-foreground">
+                    Minimum confidence score to qualify for a trade
+                  </span>
+                </div>
+              </div>
+            </Section>
+
+            {/* Exit Settings */}
+            <Section title="Exit Settings">
+              <div className="space-y-3">
+                <UnifiedExitConditionEditor
+                  label="Take Profit"
+                  labelColor="text-green-600"
+                  condition={editedSettings.management.exit_settings?.take_profit}
+                  onChange={(c) =>
+                    updateManagement({
+                      exit_settings: {
+                        ...editedSettings.management.exit_settings,
+                        take_profit: c,
+                      },
+                    })
+                  }
+                  defaultPoints={20}
+                />
+                <UnifiedExitConditionEditor
+                  label="Stop Loss"
+                  labelColor="text-red-600"
+                  condition={editedSettings.management.exit_settings?.stop_loss}
+                  onChange={(c) =>
+                    updateManagement({
+                      exit_settings: {
+                        ...editedSettings.management.exit_settings,
+                        stop_loss: c,
+                      },
+                    })
+                  }
+                  defaultPoints={-15}
+                />
+                <UnifiedExitConditionEditor
+                  label="Breakeven"
+                  labelColor="text-amber-600"
+                  condition={editedSettings.management.exit_settings?.breakeven_trigger}
+                  onChange={(c) =>
+                    updateManagement({
+                      exit_settings: {
+                        ...editedSettings.management.exit_settings,
+                        breakeven_trigger: c,
+                      },
+                    })
+                  }
+                  defaultPoints={10}
+                  isBreakeven
+                />
+
+                {/* Trailing Stop (Part C) */}
+                <div className="flex items-center gap-3 py-2 border-t border-border/50 mt-2 pt-4">
+                  <input
+                    type="checkbox"
+                    checked={editedSettings.management.trailing?.enabled ?? false}
+                    onChange={(e) =>
+                      updateManagement({
+                        trailing: {
+                          ...editedSettings.management.trailing,
+                          enabled: e.target.checked,
+                        },
+                      })
+                    }
+                    className="h-4 w-4"
+                  />
+                  <span className="text-sm font-medium text-purple-600 w-24">Trailing Stop</span>
+
+                  {editedSettings.management.trailing?.enabled && (
+                    <>
+                      <div className="flex items-center gap-1">
+                        <span className="text-xs text-muted-foreground">Trigger:</span>
+                        <input
+                          type="number"
+                          value={editedSettings.management.trailing?.trigger_pct ?? 30}
+                          onChange={(e) =>
+                            updateManagement({
+                              trailing: {
+                                ...editedSettings.management.trailing,
+                                trigger_pct: parseFloat(e.target.value) || 30,
+                              },
+                            })
+                          }
+                          className="w-16 px-2 py-1.5 border rounded bg-background text-sm"
+                          step="5"
+                        />
+                        <span className="text-xs text-muted-foreground">%</span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <span className="text-xs text-muted-foreground">Trail:</span>
+                        <input
+                          type="number"
+                          value={editedSettings.management.trailing?.trail_pct ?? 15}
+                          onChange={(e) =>
+                            updateManagement({
+                              trailing: {
+                                ...editedSettings.management.trailing,
+                                trail_pct: parseFloat(e.target.value) || 15,
+                              },
+                            })
+                          }
+                          className="w-16 px-2 py-1.5 border rounded bg-background text-sm"
+                          step="5"
+                        />
+                        <span className="text-xs text-muted-foreground">%</span>
+                      </div>
+                    </>
                   )}
                 </div>
               </div>
-              {profile.description && (
-                <CardDescription className="ml-8">{profile.description}</CardDescription>
-              )}
-            </CardHeader>
-
-            {expandedProfile === profile.name && (
-              <CardContent className="pt-0">
-                <ProfileSettingsSummary settings={profile.settings} />
-              </CardContent>
-            )}
-          </Card>
-          )
-        })}
+            </Section>
+          </div>
+        ) : (
+          <div className="flex items-center justify-center h-64 text-muted-foreground">
+            Select a profile to edit
+          </div>
+        )}
       </div>
 
       {/* Duplicate Dialog */}
@@ -286,7 +585,7 @@ export function TradingProfiles() {
               type="text"
               value={duplicateName}
               onChange={(e) => setDuplicateName(e.target.value)}
-              className="w-full mt-2 px-3 py-2 border rounded-md bg-background"
+              className="w-full mt-2 px-2 py-1 border rounded-md bg-background text-sm"
               placeholder="Enter profile name"
             />
           </div>
@@ -320,386 +619,25 @@ export function TradingProfiles() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-
-      {/* Edit Dialog */}
-      {editingProfile && (
-        <ProfileEditDialog
-          open={editDialogOpen}
-          onOpenChange={setEditDialogOpen}
-          profile={editingProfile}
-          onSave={handleEditSave}
-        />
-      )}
     </div>
   )
 }
 
-// Helper to format exit condition for display
-function formatExitCondition(condition: ExitCondition): string {
-  const parts: string[] = []
-  if (condition.zone_type) {
-    // Zone-based trigger
-    const entryPts = condition.zone_entry_points || 0
-    parts.push(`${condition.watch_ticker} ${entryPts}pts into ${condition.zone_type}`)
-  } else if (condition.static_price !== undefined) {
-    parts.push(`${condition.watch_ticker} @ ${condition.static_price}`)
-  } else if (condition.points_from_entry !== undefined) {
-    const sign = condition.points_from_entry >= 0 ? '+' : ''
-    parts.push(`${condition.watch_ticker} ${sign}${condition.points_from_entry} pts from entry`)
-  } else if (condition.level_name) {
-    // Level with optional offset
-    if (condition.level_offset && condition.level_offset !== 0) {
-      const dir = condition.level_offset > 0 ? 'above' : 'below'
-      parts.push(`${condition.watch_ticker} ${Math.abs(condition.level_offset)}pts ${dir} ${condition.level_name}`)
-    } else {
-      parts.push(`${condition.watch_ticker} @ ${condition.level_name}`)
-    }
-  }
-  if (condition.zone_above || condition.zone_below) {
-    parts.push(`zone: ${condition.zone_above || 0}/${condition.zone_below || 0}`)
-  }
-  if (condition.trigger_on === 'close') {
-    parts.push('(close)')
-  }
-  return parts.length ? parts.join(' ') : 'not configured'
-}
-
-// Summary component for profile settings
-function ProfileSettingsSummary({ settings }: { settings: TradingProfileSettings }) {
-  const { qualification, management } = settings
-
+// Helper Components
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="grid grid-cols-2 gap-6 mt-4 ml-8">
-      {/* Qualification Settings */}
-      <div>
-        <h4 className="font-semibold text-sm mb-3 flex items-center gap-2">
-          <Settings2 size={16} />
-          Qualification Settings
-        </h4>
-        <div className="space-y-2 text-sm">
-          <div className="flex justify-between">
-            <span className="text-muted-foreground">Min Confidence</span>
-            <span className="font-mono">{qualification.min_confidence}</span>
-          </div>
-          {qualification.alert_types && (
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">Alert Types</span>
-              <span className="font-mono text-xs">
-                {Object.entries(qualification.alert_types)
-                  .filter(([_, enabled]) => enabled)
-                  .map(([type]) => type)
-                  .join(', ') || 'All'}
-              </span>
-            </div>
-          )}
-          {qualification.level_context && (
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">Level Threshold</span>
-              <span className="font-mono">{qualification.level_context.threshold || 5}pts</span>
-            </div>
-          )}
-          {qualification.time_adjustments && (
-            <>
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">Early Session Adj</span>
-                <span className="font-mono">{qualification.time_adjustments.early_session || 0}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">Lunch Session Adj</span>
-                <span className="font-mono">{qualification.time_adjustments.lunch_session || 0}</span>
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Management Settings */}
-      <div>
-        <h4 className="font-semibold text-sm mb-3 flex items-center gap-2">
-          <Settings2 size={16} />
-          Management Settings
-        </h4>
-        <div className="space-y-2 text-sm">
-          <div className="flex justify-between">
-            <span className="text-muted-foreground">Profit Target</span>
-            <span className="font-mono">
-              {management.profit_target_pct !== null && management.profit_target_pct !== undefined
-                ? `${management.profit_target_pct}%`
-                : 'Runner (no target)'}
-            </span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-muted-foreground">Stop Loss</span>
-            <span className="font-mono">{management.stop_loss_pct}%</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-muted-foreground">Max Open Trades</span>
-            <span className="font-mono">{management.max_open_trades || 3}</span>
-          </div>
-          {management.breakeven && (
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">Breakeven</span>
-              <span className="font-mono">
-                {management.breakeven.enabled
-                  ? `@ ${management.breakeven.trigger_pct}%`
-                  : 'Disabled'}
-              </span>
-            </div>
-          )}
-          {management.trailing && (
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">Trailing Stop</span>
-              <span className="font-mono">
-                {management.trailing.enabled
-                  ? `@ ${management.trailing.trigger_pct}%`
-                  : 'Disabled'}
-              </span>
-            </div>
-          )}
-          {management.eod_risk_close && (
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">EOD Risk Close</span>
-              <span className="font-mono">
-                {management.eod_risk_close.enabled
-                  ? `${management.eod_risk_close.minutes_before_close}min before close`
-                  : 'Disabled'}
-              </span>
-            </div>
-          )}
-          {management.exit_settings && (
-            <div className="mt-3 pt-3 border-t border-border/50">
-              <div className="text-muted-foreground mb-2">Exit Settings</div>
-              {management.exit_settings.take_profit && (
-                <div className="text-xs text-green-600 font-mono">
-                  TP: {formatExitCondition(management.exit_settings.take_profit)}
-                </div>
-              )}
-              {management.exit_settings.stop_loss && (
-                <div className="text-xs text-red-500 font-mono">
-                  SL: {formatExitCondition(management.exit_settings.stop_loss)}
-                </div>
-              )}
-              {management.exit_settings.breakeven_trigger && (
-                <div className="text-xs text-amber-600 font-mono">
-                  BE: {formatExitCondition(management.exit_settings.breakeven_trigger)}
-                </div>
-              )}
-            </div>
-          )}
-          {management.restrictions && management.restrictions.length > 0 && (
-            <div className="mt-3 pt-3 border-t border-border/50">
-              <div className="text-muted-foreground mb-2">Auto-Trade Restrictions</div>
-              {management.restrictions.map((r) => (
-                <div key={r.id} className="text-xs text-red-500 font-mono">
-                  {r.type === 'price'
-                    ? `${r.ticker} must be ${r.operator} ${r.value}`
-                    : `Time must be ${r.operator} ${r.value} PT`}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
+    <div className="space-y-4">
+      <h3 className="text-lg font-semibold">{title}</h3>
+      {children}
     </div>
   )
 }
 
-// Edit Dialog Component
-interface ProfileEditDialogProps {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  profile: TradingProfile
-  onSave: (settings: TradingProfileSettings) => void
+function Label({ children, className = '' }: { children: React.ReactNode; className?: string }) {
+  return <label className={`text-sm text-muted-foreground ${className}`}>{children}</label>
 }
 
-function ProfileEditDialog({ open, onOpenChange, profile, onSave }: ProfileEditDialogProps) {
-  const [settings, setSettings] = useState<TradingProfileSettings>(profile.settings)
-  const [restrictions, setRestrictions] = useState<RestrictionCriterion[]>(
-    profile.settings.management?.restrictions || []
-  )
-
-  // Reset state when profile changes
-  useEffect(() => {
-    setSettings(profile.settings)
-    setRestrictions(profile.settings.management?.restrictions || [])
-  }, [profile])
-
-  const handleSave = () => {
-    onSave({
-      ...settings,
-      management: {
-        ...settings.management,
-        restrictions,
-      },
-    })
-  }
-
-  const addRestriction = () => {
-    const newRestriction: RestrictionCriterion = {
-      id: crypto.randomUUID(),
-      type: 'price',
-      operator: 'above',
-      ticker: 'SPX',
-      value: 6000,
-    }
-    setRestrictions([...restrictions, newRestriction])
-  }
-
-  const removeRestriction = (id: string) => {
-    setRestrictions(restrictions.filter((r) => r.id !== id))
-  }
-
-  const updateRestriction = (id: string, updates: Partial<RestrictionCriterion>) => {
-    setRestrictions(
-      restrictions.map((r) => (r.id === id ? { ...r, ...updates } : r))
-    )
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>Edit Profile: {profile.name}</DialogTitle>
-          <DialogDescription>
-            Modify qualification and management settings for this profile
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="space-y-6 py-4">
-          {/* Qualification Settings */}
-          <div className="space-y-4">
-            <h4 className="font-semibold flex items-center gap-2">
-              <Settings2 size={16} />
-              Qualification Settings
-            </h4>
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="text-sm text-muted-foreground">Min Confidence</label>
-                <input
-                  type="number"
-                  value={settings.qualification.min_confidence}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      qualification: {
-                        ...settings.qualification,
-                        min_confidence: parseInt(e.target.value) || 0,
-                      },
-                    })
-                  }
-                  className="w-20 mt-1 px-3 py-2 border rounded-md bg-background"
-                  min={0}
-                  max={100}
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Management Settings */}
-          <div className="space-y-4">
-            <h4 className="font-semibold flex items-center gap-2">
-              <Settings2 size={16} />
-              Management Settings
-            </h4>
-            <div className="grid grid-cols-3 gap-4">
-              <div>
-                <label className="text-sm text-muted-foreground">Stop Loss %</label>
-                <input
-                  type="number"
-                  value={settings.management.stop_loss_pct}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      management: {
-                        ...settings.management,
-                        stop_loss_pct: parseInt(e.target.value) || 30,
-                      },
-                    })
-                  }
-                  className="w-20 mt-1 px-3 py-2 border rounded-md bg-background"
-                  min={1}
-                  max={100}
-                />
-              </div>
-              <div>
-                <label className="text-sm text-muted-foreground">Max Open Trades</label>
-                <input
-                  type="number"
-                  value={settings.management.max_open_trades || 3}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      management: {
-                        ...settings.management,
-                        max_open_trades: parseInt(e.target.value) || 3,
-                      },
-                    })
-                  }
-                  className="w-16 mt-1 px-3 py-2 border rounded-md bg-background"
-                  min={1}
-                  max={10}
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Exit Settings */}
-          <ExitSettingsEditor
-            exitSettings={settings.management.exit_settings}
-            onChange={(newExitSettings) =>
-              setSettings({
-                ...settings,
-                management: {
-                  ...settings.management,
-                  exit_settings: newExitSettings,
-                },
-              })
-            }
-          />
-
-          {/* Auto-Trade Restrictions */}
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h4 className="font-semibold text-red-500">Auto-Trade Restrictions</h4>
-              <Button size="sm" variant="outline" onClick={addRestriction}>
-                <Plus size={14} className="mr-1" />
-                Add Restriction
-              </Button>
-            </div>
-            <p className="text-sm text-muted-foreground">
-              When any restriction condition is NOT met, trades will require manual approval instead of auto-executing.
-            </p>
-            {restrictions.length === 0 ? (
-              <div className="text-sm text-muted-foreground italic">
-                No restrictions configured. All qualified trades will auto-execute.
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {restrictions.map((r) => (
-                  <RestrictionRow
-                    key={r.id}
-                    restriction={r}
-                    onUpdate={(updates) => updateRestriction(r.id, updates)}
-                    onRemove={() => removeRestriction(r.id)}
-                  />
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Cancel
-          </Button>
-          <Button onClick={handleSave}>Save Changes</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-// Individual restriction row
+// Restriction Row Component
 function RestrictionRow({
   restriction,
   onUpdate,
@@ -710,7 +648,7 @@ function RestrictionRow({
   onRemove: () => void
 }) {
   return (
-    <div className="flex items-center gap-2 p-3 border rounded-md bg-card">
+    <div className="flex items-center gap-2 p-2 border rounded-md bg-card">
       <select
         value={restriction.type}
         onChange={(e) => {
@@ -756,7 +694,7 @@ function RestrictionRow({
         </>
       ) : (
         <>
-          <span className="text-sm text-muted-foreground">Time must be</span>
+          <span className="text-sm text-muted-foreground">Time</span>
           <select
             value={restriction.operator}
             onChange={(e) => onUpdate({ operator: e.target.value as 'after' | 'before' })}
@@ -779,93 +717,110 @@ function RestrictionRow({
         size="sm"
         variant="ghost"
         onClick={onRemove}
-        className="ml-auto text-red-500 hover:text-red-600 hover:bg-red-50"
+        className="ml-auto text-red-500 hover:text-red-600 hover:bg-red-500/10"
       >
-        <X size={16} />
+        <X size={14} />
       </Button>
     </div>
   )
 }
 
-// Exit Settings Editor Component
-interface ExitSettingsEditorProps {
-  exitSettings?: ExitSettings
-  onChange: (settings: ExitSettings | undefined) => void
+// Unified Exit Condition Editor - simplified for futures trading
+interface UnifiedExitConditionEditorProps {
+  label: string
+  labelColor: string
+  condition?: ExitCondition
+  onChange: (condition: ExitCondition | undefined) => void
+  defaultPoints: number
+  isBreakeven?: boolean
 }
 
-function ExitSettingsEditor({ exitSettings, onChange }: ExitSettingsEditorProps) {
-  const [expanded, setExpanded] = useState(false)
+function UnifiedExitConditionEditor({ label, labelColor, condition, onChange, defaultPoints, isBreakeven }: UnifiedExitConditionEditorProps) {
+  const [enabled, setEnabled] = useState(!!condition)
 
-  const updateCondition = (
-    type: 'take_profit' | 'stop_loss' | 'breakeven_trigger',
-    condition: ExitCondition | undefined
-  ) => {
-    const newSettings = { ...exitSettings }
-    if (condition) {
-      newSettings[type] = condition
-    } else {
-      delete newSettings[type]
-    }
-    // If all conditions are removed, set to undefined
-    if (!newSettings.take_profit && !newSettings.stop_loss && !newSettings.breakeven_trigger) {
+  useEffect(() => {
+    setEnabled(!!condition)
+  }, [condition])
+
+  const handleToggle = (checked: boolean) => {
+    setEnabled(checked)
+    if (checked && !condition) {
+      onChange({
+        watch_ticker: 'SPX',
+        points_from_entry: defaultPoints,
+      })
+    } else if (!checked) {
       onChange(undefined)
-    } else {
-      onChange(newSettings)
     }
   }
 
-  const hasAnyCondition = exitSettings?.take_profit || exitSettings?.stop_loss || exitSettings?.breakeven_trigger
+  const targetType = condition?.static_price !== undefined ? 'static_price' : 'points_from_entry'
+
+  const handleTypeChange = (newType: string) => {
+    if (!condition) return
+    const newCondition: ExitCondition = { watch_ticker: condition.watch_ticker }
+    if (newType === 'static_price') {
+      newCondition.static_price = 6000
+    } else {
+      newCondition.points_from_entry = defaultPoints
+    }
+    onChange(newCondition)
+  }
+
+  const handleValueChange = (value: number) => {
+    if (!condition) return
+    if (targetType === 'static_price') {
+      onChange({ ...condition, static_price: value, points_from_entry: undefined })
+    } else {
+      onChange({ ...condition, points_from_entry: value, static_price: undefined })
+    }
+  }
+
+  const currentValue = targetType === 'static_price'
+    ? condition?.static_price || 6000
+    : condition?.points_from_entry || defaultPoints
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <button
-          onClick={() => setExpanded(!expanded)}
-          className="font-semibold flex items-center gap-2 text-blue-600 hover:text-blue-700"
-        >
-          {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-          Exit Settings
-          {hasAnyCondition && <Badge variant="secondary" className="ml-2 text-xs">Configured</Badge>}
-        </button>
-      </div>
+    <div className="flex items-center gap-3 py-2">
+      <input
+        type="checkbox"
+        checked={enabled}
+        onChange={(e) => handleToggle(e.target.checked)}
+        className="h-4 w-4"
+      />
+      <span className={`text-sm font-medium w-24 ${labelColor}`}>{label}</span>
 
-      {expanded && (
-        <div className="space-y-4 pl-6 border-l-2 border-blue-200">
-          <p className="text-sm text-muted-foreground">
-            Define price-based exit conditions for take profit, stop loss, and breakeven triggers.
-          </p>
+      {enabled && condition && (
+        <>
+          <select
+            value={targetType}
+            onChange={(e) => handleTypeChange(e.target.value)}
+            className="px-2 py-1.5 border rounded bg-background text-sm"
+          >
+            <option value="points_from_entry">Points from Entry</option>
+            <option value="static_price">Static Price</option>
+          </select>
 
-          {/* Take Profit */}
-          <ExitConditionEditor
-            label="Take Profit"
-            labelColor="text-green-600"
-            condition={exitSettings?.take_profit}
-            onChange={(c) => updateCondition('take_profit', c)}
+          <input
+            type="number"
+            value={currentValue}
+            onChange={(e) => handleValueChange(parseFloat(e.target.value) || 0)}
+            className="w-24 px-2 py-1.5 border rounded bg-background text-sm"
+            step="0.5"
           />
 
-          {/* Stop Loss */}
-          <ExitConditionEditor
-            label="Stop Loss"
-            labelColor="text-red-600"
-            condition={exitSettings?.stop_loss}
-            onChange={(c) => updateCondition('stop_loss', c)}
-          />
-
-          {/* Breakeven Trigger */}
-          <ExitConditionEditor
-            label="Breakeven Trigger"
-            labelColor="text-amber-600"
-            condition={exitSettings?.breakeven_trigger}
-            onChange={(c) => updateCondition('breakeven_trigger', c)}
-            isBreakeven
-          />
-        </div>
+          {targetType === 'points_from_entry' && (
+            <span className="text-xs text-muted-foreground">
+              {isBreakeven ? 'pts profit to trigger' : 'pts'}
+            </span>
+          )}
+        </>
       )}
     </div>
   )
 }
 
-// Individual Exit Condition Editor
+// Exit Condition Editor Component (legacy - kept for reference)
 interface ExitConditionEditorProps {
   label: string
   labelColor: string
@@ -877,7 +832,6 @@ interface ExitConditionEditorProps {
 function ExitConditionEditor({ label, labelColor, condition, onChange, isBreakeven }: ExitConditionEditorProps) {
   const [enabled, setEnabled] = useState(!!condition)
 
-  // Sync enabled state when condition prop changes externally
   useEffect(() => {
     setEnabled(!!condition)
   }, [condition])
@@ -885,10 +839,9 @@ function ExitConditionEditor({ label, labelColor, condition, onChange, isBreakev
   const handleToggle = (checked: boolean) => {
     setEnabled(checked)
     if (checked && !condition) {
-      // Create default condition
       onChange({
         watch_ticker: 'SPX',
-        points_from_entry: isBreakeven ? 10 : (label === 'Take Profit' ? 20 : -15),
+        points_from_entry: isBreakeven ? 10 : label === 'Take Profit' ? 20 : -15,
       })
     } else if (!checked) {
       onChange(undefined)
@@ -906,7 +859,6 @@ function ExitConditionEditor({ label, labelColor, condition, onChange, isBreakev
     onChange(newCondition)
   }
 
-  // Determine which target type is active
   const targetType = condition?.zone_type !== undefined
     ? 'zone'
     : condition?.static_price !== undefined
@@ -920,7 +872,6 @@ function ExitConditionEditor({ label, labelColor, condition, onChange, isBreakev
   const handleTargetTypeChange = (newType: string) => {
     if (!condition) return
     const newCondition: ExitCondition = { watch_ticker: condition.watch_ticker }
-    // Preserve zone tolerance settings (not zone_type)
     if (condition.zone_above !== undefined) newCondition.zone_above = condition.zone_above
     if (condition.zone_below !== undefined) newCondition.zone_below = condition.zone_below
     if (condition.trigger_on) newCondition.trigger_on = condition.trigger_on
@@ -930,7 +881,7 @@ function ExitConditionEditor({ label, labelColor, condition, onChange, isBreakev
         newCondition.static_price = 6000
         break
       case 'points_from_entry':
-        newCondition.points_from_entry = isBreakeven ? 10 : (label === 'Take Profit' ? 20 : -15)
+        newCondition.points_from_entry = isBreakeven ? 10 : label === 'Take Profit' ? 20 : -15
         break
       case 'level_name':
         newCondition.level_name = 'prior_rth_low'
@@ -945,21 +896,20 @@ function ExitConditionEditor({ label, labelColor, condition, onChange, isBreakev
 
   return (
     <div className="space-y-2">
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-2">
         <input
           type="checkbox"
           checked={enabled}
           onChange={(e) => handleToggle(e.target.checked)}
-          className="h-4 w-4 rounded border-gray-300"
+          className="h-3.5 w-3.5"
         />
-        <span className={`font-medium ${labelColor}`}>{label}</span>
+        <span className={`text-sm ${labelColor}`}>{label}</span>
       </div>
 
       {enabled && condition && (
-        <div className="ml-7 space-y-3 p-3 border rounded-md bg-card">
-          {/* Watch Ticker */}
+        <div className="ml-6 space-y-2 p-2 border rounded-md bg-card/50 text-sm">
           <div className="flex items-center gap-2">
-            <label className="text-sm text-muted-foreground w-24">Watch Ticker</label>
+            <span className="text-muted-foreground w-16">Ticker</span>
             <select
               value={condition.watch_ticker}
               onChange={(e) => updateField('watch_ticker', e.target.value)}
@@ -971,9 +921,8 @@ function ExitConditionEditor({ label, labelColor, condition, onChange, isBreakev
             </select>
           </div>
 
-          {/* Target Type Selection */}
           <div className="flex items-center gap-2">
-            <label className="text-sm text-muted-foreground w-24">Target Type</label>
+            <span className="text-muted-foreground w-16">Type</span>
             <select
               value={targetType}
               onChange={(e) => handleTargetTypeChange(e.target.value)}
@@ -981,20 +930,19 @@ function ExitConditionEditor({ label, labelColor, condition, onChange, isBreakev
             >
               <option value="points_from_entry">Points from Entry</option>
               <option value="static_price">Static Price</option>
-              <option value="level_name">Level (EMA, VWAP, etc.)</option>
-              <option value="zone">Zone (Demand/Supply)</option>
+              <option value="level_name">Level</option>
+              <option value="zone">Zone</option>
             </select>
           </div>
 
-          {/* Target Value Input */}
           {targetType === 'static_price' && (
             <div className="flex items-center gap-2">
-              <label className="text-sm text-muted-foreground w-24">Target Price</label>
+              <span className="text-muted-foreground w-16">Price</span>
               <input
                 type="number"
                 value={condition.static_price || 6000}
                 onChange={(e) => updateField('static_price', parseFloat(e.target.value) || 6000)}
-                className="w-28 px-2 py-1 border rounded bg-background text-sm"
+                className="w-24 px-2 py-1 border rounded bg-background text-sm"
                 step="0.5"
               />
             </div>
@@ -1002,7 +950,7 @@ function ExitConditionEditor({ label, labelColor, condition, onChange, isBreakev
 
           {targetType === 'points_from_entry' && (
             <div className="flex items-center gap-2">
-              <label className="text-sm text-muted-foreground w-24">Points</label>
+              <span className="text-muted-foreground w-16">Points</span>
               <input
                 type="number"
                 value={condition.points_from_entry || 0}
@@ -1010,174 +958,61 @@ function ExitConditionEditor({ label, labelColor, condition, onChange, isBreakev
                 className="w-20 px-2 py-1 border rounded bg-background text-sm"
                 step="0.5"
               />
-              <span className="text-xs text-muted-foreground">
-                {(condition.points_from_entry || 0) >= 0 ? '(above entry)' : '(below entry)'}
-              </span>
             </div>
           )}
 
           {targetType === 'level_name' && (
-            <>
-              <div className="flex items-center gap-2">
-                <label className="text-sm text-muted-foreground w-24">Level</label>
-                <select
-                  value={condition.level_name || 'prior_rth_low'}
-                  onChange={(e) => updateField('level_name', e.target.value)}
-                  className="px-2 py-1 border rounded bg-background text-sm"
-                >
-                  <optgroup label="Session Levels">
-                    <option value="prior_rth_high">Prior RTH High</option>
-                    <option value="prior_rth_low">Prior RTH Low</option>
-                    <option value="prior_rth_close">Prior RTH Close</option>
-                    <option value="prior_close">Prior Close</option>
-                    <option value="prior_halfback">Prior Halfback</option>
-                    <option value="settlement">Settlement</option>
-                  </optgroup>
-                  <optgroup label="Overnight">
-                    <option value="on_high">Overnight High</option>
-                    <option value="on_low">Overnight Low</option>
-                  </optgroup>
-                  <optgroup label="EMAs (Intraday)">
-                    <option value="5m8EMA">5m 8 EMA</option>
-                    <option value="5m21EMA">5m 21 EMA</option>
-                  </optgroup>
-                  <optgroup label="EMAs (Daily)">
-                    <option value="D8EMA">Daily 8 EMA</option>
-                    <option value="D21EMA">Daily 21 EMA</option>
-                    <option value="D50EMA">Daily 50 EMA</option>
-                    <option value="D200EMA">Daily 200 EMA</option>
-                  </optgroup>
-                  <optgroup label="SMAs">
-                    <option value="1m200SMA">1m 200 SMA</option>
-                    <option value="15m150SMA">15m 150 SMA</option>
-                    <option value="15m800EMA">15m 800 EMA</option>
-                  </optgroup>
-                  <optgroup label="VWAPs">
-                    <option value="dvw_2d">2-Day VWAP</option>
-                    <option value="rvw_d">Rolling Daily VWAP</option>
-                    <option value="rvw_w">Rolling Weekly VWAP</option>
-                    <option value="rvw_m">Rolling Monthly VWAP</option>
-                    <option value="rvw_q">Rolling Quarterly VWAP</option>
-                    <option value="rvw_y">Rolling Yearly VWAP</option>
-                  </optgroup>
-                  <optgroup label="Volume Profile">
-                    <option value="poc">POC</option>
-                    <option value="vah">VAH</option>
-                    <option value="val">VAL</option>
-                    <option value="vpoc1">VPOC 1</option>
-                    <option value="vpoc2">VPOC 2</option>
-                    <option value="vpoc3">VPOC 3</option>
-                    <option value="vpoc4">VPOC 4</option>
-                  </optgroup>
-                  <optgroup label="Structural Points">
-                    <option value="top_sp1">Top SP 1</option>
-                    <option value="top_sp2">Top SP 2</option>
-                    <option value="top_sp3">Top SP 3</option>
-                    <option value="bottom_sp1">Bottom SP 1</option>
-                    <option value="bottom_sp2">Bottom SP 2</option>
-                    <option value="bottom_sp3">Bottom SP 3</option>
-                  </optgroup>
-                  <optgroup label="Other">
-                    <option value="gap_fill">Gap Fill</option>
-                  </optgroup>
-                </select>
-              </div>
-              <div className="flex items-center gap-2">
-                <label className="text-sm text-muted-foreground w-24">Offset</label>
-                <input
-                  type="number"
-                  value={condition.level_offset ?? 0}
-                  onChange={(e) => {
-                    const val = parseFloat(e.target.value)
-                    if (isNaN(val)) return
-                    updateField('level_offset', val === 0 ? undefined : val)
-                  }}
-                  className="w-20 px-2 py-1 border rounded bg-background text-sm"
-                  step="0.5"
-                />
-                <span className="text-xs text-muted-foreground">
-                  {(condition.level_offset || 0) > 0 ? 'pts above' : (condition.level_offset || 0) < 0 ? 'pts below' : 'at level'}
-                </span>
-              </div>
-            </>
+            <div className="flex items-center gap-2">
+              <span className="text-muted-foreground w-16">Level</span>
+              <select
+                value={condition.level_name || 'prior_rth_low'}
+                onChange={(e) => updateField('level_name', e.target.value)}
+                className="px-2 py-1 border rounded bg-background text-sm"
+              >
+                <optgroup label="Session">
+                  <option value="prior_rth_high">Prior RTH High</option>
+                  <option value="prior_rth_low">Prior RTH Low</option>
+                  <option value="prior_close">Prior Close</option>
+                </optgroup>
+                <optgroup label="EMAs">
+                  <option value="5m8EMA">5m 8 EMA</option>
+                  <option value="5m21EMA">5m 21 EMA</option>
+                  <option value="D8EMA">Daily 8 EMA</option>
+                  <option value="D21EMA">Daily 21 EMA</option>
+                </optgroup>
+                <optgroup label="VWAPs">
+                  <option value="dvw_2d">2-Day VWAP</option>
+                  <option value="rvw_d">Rolling Daily VWAP</option>
+                  <option value="rvw_w">Rolling Weekly VWAP</option>
+                </optgroup>
+              </select>
+            </div>
           )}
 
           {targetType === 'zone' && (
             <>
               <div className="flex items-center gap-2">
-                <label className="text-sm text-muted-foreground w-24">Zone Type</label>
+                <span className="text-muted-foreground w-16">Zone</span>
                 <select
                   value={condition.zone_type || 'demand'}
                   onChange={(e) => updateField('zone_type', e.target.value as 'demand' | 'supply')}
                   className="px-2 py-1 border rounded bg-background text-sm"
                 >
-                  <option value="demand">Demand Zone</option>
-                  <option value="supply">Supply Zone</option>
+                  <option value="demand">Demand</option>
+                  <option value="supply">Supply</option>
                 </select>
               </div>
               <div className="flex items-center gap-2">
-                <label className="text-sm text-muted-foreground w-24">Entry Points</label>
+                <span className="text-muted-foreground w-16">Entry</span>
                 <input
                   type="number"
                   value={condition.zone_entry_points ?? 5}
                   onChange={(e) => updateField('zone_entry_points', parseFloat(e.target.value) || 0)}
-                  className="w-20 px-2 py-1 border rounded bg-background text-sm"
-                  step="0.5"
-                  min="0"
+                  className="w-16 px-2 py-1 border rounded bg-background text-sm"
                 />
-                <span className="text-xs text-muted-foreground">pts into zone</span>
+                <span className="text-muted-foreground">pts into zone</span>
               </div>
             </>
-          )}
-
-          {/* Zone Tolerance - only for static_price and level_name (not for points_from_entry, zone, or breakeven) */}
-          {!isBreakeven && (targetType === 'static_price' || targetType === 'level_name') && (
-            <div className="flex items-center gap-2">
-              <label className="text-sm text-muted-foreground w-24">Tolerance</label>
-              <input
-                type="number"
-                value={condition.zone_above ?? ''}
-                onChange={(e) => updateField('zone_above', e.target.value ? parseFloat(e.target.value) : undefined)}
-                className="w-16 px-2 py-1 border rounded bg-background text-sm"
-                min="0"
-                step="0.5"
-              />
-              <span className="text-xs text-muted-foreground">/</span>
-              <input
-                type="number"
-                value={condition.zone_below ?? ''}
-                onChange={(e) => updateField('zone_below', e.target.value ? parseFloat(e.target.value) : undefined)}
-                className="w-16 px-2 py-1 border rounded bg-background text-sm"
-                min="0"
-                step="0.5"
-              />
-              <span className="text-xs text-muted-foreground">pts above/below target</span>
-            </div>
-          )}
-
-          {/* Invalidation Zone - skip condition if entry is too close to target */}
-          {!isBreakeven && (targetType === 'static_price' || targetType === 'level_name') && (
-            <div className="flex items-center gap-2 pt-2 border-t border-border/50">
-              <label className="text-sm text-muted-foreground w-24">Invalidate</label>
-              <input
-                type="number"
-                value={condition.invalidate_zone_above ?? ''}
-                onChange={(e) => updateField('invalidate_zone_above', e.target.value ? parseFloat(e.target.value) : undefined)}
-                className="w-16 px-2 py-1 border rounded bg-background text-sm"
-                min="0"
-                step="0.5"
-              />
-              <span className="text-xs text-muted-foreground">/</span>
-              <input
-                type="number"
-                value={condition.invalidate_zone_below ?? ''}
-                onChange={(e) => updateField('invalidate_zone_below', e.target.value ? parseFloat(e.target.value) : undefined)}
-                className="w-16 px-2 py-1 border rounded bg-background text-sm"
-                min="0"
-                step="0.5"
-              />
-              <span className="text-xs text-muted-foreground">skip if entry within pts</span>
-            </div>
           )}
         </div>
       )}

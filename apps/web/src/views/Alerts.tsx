@@ -6,7 +6,7 @@ import { useAlertsStore } from '@/stores/useAlertsStore'
 import { useAlertsFiltersStore } from '@/stores/useAlertsFiltersStore'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { api } from '@/api/client'
-import { Info, X, Send, Upload } from 'lucide-react'
+import { X, Send, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { UploadModal } from '@/components/common/UploadModal'
 
@@ -29,12 +29,7 @@ export function Alerts() {
     setTradeableSearchText,
     informationalSearchText,
     setInformationalSearchText,
-    selectedVersion,
-    setSelectedVersion,
   } = useAlertsFiltersStore()
-
-  // Non-persisted state (version data)
-  const [indicatorVersions, setIndicatorVersions] = useState<Array<{ indicator_version: string; indicator_settings: string; count: number }>>([])
 
   // Helper to get current local time in datetime-local format
   const getCurrentLocalDatetime = () => {
@@ -49,7 +44,7 @@ export function Alerts() {
 
   // Manual alert form state
   const [manualTicker, setManualTicker] = useState('SPX')
-  const [manualDirection, setManualDirection] = useState<'bullish' | 'bearish'>('bullish')
+  const [manualDirection, setManualDirection] = useState<'long' | 'short'>('long')
   const [manualPattern, setManualPattern] = useState('')
   const [manualConfidence, setManualConfidence] = useState(70)
   const [manualPrice, setManualPrice] = useState('')
@@ -97,21 +92,6 @@ export function Alerts() {
     fetchAlerts(globalDate, globalDate)
   }, [fetchAlerts, globalDate])
 
-  useEffect(() => {
-    // Fetch indicator versions
-    api.getIndicatorVersions('reversals').then((versions) => {
-      setIndicatorVersions(versions)
-    }).catch((err) => {
-      console.error('Failed to fetch indicator versions:', err)
-    })
-  }, [])
-
-  // Refetch alerts when version changes
-  useEffect(() => {
-    if (selectedVersion && selectedVersion !== 'all') {
-      fetchAlerts(globalDate, globalDate)
-    }
-  }, [selectedVersion, globalDate, fetchAlerts])
 
   const handleSubmitManualAlert = async () => {
     if (!manualPattern.trim()) {
@@ -153,8 +133,6 @@ export function Alerts() {
     }
   }
 
-  const selectedVersionData = indicatorVersions.find((v) => v.indicator_version === selectedVersion)
-
   // Split alerts into trade alerts and level alerts
   // Trade alerts: actionable alerts with confidence scores
   // Level alerts: informational proximity alerts (approaching levels, etc.)
@@ -182,11 +160,6 @@ export function Alerts() {
       if (!matchesSearch) return false
     }
 
-    // Apply indicator version filter
-    if (selectedVersion && selectedVersion !== 'all' && alert.indicator_version !== selectedVersion) {
-      return false
-    }
-
     return true
   })
 
@@ -206,7 +179,7 @@ export function Alerts() {
   })
 
   // Determine if filters are active for tradeable alerts
-  const hasActiveFilters = tradeableSearchText.trim() !== '' || selectedVersion !== 'all'
+  const hasActiveFilters = tradeableSearchText.trim() !== ''
 
   return (
     <div className="space-y-6">
@@ -249,24 +222,24 @@ export function Alerts() {
               {/* Direction */}
               <div className="flex rounded-md overflow-hidden border border-border">
                 <button
-                  onClick={() => setManualDirection('bullish')}
+                  onClick={() => setManualDirection('long')}
                   className={`px-3 py-1.5 text-sm font-medium transition-colors ${
-                    manualDirection === 'bullish'
+                    manualDirection === 'long'
                       ? 'bg-green-600 text-white'
                       : 'bg-background text-muted-foreground hover:bg-muted'
                   }`}
                 >
-                  Bullish
+                  Long
                 </button>
                 <button
-                  onClick={() => setManualDirection('bearish')}
+                  onClick={() => setManualDirection('short')}
                   className={`px-3 py-1.5 text-sm font-medium transition-colors ${
-                    manualDirection === 'bearish'
+                    manualDirection === 'short'
                       ? 'bg-red-600 text-white'
                       : 'bg-background text-muted-foreground hover:bg-muted'
                   }`}
                 >
-                  Bearish
+                  Short
                 </button>
               </div>
 
@@ -347,42 +320,6 @@ export function Alerts() {
             )}
           </div>
 
-          {/* Indicator Version */}
-          <div className="flex items-center gap-2">
-            <label className="text-sm font-medium text-muted-foreground">Indicator Version:</label>
-            <select
-              value={selectedVersion}
-              onChange={(e) => setSelectedVersion(e.target.value)}
-              className="px-3 py-2 bg-card border border-border rounded-md text-sm cursor-pointer min-w-[200px]"
-            >
-              <option value="all">All Versions</option>
-              {indicatorVersions.map((v) => (
-                <option key={v.indicator_version} value={v.indicator_version}>
-                  {v.indicator_version} ({v.count} alerts)
-                </option>
-              ))}
-            </select>
-            {selectedVersion !== 'all' && selectedVersionData && selectedVersionData.indicator_settings && (
-              <div className="relative group">
-                <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-blue-500/20 text-blue-600 text-xs cursor-pointer">
-                  <Info className="w-3 h-3" />
-                </span>
-                <div className="absolute right-0 top-full mt-2 hidden group-hover:block w-96 max-h-64 overflow-auto p-3 bg-blue-600 text-white border-blue-600 rounded shadow-lg text-xs z-50">
-                  <div className="font-semibold mb-2">Indicator Settings:</div>
-                  <pre className="font-mono whitespace-pre-wrap">
-                    {(() => {
-                      try {
-                        const parsed = JSON.parse(selectedVersionData.indicator_settings)
-                        return JSON.stringify(parsed, null, 2)
-                      } catch {
-                        return selectedVersionData.indicator_settings
-                      }
-                    })()}
-                  </pre>
-                </div>
-              </div>
-            )}
-          </div>
         </div>
 
         {/* Trade Alerts List */}

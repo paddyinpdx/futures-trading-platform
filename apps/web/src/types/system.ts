@@ -4,6 +4,23 @@ export interface TunnelStatus {
   error?: string
 }
 
+/**
+ * Market status from the API - SINGLE SOURCE OF TRUTH for market open/closed.
+ * Uses pandas_market_calendars for accurate holiday detection.
+ */
+export interface MarketStatus {
+  /** Whether the market is open RIGHT NOW */
+  is_open: boolean
+  /** Whether today is a trading day (not weekend/holiday) */
+  is_trading_day: boolean
+  /** ISO datetime when market opens/opened today */
+  market_open: string | null
+  /** ISO datetime when market closes/closed today */
+  market_close: string | null
+  /** Reason for closure if closed (e.g., "Weekend", "Martin Luther King Jr. Day") */
+  reason: string | null
+}
+
 export interface SystemStatus {
   status: string
   tts_available: boolean
@@ -20,34 +37,4 @@ export interface SystemStatus {
     created_at: string
   }>
   tunnel?: TunnelStatus
-}
-
-export interface DailyReport {
-  report_date: string
-  total_trades: number
-  wins: number
-  losses: number
-  breakevens: number
-  win_rate: number
-  total_pnl_pct: number
-  total_pnl_dollars: number
-  avg_win_pct: number
-  avg_loss_pct: number
-  profit_factor: number
-  largest_win_pct: number
-  largest_loss_pct: number
-  generated_at: string
-}
-
-export interface SimulationStatus {
-  active: boolean
-  session_id?: string
-  simulation_time?: string
-  speed?: number
-  status?: string
-  progress?: {
-    total: number
-    processed: number
-    percent: number
-  }
 }

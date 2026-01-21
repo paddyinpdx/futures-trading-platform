@@ -2,15 +2,19 @@
 Price Utilities
 
 Helper functions for fetching current and historical prices for SPX and other tickers.
-Uses database lookups with Schwab API fallback.
+Uses repository layer for database queries with Schwab API fallback.
 """
 
 from datetime import date, datetime
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 import pytz
 
+from repositories import Repositories
 from utils.logger import log_error, log_info, log_warning
+
+if TYPE_CHECKING:
+    pass
 
 # Cache for SPX opening price (fetched once per day)
 _spx_open_price_cache: Optional[float] = None
@@ -25,7 +29,9 @@ def get_spx_open_price_timestamp() -> Optional[datetime]:
 
 async def get_current_spx_price(db_pool, trading_engine) -> float:
     """
-    Get most recent SPX price from underlying_prices or option_quotes tables.
+    Get most recent SPX price from underlying_prices table.
+
+    Uses PriceRepository for database queries with Schwab API fallback.
 
     Args:
         db_pool: Database connection pool
@@ -37,34 +43,11 @@ async def get_current_spx_price(db_pool, trading_engine) -> float:
     Raises:
         ValueError: If no price data is available
     """
-    # Query both tables and get the most recent price
-    result = await db_pool.fetchrow("""
-        WITH latest_underlying AS (
-            SELECT price, created_at as ts, 'underlying_prices' as source
-            FROM underlying_prices
-            WHERE ticker = 'SPX'
-            ORDER BY created_at DESC
-            LIMIT 1
-        ),
-        latest_option AS (
-            SELECT underlying_price as price, quote_time as ts, 'option_quotes' as source
-            FROM option_quotes
-            WHERE symbol LIKE 'SPX%' OR symbol LIKE '$SPX%'
-            ORDER BY quote_time DESC
-            LIMIT 1
-        )
-        SELECT price, ts, source
-        FROM (
-            SELECT * FROM latest_underlying
-            UNION ALL
-            SELECT * FROM latest_option
-        ) combined
-        ORDER BY ts DESC
-        LIMIT 1
-    """)
+    repos = Repositories.create(db_pool)
+    price = await repos.prices.get_current_spx_price()
 
-    if result:
-        return float(result["price"])
+    if price is not None:
+        return price
 
     # Final fallback to Schwab API if no database data
     if trading_engine and trading_engine.schwab_clients:
@@ -118,6 +101,8 @@ async def get_reference_close_price(db_pool, ticker: str) -> Optional[float]:
     """
     Get most recent previous RTH close price for a ticker from levels table.
 
+    Uses LevelRepository for database queries.
+
     Uses CAG/KDL sources (Close and Gaps / Key Daily Levels indicators).
     - SPX uses 'prior_close' (from CAG indicator)
     - MES/MNQ use 'prior_rth_close' (from KDL indicator)
@@ -131,32 +116,19 @@ async def get_reference_close_price(db_pool, ticker: str) -> Optional[float]:
     Returns:
         Close price or None if not found
     """
-    # Strip "!" from ticker to match database storage
+    # Determine level name based on ticker (business logic)
     ticker_clean = ticker.replace("!", "")
-
-    # Determine level name based on ticker
     level_name = "prior_close" if ticker_clean == "SPX" else "prior_rth_close"
 
-    result = await db_pool.fetchrow(
-        """
-        SELECT price
-        FROM levels
-        WHERE ticker = $1 AND name = $2
-        ORDER BY created_at DESC
-        LIMIT 1
-    """,
-        ticker_clean,
-        level_name,
-    )
-
-    if result:
-        return float(result["price"])
-    return None
+    repos = Repositories.create(db_pool)
+    return await repos.levels.get_level_price(ticker, level_name)
 
 
 async def get_ticker_price(db_pool, ticker: str) -> Optional[float]:
     """
     Get most recent price for any ticker from underlying_prices.
+
+    Uses PriceRepository for database queries.
 
     Args:
         db_pool: Database connection pool
@@ -165,20 +137,5 @@ async def get_ticker_price(db_pool, ticker: str) -> Optional[float]:
     Returns:
         Price or None if not found
     """
-    # Strip "!" from ticker for consistent storage
-    ticker_clean = ticker.replace("!", "")
-
-    result = await db_pool.fetchrow(
-        """
-        SELECT price
-        FROM underlying_prices
-        WHERE ticker = $1
-        ORDER BY created_at DESC
-        LIMIT 1
-    """,
-        ticker_clean,
-    )
-
-    if result:
-        return float(result["price"])
-    return None
+    repos = Repositories.create(db_pool)
+    return await repos.prices.get_ticker_price(ticker)

@@ -2,11 +2,9 @@
 Exit Checker - Shared module for trade exit condition checking
 
 Provides consistent exit logic across live trading and backtesting.
-Handles breakeven, trailing stops, time decay, and fixed targets/stops.
+Handles breakeven, trailing stops, and fixed targets/stops.
 
-Supports two exit modes:
-1. Option % based (legacy): Exits based on option price P&L percentage
-2. SPX price based: Exits based on underlying SPX price levels
+Supports futures (MES1, MNQ1) and stocks/ETFs (SPY, QQQ).
 """
 
 from dataclasses import dataclass
@@ -24,81 +22,54 @@ class ExitCheckResult:
     trailing_stop: Optional[float]
 
 
-def check_option_price_exit(
-    current_option_price: float,
-    stop_loss_option_price: Optional[float],
-    profit_target_option_price: Optional[float],
-) -> Optional[str]:
-    """
-    Check if trade should exit based on absolute option price levels.
-
-    Args:
-        current_option_price: Current option price
-        stop_loss_option_price: Stop loss price level (exit if price <= this)
-        profit_target_option_price: Profit target price level (exit if price >= this)
-
-    Returns:
-        Exit reason string or None if no exit triggered
-    """
-    if profit_target_option_price is not None:
-        if current_option_price >= profit_target_option_price:
-            return "option_price_target"
-
-    if stop_loss_option_price is not None:
-        if current_option_price <= stop_loss_option_price:
-            return "option_price_stop"
-
-    return None
-
-
-def check_spx_price_exit(
-    option_type: str,
-    current_spx_price: float,
-    spx_profit_target: Optional[float],
-    spx_stop_loss: Optional[float],
+def check_price_exit(
+    direction: str,
+    current_price: float,
+    price_profit_target: Optional[float],
+    price_stop_loss: Optional[float],
     pnl_pct: float,
     peak_pnl_pct: float,
     breakeven_triggered: bool,
     breakeven_mode: str,
-    spx_breakeven_price: Optional[float],
+    price_breakeven: Optional[float],
     breakeven_config: Dict[str, Any],
     trailing_config: Dict[str, Any],
 ) -> ExitCheckResult:
     """
-    Check exit using SPX price levels (direction-aware).
+    Check exit using price levels (direction-aware).
 
-    Call (bullish): profit when SPX >= target, stop when SPX <= stop
-    Put (bearish): profit when SPX <= target, stop when SPX >= stop
+    Bullish: profit when price >= target, stop when price <= stop
+    Bearish: profit when price <= target, stop when price >= stop
 
     Args:
-        option_type: "call" or "put"
-        current_spx_price: Current SPX price
-        spx_profit_target: SPX price target for profit
-        spx_stop_loss: SPX price for stop loss
-        pnl_pct: Current option P&L percentage
-        peak_pnl_pct: Peak option P&L percentage
+        direction: "bullish" or "bearish"
+        current_price: Current price
+        price_profit_target: Price target for profit
+        price_stop_loss: Price for stop loss
+        pnl_pct: Current P&L percentage
+        peak_pnl_pct: Peak P&L percentage
         breakeven_triggered: Whether breakeven has been triggered
-        breakeven_mode: "option_pct" or "spx_price"
-        spx_breakeven_price: SPX price for breakeven (if spx_price mode)
+        breakeven_mode: "price_pct" for price-based breakeven
+        price_breakeven: Price for breakeven trigger
         breakeven_config: Breakeven settings (enabled, trigger_pct, lock_pct)
         trailing_config: Trailing stop settings (enabled, trigger_pct, trail_pct)
 
     Returns:
         ExitCheckResult with exit decision and details
     """
-    # Check breakeven trigger (can be % or SPX price)
+    # Check breakeven trigger (can be % or price based)
     breakeven_just_triggered = False
     if not breakeven_triggered:
         be_config = breakeven_config
         if be_config.get("enabled"):
-            if breakeven_mode == "spx_price" and spx_breakeven_price:
-                # SPX price-based breakeven
-                if option_type == "call":
-                    breakeven_just_triggered = current_spx_price >= spx_breakeven_price
+            if breakeven_mode == "price_level" and price_breakeven:
+                # Price-based breakeven: trigger when price reaches breakeven level
+                if direction in ("bullish", "long"):
+                    breakeven_just_triggered = current_price >= price_breakeven
                 else:
-                    breakeven_just_triggered = current_spx_price <= spx_breakeven_price
+                    breakeven_just_triggered = current_price <= price_breakeven
             else:
-                # % based breakeven (default)
+                # % based breakeven (default) - trigger when P&L % reaches threshold
                 trigger_pct = be_config.get("trigger_pct", 25)
                 breakeven_just_triggered = pnl_pct >= trigger_pct
 
@@ -107,35 +78,46 @@ def check_spx_price_exit(
         breakeven_triggered = True
 
     # Effective stop (considering breakeven)
-    if breakeven_triggered and breakeven_mode == "spx_price" and spx_breakeven_price:
-        effective_stop = spx_breakeven_price
+    if breakeven_triggered and breakeven_mode == "price_level" and price_breakeven:
+        # When price_level mode: use price_breakeven as the stop
+        effective_stop = price_breakeven
     else:
-        effective_stop = spx_stop_loss
+        effective_stop = price_stop_loss
 
     # Direction-specific exit checks
     exit_reason = None
 
-    if option_type == "call":
-        # CALL: profit on SPX rise, stop on SPX fall
-        if spx_profit_target and current_spx_price >= spx_profit_target:
-            exit_reason = "spx_target"
-        elif effective_stop and current_spx_price <= effective_stop:
-            exit_reason = "spx_breakeven" if breakeven_triggered else "spx_stop"
+    if direction in ("bullish", "long"):
+        # BULLISH: profit on price rise, stop on price fall
+        if price_profit_target and current_price >= price_profit_target:
+            exit_reason = "price_target"
+        elif effective_stop and current_price <= effective_stop:
+            # For breakeven stops: exit when price hits breakeven level (lock in gains)
+            # For regular stops: only exit if actually losing money (prevents misconfigured stops)
+            if breakeven_triggered and breakeven_mode == "price_level":
+                exit_reason = "price_breakeven"
+            elif pnl_pct < 0:
+                exit_reason = "price_stop"
     else:
-        # PUT: profit on SPX fall, stop on SPX rise
-        if spx_profit_target and current_spx_price <= spx_profit_target:
-            exit_reason = "spx_target"
-        elif effective_stop and current_spx_price >= effective_stop:
-            exit_reason = "spx_breakeven" if breakeven_triggered else "spx_stop"
+        # BEARISH: profit on price fall, stop on price rise
+        if price_profit_target and current_price <= price_profit_target:
+            exit_reason = "price_target"
+        elif effective_stop and current_price >= effective_stop:
+            # For breakeven stops: exit when price hits breakeven level (lock in gains)
+            # For regular stops: only exit if actually losing money (prevents misconfigured stops)
+            if breakeven_triggered and breakeven_mode == "price_level":
+                exit_reason = "price_breakeven"
+            elif pnl_pct < 0:
+                exit_reason = "price_stop"
 
-    # Check option % based breakeven stop (when breakeven_mode is "option_pct")
-    if exit_reason is None and breakeven_triggered and breakeven_mode == "option_pct":
+    # Check % based breakeven stop (only when using price_pct mode)
+    if exit_reason is None and breakeven_triggered and breakeven_mode == "price_pct":
         lock_pct = breakeven_config.get("lock_pct", 2.0)
         # Exit when P&L drops to lock_pct (e.g., lock in +2% profit)
         if pnl_pct <= lock_pct:
             exit_reason = "breakeven"
 
-    # Trailing stops still use option % (protect against decay)
+    # Trailing stops use % (protect gains)
     if exit_reason is None:
         if trailing_config.get("enabled"):
             trigger_pct = trailing_config.get("trigger_pct", 30)
@@ -151,7 +133,7 @@ def check_spx_price_exit(
         exit_reason=exit_reason,
         breakeven_just_triggered=breakeven_just_triggered,
         effective_stop=float(effective_stop) if effective_stop else 0,
-        trailing_stop=None,  # Not implemented for SPX price mode yet
+        trailing_stop=None,
     )
 
 
@@ -256,12 +238,12 @@ def check_ema_exit(
     """
     Check if price has lost the specified EMA.
 
-    For bullish (CALL): Exit if price < EMA (lost support)
-    For bearish (PUT): Exit if price > EMA (lost resistance)
+    For bullish: Exit if price < EMA (lost support)
+    For bearish: Exit if price > EMA (lost resistance)
 
     Args:
         direction: "bullish" or "bearish"
-        current_price: Current underlying price
+        current_price: Current price
         ema_price: Current EMA level (None if not available)
 
     Returns:
@@ -270,9 +252,9 @@ def check_ema_exit(
     if ema_price is None:
         return None
 
-    if direction == "bullish" and current_price < ema_price:
+    if direction in ("bullish", "long") and current_price < ema_price:
         return "lost_ema"
-    elif direction == "bearish" and current_price > ema_price:
+    elif direction in ("bearish", "short") and current_price > ema_price:
         return "lost_ema"
 
     return None

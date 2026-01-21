@@ -8,6 +8,7 @@ and TTS audio generation/broadcasting.
 import asyncio
 import io
 import json
+import os
 import re
 import struct
 import traceback
@@ -15,8 +16,28 @@ import traceback
 import numpy as np
 import soundfile as sf
 
+from core.backtester import is_backtest_running
 from utils.broadcaster import get_websockets
 from utils.logger import log_debug, log_error, log_info
+
+
+def _should_suppress_tts() -> bool:
+    """
+    Check if TTS should be suppressed.
+
+    Returns True if:
+    - A backtest is currently running
+    - Running in test environment (KERYX_ENVIRONMENT=test)
+    - TTS is explicitly disabled (DISABLE_TTS=true)
+    """
+    if is_backtest_running():
+        return True
+    if os.environ.get("KERYX_ENVIRONMENT") == "test":
+        return True
+    if os.environ.get("DISABLE_TTS", "").lower() in ("true", "1", "yes"):
+        return True
+    return False
+
 
 # Audio configuration
 SAMPLE_RATE = 24000
@@ -323,6 +344,11 @@ async def process_and_broadcast_alert(
         voice: Voice to use for synthesis
         icons: Icons to include in the broadcast header
     """
+    # Suppress TTS during backtests, tests, or when explicitly disabled
+    if _should_suppress_tts():
+        log_debug(f"TTS suppressed: {alert_text}")
+        return
+
     if not tts:
         log_info("TTS model not loaded. Cannot generate audio.", "⚠️")
         return

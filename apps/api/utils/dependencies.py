@@ -70,11 +70,6 @@ def get_schwab_clients(request: Request) -> dict:
     return getattr(request.app.state, "schwab_clients", {})
 
 
-def get_option_quotes_cache(request: Request) -> dict:
-    """Dependency that provides the option quotes cache."""
-    return getattr(request.app.state, "option_quotes_cache", {})
-
-
 def get_price_cache(request: Request) -> dict:
     """Dependency that provides the price cache."""
     return getattr(request.app.state, "price_cache", {})

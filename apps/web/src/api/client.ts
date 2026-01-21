@@ -1,4 +1,4 @@
-import type { Position, PositionsPnL, Trade, Alert, Level, Condition, SystemStatus, DailyReport, SimulationStatus, TradingProfile, TradingProfileCreate, TradingProfileUpdate, TradingProfileDuplicate, ProfileType, ActiveProfiles, BacktestRun, BacktestRunListResponse, BacktestRequest, PreflightResponse } from './types'
+import type { Position, PositionsPnL, Trade, Alert, Level, Condition, SystemStatus, MarketStatus, TradingProfile, TradingProfileCreate, TradingProfileUpdate, TradingProfileDuplicate, BacktestRun, BacktestRunListResponse, BacktestRequest, DataAvailabilityResponse } from './types'
 import { toast } from 'sonner'
 
 class KeryxAPI {
@@ -44,6 +44,16 @@ class KeryxAPI {
   // Health Status
   async getStatus(): Promise<SystemStatus> {
     return this.request('/health')
+  }
+
+  // Market Status - SINGLE SOURCE OF TRUTH for market open/closed
+  async getMarketStatus(ticker: string): Promise<MarketStatus> {
+    return this.request(`/trades/market-status?ticker=${ticker}`)
+  }
+
+  // Check if a specific date is a trading day
+  async isDateTradingDay(date: string, ticker: string): Promise<{ is_closed: boolean; is_trading_day: boolean; reason: string | null }> {
+    return this.request(`/trades/market-status?date=${date}&ticker=${ticker}`)
   }
 
 
@@ -102,6 +112,16 @@ class KeryxAPI {
     return this.request('/positions/summary')
   }
 
+  async getHistoricalSummary(date: string): Promise<{
+    date: string
+    closed_count: number
+    wins: number
+    losses: number
+    total_pnl_dollars: number
+  }> {
+    return this.request(`/positions/summary/historical?date=${date}`)
+  }
+
   // Trades
   async getTrades(): Promise<Trade[]> {
     const response = await this.request<{ open_trades: Trade[] }>('/trades')
@@ -131,9 +151,9 @@ class KeryxAPI {
   async updatePendingOrder(tradeId: string, updates: {
     direction?: string
     limit_price?: number
-    spx_profit_target?: number | null
-    spx_stop_loss?: number | null
-    spx_breakeven_price?: number | null
+    price_profit_target?: number | null
+    price_stop_loss?: number | null
+    price_breakeven?: number | null
   }): Promise<void> {
     await this.request(`/trades/${tradeId}/pending`, {
       method: 'PATCH',
@@ -170,51 +190,27 @@ class KeryxAPI {
     }
   }
 
-  async updateSPXProfitTarget(tradeId: string, spxProfitTarget: number | null): Promise<void> {
-    await this.request(`/trades/${tradeId}/spx-profit-target`, {
+  async updatePriceProfitTarget(tradeId: string, priceProfitTarget: number | null): Promise<void> {
+    await this.request(`/trades/${tradeId}/price-profit-target`, {
       method: 'PATCH',
-      body: JSON.stringify({ spx_profit_target: spxProfitTarget }),
+      body: JSON.stringify({ price_profit_target: priceProfitTarget }),
     }, true)
-    if (spxProfitTarget === null) {
-      toast.success('SPX profit target removed')
+    if (priceProfitTarget === null) {
+      toast.success('Profit target removed')
     } else {
-      toast.success(`SPX profit target set to $${spxProfitTarget.toFixed(2)}`)
+      toast.success(`Profit target set to $${priceProfitTarget.toFixed(2)}`)
     }
   }
 
-  async updateSPXStopLoss(tradeId: string, spxStopLoss: number | null): Promise<void> {
-    await this.request(`/trades/${tradeId}/spx-stop-loss`, {
+  async updatePriceStopLoss(tradeId: string, priceStopLoss: number | null): Promise<void> {
+    await this.request(`/trades/${tradeId}/price-stop-loss`, {
       method: 'PATCH',
-      body: JSON.stringify({ spx_stop_loss: spxStopLoss }),
+      body: JSON.stringify({ price_stop_loss: priceStopLoss }),
     }, true)
-    if (spxStopLoss !== null) {
-      toast.success(`SPX stop loss set to $${spxStopLoss.toFixed(2)}`)
+    if (priceStopLoss !== null) {
+      toast.success(`Stop loss set to $${priceStopLoss.toFixed(2)}`)
     } else {
-      toast.success(`SPX stop loss cleared`)
-    }
-  }
-
-  async updateOptionPriceStop(tradeId: string, optionPrice: number | null): Promise<void> {
-    await this.request(`/trades/${tradeId}/option-price-stop`, {
-      method: 'PATCH',
-      body: JSON.stringify({ stop_loss_option_price: optionPrice }),
-    }, true)
-    if (optionPrice !== null) {
-      toast.success(`Option stop set to $${optionPrice.toFixed(2)}`)
-    } else {
-      toast.success(`Option stop cleared`)
-    }
-  }
-
-  async updateOptionPriceTarget(tradeId: string, optionPrice: number | null): Promise<void> {
-    await this.request(`/trades/${tradeId}/option-price-target`, {
-      method: 'PATCH',
-      body: JSON.stringify({ profit_target_option_price: optionPrice }),
-    }, true)
-    if (optionPrice !== null) {
-      toast.success(`Option target set to $${optionPrice.toFixed(2)}`)
-    } else {
-      toast.success(`Option target cleared`)
+      toast.success(`Stop loss cleared`)
     }
   }
 
@@ -229,10 +225,10 @@ class KeryxAPI {
     price: number
     entry_price_mode?: string
     target_mode?: string
-    spx_profit_target?: number
-    spx_stop_loss?: number
+    price_profit_target?: number
+    price_stop_loss?: number
     breakeven_mode?: string
-    spx_breakeven_price?: number
+    price_breakeven?: number
   }): Promise<Trade> {
     return this.request('/trades/manual', {
       method: 'POST',
@@ -251,10 +247,6 @@ class KeryxAPI {
       method: 'POST',
       body: JSON.stringify(params),
     })
-  }
-
-  async getOptionQuotes(ticker: string, price: number, direction: string): Promise<any> {
-    return this.request(`/options/quotes?ticker=${ticker}&price=${price}&direction=${direction}`)
   }
 
   async getAccounts(): Promise<{
@@ -300,13 +292,8 @@ class KeryxAPI {
     return response.items
   }
 
-  async getIndicatorVersions(source = 'reversals'): Promise<Array<{ indicator_version: string; indicator_settings: string; count: number }>> {
-    const response = await this.request<{ items: Array<{ indicator_version: string; indicator_settings: string; count: number }>, count: number }>(`/alerts/indicator-versions?source=${source}`)
-    return response.items
-  }
-
   // Levels
-  async getLevels(ticker = 'SPX', date?: string): Promise<Level[]> {
+  async getLevels(ticker: string, date?: string): Promise<Level[]> {
     let path = `/levels/current?ticker=${ticker}`
     if (date) {
       path += `&date=${date}`
@@ -315,7 +302,7 @@ class KeryxAPI {
     return response.items
   }
 
-  async getZones(ticker = 'SPX', startDate?: string, endDate?: string): Promise<Zone[]> {
+  async getZones(ticker: string, startDate?: string, endDate?: string): Promise<Zone[]> {
     let path = `/zones/current?ticker=${ticker}`
     if (startDate) {
       path += `&start_date=${startDate}`
@@ -327,7 +314,7 @@ class KeryxAPI {
     return response.items
   }
 
-  async getConditions(ticker = 'SPX', limit = 100): Promise<Condition[]> {
+  async getConditions(ticker: string, limit = 100): Promise<Condition[]> {
     const response = await this.request<{ items: Condition[], count: number }>(`/conditions/current?ticker=${ticker}&limit=${limit}`)
     return response.items
   }
@@ -341,21 +328,6 @@ class KeryxAPI {
     return this.request('/conditions/criteria')
   }
 
-  // Reports
-  async getReports(limit = 30, offset = 0): Promise<Array<{ report_date: string; total_trades: number; win_rate: number; total_pnl_dollars: number }>> {
-    const response = await this.request<{ items: Array<{ report_date: string; total_trades: number; win_rate: number; total_pnl_dollars: number }>, count: number }>(`/reports?limit=${limit}&offset=${offset}`)
-    return response.items
-  }
-
-  async getReport(date?: string): Promise<DailyReport> {
-    const path = date ? `/reports/daily?report_date=${date}` : '/reports/daily'
-    return this.request(path)
-  }
-
-  async triggerEOD(): Promise<DailyReport> {
-    return this.request('/reports/eod', { method: 'POST' })
-  }
-
   // Backtest
   async runBacktest(config: any): Promise<any> {
     return this.request('/backtest', {
@@ -364,57 +336,46 @@ class KeryxAPI {
     })
   }
 
-  // Replay
-  async startReplay(params: { start_time: string; end_time: string; speed?: number }): Promise<{ session_id: string }> {
-    const result = await this.request<{ session_id: string }>('/simulation/start', {
-      method: 'POST',
-      body: JSON.stringify(params),
-    }, true)
-    toast.success('Replay started')
-    return result
-  }
-
-  async pauseReplay(): Promise<void> {
-    await this.request('/simulation/pause', { method: 'PATCH' }, true)
-    toast.success('Replay paused')
-  }
-
-  async resumeReplay(): Promise<void> {
-    await this.request('/simulation/resume', { method: 'PATCH' }, true)
-    toast.success('Replay resumed')
-  }
-
-  async stopReplay(): Promise<void> {
-    await this.request('/simulation/stop', { method: 'PATCH' }, true)
-    toast.success('Replay stopped')
-  }
-
-  async setReplaySpeed(speed: number): Promise<void> {
-    await this.request('/simulation/speed', {
-      method: 'PATCH',
-      body: JSON.stringify({ speed }),
-    }, true)
-    toast.success(`Replay speed: ${speed}x`)
-  }
-
-  async getSimulationStatus(): Promise<SimulationStatus> {
-    return this.request('/simulation/status')
-  }
-
-  async checkMissingData(startDate: string, endDate: string, ticker = 'SPX'): Promise<any> {
+  async checkMissingData(startDate: string, endDate: string, ticker: string): Promise<any> {
     return this.request(`/backtest/check-missing-data?start_date=${startDate}&end_date=${endDate}&ticker=${ticker}`)
   }
 
-  async preflightCheck(date: string, endDate?: string, ticker?: string): Promise<PreflightResponse> {
-    const params = new URLSearchParams({ date })
+  /**
+   * Full data availability check with ThetaData backfill.
+   * This runs the same check as the backtest itself, including attempting
+   * to backfill missing price data from ThetaData.
+   */
+  async checkDataAvailability(date: string, profileName: string, endDate?: string): Promise<DataAvailabilityResponse> {
+    const params = new URLSearchParams({ date, profile_name: profileName })
     if (endDate) params.append('end_date', endDate)
-    if (ticker) params.append('ticker', ticker)
-    return this.request(`/backtest/preflight?${params}`)
+    return this.request(`/backtest/check-data?${params}`)
+  }
+
+  /**
+   * Get the most recent trading day (excludes weekends and market holidays).
+   * Use this to set smart defaults in date pickers.
+   */
+  async getMostRecentTradingDay(ticker: string): Promise<{
+    date: string
+    today_is_trading_day: boolean
+    today_closed_reason: string | null
+  }> {
+    return this.request(`/backtest/most-recent-trading-day?ticker=${ticker}`)
+  }
+
+  /**
+   * Check if the market is closed on a specific date.
+   */
+  async checkMarketClosed(date: string, ticker: string): Promise<{
+    is_closed: boolean
+    reason: string | null
+  }> {
+    return this.request(`/trades/market-status?date=${date}&ticker=${ticker}`)
   }
 
   async submitManualAlert(params: {
     ticker: string
-    direction: 'bullish' | 'bearish'
+    direction: 'long' | 'short'
     pattern: string
     confidence: number
     price: number
@@ -498,24 +459,6 @@ class KeryxAPI {
     return result
   }
 
-  async getAllActiveProfiles(): Promise<ActiveProfiles> {
-    return this.request('/trading-profiles/active/all')
-  }
-
-  async getProfilesByType(profileType: ProfileType): Promise<{ profiles: TradingProfile[]; total: number }> {
-    return this.request(`/trading-profiles/by-type/${profileType}`)
-  }
-
-  async activateProfileForType(name: string, profileType: ProfileType): Promise<TradingProfile> {
-    const result = await this.request<TradingProfile>(
-      `/trading-profiles/${encodeURIComponent(name)}/activate/${profileType}`,
-      { method: 'POST' },
-      true
-    )
-    toast.success(`Profile "${name}" activated for ${profileType} trades`)
-    return result
-  }
-
   // Backtest Runs
   async getBacktestRuns(limit = 50, offset = 0, status?: string): Promise<BacktestRunListResponse> {
     let path = `/backtest/runs?limit=${limit}&offset=${offset}`
@@ -590,7 +533,7 @@ class KeryxAPI {
 
     if (!response.ok) {
       const error = await response.json()
-      throw new Error(error.detail || `HTTP ${response.status}`)
+      throw new Error(error.message || error.detail || `HTTP ${response.status}`)
     }
 
     return response.json()
@@ -620,7 +563,7 @@ class KeryxAPI {
 
     if (!response.ok) {
       const error = await response.json()
-      throw new Error(error.detail || `HTTP ${response.status}`)
+      throw new Error(error.message || error.detail || `HTTP ${response.status}`)
     }
 
     return response.json()

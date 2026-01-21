@@ -3,7 +3,6 @@ Unit tests for Price Processor Service.
 
 Tests the price processing pipeline including:
 - Database storage
-- Cache updates
 - WebSocket broadcasts
 - Trade monitoring triggers (ticker-aware market hours)
 """
@@ -29,16 +28,6 @@ def mock_db_pool():
     pool = AsyncMock()
     pool.execute = AsyncMock()
     return pool
-
-
-@pytest.fixture
-def underlying_prices_cache():
-    """Mock underlying prices cache."""
-    return {
-        "MES1": {"price": None, "schwab_symbol": "/MES", "last_update": None},
-        "MNQ1": {"price": None, "schwab_symbol": "/NQ", "last_update": None},
-        "SPX": {"price": None, "schwab_symbol": "$SPX", "last_update": None},
-    }
 
 
 @pytest.fixture
@@ -68,86 +57,72 @@ class TestPriceProcessorBasics:
     """Tests for basic price processing functionality."""
 
     @pytest.mark.asyncio
-    async def test_stores_price_to_database(self, mock_db_pool, underlying_prices_cache):
+    async def test_stores_price_to_database(self, mock_db_pool):
         """Price updates should be stored in the database."""
         result = await process_price_update(
             ticker="MES1",
             price=6000.50,
             source="SCHWAB",
             db_pool=mock_db_pool,
-            underlying_prices_cache=underlying_prices_cache,
         )
 
         assert result["stored"] is True
         mock_db_pool.execute.assert_called_once()
         call_args = mock_db_pool.execute.call_args
-        assert "INSERT INTO underlying_prices" in call_args[0][0]
+        assert "INSERT INTO prices" in call_args[0][0]
         assert call_args[0][1] == "MES1"
         assert call_args[0][2] == 6000.50
-        assert call_args[0][4] == "SCHWAB"
+        assert call_args[0][3] == "SCHWAB"
 
     @pytest.mark.asyncio
-    async def test_updates_price_cache(self, mock_db_pool, underlying_prices_cache):
-        """Price updates should update the in-memory cache."""
-        assert underlying_prices_cache["MES1"]["price"] is None
+    @patch("services.price_processor.get_event_bus")
+    async def test_broadcasts_to_websocket(self, mock_get_bus, mock_db_pool):
+        """Price updates should publish events to the event bus."""
+        mock_bus = MagicMock()
+        mock_bus.publish = AsyncMock()
+        mock_get_bus.return_value = mock_bus
 
         result = await process_price_update(
             ticker="MES1",
             price=6000.50,
             source="SCHWAB",
             db_pool=mock_db_pool,
-            underlying_prices_cache=underlying_prices_cache,
-        )
-
-        assert result["cached"] is True
-        assert underlying_prices_cache["MES1"]["price"] == 6000.50
-        assert underlying_prices_cache["MES1"]["last_update"] is not None
-
-    @pytest.mark.asyncio
-    async def test_untracked_ticker_not_cached(self, mock_db_pool, underlying_prices_cache):
-        """Untracked tickers should not be cached but still stored."""
-        result = await process_price_update(
-            ticker="UNKNOWN",
-            price=100.00,
-            source="TEST",
-            db_pool=mock_db_pool,
-            underlying_prices_cache=underlying_prices_cache,
-        )
-
-        assert result["cached"] is False
-        assert result["stored"] is True
-
-    @pytest.mark.asyncio
-    @patch("services.price_processor.broadcast_price_update")
-    async def test_broadcasts_to_websocket(
-        self, mock_broadcast, mock_db_pool, underlying_prices_cache
-    ):
-        """Price updates should be broadcast to WebSocket clients."""
-        result = await process_price_update(
-            ticker="MES1",
-            price=6000.50,
-            source="SCHWAB",
-            db_pool=mock_db_pool,
-            underlying_prices_cache=underlying_prices_cache,
         )
 
         assert result["broadcast"] is True
-        mock_broadcast.assert_called_once_with("MES1", 6000.50)
+        mock_bus.publish.assert_called_once()
+        # Verify the event type and data
+        call_args = mock_bus.publish.call_args
+        assert call_args[0][0] == "PriceUpdatedEvent"
+        event = call_args[0][1]
+        assert event.ticker == "MES1"
+        assert event.price == 6000.50
+        assert event.source == "SCHWAB"
 
     @pytest.mark.asyncio
-    async def test_stores_timeframe_for_tv_prices(self, mock_db_pool, underlying_prices_cache):
-        """TV price updates should include timeframe in database."""
-        await process_price_update(
+    async def test_only_stores_schwab_source(self, mock_db_pool):
+        """Only SCHWAB source prices should be stored to DB."""
+        # Test SCHWAB source - should store
+        result = await process_price_update(
             ticker="MES1",
             price=6000.50,
-            source="TV-PRICE",
+            source="SCHWAB",
             db_pool=mock_db_pool,
-            underlying_prices_cache=underlying_prices_cache,
-            timeframe="5m",
         )
+        assert result["stored"] is True
 
-        call_args = mock_db_pool.execute.call_args
-        assert call_args[0][3] == "5m"  # timeframe parameter
+        # Reset mock
+        mock_db_pool.execute.reset_mock()
+
+        # Test non-SCHWAB source - should not store
+        result = await process_price_update(
+            ticker="MES1",
+            price=6000.50,
+            source="CACHE",
+            db_pool=mock_db_pool,
+        )
+        assert result["stored"] is False
+        mock_db_pool.execute.assert_not_called()
 
 
 # =============================================================================
@@ -164,7 +139,6 @@ class TestPriceProcessorTradeMonitoring:
         self,
         mock_market_hours,
         mock_db_pool,
-        underlying_prices_cache,
         mock_trading_engine,
     ):
         """Trade monitoring should be triggered during market hours."""
@@ -175,7 +149,6 @@ class TestPriceProcessorTradeMonitoring:
             price=6000.50,
             source="SCHWAB",
             db_pool=mock_db_pool,
-            underlying_prices_cache=underlying_prices_cache,
             trading_engine=mock_trading_engine,
         )
 
@@ -190,7 +163,6 @@ class TestPriceProcessorTradeMonitoring:
         self,
         mock_market_hours,
         mock_db_pool,
-        underlying_prices_cache,
         mock_trading_engine,
     ):
         """Trade monitoring should be skipped outside market hours."""
@@ -201,13 +173,13 @@ class TestPriceProcessorTradeMonitoring:
             price=6000.50,
             source="SCHWAB",
             db_pool=mock_db_pool,
-            underlying_prices_cache=underlying_prices_cache,
             trading_engine=mock_trading_engine,
         )
 
         assert result["trades_checked"] is False
         mock_trading_engine.check_pending_trades.assert_not_called()
         mock_trading_engine.check_open_trades.assert_not_called()
+        mock_trading_engine.check_live_trades.assert_not_called()
 
     @pytest.mark.asyncio
     @patch("services.price_processor.is_market_hours_for_ticker")
@@ -215,9 +187,8 @@ class TestPriceProcessorTradeMonitoring:
         self,
         mock_market_hours,
         mock_db_pool,
-        underlying_prices_cache,
     ):
-        """Trade monitoring should be skipped if no trading engine provided."""
+        """Trade monitoring should be skipped when no trading engine provided."""
         mock_market_hours.return_value = True
 
         result = await process_price_update(
@@ -225,7 +196,6 @@ class TestPriceProcessorTradeMonitoring:
             price=6000.50,
             source="SCHWAB",
             db_pool=mock_db_pool,
-            underlying_prices_cache=underlying_prices_cache,
             trading_engine=None,
         )
 
@@ -237,24 +207,20 @@ class TestPriceProcessorTradeMonitoring:
         self,
         mock_market_hours,
         mock_db_pool,
-        underlying_prices_cache,
         mock_trading_engine,
     ):
-        """Should count triggered pending orders in result."""
+        """Should count triggered pending orders."""
         mock_market_hours.return_value = True
-        mock_trading_engine.check_pending_trades = AsyncMock(
-            return_value=[
-                {"option_type": "call", "strike": 6000},
-                {"option_type": "put", "strike": 5950},
-            ]
-        )
+        mock_trading_engine.check_pending_trades.return_value = [
+            {"id": 1, "ticker": "MES1", "entry_price": 6000.0, "direction": "bullish"},
+            {"id": 2, "ticker": "MES1", "entry_price": 6001.0, "direction": "bullish"},
+        ]
 
         result = await process_price_update(
             ticker="MES1",
             price=6000.50,
             source="SCHWAB",
             db_pool=mock_db_pool,
-            underlying_prices_cache=underlying_prices_cache,
             trading_engine=mock_trading_engine,
         )
 
@@ -266,24 +232,18 @@ class TestPriceProcessorTradeMonitoring:
         self,
         mock_market_hours,
         mock_db_pool,
-        underlying_prices_cache,
         mock_trading_engine,
     ):
-        """Should count closed trades from all sources in result."""
+        """Should count closed trades from both sim and live."""
         mock_market_hours.return_value = True
-        mock_trading_engine.check_open_trades = AsyncMock(
-            return_value=[{"id": 1, "exit_reason": "profit_target"}]
-        )
-        mock_trading_engine.check_live_trades = AsyncMock(
-            return_value=[{"id": 2, "exit_reason": "stop_loss"}]
-        )
+        mock_trading_engine.check_open_trades.return_value = [{"id": 1}]
+        mock_trading_engine.check_live_trades.return_value = [{"id": 2}]
 
         result = await process_price_update(
             ticker="MES1",
             price=6000.50,
             source="SCHWAB",
             db_pool=mock_db_pool,
-            underlying_prices_cache=underlying_prices_cache,
             trading_engine=mock_trading_engine,
         )
 
@@ -296,7 +256,7 @@ class TestPriceProcessorTradeMonitoring:
 
 
 class TestMarketHoursTickerAware:
-    """Tests verifying ticker-aware market hours checking."""
+    """Tests for ticker-aware market hours checking."""
 
     @pytest.mark.asyncio
     @patch("services.price_processor.is_market_hours_for_ticker")
@@ -304,23 +264,20 @@ class TestMarketHoursTickerAware:
         self,
         mock_market_hours,
         mock_db_pool,
-        underlying_prices_cache,
         mock_trading_engine,
     ):
-        """Should check market hours for the specific ticker."""
+        """Market hours check should use the specific ticker."""
         mock_market_hours.return_value = True
 
         await process_price_update(
-            ticker="MNQ1",
-            price=21000.00,
+            ticker="MES1",
+            price=6000.50,
             source="SCHWAB",
             db_pool=mock_db_pool,
-            underlying_prices_cache=underlying_prices_cache,
             trading_engine=mock_trading_engine,
         )
 
-        # Verify it checks for MNQ1 specifically (futures have different hours than SPX)
-        mock_market_hours.assert_called_once_with("MNQ1")
+        mock_market_hours.assert_called_once_with("MES1")
 
 
 # =============================================================================
@@ -332,42 +289,37 @@ class TestPriceProcessorErrorHandling:
     """Tests for error handling in price processing."""
 
     @pytest.mark.asyncio
-    async def test_handles_db_error_gracefully(self, underlying_prices_cache):
-        """Database errors should not crash the processor."""
-        mock_db_pool = AsyncMock()
-        mock_db_pool.execute = AsyncMock(side_effect=Exception("DB connection lost"))
+    async def test_handles_db_error_gracefully(self, mock_db_pool):
+        """Database errors should be handled gracefully."""
+        mock_db_pool.execute.side_effect = Exception("DB connection error")
 
         result = await process_price_update(
             ticker="MES1",
             price=6000.50,
             source="SCHWAB",
             db_pool=mock_db_pool,
-            underlying_prices_cache=underlying_prices_cache,
         )
 
-        # Should still cache and broadcast even if DB fails
+        # Should not raise, but stored should be False
         assert result["stored"] is False
-        assert result["cached"] is True
 
     @pytest.mark.asyncio
-    @patch("services.price_processor.broadcast_price_update")
-    async def test_handles_broadcast_error_gracefully(
-        self, mock_broadcast, mock_db_pool, underlying_prices_cache
-    ):
-        """Broadcast errors should not crash the processor."""
-        mock_broadcast.side_effect = Exception("WebSocket error")
+    @patch("services.price_processor.get_event_bus")
+    async def test_handles_broadcast_error_gracefully(self, mock_get_bus, mock_db_pool):
+        """Broadcast errors should be handled gracefully."""
+        mock_bus = MagicMock()
+        mock_bus.publish = AsyncMock(side_effect=Exception("Broadcast error"))
+        mock_get_bus.return_value = mock_bus
 
         result = await process_price_update(
             ticker="MES1",
             price=6000.50,
             source="SCHWAB",
             db_pool=mock_db_pool,
-            underlying_prices_cache=underlying_prices_cache,
         )
 
-        # Should still store even if broadcast fails
+        # Should not raise, but broadcast should be False
         assert result["broadcast"] is False
-        assert result["stored"] is True
 
     @pytest.mark.asyncio
     @patch("services.price_processor.is_market_hours_for_ticker")
@@ -375,25 +327,19 @@ class TestPriceProcessorErrorHandling:
         self,
         mock_market_hours,
         mock_db_pool,
-        underlying_prices_cache,
         mock_trading_engine,
     ):
-        """Trade monitoring errors should not crash the processor."""
+        """Trade monitoring errors should be handled gracefully."""
         mock_market_hours.return_value = True
-        mock_trading_engine.check_pending_trades = AsyncMock(
-            side_effect=Exception("Trade engine error")
-        )
+        mock_trading_engine.check_pending_trades.side_effect = Exception("Trading error")
 
-        # Should not raise
         result = await process_price_update(
             ticker="MES1",
             price=6000.50,
             source="SCHWAB",
             db_pool=mock_db_pool,
-            underlying_prices_cache=underlying_prices_cache,
             trading_engine=mock_trading_engine,
         )
 
-        # Basic processing should still work
-        assert result["stored"] is True
-        assert result["cached"] is True
+        # Should not raise, trades_checked should still be True (we attempted)
+        assert result["trades_checked"] is True

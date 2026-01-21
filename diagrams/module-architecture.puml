@@ -1,0 +1,135 @@
+@startuml module-architecture
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Component.puml
+
+title Keryx Module Architecture - Component Diagram
+
+LAYOUT_WITH_LEGEND()
+
+' ========== FRONTEND ==========
+System_Boundary(frontend, "Frontend (React/TypeScript)") {
+
+    Container_Boundary(views, "Views") {
+        Component(dashboard, "Dashboard", "View", "Open/closed positions, P&L summary")
+        Component(alerts, "Alerts", "View", "Trade & level alerts")
+        Component(backtest, "Backtest", "View", "Backtesting UI")
+        Component(profiles, "TradingProfiles", "View", "Profile management")
+        Component(levels, "Levels/Zones/Gaps", "Views", "Market data views")
+    }
+
+    Container_Boundary(stores, "Zustand Stores") {
+        Component(systemStore, "useSystemStore", "Store", "Connection, prices, tabs, activeProfile")
+        Component(positionsStore, "usePositionsStore", "Store", "Open/closed positions, pending orders")
+        Component(alertsStore, "useAlertsStore", "Store", "Alerts list")
+        Component(filtersStore, "useFiltersStores", "Store", "Persisted filter state")
+    }
+
+    Component(apiClient, "API Client", "Singleton", "HTTP client for all endpoints")
+    Component(wsHook, "useWebSocket", "Hook", "Real-time price/trade updates")
+}
+
+' ========== BACKEND ROUTERS ==========
+System_Boundary(backend, "Backend (FastAPI/Python)") {
+
+    Container_Boundary(routers, "Routers (HTTP Layer)") {
+        Component(alertsRouter, "/alerts", "Router", "GET alerts, skipped")
+        Component(tradesRouter, "/trades", "Router", "CRUD trades, close, update stops")
+        Component(positionsRouter, "/positions", "Router", "GET open/closed/summary")
+        Component(profilesRouter, "/trading-profiles", "Router", "CRUD profiles, activate")
+        Component(backtestRouter, "/backtest", "Router", "Run backtest, list runs")
+        Component(levelsRouter, "/levels,zones,gaps", "Routers", "Market data endpoints")
+        Component(webhookRouter, "/webhook", "Router", "TradingView alerts")
+    }
+
+    Container_Boundary(services, "Services (Business Logic)") {
+        Component(alertProcessing, "TradeAlertProcessingService", "Service", "Qualification pipeline")
+        Component(tradeMonitoring, "TradeMonitoringService", "Service", "Exit condition monitoring")
+        Component(profileConfig, "ProfileConfigService", "Service", "Profile ↔ config bridge")
+        Component(optionPricing, "OptionPricingService", "Service", "Quote caching & pricing")
+    }
+
+    Container_Boundary(core, "Core (Domain Logic)") {
+        Component(tradeManager, "TradeManager", "Core", "Trade lifecycle orchestration")
+        Component(backtester, "Backtester", "Core", "Historical event replay")
+        Component(qualifier, "TradeAlertQualifier", "Core", "Confidence adjustment rules")
+        Component(exitChecker, "ExitChecker", "Core", "Stop/target/EMA exit logic")
+        Component(histContext, "HistoricalTimeContext", "Core", "Time-aware data lookups")
+        Component(pnlCalc, "PnLCalculator", "Core", "P&L calculations")
+    }
+
+    Container_Boundary(repos, "Repositories (Data Access)") {
+        Component(alertRepo, "AlertRepository", "Repo", "Trade alerts, qualifications")
+        Component(tradeRepo, "TradeRepository", "Repo", "Trades CRUD")
+        Component(profileRepo, "TradingProfileRepository", "Repo", "Profiles CRUD")
+        Component(levelRepo, "LevelRepository", "Repo", "Levels data")
+        Component(zoneRepo, "ZoneRepository", "Repo", "FVG zones")
+        Component(backtestRunRepo, "BacktestRunRepository", "Repo", "Backtest runs")
+    }
+
+    Container_Boundary(domain, "Domain (Models)") {
+        Component(tradeDomain, "Trade", "Model", "Trade entity with state")
+        Component(alertDomain, "TradeAlert", "Model", "Alert with qualification")
+    }
+}
+
+ContainerDb(postgres, "PostgreSQL", "Database", "Trade data, alerts, profiles")
+
+' ========== FRONTEND RELATIONSHIPS ==========
+Rel(dashboard, positionsStore, "reads")
+Rel(alerts, alertsStore, "reads")
+Rel(backtest, apiClient, "calls")
+Rel(profiles, apiClient, "calls")
+
+Rel(positionsStore, apiClient, "fetches via")
+Rel(alertsStore, apiClient, "fetches via")
+Rel(systemStore, wsHook, "updated by")
+
+Rel(apiClient, alertsRouter, "HTTP")
+Rel(apiClient, tradesRouter, "HTTP")
+Rel(apiClient, positionsRouter, "HTTP")
+Rel(apiClient, profilesRouter, "HTTP")
+Rel(apiClient, backtestRouter, "HTTP")
+
+' ========== BACKEND RELATIONSHIPS ==========
+' Routers → Services/Core
+Rel(tradesRouter, tradeManager, "uses")
+Rel(positionsRouter, tradeManager, "uses")
+Rel(alertsRouter, alertRepo, "uses")
+Rel(profilesRouter, profileConfig, "uses")
+Rel(backtestRouter, backtester, "uses")
+Rel(webhookRouter, alertProcessing, "uses")
+
+' Services → Core
+Rel(alertProcessing, qualifier, "uses")
+Rel(alertProcessing, tradeManager, "uses")
+Rel(tradeMonitoring, exitChecker, "uses")
+Rel(tradeMonitoring, optionPricing, "uses")
+
+' Core → Core
+Rel(tradeManager, alertProcessing, "delegates to")
+Rel(tradeManager, tradeMonitoring, "delegates to")
+Rel(backtester, tradeManager, "uses")
+Rel(backtester, histContext, "uses")
+Rel(backtester, tradeMonitoring, "uses")
+
+' Core/Services → Repos
+Rel(tradeManager, tradeRepo, "uses")
+Rel(tradeManager, alertRepo, "uses")
+Rel(alertProcessing, alertRepo, "uses")
+Rel(alertProcessing, tradeRepo, "uses")
+Rel(profileConfig, profileRepo, "uses")
+Rel(backtester, backtestRunRepo, "uses")
+Rel(histContext, levelRepo, "uses")
+Rel(histContext, zoneRepo, "uses")
+
+' Repos → Domain
+Rel(tradeRepo, tradeDomain, "returns")
+Rel(alertRepo, alertDomain, "returns")
+
+' Repos → Database
+Rel(alertRepo, postgres, "queries")
+Rel(tradeRepo, postgres, "queries")
+Rel(profileRepo, postgres, "queries")
+Rel(levelRepo, postgres, "queries")
+Rel(backtestRunRepo, postgres, "queries")
+
+@enduml

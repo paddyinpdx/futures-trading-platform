@@ -1,0 +1,142 @@
+@startuml live-trading-sequence
+!theme plain
+skinparam backgroundColor white
+skinparam sequenceArrowThickness 1.5
+skinparam responseMessageBelowArrow true
+
+title Live Trading Flow\n(Price Updates & Trade Alert Processing)
+
+' Define participants
+participant "PriceScheduler\n(every 5s)" as Sched
+participant "PriceService" as PS
+participant "PriceProcessor" as PP
+database "PostgreSQL" as DB
+participant "WebSocket" as WS
+participant "TradeManager" as TM
+participant "TradeMonitoringService" as TMS
+participant "Webhook\n(/webhook/alert)" as WH
+participant "AlertHandler" as AH
+participant "AlertProcessingService" as APS
+
+' ============================================================================
+' FLOW 1: PRICE UPDATE (every 5 seconds)
+' ============================================================================
+== Price Update Flow (every 5 seconds) ==
+
+Sched -> PS: get_price(ticker)
+activate PS
+PS --> Sched: price
+deactivate PS
+
+Sched -> PS: on_price_update(ticker, price, "POLL")
+activate PS
+
+PS -> PP: process_price_update(ticker, price, ...)
+activate PP
+
+PP -> DB: INSERT prices
+PP -> WS: broadcast_price_update()
+
+note right of PP
+  **Trade Monitoring Triggered Here**
+  Only if market hours for ticker
+end note
+
+PP -> TM: check_pending_trades(ticker, price)
+activate TM
+TM --> PP: triggered_orders[]
+deactivate TM
+
+PP -> TM: check_open_trades(ticker, price)
+activate TM
+
+TM -> TMS: check_open_trades(ticker, price)
+activate TMS
+TMS -> DB: SELECT open trades WHERE ticker = X
+TMS -> TMS: check_exit_conditions()\n- stop_loss / profit_target\n- breakeven trigger\n- trailing stop\n- EMA exit\n- EOD risk close
+TMS --> TM: TradeMonitoringResult\n{exits[], breakeven_triggers[]}
+deactivate TMS
+
+loop for each exit decision
+    TM -> TM: close_trade(trade_id, reason)
+    TM -> DB: UPDATE trades SET status='closed'
+end
+
+TM --> PP: closed_trades[]
+deactivate TM
+
+PP --> PS: result
+deactivate PP
+deactivate PS
+
+' ============================================================================
+' FLOW 2: TRADE ALERT (from TradingView)
+' ============================================================================
+== Trade Alert Flow (from TradingView webhook) ==
+
+WH -> AH: handle_alert(message)
+activate AH
+
+AH -> AH: parse_alert(message)
+note right: Extract ticker, direction,\nconfidence, price, source
+
+alt is_trade_alert (REV, MAC, etc.)
+    AH -> TM: process_trade_alert(alert)
+    activate TM
+
+    TM -> APS: process_trade_alert(alert)
+    activate APS
+
+    APS -> DB: INSERT trade_alerts
+
+    group Qualification Pipeline
+        APS -> APS: qualify()\n- level_context rules\n- zone rules\n- market_conditions\n- time_of_day\n- hard_rejections
+    end
+
+    APS -> DB: INSERT trade_alert_qualifications
+
+    APS -> APS: Check execution conditions:\n- trading_enabled?\n- market_hours?\n- min_confidence?\n- max_open_trades?
+
+    APS --> TM: {action, confidence, tags}
+    deactivate APS
+
+    alt action == "ready_to_trade"
+        TM -> TM: open_trade()
+        TM -> DB: INSERT trades (status='open')
+        TM --> AH: {action: "opened", trade}
+    else action == "skip"
+        TM --> AH: {action: "skip", reason}
+    end
+    deactivate TM
+
+else is_level_alert (MA, KDL, etc.)
+    AH -> DB: INSERT levels
+end
+
+AH --> WH: result
+deactivate AH
+
+' ============================================================================
+' KEY OBSERVATIONS
+' ============================================================================
+legend right
+  **Key Observations:**
+
+  1. Price updates drive trade monitoring
+     - Scheduler polls every 5 seconds
+     - Each price triggers exit checks
+
+  2. Trade alerts are processed independently
+     - Webhook receives, handler processes
+     - Qualification runs, trade may open
+
+  3. No "interleaving" logic needed
+     - Events processed as they arrive
+     - Services handle their own logic
+
+  4. TradeManager delegates to services
+     - TradeMonitoringService for exits
+     - AlertProcessingService for qualification
+endlegend
+
+@enduml

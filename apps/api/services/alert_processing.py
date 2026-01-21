@@ -239,11 +239,14 @@ class TradeAlertProcessingService:
 
         # Check trading enabled
         if not self.is_trading_enabled():
+            skip_reason = "trading_disabled"
+            if confidence_id:
+                await self.alert_repo.set_trade_skip_reason(alert_id, skip_reason)
             return TradeAlertProcessingResult(
                 action="skip",
                 alert_id=alert_id,
                 confidence_id=confidence_id,
-                reason="trading_disabled",
+                reason=skip_reason,
                 qualified_confidence=qualified_confidence,
                 qualification_tags=qualification_tags,
                 qualification_result=qualification_result,
@@ -255,11 +258,14 @@ class TradeAlertProcessingService:
         timezone = self.config.get("timezone", "America/Los_Angeles")
 
         if not is_market_hours_for_ticker(ticker, check_datetime, timezone):
+            skip_reason = "outside_market_hours"
+            if confidence_id:
+                await self.alert_repo.set_trade_skip_reason(alert_id, skip_reason)
             return TradeAlertProcessingResult(
                 action="skip",
                 alert_id=alert_id,
                 confidence_id=confidence_id,
-                reason="outside_market_hours",
+                reason=skip_reason,
                 qualified_confidence=qualified_confidence,
                 qualification_tags=qualification_tags,
                 qualification_result=qualification_result,
@@ -268,11 +274,14 @@ class TradeAlertProcessingService:
         # Check allowed tickers
         allowed = self.config.get("allowed_tickers", [])
         if allowed and ticker not in allowed:
+            skip_reason = f"ticker_{ticker}_not_allowed"
+            if confidence_id:
+                await self.alert_repo.set_trade_skip_reason(alert_id, skip_reason)
             return TradeAlertProcessingResult(
                 action="skip",
                 alert_id=alert_id,
                 confidence_id=confidence_id,
-                reason=f"ticker_{ticker}_not_allowed",
+                reason=skip_reason,
                 qualified_confidence=qualified_confidence,
                 qualification_tags=qualification_tags,
                 qualification_result=qualification_result,
@@ -298,29 +307,39 @@ class TradeAlertProcessingService:
                 "min_confidence", 0
             )
             if qualified_confidence < min_confidence:
+                skip_reason = f"confidence_below_minimum_{min_confidence}"
                 log_debug(
                     f"Alert below minimum confidence: {qualified_confidence} < {min_confidence}"
                 )
+                if confidence_id:
+                    await self.alert_repo.set_trade_skip_reason(alert_id, skip_reason)
                 return TradeAlertProcessingResult(
                     action="skip",
                     alert_id=alert_id,
                     confidence_id=confidence_id,
-                    reason=f"confidence_below_minimum_{min_confidence}",
+                    reason=skip_reason,
                     qualified_confidence=qualified_confidence,
                     qualification_tags=qualification_tags,
                     qualification_result=qualification_result,
                 )
 
-        # Check max open trades
-        open_trades = await self.trade_repo.get_open_trades_by_ticker(None, True)
-        max_trades = self.config.get("max_open_trades", 1)
-        if len(open_trades) >= max_trades:
-            return TradeAlertProcessingResult(
-                action="skip",
-                alert_id=alert_id,
-                confidence_id=confidence_id,
-                reason=f"max_trades_{max_trades}_reached",
-            )
+        # Check max open trades (skip in backtest mode - backtester manages its own trade count)
+        if not historical_context:
+            open_trades = await self.trade_repo.get_open_trades_by_ticker(None, True)
+            max_trades = self.config.get("max_open_trades", 1)
+            if len(open_trades) >= max_trades:
+                skip_reason = f"max_trades_{max_trades}_reached"
+                if confidence_id:
+                    await self.alert_repo.set_trade_skip_reason(alert_id, skip_reason)
+                return TradeAlertProcessingResult(
+                    action="skip",
+                    alert_id=alert_id,
+                    confidence_id=confidence_id,
+                    reason=skip_reason,
+                    qualified_confidence=qualified_confidence,
+                    qualification_tags=qualification_tags,
+                    qualification_result=qualification_result,
+                )
 
         # Check if past last entry time
         if self.is_past_last_entry(check_time):

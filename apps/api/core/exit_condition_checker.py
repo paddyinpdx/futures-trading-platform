@@ -3,14 +3,20 @@ Exit Condition Checker
 
 Evaluates condition-based exit triggers for trades.
 Supports cross-ticker references, dynamic levels, and market conditions.
+
+All database queries route through the repository layer for consistency
+and testability.
 """
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 from schemas.trading_profiles import ExitCondition, ExitSettings
 from utils.logger import log_debug
+
+if TYPE_CHECKING:
+    from repositories import Repositories
 
 
 @dataclass
@@ -22,194 +28,11 @@ class ExitConditionResult:
     details: Optional[str] = None  # Human-readable description
 
 
-async def get_level_price(
-    db_pool,
-    ticker: str,
-    level_name: str,
-    as_of_time: Optional[datetime] = None,
-) -> Optional[float]:
-    """
-    Get the current price of a level from the database.
-
-    Args:
-        db_pool: Database connection pool
-        ticker: Ticker symbol (e.g., "MES1", "SPX")
-        level_name: Level name (e.g., "2d_vwap", "ONL", "5m21EMA")
-        as_of_time: For backtesting - get level as of this time
-
-    Returns:
-        Level price or None if not found
-    """
-    if as_of_time:
-        # Historical lookup for backtesting
-        row = await db_pool.fetchrow(
-            """
-            SELECT price FROM levels
-            WHERE ticker = $1 AND name = $2 AND created_at <= $3
-            ORDER BY created_at DESC
-            LIMIT 1
-            """,
-            ticker,
-            level_name,
-            as_of_time,
-        )
-    else:
-        # Current level
-        row = await db_pool.fetchrow(
-            """
-            SELECT price FROM levels
-            WHERE ticker = $1 AND name = $2
-            ORDER BY created_at DESC
-            LIMIT 1
-            """,
-            ticker,
-            level_name,
-        )
-
-    if row and row["price"] is not None:
-        return float(row["price"])
-    return None
-
-
-async def get_closest_zone(
-    db_pool,
-    ticker: str,
-    zone_type: str,
-    current_price: float,
-    as_of_time: Optional[datetime] = None,
-) -> Optional[tuple[float, float]]:
-    """
-    Get the closest active zone of the given type to the current price.
-
-    Args:
-        db_pool: Database connection pool
-        ticker: Ticker symbol (e.g., "MES1", "SPX")
-        zone_type: Zone type ("demand" or "supply")
-        current_price: Current price to find closest zone to
-        as_of_time: For backtesting - get zone as of this time
-
-    Returns:
-        Tuple of (top_price, bottom_price) or None if no zone found
-    """
-    if as_of_time:
-        # Historical lookup for backtesting - get zones active at that time
-        rows = await db_pool.fetch(
-            """
-            SELECT top_price, bottom_price FROM zones
-            WHERE ticker = $1 AND name = $2 AND filled_at IS NULL
-              AND created_at <= $3
-            ORDER BY created_at DESC
-            """,
-            ticker,
-            zone_type,
-            as_of_time,
-        )
-    else:
-        # Get all active (unfilled) zones of this type
-        rows = await db_pool.fetch(
-            """
-            SELECT top_price, bottom_price FROM zones
-            WHERE ticker = $1 AND name = $2 AND filled_at IS NULL
-            ORDER BY created_at DESC
-            """,
-            ticker,
-            zone_type,
-        )
-
-    if not rows:
-        return None
-
-    # Find the zone closest to current price
-    closest_zone = None
-    min_distance = float("inf")
-
-    for row in rows:
-        top = float(row["top_price"])
-        bottom = float(row["bottom_price"])
-        # Distance is 0 if price is inside the zone, otherwise distance to nearest edge
-        if bottom <= current_price <= top:
-            distance = 0
-        else:
-            distance = min(abs(current_price - top), abs(current_price - bottom))
-
-        if distance < min_distance:
-            min_distance = distance
-            closest_zone = (top, bottom)
-
-    return closest_zone
-
-
-# Whitelist of valid market_conditions columns that can be queried
-VALID_CONDITION_COLUMNS = {
-    "momentum_state",
-    "opinion_score",
-    "overextension",
-    "volatility_percentile",
-    "price_deviation",
-    "volume_surge",
-    "price_structure",
-    "time_multiplier",
-    "session_progress",
-}
-
-
-async def get_market_condition(
-    db_pool,
-    ticker: str,
-    condition_name: str,
-    as_of_time: Optional[datetime] = None,
-) -> Optional[str]:
-    """
-    Get the current value of a market condition.
-
-    Args:
-        db_pool: Database connection pool
-        ticker: Ticker symbol
-        condition_name: Condition field name (e.g., "momentum_state")
-        as_of_time: For backtesting - get condition as of this time
-
-    Returns:
-        Condition value or None if not found
-    """
-    # Validate condition_name against whitelist to prevent SQL injection
-    if condition_name not in VALID_CONDITION_COLUMNS:
-        log_debug(
-            f"Invalid condition_name: {condition_name}, must be one of {VALID_CONDITION_COLUMNS}"
-        )
-        return None
-
-    if as_of_time:
-        row = await db_pool.fetchrow(
-            f"""
-            SELECT {condition_name} FROM market_conditions
-            WHERE ticker = $1 AND created_at <= $2
-            ORDER BY created_at DESC
-            LIMIT 1
-            """,
-            ticker,
-            as_of_time,
-        )
-    else:
-        row = await db_pool.fetchrow(
-            f"""
-            SELECT {condition_name} FROM market_conditions
-            WHERE ticker = $1
-            ORDER BY created_at DESC
-            LIMIT 1
-            """,
-            ticker,
-        )
-
-    if row:
-        return row[condition_name]
-    return None
-
-
 async def is_condition_met(
     condition: ExitCondition,
     current_prices: dict[str, float],
     entry_price: float,
-    db_pool,
+    repos: "Repositories",
     is_candle_close: bool = False,
     as_of_time: Optional[datetime] = None,
 ) -> bool:
@@ -220,7 +43,7 @@ async def is_condition_met(
         condition: The exit condition to evaluate
         current_prices: Dict of ticker -> current price
         entry_price: The trade's entry price
-        db_pool: Database connection pool
+        repos: Repository container for database access
         is_candle_close: True if this is a candle close event
         as_of_time: For backtesting - evaluate as of this time
 
@@ -239,8 +62,7 @@ async def is_condition_met(
 
     # === Market condition trigger ===
     if condition.condition_name:
-        current_condition = await get_market_condition(
-            db_pool,
+        current_condition = await repos.conditions.get_condition(
             condition.watch_ticker,
             condition.condition_name,
             as_of_time,
@@ -249,8 +71,7 @@ async def is_condition_met(
 
     # === Zone-based trigger (demand/supply zones) ===
     if condition.zone_type:
-        zone = await get_closest_zone(
-            db_pool,
+        zone = await repos.zones.get_closest_zone(
             condition.watch_ticker,
             condition.zone_type,
             current_price,
@@ -290,8 +111,7 @@ async def is_condition_met(
     level: Optional[float] = None
 
     if condition.level_name:
-        level = await get_level_price(
-            db_pool,
+        level = await repos.levels.get_level_price(
             condition.watch_ticker,
             condition.level_name,
             as_of_time,
@@ -324,7 +144,7 @@ async def check_exit_conditions(
     exit_settings: ExitSettings,
     current_prices: dict[str, float],
     entry_price: float,
-    db_pool,
+    repos: "Repositories",
     breakeven_triggered: bool = False,
     is_candle_close: bool = False,
     as_of_time: Optional[datetime] = None,
@@ -341,7 +161,7 @@ async def check_exit_conditions(
         exit_settings: The exit configuration to evaluate
         current_prices: Dict of ticker -> current price
         entry_price: The trade's entry price
-        db_pool: Database connection pool
+        repos: Repository container for database access
         breakeven_triggered: Whether breakeven has already been triggered
         is_candle_close: True if this is a candle close event
         as_of_time: For backtesting
@@ -355,7 +175,7 @@ async def check_exit_conditions(
             exit_settings.take_profit,
             current_prices,
             entry_price,
-            db_pool,
+            repos,
             is_candle_close,
             as_of_time,
         ):
@@ -373,7 +193,7 @@ async def check_exit_conditions(
             exit_settings.stop_loss,
             current_prices,
             entry_price,
-            db_pool,
+            repos,
             is_candle_close,
             as_of_time,
         ):
@@ -391,7 +211,7 @@ async def check_exit_conditions(
             exit_settings.breakeven_trigger,
             current_prices,
             entry_price,
-            db_pool,
+            repos,
             is_candle_close,
             as_of_time,
         ):
@@ -447,7 +267,7 @@ async def is_condition_invalidated(
     condition: ExitCondition,
     entry_price: float,
     trade_ticker: str,
-    db_pool,
+    repos: "Repositories",
 ) -> bool:
     """
     Check if a condition should be invalidated because entry price is too close to target.
@@ -462,7 +282,7 @@ async def is_condition_invalidated(
         condition: The exit condition to check
         entry_price: The trade's entry price
         trade_ticker: The ticker being traded
-        db_pool: Database connection pool
+        repos: Repository container for database access
 
     Returns:
         True if condition should be SKIPPED (invalidated), False if it should apply
@@ -475,8 +295,7 @@ async def is_condition_invalidated(
     target_level: Optional[float] = None
 
     if condition.level_name:
-        target_level = await get_level_price(
-            db_pool,
+        target_level = await repos.levels.get_level_price(
             condition.watch_ticker or trade_ticker,
             condition.level_name,
         )
@@ -521,7 +340,7 @@ async def filter_invalidated_conditions(
     exit_settings: ExitSettings,
     entry_price: float,
     trade_ticker: str,
-    db_pool,
+    repos: "Repositories",
 ) -> ExitSettings:
     """
     Filter out exit conditions that are invalidated due to entry price proximity.
@@ -533,7 +352,7 @@ async def filter_invalidated_conditions(
         exit_settings: The exit configuration
         entry_price: The trade's entry price
         trade_ticker: The ticker being traded
-        db_pool: Database connection pool
+        repos: Repository container for database access
 
     Returns:
         New ExitSettings with invalidated conditions set to None
@@ -546,7 +365,7 @@ async def filter_invalidated_conditions(
     for field in ["take_profit", "stop_loss", "breakeven_trigger"]:
         condition = getattr(filtered, field)
         if condition:
-            if await is_condition_invalidated(condition, entry_price, trade_ticker, db_pool):
+            if await is_condition_invalidated(condition, entry_price, trade_ticker, repos):
                 setattr(filtered, field, None)
                 log_debug(f"Filtered out {field} due to invalidation zone")
 
