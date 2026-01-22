@@ -18,12 +18,12 @@ from websockets.server import serve as ws_serve
 
 from brokers.schwab.auth import router as schwab_router
 from brokers.schwab.client import SchwabClient
-from core.alert_parser import is_level_alert
+from services.alerts._parser import is_level_alert
 from services.trading import TradeService
 from handlers.alerts import handle_level_alert, handle_trade_alert
 from routers.accounts import router as accounts_router
 from routers.alerts import router as alerts_router
-from routers.backfill import router as backfill_router
+from routers.alerts_backfill import router as alerts_backfill_router
 from routers.backtest import router as backtest_router
 from routers.conditions import router as conditions_router
 from routers.gaps import router as gaps_router
@@ -284,7 +284,6 @@ async def receive_tradingview_alert(request: Request):
     """
     from fastapi.responses import JSONResponse
 
-    from handlers.alerts import RTHValidationError
     from schemas.webhook import MAX_WEBHOOK_MESSAGE_LENGTH
 
     try:
@@ -359,14 +358,6 @@ async def receive_tradingview_alert(request: Request):
                 is_approval_required_func=is_approval_required,
                 icon_info=ICON_INFO,
             )
-    except RTHValidationError as e:
-        # SPX alerts outside regular trading hours - return 400 Bad Request
-        # This is fine because manual alerts don't come from TradingView
-        log_info(f"RTH validation failed: {e}", "⚠️")
-        return JSONResponse(
-            status_code=400,
-            content={"error": "rth_validation", "message": str(e)},
-        )
     except Exception as e:
         # Log the error but NEVER return non-200 to TradingView
         log_error(f"Webhook error (returning 200 anyway): {type(e).__name__}: {e}")
@@ -404,7 +395,7 @@ app.include_router(accounts_router)
 app.include_router(health_router)
 app.include_router(positions_router)
 app.include_router(backtest_router)
-app.include_router(backfill_router)
+app.include_router(alerts_backfill_router)
 app.include_router(trading_profiles_router)
 
 schwab_client: SchwabClient = None
@@ -478,7 +469,7 @@ async def startup_event():
 
     # Initialize event bus and register subscribers
     from events import init_event_bus
-    from subscribers import register_price_subscribers
+    from subscribers import register_price_subscribers, register_alert_subscribers
 
     event_bus = init_event_bus()
     event_bus.set_db_pool(db_pool)  # Enable event persistence
@@ -490,6 +481,23 @@ async def startup_event():
         get_profile_config_service=lambda: app.state.profile_config_service
         if hasattr(app.state, "profile_config_service")
         else None,
+    )
+
+    # Register alert subscribers for event-driven alert flow
+    # AlertQualifierSubscriber: TradeAlertStoredEvent → qualification → TradeAlertQualifiedEvent
+    # TradeOpeningSubscriber: TradeAlertQualifiedEvent → trade opening decision
+    def _get_trading_config():
+        """Get trading config from profile service or fall back to system config."""
+        if hasattr(app.state, "profile_config_service") and app.state.profile_config_service:
+            # Profile config service caches the merged config after load_active_profile()
+            return app.state.profile_config_service._merged_config or config.get("trading", {})
+        return config.get("trading", {})
+
+    register_alert_subscribers(
+        event_bus=event_bus,
+        get_db_pool=_get_db_pool,
+        get_config=_get_trading_config,
+        get_trading_engine=_get_trading_engine,
     )
 
     # Start price polling (always enabled during market hours)

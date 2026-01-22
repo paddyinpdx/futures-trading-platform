@@ -66,9 +66,11 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from schemas.backtest import BacktestRunConfig
 
-from ._time_context import load_historical_context
-from core.instruments import get_futures_multiplier
-from utils.instruments import get_instrument_type
+from context import load_time_context
+
+# Backward compatibility alias
+load_historical_context = load_time_context
+from utils.instruments import get_futures_multiplier, get_instrument_type
 from utils.logger import log_debug, log_error, log_info
 
 # Constants for backtest

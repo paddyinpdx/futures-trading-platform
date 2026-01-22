@@ -15,6 +15,7 @@ from repositories.prices import PriceRepository
 from utils.instruments import is_market_hours_for_ticker
 from utils.logger import log_debug, log_error, log_info
 from utils.speech import process_and_broadcast_alert, select_icons, select_voice
+from utils.tts_formatters import format_trade_close_for_tts, format_trade_open_for_tts
 
 
 async def process_price_update(
@@ -119,7 +120,7 @@ async def process_price_update(
                         "⚡",
                     )
                     if kokoro_tts:
-                        msg = await trading_engine.format_trade_open_for_tts(trade)
+                        msg = await format_trade_open_for_tts(trade, db_pool)
                         voice = select_voice(msg)
                         asyncio.create_task(
                             process_and_broadcast_alert(kokoro_tts, msg, voice, "⚡")
@@ -142,7 +143,7 @@ async def process_price_update(
                 for trade in closed_trades:
                     # Note: format_trade_close_for_tts is sync (unlike format_trade_open_for_tts)
                     # because it only uses data already in trade dict, no DB query needed
-                    msg = trading_engine.format_trade_close_for_tts(trade)
+                    msg = format_trade_close_for_tts(trade)
                     log_info(f"TTS: {msg}", "🔊")
                     if kokoro_tts:
                         icons = select_icons(msg)

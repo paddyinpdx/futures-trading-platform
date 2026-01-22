@@ -30,8 +30,9 @@ from events.types import (
     TradeTriggeredEvent,
     TradeSettingsChangedEvent,
     # Alert Events
-    TradeAlertDisqualifiedEvent,
+    TradeAlertStoredEvent,
     TradeAlertQualifiedEvent,
+    TradeAlertDisqualifiedEvent,
     # Config Events
     ProfileConfigChangedEvent,
     # Market Events
@@ -59,6 +60,7 @@ __all__ = [
     "TradeClosedEvent",
     "TradeSettingsChangedEvent",
     # Alert Events
+    "TradeAlertStoredEvent",
     "TradeAlertQualifiedEvent",
     "TradeAlertDisqualifiedEvent",
     # Config Events

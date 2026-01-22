@@ -23,8 +23,11 @@ from uuid import UUID
 import asyncpg
 import pytz
 
-from core.historical_time_context import HistoricalTimeContext
-from core.trade_alert_qualifier import (
+from context import TimeContext
+
+# Backward compatibility alias
+HistoricalTimeContext = TimeContext
+from services.trading._qualification import (
     TradeAlertQualifier,
     TradeAlertQualificationResult,
     get_active_fvg_zones,

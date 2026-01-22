@@ -1,12 +1,13 @@
 """
-Historical Time Context - Private module for backtesting simulation
+Time Context for Keryx Trading Operations
 
-DO NOT IMPORT DIRECTLY - use BacktestService public API instead.
-
-Provides time-aware historical data lookups for backtesting and replay.
+Provides time-aware data lookups for both live and historical trading.
 This context is the SINGLE SOURCE OF TRUTH for all timestamps when
-operating in historical mode. Services must use context.current_time
-for any time-dependent operations (DB writes, lookups, etc.).
+operating with historical data (backtesting, replay).
+
+For live trading, services can create a minimal TimeContext with just
+current_time set. For backtesting, the context is pre-loaded with
+historical prices, levels, zones, and market conditions.
 """
 
 from dataclasses import dataclass, field
@@ -15,9 +16,9 @@ from typing import Optional
 
 
 @dataclass
-class HistoricalTimeContext:
+class TimeContext:
     """
-    Provides historical data lookups at a specific point in time.
+    Provides time-aware data lookups for trading operations.
 
     This context is the AUTHORITY for all timestamps during backtesting
     and simulation. When passed to a service/module, that module MUST use
@@ -26,34 +27,34 @@ class HistoricalTimeContext:
     - Price/level/zone lookups
     - Time-based calculations
 
-    Usage:
-        # Create context with pre-loaded historical data
-        context = HistoricalTimeContext(
+    For live trading, create with just current_time:
+        context = TimeContext(ticker="SPX", current_time=datetime.now(tz))
+
+    For backtesting, pre-load historical data:
+        context = TimeContext(
+            ticker="SPX",
             prices=[(ts1, 6900.0), (ts2, 6905.0), ...],
             levels=[{"name": "5m8EMA", "price": 6902.0, "timestamp": ts1}, ...],
             zones=[{"direction": "bullish", "top": 6910, "bottom": 6900, ...}, ...],
         )
-
-        # Update current time as simulation progresses
-        context.current_time = some_timestamp
-
-        # Services use context for ALL time-dependent operations
-        ema_price = context.get_level("SPX", "5m8EMA")
-        current_price = context.get_price("SPX")
-        db_timestamp = context.current_time  # For opened_at, closed_at
+        context.current_time = simulation_timestamp  # Update as backtest progresses
     """
 
-    # Pre-loaded historical data (loaded once at backtest start)
+    # Ticker for this context (REQUIRED - no defaults per architecture rules)
+    ticker: str = ""  # Empty string sentinel - must be set by caller
+
+    # Current time (updated as simulation progresses, or set once for live)
+    current_time: Optional[datetime] = None
+
+    # Pre-loaded historical data (empty for live trading, populated for backtesting)
     prices: list[tuple[datetime, float]] = field(default_factory=list)
     levels: list[dict] = field(default_factory=list)
     zones: list[dict] = field(default_factory=list)
     market_conditions: list[dict] = field(default_factory=list)
 
-    # Current simulation time (updated as backtest progresses)
-    current_time: Optional[datetime] = None
-
-    # Ticker for this simulation (for validation)
-    ticker: str = "SPX"
+    def __post_init__(self):
+        if not self.ticker:
+            raise ValueError("ticker is required for TimeContext")
 
     def get_price(self, ticker: str = None) -> Optional[float]:
         """
@@ -322,16 +323,16 @@ class HistoricalTimeContext:
         return conditions
 
 
-async def load_historical_context(
+async def load_time_context(
     db_pool,
     backtest_date,
     ticker: str,
     tz,
-) -> HistoricalTimeContext:
+) -> TimeContext:
     """
-    Load all historical data for a backtest date into a HistoricalTimeContext.
+    Load all historical data for a backtest date into a TimeContext.
 
-    Uses PriceService for price loading (with fallback chain: DB → ThetaData).
+    Uses PriceService for price loading (with fallback chain: DB -> ThetaData).
     All data (prices, levels, zones) uses the same ticker from position.ticker.
 
     Args:
@@ -341,7 +342,7 @@ async def load_historical_context(
         tz: Timezone
 
     Returns:
-        HistoricalTimeContext with all data pre-loaded
+        TimeContext with all data pre-loaded
     """
     from services.price_service import PRICE_INTERVAL_SECONDS, get_price_service
 
@@ -458,12 +459,12 @@ async def load_historical_context(
         for row in conditions_raw
     ]
 
-    return HistoricalTimeContext(
+    return TimeContext(
+        ticker=ticker,
         prices=prices,
         levels=levels,
         zones=zones,
         market_conditions=market_conditions,
-        ticker=ticker,
     )
 
 
@@ -476,7 +477,7 @@ async def _load_historical_prices_direct(
     """
     Load historical prices directly (fallback when PriceService not available).
 
-    Uses same fallback chain: DB → ThetaData.
+    Uses same fallback chain: DB -> ThetaData.
 
     Args:
         db_pool: asyncpg connection pool
@@ -547,3 +548,8 @@ async def _load_historical_prices_direct(
             log_warning(f"Failed to fetch prices from ThetaData: {e}")
 
     return prices
+
+
+# Backward compatibility alias
+HistoricalTimeContext = TimeContext
+load_historical_context = load_time_context

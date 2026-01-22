@@ -75,7 +75,7 @@ class TestBackfillCSVRouting:
 
         # Upload CSV (auto mode - no data_type specified)
         files = {"file": ("test_mixed.csv", io.BytesIO(csv_content.encode()), "text/csv")}
-        response = await client.post("/backfill/upload", files=files)
+        response = await client.post("/alerts/backfill/upload", files=files)
 
         assert response.status_code == 200, f"Upload failed: {response.text}"
         result = response.json()
@@ -141,7 +141,7 @@ class TestBackfillCSVRouting:
         csv_content = self._create_csv_content(csv_rows)
 
         files = {"file": ("test_mac.csv", io.BytesIO(csv_content.encode()), "text/csv")}
-        response = await client.post("/backfill/upload", files=files)
+        response = await client.post("/alerts/backfill/upload", files=files)
 
         assert response.status_code == 200
 
@@ -183,7 +183,7 @@ class TestBackfillCSVRouting:
         csv_content = self._create_csv_content(csv_rows)
 
         files = {"file": ("test_ma.csv", io.BytesIO(csv_content.encode()), "text/csv")}
-        response = await client.post("/backfill/upload", files=files)
+        response = await client.post("/alerts/backfill/upload", files=files)
 
         assert response.status_code == 200
 
@@ -213,7 +213,7 @@ class TestBackfillCSVRouting:
         csv_content = self._create_csv_content(csv_rows)
 
         files = {"file": ("test_rev.csv", io.BytesIO(csv_content.encode()), "text/csv")}
-        response = await client.post("/backfill/upload", files=files)
+        response = await client.post("/alerts/backfill/upload", files=files)
 
         assert response.status_code == 200
 
@@ -262,7 +262,7 @@ class TestBackfillCSVRouting:
         csv_content = self._create_csv_content(csv_rows)
 
         files = {"file": ("test_rev_conf.csv", io.BytesIO(csv_content.encode()), "text/csv")}
-        response = await client.post("/backfill/upload", files=files)
+        response = await client.post("/alerts/backfill/upload", files=files)
 
         assert response.status_code == 200, f"Upload failed: {response.text}"
         result = response.json()
@@ -338,7 +338,7 @@ class TestBackfillCSVRouting:
         csv_content = self._create_csv_content(csv_rows)
 
         files = {"file": ("test_dir.csv", io.BytesIO(csv_content.encode()), "text/csv")}
-        response = await client.post("/backfill/upload", files=files)
+        response = await client.post("/alerts/backfill/upload", files=files)
 
         assert response.status_code == 200, f"Upload failed: {response.text}"
 
@@ -380,7 +380,7 @@ class TestBackfillCSVRouting:
         csv_content = self._create_csv_content(csv_rows)
 
         files = {"file": ("test_kdl.csv", io.BytesIO(csv_content.encode()), "text/csv")}
-        response = await client.post("/backfill/upload", files=files)
+        response = await client.post("/alerts/backfill/upload", files=files)
 
         assert response.status_code == 200
 
@@ -405,7 +405,7 @@ class TestBackfillCSVRouting:
         csv_content = self._create_csv_content(csv_rows)
 
         files = {"file": ("test_fvg.csv", io.BytesIO(csv_content.encode()), "text/csv")}
-        response = await client.post("/backfill/upload", files=files)
+        response = await client.post("/alerts/backfill/upload", files=files)
 
         assert response.status_code == 200
 
@@ -430,7 +430,7 @@ class TestBackfillCSVRouting:
         csv_content = self._create_csv_content(csv_rows)
 
         files = {"file": ("test_cond.csv", io.BytesIO(csv_content.encode()), "text/csv")}
-        response = await client.post("/backfill/upload", files=files)
+        response = await client.post("/alerts/backfill/upload", files=files)
 
         assert response.status_code == 200
 
@@ -465,7 +465,7 @@ class TestBackfillPreview:
         csv_content = self._create_csv_content(csv_rows)
 
         files = {"file": ("test_preview.csv", io.BytesIO(csv_content.encode()), "text/csv")}
-        response = await client.post("/backfill/preview", files=files)
+        response = await client.post("/alerts/backfill/preview", files=files)
 
         assert response.status_code == 200
         result = response.json()
@@ -485,7 +485,7 @@ class TestBackfillPreview:
         csv_content = self._create_csv_content(csv_rows)
 
         files = {"file": ("test_preview2.csv", io.BytesIO(csv_content.encode()), "text/csv")}
-        response = await client.post("/backfill/preview", files=files)
+        response = await client.post("/alerts/backfill/preview", files=files)
 
         assert response.status_code == 200
         result = response.json()
@@ -515,7 +515,7 @@ class TestBackfillEdgeCases:
         csv_content = self._create_csv_content(csv_rows)
 
         files = {"file": ("test_unknown.csv", io.BytesIO(csv_content.encode()), "text/csv")}
-        response = await client.post("/backfill/upload", files=files)
+        response = await client.post("/alerts/backfill/upload", files=files)
 
         assert response.status_code == 200
         result = response.json()
@@ -529,7 +529,7 @@ class TestBackfillEdgeCases:
         csv_content = "Date,Message\n"  # Header only
 
         files = {"file": ("empty.csv", io.BytesIO(csv_content.encode()), "text/csv")}
-        response = await client.post("/backfill/upload", files=files)
+        response = await client.post("/alerts/backfill/upload", files=files)
 
         # Should return error for empty CSV
         assert response.status_code in [400, 422] or (
@@ -549,11 +549,11 @@ class TestBackfillEdgeCases:
 
         # Upload twice
         files1 = {"file": ("test_dup1.csv", io.BytesIO(csv_content.encode()), "text/csv")}
-        response1 = await client.post("/backfill/upload", files=files1)
+        response1 = await client.post("/alerts/backfill/upload", files=files1)
         assert response1.status_code == 200
 
         files2 = {"file": ("test_dup2.csv", io.BytesIO(csv_content.encode()), "text/csv")}
-        response2 = await client.post("/backfill/upload", files=files2)
+        response2 = await client.post("/alerts/backfill/upload", files=files2)
         assert response2.status_code == 200
         result2 = response2.json()
 
@@ -596,7 +596,7 @@ class TestBackfillAllSourcePrefixes:
             csv_content = self._create_csv_content(csv_rows)
 
             files = {"file": (f"test_{source}.csv", io.BytesIO(csv_content.encode()), "text/csv")}
-            response = await client.post("/backfill/upload", files=files)
+            response = await client.post("/alerts/backfill/upload", files=files)
 
             assert response.status_code == 200, f"Upload failed for {source}"
 
@@ -635,7 +635,7 @@ class TestBackfillAllSourcePrefixes:
             csv_content = self._create_csv_content(csv_rows)
 
             files = {"file": (f"test_{source}.csv", io.BytesIO(csv_content.encode()), "text/csv")}
-            response = await client.post("/backfill/upload", files=files)
+            response = await client.post("/alerts/backfill/upload", files=files)
 
             assert response.status_code == 200, f"Upload failed for {source}"
 

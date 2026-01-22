@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 import pytest
 import pytz
 
-from core.trade_alert_qualifier import (
+from services.trading._qualification import (
     get_latest_market_conditions,
     get_market_conditions_at_timestamp,
 )

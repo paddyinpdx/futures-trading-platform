@@ -37,6 +37,7 @@ from events import (
     ProfileConfigChangedEvent,
     TradeAlertDisqualifiedEvent,
     TradeAlertQualifiedEvent,
+    TradeAlertStoredEvent,
     TradeClosedEvent,
     TradeConfirmationRequiredEvent,
     TradeOpenedEvent,
@@ -515,6 +516,34 @@ class TradeAlertDisqualifiedSubscriber:
             log_error(f"Error broadcasting disqualified alert: {e}")
 
 
+class TradeAlertTTSSubscriber:
+    """Announces trade alerts via TTS when they are stored."""
+
+    def __init__(self, get_kokoro_tts: Callable = None):
+        self.get_kokoro_tts = get_kokoro_tts
+
+    async def handle(self, event: TradeAlertStoredEvent) -> None:
+        """Announce trade alert via TTS (skip during backtest)."""
+        # Skip TTS during backtesting
+        if event.time_context is not None:
+            return
+
+        kokoro_tts = self.get_kokoro_tts() if self.get_kokoro_tts else None
+        if not kokoro_tts:
+            return
+
+        try:
+            message = event.message
+            icons = event.icons or select_icons(message)
+            voice = select_voice(message)
+
+            log_info(f"Alert Received: {message}", icons)
+            asyncio.create_task(process_and_broadcast_alert(kokoro_tts, message, voice, icons))
+
+        except Exception as e:
+            log_error(f"Error in TradeAlertTTSSubscriber: {e}")
+
+
 # =============================================================================
 # Config Event Subscribers
 # =============================================================================
@@ -726,7 +755,12 @@ def register_subscribers(
     trade_updated = TradeSettingsChangedSubscriber()
     event_bus.subscribe("TradeSettingsChangedEvent", trade_updated.handle)
 
-    # Alert event subscribers
+    # Alert event subscribers - TTS announcement
+    if get_kokoro_tts:
+        alert_tts = TradeAlertTTSSubscriber(get_kokoro_tts=get_kokoro_tts)
+        event_bus.subscribe("TradeAlertStoredEvent", alert_tts.handle)
+
+    # Alert event subscribers - WebSocket broadcast
     alert_qualified = TradeAlertQualifiedSubscriber()
     event_bus.subscribe("TradeAlertQualifiedEvent", alert_qualified.handle)
 
@@ -758,9 +792,9 @@ def register_subscribers(
     log_info(
         "Event subscribers registered: PriceUpdatedEvent, TradePendingEvent, "
         "TradeTriggeredEvent, TradeOpenedEvent, TradeClosedEvent, TradeSettingsChangedEvent, "
-        "TradeAlertQualifiedEvent, TradeAlertDisqualifiedEvent, ProfileConfigChangedEvent, "
-        "MarketConditionsChangedEvent, GapDetectedEvent, ErrorRaisedEvent, "
-        "TradeConfirmationRequiredEvent"
+        "TradeAlertStoredEvent (TTS), TradeAlertQualifiedEvent, TradeAlertDisqualifiedEvent, "
+        "ProfileConfigChangedEvent, MarketConditionsChangedEvent, GapDetectedEvent, "
+        "ErrorRaisedEvent, TradeConfirmationRequiredEvent"
     )
 
 

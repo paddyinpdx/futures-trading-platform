@@ -16,7 +16,10 @@ from datetime import datetime
 from typing import TYPE_CHECKING, List, Optional
 
 if TYPE_CHECKING:
-    from core.historical_time_context import HistoricalTimeContext
+    from context import TimeContext
+
+    # Backward compatibility alias
+    HistoricalTimeContext = TimeContext
 
 
 # =============================================================================
@@ -150,6 +153,38 @@ class TradeSettingsChangedEvent:
 # =============================================================================
 # Alert Events
 # =============================================================================
+
+
+@dataclass
+class TradeAlertStoredEvent:
+    """
+    Trade alert stored - raw alert received and persisted, ready for qualification.
+
+    This is the entry point for the event-driven alert flow:
+    1. Handler receives webhook → calls AlertService.store_trade_alert()
+    2. AlertService stores alert → publishes TradeAlertStoredEvent
+    3. AlertQualifierSubscriber qualifies → publishes TradeAlertQualifiedEvent
+    4. TradeSubscriber decides → calls TradeManagementService.open_trade()
+
+    Publishers:
+        - services/alerts/alert_service.py (after storing)
+
+    Subscribers:
+        - subscribers/alert_qualifier_subscriber.py (qualification)
+        - subscribers/tts_subscriber.py (TTS announcement)
+    """
+
+    alert_id: str
+    ticker: str
+    source: str
+    message: str
+    direction: Optional[str]
+    confidence: int  # Raw confidence from indicator
+    price: Optional[float]
+    icons: str
+    timestamp: datetime
+    # For backtesting: provides historical data lookups
+    time_context: Optional["TimeContext"] = None
 
 
 @dataclass

@@ -5,25 +5,35 @@ Handles incoming alerts from TradingView webhooks:
 - Parse alert messages
 - Classify alert types (trade alerts vs level alerts)
 - Store alerts and levels
-- Trigger trade qualification
+- Publish events for downstream processing
+
+Event-Driven Flow:
+    1. Handler calls AlertService.store_trade_alert()
+    2. AlertService stores alert → publishes TradeAlertStoredEvent
+    3. AlertQualifierSubscriber qualifies → publishes TradeAlertQualifiedEvent
+    4. TradeOpeningSubscriber checks restrictions → calls TradeManagementService.open_trade()
 
 Usage:
     from services.alerts import AlertService
 
-    alert_service = AlertService(repos=repos)
-    result = await alert_service.process_alert(raw_message)
+    alert_service = AlertService(db_pool=db_pool)
+    alert_id = await alert_service.store_trade_alert(alert_data)
 """
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
 import asyncpg
+import pytz
 
+from events import TradeAlertStoredEvent, get_event_bus
 from repositories import Repositories
+from utils.logger import log_debug, log_info
 
-# Import private modules
-from ._parser import parse_alert, get_alert_type
+# Note: AlertService uses repositories directly for storage
+# The parser functions (parse_level_alert, parse_trade_alert) are used by handlers
 
 
 @dataclass
@@ -45,66 +55,87 @@ class AlertService:
     - Parse raw alert messages
     - Classify alert types
     - Store to appropriate tables (trade_alerts, levels, zones, conditions)
-    - Return structured results for downstream processing
+    - Publish events for downstream processing (TradeAlertStoredEvent)
 
     Does NOT:
-    - Open trades (that's TradeService's job)
-    - Qualify alerts (that's TradeService's job)
+    - Qualify alerts (AlertQualifierSubscriber does this)
+    - Open trades (TradeOpeningSubscriber does this)
 
-    Design principle: Parse and store only. Let orchestrator decide what to do next.
+    Design principle: Parse, store, publish event. Subscribers handle the rest.
     """
 
-    def __init__(self, db_pool: asyncpg.Pool):
+    def __init__(self, db_pool: asyncpg.Pool, timezone: str = "America/Los_Angeles"):
         """
         Initialize alert service.
 
         Args:
             db_pool: Database connection pool
+            timezone: Timezone for timestamp handling
         """
+        self.db_pool = db_pool
         self.repos = Repositories(db_pool)
+        self.timezone = timezone
 
     # =========================================================================
     # PUBLIC API
     # =========================================================================
 
-    async def process_alert(self, raw_message: str) -> AlertResult:
+    async def store_trade_alert(
+        self,
+        alert: dict,
+        publish_event: bool = True,
+        time_context=None,
+    ) -> tuple[UUID, bool]:
         """
-        Process an incoming alert message.
+        Store a trade alert and optionally publish TradeAlertStoredEvent.
 
-        Parses the message, determines type, and stores appropriately.
+        This is the entry point for the event-driven alert flow:
+        1. Store alert to database
+        2. Publish TradeAlertStoredEvent
+        3. AlertQualifierSubscriber handles qualification
+        4. TradeOpeningSubscriber handles trade decision
 
         Args:
-            raw_message: Raw alert message from TradingView
+            alert: Alert data dict with keys:
+                - ticker: str
+                - source: str
+                - direction: str (bullish/bearish)
+                - confidence: int
+                - price: float
+                - message: str
+                - icons: str (optional)
+            publish_event: Whether to publish TradeAlertStoredEvent (default True)
+            time_context: Optional TimeContext for backtesting
 
         Returns:
-            AlertResult with type, success status, and stored data
+            Tuple of (alert_id, is_new_alert)
         """
-        # Parse the alert
-        parsed = parse_alert(raw_message)
-        if not parsed:
-            return AlertResult(
-                alert_type="unknown",
-                success=False,
-                message="Failed to parse alert",
-            )
+        # Store to database
+        alert_id, is_new = await self.repos.alerts.store_trade_alert(alert, self.timezone)
 
-        alert_type = get_alert_type(parsed)
+        # Skip event publishing for duplicate alerts
+        if not is_new:
+            log_debug(f"Duplicate alert, skipping event: {alert_id}")
+            return alert_id, False
 
-        # Route to appropriate handler
-        if alert_type == "trade_alert":
-            return await self._store_trade_alert(parsed)
-        elif alert_type == "level":
-            return await self._store_level(parsed)
-        elif alert_type == "zone":
-            return await self._store_zone(parsed)
-        elif alert_type == "condition":
-            return await self._store_condition(parsed)
-        else:
-            return AlertResult(
-                alert_type="unknown",
-                success=False,
-                message=f"Unknown alert type: {alert_type}",
+        # Publish event for downstream processing
+        if publish_event:
+            event = TradeAlertStoredEvent(
+                alert_id=str(alert_id),
+                ticker=alert.get("ticker", ""),
+                source=alert.get("source", ""),
+                message=alert.get("message", ""),
+                direction=alert.get("direction"),
+                confidence=alert.get("confidence", 0) or 0,
+                price=alert.get("price"),
+                icons=alert.get("icons", ""),
+                timestamp=datetime.now(pytz.UTC),
+                time_context=time_context,
             )
+            await get_event_bus().publish("TradeAlertStoredEvent", event)
+            log_info(f"Published TradeAlertStoredEvent for alert {alert_id}")
+
+        return alert_id, True
 
     async def get_recent_alerts(
         self,
@@ -122,93 +153,3 @@ class AlertService:
             List of recent trade alerts
         """
         return await self.repos.alerts.get_recent(ticker=ticker, limit=limit)
-
-    # =========================================================================
-    # PRIVATE - Storage handlers
-    # =========================================================================
-
-    async def _store_trade_alert(self, parsed: dict) -> AlertResult:
-        """Store a trade alert."""
-        try:
-            alert_id = await self.repos.alerts.create(
-                ticker=parsed["ticker"],
-                source=parsed["source"],
-                direction=parsed["direction"],
-                price=parsed["price"],
-                tv_alert_message=parsed.get("raw_message", ""),
-                icons=parsed.get("icons"),
-            )
-            return AlertResult(
-                alert_type="trade_alert",
-                success=True,
-                alert_id=alert_id,
-                data=parsed,
-            )
-        except Exception as e:
-            return AlertResult(
-                alert_type="trade_alert",
-                success=False,
-                message=str(e),
-            )
-
-    async def _store_level(self, parsed: dict) -> AlertResult:
-        """Store a level update."""
-        try:
-            await self.repos.levels.upsert(
-                ticker=parsed["ticker"],
-                source=parsed["source"],
-                level_name=parsed["level_name"],
-                price=parsed["price"],
-            )
-            return AlertResult(
-                alert_type="level",
-                success=True,
-                data=parsed,
-            )
-        except Exception as e:
-            return AlertResult(
-                alert_type="level",
-                success=False,
-                message=str(e),
-            )
-
-    async def _store_zone(self, parsed: dict) -> AlertResult:
-        """Store a zone (FVG, supply/demand)."""
-        try:
-            await self.repos.zones.upsert(
-                ticker=parsed["ticker"],
-                zone_type=parsed["zone_type"],
-                top=parsed["top"],
-                bottom=parsed["bottom"],
-            )
-            return AlertResult(
-                alert_type="zone",
-                success=True,
-                data=parsed,
-            )
-        except Exception as e:
-            return AlertResult(
-                alert_type="zone",
-                success=False,
-                message=str(e),
-            )
-
-    async def _store_condition(self, parsed: dict) -> AlertResult:
-        """Store a market condition update."""
-        try:
-            await self.repos.conditions.upsert(
-                ticker=parsed["ticker"],
-                condition_name=parsed["condition_name"],
-                value=parsed["value"],
-            )
-            return AlertResult(
-                alert_type="condition",
-                success=True,
-                data=parsed,
-            )
-        except Exception as e:
-            return AlertResult(
-                alert_type="condition",
-                success=False,
-                message=str(e),
-            )

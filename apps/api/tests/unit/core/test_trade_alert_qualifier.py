@@ -16,7 +16,7 @@ pydantic = pytest.importorskip(
     "pydantic", reason="pydantic required for trade_alert_qualifier tests"
 )
 
-from core.trade_alert_qualifier import (
+from services.trading._qualification import (
     QualificationConstants as C,
     TradeAlertQualificationResult,
     TradeAlertQualifier,

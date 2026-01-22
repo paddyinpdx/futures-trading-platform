@@ -7,9 +7,10 @@ dependencies via constructor injection.
 """
 
 from .alert_processing import TradeAlertProcessingService
-from .trade_monitoring import TradeMonitoringService
+from .trading import TradeMonitoringService, TradeService
 
 __all__ = [
     "TradeAlertProcessingService",
     "TradeMonitoringService",
+    "TradeService",
 ]

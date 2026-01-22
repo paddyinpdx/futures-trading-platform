@@ -1,6 +1,5 @@
 [importlinter]
 root_packages =
-    core
     services
     routers
     handlers
@@ -9,7 +8,7 @@ root_packages =
 
 # =============================================================================
 # Backtester Encapsulation
-# Backtester lives in services/backtesting, not core/
+# Backtester lives in services/backtesting, not services/trading/
 # =============================================================================
 
 [importlinter:contract:backtester-encapsulation]
@@ -18,10 +17,11 @@ type = forbidden
 source_modules =
     services.backtesting
 forbidden_modules =
-    core.trade_alert_qualifier
-    core.exit_checker
     services.alert_processing
-    services.trading
+    services.trading._exit_rules
+    services.trading._qualification
+    services.trading.trade_service
+    services.trading.trade_monitoring_service
 
 [importlinter:contract:backtester-no-direct-repos]
 name = Backtester cannot import repositories directly
@@ -44,12 +44,12 @@ type = forbidden
 source_modules =
     routers
 forbidden_modules =
-    core.trade_alert_qualifier
-    core.exit_checker
+    services.trading._exit_rules
+    services.trading._qualification
     services.alert_processing
 # Backfill router needs TradeAlertQualifier for historical data import
 ignore_imports =
-    routers.backfill -> core.trade_alert_qualifier
+    routers.alerts_backfill -> services.trading._qualification
 
 [importlinter:contract:handlers-use-facade]
 name = Handlers cannot import internal trading services
@@ -57,8 +57,8 @@ type = forbidden
 source_modules =
     handlers
 forbidden_modules =
-    core.trade_alert_qualifier
-    core.exit_checker
+    services.trading._exit_rules
+    services.trading._qualification
     services.alert_processing
 
 # =============================================================================
@@ -66,11 +66,10 @@ forbidden_modules =
 # Enforce that internal modules are only used by their parent service
 # =============================================================================
 
-[importlinter:contract:exit-checker-boundary]
-name = ExitChecker should only be used by TradeMonitoringService
+[importlinter:contract:exit-rules-boundary]
+name = Exit rules should only be used by TradeMonitoringService
 type = forbidden
 source_modules =
     services.alert_processing
 forbidden_modules =
-    core.exit_checker
-
+    services.trading._exit_rules

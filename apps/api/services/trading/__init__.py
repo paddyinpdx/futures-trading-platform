@@ -1,16 +1,41 @@
 """
-Trading Service - Public API
+Trading Services - Public API
 
-Manages trade lifecycle: qualification, entry, monitoring, exit.
+Two services with clear responsibilities:
+
+TradeManagementService (TradeService):
+    Manages trade lifecycle - open, close, pending orders.
+
+TradeMonitoringService:
+    Monitors open trades for exit conditions.
 
 Usage:
-    from services.trading import TradeService
+    from services.trading import TradeService, TradeMonitoringService
 
-    trade_service = TradeService(repos=repos)
-    await trade_service.open_trade(alert, profile)
-    await trade_service.check_exits(ticker, price, levels)
+    # Lifecycle operations
+    trade_service = TradeService(db_pool, config)
+    await trade_service.open_trade(alert)
+    await trade_service.close_trade(trade_id, price, reason)
+
+    # Exit monitoring
+    monitoring = TradeMonitoringService(db_pool, config)
+    result = await monitoring.check_exits(ticker, price)
 """
 
 from .trade_service import TradeService
+from .trade_monitoring_service import (
+    TradeMonitoringService,
+    TradeMonitoringResult,
+    TradeExitDecision,
+)
 
-__all__ = ["TradeService"]
+# Alias for future rename
+TradeManagementService = TradeService
+
+__all__ = [
+    "TradeService",
+    "TradeManagementService",
+    "TradeMonitoringService",
+    "TradeMonitoringResult",
+    "TradeExitDecision",
+]

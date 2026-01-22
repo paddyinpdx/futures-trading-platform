@@ -1,11 +1,15 @@
 """
-Backfill Router
+Alerts Backfill Router
 
-Handles CSV file uploads for historical data ingestion.
+Handles CSV file uploads for historical alert data ingestion.
 Supports trade_alerts, levels, zones, and conditions.
 
 Trade alerts are run through TradeAlertQualifier to get actual qualification
 scores based on historical levels/zones at the alert's timestamp.
+
+Endpoints:
+- POST /alerts/backfill/preview - Preview CSV before committing
+- POST /alerts/backfill/upload - Commit CSV upload to database
 """
 
 import csv
@@ -20,14 +24,14 @@ import pytz
 from fastapi import APIRouter, Depends, File, UploadFile
 from pydantic import BaseModel
 
-from core.trade_alert_qualifier import TradeAlertQualifier
+from services.trading._qualification import TradeAlertQualifier
 from repositories import Repositories
 from utils.config import load_config
 from utils.dependencies import get_repositories
 from utils.exceptions import ValidationError
 from utils.logger import log_info, log_warning
 
-router = APIRouter(prefix="/backfill", tags=["Backfill"])
+router = APIRouter(prefix="/alerts/backfill", tags=["Alerts"])
 
 # Type definitions
 DataType = Literal["trade_alerts", "levels", "zones", "conditions", "level_alerts", "auto"]
@@ -342,8 +346,8 @@ def parse_row_by_type(row: dict, data_type: DataType) -> Optional[dict]:
     return None
 
 
-@router.post("/preview", response_model=UploadPreview)
-async def preview_upload(
+@router.post("/preview", response_model=UploadPreview, name="Preview CSV Upload")
+async def preview_csv_upload(
     file: UploadFile = File(...),
     data_type: Optional[DataType] = None,
 ):
@@ -780,8 +784,8 @@ async def insert_rows_by_type(db, row_type: str, rows: list) -> tuple[int, int, 
     return inserted, skipped_duplicates, skipped_zero_price
 
 
-@router.post("/upload", response_model=UploadResult)
-async def upload_csv(
+@router.post("/upload", response_model=UploadResult, name="Commit CSV Upload")
+async def commit_csv_upload(
     file: UploadFile = File(...),
     data_type: Optional[DataType] = None,
     repos: Repositories = Depends(get_repositories),

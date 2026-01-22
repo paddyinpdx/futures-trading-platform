@@ -15,9 +15,9 @@ pydantic = pytest.importorskip(
     "pydantic", reason="pydantic required for exit_condition_checker tests"
 )
 
-from core.exit_condition_checker import (
+from services.trading._exit_rules import (
     is_condition_met,
-    check_exit_conditions,
+    check_condition_based_exits,
     resolve_entry_relative_conditions,
 )
 from schemas.trading_profiles import ExitCondition, ExitSettings
@@ -391,7 +391,7 @@ class TestMissingPrice:
 
 
 # =============================================================================
-# Tests for check_exit_conditions
+# Tests for check_condition_based_exits
 # =============================================================================
 
 
@@ -417,7 +417,7 @@ class TestCheckExitConditions:
         )
         prices = {"SPX": 6018.0}  # At take profit level
 
-        result = await check_exit_conditions(
+        result = await check_condition_based_exits(
             exit_settings=exit_settings,
             current_prices=prices,
             entry_price=6000.0,
@@ -447,7 +447,7 @@ class TestCheckExitConditions:
         )
         prices = {"SPX": 5982.0}  # At stop loss level
 
-        result = await check_exit_conditions(
+        result = await check_condition_based_exits(
             exit_settings=exit_settings,
             current_prices=prices,
             entry_price=6000.0,
@@ -477,7 +477,7 @@ class TestCheckExitConditions:
         )
         prices = {"SPX": 6000.0}
 
-        result = await check_exit_conditions(
+        result = await check_condition_based_exits(
             exit_settings=exit_settings,
             current_prices=prices,
             entry_price=5950.0,
@@ -506,7 +506,7 @@ class TestCheckExitConditions:
         )
         prices = {"SPX": 6000.0}  # Between TP and SL
 
-        result = await check_exit_conditions(
+        result = await check_condition_based_exits(
             exit_settings=exit_settings,
             current_prices=prices,
             entry_price=6000.0,
@@ -535,7 +535,7 @@ class TestCheckExitConditions:
         )
         prices = {"SPX": 6018.0}  # At breakeven trigger
 
-        result = await check_exit_conditions(
+        result = await check_condition_based_exits(
             exit_settings=exit_settings,
             current_prices=prices,
             entry_price=6000.0,
@@ -565,7 +565,7 @@ class TestCheckExitConditions:
         )
         prices = {"SPX": 6018.0}
 
-        result = await check_exit_conditions(
+        result = await check_condition_based_exits(
             exit_settings=exit_settings,
             current_prices=prices,
             entry_price=6000.0,
@@ -581,7 +581,7 @@ class TestCheckExitConditions:
         exit_settings = ExitSettings()  # No conditions
         prices = {"SPX": 6000.0}
 
-        result = await check_exit_conditions(
+        result = await check_condition_based_exits(
             exit_settings=exit_settings,
             current_prices=prices,
             entry_price=6000.0,

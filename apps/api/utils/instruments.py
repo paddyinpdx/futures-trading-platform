@@ -133,6 +133,22 @@ def is_futures_ticker(ticker: str) -> bool:
     return ticker.rstrip("!") in FUTURES_CONFIG
 
 
+def get_futures_multiplier(ticker: str) -> int | None:
+    """
+    Get contract multiplier for a futures ticker.
+
+    Args:
+        ticker: Symbol like MES1!, MNQ1!
+
+    Returns:
+        Contract multiplier (5 for MES, 2 for MNQ) or None if not a futures ticker
+    """
+    normalized = ticker.rstrip("!")
+    if normalized in FUTURES_CONFIG:
+        return FUTURES_CONFIG[normalized]["contract_multiplier"]
+    return None
+
+
 def is_stocks_ticker(ticker: str) -> bool:
     """Check if ticker is a stock/ETF."""
     return ticker.rstrip("!") in STOCKS_CONFIG

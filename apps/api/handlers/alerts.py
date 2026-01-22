@@ -2,75 +2,21 @@
 Alert Handlers
 
 Handles TradingView alerts for levels, zones, prices, and trade signals.
+
+Event-driven flow for trade alerts:
+    1. Handler parses alert → AlertService.store_trade_alert()
+    2. AlertService stores alert → publishes TradeAlertStoredEvent
+    3. TradeAlertTTSSubscriber → TTS announcement
+    4. AlertQualifierSubscriber → qualification → TradeAlertQualifiedEvent
+    5. TradeOpeningSubscriber → trade opening decision
 """
 
 import asyncio
-from datetime import datetime, time
+from datetime import datetime
 
 import pytz
 
-# SPX Regular Trading Hours (Pacific Time)
-SPX_RTH_OPEN = time(6, 30)  # 6:30 AM PT
-SPX_RTH_CLOSE = time(13, 0)  # 1:00 PM PT
-
-
-class RTHValidationError(Exception):
-    """Raised when an SPX alert has a timestamp outside regular trading hours."""
-
-    pass
-
-
-def validate_spx_rth(ticker: str, timestamp_str: str | None) -> None:
-    """
-    Validate that SPX alerts are within regular trading hours.
-
-    Args:
-        ticker: The ticker symbol
-        timestamp_str: ISO format timestamp string (optional, uses current time if None)
-
-    Raises:
-        RTHValidationError: If SPX alert is outside RTH (6:30 AM - 1:00 PM PT)
-    """
-    if ticker != "SPX":
-        return  # No validation needed for non-SPX
-
-    try:
-        pt_tz = pytz.timezone("America/Los_Angeles")
-
-        if timestamp_str:
-            # Parse the provided timestamp
-            if isinstance(timestamp_str, str):
-                # Handle ISO format with or without timezone
-                if timestamp_str.endswith("Z"):
-                    timestamp_str = timestamp_str[:-1] + "+00:00"
-                dt = datetime.fromisoformat(timestamp_str)
-            else:
-                dt = timestamp_str
-
-            if dt.tzinfo is None:
-                # Assume UTC if no timezone
-                dt = pytz.UTC.localize(dt)
-            dt_pt = dt.astimezone(pt_tz)
-        else:
-            # Use current time if no timestamp provided
-            dt_pt = datetime.now(pt_tz)
-
-        alert_time = dt_pt.time()
-
-        if alert_time < SPX_RTH_OPEN or alert_time >= SPX_RTH_CLOSE:
-            formatted_time = dt_pt.strftime("%I:%M %p PT")
-            raise RTHValidationError(
-                f"SPX alerts are only valid during regular trading hours "
-                f"(6:30 AM - 1:00 PM PT). Received: {formatted_time}"
-            )
-    except RTHValidationError:
-        raise
-    except Exception:
-        # If we can't parse the timestamp, skip validation
-        pass
-
-
-from core.alert_parser import (
+from services.alerts._parser import (
     extract_price_from_message,
     parse_level_alert,
     parse_trade_alert,
@@ -78,13 +24,13 @@ from core.alert_parser import (
 from events import (
     ErrorRaisedEvent,
     MarketConditionsChangedEvent,
-    TradeAlertQualifiedEvent,
-    TradeConfirmationRequiredEvent,
     get_event_bus,
 )
+from repositories.alerts import AlertRepository
+from services.alerts import AlertService
 from utils.broadcaster import send_to_frontend
 from utils.logger import log_debug, log_error, log_info
-from utils.speech import process_and_broadcast_alert, select_icons, select_voice
+from utils.speech import select_icons
 
 
 async def handle_level_alert(
@@ -101,7 +47,7 @@ async def handle_level_alert(
     Args:
         message: Raw alert message from TradingView
         db_pool: Database pool
-        trading_engine: Trading engine instance
+        trading_engine: Trading engine instance (only for trade monitoring, not storage)
         spx_price_cache: Dict with keys 'price', 'date', 'timestamp' for SPX open price
         kokoro_tts: Kokoro TTS instance for trade exit announcements
 
@@ -110,6 +56,9 @@ async def handle_level_alert(
     """
     log_debug(f"DEBUG raw message: {message}")
     parsed = parse_level_alert(message)
+
+    # Create alert repository for data storage operations
+    alert_repo = AlertRepository(db_pool) if db_pool else None
 
     if not parsed:
         return {"status": "ok", "type": "level", "error": "parse failed"}
@@ -146,7 +95,7 @@ async def handle_level_alert(
         zones = parsed.get("zones", [])
         stored = 0
         for zone in zones:
-            await trading_engine.store_zone(
+            await alert_repo.store_zone(
                 ticker, zone["zone_type"], zone["top_price"], zone["bottom_price"], source, message
             )
             stored += 1
@@ -183,8 +132,8 @@ async def handle_level_alert(
     else:
         log_debug(f"Level Received: {alert_type.upper()} from {source} | {ticker}", "📊")
 
-    if not trading_engine:
-        return {"status": "ok", "type": "data", "trading": "disabled"}
+    if not alert_repo:
+        return {"status": "ok", "type": "data", "storage": "disabled"}
 
     # Handle market conditions (from conditions-0dte indicator)
     if parsed["type"] == "market_conditions":
@@ -258,7 +207,7 @@ async def handle_level_alert(
             else:
                 price = level_data
                 display_name = None
-            await trading_engine.store_level(ticker, name, price, source, display_name, message)
+            await alert_repo.store_level(ticker, name, price, source, display_name, message)
 
         # Store gap metadata if present
         gap_metadata = parsed.get("gap")
@@ -267,7 +216,7 @@ async def handle_level_alert(
             direction = gap_metadata.get("direction")
             fill_price = gap_metadata.get("fill_price")
             if distance and direction and fill_price:
-                await trading_engine.store_gap(ticker, distance, direction, fill_price, message)
+                await alert_repo.store_gap(ticker, distance, direction, fill_price, message)
                 # Broadcast gap update to WebSocket clients
                 gap_message = {
                     "ticker": ticker,
@@ -287,7 +236,7 @@ async def handle_level_alert(
         price = parsed["price"]
         display_name = parsed.get("display_name", name)
 
-        await trading_engine.store_level(ticker, name, price, source, display_name, message)
+        await alert_repo.store_level(ticker, name, price, source, display_name, message)
 
         log_debug(f"Stored {source} level: {display_name} = {price}")
         return {"status": "ok", "type": "level", "name": name, "price": price}
@@ -328,7 +277,7 @@ async def handle_level_alert(
         top = parsed.get("top_price")
         bottom = parsed.get("bottom_price")
 
-        await trading_engine.store_zone(ticker, zone_type, top, bottom, source, message)
+        await alert_repo.store_zone(ticker, zone_type, top, bottom, source, message)
 
         log_info(f"Level Received: {ticker} | {zone_type} zone {bottom} - {top}", "📊")
         return {"status": "ok", "type": "zone", "zone_type": zone_type}
@@ -346,19 +295,26 @@ async def handle_trade_alert(
     icon_info: str = "ℹ️",
 ) -> dict:
     """
-    Handle trade alert - TTS + potential trade.
+    Handle trade alert - parse and store, triggering event-driven flow.
+
+    Event-driven flow:
+        1. Parse alert message
+        2. Store via AlertService → publishes TradeAlertStoredEvent
+        3. TradeAlertTTSSubscriber → TTS announcement
+        4. AlertQualifierSubscriber → qualification → TradeAlertQualifiedEvent
+        5. TradeOpeningSubscriber → trade opening decision
 
     Args:
         message: Raw alert message
         payload: WebhookPayload object or None (from request parsing)
         db_pool: Database pool
-        trading_engine: Trading engine instance
-        kokoro_tts: Kokoro TTS instance
-        is_approval_required_func: Function that returns whether approval is required
+        trading_engine: Trading engine instance (used for level_alerts only)
+        kokoro_tts: Kokoro TTS instance (unused - TTS handled by subscriber)
+        is_approval_required_func: Unused - confirmation handled by subscriber
         icon_info: Default icon for informational alerts
 
     Returns:
-        Response dict with status, parsed data, and trade result
+        Response dict with status and parsed data
     """
     # Parse trade alert
     parsed = parse_trade_alert(message)
@@ -386,238 +342,159 @@ async def handle_trade_alert(
     if not parsed.get("price"):
         parsed["price"] = extract_price_from_message(message)
 
-    # Extract ticker early for RTH validation
     # Strip "!" from ticker for consistent storage
     parsed_ticker = parsed.get("ticker")
     ticker = (parsed_ticker or "SPX").replace("!", "")
-
-    # Validate SPX alerts are within regular trading hours BEFORE TTS
-    # This raises RTHValidationError for SPX alerts outside 6:30 AM - 1:00 PM PT
-    # Only validate if ticker was explicitly parsed from the message (not defaulted)
-    if parsed_ticker:
-        validate_spx_rth(ticker, parsed.get("timestamp"))
-
-    # Get voice from payload if available (only for dict payloads)
-    requested_voice = None
-    if payload is not None and isinstance(payload, dict):
-        requested_voice = payload.get("voice")
-    voice = select_voice(message, requested_voice)
     icons = select_icons(message)
 
-    log_info(f"Alert Received: {message}", icons)
-
-    # Broadcast TTS
-    asyncio.create_task(process_and_broadcast_alert(kokoro_tts, message, voice, icons))
-
-    # Process for trading
-    trade_result = {"action": "skipped", "reason": "trading disabled or missing data"}
-
+    # Build alert dict for storage
     alert = {
         "ticker": ticker,
         "source": parsed.get("source"),
         "message": message,
         "direction": parsed.get("direction"),
-        "confidence": parsed.get("confidence") or 0,  # Default to 0 if None (informational alerts)
+        "confidence": parsed.get("confidence") or 0,
         "price": parsed.get("price"),
-        "alert_type": "trade_alert",
         "icons": icons,
-        "timestamp": parsed.get("timestamp"),  # Custom timestamp for manual/historical alerts
     }
 
-    # Store alert if trading engine is available
-    alert_id = None
-    if trading_engine:
-        try:
-            # Only process as trade signal if it has confidence (i.e., reversal signals)
-            # Informational alerts (Golden Cross, etc.) have no confidence and are stored to level_alerts
-            if (
-                parsed.get("direction")
-                and parsed.get("price")
-                and parsed.get("confidence") is not None
-            ):
-                trade_result = await trading_engine.process_trade_alert(
-                    alert, require_approval=is_approval_required_func()
-                )
-                alert_id = trade_result.get("alert_id")
+    # Initialize result
+    result = {"action": "skipped", "reason": "no database pool"}
+
+    if not db_pool:
+        return {"status": "ok", "parsed": parsed, "trade": result}
+
+    try:
+        source = parsed.get("source")
+
+        # Route based on alert type
+        if not source:
+            # No source - skip storage (likely manual TV alert)
+            log_debug(f"Skipping alert with unknown source: {message}")
+            result = {"action": "skipped", "reason": "unknown source"}
+
+        elif source.upper() in ("REV", "REVM"):
+            # Reversal alerts - store as trade alerts (event-driven flow)
+            if parsed.get("direction") and parsed.get("price"):
+                alert_service = AlertService(db_pool)
+                alert_id, is_new = await alert_service.store_trade_alert(alert)
+                result = {
+                    "action": "stored" if is_new else "duplicate",
+                    "alert_id": str(alert_id),
+                }
+                log_debug(f"Stored REV alert: {alert_id} (new={is_new})")
             else:
-                # Check if source is identifiable
-                source = parsed.get("source")
-                if not source:
-                    # Log but don't store alerts with unknown source (likely manual TV alerts)
-                    log_info(f"Skipping storage for alert with unknown source: {message}", "ℹ️")
-                    trade_result = {"action": "skipped", "reason": "unknown source (not stored)"}
-                elif source.upper() in ("REV", "REVM"):
-                    # REV/REVM are reversal trade signals - if they got here, they're malformed
-                    # (missing direction, price, or confidence). Don't store as level alerts.
-                    log_info(
-                        f"Skipping malformed reversal alert (missing required fields): {message}",
-                        "⚠️",
-                    )
-                    trade_result = {"action": "skipped", "reason": "malformed reversal alert"}
-                elif source.upper() == "MAC":
-                    # MAC alerts (Golden Cross, Death Cross) are trade alerts without confidence scores
-                    # Store as trade alerts, not level alerts, with confidence=0
-                    alert["confidence"] = 0  # MAC alerts are informational, no confidence
-                    alert_id = await trading_engine.store_trade_alert(alert)
-                    trade_result = {
-                        "action": "stored",
-                        "reason": "MAC informational alert (no trade)",
-                    }
-                    log_info(
-                        f"Stored MAC alert: {ticker} {parsed.get('direction')} @ {parsed.get('price')}",
-                        "📊",
-                    )
-                else:
-                    # Store informational alert to level_alerts
-                    # Extract level name from message (e.g., "Golden Cross", "Death Cross", "Settlement", etc.)
-                    level_name = "unknown"
-                    msg_lower = message.lower()
+                # Malformed reversal alert
+                log_info(f"Skipping malformed reversal alert: {message}", "⚠️")
+                result = {"action": "skipped", "reason": "malformed reversal alert"}
 
-                    if "golden cross" in msg_lower:
-                        level_name = "golden_cross"
-                    elif "death cross" in msg_lower:
-                        level_name = "death_cross"
-                    elif "settlement" in msg_lower:
-                        level_name = "settlement"
-                    elif "vwap" in msg_lower:
-                        # Extract specific VWAP type
-                        if "2d vwap" in msg_lower or "2-day vwap" in msg_lower:
-                            level_name = "vwap_2d"
-                        elif "weekly vwap" in msg_lower:
-                            level_name = "vwap_weekly"
-                        elif "monthly vwap" in msg_lower:
-                            level_name = "vwap_monthly"
-                        elif "quarterly vwap" in msg_lower:
-                            level_name = "vwap_quarterly"
-                        elif "yearly vwap" in msg_lower:
-                            level_name = "vwap_yearly"
-                        elif "alt vwap" in msg_lower or "alternate vwap" in msg_lower:
-                            level_name = "vwap_alt"
-                        else:
-                            level_name = "vwap_daily"
-                    elif "halfback" in msg_lower or "hb" in msg_lower:
-                        level_name = "halfback"
-                    elif "high" in msg_lower:
-                        level_name = "high"
-                    elif "low" in msg_lower:
-                        level_name = "low"
-                    else:
-                        # Extract first significant word as level name
-                        words = [
-                            w
-                            for w in msg_lower.split()
-                            if len(w) > 3 and w not in ["the", "and", "for", "with"]
-                        ]
-                        if words:
-                            level_name = words[0]
+        elif source.upper() == "MAC":
+            # MAC alerts (Golden Cross, Death Cross) - store as trade alerts
+            alert["confidence"] = 0  # MAC alerts are informational
+            alert_service = AlertService(db_pool)
+            alert_id, is_new = await alert_service.store_trade_alert(alert)
+            result = {
+                "action": "stored" if is_new else "duplicate",
+                "alert_id": str(alert_id),
+            }
+            log_debug(f"Stored MAC alert: {ticker} @ {parsed.get('price')}")
 
-                    # Determine proximity type from message
-                    proximity_type = "near"
-                    if "cross" in msg_lower:
-                        proximity_type = "cross"
-                    elif "broke" in msg_lower or "break" in msg_lower:
-                        proximity_type = "break"
-                    elif "approach" in msg_lower:
-                        proximity_type = "near"
-                    elif "reclaim" in msg_lower:
-                        proximity_type = "reclaim"
+        else:
+            # Other sources - store as level alerts (informational)
+            if db_pool:
+                alert_repo = AlertRepository(db_pool)
+                level_name = _extract_level_name(message)
+                proximity_type = _extract_proximity_type(message)
+                price = float(parsed.get("price") or 0)
 
-                    price = float(parsed.get("price") or 0)
-                    alert_id = await trading_engine.store_level_alert(
-                        ticker=ticker,
-                        source=source,
-                        level_name=level_name,
-                        level_price=price,
-                        current_price=price,
-                        distance=0.0,
-                        proximity_type=proximity_type,
-                        tv_alert_message=message,
-                        icons=icons,
-                    )
-                    trade_result = {
-                        "action": "stored",
-                        "reason": "informational alert (level_alerts)",
-                        "alert_id": str(alert_id),
-                    }
-        except Exception as e:
-            error_msg = f"Failed to store alert: {e}"
-            log_error(error_msg)
-            log_error(f"Alert data: {alert}")
-            log_error(f"Parsed data: {parsed}")
-            # Publish error event (subscribers handle WebSocket broadcast)
-            asyncio.create_task(
-                get_event_bus().publish(
-                    "ErrorRaisedEvent",
-                    ErrorRaisedEvent(
-                        message=error_msg,
-                        timestamp=datetime.now(pytz.UTC),
-                        context="alert_processing",
-                    ),
-                )
-            )
-            trade_result = {"action": "error", "reason": str(e)}
-
-        # Publish alert event (subscribers handle WebSocket broadcast)
-        if alert_id:
-            await get_event_bus().publish(
-                "TradeAlertQualifiedEvent",
-                TradeAlertQualifiedEvent(
-                    alert_id=str(alert_id),
+                alert_id = await alert_repo.store_level_alert(
                     ticker=ticker,
-                    source=alert.get("source") or "",
-                    message=alert.get("message") or "",
-                    direction=alert.get("direction"),
-                    raw_confidence=alert.get("confidence") or 0,
-                    qualified_confidence=trade_result.get("qualified_confidence")
-                    or alert.get("confidence")
-                    or 0,
-                    price=alert.get("price"),
+                    source=source,
+                    level_name=level_name,
+                    level_price=price,
+                    current_price=price,
+                    distance=0.0,
+                    proximity_type=proximity_type,
+                    tv_alert_message=message,
                     icons=icons,
+                )
+                result = {
+                    "action": "stored",
+                    "reason": "informational alert (level_alerts)",
+                    "alert_id": str(alert_id),
+                }
+            else:
+                result = {"action": "skipped", "reason": "no database pool"}
+
+    except Exception as e:
+        error_msg = f"Failed to store alert: {e}"
+        log_error(error_msg)
+        log_error(f"Alert data: {alert}")
+
+        # Publish error event
+        asyncio.create_task(
+            get_event_bus().publish(
+                "ErrorRaisedEvent",
+                ErrorRaisedEvent(
+                    message=error_msg,
                     timestamp=datetime.now(pytz.UTC),
-                    qualification_details=trade_result.get("qualification_details"),
-                    qualification_tags=trade_result.get("qualification_tags"),
-                    trade_opened=trade_result.get("action") == "opened",
-                    trade_id=str(trade_result.get("trade_id"))
-                    if trade_result.get("trade_id")
-                    else None,
+                    context="alert_processing",
                 ),
             )
-
-    if trade_result.get("action") == "opened":
-        # TradeOpenedEvent is published by trade_service._create_trade()
-        # Subscribers handle WebSocket broadcast, TTS, and positions snapshot
-        pass
-
-    elif trade_result.get("action") == "requires_confirmation":
-        # Publish confirmation required event (subscribers handle WebSocket broadcast)
-        await get_event_bus().publish(
-            "TradeConfirmationRequiredEvent",
-            TradeConfirmationRequiredEvent(
-                alert_id=str(trade_result.get("alert_id") or ""),
-                alert=trade_result.get("alert") or {},
-                qualified_confidence=trade_result.get("qualified_confidence") or 0,
-                qualification_tags=trade_result.get("qualification_tags") or [],
-                reason=trade_result.get("reason") or "requires confirmation",
-                timestamp=datetime.now(pytz.UTC),
-            ),
         )
-        log_info(
-            f"Trade requires confirmation (past last entry time): {trade_result.get('alert_id')}",
-            "⚠️",
-        )
+        result = {"action": "error", "reason": str(e)}
 
-    elif trade_result.get("action") == "pending":
-        # TradePendingEvent is published by trade_service.create_pending_trade()
-        # Subscribers handle WebSocket broadcast, TTS, and positions snapshot
-        log_info(f"Pending order created: {trade_result.get('trade_id')}", "⏳")
+    return {"status": "ok", "parsed": parsed, "trade": result}
 
-    from os import getenv
 
-    DEBUG = getenv("DEBUG", "false").lower() in ("true", "1", "yes")
+def _extract_level_name(message: str) -> str:
+    """Extract level name from alert message for level_alerts storage."""
+    msg_lower = message.lower()
 
-    if trade_result.get("action") == "opened":
-        log_info(f"Trade opened: {trade_result.get('trade_id')}", "🎯")
-    elif DEBUG:
-        log_debug(f"Trade skipped: {trade_result.get('reason')}")
+    if "golden cross" in msg_lower:
+        return "golden_cross"
+    elif "death cross" in msg_lower:
+        return "death_cross"
+    elif "settlement" in msg_lower:
+        return "settlement"
+    elif "vwap" in msg_lower:
+        if "2d vwap" in msg_lower or "2-day vwap" in msg_lower:
+            return "vwap_2d"
+        elif "weekly vwap" in msg_lower:
+            return "vwap_weekly"
+        elif "monthly vwap" in msg_lower:
+            return "vwap_monthly"
+        elif "quarterly vwap" in msg_lower:
+            return "vwap_quarterly"
+        elif "yearly vwap" in msg_lower:
+            return "vwap_yearly"
+        elif "alt vwap" in msg_lower or "alternate vwap" in msg_lower:
+            return "vwap_alt"
+        else:
+            return "vwap_daily"
+    elif "halfback" in msg_lower or "hb" in msg_lower:
+        return "halfback"
+    elif "high" in msg_lower:
+        return "high"
+    elif "low" in msg_lower:
+        return "low"
+    else:
+        # Extract first significant word
+        words = [
+            w for w in msg_lower.split() if len(w) > 3 and w not in ["the", "and", "for", "with"]
+        ]
+        return words[0] if words else "unknown"
 
-    return {"status": "ok", "parsed": parsed, "trade": trade_result}
+
+def _extract_proximity_type(message: str) -> str:
+    """Extract proximity type from alert message for level_alerts storage."""
+    msg_lower = message.lower()
+
+    if "cross" in msg_lower:
+        return "cross"
+    elif "broke" in msg_lower or "break" in msg_lower:
+        return "break"
+    elif "reclaim" in msg_lower:
+        return "reclaim"
+    else:
+        return "near"

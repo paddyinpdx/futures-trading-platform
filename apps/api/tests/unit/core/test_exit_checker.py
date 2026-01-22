@@ -1,5 +1,5 @@
 """
-Unit tests for exit_checker module.
+Unit tests for exit rules module.
 
 Tests exit condition checking logic for various exit modes:
 - P&L % based exits
@@ -8,12 +8,12 @@ Tests exit condition checking logic for various exit modes:
 
 import pytest
 
-# Skip if pydantic not installed (required by core modules via schemas)
-pydantic = pytest.importorskip("pydantic", reason="pydantic required for exit_checker tests")
+# Skip if pydantic not installed (required by services via schemas)
+pydantic = pytest.importorskip("pydantic", reason="pydantic required for exit_rules tests")
 
-from core.exit_checker import (
+from services.trading._exit_rules import (
     check_ema_exit,
-    check_exit_conditions,
+    check_pnl_exit,
     check_price_exit,
 )
 
@@ -235,11 +235,11 @@ class TestCheckPriceExitTrailing:
 
 
 class TestCheckExitConditions:
-    """Tests for check_exit_conditions (P&L % based)."""
+    """Tests for check_pnl_exit (P&L % based)."""
 
     def test_hits_profit_target(self):
         """Should exit when P&L reaches profit target."""
-        result = check_exit_conditions(
+        result = check_pnl_exit(
             pnl_pct=55.0,
             peak_pnl_pct=55.0,
             profit_target=50.0,
@@ -254,7 +254,7 @@ class TestCheckExitConditions:
 
     def test_hits_stop_loss(self):
         """Should exit when P&L reaches stop loss."""
-        result = check_exit_conditions(
+        result = check_pnl_exit(
             pnl_pct=-35.0,
             peak_pnl_pct=5.0,
             profit_target=50.0,
@@ -269,7 +269,7 @@ class TestCheckExitConditions:
 
     def test_no_exit_between_levels(self):
         """Should not exit when P&L between stop and target."""
-        result = check_exit_conditions(
+        result = check_pnl_exit(
             pnl_pct=25.0,
             peak_pnl_pct=30.0,
             profit_target=50.0,
@@ -284,7 +284,7 @@ class TestCheckExitConditions:
     def test_breakeven_trigger(self):
         """Should trigger breakeven at threshold."""
         breakeven_config = {"enabled": True, "trigger_pct": 25, "lock_pct": 2}
-        result = check_exit_conditions(
+        result = check_pnl_exit(
             pnl_pct=28.0,
             peak_pnl_pct=28.0,
             profit_target=50.0,
@@ -300,7 +300,7 @@ class TestCheckExitConditions:
     def test_breakeven_stop(self):
         """Should exit at breakeven stop after trigger."""
         breakeven_config = {"enabled": True, "trigger_pct": 25, "lock_pct": 2}
-        result = check_exit_conditions(
+        result = check_pnl_exit(
             pnl_pct=-3.0,  # Below -lock_pct
             peak_pnl_pct=30.0,
             profit_target=50.0,
@@ -316,7 +316,7 @@ class TestCheckExitConditions:
     def test_trailing_stop(self):
         """Should exit on trailing stop."""
         trailing_config = {"enabled": True, "trigger_pct": 30, "trail_pct": 15}
-        result = check_exit_conditions(
+        result = check_pnl_exit(
             pnl_pct=20.0,  # 25 below peak of 45
             peak_pnl_pct=45.0,
             profit_target=None,  # No fixed target
