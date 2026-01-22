@@ -453,8 +453,8 @@ export function Levels() {
                         {stats.onRange !== null && (
                           <>
                             ON Range:{' '}
-                            <span className={stats.onRange >= 0 ? 'text-green-400' : 'text-red-400'}>
-                              {stats.onRange >= 0 ? '+' : ''}{stats.onRange.toFixed(2)} pts ({stats.onPct && stats.onPct >= 0 ? '+' : ''}{stats.onPct?.toFixed(2)}%)
+                            <span className="text-blue-400">
+                              {stats.onRange.toFixed(2)} pts ({stats.onPct?.toFixed(2)}%)
                             </span>
                           </>
                         )}
@@ -462,8 +462,8 @@ export function Levels() {
                         {stats.rthRange !== null && (
                           <>
                             Prev RTH Range:{' '}
-                            <span className={stats.rthRange >= 0 ? 'text-green-400' : 'text-red-400'}>
-                              {stats.rthRange >= 0 ? '+' : ''}{stats.rthRange.toFixed(2)} pts ({stats.rthPct && stats.rthPct >= 0 ? '+' : ''}{stats.rthPct?.toFixed(2)}%)
+                            <span className="text-blue-400">
+                              {stats.rthRange.toFixed(2)} pts ({stats.rthPct?.toFixed(2)}%)
                             </span>
                           </>
                         )}
@@ -491,8 +491,8 @@ export function Levels() {
                         {stats.onRange !== null && (
                           <>
                             ON Range:{' '}
-                            <span className={stats.onRange >= 0 ? 'text-green-400' : 'text-red-400'}>
-                              {stats.onRange >= 0 ? '+' : ''}{stats.onRange.toFixed(2)} pts ({stats.onPct && stats.onPct >= 0 ? '+' : ''}{stats.onPct?.toFixed(2)}%)
+                            <span className="text-blue-400">
+                              {stats.onRange.toFixed(2)} pts ({stats.onPct?.toFixed(2)}%)
                             </span>
                           </>
                         )}
@@ -500,8 +500,8 @@ export function Levels() {
                         {stats.rthRange !== null && (
                           <>
                             Prev RTH Range:{' '}
-                            <span className={stats.rthRange >= 0 ? 'text-green-400' : 'text-red-400'}>
-                              {stats.rthRange >= 0 ? '+' : ''}{stats.rthRange.toFixed(2)} pts ({stats.rthPct && stats.rthPct >= 0 ? '+' : ''}{stats.rthPct?.toFixed(2)}%)
+                            <span className="text-blue-400">
+                              {stats.rthRange.toFixed(2)} pts ({stats.rthPct?.toFixed(2)}%)
                             </span>
                           </>
                         )}
