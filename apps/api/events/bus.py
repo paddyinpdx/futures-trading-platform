@@ -25,15 +25,30 @@ Event Types:
 
 Subscribers:
     See subscribers/price_subscriber.py for all event handlers.
+
+Redis Integration:
+    The event bus can optionally publish events to Redis Pub/Sub for cross-process
+    communication. This is useful when running multiple API instances or when the
+    webhook service needs to broadcast events to the API.
+
+    Events published to Redis:
+    - PriceUpdatedEvent: Published to "events:prices:{ticker}" channel
+    - UI events: Published to "events:ui" channel
 """
 
 import asyncio
+import os
 from typing import Any, Callable, Dict, List, Optional
 
 from utils.logger import log_debug, log_error
 
 # Event types that should NOT be persisted (too frequent)
 _SKIP_PERSISTENCE = {"PriceUpdatedEvent"}
+
+# Event types that should be published to Redis Pub/Sub for cross-process communication
+_REDIS_PUBSUB_EVENTS = {
+    "PriceUpdatedEvent",  # Ephemeral price updates
+}
 
 
 class EventBus:
@@ -43,12 +58,16 @@ class EventBus:
     Thread-safe for async operations. Subscribers are called concurrently
     for each event. Events are persisted to the database for audit/debugging
     (except high-frequency events like PriceUpdatedEvent).
+
+    Optionally publishes to Redis Pub/Sub for cross-process communication
+    when Redis is available and configured.
     """
 
     def __init__(self):
         self._subscribers: Dict[str, List[Callable]] = {}
         self._db_pool = None
         self._event_repo = None
+        self._redis_enabled = os.environ.get("REDIS_URL") is not None
 
     def set_db_pool(self, db_pool) -> None:
         """Set the database pool for event persistence."""
@@ -142,6 +161,10 @@ class EventBus:
                     self._event_repo.insert(event_type, payload, created_at=event_timestamp)
                 )
 
+        # Publish to Redis Pub/Sub for cross-process events (fire and forget)
+        if self._redis_enabled and event_type in _REDIS_PUBSUB_EVENTS:
+            asyncio.create_task(self._publish_to_redis(event_type, data, payload))
+
         if not handlers:
             return
 
@@ -161,6 +184,69 @@ class EventBus:
                 if isinstance(result, Exception):
                     handler_name = handlers[i].__name__ if i < len(handlers) else "unknown"
                     log_error(f"Handler {handler_name} failed: {result}")
+
+    async def _publish_to_redis(self, event_type: str, data: Any, payload: dict):
+        """
+        Publish event to Redis Pub/Sub for cross-process communication.
+
+        Args:
+            event_type: Event class name
+            data: Event instance
+            payload: Serialized payload dict
+        """
+        try:
+            from events.redis_bus import get_redis_bus
+
+            redis_bus = get_redis_bus()
+            if not redis_bus.is_connected:
+                return
+
+            # Determine channel based on event type
+            if event_type == "PriceUpdatedEvent":
+                # Use ticker-specific channel for price events
+                ticker = getattr(data, "ticker", "unknown")
+                channel = f"events:prices:{ticker}"
+            else:
+                # Generic UI events channel
+                channel = "events:ui"
+
+            await redis_bus.publish_pubsub(channel, payload)
+        except Exception as e:
+            log_debug(f"Redis pub/sub publish failed (non-critical): {e}")
+
+    async def subscribe_redis_channel(self, channel: str, event_type: str):
+        """
+        Subscribe to a Redis Pub/Sub channel and route messages to local handlers.
+
+        This enables receiving events from other processes (e.g., webhook service).
+
+        Args:
+            channel: Redis channel pattern (e.g., "events:prices:*")
+            event_type: Event type to route messages to
+        """
+        if not self._redis_enabled:
+            return
+
+        try:
+            from events.redis_bus import get_redis_bus
+
+            redis_bus = get_redis_bus()
+            if not redis_bus.is_connected:
+                return
+
+            async def redis_handler(channel_name: str, data: dict):
+                """Route Redis message to local event handlers."""
+                handlers = self._subscribers.get(event_type, [])
+                for handler in handlers:
+                    try:
+                        await handler(data)
+                    except Exception as e:
+                        log_error(f"Redis event handler error: {e}")
+
+            await redis_bus.subscribe_pubsub(channel, redis_handler)
+            log_debug(f"Subscribed to Redis channel {channel} for {event_type}")
+        except Exception as e:
+            log_error(f"Failed to subscribe to Redis channel {channel}: {e}")
 
 
 # Global event bus instance

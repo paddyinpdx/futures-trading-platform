@@ -1,5 +1,4 @@
 import asyncio
-import json
 import os
 import traceback
 from typing import Optional
@@ -12,15 +11,12 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from kokoro_onnx import Kokoro
-from pydantic import ValidationError
 from websockets import WebSocketServerProtocol
 from websockets.server import serve as ws_serve
 
 from brokers.schwab.auth import router as schwab_router
 from brokers.schwab.client import SchwabClient
-from services.alerts._parser import is_level_alert
 from services.trading import TradeService
-from handlers.alerts import handle_level_alert, handle_trade_alert
 from routers.accounts import router as accounts_router
 from routers.alerts import router as alerts_router
 from routers.alerts_backfill import router as alerts_backfill_router
@@ -37,7 +33,7 @@ from routers.trading_profiles import router as trading_profiles_router
 from routers.zones import router as zones_router
 from schedulers import announcement_scheduler, schwab_auth_monitor
 from services.price_service import get_price_service
-from schemas.webhook import TTSAnnounceRequest, WebhookPayload
+from schemas.webhook import TTSAnnounceRequest
 from utils.broadcaster import add_websocket, remove_websocket
 from utils.config import load_config
 from utils.exceptions import KeryxError
@@ -266,104 +262,6 @@ async def audio_websocket_handler(websocket: WebSocketServerProtocol):
         log_debug(f"Client disconnected: {websocket.remote_address}")
 
 
-# --- TradingView Webhook Endpoint ---
-@app.post("/webhook/alert", tags=["Webhook"])
-async def receive_tradingview_alert(request: Request):
-    """
-    Receives the HTTP POST request from TradingView.
-
-    CRITICAL: This endpoint must NEVER return anything other than 200 for valid alerts.
-    TradingView will retry failed webhooks, causing duplicate alerts.
-    All errors must be logged and swallowed.
-
-    Exception: Messages exceeding MAX_WEBHOOK_MESSAGE_LENGTH return 400 Bad Request
-    without logging the content (to prevent log spam from malformed/malicious requests).
-
-    SPX alerts with timestamps outside regular trading hours (6:30 AM - 1:00 PM PT)
-    also return 400 Bad Request.
-    """
-    from fastapi.responses import JSONResponse
-
-    from schemas.webhook import MAX_WEBHOOK_MESSAGE_LENGTH
-
-    try:
-        # Parse payload with fallback for malformed input
-        payload = None
-        message = None
-        raw_payload = None
-
-        # First, try to read the body (can only be read once)
-        try:
-            body = await request.body()
-        except Exception:
-            body = b""
-
-        # Try JSON parsing
-        try:
-            if body:
-                raw_payload = json.loads(body)
-                # Check length before parsing to avoid logging huge messages
-                raw_message = (
-                    raw_payload.get("message", "") if isinstance(raw_payload, dict) else ""
-                )
-                if len(str(raw_message)) > MAX_WEBHOOK_MESSAGE_LENGTH:
-                    return JSONResponse(
-                        status_code=400,
-                        content={
-                            "error": f"Message exceeds maximum length of {MAX_WEBHOOK_MESSAGE_LENGTH} characters"
-                        },
-                    )
-                payload = WebhookPayload(**raw_payload)
-                message = payload.message
-        except json.JSONDecodeError:
-            # Not JSON - treat body as plain text message
-            if body and len(body) > MAX_WEBHOOK_MESSAGE_LENGTH:
-                return JSONResponse(
-                    status_code=400,
-                    content={
-                        "error": f"Message exceeds maximum length of {MAX_WEBHOOK_MESSAGE_LENGTH} characters"
-                    },
-                )
-            message = body.decode("utf-8") if body else None
-        except ValidationError:
-            # JSON parsed but didn't match WebhookPayload schema
-            # Try to extract message from raw_payload if it's a dict
-            if isinstance(raw_payload, dict):
-                msg = raw_payload.get("message")
-                if msg is not None:
-                    message = str(msg) if not isinstance(msg, str) else msg
-            # If no message field, return OK (webhook must never fail for TradingView)
-
-        if not message:
-            return {"status": "ok", "message": "No message provided (ignored)"}
-
-        await get_db_pool()
-
-        # Route based on message type
-        if is_level_alert(message):
-            return await handle_level_alert(
-                message=message,
-                db_pool=db_pool,
-                trading_engine=trading_engine,
-                spx_price_cache=spx_price_cache,
-                kokoro_tts=kokoro_tts,
-            )
-        else:
-            return await handle_trade_alert(
-                message=message,
-                payload=payload,
-                db_pool=db_pool,
-                trading_engine=trading_engine,
-                kokoro_tts=kokoro_tts,
-                is_approval_required_func=is_approval_required,
-                icon_info=ICON_INFO,
-            )
-    except Exception as e:
-        # Log the error but NEVER return non-200 to TradingView
-        log_error(f"Webhook error (returning 200 anyway): {type(e).__name__}: {e}")
-        return {"status": "ok", "error": str(e)}
-
-
 # --- Announcement Endpoint (no database storage) ---
 @app.post("/tts/announce", tags=["TTS"])
 async def announce(body: TTSAnnounceRequest):
@@ -503,6 +401,18 @@ async def startup_event():
     # Start price polling (always enabled during market hours)
     asyncio.create_task(get_price_service().start_polling())
 
+    # Start alert consumers (Redis Stream consumers)
+    # These consume alerts published by the webhook service
+    from consumers import start_alert_consumers
+
+    await start_alert_consumers(
+        get_db_pool=_get_db_pool,
+        get_trading_engine=_get_trading_engine,
+        get_kokoro_tts=_get_kokoro_tts,
+        spx_price_cache=spx_price_cache,
+        is_approval_required_func=is_approval_required,
+    )
+
     # TTS-related schedulers (skip if TTS is disabled)
     if kokoro_tts:
         # Trade monitoring is now event-driven (triggered by PRICE alerts in alert handler)
@@ -510,6 +420,19 @@ async def startup_event():
         asyncio.create_task(announcement_scheduler(voice_config, _get_kokoro_tts))
 
     log_debug("startup_event complete")
+
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    """Cleanup on shutdown."""
+    log_info("Shutdown initiated...")
+
+    # Stop alert consumers
+    from consumers import stop_alert_consumers
+
+    await stop_alert_consumers()
+
+    log_info("Shutdown complete")
 
 
 if __name__ == "__main__":

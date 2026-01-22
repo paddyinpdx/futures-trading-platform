@@ -18,6 +18,9 @@ websockets>=10.4
 requests>=2.31.0
 schwab-py>=1.5.0
 
+# Redis for event bus
+redis>=5.0.0
+
 # Optional - for database storage
 psycopg2-binary>=2.9.9
 

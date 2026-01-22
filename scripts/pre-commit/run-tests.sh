@@ -6,6 +6,7 @@
 #   ./run-tests.sh              # Run all tests (default)
 #   ./run-tests.sh --unit       # Run only unit tests (no docker needed)
 #   ./run-tests.sh --api        # Run only API tests (starts test stack)
+#   ./run-tests.sh --webhook    # Run only webhook tests (starts test stack)
 #   ./run-tests.sh --web        # Run only frontend tests (starts test stack)
 #   ./run-tests.sh --verbose    # Verbose output with HTML reports
 #   ./run-tests.sh --verbose -k zones  # Verbose + filter to specific tests
@@ -39,6 +40,7 @@ NC='\033[0m' # No Color
 VERBOSE=false
 RUN_UNIT=false
 RUN_API=false
+RUN_WEBHOOK=false
 RUN_WEB=false
 RUN_ALL=true
 PYTEST_ARGS=""
@@ -56,6 +58,11 @@ while [[ $# -gt 0 ]]; do
             ;;
         --api)
             RUN_API=true
+            RUN_ALL=false
+            shift
+            ;;
+        --webhook)
+            RUN_WEBHOOK=true
             RUN_ALL=false
             shift
             ;;
@@ -80,6 +87,7 @@ done
 if [ "$RUN_ALL" = true ]; then
     RUN_UNIT=true
     RUN_API=true
+    RUN_WEBHOOK=true
     RUN_WEB=true
 fi
 
@@ -97,6 +105,9 @@ UNIT_FAILED=0
 API_PASSED=0
 API_SKIPPED=0
 API_FAILED=0
+WEBHOOK_PASSED=0
+WEBHOOK_SKIPPED=0
+WEBHOOK_FAILED=0
 FRONTEND_PASSED=0
 FRONTEND_SKIPPED=0
 FRONTEND_FAILED=0
@@ -248,6 +259,64 @@ if [ "$RUN_API" = true ]; then
 fi
 
 # ============================================================================
+# WEBHOOK TESTS
+# ============================================================================
+if [ "$RUN_WEBHOOK" = true ]; then
+    start_test_stack
+
+    # Wait for webhook-test to be healthy
+    printf "Waiting for webhook test container...\n"
+    MAX_ATTEMPTS=15
+    ATTEMPT=0
+    while [ $ATTEMPT -lt $MAX_ATTEMPTS ]; do
+        if curl -s --max-time 2 "http://localhost:8102/health" > /dev/null 2>&1; then
+            printf "${GREEN}Webhook test container is ready.${NC}\n"
+            break
+        fi
+        ATTEMPT=$((ATTEMPT + 1))
+        if [ $ATTEMPT -eq $MAX_ATTEMPTS ]; then
+            printf "${RED}ERROR: Webhook test container failed to start.${NC}\n"
+            echo "Check logs with: docker-compose -f $COMPOSE_FILE logs webhook-test"
+            exit 1
+        fi
+        sleep 1
+    done
+
+    echo ""
+    printf "Running webhook tests...\n"
+    cd "$PROJECT_ROOT/apps/webhook"
+
+    WEBHOOK_HTML=""
+    if [ "$VERBOSE" = true ]; then
+        WEBHOOK_HTML="--html=tests/report-webhook.html --self-contained-html"
+    fi
+
+    set +e
+    WEBHOOK_OUTPUT=$(python3 -m pytest tests $PYTEST_OUTPUT $WEBHOOK_HTML $PYTEST_ARGS 2>&1)
+    WEBHOOK_EXIT_CODE=$?
+    set -e
+    echo "$WEBHOOK_OUTPUT"
+
+    # Extract counts from pytest output
+    if echo "$WEBHOOK_OUTPUT" | grep -q "passed"; then
+        WEBHOOK_PASSED=$(echo "$WEBHOOK_OUTPUT" | grep -oE '[0-9]+ passed' | grep -oE '[0-9]+' | head -1 || echo 0)
+    fi
+    if echo "$WEBHOOK_OUTPUT" | grep -q "skipped"; then
+        WEBHOOK_SKIPPED=$(echo "$WEBHOOK_OUTPUT" | grep -oE '[0-9]+ skipped' | grep -oE '[0-9]+' | head -1 || echo 0)
+    fi
+    if echo "$WEBHOOK_OUTPUT" | grep -q "failed"; then
+        WEBHOOK_FAILED=$(echo "$WEBHOOK_OUTPUT" | grep -oE '[0-9]+ failed' | grep -oE '[0-9]+' | head -1 || echo 0)
+    fi
+
+    if [ "$WEBHOOK_EXIT_CODE" -ne 0 ]; then
+        echo ""
+        printf "${RED}ERROR: Webhook tests failed.${NC}\n"
+        exit 1
+    fi
+    printf "${GREEN}Webhook tests passed.${NC}\n"
+fi
+
+# ============================================================================
 # FRONTEND TESTS
 # ============================================================================
 if [ "$RUN_WEB" = true ]; then
@@ -309,6 +378,9 @@ fi
 if [ "$RUN_API" = true ]; then
     printf "| %-15s | ${GREEN}%-7s${NC} | ${YELLOW}%-7s${NC} | ${RED}%-6s${NC} |\n" "API Tests" "${API_PASSED:-0}" "${API_SKIPPED:-0}" "${API_FAILED:-0}"
 fi
+if [ "$RUN_WEBHOOK" = true ]; then
+    printf "| %-15s | ${GREEN}%-7s${NC} | ${YELLOW}%-7s${NC} | ${RED}%-6s${NC} |\n" "Webhook Tests" "${WEBHOOK_PASSED:-0}" "${WEBHOOK_SKIPPED:-0}" "${WEBHOOK_FAILED:-0}"
+fi
 if [ "$RUN_WEB" = true ]; then
     printf "| %-15s | ${GREEN}%-7s${NC} | ${YELLOW}%-7s${NC} | ${RED}%-6s${NC} |\n" "Frontend Tests" "${FRONTEND_PASSED:-0}" "${FRONTEND_SKIPPED:-0}" "${FRONTEND_FAILED:-0}"
 fi
@@ -321,6 +393,9 @@ if [ "$VERBOSE" = true ]; then
     fi
     if [ "$RUN_API" = true ]; then
         printf "  API:      ${GREEN}file://$PROJECT_ROOT/apps/api/tests/report-api.html${NC}\n"
+    fi
+    if [ "$RUN_WEBHOOK" = true ]; then
+        printf "  Webhook:  ${GREEN}file://$PROJECT_ROOT/apps/webhook/tests/report-webhook.html${NC}\n"
     fi
     if [ "$RUN_WEB" = true ]; then
         printf "  Frontend: ${GREEN}cd apps/web && npx vite preview --outDir html${NC} (then open http://localhost:4173)\n"

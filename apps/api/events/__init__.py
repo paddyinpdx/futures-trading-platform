@@ -20,6 +20,29 @@ Usage:
 
 # Re-export commonly used items for clean imports
 from events.bus import EventBus, get_event_bus, init_event_bus
+
+
+# Redis bus imports are lazy to avoid requiring redis package for tests
+# Import these directly from events.redis_bus when needed:
+#   from events.redis_bus import RedisEventBus, get_redis_bus, init_redis_bus, ...
+def __getattr__(name):
+    """Lazy import for Redis bus components."""
+    redis_exports = {
+        "RedisEventBus",
+        "get_redis_bus",
+        "init_redis_bus",
+        "close_redis_bus",
+        "STREAM_TRADE_ALERTS",
+        "STREAM_LEVEL_ALERTS",
+        "CONSUMER_GROUP_API",
+    }
+    if name in redis_exports:
+        from events import redis_bus
+
+        return getattr(redis_bus, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 from events.types import (
     # Price Events
     PriceUpdatedEvent,
@@ -47,10 +70,18 @@ from events.types import (
 )
 
 __all__ = [
-    # Bus
+    # In-memory Bus
     "EventBus",
     "get_event_bus",
     "init_event_bus",
+    # Redis Bus (lazy imports - require redis package)
+    "RedisEventBus",
+    "get_redis_bus",
+    "init_redis_bus",
+    "close_redis_bus",
+    "STREAM_TRADE_ALERTS",
+    "STREAM_LEVEL_ALERTS",
+    "CONSUMER_GROUP_API",
     # Price Events
     "PriceUpdatedEvent",
     # Trade Lifecycle Events

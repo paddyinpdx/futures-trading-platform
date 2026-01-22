@@ -10,10 +10,10 @@ repos:
       - id: ruff
         name: ruff lint
         args: [--fix]
-        files: ^apps/api/
+        files: ^apps/(api|webhook|shared)/
       - id: ruff-format
         name: ruff format
-        files: ^apps/api/
+        files: ^apps/(api|webhook|shared)/
 
   # Local hooks for project-specific checks
   - repo: local
@@ -28,13 +28,13 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
-      # Run all tests (unit + API)
+      # Run all tests (unit + API + webhook)
       - id: pytest
-        name: pytest (unit + API tests)
+        name: pytest (unit + API + webhook tests)
         entry: scripts/pre-commit/run-tests.sh
         language: script
         types: [python]
-        files: ^apps/api/
+        files: ^apps/(api|webhook|shared)/
         pass_filenames: false
         stages: [pre-commit]
 

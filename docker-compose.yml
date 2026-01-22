@@ -1,4 +1,19 @@
 services:
+  redis:
+    image: redis:7-alpine
+    container_name: keryx-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
   postgres:
     build:
       context: ./infrastructure/postgres
@@ -43,6 +58,7 @@ services:
     environment:
       - TAKER_SERVICE_PORT=8001
       - DATABASE_URL=postgresql://keryx:keryx_dev@postgres:5432/keryx
+      - REDIS_URL=redis://redis:6379
       - TZ=America/Los_Angeles
       - DEBUG=false
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
@@ -58,6 +74,8 @@ services:
       - ./data:/app/data
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     # Remove or comment out if you want to use the built image
     command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
@@ -77,15 +95,45 @@ services:
       start_period: 10s
       retries: 3
 
+  webhook:
+    build:
+      context: ./apps
+      dockerfile: webhook/Dockerfile
+    container_name: keryx-webhook
+    ports:
+      - "8002:8001"  # External port 8002, internal 8001
+    environment:
+      - REDIS_URL=redis://redis:6379
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
   cloudflared:
     image: cloudflare/cloudflared:latest
     restart: unless-stopped
+    # Option 1: Use TUNNEL_TOKEN (managed in Cloudflare Zero Trust dashboard)
+    # Update the dashboard to route /webhook/* to http://webhook:8001
     command: tunnel --no-autoupdate run
     environment:
       - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}
+    # Option 2: Use local config file (webhook-only routing)
+    # Uncomment below and comment out the TUNNEL_TOKEN option above:
+    # command: tunnel --config /etc/cloudflared/config.yml run
+    # volumes:
+    #   - ./config/cloudflared/config.yml:/etc/cloudflared/config.yml:ro
+    #   - ./config/cloudflared/credentials.json:/etc/cloudflared/credentials.json:ro
     depends_on:
       - api
       - docs-site
+      - webhook
 
 networks:
   default:
@@ -93,3 +141,4 @@ networks:
 
 volumes:
   postgres_data:
+  redis_data:

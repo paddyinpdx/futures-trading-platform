@@ -1,0 +1,50 @@
+"""
+Alert Parser - Minimal parser for webhook routing.
+
+Extracts ticker and source from alert messages.
+Alert type routing uses shared.get_alert_type.
+Full parsing happens in the API after consuming from Redis.
+"""
+
+import re
+from typing import Optional
+
+
+def extract_ticker(message: str) -> Optional[str]:
+    """
+    Extract ticker from alert message.
+
+    Returns:
+        Ticker symbol (normalized, without trailing !)
+    """
+    if "|" not in message:
+        # Try to find ticker in natural language message
+        ticker_match = re.search(r"\b([A-Z]{2,4}\d?!?)\b", message)
+        if ticker_match:
+            return ticker_match.group(1).replace("!", "")
+        return None
+
+    parts = message.split("|")
+    if len(parts) < 2:
+        return None
+
+    # Second part is typically the ticker
+    ticker = parts[1].strip().rstrip("!")
+    return ticker if ticker else None
+
+
+def extract_source(message: str) -> Optional[str]:
+    """
+    Extract source prefix from alert message.
+
+    Returns:
+        Source prefix (e.g., "REV", "MA", "KDL")
+    """
+    if "|" not in message:
+        return None
+
+    parts = message.split("|")
+    if not parts:
+        return None
+
+    return parts[0].strip().upper()

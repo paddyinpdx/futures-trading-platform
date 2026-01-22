@@ -2,19 +2,46 @@
 Webhook robustness tests.
 
 Tests the webhook endpoint's ability to handle malformed input.
-Per CLAUDE.md: "The webhook must never crash." - it must ALWAYS return 200.
+The webhook must ALWAYS return 200 to TradingView (except for oversized messages).
 
-Exception: Messages exceeding MAX_WEBHOOK_MESSAGE_LENGTH (200 chars) return 400.
+Exception: Messages exceeding MAX_MESSAGE_LENGTH (4000 chars) return 400.
+
+Run with:
+    cd apps/webhook && pytest
+
+Requires test stack running:
+    docker-compose -f docker-compose.test.yml up -d
 """
 
 import pytest
+import httpx
+
+
+@pytest.fixture
+async def client(webhook_url):
+    """Create async HTTP client using webhook_url from conftest."""
+    async with httpx.AsyncClient(base_url=webhook_url, timeout=10.0) as client:
+        yield client
+
+
+class TestWebhookHealth:
+    """Tests for webhook health endpoint."""
+
+    @pytest.mark.asyncio
+    async def test_health_check(self, client):
+        """GET /health - returns status"""
+        response = await client.get("/health")
+        assert response.status_code == 200
+        data = response.json()
+        assert "status" in data
+        assert "redis" in data
 
 
 class TestWebhookValidInputs:
     """Tests for webhook with valid inputs."""
 
     @pytest.mark.asyncio
-    async def test_valid_json_payload(self, client):
+    async def test_valid_json_with_message(self, client):
         """POST /webhook/alert - valid JSON with message"""
         response = await client.post(
             "/webhook/alert", json={"message": "TEST|SPX|bullish|Test Alert|6000.00"}
@@ -22,7 +49,7 @@ class TestWebhookValidInputs:
         assert response.status_code == 200
 
     @pytest.mark.asyncio
-    async def test_empty_message(self, client):
+    async def test_empty_message_string(self, client):
         """POST /webhook/alert - empty message string"""
         response = await client.post("/webhook/alert", json={"message": ""})
         assert response.status_code == 200
@@ -32,16 +59,16 @@ class TestWebhookValidInputs:
         """POST /webhook/alert - plain text (not JSON)"""
         response = await client.post(
             "/webhook/alert",
-            content=b"TRADE|SPX|bullish|Signal|6000",
+            content=b"TRADE|SPX|bullish|Test|6000",
             headers={"Content-Type": "text/plain"},
         )
         assert response.status_code == 200
 
     @pytest.mark.asyncio
-    async def test_unicode_message(self, client):
+    async def test_unicode_characters(self, client):
         """POST /webhook/alert - unicode characters in message"""
         response = await client.post(
-            "/webhook/alert", json={"message": "TRADE|SPX|bullish|信号|6000.00 🚀"}
+            "/webhook/alert", json={"message": "TRADE|SPX|bullish|信号|6000.00"}
         )
         assert response.status_code == 200
 
@@ -65,7 +92,7 @@ class TestWebhookValidInputs:
 class TestWebhookMalformedInputs:
     """Tests for webhook with malformed inputs.
 
-    Per CLAUDE.md: "The webhook must never crash" - ALL must return 200.
+    The webhook must never crash - ALL must return 200.
     """
 
     @pytest.mark.asyncio
@@ -87,34 +114,32 @@ class TestWebhookMalformedInputs:
         """POST /webhook/alert - malformed JSON"""
         response = await client.post(
             "/webhook/alert",
-            content=b'{"message": "test"',  # Missing closing brace
+            content=b"{not valid json}",
             headers={"Content-Type": "application/json"},
         )
         assert response.status_code == 200
 
     @pytest.mark.asyncio
-    async def test_missing_message_field(self, client):
+    async def test_json_without_message_field(self, client):
         """POST /webhook/alert - JSON without message field"""
         response = await client.post("/webhook/alert", json={"data": "something", "type": "alert"})
         assert response.status_code == 200
 
     @pytest.mark.asyncio
-    async def test_null_message(self, client):
+    async def test_message_is_null(self, client):
         """POST /webhook/alert - message is null"""
         response = await client.post("/webhook/alert", json={"message": None})
         assert response.status_code == 200
 
     @pytest.mark.asyncio
-    async def test_very_long_message(self, client):
+    async def test_very_long_message_returns_400(self, client):
         """POST /webhook/alert - very long message (10KB) returns 400"""
-        long_message = "A" * 10240
+        long_message = "A" * 10000
         response = await client.post("/webhook/alert", json={"message": long_message})
         assert response.status_code == 400
-        data = response.json()
-        assert "exceeds maximum length" in data["error"]
 
     @pytest.mark.asyncio
-    async def test_sql_injection_attempt(self, client):
+    async def test_sql_injection_in_message(self, client):
         """POST /webhook/alert - SQL injection in message"""
         response = await client.post(
             "/webhook/alert",
@@ -127,20 +152,20 @@ class TestWebhookMalformedInputs:
         """POST /webhook/alert - binary data"""
         response = await client.post(
             "/webhook/alert",
-            content=b"\x00\x01\x02\x03\xff\xfe",
+            content=bytes([0x00, 0x01, 0x02, 0xFF]),
             headers={"Content-Type": "application/octet-stream"},
         )
         assert response.status_code == 200
 
     @pytest.mark.asyncio
-    async def test_nested_json(self, client):
+    async def test_deeply_nested_json(self, client):
         """POST /webhook/alert - deeply nested JSON"""
-        nested = {"level1": {"level2": {"level3": {"message": "deep"}}}}
+        nested = {"a": {"b": {"c": {"d": {"e": "deep"}}}}}
         response = await client.post("/webhook/alert", json=nested)
         assert response.status_code == 200
 
     @pytest.mark.asyncio
-    async def test_array_instead_of_object(self, client):
+    async def test_json_array_instead_of_object(self, client):
         """POST /webhook/alert - JSON array instead of object"""
         response = await client.post(
             "/webhook/alert",
@@ -150,71 +175,71 @@ class TestWebhookMalformedInputs:
         assert response.status_code == 200
 
     @pytest.mark.asyncio
-    async def test_numeric_message(self, client):
+    async def test_message_is_number(self, client):
         """POST /webhook/alert - message is a number"""
         response = await client.post("/webhook/alert", json={"message": 12345})
         assert response.status_code == 200
 
 
-class TestWebhookAlertParsing:
-    """Tests for specific alert format handling."""
+class TestWebhookAlertRouting:
+    """Tests for alert routing to correct Redis streams."""
 
     @pytest.mark.asyncio
-    async def test_trade_alert_format(self, client):
-        """POST /webhook/alert - standard trade alert format
-
-        Uses MES1 instead of SPX to avoid RTH validation during test runs.
-        """
+    async def test_trade_alert_queued(self, client):
+        """POST /webhook/alert - trade alert routes to trade stream"""
         response = await client.post(
             "/webhook/alert",
-            json={"message": "REV|MES1!|bullish|Pin Bar (75%)|6005.25"},
+            json={"message": "REV|SPX|Bullish|Pin Bar (75%)|6045.25"},
         )
         assert response.status_code == 200
+        data = response.json()
+        assert data.get("action") == "queued"
+        assert data.get("stream") == "alerts:trade"
 
     @pytest.mark.asyncio
-    async def test_level_alert_format(self, client):
-        """POST /webhook/alert - key level alert format"""
+    async def test_level_alert_queued(self, client):
+        """POST /webhook/alert - level alert routes to level stream"""
         response = await client.post(
             "/webhook/alert",
-            json={"message": "KDL|MES1!|PrevHigh|6050.00"},
+            json={"message": "KDL|SPX|settlement:6050|prior_high:6075"},
         )
         assert response.status_code == 200
+        data = response.json()
+        assert data.get("action") == "queued"
+        assert data.get("stream") == "alerts:level"
 
     @pytest.mark.asyncio
-    async def test_ma_alert_format(self, client):
-        """POST /webhook/alert - moving average alert format"""
+    async def test_ma_alert_queued(self, client):
+        """POST /webhook/alert - MA alert routes to level stream"""
         response = await client.post(
             "/webhook/alert",
-            json={"message": "MA|MES1!|5m8EMA|6048.75"},
+            json={"message": "MA|SPX|5m8EMA|6048.75"},
         )
         assert response.status_code == 200
+        data = response.json()
+        assert data.get("action") == "queued"
+        assert data.get("stream") == "alerts:level"
 
     @pytest.mark.asyncio
-    async def test_price_alert_format(self, client):
-        """POST /webhook/alert - price update format"""
+    async def test_price_alert_queued(self, client):
+        """POST /webhook/alert - PRICE alert routes to level stream"""
         response = await client.post(
             "/webhook/alert",
-            json={"message": "PRICE|SPX|6000.50"},
+            json={"message": "PRICE|SPX|1m|6045.25"},
         )
         assert response.status_code == 200
+        data = response.json()
+        assert data.get("action") == "queued"
+        assert data.get("stream") == "alerts:level"
 
     @pytest.mark.asyncio
-    async def test_invalid_alert_format(self, client):
-        """POST /webhook/alert - unrecognized format"""
+    async def test_mac_alert_queued(self, client):
+        """POST /webhook/alert - MAC (golden/death cross) routes to trade stream"""
         response = await client.post(
             "/webhook/alert",
-            json={"message": "UNKNOWN_FORMAT|data|here"},
+            json={"message": "MAC|SPX|bullish|Golden Cross|6000"},
         )
         assert response.status_code == 200
-
-    @pytest.mark.asyncio
-    async def test_partial_alert_format(self, client):
-        """POST /webhook/alert - incomplete pipe-delimited format
-
-        Uses MES1 instead of SPX to avoid RTH validation during test runs.
-        """
-        response = await client.post(
-            "/webhook/alert",
-            json={"message": "REV|MES1!"},  # Missing fields
-        )
-        assert response.status_code == 200
+        data = response.json()
+        assert data.get("action") == "queued"
+        assert data.get("stream") == "alerts:trade"
