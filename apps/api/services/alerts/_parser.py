@@ -742,6 +742,11 @@ def parse_trade_alert(message: str) -> dict:
         if pct_match:
             result["confidence"] = int(pct_match.group(1))
 
+    # Default confidence for "always trade" sources (no confidence in their alerts)
+    # MAC (MA Cross) alerts should always result in trades when enabled
+    if result["confidence"] is None and result["source"] in ("MAC",):
+        result["confidence"] = 100
+
     # Extract price
     price_patterns = [
         r"at\s+(\d+\.?\d*)",

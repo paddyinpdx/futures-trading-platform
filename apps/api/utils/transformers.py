@@ -23,6 +23,7 @@ def serialize_for_json(obj: Any) -> Any:
     - dict -> recursively serialize values
     - list -> recursively serialize items
     - asyncpg.Record -> dict (then recursively serialize)
+    - TimeContext -> exclude bulky data fields (prices, levels, zones, market_conditions)
 
     Use this when passing data to EventBus or WebSocket that may contain
     database types like UUID, Decimal, or datetime.
@@ -39,6 +40,14 @@ def serialize_for_json(obj: Any) -> Any:
         return obj.isoformat()
     if isinstance(obj, date):
         return obj.isoformat()
+
+    # Handle TimeContext specially - exclude bulky data fields
+    if hasattr(obj, "__class__") and obj.__class__.__name__ == "TimeContext":
+        return {
+            "ticker": getattr(obj, "ticker", None),
+            "current_time": serialize_for_json(getattr(obj, "current_time", None)),
+        }
+
     if isinstance(obj, dict):
         return {k: serialize_for_json(v) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):

@@ -179,7 +179,7 @@ export function PriceTargetEditor({
   const handleSave = async () => {
     setSaving(true)
     try {
-      let price: number | null = selectedValue
+      const price: number | null = selectedValue
       if (price === null) return
 
       const validationError = validatePrice(price)

@@ -974,3 +974,303 @@ class TestBacktestRunTradesLinkage:
             if run_id:
                 await client.delete(f"backtest/runs/{run_id}")
                 await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+
+
+class TestBacktestFieldNameConsistency:
+    """Tests for backtest field name consistency across API responses.
+
+    CRITICAL: These tests verify that field names are consistent between:
+    1. Fresh backtest response (POST /backtest)
+    2. Stored run retrieval (GET /backtest/runs/{id})
+    3. Run comparison (POST /backtest/compare)
+
+    Field naming convention:
+    - total_trades: Number of trades (NOT 'trades')
+    - alerts_processed: Number of alerts processed (NOT 'alerts_found')
+    """
+
+    @pytest.mark.asyncio
+    async def test_backtest_response_uses_canonical_field_names(self, client):
+        """POST /backtest - response uses total_trades and alerts_processed"""
+        yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+        response = await client.post(
+            "backtest",
+            json={"date": yesterday, "save_run": False},
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+
+        # CRITICAL: Must use canonical field names
+        assert (
+            "total_trades" in data
+        ), "Response missing 'total_trades' field - should NOT use 'trades'"
+        assert (
+            "alerts_processed" in data
+        ), "Response missing 'alerts_processed' field - should NOT use 'alerts_found'"
+
+        # Should NOT have old field names
+        assert "trades" not in data or isinstance(
+            data.get("trades"), list
+        ), "Response has deprecated 'trades' as int - should use 'total_trades'"
+        assert (
+            "alerts_found" not in data
+        ), "Response has deprecated 'alerts_found' - should use 'alerts_processed'"
+
+    @pytest.mark.asyncio
+    async def test_stored_run_uses_canonical_field_names(self, client, db_pool):
+        """GET /backtest/runs/{id} - stored results use same field names as fresh response"""
+        yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+        run_id = None
+
+        try:
+            # Create a saved run
+            response = await client.post(
+                "backtest",
+                json={"date": yesterday, "save_run": True},
+            )
+
+            assert response.status_code == 200
+            data = response.json()
+            run_id = data.get("run_id")
+
+            if not run_id:
+                pytest.skip("No run_id returned - backtest may have failed due to missing data")
+
+            # Retrieve the stored run
+            run_response = await client.get(f"backtest/runs/{run_id}")
+            assert run_response.status_code == 200
+            run_data = run_response.json()
+
+            # Check results field has canonical names
+            results = run_data.get("results") or {}
+            if results:
+                assert "total_trades" in results, (
+                    "Stored results missing 'total_trades' - field name mismatch between "
+                    "fresh response and stored retrieval"
+                )
+                assert "alerts_processed" in results, (
+                    "Stored results missing 'alerts_processed' - field name mismatch between "
+                    "fresh response and stored retrieval"
+                )
+                # Should NOT have old field names
+                assert "trades" not in results or isinstance(
+                    results.get("trades"), list
+                ), "Stored results has deprecated 'trades' as int"
+                assert "alerts_found" not in results, "Stored results has deprecated 'alerts_found'"
+
+        finally:
+            if run_id:
+                await client.delete(f"backtest/runs/{run_id}")
+                await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+
+    @pytest.mark.asyncio
+    async def test_compare_endpoint_uses_canonical_field_names(self, client, db_pool):
+        """POST /backtest/compare - comparison uses total_trades field"""
+        # Create two runs to compare
+        yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+        day_before = (datetime.now() - timedelta(days=2)).strftime("%Y-%m-%d")
+        run_ids = []
+
+        try:
+            for date in [yesterday, day_before]:
+                response = await client.post(
+                    "backtest",
+                    json={"date": date, "save_run": True},
+                )
+                if response.status_code == 200:
+                    data = response.json()
+                    if data.get("run_id"):
+                        run_ids.append(data["run_id"])
+
+            if len(run_ids) < 2:
+                pytest.skip("Need at least 2 saved runs to test comparison")
+
+            # Compare the runs
+            compare_response = await client.post(
+                "backtest/compare",
+                json={"run_ids": run_ids},
+            )
+
+            assert compare_response.status_code == 200
+            compare_data = compare_response.json()
+
+            # Check each compared run uses canonical field names
+            for run in compare_data["runs"]:
+                assert (
+                    "total_trades" in run
+                ), "Compare response missing 'total_trades' - should NOT use 'trades'"
+                assert (
+                    "trades" not in run
+                ), "Compare response has deprecated 'trades' - should use 'total_trades'"
+
+        finally:
+            for run_id in run_ids:
+                await client.delete(f"backtest/runs/{run_id}")
+                await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+
+
+class TestBacktestDashboardIntegration:
+    """Tests for backtest → dashboard data flow.
+
+    CRITICAL: These tests verify that:
+    1. /positions/history shows only trades from the LATEST backtest run
+    2. Multiple backtest runs for the same date don't accumulate
+    3. The dashboard correctly reflects the most recent backtest results
+    """
+
+    TEST_DATE = "2025-01-17"  # Different date to avoid conflicts
+
+    @pytest.fixture
+    async def dashboard_test_data(self, db_pool):
+        """Set up minimal data for dashboard integration test."""
+        created_ids = {"alerts": [], "prices": []}
+        from uuid import uuid4
+        from decimal import Decimal
+        from datetime import datetime as dt, timezone
+
+        # Create price data
+        price_sequence = [
+            (5800.0, "14:30:00"),
+            (5805.0, "14:35:00"),
+            (5810.0, "14:40:00"),
+            (5815.0, "14:45:00"),
+            (5820.0, "14:50:00"),
+        ]
+
+        for price, time_str in price_sequence:
+            ts = dt.strptime(f"{self.TEST_DATE} {time_str}", "%Y-%m-%d %H:%M:%S").replace(
+                tzinfo=timezone.utc
+            )
+            await db_pool.execute(
+                """
+                INSERT INTO prices (created_at, ticker, price, source)
+                VALUES ($1, $2, $3, $4)
+                """,
+                ts,
+                "SPX",
+                Decimal(str(price)),
+                "SCHWAB",
+            )
+
+        # Create a trade alert
+        alert_id = uuid4()
+        alert_ts = dt.strptime(f"{self.TEST_DATE} 14:40:00", "%Y-%m-%d %H:%M:%S").replace(
+            tzinfo=timezone.utc
+        )
+        await db_pool.execute(
+            """
+            INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            """,
+            alert_id,
+            alert_ts,
+            "MES1",
+            "REV",
+            "bullish",
+            Decimal("5810.0"),
+            "REV|MES1|bullish|Test (80%)|5810.0",
+        )
+        created_ids["alerts"].append(alert_id)
+
+        # Create confidence record
+        confidence_id = uuid4()
+        await db_pool.execute(
+            """
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details)
+            VALUES ($1, $2, $3, $4, $5)
+            """,
+            confidence_id,
+            alert_id,
+            80,
+            80,
+            '{"tags": [], "action": "trade", "skip_reason": null}',
+        )
+
+        yield created_ids
+
+        # Cleanup
+        from datetime import datetime as dt, timezone
+
+        await db_pool.execute(
+            "DELETE FROM trade_alert_qualifications WHERE trade_alert_id = ANY($1::uuid[])",
+            created_ids["alerts"],
+        )
+        await db_pool.execute(
+            "DELETE FROM trade_alerts WHERE id = ANY($1::uuid[])",
+            created_ids["alerts"],
+        )
+        test_dt_start = dt.strptime(f"{self.TEST_DATE} 00:00:00", "%Y-%m-%d %H:%M:%S").replace(
+            tzinfo=timezone.utc
+        )
+        test_dt_end = dt.strptime(f"{self.TEST_DATE} 23:59:59", "%Y-%m-%d %H:%M:%S").replace(
+            tzinfo=timezone.utc
+        )
+        await db_pool.execute(
+            "DELETE FROM prices WHERE ticker = 'SPX' AND created_at BETWEEN $1 AND $2",
+            test_dt_start,
+            test_dt_end,
+        )
+
+    @pytest.mark.asyncio
+    async def test_positions_history_shows_latest_run_only(
+        self, client, db_pool, dashboard_test_data
+    ):
+        """
+        /positions/history should show only trades from the LATEST backtest run.
+
+        This test:
+        1. Runs a backtest and notes trade count
+        2. Runs another backtest for the same date
+        3. Verifies /positions/history shows trades from second run only, not accumulated
+        """
+        run_ids = []
+
+        try:
+            # First backtest
+            response1 = await client.post(
+                "backtest",
+                json={"date": self.TEST_DATE, "save_run": True},
+            )
+            assert response1.status_code == 200
+            data1 = response1.json()
+            run_id1 = data1.get("run_id")
+            if run_id1:
+                run_ids.append(run_id1)
+
+            # Second backtest (same date)
+            response2 = await client.post(
+                "backtest",
+                json={"date": self.TEST_DATE, "save_run": True},
+            )
+            assert response2.status_code == 200
+            data2 = response2.json()
+            run_id2 = data2.get("run_id")
+            if run_id2:
+                run_ids.append(run_id2)
+
+            if len(run_ids) < 2:
+                pytest.skip("Need 2 backtest runs to test latest-only logic")
+
+            # Get trades count from second run
+            trades2_count = data2.get("total_trades", 0)
+
+            # Get positions/history for the test date
+            history_response = await client.get(
+                "positions/history",
+                params={"date": self.TEST_DATE},
+            )
+            assert history_response.status_code == 200
+            history_data = history_response.json()
+
+            # CRITICAL: history count should match LATEST run only, not sum of both runs
+            # If we ran 2 backtests with X trades each, history should show X (not 2X)
+            assert history_data["count"] == trades2_count, (
+                f"positions/history shows {history_data['count']} trades but latest run had {trades2_count}. "
+                f"This suggests trades from multiple runs are being accumulated instead of showing latest only."
+            )
+
+        finally:
+            for run_id in run_ids:
+                await client.delete(f"backtest/runs/{run_id}")
+                await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)

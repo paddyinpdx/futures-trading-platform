@@ -288,20 +288,20 @@ def _validate_backtest_request(
 
 
 def _extract_results(result: dict) -> dict:
-    """Extract results data for storage in backtest_runs."""
+    """Extract results data for storage in backtest_runs.
+
+    IMPORTANT: Field names must match BacktestResultResponse schema exactly.
+    The frontend expects these same names when rehydrating stored runs.
+    """
     return {
-        "total_trades": result.get("trades", 0),
+        "total_trades": result.get("total_trades", 0),
         "wins": result.get("wins", 0),
         "losses": result.get("losses", 0),
-        "breakevens": 0,  # Not currently tracked
         "win_rate": result.get("win_rate", 0),
         "total_pnl_dollars": result.get("total_pnl_dollars", 0),
-        "total_pnl_pct": 0,  # Not currently calculated
-        "avg_win_pct": 0,  # Not currently tracked as %
-        "avg_loss_pct": 0,
         "profit_factor": result.get("profit_factor", 0),
         "max_drawdown_pct": result.get("max_drawdown_pct", 0),
-        "alerts_processed": result.get("alerts_found", 0),
+        "alerts_processed": result.get("alerts_processed", 0),
         "alerts_skipped": result.get("alerts_skipped", 0),
         "tag_analysis": result.get("tag_analysis", {}),
         "time_of_day_analysis": result.get("time_of_day_analysis", {}),

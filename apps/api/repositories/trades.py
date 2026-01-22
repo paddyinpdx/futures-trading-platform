@@ -152,6 +152,33 @@ class TradeRepository(BaseRepository):
         """
         return await self.fetch(query, today_start)
 
+    async def get_closed_trades_for_day(self, day_start: datetime) -> List[dict]:
+        """
+        Get REAL closed trades for a specific day with confidence data (excludes backtest trades).
+
+        This is called by get_closed_trades_for_date() when NO backtest exists
+        for the given date. It returns only real auto-traded positions, not any
+        stray backtest trades that might have been created that day.
+
+        Args:
+            day_start: Start of the day (timezone-aware datetime)
+
+        Returns:
+            List of closed trade dicts (excluding backtest trades)
+        """
+        from datetime import timedelta
+
+        day_end = day_start + timedelta(days=1)
+        query = f"""
+            {self._CLOSED_TRADE_SELECT}
+            WHERE t.status = 'closed'
+            AND t.closed_at >= $1
+            AND t.closed_at < $2
+            AND t.backtest_run_id IS NULL
+            ORDER BY t.closed_at DESC
+        """
+        return await self.fetch(query, day_start, day_end)
+
     async def get_closed_trades_by_run_id(
         self, run_id: UUID, day_start: datetime = None, day_end: datetime = None
     ) -> List[dict]:
@@ -239,6 +266,32 @@ class TradeRepository(BaseRepository):
             AND backtest_run_id IS NULL
         """
         return await self.fetch(query, today_start)
+
+    async def get_non_backtest_closed_pnl_after(
+        self, created_after: datetime, today_start: datetime
+    ) -> List[dict]:
+        """
+        Get P&L for non-backtest closed trades created after a timestamp.
+
+        Used to get live/sim trades that were opened AFTER a backtest completed,
+        so they can be combined with backtest P&L without double-counting.
+
+        Args:
+            created_after: Only include trades created after this timestamp
+            today_start: Start of today (for date filtering)
+
+        Returns:
+            List of dicts with pnl_dollars
+        """
+        query = """
+            SELECT pnl_dollars
+            FROM trades
+            WHERE status = 'closed'
+            AND closed_at >= $1
+            AND created_at > $2
+            AND backtest_run_id IS NULL
+        """
+        return await self.fetch(query, today_start, created_after)
 
     async def cancel_trade(self, trade_id: UUID) -> str:
         """

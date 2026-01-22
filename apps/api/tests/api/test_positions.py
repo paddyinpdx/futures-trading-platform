@@ -75,15 +75,13 @@ class TestPositionsAPI:
 
     @pytest.mark.asyncio
     async def test_get_position_history_no_date(self, client):
-        """GET positions/history - last 30 days (no date param)"""
+        """GET positions/history - requires date parameter"""
         response = await client.get("positions/history")
 
-        assert response.status_code == 200
+        # Date parameter is required to ensure consistent "latest backtest run" filtering
+        assert response.status_code == 400
         data = response.json()
-
-        assert "positions" in data
-        assert "count" in data
-        assert isinstance(data["positions"], list)
+        assert "MISSING_DATE" in str(data)
 
     @pytest.mark.asyncio
     async def test_get_position_history_with_date(self, client):
@@ -209,9 +207,9 @@ class TestClosedPositionsSanityValidation:
             if closed_at:
                 duration_seconds = (closed_at - opened_at).total_seconds()
                 # Trades shouldn't close in negative time
-                assert duration_seconds >= 0, (
-                    f"Trade closed before it opened! Opened: {opened_at}, Closed: {closed_at}"
-                )
+                assert (
+                    duration_seconds >= 0
+                ), f"Trade closed before it opened! Opened: {opened_at}, Closed: {closed_at}"
 
     @pytest.mark.asyncio
     async def test_quantity_is_present(self, client):

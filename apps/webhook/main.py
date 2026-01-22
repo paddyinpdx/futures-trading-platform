@@ -164,9 +164,8 @@ async def receive_alert(request: Request):
                     {"data": json.dumps(alert_data)},
                 )
 
-                # Log in original API format: icon, source, ticker, message preview
-                msg_preview = message[:80] + "..." if len(message) > 80 else message
-                log_info(f"Alert Received: {source} | {ticker} | {msg_preview}", icon)
+                # Log in original API format: icon, source, ticker, full message
+                log_info(f"{source} | {ticker} | {message}", icon)
 
                 return {
                     "status": "ok",

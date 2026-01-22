@@ -4,7 +4,7 @@ Positions Router
 Endpoints for viewing open, closed, and historical trading positions.
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import pytz
 from fastapi import APIRouter, Depends
@@ -178,30 +178,35 @@ async def get_position_history(
     """
     Historical closed positions by date.
 
+    Uses the same "latest backtest run only" logic as /positions/closed:
+    - If a backtest run exists for the requested date, show only trades from the latest run
+    - Otherwise, show all closed trades from that date
+
     Query params:
-        date: Date to fetch trades from (YYYY-MM-DD format). If not provided, returns last 30 days.
+        date: Date to fetch trades from (YYYY-MM-DD format). Required.
 
     Returns:
         {"positions": [...], "count": N}
     """
-    # Parse date or use last 30 days
-    if date:
-        try:
-            target_date = datetime.strptime(date, "%Y-%m-%d").replace(tzinfo=engine.tz)
-            date_start = target_date.replace(hour=0, minute=0, second=0, microsecond=0)
-            date_end = target_date.replace(hour=23, minute=59, second=59, microsecond=999999)
-        except ValueError:
-            raise ValidationError(
-                "Invalid date format. Use YYYY-MM-DD",
-                code="INVALID_DATE_FORMAT",
-                details={"field": "date", "value": date},
-            )
-    else:
-        # Last 30 days
-        date_end = datetime.now(engine.tz)
-        date_start = date_end - timedelta(days=30)
+    if not date:
+        raise ValidationError(
+            "Date parameter is required. Use YYYY-MM-DD format.",
+            code="MISSING_DATE",
+            details={"field": "date"},
+        )
 
-    closed_trades = await repos.trades.get_closed_trades_by_date_range(date_start, date_end)
+    try:
+        target_date = datetime.strptime(date, "%Y-%m-%d").replace(tzinfo=engine.tz)
+        date_start = target_date.replace(hour=0, minute=0, second=0, microsecond=0)
+    except ValueError:
+        raise ValidationError(
+            "Invalid date format. Use YYYY-MM-DD",
+            code="INVALID_DATE_FORMAT",
+            details={"field": "date", "value": date},
+        )
+
+    # Use the same logic as /positions/closed: latest backtest run only
+    closed_trades = await repos.get_closed_trades_for_date(target_date.date(), date_start)
 
     positions = []
     for trade in closed_trades:
@@ -265,17 +270,33 @@ async def get_positions_summary(
 
         total_pnl_dollars += pnl_dollars
 
-    # Get closed trades for display (may include backtest trades for the grid)
+    # Get closed trades for display (uses latest backtest run logic)
     today_date = datetime.now(engine.tz).date()
     closed_trades = await repos.get_closed_trades_for_dashboard(today_date, today_start)
     closed_count = len(closed_trades)
 
-    # For header P&L, ALWAYS use real trades only (never backtest)
-    # This is critical: header shows actual trading results, not simulated backtest P&L
-    real_closed_pnl = await repos.trades.get_today_closed_pnl(today_start)
-    for trade in real_closed_pnl:
+    # Calculate P&L from closed trades (includes backtest trades from grid)
+    max_closed_at = None
+    has_backtest_trades = False
+    for trade in closed_trades:
         if trade.get("pnl_dollars") is not None:
             total_pnl_dollars += float(trade["pnl_dollars"])
+        # Track if these are backtest trades and find max closed_at
+        if trade.get("backtest_run_id"):
+            has_backtest_trades = True
+            closed_at = trade.get("closed_at")
+            if closed_at and (max_closed_at is None or closed_at > max_closed_at):
+                max_closed_at = closed_at
+
+    # If there were backtest trades, also include any non-backtest trades
+    # created AFTER the backtest completed (to capture live trades that followed)
+    if has_backtest_trades and max_closed_at:
+        additional_trades = await repos.trades.get_non_backtest_closed_pnl_after(
+            max_closed_at, today_start
+        )
+        for trade in additional_trades:
+            if trade.get("pnl_dollars") is not None:
+                total_pnl_dollars += float(trade["pnl_dollars"])
 
     return {
         "open_count": len(trades),
@@ -313,10 +334,9 @@ async def get_historical_summary(
         )
 
     date_start = target_date.replace(hour=0, minute=0, second=0, microsecond=0)
-    date_end = target_date.replace(hour=23, minute=59, second=59, microsecond=999999)
 
-    # Get closed trades for this date
-    closed_trades = await repos.trades.get_closed_trades_by_date_range(date_start, date_end)
+    # Get closed trades for this date (uses latest backtest run only logic)
+    closed_trades = await repos.get_closed_trades_for_date(target_date.date(), date_start)
 
     total_pnl_dollars = 0
     wins = 0

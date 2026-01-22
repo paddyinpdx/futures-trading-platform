@@ -105,10 +105,14 @@ services:
     environment:
       - REDIS_URL=redis://redis:6379
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    volumes:
+      - ./apps/webhook:/app
+      - ./apps/shared:/app/shared
     depends_on:
       redis:
         condition: service_healthy
     restart: unless-stopped
+    command: uvicorn main:app --host 0.0.0.0 --port 8001 --reload
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
       interval: 10s

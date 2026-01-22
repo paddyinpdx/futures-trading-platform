@@ -31,10 +31,10 @@ interface BacktestResult {
   date?: string
   date_range?: { start: string; end: string; days: number }
   params: any
-  alerts_found: number
+  alerts_processed: number
   alerts_by_source?: Record<string, number>
   alerts_skipped: number
-  trades: number
+  total_trades: number
   wins: number
   losses: number
   win_rate: number
@@ -74,7 +74,7 @@ export function Backtest() {
   const [, setSavedRunId] = useState<string | null>(() => {
     return localStorage.getItem(BACKTEST_RUN_ID_KEY)
   })
-  const [, setIsRehydrating] = useState(!!localStorage.getItem(BACKTEST_RUN_ID_KEY))
+  const [isRehydrating, setIsRehydrating] = useState(!!localStorage.getItem(BACKTEST_RUN_ID_KEY))
 
   // Date selection state - will be rehydrated from saved run or set to most recent trading day
   const [startDate, setStartDate] = useState<string>(getToday())
@@ -163,36 +163,38 @@ export function Backtest() {
     return getToday()
   }, [])
 
-  // Initialize page on mount - load profiles, rehydrate or set defaults
+  // Initialize page on mount - rehydrate from saved run or set defaults
   useEffect(() => {
     const initialize = async () => {
-      // Load profiles first to get the ticker
-      const { selectedTicker } = await loadProfiles()
-
-      // Check if we have a saved run to rehydrate
       const runId = localStorage.getItem(BACKTEST_RUN_ID_KEY)
 
       if (runId) {
-        // Rehydrate from saved run
+        // REHYDRATION PATH: Just fetch saved run + profiles for dropdown
+        // No auto-selection, no trading day checks - all state comes from saved run
         try {
-          const run = await api.getBacktestRun(runId)
+          // Fetch profiles (for dropdown) and saved run in parallel
+          const [profilesData, run] = await Promise.all([
+            api.getTradingProfiles(),
+            api.getBacktestRun(runId)
+          ])
+
+          // Populate profile dropdown (but don't auto-select)
+          setProfiles(profilesData.profiles)
+
           if (run) {
-            // Rehydrate dates
+            // Populate all UI state from saved run
             setStartDate(run.date_range_start)
             setEndDate(run.date_range_end)
 
-            // Rehydrate results
             if (run.results) {
               setResult(run.results as unknown as BacktestResult)
             }
 
-            // Rehydrate data availability from saved run
             if (run.data_availability) {
               setAvailabilityResult(run.data_availability)
               setLastCheckedEndDate(run.date_range_end)
             }
 
-            // Rehydrate profile selection
             if (run.profile_name) {
               setSelectedProfiles([run.profile_name])
               setSelectedProfileTab(run.profile_name)
@@ -204,18 +206,17 @@ export function Backtest() {
           }
         } catch (err) {
           console.error('Failed to rehydrate from saved run:', err)
-          // Clear invalid run ID
           localStorage.removeItem(BACKTEST_RUN_ID_KEY)
           setSavedRunId(null)
         }
       }
 
-      // No saved run - set dates to most recent trading day
+      // FRESH START PATH: Load profiles with auto-selection, find most recent trading day
+      const { selectedTicker } = await loadProfiles()
       const recentTradingDay = await getMostRecentTradingDay(selectedTicker)
       setStartDate(recentTradingDay)
       setEndDate(recentTradingDay)
       setIsRehydrating(false)
-      // User will need to click Set to run DA check
     }
 
     initialize()
@@ -325,7 +326,7 @@ export function Backtest() {
             console.log(`[Backtest] ${profileName} result:`, {
               pnl: data.total_pnl_dollars,
               winRate: data.win_rate,
-              trades: data.trades,
+              trades: data.total_trades,
               profile: profileName
             })
             if (!data.error) {
@@ -418,7 +419,17 @@ export function Backtest() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left Panel - Input */}
         <div className="lg:col-span-1">
-          <Card>
+          <Card className="relative">
+            {/* Rehydration Overlay */}
+            {isRehydrating && (
+              <div className="absolute inset-0 bg-background/80 backdrop-blur-sm z-10 flex items-center justify-center rounded-lg">
+                <div className="text-center">
+                  <div className="animate-spin w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full mx-auto mb-3"></div>
+                  <div className="text-sm font-medium">Restoring previous backtest...</div>
+                  <div className="text-xs text-muted-foreground mt-1">Loading saved run data</div>
+                </div>
+              </div>
+            )}
             <CardHeader>
               <CardTitle>Configuration</CardTitle>
             </CardHeader>
@@ -449,7 +460,7 @@ export function Backtest() {
                         }}
                         min={getTwoYearsAgo()}
                         max={getToday()}
-                        disabled={loading}
+                        disabled={loading || isRehydrating}
                         className="w-full p-2 border rounded bg-background text-sm"
                         style={{ colorScheme: 'dark' }}
                       />
@@ -470,7 +481,7 @@ export function Backtest() {
                         }}
                         min={getTwoYearsAgo()}
                         max={getToday()}
-                        disabled={loading}
+                        disabled={loading || isRehydrating}
                         className="w-full p-2 border rounded bg-background text-sm"
                         style={{ colorScheme: 'dark' }}
                       />
@@ -537,7 +548,7 @@ export function Backtest() {
                                 setSelectedProfiles(selectedProfiles.filter(p => p !== profile.name))
                               }
                             }}
-                            disabled={loading || (!selectedProfiles.includes(profile.name) && selectedProfiles.length >= 4)}
+                            disabled={loading || isRehydrating || (!selectedProfiles.includes(profile.name) && selectedProfiles.length >= 4)}
                             className="cursor-pointer disabled:cursor-not-allowed"
                           />
                           <label htmlFor={`profile-${profile.name}`} className="text-sm cursor-pointer flex-1">
@@ -559,7 +570,7 @@ export function Backtest() {
               {/* Run Button */}
               <Button
                 onClick={runBacktest}
-                disabled={loading || selectedProfiles.length === 0 || !startDate || !endDate}
+                disabled={loading || isRehydrating || selectedProfiles.length === 0 || !startDate || !endDate}
                 className="w-full bg-green-600 hover:bg-green-700"
                 size="lg"
               >
@@ -739,12 +750,12 @@ export function Backtest() {
                     <div className="flex flex-wrap items-center gap-4 text-sm">
                       <div className="flex items-center gap-2">
                         <span className="text-muted-foreground">Alerts:</span>
-                        <span className="font-medium">{result.alerts_found}</span>
+                        <span className="font-medium">{result.alerts_processed}</span>
                       </div>
                       <div className="text-border">|</div>
                       <div className="flex items-center gap-2">
                         <span className="text-muted-foreground">Trades:</span>
-                        <span className="font-medium">{result.trades}</span>
+                        <span className="font-medium">{result.total_trades}</span>
                       </div>
                       <div className="text-border">|</div>
                       <div className="flex items-center gap-2">

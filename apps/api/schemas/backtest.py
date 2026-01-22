@@ -216,14 +216,14 @@ class DataAvailabilityInfo(BaseModel):
 class BacktestResultResponse(BaseModel):
     """Response from POST /backtest."""
 
-    trades: int = Field(default=0, description="Total number of trades")
+    total_trades: int = Field(default=0, description="Total number of trades")
     wins: int = Field(default=0, description="Number of winning trades")
     losses: int = Field(default=0, description="Number of losing trades")
     win_rate: float = Field(default=0, description="Win rate percentage")
     total_pnl_dollars: float = Field(default=0, description="Total P&L in dollars")
     profit_factor: float = Field(default=0, description="Profit factor (gross profit / gross loss)")
     max_drawdown_pct: float = Field(default=0, description="Maximum drawdown percentage")
-    alerts_found: int = Field(default=0, description="Number of alerts processed")
+    alerts_processed: int = Field(default=0, description="Number of alerts processed")
     alerts_by_source: dict[str, int] = Field(default={}, description="Alert counts by source type")
     alerts_skipped: int = Field(default=0, description="Number of alerts skipped")
     daily_results: list[BacktestDailyResult] = Field(

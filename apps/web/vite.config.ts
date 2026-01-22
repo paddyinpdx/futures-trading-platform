@@ -18,6 +18,11 @@ export default defineConfig({
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api/, ''),
       },
+      '/webhook-health': {
+        target: 'http://localhost:8001',
+        changeOrigin: true,
+        rewrite: () => '/health',
+      },
     },
   },
 })

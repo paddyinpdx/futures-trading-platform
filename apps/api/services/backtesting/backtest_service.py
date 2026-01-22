@@ -445,7 +445,7 @@ async def run_date_range(
         daily_results.append(
             {
                 "date": test_date.isoformat(),
-                "trades": result["trades"],
+                "trades": result["total_trades"],
                 "wins": result.get("wins", 0),
                 "losses": result.get("losses", 0),
                 "pnl_dollars": result["total_pnl_dollars"],
@@ -502,10 +502,10 @@ async def run_date_range(
             "days": len(dates_to_test),
         },
         "params": params,
-        "alerts_found": len(all_trades) + len(all_skipped),
+        "alerts_processed": len(all_trades) + len(all_skipped),
         "alerts_by_source": aggregated_alerts_by_source,
         "alerts_skipped": len(all_skipped),
-        "trades": len(all_trades),
+        "total_trades": len(all_trades),
         "wins": len(wins),
         "losses": len(losses),
         "win_rate": round(100 * len(wins) / len(all_trades)) if all_trades else 0,
@@ -992,44 +992,60 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
     # =======================================================================
     # FORCE SETTLEMENT: Close any remaining open trades at market close
     # This handles the case where no price events occurred at/after market close
+    # EXCEPTION: If backtesting TODAY during market hours, leave trades open
+    # so they can be managed as live positions going forward
     # =======================================================================
     remaining_open = await trading_engine.get_open_trades(
         ticker=trade_ticker, account_name=BACKTEST_ACCOUNT
     )
     if remaining_open:
-        # Use market close time and last known price for settlement
-        settlement_time = tz.localize(datetime.combine(backtest_date, trading_engine.market_close))
-        historical_context.current_time = settlement_time
+        # Check if we're backtesting today and market is still open
+        now = datetime.now(tz)
+        is_today = backtest_date == now.date()
+        market_still_open = now.time() < trading_engine.market_close
 
-        # Get last price from the timeline (or use 0 if none)
-        last_price = price_timeline[-1][1] if price_timeline else 0
+        if is_today and market_still_open:
+            # Don't force settlement - leave trades open for live management
+            log_info(
+                f"Backtesting today during market hours - leaving {len(remaining_open)} "
+                f"trades open for live management"
+            )
+        else:
+            # Normal settlement logic for historical backtests or after market close
+            settlement_time = tz.localize(
+                datetime.combine(backtest_date, trading_engine.market_close)
+            )
+            historical_context.current_time = settlement_time
 
-        log_info(
-            f"Forcing settlement of {len(remaining_open)} open trades at market close "
-            f"(price={last_price})"
-        )
+            # Get last price from the timeline (or use 0 if none)
+            last_price = price_timeline[-1][1] if price_timeline else 0
 
-        # Call check_open_trades - monitoring service will detect settlement time
-        settled_trades = await trading_engine.check_open_trades(
-            trade_ticker,
-            last_price,
-            historical_context=historical_context,
-            account_name=BACKTEST_ACCOUNT,
-        )
+            log_info(
+                f"Forcing settlement of {len(remaining_open)} open trades at market close "
+                f"(price={last_price})"
+            )
 
-        for trade in settled_trades:
-            pnl_pct = float(trade.get("pnl_pct") or 0)
-            opt_type = trade.get("option_type")
-            strike = trade.get("strike")
-            if opt_type and strike:
-                trade_log.append(
-                    f"{settlement_time.strftime('%H:%M')} SETTLE {opt_type.upper()} {strike} ({pnl_pct:+.0f}%)"
-                )
-            else:
-                direction = trade.get("direction", "").upper()
-                trade_log.append(
-                    f"{settlement_time.strftime('%H:%M')} SETTLE {direction} ({pnl_pct:+.0f}%)"
-                )
+            # Call check_open_trades - monitoring service will detect settlement time
+            settled_trades = await trading_engine.check_open_trades(
+                trade_ticker,
+                last_price,
+                historical_context=historical_context,
+                account_name=BACKTEST_ACCOUNT,
+            )
+
+            for trade in settled_trades:
+                pnl_pct = float(trade.get("pnl_pct") or 0)
+                opt_type = trade.get("option_type")
+                strike = trade.get("strike")
+                if opt_type and strike:
+                    trade_log.append(
+                        f"{settlement_time.strftime('%H:%M')} SETTLE {opt_type.upper()} {strike} ({pnl_pct:+.0f}%)"
+                    )
+                else:
+                    direction = trade.get("direction", "").upper()
+                    trade_log.append(
+                        f"{settlement_time.strftime('%H:%M')} SETTLE {direction} ({pnl_pct:+.0f}%)"
+                    )
 
     # =======================================================================
     # HANDLE CANCELLATION
@@ -1064,10 +1080,10 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
         return {
             "date": date_str,
             "params": params,
-            "alerts_found": len(signals),
+            "alerts_processed": len(signals),
             "alerts_by_source": alerts_by_source,
             "alerts_skipped": len(skipped_alerts),
-            "trades": 0,
+            "total_trades": 0,
             "message": "No trades generated",
             "skipped_alerts": skipped_alerts[:20],
             "trade_log": trade_log,
@@ -1115,10 +1131,10 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
             "exit_on_loss_of_ema": ema_exit_config if ema_exit_config else None,
             "eod_risk_close": params.get("eod_risk_close", config.get("eod_risk_close", {})),
         },
-        "alerts_found": len(signals),
+        "alerts_processed": len(signals),
         "alerts_by_source": alerts_by_source,
         "alerts_skipped": len(skipped_alerts),
-        "trades": len(closed_trades),
+        "total_trades": len(closed_trades),
         "wins": len(wins),
         "losses": len(losses),
         "win_rate": round(100 * len(wins) / len(closed_trades)),

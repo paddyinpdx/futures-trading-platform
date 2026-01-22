@@ -93,8 +93,8 @@ describe('Backtester API', () => {
 
       const data = await response.json()
       // Should have backtest result structure
-      expect(data).toHaveProperty('alerts_found')
-      expect(data).toHaveProperty('trades')
+      expect(data).toHaveProperty('alerts_processed')
+      expect(data).toHaveProperty('total_trades')
       expect(data).toHaveProperty('wins')
       expect(data).toHaveProperty('losses')
       expect(data).toHaveProperty('win_rate')
@@ -139,8 +139,8 @@ describe('Backtester API', () => {
       expect(response.ok).toBe(true)
 
       const data = await response.json()
-      expect(data).toHaveProperty('alerts_found')
-      expect(data).toHaveProperty('trades')
+      expect(data).toHaveProperty('alerts_processed')
+      expect(data).toHaveProperty('total_trades')
     })
 
     it('should include core metrics in results', async () => {
@@ -159,11 +159,11 @@ describe('Backtester API', () => {
 
       const data = await response.json()
       // Check core metrics are present
-      expect(data).toHaveProperty('trades')
+      expect(data).toHaveProperty('total_trades')
       expect(data).toHaveProperty('wins')
       expect(data).toHaveProperty('losses')
       expect(data).toHaveProperty('total_pnl_dollars')
-      expect(data).toHaveProperty('alerts_found')
+      expect(data).toHaveProperty('alerts_processed')
     })
 
     it('should use DEFAULT profile when profile_name not provided', async () => {
