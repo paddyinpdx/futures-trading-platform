@@ -132,7 +132,9 @@ def clear_cancelled(run_id: str) -> None:
 # See: plans/qualification-simplification.md Part D
 
 
-async def _get_closed_backtest_trades(db_pool, backtest_date: date, tz, trade_ticker: str) -> list:
+async def _get_closed_backtest_trades(
+    db_pool, backtest_date: date, tz, trade_ticker: str, backtest_run_id: str = None
+) -> list:
     """
     Query closed backtest trades for a date from the database.
 
@@ -141,32 +143,61 @@ async def _get_closed_backtest_trades(db_pool, backtest_date: date, tz, trade_ti
         backtest_date: Date to query
         tz: Timezone string
         trade_ticker: Ticker for trades (e.g., MES1 for futures)
+        backtest_run_id: UUID of the backtest run to filter by (required for isolation)
 
     Returns:
         List of closed trade dicts
     """
-    rows = await db_pool.fetch(
-        """
-        SELECT
-            t.*,
-            ta.tv_alert_message,
-            taq.raw_score as original_confidence,
-            taq.qualified_score as qualified_confidence,
-            taq.qualification_details
-        FROM trades t
-        LEFT JOIN trade_alert_qualifications taq ON t.trade_alert_qualification_id = taq.id
-        LEFT JOIN trade_alerts ta ON taq.trade_alert_id = ta.id
-        WHERE DATE(t.opened_at AT TIME ZONE $1) = $2
-          AND t.trading_account = $3
-          AND t.ticker = $4
-          AND t.status = 'closed'
-        ORDER BY t.opened_at
-        """,
-        str(tz),
-        backtest_date,
-        BACKTEST_ACCOUNT,
-        trade_ticker,
-    )
+    # Build query with optional backtest_run_id filter
+    if backtest_run_id:
+        rows = await db_pool.fetch(
+            """
+            SELECT
+                t.*,
+                ta.tv_alert_message,
+                taq.raw_score as original_confidence,
+                taq.qualified_score as qualified_confidence,
+                taq.qualification_details
+            FROM trades t
+            LEFT JOIN trade_alert_qualifications taq ON t.trade_alert_qualification_id = taq.id
+            LEFT JOIN trade_alerts ta ON taq.trade_alert_id = ta.id
+            WHERE DATE(t.opened_at AT TIME ZONE $1) = $2
+              AND t.trading_account = $3
+              AND t.ticker = $4
+              AND t.status = 'closed'
+              AND t.backtest_run_id = $5
+            ORDER BY t.opened_at
+            """,
+            str(tz),
+            backtest_date,
+            BACKTEST_ACCOUNT,
+            trade_ticker,
+            backtest_run_id,
+        )
+    else:
+        # Fallback for legacy calls without run_id (shouldn't happen)
+        rows = await db_pool.fetch(
+            """
+            SELECT
+                t.*,
+                ta.tv_alert_message,
+                taq.raw_score as original_confidence,
+                taq.qualified_score as qualified_confidence,
+                taq.qualification_details
+            FROM trades t
+            LEFT JOIN trade_alert_qualifications taq ON t.trade_alert_qualification_id = taq.id
+            LEFT JOIN trade_alerts ta ON taq.trade_alert_id = ta.id
+            WHERE DATE(t.opened_at AT TIME ZONE $1) = $2
+              AND t.trading_account = $3
+              AND t.ticker = $4
+              AND t.status = 'closed'
+            ORDER BY t.opened_at
+            """,
+            str(tz),
+            backtest_date,
+            BACKTEST_ACCOUNT,
+            trade_ticker,
+        )
 
     trades = []
     for row in rows:
@@ -1071,7 +1102,9 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
     # CALCULATE STATS FROM DATABASE
     # Trades are now created and closed via TradeManager, query DB for results
     # =======================================================================
-    closed_trades = await _get_closed_backtest_trades(db_pool, backtest_date, tz, trade_ticker)
+    closed_trades = await _get_closed_backtest_trades(
+        db_pool, backtest_date, tz, trade_ticker, backtest_run_id
+    )
 
     if not closed_trades:
         # Count alerts by source even when no trades

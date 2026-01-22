@@ -14,11 +14,15 @@ System_Ext(thetadata, "ThetaData API", "Historical options data")
 System_Boundary(keryx, "Keryx Trading System") {
     Container(web_ui, "Web UI", "React/TypeScript/Vite", "Trading dashboard with positions, alerts, zones, gaps, manual trade entry, trading profiles, backtest history, and real-time updates")
 
-    Container(api_service, "API Service", "Python/FastAPI", "Core trading engine with trade alert processing, trade monitoring, option pricing, backtesting, and reporting services. Architecture enforced via import-linter.")
+    Container(webhook, "Webhook Service", "Python/FastAPI", "Minimal alert receiver: parses TradingView webhooks, publishes to Redis Streams. No business logic, no DB access.")
+
+    Container(api_service, "API Service", "Python/FastAPI", "Core trading engine: alert processing, trade monitoring, option pricing, backtesting, reporting. Consumes alerts from Redis.")
 
     Container(ws_server, "WebSocket Server", "Python/websockets", "Real-time push notifications for alerts, price updates, and position changes")
 
-    ContainerDb(postgres, "Database", "PostgreSQL", "Stores alerts, trades, confidences, levels, zones, gaps, market conditions, option quotes, trading profiles, backtest runs, and price history")
+    ContainerDb(redis, "Redis", "Redis 7", "Event bus backbone: Streams for durable alerts (trade/level), Pub/Sub for ephemeral UI events")
+
+    ContainerDb(postgres, "Database", "PostgreSQL", "Stores alerts, trades, qualifications, levels, zones, gaps, conditions, option quotes, profiles, backtest runs, prices")
 
     Container(tts_model, "TTS Model", "Kokoro ONNX", "Text-to-speech engine for voice announcements")
 }
@@ -29,8 +33,11 @@ Rel(trader, ws_server, "Receives real-time updates", "WebSocket")
 Rel(web_ui, api_service, "Makes API calls", "JSON/HTTPS")
 Rel(web_ui, ws_server, "Subscribes to updates", "WebSocket")
 
-Rel(tradingview, api_service, "Sends webhooks", "JSON/HTTPS")
+Rel(tradingview, webhook, "Sends webhooks", "JSON/HTTPS")
 
+Rel(webhook, redis, "Publishes alerts", "Redis Streams")
+
+Rel(api_service, redis, "Consumes alerts, publishes UI events", "Streams/Pub-Sub")
 Rel(api_service, postgres, "Reads/writes data", "asyncpg")
 Rel(api_service, schwab, "Fetches quotes, places orders", "schwab-py/REST")
 Rel(api_service, thetadata, "Fetches historical data", "REST API")

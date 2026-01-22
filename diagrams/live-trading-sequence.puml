@@ -11,10 +11,13 @@ participant "PriceScheduler\n(every 5s)" as Sched
 participant "PriceService" as PS
 participant "PriceProcessor" as PP
 database "PostgreSQL" as DB
+participant "EventBus" as Events
+participant "Subscribers" as Subs
+participant "PositionsService" as Positions
 participant "WebSocket" as WS
-participant "TradeManager" as TM
-participant "TradeMonitoringService" as TMS
-participant "Webhook\n(/webhook/alert)" as WH
+participant "Webhook\nService" as Webhook
+participant "Redis" as Redis
+participant "AlertConsumer" as Consumer
 participant "AlertHandler" as AH
 participant "AlertProcessingService" as APS
 
@@ -28,63 +31,74 @@ activate PS
 PS --> Sched: price
 deactivate PS
 
-Sched -> PS: on_price_update(ticker, price, "POLL")
+Sched -> PS: on_price_update(ticker, price, "SCHWAB")
 activate PS
 
 PS -> PP: process_price_update(ticker, price, ...)
 activate PP
 
 PP -> DB: INSERT prices
-PP -> WS: broadcast_price_update()
+PP -> Events: publish(PriceUpdatedEvent)
+deactivate PP
 
-note right of PP
-  **Trade Monitoring Triggered Here**
-  Only if market hours for ticker
+note right of Events
+  **Event-Driven Trade Monitoring**
+  PriceUpdatedEvent triggers subscribers
+  for exit checking and UI updates
 end note
 
-PP -> TM: check_pending_trades(ticker, price)
-activate TM
-TM --> PP: triggered_orders[]
-deactivate TM
+Events -> Subs: PriceUpdatedSubscriber
+Subs -> WS: broadcast_price_update()
 
-PP -> TM: check_open_trades(ticker, price)
-activate TM
+Events -> Subs: TradeMonitoringSubscriber
+activate Subs
 
-TM -> TMS: check_open_trades(ticker, price)
-activate TMS
-TMS -> DB: SELECT open trades WHERE ticker = X
-TMS -> TMS: check_exit_conditions()\n- stop_loss / profit_target\n- breakeven trigger\n- trailing stop\n- EMA exit\n- EOD risk close
-TMS --> TM: TradeMonitoringResult\n{exits[], breakeven_triggers[]}
-deactivate TMS
+Subs -> DB: get_open_trades(ticker)
+DB --> Subs: open_trades[]
 
-loop for each exit decision
-    TM -> TM: close_trade(trade_id, reason)
-    TM -> DB: UPDATE trades SET status='closed'
+loop for each open trade
+    Subs -> Subs: check_exit_conditions()\n- stop_loss / profit_target\n- breakeven trigger\n- trailing stop\n- EMA exit\n- EOD risk close
 end
 
-TM --> PP: closed_trades[]
-deactivate TM
+alt exit triggered
+    Subs -> DB: UPDATE trades SET status='closed'
+    Subs -> Events: publish(TradeClosedEvent)
+end
 
-PP --> PS: result
-deactivate PP
+deactivate Subs
+
+Events -> Subs: PositionsSnapshotSubscriber
+activate Subs
+Subs -> Positions: get_positions_snapshot()
+Positions -> DB: get_open_trades_filtered()
+Positions --> Subs: snapshot with P&L
+Subs -> WS: broadcast_positions_snapshot()
+deactivate Subs
+
 deactivate PS
 
 ' ============================================================================
-' FLOW 2: TRADE ALERT (from TradingView)
+' FLOW 2: TRADE ALERT (from TradingView via Webhook)
 ' ============================================================================
-== Trade Alert Flow (from TradingView webhook) ==
+== Trade Alert Flow (TradingView -> Webhook -> Redis -> API) ==
 
-WH -> AH: handle_alert(message)
+Webhook -> Redis: XADD alerts:trade\n{message, ticker, source}
+note right of Webhook
+  Webhook returns 200 immediately.
+  No DB access, no business logic.
+end note
+
+Consumer -> Redis: XREADGROUP alerts:trade
+Redis --> Consumer: alert data
+
+Consumer -> AH: handle_alert(message)
 activate AH
 
 AH -> AH: parse_alert(message)
 note right: Extract ticker, direction,\nconfidence, price, source
 
 alt is_trade_alert (REV, MAC, etc.)
-    AH -> TM: process_trade_alert(alert)
-    activate TM
-
-    TM -> APS: process_trade_alert(alert)
+    AH -> APS: process_trade_alert(alert)
     activate APS
 
     APS -> DB: INSERT trade_alerts
@@ -97,24 +111,24 @@ alt is_trade_alert (REV, MAC, etc.)
 
     APS -> APS: Check execution conditions:\n- trading_enabled?\n- market_hours?\n- min_confidence?\n- max_open_trades?
 
-    APS --> TM: {action, confidence, tags}
+    APS --> AH: {action, confidence, tags}
     deactivate APS
 
     alt action == "ready_to_trade"
-        TM -> TM: open_trade()
-        TM -> DB: INSERT trades (status='open')
-        TM --> AH: {action: "opened", trade}
+        AH -> DB: INSERT trades (status='open')
+        AH -> Events: publish(TradeOpenedEvent)
+        AH --> Consumer: {action: "opened", trade}
     else action == "skip"
-        TM --> AH: {action: "skip", reason}
+        AH --> Consumer: {action: "skip", reason}
     end
-    deactivate TM
 
 else is_level_alert (MA, KDL, etc.)
     AH -> DB: INSERT levels
 end
 
-AH --> WH: result
 deactivate AH
+
+Consumer -> Redis: XACK (acknowledge processed)
 
 ' ============================================================================
 ' KEY OBSERVATIONS
@@ -122,21 +136,23 @@ deactivate AH
 legend right
   **Key Observations:**
 
-  1. Price updates drive trade monitoring
+  1. **Webhook Separation:**
+     - Webhook Service only receives & queues
+     - API consumes from Redis Streams
+     - Security isolation achieved
+
+  2. **Price updates drive trade monitoring**
      - Scheduler polls every 5 seconds
-     - Each price triggers exit checks
+     - PriceUpdatedEvent triggers exits
 
-  2. Trade alerts are processed independently
-     - Webhook receives, handler processes
-     - Qualification runs, trade may open
+  3. **PositionsService is single source of truth**
+     - Both REST API and WebSocket use it
+     - Handles backtest run filtering
 
-  3. No "interleaving" logic needed
-     - Events processed as they arrive
-     - Services handle their own logic
-
-  4. TradeManager delegates to services
-     - TradeMonitoringService for exits
-     - AlertProcessingService for qualification
+  4. **Event-driven architecture**
+     - Publishers emit events
+     - Subscribers react independently
+     - Decoupled, extensible
 endlegend
 
 @enduml

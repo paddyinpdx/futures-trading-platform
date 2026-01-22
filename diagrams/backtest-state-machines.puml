@@ -1,1004 +1,249 @@
-@startuml backtest-component-overview
-title Backtest Component Overview
-skinparam backgroundColor #1a1a1a
-skinparam component {
-  BackgroundColor #2d2d2d
-  BorderColor #4a9eff
-  FontColor #ffffff
-}
-skinparam arrow {
-  Color #4a9eff
+@startuml backtest-state-machines
+title Backtest State Machines
+
+skinparam backgroundColor white
+skinparam state {
+  BackgroundColor #f5f5f5
+  BorderColor #333333
+  FontColor #333333
+  ArrowColor #333333
 }
 skinparam note {
-  BackgroundColor #3d3d00
-  BorderColor #ffcc00
-  FontColor #ffffff
+  BackgroundColor #ffffcc
+  BorderColor #999900
+  FontColor #333333
 }
 
-package "core/" {
-  [Backtester] as BT
-  [TradeManager] as TM
-  [TradeAlertQualifier] as TAQ
-  [HistoricalTimeContext] as HTC
+' ===========================================================================
+' BACKTEST RUN STATE MACHINE
+' ===========================================================================
+@startuml
+title Backtest Run Lifecycle
+
+[*] --> Pending : POST /backtest
+
+state "Pending" as Pending {
+  Pending : Validate request
+  Pending : Load profile
+  Pending : Create run record
 }
 
-package "services/" {
-  [TradeAlertProcessingService] as TAPS
-  [TradeMonitoringService] as TMS
+Pending --> Running : Validation passed
+Pending --> Failed : Validation failed
+
+state "Running" as Running {
+  Running : Load historical data
+  Running : Process timeline events
+  Running : Track trades
 }
 
-package "repositories/" {
-  [TradeRepository] as TR
-  [AlertRepository] as AR
-  [ConfidenceRepository] as CR
+Running --> Completed : All events processed
+Running --> Failed : Error during processing
+
+state "Completed" as Completed {
+  Completed : Calculate statistics
+  Completed : Store results
+  Completed : Return response
 }
 
-database "PostgreSQL" as DB
+state "Failed" as Failed {
+  Failed : Log error
+  Failed : Store error details
+}
 
-BT --> TM : process_trade_alert()\ncheck_open_trades()\nget_open_trades()
-BT --> HTC : load historical data\nget_price_at()\nget_levels_at()
-
-TM --> TAPS : process_trade_alert()
-TM --> TMS : check_open_trades()
-TM --> TR : create_trade()\nupdate_trade()
-TM --> AR : mark_alert_traded()
-
-TAPS --> TAQ : qualify()
-TAPS --> TR : get_open_trades_by_ticker()
-TAPS --> AR : store_alert()\nstore_confidence()
-
-TMS --> TR : get_open_trades_by_ticker()
-
-TR --> DB
-AR --> DB
-CR --> DB
-
-note right of BT
-  **Backtester** is the orchestrator.
-  It creates a timeline of events
-  and calls TradeManager for each.
-end note
-
-note right of TM
-  **TradeManager** is the facade.
-  External code should only
-  interact with TradeManager,
-  not the services directly.
-end note
+Completed --> [*]
+Failed --> [*]
 
 @enduml
 
 
-@startuml backtester-state-machine
-title Backtester State Machine (core/backtester.py)
-skinparam backgroundColor #1a1a1a
-skinparam state {
-  BackgroundColor #2d2d2d
-  BorderColor #4a9eff
-  FontColor #ffffff
-  ArrowColor #4a9eff
-}
-skinparam note {
-  BackgroundColor #3d3d00
-  BorderColor #ffcc00
-  FontColor #ffffff
+' ===========================================================================
+' TRADE ALERT PROCESSING STATE MACHINE
+' ===========================================================================
+@startuml
+title Trade Alert Processing (during backtest)
+
+[*] --> Received
+
+state "Received" as Received {
+  Received : Parse alert data
+  Received : Set historical timestamp
 }
 
-[*] --> Initialize
+Received --> Qualifying
 
-state "Initialize" as Initialize {
-  Initialize : backtest_date = params["date"]
-  Initialize : profile = load_profile(params["profile_name"])
-  Initialize : trade_ticker = profile.position.ticker (e.g., "MES1")
-  Initialize : signal_ticker = get_family_leader(trade_ticker) (e.g., "SPX")
-  Initialize : max_open = profile.management.max_open_trades
+state "Qualifying" as Qualifying {
+  Qualifying : Apply level rules
+  Qualifying : Apply zone rules
+  Qualifying : Apply conditions
+  Qualifying : Check hard rejections
 }
 
-Initialize --> Cleanup
-
-state "Cleanup" as Cleanup {
-  Cleanup : **_cleanup_backtest_data()**
-  Cleanup : DELETE FROM trades WHERE trading_account != 'Brokerage'
-  Cleanup : AND opened_at >= backtest_date
-  Cleanup :
-  Cleanup : **NOTE: Does NOT reset traded=FALSE on alerts**
-}
-
-Cleanup --> LoadHistoricalData
-
-state "LoadHistoricalData" as LoadHistoricalData {
-  LoadHistoricalData : **HistoricalTimeContext.load_historical_context()**
-  LoadHistoricalData : - Load underlying_prices for signal_ticker
-  LoadHistoricalData : - Load levels for signal_ticker
-  LoadHistoricalData : - Load zones for signal_ticker
-  LoadHistoricalData : - Load market_conditions
-  LoadHistoricalData :
-  LoadHistoricalData : **_load_signals()**
-  LoadHistoricalData : - Fetch trade_alerts for backtest_date
-  LoadHistoricalData : - Filter by signal_ticker (SPX)
-}
-
-LoadHistoricalData --> CreateTimeline
-
-state "CreateTimeline" as CreateTimeline {
-  CreateTimeline : **_create_interleaved_timeline()**
-  CreateTimeline : Merge alerts + prices chronologically
-  CreateTimeline : Each event = (timestamp, type, data)
-  CreateTimeline : type = "price" or "alert"
-}
-
-CreateTimeline --> ProcessTimeline
-
-state "ProcessTimeline" as ProcessTimeline {
-  state "GetNextEvent" as GetNextEvent
-
-  GetNextEvent --> ProcessPriceEvent : event_type == "price"
-  GetNextEvent --> ProcessAlertEvent : event_type == "alert"
-  GetNextEvent --> ForceSettlement : no more events
-
-  state "ProcessPriceEvent" as ProcessPriceEvent {
-    ProcessPriceEvent : historical_context.current_time = event_ts
-    ProcessPriceEvent :
-    ProcessPriceEvent : **Call: TradeManager.check_open_trades()**
-    ProcessPriceEvent : - ticker = trade_ticker
-    ProcessPriceEvent : - price = event_price
-    ProcessPriceEvent : - account_name = BACKTEST_ACCOUNT
-    ProcessPriceEvent :
-    ProcessPriceEvent : Returns list of closed trades
-  }
-
-  ProcessPriceEvent --> GetNextEvent
-
-  state "ProcessAlertEvent" as ProcessAlertEvent {
-    ProcessAlertEvent : historical_context.current_time = event_ts
-    ProcessAlertEvent :
-    ProcessAlertEvent : Build alert_for_processing dict:
-    ProcessAlertEvent : - ticker = trade_ticker (MES1)
-    ProcessAlertEvent : - direction, price, confidence
-    ProcessAlertEvent :
-    ProcessAlertEvent : **Call: TradeManager.process_trade_alert()**
-    ProcessAlertEvent : - alert = alert_for_processing
-    ProcessAlertEvent : - historical_context = context
-    ProcessAlertEvent : - account_name = BACKTEST_ACCOUNT
-    ProcessAlertEvent : - existing_alert_id = original alert UUID
-    ProcessAlertEvent :
-    ProcessAlertEvent : Returns: {action, trade?, reason?}
-  }
-
-  ProcessAlertEvent --> GetNextEvent
-}
-
-state "ForceSettlement" as ForceSettlement {
-  ForceSettlement : **Call: TradeManager.get_open_trades()**
-  ForceSettlement : - ticker = trade_ticker
-  ForceSettlement : - account_name = BACKTEST_ACCOUNT
-  ForceSettlement :
-  ForceSettlement : If any open trades remain:
-  ForceSettlement : **Call: TradeManager.check_open_trades()**
-  ForceSettlement : at market_close time to force settlement
-}
-
-ForceSettlement --> CalculateResults
-
-state "CalculateResults" as CalculateResults {
-  CalculateResults : Count wins, losses
-  CalculateResults : Calculate P&L, win rate
-  CalculateResults : Build results dict
-}
-
-CalculateResults --> SaveRun
-
-state "SaveRun" as SaveRun {
-  SaveRun : **BacktestRunRepository.create_run()**
-  SaveRun : Save to backtest_runs table
-}
-
-SaveRun --> [*]
-
-note right of ProcessAlertEvent
-  **CRITICAL PATH**
-
-  This is where alerts get processed.
-  TradeManager.process_trade_alert()
-  will either:
-  - Open a trade (mark_alert_traded called)
-  - Skip (no trade, no mark_alert_traded)
-
-  The result determines if the alert
-  gets the checkmark in the UI.
-end note
-
-note right of Cleanup
-  **POTENTIAL BUG**
-
-  Cleanup deletes trades but
-  does NOT reset traded=FALSE
-  on alerts from previous runs.
-end note
-
-@enduml
-
-
-@startuml trademanager-state-machine
-title TradeManager State Machine (core/trade_manager.py)
-skinparam backgroundColor #1a1a1a
-skinparam state {
-  BackgroundColor #2d2d2d
-  BorderColor #4a9eff
-  FontColor #ffffff
-  ArrowColor #4a9eff
-}
-skinparam note {
-  BackgroundColor #3d3d00
-  BorderColor #ffcc00
-  FontColor #ffffff
-}
-
-state "TradeManager" as TM {
-
-  state "process_trade_alert()" as PTA {
-    [*] --> DelegateToService
-
-    state "DelegateToService" as DelegateToService {
-      DelegateToService : **Call: TradeAlertProcessingService.process_trade_alert()**
-      DelegateToService : - alert dict
-      DelegateToService : - historical_context
-      DelegateToService : - require_approval flag
-      DelegateToService : - existing_alert_id (for backtest)
-      DelegateToService :
-      DelegateToService : Returns: TradeAlertProcessingResult
-    }
-
-    DelegateToService --> HandleResult
-
-    state "HandleResult" as HandleResult
-
-    HandleResult --> ReturnSkip : result.action == "skip"
-    HandleResult --> ReturnConfirmation : result.action == "requires_confirmation"
-    HandleResult --> CheckRestrictions : result.action == "ready_to_trade"
-
-    state "ReturnSkip" as ReturnSkip {
-      ReturnSkip : Return {action: "skip", reason: ...}
-      ReturnSkip :
-      ReturnSkip : **NO mark_alert_traded()**
-      ReturnSkip : **NO trade created**
-    }
-    ReturnSkip --> [*]
-
-    state "ReturnConfirmation" as ReturnConfirmation {
-      ReturnConfirmation : Return {action: "requires_confirmation", ...}
-      ReturnConfirmation :
-      ReturnConfirmation : **NO mark_alert_traded()**
-      ReturnConfirmation : **NO trade created**
-    }
-    ReturnConfirmation --> [*]
-
-    state "CheckRestrictions" as CheckRestrictions {
-      CheckRestrictions : **check_restrictions()**
-      CheckRestrictions : Evaluate profile restrictions
-    }
-
-    CheckRestrictions --> CreatePendingApproval : restrictions apply
-    CheckRestrictions --> CheckRequireApproval : no restrictions
-
-    state "CreatePendingApproval" as CreatePendingApproval {
-      CreatePendingApproval : **create_pending_trade(approval_required=True)**
-      CreatePendingApproval :
-      CreatePendingApproval : **AlertRepository.mark_alert_traded(alert_id)**
-      CreatePendingApproval : traded = TRUE
-      CreatePendingApproval :
-      CreatePendingApproval : Return {action: "approval_required", trade: ...}
-    }
-    CreatePendingApproval --> [*]
-
-    state "CheckRequireApproval" as CheckRequireApproval
-    CheckRequireApproval --> CreatePendingLegacy : require_approval param == True
-    CheckRequireApproval --> CallOpenTrade : require_approval == False
-
-    state "CreatePendingLegacy" as CreatePendingLegacy {
-      CreatePendingLegacy : **create_pending_trade()**
-      CreatePendingLegacy :
-      CreatePendingLegacy : **NO mark_alert_traded()**
-      CreatePendingLegacy :
-      CreatePendingLegacy : Return {action: "pending", trade: ...}
-    }
-    CreatePendingLegacy --> [*]
-
-    state "CallOpenTrade" as CallOpenTrade {
-      CallOpenTrade : **open_trade()**
-      CallOpenTrade : See open_trade() state machine below
-    }
-    CallOpenTrade --> [*]
-  }
-
-  --
-
-  state "open_trade()" as OT {
-    [*] --> DetermineInstrument
-
-    state "DetermineInstrument" as DetermineInstrument {
-      DetermineInstrument : instrument_type = get_instrument_type(ticker)
-      DetermineInstrument : - "MES1", "MNQ1" -> "future"
-      DetermineInstrument : - "SPX", "SPY" -> "option"
-    }
-
-    DetermineInstrument --> GetPricing
-
-    state "GetPricing" as GetPricing {
-      GetPricing : For futures:
-      GetPricing : - entry_price = underlying price
-      GetPricing : - No option fields
-      GetPricing :
-      GetPricing : For options:
-      GetPricing : - Get strike, option price, greeks
-    }
-
-    GetPricing --> CreateTradeRecord
-
-    state "CreateTradeRecord" as CreateTradeRecord {
-      CreateTradeRecord : **TradeRepository.create_trade()**
-      CreateTradeRecord : - status = 'open'
-      CreateTradeRecord : - trading_account = account_name
-      CreateTradeRecord : - trade_alert_confidence_id = confidence_id
-      CreateTradeRecord : - backtest_run_id = backtest_run_id
-    }
-
-    CreateTradeRecord --> MarkAlertTraded
-
-    state "MarkAlertTraded" as MarkAlertTraded {
-      MarkAlertTraded : if alert_id:
-      MarkAlertTraded :   **AlertRepository.mark_alert_traded(alert_id)**
-      MarkAlertTraded :   UPDATE trade_alerts SET traded = TRUE
-    }
-
-    MarkAlertTraded --> ReturnTrade
-
-    state "ReturnTrade" as ReturnTrade {
-      ReturnTrade : Return trade dict with all fields
-    }
-
-    ReturnTrade --> [*]
-  }
-
-  --
-
-  state "check_open_trades()" as COT {
-    [*] --> DelegateToMonitoring
-
-    state "DelegateToMonitoring" as DelegateToMonitoring {
-      DelegateToMonitoring : **Call: TradeMonitoringService.check_open_trades()**
-      DelegateToMonitoring : - ticker
-      DelegateToMonitoring : - current_price
-      DelegateToMonitoring : - historical_context
-      DelegateToMonitoring : - account_name
-    }
-
-    DelegateToMonitoring --> ProcessExits
-
-    state "ProcessExits" as ProcessExits {
-      ProcessExits : For each trade needing exit:
-      ProcessExits : **close_trade()**
-      ProcessExits : - Update trade status = 'closed'
-      ProcessExits : - Set exit_price, exit_reason, pnl
-    }
-
-    ProcessExits --> [*]
-  }
-}
-
-note right of MarkAlertTraded
-  **THIS IS THE ONLY PLACE**
-  **traded=TRUE GETS SET**
-  **(for regular trades)**
-
-  Also set in CreatePendingApproval
-  for approval-required trades.
-end note
-
-@enduml
-
-
-@startuml alert-processing-service-state-machine
-title TradeAlertProcessingService State Machine (services/alert_processing.py)
-skinparam backgroundColor #1a1a1a
-skinparam state {
-  BackgroundColor #2d2d2d
-  BorderColor #4a9eff
-  FontColor #ffffff
-  ArrowColor #4a9eff
-}
-skinparam note {
-  BackgroundColor #3d3d00
-  BorderColor #ffcc00
-  FontColor #ffffff
-}
-
-state "TradeAlertProcessingService" as TAPS {
-
-  state "process_trade_alert()" as PTA {
-    [*] --> CheckTradingEnabled
-
-    state "CheckTradingEnabled" as CheckTradingEnabled {
-      CheckTradingEnabled : if config.trading_enabled == False:
-      CheckTradingEnabled :   return action="skip", reason="trading_disabled"
-    }
-
-    CheckTradingEnabled --> Skip_Disabled : trading disabled
-    CheckTradingEnabled --> StoreAlertAndConfidence : trading enabled
-
-    state "StoreAlertAndConfidence" as StoreAlertAndConfidence {
-      StoreAlertAndConfidence : **AlertRepository.store_alert()**
-      StoreAlertAndConfidence : - Creates/updates trade_alerts record
-      StoreAlertAndConfidence : - traded = FALSE (default)
-      StoreAlertAndConfidence :
-      StoreAlertAndConfidence : **AlertRepository.store_confidence()**
-      StoreAlertAndConfidence : - Creates trade_alert_confidences record
-      StoreAlertAndConfidence : - Links to alert via alert_id
-    }
-
-    StoreAlertAndConfidence --> CheckMarketHours
-
-    state "CheckMarketHours" as CheckMarketHours {
-      CheckMarketHours : is_market_hours_for_ticker(ticker, check_time)
-      CheckMarketHours : check_time = alert timestamp or simulation time
-    }
-
-    CheckMarketHours --> Skip_MarketHours : outside market hours
-    CheckMarketHours --> RunQualification : within market hours
-
-    state "RunQualification" as RunQualification {
-      RunQualification : **Call: TradeAlertQualifier.qualify()**
-      RunQualification : - direction, confidence, price
-      RunQualification : - levels (from historical_context or DB)
-      RunQualification : - zones, conditions
-      RunQualification :
-      RunQualification : Returns: TradeAlertQualificationResult
-      RunQualification : - qualified_confidence
-      RunQualification : - qualification_tags
-      RunQualification : - qualification_trace
-    }
-
-    RunQualification --> UpdateConfidence
-
-    state "UpdateConfidence" as UpdateConfidence {
-      UpdateConfidence : **Update trade_alert_confidences**
-      UpdateConfidence : - qualified_score = qualified_confidence
-      UpdateConfidence : - qualification_details = trace
-    }
-
-    UpdateConfidence --> CheckMinConfidence
-
-    state "CheckMinConfidence" as CheckMinConfidence {
-      CheckMinConfidence : min_confidence = config.min_confidence (default 65)
-      CheckMinConfidence : if qualified_confidence < min_confidence:
-      CheckMinConfidence :   return action="skip"
-    }
-
-    CheckMinConfidence --> Skip_BelowMin : below minimum
-    CheckMinConfidence --> CheckMaxOpenTrades : meets minimum
-
-    state "CheckMaxOpenTrades" as CheckMaxOpenTrades {
-      CheckMaxOpenTrades : **TradeRepository.get_open_trades_by_ticker(None, True)**
-      CheckMaxOpenTrades :
-      CheckMaxOpenTrades : **NOTE: No account_name filter!**
-      CheckMaxOpenTrades : Counts ALL open trades, not just backtest trades
-      CheckMaxOpenTrades :
-      CheckMaxOpenTrades : max_trades = config.max_open_trades (default 1)
-      CheckMaxOpenTrades : if len(open_trades) >= max_trades:
-      CheckMaxOpenTrades :   return action="skip"
-    }
-
-    CheckMaxOpenTrades --> Skip_MaxOpen : max reached
-    CheckMaxOpenTrades --> CheckLastEntry : under max
-
-    state "CheckLastEntry" as CheckLastEntry {
-      CheckLastEntry : if check_time > last_entry_time:
-      CheckLastEntry :   return action="requires_confirmation"
-    }
-
-    CheckLastEntry --> RequiresConfirmation_LastEntry : past last entry
-    CheckLastEntry --> CheckRequireApproval : within window
-
-    state "CheckRequireApproval" as CheckRequireApproval {
-      CheckRequireApproval : if require_approval param == True:
-      CheckRequireApproval :   return action="requires_confirmation"
-    }
-
-    CheckRequireApproval --> RequiresConfirmation_Approval : approval required
-    CheckRequireApproval --> ReadyToTrade : ready
-
-    ' Skip states
-    state "Skip_Disabled" as Skip_Disabled
-    Skip_Disabled : action = "skip"
-    Skip_Disabled : reason = "trading_disabled"
-    Skip_Disabled --> [*]
-
-    state "Skip_MarketHours" as Skip_MarketHours
-    Skip_MarketHours : action = "skip"
-    Skip_MarketHours : reason = "outside_market_hours"
-    Skip_MarketHours --> [*]
-
-    state "Skip_BelowMin" as Skip_BelowMin
-    Skip_BelowMin : action = "skip"
-    Skip_BelowMin : reason = "confidence_below_minimum_N"
-    Skip_BelowMin --> [*]
-
-    state "Skip_MaxOpen" as Skip_MaxOpen
-    Skip_MaxOpen : action = "skip"
-    Skip_MaxOpen : reason = "max_trades_N_reached"
-    Skip_MaxOpen --> [*]
-
-    state "RequiresConfirmation_LastEntry" as RequiresConfirmation_LastEntry
-    RequiresConfirmation_LastEntry : action = "requires_confirmation"
-    RequiresConfirmation_LastEntry : reason = "past_last_entry_time"
-    RequiresConfirmation_LastEntry --> [*]
-
-    state "RequiresConfirmation_Approval" as RequiresConfirmation_Approval
-    RequiresConfirmation_Approval : action = "requires_confirmation"
-    RequiresConfirmation_Approval : reason = "require_approval_enabled"
-    RequiresConfirmation_Approval --> [*]
-
-    state "ReadyToTrade" as ReadyToTrade
-    ReadyToTrade : action = "ready_to_trade"
-    ReadyToTrade : Alert passed all checks
-    ReadyToTrade : TradeManager will open trade
-    ReadyToTrade --> [*]
-  }
-}
-
-note right of CheckMaxOpenTrades
-  **POTENTIAL BUG #1**
-
-  get_open_trades_by_ticker(None, True)
-  does NOT filter by account_name.
-
-  During backtesting, this counts
-  ALL open trades from ANY account,
-  not just the backtest account.
-
-  Could cause incorrect blocking.
-end note
-
-note right of StoreAlertAndConfidence
-  **KEY POINT**
-
-  traded = FALSE when alert is stored.
-
-  It only becomes TRUE when
-  TradeManager.open_trade() calls
-  mark_alert_traded().
-
-  If action="skip", mark_alert_traded
-  is NEVER called.
-end note
-
-@enduml
-
-
-@startuml trade-alert-qualifier-state-machine
-title TradeAlertQualifier State Machine (core/trade_alert_qualifier.py)
-skinparam backgroundColor #1a1a1a
-skinparam state {
-  BackgroundColor #2d2d2d
-  BorderColor #4a9eff
-  FontColor #ffffff
-  ArrowColor #4a9eff
-}
-
-state "TradeAlertQualifier" as TAQ {
-
-  state "qualify()" as Q {
-    [*] --> StartWithRawConfidence
-
-    state "StartWithRawConfidence" as StartWithRawConfidence {
-      StartWithRawConfidence : qualified_confidence = raw_confidence
-      StartWithRawConfidence : qualification_trace = []
-    }
-
-    StartWithRawConfidence --> ApplyLevelContext
-
-    state "ApplyLevelContext" as ApplyLevelContext {
-      ApplyLevelContext : Find nearby levels (within threshold)
-      ApplyLevelContext : Apply bonuses/penalties:
-      ApplyLevelContext : - Bullish near support: +bonus
-      ApplyLevelContext : - Bullish near resistance: -penalty
-      ApplyLevelContext : - Bearish near resistance: +bonus
-      ApplyLevelContext : - Bearish near support: -penalty
-    }
-
-    ApplyLevelContext --> CheckHardRejections
-
-    state "CheckHardRejections" as CheckHardRejections {
-      CheckHardRejections : Bullish INTO resistance (within N pts)?
-      CheckHardRejections : Bearish INTO support (within N pts)?
-      CheckHardRejections : If yes: qualified_confidence = 0
-    }
-
-    CheckHardRejections --> ApplyTimeAdjustments
-
-    state "ApplyTimeAdjustments" as ApplyTimeAdjustments {
-      ApplyTimeAdjustments : Early session (6:30-7:30): -5
-      ApplyTimeAdjustments : Lunch session (10:30-11:30): -5
-      ApplyTimeAdjustments : Late session (12:00+): -10
-    }
-
-    ApplyTimeAdjustments --> ApplyConditionBoosts
-
-    state "ApplyConditionBoosts" as ApplyConditionBoosts {
-      ApplyConditionBoosts : Opinion boost (prime/developing/weak)
-      ApplyConditionBoosts : Overextension boost
-      ApplyConditionBoosts : Deceleration boost
-    }
-
-    ApplyConditionBoosts --> ApplyFVGBonus
-
-    state "ApplyFVGBonus" as ApplyFVGBonus {
-      ApplyFVGBonus : If price in active FVG zone:
-      ApplyFVGBonus : +in_zone_bonus
-    }
-
-    ApplyFVGBonus --> ClampAndReturn
-
-    state "ClampAndReturn" as ClampAndReturn {
-      ClampAndReturn : Clamp to 0-100 range
-      ClampAndReturn : Return TradeAlertQualificationResult
-    }
-
-    ClampAndReturn --> [*]
-  }
-}
-
-@enduml
-
-
-@startuml trade-monitoring-service-state-machine
-title TradeMonitoringService State Machine (services/trade_monitoring.py)
-skinparam backgroundColor #1a1a1a
-skinparam state {
-  BackgroundColor #2d2d2d
-  BorderColor #4a9eff
-  FontColor #ffffff
-  ArrowColor #4a9eff
-}
-
-state "TradeMonitoringService" as TMS {
-
-  state "check_open_trades()" as COT {
-    [*] --> GetOpenTrades
-
-    state "GetOpenTrades" as GetOpenTrades {
-      GetOpenTrades : **TradeRepository.get_open_trades_by_ticker()**
-      GetOpenTrades : - ticker
-      GetOpenTrades : - include_live = True
-      GetOpenTrades : - account_name (for filtering)
-    }
-
-    GetOpenTrades --> NoTrades : no open trades
-    GetOpenTrades --> ForEachTrade : has open trades
-
-    state "NoTrades" as NoTrades
-    NoTrades : Return empty result
-    NoTrades --> [*]
-
-    state "ForEachTrade" as ForEachTrade
-
-    ForEachTrade --> CheckSettlement
-
-    state "CheckSettlement" as CheckSettlement {
-      CheckSettlement : Is current_time >= market_close?
-      CheckSettlement : If yes: exit_reason = "settlement"
-    }
-
-    CheckSettlement --> ExitTrade_Settlement : at/past close
-    CheckSettlement --> CheckStopLoss : before close
-
-    state "CheckStopLoss" as CheckStopLoss {
-      CheckStopLoss : Calculate P&L %
-      CheckStopLoss : If pnl_pct <= -stop_loss_pct:
-      CheckStopLoss :   exit_reason = "stop_loss"
-    }
-
-    CheckStopLoss --> ExitTrade_StopLoss : stop hit
-    CheckStopLoss --> CheckTakeProfit : above stop
-
-    state "CheckTakeProfit" as CheckTakeProfit {
-      CheckTakeProfit : If pnl_pct >= profit_target_pct:
-      CheckTakeProfit :   exit_reason = "take_profit"
-    }
-
-    CheckTakeProfit --> ExitTrade_TakeProfit : target hit
-    CheckTakeProfit --> CheckBreakeven : below target
-
-    state "CheckBreakeven" as CheckBreakeven {
-      CheckBreakeven : If breakeven.enabled:
-      CheckBreakeven :   If pnl_pct >= trigger_pct:
-      CheckBreakeven :     Move stop to entry + lock_pct
-    }
-
-    CheckBreakeven --> CheckTrailing
-
-    state "CheckTrailing" as CheckTrailing {
-      CheckTrailing : If trailing.enabled:
-      CheckTrailing :   If pnl_pct >= trigger_pct:
-      CheckTrailing :     Trail stop behind peak
-    }
-
-    CheckTrailing --> CheckEMAExit
-
-    state "CheckEMAExit" as CheckEMAExit {
-      CheckEMAExit : If exit_on_loss_of_ema configured:
-      CheckEMAExit :   If price below EMA for reclaim_minutes:
-      CheckEMAExit :     exit_reason = "ema_exit"
-    }
-
-    CheckEMAExit --> ExitTrade_EMA : EMA lost
-    CheckEMAExit --> NoExit : hold trade
-
-    state "ExitTrade_Settlement" as ExitTrade_Settlement
-    ExitTrade_Settlement : Add to exits list
-    ExitTrade_Settlement --> NextTrade
-
-    state "ExitTrade_StopLoss" as ExitTrade_StopLoss
-    ExitTrade_StopLoss : Add to exits list
-    ExitTrade_StopLoss --> NextTrade
-
-    state "ExitTrade_TakeProfit" as ExitTrade_TakeProfit
-    ExitTrade_TakeProfit : Add to exits list
-    ExitTrade_TakeProfit --> NextTrade
-
-    state "ExitTrade_EMA" as ExitTrade_EMA
-    ExitTrade_EMA : Add to exits list
-    ExitTrade_EMA --> NextTrade
-
-    state "NoExit" as NoExit
-    NoExit : Trade remains open
-    NoExit --> NextTrade
-
-    state "NextTrade" as NextTrade
-    NextTrade --> ForEachTrade : more trades
-    NextTrade --> [*] : done
-  }
-}
-
-@enduml
-
-
-@startuml historical-time-context-state-machine
-title HistoricalTimeContext State Machine (core/historical_time_context.py)
-skinparam backgroundColor #1a1a1a
-skinparam state {
-  BackgroundColor #2d2d2d
-  BorderColor #4a9eff
-  FontColor #ffffff
-  ArrowColor #4a9eff
-}
-
-state "HistoricalTimeContext" as HTC {
-
-  state "load_historical_context()" as LHC {
-    [*] --> LoadPrices
-
-    state "LoadPrices" as LoadPrices {
-      LoadPrices : Query underlying_prices table
-      LoadPrices : WHERE ticker = signal_ticker (SPX)
-      LoadPrices : AND source = 'TV-PRICE'
-      LoadPrices : AND created_at BETWEEN start AND end
-      LoadPrices :
-      LoadPrices : Store in self.prices dict
-    }
-
-    LoadPrices --> LoadLevels
-
-    state "LoadLevels" as LoadLevels {
-      LoadLevels : Query levels table
-      LoadLevels : WHERE ticker = signal_ticker
-      LoadLevels : AND created_at on backtest_date
-      LoadLevels :
-      LoadLevels : Store in self.levels dict
-    }
-
-    LoadLevels --> LoadZones
-
-    state "LoadZones" as LoadZones {
-      LoadZones : Query zones table
-      LoadZones : Store in self.zones dict
-    }
-
-    LoadZones --> LoadConditions
-
-    state "LoadConditions" as LoadConditions {
-      LoadConditions : Query market_conditions table
-      LoadConditions : Store in self.conditions dict
-    }
-
-    LoadConditions --> [*]
-  }
-
-  --
-
-  state "get_price_at(timestamp)" as GPA {
-    [*] --> FindPrice
-
-    state "FindPrice" as FindPrice {
-      FindPrice : Binary search self.prices
-      FindPrice : Find price at or before timestamp
-      FindPrice : Return price value
-    }
-
-    FindPrice --> [*]
-  }
-
-  --
-
-  state "get_levels_at(timestamp, ticker)" as GLA {
-    [*] --> FindLevels
-
-    state "FindLevels" as FindLevels {
-      FindLevels : Filter self.levels
-      FindLevels : Return levels valid at timestamp
-    }
-
-    FindLevels --> [*]
-  }
-}
-
-@enduml
-
-
-@startuml alert-entity-lifecycle
-title Trade Alert Entity Lifecycle
-skinparam backgroundColor #1a1a1a
-skinparam state {
-  BackgroundColor #2d2d2d
-  BorderColor #4a9eff
-  FontColor #ffffff
-  ArrowColor #4a9eff
-}
-skinparam note {
-  BackgroundColor #3d3d00
-  BorderColor #ffcc00
-  FontColor #ffffff
-}
-
-[*] --> Created
-
-state "Created" as Created {
-  Created : trade_alerts table
-  Created : traded = FALSE
-  Created : Created by webhook or backtest
-}
-
-Created --> Processing : Backtest processes alert
-
-state "Processing" as Processing {
-  Processing : TradeAlertProcessingService.process_trade_alert()
-
-  Processing --> Qualified : passes all checks
-  Processing --> Skipped : fails a check
-}
-
-state "Skipped" as Skipped {
-  Skipped : action = "skip"
-  Skipped : traded remains FALSE
-  Skipped :
-  Skipped : Reasons:
-  Skipped : - confidence_below_minimum
-  Skipped : - max_trades_reached
-  Skipped : - outside_market_hours
-  Skipped : - trading_disabled
-}
-
-Skipped --> [*] : No trade created\nNo UI indicator
+Qualifying --> Qualified : Passes all rules
+Qualifying --> Disqualified : Hard rejection or low score
 
 state "Qualified" as Qualified {
-  Qualified : action = "ready_to_trade"
-  Qualified :
-  Qualified : TradeManager.open_trade() called
+  Qualified : Store qualification record
+  Qualified : Check execution rules
 }
 
-Qualified --> TradeOpened : trade created successfully
-Qualified --> TradeFailed : trade creation failed
+state "Disqualified" as Disqualified {
+  Disqualified : Store qualification (score=0)
+  Disqualified : Record skip reason
+}
+
+Qualified --> ExecutionCheck
+Disqualified --> [*] : No trade
+
+state "ExecutionCheck" as ExecutionCheck {
+  ExecutionCheck : trading_enabled?
+  ExecutionCheck : market_hours?
+  ExecutionCheck : min_confidence?
+  ExecutionCheck : max_open_trades?
+}
+
+ExecutionCheck --> TradeOpened : All checks pass
+ExecutionCheck --> Blocked : Check fails
 
 state "TradeOpened" as TradeOpened {
-  TradeOpened : mark_alert_traded(alert_id) called
-  TradeOpened : traded = TRUE
-  TradeOpened :
-  TradeOpened : Trade record created in trades table
+  TradeOpened : Create trade record
+  TradeOpened : Tag with backtest_run_id
 }
 
-TradeOpened --> [*] : Shows checkmark in UI
-
-state "TradeFailed" as TradeFailed {
-  TradeFailed : traded remains FALSE
-  TradeFailed : Error logged
+state "Blocked" as Blocked {
+  Blocked : Record skip reason
+  Blocked : (qualified but not traded)
 }
 
-TradeFailed --> [*] : No checkmark
-
-note right of Skipped
-  **THE MYSTERY**
-
-  If 10 alerts show checkmark
-  but only 6 trades exist,
-  then either:
-
-  1. traded=TRUE was set from
-     a PREVIOUS backtest run
-     and not reset
-
-  2. mark_alert_traded() is
-     being called somewhere
-     unexpected
-
-  3. The UI is computing
-     checkmark differently
-end note
+TradeOpened --> [*]
+Blocked --> [*]
 
 @enduml
 
 
-@startuml trade-entity-lifecycle
-title Trade Entity Lifecycle
-skinparam backgroundColor #1a1a1a
-skinparam state {
-  BackgroundColor #2d2d2d
-  BorderColor #4a9eff
-  FontColor #ffffff
-  ArrowColor #4a9eff
-}
+' ===========================================================================
+' TRADE LIFECYCLE STATE MACHINE
+' ===========================================================================
+@startuml
+title Trade Lifecycle (backtest mode)
 
-[*] --> Open
+[*] --> Open : Trade created
 
 state "Open" as Open {
-  Open : status = 'open'
-  Open : trades table
-  Open :
-  Open : Fields:
-  Open : - ticker, direction
-  Open : - entry_price, entry_option_price
-  Open : - trade_alert_confidence_id
-  Open : - trading_account
-  Open : - backtest_run_id (if backtest)
+  Open : entry_price set
+  Open : tracking peak_pnl
+  Open : tracking max_drawdown
 }
 
-Open --> Closed : Exit condition met
+Open --> Monitoring : Price event received
+
+state "Monitoring" as Monitoring {
+  Monitoring : Calculate current P&L
+  Monitoring : Check exit conditions
+}
+
+Monitoring --> Open : No exit triggered
+Monitoring --> Closing : Exit triggered
+
+state "Closing" as Closing {
+  Closing : Set exit_price
+  Closing : Calculate final P&L
+  Closing : Set exit_reason
+}
+
+Closing --> Closed
 
 state "Closed" as Closed {
   Closed : status = 'closed'
-  Closed :
-  Closed : Additional fields:
-  Closed : - exit_price, exit_option_price
-  Closed : - exit_reason
-  Closed : - pnl_dollars, pnl_pct
-  Closed : - closed_at
-
-  state "ExitReasons" as ExitReasons {
-    ExitReasons : stop_loss
-    ExitReasons : take_profit
-    ExitReasons : breakeven
-    ExitReasons : ema_exit
-    ExitReasons : settlement
-    ExitReasons : manual
-  }
+  Closed : pnl_dollars calculated
+  Closed : closed_at set
 }
 
 Closed --> [*]
 
-' Pending path
-[*] --> Pending : approval_required
+note right of Monitoring
+  **Exit Conditions:**
+  - stop_loss hit
+  - profit_target hit
+  - breakeven stop
+  - trailing stop
+  - settlement (EOD)
+end note
 
-state "Pending" as Pending {
-  Pending : status = 'pending'
-  Pending : Awaiting user approval
+@enduml
+
+
+' ===========================================================================
+' DATA RELATIONSHIPS
+' ===========================================================================
+@startuml
+title Data Model for Backtest
+
+class backtest_runs {
+  id : UUID [PK]
+  profile_name : varchar
+  date_range_start : date
+  date_range_end : date
+  status : varchar
+  config_snapshot : jsonb
+  results : jsonb
+  created_at : timestamptz
 }
 
-Pending --> Open : approved
-Pending --> Cancelled : rejected/expired
-
-state "Cancelled" as Cancelled {
-  Cancelled : status = 'cancelled'
+class trade_alerts {
+  id : UUID [PK]
+  ticker : varchar
+  direction : varchar
+  price : numeric
+  source : varchar
+  created_at : timestamptz
 }
 
-Cancelled --> [*]
+class trade_alert_qualifications {
+  id : UUID [PK]
+  trade_alert_id : UUID [FK]
+  backtest_run_id : UUID [FK, nullable]
+  raw_score : int
+  qualified_score : int
+  qualification_details : jsonb
+  created_at : timestamptz
+}
+
+class trades {
+  id : UUID [PK]
+  trade_alert_qualification_id : UUID [FK]
+  backtest_run_id : UUID [FK, nullable]
+  ticker : varchar
+  direction : varchar
+  status : varchar
+  entry_price : numeric
+  exit_price : numeric
+  pnl_dollars : numeric
+  exit_reason : varchar
+  trading_account : varchar
+  opened_at : timestamptz
+  closed_at : timestamptz
+}
+
+backtest_runs "1" -- "0..*" trades : backtest_run_id
+backtest_runs "1" -- "0..*" trade_alert_qualifications : backtest_run_id
+trade_alerts "1" -- "0..*" trade_alert_qualifications : trade_alert_id
+trade_alert_qualifications "1" -- "0..1" trades : trade_alert_qualification_id
+
+note bottom of backtest_runs
+  **Run Isolation**
+  Each backtest run creates its own
+  qualification and trade records.
+  Previous runs are preserved.
+end note
+
+note bottom of trades
+  **Backtest vs Live**
+  - backtest_run_id NULL = live trade
+  - backtest_run_id set = backtest trade
+  - trading_account = 'Backtest' for all
+end note
+
+@enduml
 
 @enduml

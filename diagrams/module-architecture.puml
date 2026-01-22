@@ -37,23 +37,35 @@ System_Boundary(backend, "Backend (FastAPI/Python)") {
         Component(profilesRouter, "/trading-profiles", "Router", "CRUD profiles, activate")
         Component(backtestRouter, "/backtest", "Router", "Run backtest, list runs")
         Component(levelsRouter, "/levels,zones,gaps", "Routers", "Market data endpoints")
-        Component(webhookRouter, "/webhook", "Router", "TradingView alerts")
+        Component(webhookRouter, "/webhook", "Router", "TradingView alerts (legacy)")
     }
 
     Container_Boundary(services, "Services (Business Logic)") {
-        Component(alertProcessing, "TradeAlertProcessingService", "Service", "Qualification pipeline")
-        Component(tradeMonitoring, "TradeMonitoringService", "Service", "Exit condition monitoring")
-        Component(profileConfig, "ProfileConfigService", "Service", "Profile ↔ config bridge")
-        Component(optionPricing, "OptionPricingService", "Service", "Quote caching & pricing")
+        Component(alertProcessing, "AlertProcessingService", "Service", "Qualification pipeline")
+        Component(priceService, "PriceService", "Service", "Live price polling, updates")
+        Component(priceProcessor, "PriceProcessor", "Service", "Price event handling")
+        Component(positionsService, "PositionsService", "Service", "Position data, P&L calcs")
+        Component(profileConfig, "ProfileConfigService", "Service", "Profile config bridge")
+        Component(backtestService, "BacktestService", "Service", "Backtest orchestration")
     }
 
-    Container_Boundary(core, "Core (Domain Logic)") {
-        Component(tradeManager, "TradeManager", "Core", "Trade lifecycle orchestration")
-        Component(backtester, "Backtester", "Core", "Historical event replay")
-        Component(qualifier, "TradeAlertQualifier", "Core", "Confidence adjustment rules")
-        Component(exitChecker, "ExitChecker", "Core", "Stop/target/EMA exit logic")
-        Component(histContext, "HistoricalTimeContext", "Core", "Time-aware data lookups")
-        Component(pnlCalc, "PnLCalculator", "Core", "P&L calculations")
+    Container_Boundary(handlers, "Handlers") {
+        Component(alertHandler, "AlertHandler", "Handler", "Trade/level alert routing")
+        Component(tradeAlertQualifier, "TradeAlertQualifier", "Handler", "Confidence adjustment")
+    }
+
+    Container_Boundary(consumers, "Consumers (Redis)") {
+        Component(alertConsumer, "AlertConsumer", "Consumer", "Redis Stream consumer")
+    }
+
+    Container_Boundary(events, "Events") {
+        Component(eventBus, "EventBus", "Events", "In-memory pub/sub")
+        Component(redisBus, "RedisEventBus", "Events", "Redis Streams/Pub-Sub")
+    }
+
+    Container_Boundary(subscribers, "Subscribers") {
+        Component(priceSubscriber, "PriceSubscriber", "Subscriber", "Price event handlers")
+        Component(alertSubscriber, "AlertSubscriber", "Subscriber", "Alert event handlers")
     }
 
     Container_Boundary(repos, "Repositories (Data Access)") {
@@ -63,15 +75,12 @@ System_Boundary(backend, "Backend (FastAPI/Python)") {
         Component(levelRepo, "LevelRepository", "Repo", "Levels data")
         Component(zoneRepo, "ZoneRepository", "Repo", "FVG zones")
         Component(backtestRunRepo, "BacktestRunRepository", "Repo", "Backtest runs")
-    }
-
-    Container_Boundary(domain, "Domain (Models)") {
-        Component(tradeDomain, "Trade", "Model", "Trade entity with state")
-        Component(alertDomain, "TradeAlert", "Model", "Alert with qualification")
+        Component(priceRepo, "PriceRepository", "Repo", "Price history")
     }
 }
 
 ContainerDb(postgres, "PostgreSQL", "Database", "Trade data, alerts, profiles")
+ContainerDb(redis, "Redis", "Event Bus", "Streams + Pub/Sub")
 
 ' ========== FRONTEND RELATIONSHIPS ==========
 Rel(dashboard, positionsStore, "reads")
@@ -90,46 +99,48 @@ Rel(apiClient, profilesRouter, "HTTP")
 Rel(apiClient, backtestRouter, "HTTP")
 
 ' ========== BACKEND RELATIONSHIPS ==========
-' Routers → Services/Core
-Rel(tradesRouter, tradeManager, "uses")
-Rel(positionsRouter, tradeManager, "uses")
+' Routers -> Services
+Rel(tradesRouter, tradeRepo, "uses")
+Rel(positionsRouter, positionsService, "uses")
 Rel(alertsRouter, alertRepo, "uses")
 Rel(profilesRouter, profileConfig, "uses")
-Rel(backtestRouter, backtester, "uses")
-Rel(webhookRouter, alertProcessing, "uses")
+Rel(backtestRouter, backtestService, "uses")
+Rel(webhookRouter, alertHandler, "uses")
 
-' Services → Core
-Rel(alertProcessing, qualifier, "uses")
-Rel(alertProcessing, tradeManager, "uses")
-Rel(tradeMonitoring, exitChecker, "uses")
-Rel(tradeMonitoring, optionPricing, "uses")
+' Services -> Services/Handlers
+Rel(alertProcessing, tradeAlertQualifier, "uses")
+Rel(alertHandler, alertProcessing, "uses")
+Rel(positionsService, tradeRepo, "uses")
+Rel(positionsService, priceService, "uses")
+Rel(backtestService, alertProcessing, "uses")
+Rel(backtestService, tradeRepo, "uses")
 
-' Core → Core
-Rel(tradeManager, alertProcessing, "delegates to")
-Rel(tradeManager, tradeMonitoring, "delegates to")
-Rel(backtester, tradeManager, "uses")
-Rel(backtester, histContext, "uses")
-Rel(backtester, tradeMonitoring, "uses")
+' Consumers -> Handlers
+Rel(alertConsumer, alertHandler, "routes to")
+Rel(alertConsumer, redis, "consumes from")
 
-' Core/Services → Repos
-Rel(tradeManager, tradeRepo, "uses")
-Rel(tradeManager, alertRepo, "uses")
+' Events -> Subscribers
+Rel(eventBus, priceSubscriber, "delivers to")
+Rel(eventBus, alertSubscriber, "delivers to")
+Rel(eventBus, redisBus, "cross-process via")
+Rel(redisBus, redis, "uses")
+
+' Subscribers -> Services
+Rel(priceSubscriber, positionsService, "uses")
+
+' Services -> Repos
 Rel(alertProcessing, alertRepo, "uses")
 Rel(alertProcessing, tradeRepo, "uses")
 Rel(profileConfig, profileRepo, "uses")
-Rel(backtester, backtestRunRepo, "uses")
-Rel(histContext, levelRepo, "uses")
-Rel(histContext, zoneRepo, "uses")
+Rel(priceService, priceRepo, "uses")
+Rel(priceProcessor, priceRepo, "uses")
 
-' Repos → Domain
-Rel(tradeRepo, tradeDomain, "returns")
-Rel(alertRepo, alertDomain, "returns")
-
-' Repos → Database
+' Repos -> Database
 Rel(alertRepo, postgres, "queries")
 Rel(tradeRepo, postgres, "queries")
 Rel(profileRepo, postgres, "queries")
 Rel(levelRepo, postgres, "queries")
 Rel(backtestRunRepo, postgres, "queries")
+Rel(priceRepo, postgres, "queries")
 
 @enduml

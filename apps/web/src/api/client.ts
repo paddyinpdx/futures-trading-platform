@@ -377,7 +377,7 @@ class KeryxAPI {
 
   async submitManualAlert(params: {
     ticker: string
-    direction: 'long' | 'short'
+    direction: 'bullish' | 'bearish'
     pattern: string
     confidence: number
     price: number
@@ -389,7 +389,7 @@ class KeryxAPI {
     if (timestamp) {
       payload.timestamp = timestamp
     }
-    return this.request('/webhook/alert', {
+    return this.request('/alerts/manual', {
       method: 'POST',
       body: JSON.stringify(payload),
     }, true)

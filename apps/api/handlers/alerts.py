@@ -356,6 +356,7 @@ async def handle_trade_alert(
         "confidence": parsed.get("confidence") or 0,
         "price": parsed.get("price"),
         "icons": icons,
+        "timestamp": parsed.get("timestamp"),
     }
 
     # Initialize result

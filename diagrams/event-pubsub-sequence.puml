@@ -1,15 +1,18 @@
 @startuml event-pubsub-sequence
-title Event Pub/Sub Architecture
+title Event Pub/Sub Architecture with Redis
 
 skinparam backgroundColor #FEFEFE
 skinparam sequenceArrowThickness 2
 
 participant "Publishers" as Publishers
 participant "EventBus\n(events/bus.py)" as EventBus
+participant "RedisEventBus\n(events/redis_bus.py)" as RedisBus
+participant "Redis" as Redis
 participant "EventRepository\n(repositories/events.py)" as EventRepo
 participant "Database\n(events table)" as DB
-participant "Subscribers\n(subscribers/price_subscriber.py)" as Subscribers
-participant "WebSocket\n(utils/broadcaster.py)" as WebSocket
+participant "Subscribers\n(subscribers/)" as Subscribers
+participant "PositionsService" as Positions
+participant "WebSocket\n(broadcaster)" as WebSocket
 participant "Frontend" as Frontend
 participant "KokoroTTS" as TTS
 
@@ -17,9 +20,9 @@ participant "KokoroTTS" as TTS
 
 note over Publishers
     **Publishers (emit events at operation source):**
-    - TradeService._create_trade() -> TradeOpenedEvent
-    - TradeService.create_pending_trade() -> TradePendingEvent
-    - TradeService.close_trade() -> TradeClosedEvent
+    - TradeRepository.create_trade() -> TradeOpenedEvent
+    - TradeRepository.create_pending_trade() -> TradePendingEvent
+    - TradeRepository.close_trade() -> TradeClosedEvent
     - AlertHandler -> MarketConditionsChangedEvent
     - PriceProcessor -> PriceUpdatedEvent
     - TradingRouter -> TradeSettingsChangedEvent
@@ -31,6 +34,18 @@ note over Subscribers
     - TTS announcements
     - Trade monitoring
     - Positions snapshot
+end note
+
+== REDIS EVENT TYPES ==
+
+note over RedisBus, Redis
+    **Redis Streams (Durable, At-Least-Once):**
+    - alerts:trade - Trade alerts from webhook
+    - alerts:level - Level/zone updates from webhook
+
+    **Redis Pub/Sub (Ephemeral):**
+    - ui:events - UI notifications (future)
+    - price:updates - Price broadcasts (future)
 end note
 
 == PUBLISH FLOW: TradeOpenedEvent (example) ==
@@ -76,7 +91,8 @@ else live mode
         Subscribers -> WebSocket: send_to_frontend("TradeOpenedEvent", trade)
         WebSocket -> Frontend: JSON {type: "TradeOpenedEvent", data: {...}}
 
-        Subscribers -> Subscribers: _broadcast_positions_snapshot()
+        Subscribers -> Positions: get_positions_snapshot()
+        Positions --> Subscribers: snapshot with live P&L
         Subscribers -> WebSocket: send_to_frontend("PositionsSnapshotEvent", snapshot)
         WebSocket -> Frontend: JSON {type: "PositionsSnapshotEvent", data: {...}}
     end
@@ -133,6 +149,8 @@ end
 par PositionsSnapshotSubscriber
     EventBus ->> Subscribers: PositionsSnapshotSubscriber.handle(event)
     alt open_trades exist
+        Subscribers -> Positions: get_positions_snapshot()
+        Positions --> Subscribers: snapshot with live P&L
         Subscribers -> WebSocket: send_to_frontend("PositionsSnapshotEvent", {...})
         WebSocket -> Frontend: Live P&L updates
     end
@@ -176,11 +194,8 @@ note over EventBus, Subscribers
     TradeSettingsChangedEvent:
       1. TradeSettingsChangedSubscriber (WS only)
 
-    TradeAlertQualifiedEvent:
-      1. TradeAlertQualifiedSubscriber (WS)
-
-    TradeAlertDisqualifiedEvent:
-      1. TradeAlertDisqualifiedSubscriber (WS)
+    TradeAlertQualifiedEvent / TradeAlertDisqualifiedEvent:
+      1. Alert subscribers (WS)
 
     ProfileConfigChangedEvent:
       1. ProfileConfigChangedSubscriber (config + TTS)

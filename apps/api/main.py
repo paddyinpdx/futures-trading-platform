@@ -207,10 +207,10 @@ async def get_db_pool():
 # --- Global State ---
 app = FastAPI()
 
-# CORS middleware for development (web on port 5173)
+# CORS middleware for development (allow any localhost port)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origin_regex=r"^http://localhost:\d+$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

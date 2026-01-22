@@ -43,7 +43,7 @@ def format_trade_close_for_tts(trade: dict) -> str:
 
     Args:
         trade: Trade dict with keys: ticker, direction, exit_reason,
-               pnl_pct, pnl_dollars
+               pnl_pct, pnl_dollars, entry_price, exit_price
 
     Returns:
         TTS-friendly string
@@ -76,9 +76,23 @@ def format_trade_close_for_tts(trade: dict) -> str:
 
     ticker = trade.get("ticker", "futures")
     direction = trade.get("direction", "")
+
+    # For futures (MES, MNQ), show points instead of percentage
+    # Percentage of underlying is misleading for leveraged instruments
+    is_futures = ticker.upper().startswith(("MES", "MNQ"))
+
+    if is_futures:
+        # Calculate points moved
+        entry_price = float(trade.get("entry_price", 0) or 0)
+        exit_price = float(trade.get("exit_price", 0) or 0)
+        points = abs(exit_price - entry_price)
+        pnl_text = f"{points:.1f} points {pnl_word}"
+    else:
+        pnl_text = f"{abs(trade['pnl_pct']):.0f} percent {pnl_word}"
+
     return (
         f"Closed {ticker} {direction}. "
         f"{reason_text}. "
-        f"{abs(trade['pnl_pct']):.0f} percent {pnl_word}. "
+        f"{pnl_text}. "
         f"{abs(trade['pnl_dollars']):.0f} dollars."
     )

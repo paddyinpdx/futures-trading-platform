@@ -1,17 +1,30 @@
 """
 Alerts Router
 
-Handles alert queries and skipped signals.
+Handles alert queries, skipped signals, and manual alert submission.
 """
 
-from typing import Literal
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, Field
 
+from handlers.alerts import handle_trade_alert
 from repositories import Repositories
+from routers.settings import is_approval_required
 from schemas.responses import AlertsResponse, SkippedAlertsResponse
-from utils.dependencies import get_repositories
+from utils.dependencies import get_db, get_trading_engine_optional, get_tts, get_repositories
 from utils.validation import parse_date_param
+
+
+class ManualAlertRequest(BaseModel):
+    """Request body for manual alert submission."""
+
+    message: str = Field(..., description="Alert message in TradingView format")
+    timestamp: Optional[str] = Field(
+        None, description="Optional ISO timestamp for historical alerts"
+    )
+
 
 router = APIRouter(prefix="/alerts", tags=["Alerts"])
 
@@ -107,3 +120,38 @@ async def get_skipped_alerts(
     """Trade alerts that were skipped by qualification."""
     skipped = await repos.alerts.get_skipped_alerts(limit, offset)
     return {"skipped_alerts": skipped, "count": len(skipped)}
+
+
+@router.post("/manual", summary="Submit Manual Alert")
+async def submit_manual_alert(
+    request: ManualAlertRequest,
+    db_pool=Depends(get_db),
+    trading_engine=Depends(get_trading_engine_optional),
+    kokoro_tts=Depends(get_tts),
+):
+    """
+    Submit a manual trade alert for processing.
+
+    This endpoint is used by the frontend to submit alerts manually,
+    bypassing the webhook service. The alert goes through the same
+    qualification and trade opening flow as real TradingView alerts.
+
+    The message should be in TradingView format, e.g.:
+    - "REVM|MES1|long|pin bar reversal (75%)|6050.25"
+    - "REV|SPX|short|double top (80%)|5950.00"
+    """
+    # Build payload dict with optional timestamp
+    payload = {"message": request.message}
+    if request.timestamp:
+        payload["timestamp"] = request.timestamp
+
+    result = await handle_trade_alert(
+        message=request.message,
+        payload=payload,
+        db_pool=db_pool,
+        trading_engine=trading_engine,
+        kokoro_tts=kokoro_tts,
+        is_approval_required_func=is_approval_required,
+    )
+
+    return {"status": "ok", **result}

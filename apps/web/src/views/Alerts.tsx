@@ -44,7 +44,7 @@ export function Alerts() {
 
   // Manual alert form state
   const [manualTicker, setManualTicker] = useState('SPX')
-  const [manualDirection, setManualDirection] = useState<'long' | 'short'>('long')
+  const [manualDirection, setManualDirection] = useState<'bullish' | 'bearish'>('bullish')
   const [manualPattern, setManualPattern] = useState('')
   const [manualConfidence, setManualConfidence] = useState(70)
   const [manualPrice, setManualPrice] = useState('')
@@ -219,24 +219,24 @@ export function Alerts() {
               {/* Direction */}
               <div className="flex rounded-md overflow-hidden border border-border">
                 <button
-                  onClick={() => setManualDirection('long')}
+                  onClick={() => setManualDirection('bullish')}
                   className={`px-3 py-1.5 text-sm font-medium transition-colors ${
-                    manualDirection === 'long'
+                    manualDirection === 'bullish'
                       ? 'bg-green-600 text-white'
                       : 'bg-background text-muted-foreground hover:bg-muted'
                   }`}
                 >
-                  Long
+                  Bullish
                 </button>
                 <button
-                  onClick={() => setManualDirection('short')}
+                  onClick={() => setManualDirection('bearish')}
                   className={`px-3 py-1.5 text-sm font-medium transition-colors ${
-                    manualDirection === 'short'
+                    manualDirection === 'bearish'
                       ? 'bg-red-600 text-white'
                       : 'bg-background text-muted-foreground hover:bg-muted'
                   }`}
                 >
-                  Short
+                  Bearish
                 </button>
               </div>
 

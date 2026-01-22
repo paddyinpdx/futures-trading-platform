@@ -25,6 +25,38 @@ from pydantic import BaseModel
 from shared import get_alert_type, log_error, log_info, log_warning
 from alert_parser import extract_source, extract_ticker
 
+
+def format_alert_for_log(message: str) -> str:
+    """
+    Format alert message for logging with price formatted as $nnn.nn.
+
+    Examples:
+        "MA|MES1!|D50EMA|6902.6671744243" -> "MA|MES1!|D50EMA|$6,902.67"
+        "RVW|MNQ1!|Q|25625.4007735949" -> "RVW|MNQ1!|Q|$25,625.40"
+    """
+    parts = message.split("|")
+
+    if len(parts) < 2:
+        return message
+
+    # Format price in the last part if it looks like a number
+    last_part = parts[-1]
+    formatted_price = _format_price(last_part)
+    if formatted_price != last_part:
+        parts[-1] = formatted_price
+
+    return "|".join(parts)
+
+
+def _format_price(price_str: str) -> str:
+    """Format a price string as $n,nnn.nn."""
+    try:
+        price = float(price_str)
+        return f"${price:,.2f}"
+    except (ValueError, TypeError):
+        return price_str
+
+
 # Configuration
 REDIS_URL = os.environ.get("REDIS_URL", "redis://localhost:6379")
 MAX_MESSAGE_LENGTH = 4000
@@ -164,8 +196,8 @@ async def receive_alert(request: Request):
                     {"data": json.dumps(alert_data)},
                 )
 
-                # Log in original API format: icon, source, ticker, full message
-                log_info(f"{source} | {ticker} | {message}", icon)
+                # Log with formatted price (skip redundant source/ticker)
+                log_info(format_alert_for_log(message), icon)
 
                 return {
                     "status": "ok",

@@ -6,10 +6,9 @@ participant "PriceRepository\n(repositories/prices.py)" as PriceRepo
 participant "Database\n(prices table)" as DB
 participant "SchwabClient\n(brokers/schwab/client.py)" as Schwab
 participant "ThetaData\n(brokers/thetadata/client.py)" as ThetaData
-participant "process_price_update\n(services/price_processor.py)" as Processor
+participant "PriceProcessor\n(services/price_processor.py)" as Processor
 participant "EventBus" as Events
 participant "Subscribers\n(subscribers/price_subscriber.py)" as Subscribers
-participant "TradeService" as Trading
 participant "PositionsService" as Positions
 participant "Frontend" as Frontend
 
@@ -60,22 +59,22 @@ loop for each ticker in [MES1, MNQ1, SPX, SPY, QQQ]
 
             ' Subscriber 2: Trade monitoring
             alt market hours for ticker
-                Subscribers -> Trading: check_pending_trades(ticker, price)
-                Trading --> Subscribers: triggered orders
-
-                Subscribers -> Trading: check_open_trades(ticker, price)
-                Trading --> Subscribers: closed trades
+                Subscribers -> Subscribers: check_pending_trades(ticker, price)
+                Subscribers -> Subscribers: check_open_trades(ticker, price)
                 note right: TradeMonitoringSubscriber\nExit condition checking
             end
 
             ' Subscriber 3: Positions snapshot (P&L updates)
             alt open positions exist
-                Subscribers -> Positions: get_positions_snapshot(open_trades)
-                Positions -> DB: fetch current prices
+                Subscribers -> Positions: get_positions_snapshot()
+                note right: PositionsSnapshotSubscriber\n**Single source of truth**
+                Positions -> Positions: get_open_trades_filtered()
+                note right: Applies backtest run filtering
+                Positions -> Positions: _calculate_open_positions()
                 Positions --> Subscribers: snapshot with live P&L
 
                 Subscribers -> Frontend: send_to_frontend("PositionsSnapshotEvent")
-                note right: PositionsSnapshotSubscriber\nPosition card P&L updates
+                note right: Position card P&L updates
             end
 
         else price is None
@@ -123,7 +122,7 @@ end
 == ONE-OFF LOOKUPS: DbPriceProvider.get_price() ==
 
 note over PriceService
-    Used by TradeService, PositionsService, etc.
+    Used by PositionsService, etc.
     for current price lookups.
     Always queries DB (updated every 5s by polling).
 end note
@@ -142,13 +141,20 @@ end
 
 note over Events, Subscribers
     **Event-Driven Architecture**
-    All broadcasts flow through EventBus → Subscribers → WebSocket.
+    All broadcasts flow through EventBus -> Subscribers -> WebSocket.
     No legacy broadcast_* helpers - everything uses events.
 
     **Registered Subscribers for PriceUpdatedEvent:**
     1. PriceUpdatedSubscriber - WebSocket price broadcast
     2. TradeMonitoringSubscriber - Check exits
-    3. PositionsSnapshotSubscriber - P&L updates
+    3. PositionsSnapshotSubscriber - P&L updates (via PositionsService)
+end note
+
+note over Positions
+    **PositionsService - Single Source of Truth**
+    - get_open_trades_filtered() applies backtest filtering
+    - _calculate_open_positions() computes live P&L
+    - Used by both REST API (/positions/open) and WebSocket
 end note
 
 note over PriceService

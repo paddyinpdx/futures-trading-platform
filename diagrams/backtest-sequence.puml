@@ -12,13 +12,12 @@ title Backtest Run Sequence Diagram\nTrade Alert Qualification & Trade Managemen
 ' Define participants in logical order
 participant "Frontend\n(Backtest.tsx)" as FE
 participant "BacktestRouter\n(routers/backtest.py)" as Router
-participant "Backtester\n(core/backtester.py)" as BT
+participant "BacktestService\n(services/backtesting/)" as BT
 database "PostgreSQL" as DB
-participant "HistoricalTimeContext\n(core/historical_time_context.py)" as HTC
-participant "TradeManager\n(core/trade_manager.py)" as TM
+participant "HistoricalTimeContext\n(services/)" as HTC
 participant "AlertProcessingService\n(services/alert_processing.py)" as APS
-participant "TradeAlertQualifier\n(core/trade_alert_qualifier.py)" as TAQ
-participant "TradeMonitoringService\n(services/trade_monitoring.py)" as TMS
+participant "TradeAlertQualifier\n(handlers/)" as TAQ
+participant "TradeRepository\n(repositories/)" as TradeRepo
 participant "ProfileConfigService\n(services/profile_config.py)" as PCS
 
 ' ============================================================================
@@ -65,7 +64,8 @@ note right
   - Levels
   - Zones
 
-  DA checker backfills from ThetaData if needed.
+  Data availability checker backfills
+  from ThetaData if needed.
 end note
 
 BT -> HTC: load_historical_context(date, ticker)
@@ -74,7 +74,7 @@ HTC -> DB: SELECT prices WHERE date = X
 note right
   **Price Data Volume**
   ~4,680 prices per day
-  (every 5 seconds × 6.5 hours)
+  (every 5 seconds x 6.5 hours)
 end note
 HTC -> DB: SELECT levels WHERE date = X
 HTC -> DB: SELECT zones WHERE date = X
@@ -109,9 +109,9 @@ end note
 == Phase 3: Process Timeline Events ==
 
 note over BT
-  **CURRENT BEHAVIOR**
-  Loop processes ALL ~4,683 events
-  regardless of whether trades are open
+  **Event Loop**
+  Processes all ~4,683 events in order.
+  Uses same services as live trading.
 end note
 
 loop for each event in timeline (chronological order)
@@ -119,49 +119,28 @@ loop for each event in timeline (chronological order)
         ' =====================================================================
         ' PRICE EVENT: Check exits
         ' =====================================================================
-        BT -> TM: check_open_trades(ticker, price, historical_context)
-        activate TM
+        BT -> TradeRepo: check_open_trades(ticker, price, historical_context)
+        activate TradeRepo
 
-        TM -> TMS: check_open_trades(ticker, price, historical_context)
-        activate TMS
-
-        TMS -> DB: SELECT open trades\nWHERE ticker = X AND account = 'Backtest'
-        DB --> TMS: open_trades[] (may be empty!)
-
-        note right
-          **DB Query on EVERY price tick**
-          Even when open_trades = []
-          this query still runs ~4,680 times
-        end note
+        TradeRepo -> DB: SELECT open trades\nWHERE ticker = X AND backtest_run_id = run_id
+        DB --> TradeRepo: open_trades[]
 
         alt open_trades is NOT empty
             loop for each open trade
-                TMS -> TMS: check_exit_conditions()\nstop_loss, profit_target
-                TMS -> TMS: check_ema_exit()\nusing historical_context levels
-                TMS -> TMS: check_breakeven_trigger()
-                TMS -> TMS: check_trailing_stop()
-                TMS -> TMS: check_eod_risk()
-                TMS -> TMS: update peak_pnl, max_drawdown
+                TradeRepo -> TradeRepo: check_exit_conditions()\nstop_loss, profit_target
+                TradeRepo -> TradeRepo: check_breakeven_trigger()
+                TradeRepo -> TradeRepo: check_trailing_stop()
+                TradeRepo -> TradeRepo: check_eod_risk()
+                TradeRepo -> TradeRepo: update peak_pnl, max_drawdown
             end
-            TMS --> TM: TradeMonitoringResult\n{exits[], breakeven_triggers[]}
-        else open_trades is EMPTY (common case)
-            TMS --> TM: TradeMonitoringResult\n{exits=[], breakeven_triggers=[]}
-            note right
-              **No-Op Path**
-              If trades closed at 7:30 AM,
-              remaining ~4,000 price events
-              still execute this path
-            end note
         end
-        deactivate TMS
 
         loop for each exit decision
-            TM -> TM: close_trade(trade_id, exit_reason)
-            TM -> DB: UPDATE trades SET status='closed'
+            TradeRepo -> DB: UPDATE trades SET status='closed'
         end
 
-        TM --> BT: closed_trades[]
-        deactivate TM
+        TradeRepo --> BT: closed_trades[]
+        deactivate TradeRepo
 
     else event_type == "trade_alert"
         ' =====================================================================
@@ -175,10 +154,7 @@ loop for each event in timeline (chronological order)
           profile.position.ticker
         end note
 
-        BT -> TM: process_trade_alert(alert, historical_context,\naccount="Backtest", backtest_run_id)
-        activate TM
-
-        TM -> APS: process_trade_alert(alert, historical_context)
+        BT -> APS: process_trade_alert(alert, historical_context,\nbacktest_run_id)
         activate APS
 
         ' Store or reuse alert
@@ -216,14 +192,14 @@ loop for each event in timeline (chronological order)
             APS -> APS: Check trading_enabled
             APS -> APS: Check market_hours
             APS -> APS: Check min_confidence threshold
-            APS -> DB: SELECT COUNT open_trades
+            APS -> DB: SELECT COUNT open_trades\nWHERE backtest_run_id = run_id
             APS -> APS: Check max_open_trades
         end
 
         alt any check fails
-            APS --> TM: {action: "skip", reason: "..."}
+            APS --> BT: {action: "skip", reason: "..."}
         else all checks pass
-            APS --> TM: {action: "ready_to_trade", confidence, tags[]}
+            APS --> BT: {action: "ready_to_trade", confidence, tags[]}
         end
         deactivate APS
 
@@ -231,17 +207,16 @@ loop for each event in timeline (chronological order)
         ' TRADE OPENING
         ' =====================================================================
         alt action == "ready_to_trade"
-            TM -> PCS: get_position_settings()
-            PCS --> TM: {ticker, quantity}
-            TM -> DB: INSERT trades (status='open',\nopened_at=historical_context.current_time)
-            TM --> BT: {action: "opened", trade: {...}}
+            BT -> PCS: get_position_settings()
+            PCS --> BT: {ticker, quantity}
+            BT -> TradeRepo: create_trade()
+            TradeRepo -> DB: INSERT trades (status='open',\nopened_at=historical_context.current_time,\nbacktest_run_id=run_id)
+            BT --> BT: {action: "opened", trade: {...}}
         else action == "skip"
-            TM --> BT: {action: "skip", reason: "..."}
+            BT --> BT: {action: "skip", reason: "..."}
         end
-        deactivate TM
 
         BT -> BT: Record to trade_log[], qualification_results[]
-        BT -> BT: Add signal_id to processed_signal_ids
     end
 end
 
@@ -250,14 +225,14 @@ end
 ' ============================================================================
 == Phase 4: End of Day Settlement ==
 
-BT -> DB: SELECT open trades WHERE account = 'Backtest'
+BT -> DB: SELECT open trades WHERE backtest_run_id = run_id
 DB --> BT: remaining_open[] (trades still open at EOD)
 
 alt remaining_open is NOT empty
     BT -> BT: Force settlement at market close price
     loop for each remaining trade
-        BT -> TM: close_trade(trade_id, "settlement")
-        TM -> DB: UPDATE trades SET status='closed'
+        BT -> TradeRepo: close_trade(trade_id, "settlement")
+        TradeRepo -> DB: UPDATE trades SET status='closed'
     end
 end
 
@@ -271,7 +246,7 @@ Router --> FE: BacktestResultResponse
 deactivate Router
 
 ' ============================================================================
-' LEGEND & OPTIMIZATION NOTES
+' LEGEND & NOTES
 ' ============================================================================
 legend right
   |= Color |= Meaning |
@@ -279,18 +254,12 @@ legend right
   | <back:#FFEBEE>   </back> | Skip/rejection path |
 
   **Key Architectural Principles:**
-  1. Backtester is DUMB - only orchestrates
-  2. TradeManager is authoritative for trade logic
-  3. Single ticker: ALL data uses position.ticker
-     (trade alerts, prices, levels, zones)
-  4. DA checker backfills from ThetaData if needed
-  5. Qualification always runs (creates records)
-  6. Execution decisions happen AFTER qualification
-
-  **Potential Optimization:**
-  If all trade_alerts processed AND no open trades,
-  remaining price events are no-ops.
-  Could exit loop early to skip ~4,000 DB queries.
+  1. Backtester orchestrates, services execute
+  2. Same AlertProcessingService as live trading
+  3. All trades tagged with backtest_run_id
+  4. Qualification always runs (creates records)
+  5. Execution decisions happen AFTER qualification
+  6. max_open_trades check filters by run_id
 endlegend
 
 @enduml

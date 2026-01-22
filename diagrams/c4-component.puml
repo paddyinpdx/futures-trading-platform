@@ -12,7 +12,9 @@ System_Ext(tradingview, "TradingView")
 System_Ext(schwab, "Schwab API")
 System_Ext(thetadata, "ThetaData API")
 ContainerDb(postgres, "Database")
+ContainerDb(redis, "Redis")
 Container(ws_server, "WebSocket Server")
+Container(webhook, "Webhook Service")
 
 Container_Boundary(api_service, "API Service") {
 
@@ -22,49 +24,61 @@ Container_Boundary(api_service, "API Service") {
     Component(api, "REST API", "FastAPI", "Routers: health, alerts, trading, positions, levels, zones, gaps, conditions, options, reports, backtest, simulation, settings, accounts, trading-profiles")
 
     ' =========================================================================
-    ' ALERT HANDLING - Webhook processing and signal qualification
+    ' ALERT HANDLING - Redis consumption and signal qualification
     ' =========================================================================
     Boundary(alert_handling, "Alert Handling") {
-        Component(alert_handler, "Alert Handler", "Python", "Routes webhooks to trade or level handlers, validates RTH, triggers TTS and trade monitoring")
+        Component(alert_consumer, "Alert Consumer", "Python", "Consumes alerts from Redis Streams, routes to appropriate handlers")
 
-        Component(trade_alert_processing, "Alert Processing Service", "Python", "Orchestrates alert flow - stores alert, calls qualifier, persists confidence, returns action.")
+        Component(alert_handler, "Alert Handler", "Python", "Routes alerts to trade or level handlers, validates RTH, triggers TTS and trade monitoring")
 
-        Component(trade_alert_qualifier, "Alert Qualifier", "Python", "Stateless rules engine - calculates confidence adjustments based on levels, conditions, time.")
+        Component(trade_alert_processing, "Alert Processing Service", "Python", "Orchestrates alert flow - stores alert, calls qualifier, persists qualification, returns action.")
+
+        Component(trade_alert_qualifier, "Trade Alert Qualifier", "Python", "Stateless rules engine - calculates confidence adjustments based on levels, conditions, time.")
     }
 
     ' =========================================================================
     ' TRADING ENGINE - Trade lifecycle and position management
     ' =========================================================================
     Boundary(trading_engine, "Trading Engine") {
-        Component(trade_manager, "Trade Manager", "Python", "Orchestrates trading lifecycle: delegates to internal services, manages multi-account positions. Public API for external consumers.")
+        Component(trade_service, "Trade Service", "Python", "Trade lifecycle: create, close, update. Delegates to monitoring service for exit checks.")
 
         Component(trade_monitoring, "Trade Monitoring Service", "Python", "Monitors open trades, checks exit conditions (stops, targets, settlement, EOD risk).")
 
-        Component(exit_checker, "Exit Checker", "Python", "Shared exit condition functions: stop/target, breakeven, trailing, EMA exit")
+        Component(positions_service, "Positions Service", "Python", "Single source of truth for position data. Calculates live P&L, handles backtest filtering.")
     }
 
     ' =========================================================================
     ' PRICING & MARKET DATA - Price feeds and option calculations
     ' =========================================================================
     Boundary(pricing_layer, "Pricing & Market Data") {
-        Component(option_pricing, "Option Pricing Service", "Python", "Fetches quotes from Schwab, calculates greeks, manages price cache")
+        Component(price_service, "Price Service", "Python", "Polls Schwab for live prices, publishes PriceUpdatedEvent. Historical price loading.")
+        Component(price_processor, "Price Processor", "Python", "Processes price updates, stores to DB, publishes events.")
         Component(schwab_client, "Schwab Client", "schwab-py", "Wrapper for Schwab API: quotes, chains, orders, account data")
-        Component(thetadata_client, "ThetaData Client", "Python/requests", "Fetches historical option quotes and greeks for backtesting")
+        Component(thetadata_client, "ThetaData Client", "Python/requests", "Fetches historical prices and option quotes for backtesting")
+    }
+
+    ' =========================================================================
+    ' EVENT SYSTEM - Redis-backed pub/sub
+    ' =========================================================================
+    Boundary(event_system, "Event System") {
+        Component(event_bus, "Event Bus", "Python", "In-memory event bus for internal pub/sub, with Redis backend for cross-process")
+        Component(redis_bus, "Redis Event Bus", "Python", "Redis Streams for durable alerts, Pub/Sub for ephemeral UI events")
+        Component(subscribers, "Event Subscribers", "Python", "React to events: WebSocket broadcast, TTS, trade monitoring, positions snapshot")
     }
 
     ' =========================================================================
     ' BACKTESTING - Historical replay and analysis
     ' =========================================================================
     Boundary(backtest_layer, "Backtesting") {
-        Component(backtester, "Backtester", "Python", "ORCHESTRATOR: Loads historical data, replays through TradeManager. Cannot import internal modules (import-linter enforced).")
-        Component(historical_time_context, "Historical Time Context", "Python", "Provides time-aware historical data lookups for backtesting")
+        Component(backtester, "Backtest Service", "Python", "Loads historical data, replays through trade services. Uses same exit logic as live.")
+        Component(historical_context, "Historical Time Context", "Python", "Provides time-aware historical data lookups for backtesting")
     }
 
     ' =========================================================================
     ' DATA LAYER - Persistence and data access
     ' =========================================================================
     Boundary(data_layer, "Data Layer") {
-        Component(repositories, "Repositories", "Python/asyncpg", "Data access: trades, alerts, levels, zones, gaps, conditions, profiles, backtest_runs")
+        Component(repositories, "Repositories", "Python/asyncpg", "Data access: trades, alerts, levels, zones, gaps, conditions, profiles, backtest_runs, prices")
     }
 
     ' =========================================================================
@@ -76,17 +90,10 @@ Container_Boundary(api_service, "API Service") {
     }
 
     ' =========================================================================
-    ' REPORTING - Analysis and summaries
-    ' =========================================================================
-    Boundary(reporting_layer, "Reporting") {
-        Component(reporting, "Reporting Service", "Python", "Generates daily reports, trade summaries, performance metrics")
-    }
-
-    ' =========================================================================
     ' BACKGROUND SERVICES - Scheduled tasks and monitors
     ' =========================================================================
     Boundary(background_services, "Background Services") {
-        Component(option_quotes_scheduler, "Option Quotes Scheduler", "asyncio", "Fetches ATM +/-2 strikes every 30s during RTH")
+        Component(price_scheduler, "Price Scheduler", "asyncio", "Polls prices every 5s during market hours")
         Component(announcement_scheduler, "Announcement Scheduler", "asyncio", "Scheduled voice announcements during market hours")
         Component(schwab_auth_monitor, "Schwab Auth Monitor", "asyncio", "Monitors token expiration, alerts if auth missing/expired")
     }
@@ -97,47 +104,57 @@ Container_Boundary(api_service, "API Service") {
 ' =============================================================================
 
 ' --- External actors to API ---
-Rel(tradingview, api, "Sends alert webhooks", "JSON/HTTPS")
+Rel(tradingview, webhook, "Sends alert webhooks", "JSON/HTTPS")
+Rel(webhook, redis, "Publishes to streams", "Redis Streams")
 Rel(trader, api, "Manual trades, queries, backtests", "JSON/HTTPS")
 
+' --- Redis to Alert Consumer ---
+Rel(alert_consumer, redis, "Consumes alerts", "Redis Streams")
+Rel(alert_consumer, alert_handler, "Routes alerts")
+
 ' --- API routes to subsystems ---
-Rel(api, alert_handler, "Webhooks", "/webhook/alert")
-Rel(api, trade_manager, "Trade operations", "manual trades, targets")
+Rel(api, alert_handler, "Direct webhooks (legacy)", "/webhook/alert")
+Rel(api, trade_service, "Trade operations", "manual trades, targets")
+Rel(api, positions_service, "Position queries", "open, closed, summary")
 Rel(api, repositories, "Data queries", "levels, zones, alerts")
 
 ' --- Alert handling flow ---
 Rel(alert_handler, trade_alert_processing, "TRADE alerts")
-Rel(alert_handler, trade_manager, "check_open_trades() on PRICE")
+Rel(alert_handler, trade_service, "check_open_trades() on PRICE")
 Rel(alert_handler, tts_engine, "Voice announcement")
 Rel(trade_alert_processing, trade_alert_qualifier, "Runs qualification pipeline")
-Rel(trade_alert_processing, trade_manager, "Opens qualified trades")
-Rel(trade_alert_processing, repositories, "Reads levels, stores confidences")
+Rel(trade_alert_processing, trade_service, "Opens qualified trades")
+Rel(trade_alert_processing, repositories, "Reads levels, stores qualifications")
 
 ' --- Trading engine ---
-Rel(trade_manager, trade_monitoring, "Delegates exit checks")
-Rel(trade_manager, option_pricing, "Gets option quotes")
-Rel(trade_manager, schwab_client, "Places orders")
-Rel(trade_manager, repositories, "Persists trades")
+Rel(trade_service, trade_monitoring, "Delegates exit checks")
+Rel(trade_service, schwab_client, "Places orders")
+Rel(trade_service, repositories, "Persists trades")
+Rel(positions_service, repositories, "Fetches trade data")
+Rel(positions_service, price_service, "Gets current prices")
 
 ' --- Trade monitoring ---
-Rel(trade_monitoring, exit_checker, "Checks exit conditions")
-Rel(trade_monitoring, option_pricing, "Gets current prices for P&L")
 Rel(trade_monitoring, repositories, "Updates trade status")
 
 ' --- Backtester flow ---
-Rel(backtester, trade_manager, "process_trade_alert(ctx)\ncheck_open_trades(ctx)", "public API")
-Rel(backtester, historical_time_context, "Creates and loads data")
-Rel(trade_manager, historical_time_context, "Time-aware lookups", "via params")
-Rel(historical_time_context, repositories, "Queries historical data")
+Rel(backtester, trade_service, "process_trade_alert()\ncheck_open_trades()", "public API")
+Rel(backtester, historical_context, "Creates and loads data")
+Rel(historical_context, repositories, "Queries historical data")
 
 ' --- Pricing layer ---
-Rel(option_pricing, schwab_client, "Fetches option chains")
+Rel(price_service, schwab_client, "Fetches live prices")
+Rel(price_service, price_processor, "Processes updates")
+Rel(price_processor, event_bus, "Publishes PriceUpdatedEvent")
 
-' --- Reporting ---
-Rel(reporting, repositories, "Reads trade history")
+' --- Event system ---
+Rel(event_bus, redis_bus, "Cross-process events")
+Rel(event_bus, subscribers, "Delivers to handlers")
+Rel(subscribers, ws_broadcaster, "UI updates")
+Rel(subscribers, tts_engine, "Voice announcements")
+Rel(subscribers, positions_service, "Snapshot updates")
 
 ' --- Background services ---
-Rel(option_quotes_scheduler, option_pricing, "Triggers quote refresh")
+Rel(price_scheduler, price_service, "Triggers price fetch")
 Rel(announcement_scheduler, ws_broadcaster, "Sends scheduled announcements")
 Rel(schwab_auth_monitor, schwab_client, "Checks token status")
 
@@ -149,29 +166,29 @@ Rel(schwab_client, schwab, "REST API calls")
 Rel(thetadata_client, thetadata, "REST API calls")
 
 ' --- Real-time ---
-Rel(api, ws_broadcaster, "Broadcasts updates")
 Rel(ws_broadcaster, ws_server, "Pushes to clients")
 
 ' =============================================================================
 ' NOTES
 ' =============================================================================
 
-note right of backtester
-  **Architectural Boundary**
-  Backtester cannot import:
-  - Alert Handling components
-  - trade_monitoring
-  - repositories (direct)
+note right of alert_consumer
+  **Redis Stream Consumer**
+  Consumes from:
+  - alerts:trade (trade alerts)
+  - alerts:level (level updates)
 
-  Enforced by import-linter
+  Enables webhook separation
+  for security isolation.
 end note
 
-note right of alert_handling
-  **Webhook-Only Access**
-  Alert Handling components
-  are accessed ONLY via the
-  /webhook/alert endpoint.
-  No direct imports allowed.
+note right of positions_service
+  **Single Source of Truth**
+  Both REST API and WebSocket
+  use this service for position
+  data and P&L calculations.
+
+  Handles backtest run filtering.
 end note
 
 @enduml
