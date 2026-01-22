@@ -6,7 +6,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Settings, PlayCircle, Database, ArrowRight, RefreshCw } from 'lucide-react'
 import { api } from '@/api/client'
 import { useSystemStore } from '@/stores/useSystemStore'
-import type { TradingProfile, PreflightResponse } from '@/api/types'
+import type { TradingProfile, DataAvailabilityResponse } from '@/api/types'
 
 // Date helpers
 const getTwoYearsAgo = () => {
@@ -102,28 +102,9 @@ export function Backtest() {
   const [profiles, setProfiles] = useState<TradingProfile[]>([])
   const [selectedProfiles, setSelectedProfiles] = useState<string[]>([])
 
-  // Preflight check state
-  const [, setPreflightResult] = useState<PreflightResponse | null>(null)
-  const [, setPreflightCheckedAt] = useState<Date | null>(null)
-  const [preflightLoading, setPreflightLoading] = useState(false)
-
-  // Store fetched preflight data by date (no localStorage cache)
-  interface PreflightDateEntry {
-    trade_alerts: PreflightResponse['trade_alerts']
-    market_conditions: PreflightResponse['market_conditions']
-    levels: PreflightResponse['levels']
-    zones: PreflightResponse['zones']
-    prices: PreflightResponse['prices']
-  }
-  const [preflightData, setPreflightData] = useState<Map<string, PreflightDateEntry>>(new Map())
-
-  // Get preflight data for dates in range (sorted by date ascending)
-  const getPreflightDatesInRange = (start: string, end: string): Array<{ date: string; data: PreflightDateEntry }> => {
-    return Array.from(preflightData.entries())
-      .filter(([date]) => date >= start && date <= end)
-      .map(([date, data]) => ({ date, data }))
-      .sort((a, b) => a.date.localeCompare(b.date))
-  }
+  // Data availability check state
+  const [availabilityResult, setAvailabilityResult] = useState<DataAvailabilityResponse | null>(null)
+  const [availabilityLoading, setAvailabilityLoading] = useState(false)
 
   // Load profiles and return the selected profile's ticker
   const loadProfiles = useCallback(async (): Promise<{ profiles: TradingProfile[]; selectedTicker: string }> => {
@@ -205,19 +186,10 @@ export function Backtest() {
               setResult(run.results as unknown as BacktestResult)
             }
 
-            // Check if DA data is in date-keyed format (has date strings as keys)
+            // Rehydrate data availability from saved run
             if (run.data_availability) {
-              const keys = Object.keys(run.data_availability)
-              // Check if first key looks like a date (YYYY-MM-DD format)
-              if (keys.length > 0 && /^\d{4}-\d{2}-\d{2}$/.test(keys[0])) {
-                const daMap = new Map<string, PreflightDateEntry>()
-                for (const [date, data] of Object.entries(run.data_availability)) {
-                  daMap.set(date, data as PreflightDateEntry)
-                }
-                setPreflightData(daMap)
-                // Mark this end date as already checked
-                setLastCheckedEndDate(run.date_range_end)
-              }
+              setAvailabilityResult(run.data_availability)
+              setLastCheckedEndDate(run.date_range_end)
             }
 
             // Rehydrate profile selection
@@ -257,78 +229,35 @@ export function Backtest() {
     }
   }, [selectedProfileTab])
 
-  // Generate all dates between start and end (inclusive)
-  const getDateRange = (start: string, end: string): string[] => {
-    const dates: string[] = []
-    const startDate = new Date(start + 'T12:00:00')
-    const endDate = new Date(end + 'T12:00:00')
-    const current = new Date(startDate)
-    while (current <= endDate) {
-      dates.push(current.toISOString().split('T')[0])
-      current.setDate(current.getDate() + 1)
-    }
-    return dates
-  }
-
   // Track the last checked date range
   const [lastCheckedEndDate, setLastCheckedEndDate] = useState<string | null>(null)
 
-  const runPreflightCheck = async () => {
+  const runAvailabilityCheck = async () => {
     // Switch to data check tab
     setResultsTab('datacheck')
 
     if (!startDate || !endDate) return
     if (selectedProfiles.length === 0) return
 
-    const datesToCheck = getDateRange(startDate, endDate)
     const profileName = selectedProfiles[0]
 
-    setPreflightLoading(true)
-    setPreflightResult(null)
-    setPreflightCheckedAt(null)
-    setPreflightData(new Map()) // Clear previous data
-
-    // Get ticker from selected profile
-    const selectedProfile = profiles.find(p => p.name === profileName)
-    const ticker = selectedProfile?.settings?.position?.ticker
+    setAvailabilityLoading(true)
+    setAvailabilityResult(null)
 
     try {
-      // Fetch all dates in parallel using preflight endpoint
-      const results = await Promise.all(
-        datesToCheck.map(async (date) => {
-          const result = await api.preflight(date, ticker)
-          return { date, result }
-        })
-      )
-
-      // Store all results in state
-      const newData = new Map<string, PreflightDateEntry>()
-      for (const { date, result } of results) {
-        newData.set(date, {
-          trade_alerts: result.trade_alerts,
-          market_conditions: result.market_conditions,
-          levels: result.levels,
-          zones: result.zones,
-          prices: result.prices,
-        })
-      }
-      setPreflightData(newData)
-      setPreflightCheckedAt(new Date())
+      // Use the new profile-aware check-availability endpoint
+      const result = await api.checkAvailability(profileName, startDate, endDate)
+      setAvailabilityResult(result)
       setLastCheckedEndDate(endDate)
-
-      // Set first result as the main result for backward compatibility
-      if (results.length > 0) {
-        setPreflightResult(results[0].result)
-      }
     } catch (err) {
-      console.error('Preflight check failed:', err)
+      console.error('Availability check failed:', err)
     } finally {
-      setPreflightLoading(false)
+      setAvailabilityLoading(false)
     }
   }
 
   // Check if the Set button should be enabled (dates changed from last check)
-  const isSetButtonEnabled = endDate !== lastCheckedEndDate && !preflightLoading
+  const isSetButtonEnabled = endDate !== lastCheckedEndDate && !availabilityLoading
 
   const runBacktest = async () => {
     if (!startDate || !endDate) {
@@ -358,18 +287,11 @@ export function Backtest() {
     const isSingleDay = startDate === endDate
 
     try {
-      // Convert preflight data to object for backend storage
-      const dataAvailability: Record<string, PreflightDateEntry> = {}
-      preflightData.forEach((data, date) => {
-        dataAvailability[date] = data
-      })
-
       // Helper to build request body for a profile
       const buildRequestBody = (profileName: string) => {
         const requestBody: any = {
           profile_name: profileName,
           save_run: true, // Always save runs for history
-          data_availability: Object.keys(dataAvailability).length > 0 ? dataAvailability : undefined
         }
 
         // Add date or date_range based on whether start == end
@@ -551,7 +473,7 @@ export function Backtest() {
                     {/* Set button - triggers DA check when dates change */}
                     <div className="flex justify-end mt-3">
                       <Button
-                        onClick={() => runPreflightCheck()}
+                        onClick={() => runAvailabilityCheck()}
                         disabled={!isSetButtonEnabled || loading || !startDate || !endDate}
                         size="sm"
                         className={`px-3 ${
@@ -670,8 +592,8 @@ export function Backtest() {
             </Tabs>
             {resultsTab === 'datacheck' && (
               <Button
-                onClick={() => runPreflightCheck()}
-                disabled={preflightLoading || !startDate || !endDate}
+                onClick={() => runAvailabilityCheck()}
+                disabled={availabilityLoading || !startDate || !endDate}
                 className="bg-orange-500 hover:bg-orange-600 text-white cursor-pointer px-2 py-1 h-7 gap-[3px]"
                 size="sm"
               >
@@ -921,126 +843,108 @@ export function Backtest() {
           )}
 
           {/* Data Checks Tab */}
-          {resultsTab === 'datacheck' && (() => {
-            // Only show dates within the selected range
-            const cachedInRange = getPreflightDatesInRange(startDate, endDate)
+          {resultsTab === 'datacheck' && (
+            <div className="space-y-4">
+              {/* Loading indicator */}
+              {availabilityLoading && (
+                <div className="flex items-center gap-2 text-muted-foreground p-3 bg-muted/30 rounded">
+                  <Database className="w-4 h-4 animate-pulse" />
+                  <span>Checking data availability...</span>
+                </div>
+              )}
 
-            return (
-              <div className="space-y-4">
-                {/* Loading indicator */}
-                {preflightLoading && (
-                  <div className="flex items-center gap-2 text-muted-foreground p-3 bg-muted/30 rounded">
-                    <Database className="w-4 h-4 animate-pulse" />
-                    <span>Checking data availability...</span>
+              {/* Empty state */}
+              {!availabilityResult && !availabilityLoading && (
+                <div className="flex items-center justify-center h-32 text-muted-foreground text-sm">
+                  No availability check yet. Click Set or the refresh button to check.
+                </div>
+              )}
+
+              {/* Availability Result */}
+              {availabilityResult && (
+                <div className="space-y-4">
+                  {/* Summary Card */}
+                  <div className={`p-4 rounded-lg border ${
+                    availabilityResult.can_proceed
+                      ? availabilityResult.has_gaps
+                        ? 'border-yellow-500/50 bg-yellow-500/5'
+                        : 'border-green-500/50 bg-green-500/5'
+                      : 'border-red-500/50 bg-red-500/5'
+                  }`}>
+                    <div className="flex items-center justify-between mb-2">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold">
+                          {availabilityResult.can_proceed
+                            ? availabilityResult.has_gaps
+                              ? 'Can Proceed (with gaps)'
+                              : 'Ready'
+                            : 'Cannot Proceed'}
+                        </span>
+                        <Badge variant={availabilityResult.can_proceed ? 'default' : 'destructive'}>
+                          {availabilityResult.profile_name}
+                        </Badge>
+                      </div>
+                      <span className="text-xs text-muted-foreground">
+                        {availabilityResult.start_date} → {availabilityResult.end_date}
+                      </span>
+                    </div>
+                    <p className="text-sm text-muted-foreground">
+                      {availabilityResult.summary.split('\n')[0]}
+                    </p>
                   </div>
-                )}
 
-                {/* Empty state */}
-                {cachedInRange.length === 0 && !preflightLoading && (
-                  <div className="flex items-center justify-center h-32 text-muted-foreground text-sm">
-                    No data available. Click the refresh button above to check.
+                  {/* Requirements Table */}
+                  <div className="rounded border">
+                    <table className="w-full text-sm">
+                      <thead className="bg-muted/50">
+                        <tr>
+                          <th className="text-left p-2">Requirement</th>
+                          <th className="text-left p-2">Ticker</th>
+                          <th className="text-left p-2">Status</th>
+                          <th className="text-left p-2">Coverage</th>
+                          <th className="text-left p-2">Details</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {availabilityResult.requirements.map((req, idx) => (
+                          <tr key={idx} className="border-t">
+                            <td className="p-2">
+                              <div className="flex items-center gap-2">
+                                <span className="font-medium">{req.data_type}</span>
+                                {req.name && <span className="text-muted-foreground">({req.name})</span>}
+                              </div>
+                              <div className="text-xs text-muted-foreground">{req.priority}</div>
+                            </td>
+                            <td className="p-2">{req.ticker}</td>
+                            <td className="p-2">
+                              <Badge variant={
+                                req.status === 'ok' ? 'default' :
+                                req.status === 'partial' ? 'secondary' : 'destructive'
+                              }>
+                                {req.status}
+                              </Badge>
+                            </td>
+                            <td className="p-2">
+                              <span className={
+                                req.coverage_pct >= 90 ? 'text-green-500' :
+                                req.coverage_pct >= 50 ? 'text-yellow-500' : 'text-red-500'
+                              }>
+                                {req.coverage_pct.toFixed(0)}%
+                              </span>
+                              <span className="text-muted-foreground text-xs ml-1">
+                                ({req.available}/{req.expected})
+                              </span>
+                            </td>
+                            <td className="p-2 text-xs text-muted-foreground">{req.details}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
-                )}
-
-                {/* Dates in selected range */}
-                {cachedInRange.length > 0 && (
-                  <div className="space-y-2">
-                    {cachedInRange.map(({ date, data }) => {
-                      const noAlerts = data.trade_alerts.total === 0
-                      return (
-                        <div
-                          key={date}
-                          className={`p-3 rounded border text-sm ${
-                            noAlerts
-                              ? 'border-red-500/30 bg-red-500/5'
-                              : 'border-blue-500/50 bg-blue-500/5'
-                          }`}
-                        >
-                          <div className="mb-2">
-                            <span className="font-medium">{date}</span>
-                          </div>
-                              <div className="grid grid-cols-2 md:grid-cols-5 gap-2 text-xs">
-                                <div>
-                                  <span className="text-muted-foreground">Alerts: </span>
-                                  <span className={data.trade_alerts.total > 0 ? 'text-green-500' : 'text-red-500'}>
-                                    {data.trade_alerts.total}
-                                  </span>
-                                  {data.trade_alerts.by_type && Object.keys(data.trade_alerts.by_type).length > 0 && (
-                                    <span className="text-muted-foreground ml-1">
-                                      ({Object.entries(data.trade_alerts.by_type)
-                                        .filter(([, v]) => v > 0)
-                                        .map(([k, v]) => `${k}: ${v}`).join(', ')})
-                                    </span>
-                                  )}
-                                </div>
-                                <div>
-                                  <span className="text-muted-foreground">Conditions: </span>
-                                  <span className={data.market_conditions.total > 0 ? 'text-green-500' : 'text-yellow-500'}>
-                                    {data.market_conditions.total}
-                                  </span>
-                                  {data.market_conditions.by_type && Object.keys(data.market_conditions.by_type).length > 0 && (
-                                    <span className="text-muted-foreground ml-1">
-                                      ({Object.entries(data.market_conditions.by_type)
-                                        .filter(([, v]) => v > 0)
-                                        .map(([k, v]) => `${k}: ${v}`).join(', ')})
-                                    </span>
-                                  )}
-                                </div>
-                                <div>
-                                  <span className="text-muted-foreground">Levels: </span>
-                                  <span className={data.levels.total > 0 ? 'text-green-500' : 'text-yellow-500'}>
-                                    {data.levels.total}
-                                  </span>
-                                  {data.levels.by_type && Object.keys(data.levels.by_type).length > 0 && (
-                                    <span className="text-muted-foreground ml-1">
-                                      ({Object.entries(
-                                        Object.entries(data.levels.by_type)
-                                          .filter(([, v]) => v > 0)
-                                          .reduce((acc, [k, v]) => {
-                                            const source = k.split('|')[0]
-                                            acc[source] = (acc[source] || 0) + v
-                                            return acc
-                                          }, {} as Record<string, number>)
-                                      ).map(([k, v]) => `${k}: ${v}`).join(', ')})
-                                    </span>
-                                  )}
-                                </div>
-                                <div>
-                                  <span className="text-muted-foreground">Zones: </span>
-                                  <span className={data.zones.total > 0 ? 'text-green-500' : 'text-yellow-500'}>
-                                    {data.zones.total}
-                                  </span>
-                                  {data.zones.by_type && Object.keys(data.zones.by_type).length > 0 && (
-                                    <span className="text-muted-foreground ml-1">
-                                      ({Object.entries(data.zones.by_type)
-                                        .filter(([, v]) => v > 0)
-                                        .map(([k, v]) => `${k}: ${v}`).join(', ')})
-                                    </span>
-                                  )}
-                                </div>
-                                <div>
-                                  <span className="text-muted-foreground">Prices: </span>
-                                  <span className={data.prices?.total > 0 ? 'text-green-500' : 'text-red-500'}>
-                                    {data.prices?.total ?? 0}
-                                  </span>
-                                  {data.prices?.by_type && Object.keys(data.prices.by_type).length > 0 && (
-                                    <span className="text-muted-foreground ml-1">
-                                      ({Object.entries(data.prices.by_type)
-                                        .filter(([, v]) => v > 0)
-                                        .map(([k, v]) => `${k}: ${v}`).join(', ')})
-                                    </span>
-                                  )}
-                                </div>
-                          </div>
-                        </div>
-                      )
-                    })}
-                  </div>
-                )}
-
-              </div>
-            )
-          })()}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

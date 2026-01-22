@@ -281,7 +281,6 @@ class TestMergeConfig:
         merged = service._merge_config(profile_with_restrictions)
 
         # Verify management settings are merged
-        assert merged["stop_loss_pct"] == 30
         assert merged["max_open_trades"] == 3
 
     def test_preserves_system_config_values(
@@ -303,7 +302,7 @@ class TestMergeConfig:
             "name": "CUSTOM",
             "settings": {
                 "qualification": {"min_confidence": 85},
-                "management": {"stop_loss_pct": 20},
+                "management": {"max_open_trades": 5},
             },
         }
 
@@ -312,7 +311,7 @@ class TestMergeConfig:
         # Qualification settings are nested under trade_alert_qualification
         assert merged["trade_alert_qualification"]["min_confidence"] == 85
         # Management settings are at top level
-        assert merged["stop_loss_pct"] == 20
+        assert merged["max_open_trades"] == 5
 
     def test_returns_defaults_when_profile_is_none(self, mock_db_pool, system_config):
         """Should return default config when profile is None."""
@@ -321,9 +320,10 @@ class TestMergeConfig:
         merged = service._merge_config(None)
 
         # Should have default values
-        assert merged["stop_loss_pct"] == 30
         assert merged["max_open_trades"] == 3
         assert merged["trade_alert_qualification"]["min_confidence"] == 65
+        # Exit settings should be in consolidated form
+        assert merged["exit_settings"]["breakeven"]["enabled"] is True
 
 
 # =============================================================================

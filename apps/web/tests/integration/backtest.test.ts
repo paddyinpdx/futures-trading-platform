@@ -50,31 +50,29 @@ describe('Backtester API', () => {
     })
   })
 
-  describe('Data Availability (Preflight)', () => {
-    it('should check data availability for a single date', async () => {
+  describe('Data Availability (Check Availability)', () => {
+    it('should check data availability for a profile and date', async () => {
       // Use a date that should have data in seed
-      const response = await fetch(`${TEST_API_BASE}/backtest/preflight?date=2026-01-09`)
+      const response = await fetch(`${TEST_API_BASE}/backtest/check-availability?profile_name=DEFAULT&start_date=2026-01-09`)
       expect(response.ok).toBe(true)
 
       const data = await response.json()
-      expect(data).toHaveProperty('date')
-      expect(data).toHaveProperty('trade_alerts')
-      expect(data).toHaveProperty('market_conditions')
-      expect(data).toHaveProperty('levels')
-      expect(data).toHaveProperty('zones')
+      expect(data).toHaveProperty('profile_name')
+      expect(data).toHaveProperty('start_date')
+      expect(data).toHaveProperty('end_date')
+      expect(data).toHaveProperty('can_proceed')
+      expect(data).toHaveProperty('has_gaps')
+      expect(data).toHaveProperty('summary')
+      expect(data).toHaveProperty('requirements')
 
-      // Each data category should have total and by_type
-      expect(data.trade_alerts).toHaveProperty('total')
-      expect(data.trade_alerts).toHaveProperty('by_type')
+      // Requirements should be an array
+      expect(Array.isArray(data.requirements)).toBe(true)
     })
 
-    it('should return empty counts for dates with no data', async () => {
-      // Use a date far in the past that won't have data
-      const response = await fetch(`${TEST_API_BASE}/backtest/preflight?date=2020-01-01`)
-      expect(response.ok).toBe(true)
-
-      const data = await response.json()
-      expect(data.trade_alerts.total).toBe(0)
+    it('should require profile_name parameter', async () => {
+      // Missing profile_name should return 422
+      const response = await fetch(`${TEST_API_BASE}/backtest/check-availability?start_date=2026-01-09`)
+      expect(response.status).toBe(422)
     })
   })
 

@@ -67,7 +67,7 @@ def _format_level_alert(alert: dict) -> dict:
     return alert_dict
 
 
-@router.get("", response_model=AlertsResponse)
+@router.get("", response_model=AlertsResponse, summary="Alerts")
 async def get_alerts(
     limit: int = Query(
         default=100, ge=1, le=1000, description="Maximum number of alerts to return"
@@ -80,7 +80,7 @@ async def get_alerts(
     end_date: str = Query(default=None, description="Filter to this date (YYYY-MM-DD) in PT"),
     repos: Repositories = Depends(get_repositories),
 ) -> AlertsResponse:
-    """Get recent alerts with optional filtering by type and date range."""
+    """Recent alerts with optional filtering by type and date range."""
     parsed_start = parse_date_param(start_date, "start_date")
     parsed_end = parse_date_param(end_date, "end_date")
 
@@ -98,12 +98,12 @@ async def get_alerts(
     return {"items": items, "count": len(items), "limit": limit, "offset": offset}
 
 
-@router.get("/skipped", response_model=SkippedAlertsResponse)
+@router.get("/skipped", response_model=SkippedAlertsResponse, summary="Skipped Alerts")
 async def get_skipped_alerts(
     limit: int = Query(default=100, ge=0, description="Maximum alerts to return"),
     offset: int = Query(default=0, ge=0, description="Number of alerts to skip"),
     repos: Repositories = Depends(get_repositories),
 ) -> SkippedAlertsResponse:
-    """Get trade alerts that were skipped by qualification."""
+    """Trade alerts that were skipped by qualification."""
     skipped = await repos.alerts.get_skipped_alerts(limit, offset)
     return {"skipped_alerts": skipped, "count": len(skipped)}

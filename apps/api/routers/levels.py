@@ -29,7 +29,7 @@ def _add_icons(level: dict) -> dict:
     return level
 
 
-@router.get("/current", response_model=LevelsResponse)
+@router.get("/current", response_model=LevelsResponse, summary="Current Levels")
 async def get_current_levels(
     ticker: str = Query(..., description="Ticker symbol (e.g., SPX, MES1, SPY)"),
     target_date: Optional[date] = Query(
@@ -37,7 +37,7 @@ async def get_current_levels(
     ),
     repos: Repositories = Depends(get_repositories),
 ) -> LevelsResponse:
-    """Get the most recent value for each level for a given ticker.
+    """Most recent value for each level for a given ticker.
 
     If date is provided, returns levels from that specific date.
     Otherwise returns the overall most recent levels.

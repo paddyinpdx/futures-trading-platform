@@ -14,25 +14,25 @@ from utils.validation import parse_date_param
 router = APIRouter(prefix="/gaps", tags=["Gaps"])
 
 
-@router.get("/current")
+@router.get("/current", summary="Current Gap")
 async def get_current_gap(
     ticker: str = Query(..., description="Ticker symbol (e.g., SPX, MES1, SPY)"),
     repos: Repositories = Depends(get_repositories),
 ):
-    """Get the current (unfilled) gap for a given ticker, or null if none."""
+    """Current (unfilled) gap for a given ticker, or null if none."""
     return await repos.gaps.get_current_gap(ticker)
 
 
-@router.get("/today")
+@router.get("/today", summary="Today's Gap")
 async def get_today_gap(
     ticker: str = Query(..., description="Ticker symbol (e.g., SPX, MES1, SPY)"),
     repos: Repositories = Depends(get_repositories),
 ):
-    """Get today's gap for a given ticker (filled or unfilled), or null if none."""
+    """Today's gap for a given ticker (filled or unfilled), or null if none."""
     return await repos.gaps.get_today_gap(ticker)
 
 
-@router.get("/history", response_model=GapHistoryResponse)
+@router.get("/history", response_model=GapHistoryResponse, summary="Gap History")
 async def get_gap_history(
     ticker: str = Query(..., description="Ticker symbol (e.g., SPX, MES1, SPY)"),
     start_date: str = Query(default=None, description="Start date (YYYY-MM-DD) in PT"),
@@ -40,7 +40,7 @@ async def get_gap_history(
     limit: int = Query(default=30, ge=1, le=365, description="Maximum gaps to return"),
     repos: Repositories = Depends(get_repositories),
 ) -> GapHistoryResponse:
-    """Get gap history for a given ticker, optionally filtered by date range."""
+    """Gap history for a given ticker, optionally filtered by date range."""
     parsed_start = parse_date_param(start_date, "start_date")
     parsed_end = parse_date_param(end_date, "end_date")
 

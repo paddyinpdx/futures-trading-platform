@@ -458,20 +458,7 @@ export function TradingProfiles() {
             {/* Exit Settings */}
             <Section title="Exit Settings">
               <div className="space-y-3">
-                <UnifiedExitConditionEditor
-                  label="Take Profit"
-                  labelColor="text-green-600"
-                  condition={editedSettings.management.exit_settings?.take_profit}
-                  onChange={(c) =>
-                    updateManagement({
-                      exit_settings: {
-                        ...editedSettings.management.exit_settings,
-                        take_profit: c,
-                      },
-                    })
-                  }
-                  defaultPoints={20}
-                />
+                {/* Stop Loss */}
                 <UnifiedExitConditionEditor
                   label="Stop Loss"
                   labelColor="text-red-600"
@@ -485,25 +472,11 @@ export function TradingProfiles() {
                     })
                   }
                   defaultPoints={-15}
-                />
-                <UnifiedExitConditionEditor
-                  label="Breakeven"
-                  labelColor="text-amber-600"
-                  condition={editedSettings.management.exit_settings?.breakeven_trigger}
-                  onChange={(c) =>
-                    updateManagement({
-                      exit_settings: {
-                        ...editedSettings.management.exit_settings,
-                        breakeven_trigger: c,
-                      },
-                    })
-                  }
-                  defaultPoints={10}
-                  isBreakeven
+                  showPctFromEntry
                 />
 
-                {/* Trailing Stop (Part C) */}
-                <div className="flex items-center gap-3 py-2 border-t border-border/50 mt-2 pt-4">
+                {/* Trailing Stop (immediately below Stop Loss, no border) */}
+                <div className="flex items-center gap-3 py-2">
                   <input
                     type="checkbox"
                     checked={editedSettings.management.trailing?.enabled ?? false}
@@ -521,44 +494,95 @@ export function TradingProfiles() {
 
                   {editedSettings.management.trailing?.enabled && (
                     <>
-                      <div className="flex items-center gap-1">
-                        <span className="text-xs text-muted-foreground">Trigger:</span>
-                        <input
-                          type="number"
-                          value={editedSettings.management.trailing?.trigger_pct ?? 30}
-                          onChange={(e) =>
-                            updateManagement({
-                              trailing: {
-                                ...editedSettings.management.trailing,
-                                trigger_pct: parseFloat(e.target.value) || 30,
-                              },
-                            })
-                          }
-                          className="w-16 px-2 py-1.5 border rounded bg-background text-sm"
-                          step="5"
-                        />
-                        <span className="text-xs text-muted-foreground">%</span>
-                      </div>
-                      <div className="flex items-center gap-1">
-                        <span className="text-xs text-muted-foreground">Trail:</span>
-                        <input
-                          type="number"
-                          value={editedSettings.management.trailing?.trail_pct ?? 15}
-                          onChange={(e) =>
-                            updateManagement({
-                              trailing: {
-                                ...editedSettings.management.trailing,
-                                trail_pct: parseFloat(e.target.value) || 15,
-                              },
-                            })
-                          }
-                          className="w-16 px-2 py-1.5 border rounded bg-background text-sm"
-                          step="5"
-                        />
-                        <span className="text-xs text-muted-foreground">%</span>
-                      </div>
+                      <span className="text-sm text-muted-foreground">Trigger at</span>
+                      <input
+                        type="number"
+                        value={editedSettings.management.trailing?.trigger_pct ?? 30}
+                        onChange={(e) =>
+                          updateManagement({
+                            trailing: {
+                              ...editedSettings.management.trailing,
+                              trigger_pct: parseFloat(e.target.value) || 30,
+                            },
+                          })
+                        }
+                        className="w-16 px-2 py-1.5 border rounded bg-background text-sm"
+                        step="5"
+                      />
+                      <span className="text-sm text-muted-foreground w-8 -mr-[7px]">%</span>
+                      <span className="text-sm text-muted-foreground">Trail by</span>
+                      <input
+                        type="number"
+                        value={editedSettings.management.trailing?.trail_pct ?? 15}
+                        onChange={(e) =>
+                          updateManagement({
+                            trailing: {
+                              ...editedSettings.management.trailing,
+                              trail_pct: parseFloat(e.target.value) || 15,
+                            },
+                          })
+                        }
+                        className="w-16 px-2 py-1.5 border rounded bg-background text-sm"
+                        step="5"
+                      />
+                      <span className="text-sm text-muted-foreground w-8">%</span>
                     </>
                   )}
+                </div>
+
+                {/* Breakeven */}
+                <UnifiedExitConditionEditor
+                  label="Breakeven"
+                  labelColor="text-amber-600"
+                  condition={editedSettings.management.exit_settings?.breakeven_trigger}
+                  onChange={(c) =>
+                    updateManagement({
+                      exit_settings: {
+                        ...editedSettings.management.exit_settings,
+                        breakeven_trigger: c,
+                      },
+                    })
+                  }
+                  defaultPoints={10}
+                  showPctFromEntry
+                />
+
+                {/* Take Profit */}
+                <UnifiedExitConditionEditor
+                  label="Take Profit"
+                  labelColor="text-green-600"
+                  condition={editedSettings.management.exit_settings?.take_profit}
+                  onChange={(c) =>
+                    updateManagement({
+                      exit_settings: {
+                        ...editedSettings.management.exit_settings,
+                        take_profit: c,
+                      },
+                    })
+                  }
+                  defaultPoints={20}
+                  showPctFromEntry
+                />
+
+                {/* Loss of 5m 8 EMA */}
+                <div className="flex items-center gap-3 py-2 border-t border-border/50 mt-2 pt-4">
+                  <input
+                    type="checkbox"
+                    checked={editedSettings.management.exit_on_loss_of_ema?.ema !== null && editedSettings.management.exit_on_loss_of_ema?.ema !== undefined}
+                    onChange={(e) =>
+                      updateManagement({
+                        exit_on_loss_of_ema: {
+                          ...editedSettings.management.exit_on_loss_of_ema,
+                          ema: e.target.checked ? 8 : undefined,
+                        },
+                      })
+                    }
+                    className="h-4 w-4"
+                  />
+                  <span className="text-sm font-medium text-cyan-600 w-24">EMA Exit</span>
+                  <span className="text-sm text-muted-foreground">
+                    Exit on loss of 5m 8 EMA
+                  </span>
                 </div>
               </div>
             </Section>
@@ -732,10 +756,10 @@ interface UnifiedExitConditionEditorProps {
   condition?: ExitCondition
   onChange: (condition: ExitCondition | undefined) => void
   defaultPoints: number
-  isBreakeven?: boolean
+  showPctFromEntry?: boolean
 }
 
-function UnifiedExitConditionEditor({ label, labelColor, condition, onChange, defaultPoints, isBreakeven }: UnifiedExitConditionEditorProps) {
+function UnifiedExitConditionEditor({ label, labelColor, condition, onChange, defaultPoints, showPctFromEntry }: UnifiedExitConditionEditorProps) {
   const [enabled, setEnabled] = useState(!!condition)
 
   useEffect(() => {
@@ -754,13 +778,21 @@ function UnifiedExitConditionEditor({ label, labelColor, condition, onChange, de
     }
   }
 
-  const targetType = condition?.static_price !== undefined ? 'static_price' : 'points_from_entry'
+  // Determine target type from condition
+  const targetType = condition?.static_price !== undefined
+    ? 'static_price'
+    : condition?.pct_from_entry !== undefined
+    ? 'pct_from_entry'
+    : 'points_from_entry'
 
   const handleTypeChange = (newType: string) => {
     if (!condition) return
     const newCondition: ExitCondition = { watch_ticker: condition.watch_ticker }
     if (newType === 'static_price') {
       newCondition.static_price = 6000
+    } else if (newType === 'pct_from_entry') {
+      // Convert points to a sensible default percentage
+      newCondition.pct_from_entry = defaultPoints > 0 ? 50 : -30
     } else {
       newCondition.points_from_entry = defaultPoints
     }
@@ -770,14 +802,18 @@ function UnifiedExitConditionEditor({ label, labelColor, condition, onChange, de
   const handleValueChange = (value: number) => {
     if (!condition) return
     if (targetType === 'static_price') {
-      onChange({ ...condition, static_price: value, points_from_entry: undefined })
+      onChange({ ...condition, static_price: value, points_from_entry: undefined, pct_from_entry: undefined })
+    } else if (targetType === 'pct_from_entry') {
+      onChange({ ...condition, pct_from_entry: value, points_from_entry: undefined, static_price: undefined })
     } else {
-      onChange({ ...condition, points_from_entry: value, static_price: undefined })
+      onChange({ ...condition, points_from_entry: value, static_price: undefined, pct_from_entry: undefined })
     }
   }
 
   const currentValue = targetType === 'static_price'
     ? condition?.static_price || 6000
+    : targetType === 'pct_from_entry'
+    ? condition?.pct_from_entry || (defaultPoints > 0 ? 50 : -30)
     : condition?.points_from_entry || defaultPoints
 
   return (
@@ -798,6 +834,7 @@ function UnifiedExitConditionEditor({ label, labelColor, condition, onChange, de
             className="px-2 py-1.5 border rounded bg-background text-sm"
           >
             <option value="points_from_entry">Points from Entry</option>
+            {showPctFromEntry && <option value="pct_from_entry">% from Entry</option>}
             <option value="static_price">Static Price</option>
           </select>
 
@@ -806,14 +843,12 @@ function UnifiedExitConditionEditor({ label, labelColor, condition, onChange, de
             value={currentValue}
             onChange={(e) => handleValueChange(parseFloat(e.target.value) || 0)}
             className="w-24 px-2 py-1.5 border rounded bg-background text-sm"
-            step="0.5"
+            step={targetType === 'pct_from_entry' ? '5' : '0.5'}
           />
 
-          {targetType === 'points_from_entry' && (
-            <span className="text-xs text-muted-foreground">
-              {isBreakeven ? 'pts profit to trigger' : 'pts'}
-            </span>
-          )}
+          <span className="text-sm text-muted-foreground w-8">
+            {targetType === 'pct_from_entry' ? '%' : targetType === 'points_from_entry' ? 'pts' : ''}
+          </span>
         </>
       )}
     </div>

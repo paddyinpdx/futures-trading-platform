@@ -21,9 +21,9 @@ def is_approval_required() -> bool:
     return _require_approval_enabled
 
 
-@router.get("/require-approval", response_model=RequireApprovalResponse)
+@router.get("/require-approval", response_model=RequireApprovalResponse, summary="Require Approval")
 async def get_require_approval() -> RequireApprovalResponse:
-    """Get the current state of the require approval setting."""
+    """Current state of the require approval setting."""
     return {"require_approval": _require_approval_enabled}
 
 

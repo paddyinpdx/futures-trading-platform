@@ -27,7 +27,7 @@ class ProfileConfigService:
     A profile contains:
     - Position: What to trade (ticker, quantity, instrument type)
     - Entry: When to enter (qualification + restrictions)
-    - Exit: When to exit (long_exit_settings for bullish, short_exit_settings for bearish)
+    - Exit: When to exit (exit_settings with stop_loss, take_profit, breakeven, trailing, ema_exit)
 
     Only one profile can be active at a time (is_active=true).
 
@@ -90,13 +90,9 @@ class ProfileConfigService:
         # Add qualification settings from profile
         merged["trade_alert_qualification"] = self._build_qualification_config(qualification)
 
-        # Add management settings directly (no modes abstraction)
-        merged["profit_target_pct"] = management.get("profit_target_pct")
-        merged["stop_loss_pct"] = management.get("stop_loss_pct", 30)
+        # Add management settings
         merged["max_open_trades"] = management.get("max_open_trades", 3)
-        merged["breakeven"] = management.get("breakeven", {"enabled": False})
-        merged["trailing"] = management.get("trailing", {"enabled": False})
-        merged["exit_on_loss_of_ema"] = management.get("exit_on_loss_of_ema", {})
+        merged["exit_settings"] = management.get("exit_settings")
 
         # EOD risk close settings
         eod_config = management.get("eod_risk_close", {})
@@ -124,12 +120,12 @@ class ProfileConfigService:
 
         # Hardcoded defaults (should rarely be used - always have a profile active)
         merged["trade_alert_qualification"] = {"min_confidence": 65}
-        merged["profit_target_pct"] = None
-        merged["stop_loss_pct"] = 30
         merged["max_open_trades"] = 3
-        merged["breakeven"] = {"enabled": True, "trigger_pct": 35, "lock_pct": 5}
-        merged["trailing"] = {"enabled": False}
-        merged["exit_on_loss_of_ema"] = {"ema": 8, "reclaim_minutes": 10}
+        merged["exit_settings"] = {
+            "breakeven": {"enabled": True, "trigger_pct": 35, "lock_pct": 5},
+            "trailing": {"enabled": False, "trigger_pct": 30, "trail_pct": 15},
+            "ema_exit": {"enabled": True, "timeframe": "5m", "period": 8, "reclaim_minutes": 10},
+        }
         merged["eod_risk_close"] = {
             "enabled": True,
             "minutes_before_close": 1,
@@ -183,12 +179,17 @@ class ProfileConfigService:
             return profile["settings"].get("management", {})
         # Hardcoded defaults
         return {
-            "profit_target_pct": None,
-            "stop_loss_pct": 30,
             "max_open_trades": 3,
-            "breakeven": {"enabled": True, "trigger_pct": 35, "lock_pct": 5},
-            "trailing": {"enabled": False},
-            "exit_on_loss_of_ema": {"ema": 8, "reclaim_minutes": 10},
+            "exit_settings": {
+                "breakeven": {"enabled": True, "trigger_pct": 35, "lock_pct": 5},
+                "trailing": {"enabled": False, "trigger_pct": 30, "trail_pct": 15},
+                "ema_exit": {
+                    "enabled": True,
+                    "timeframe": "5m",
+                    "period": 8,
+                    "reclaim_minutes": 10,
+                },
+            },
             "eod_risk_close": {
                 "enabled": True,
                 "minutes_before_close": 1,
@@ -239,34 +240,25 @@ class ProfileConfigService:
         restrictions = await self.get_restrictions()
         return len(restrictions) > 0
 
-    async def get_exit_settings_for_direction(self, direction: str) -> dict | None:
+    async def get_exit_settings(self) -> dict | None:
         """
-        Get exit settings for a specific trade direction.
+        Get consolidated exit settings from active profile (fresh from database).
 
-        Args:
-            direction: Trade direction ("bullish" or "bearish")
+        Returns the unified exit_settings containing:
+        - stop_loss: ExitCondition
+        - take_profit: ExitCondition
+        - breakeven: BreakevenSettings
+        - trailing: TrailingSettings
+        - ema_exit: EMAExitSettings
 
         Returns:
-            ExitSettings dict for the direction, or None if not configured.
-            Falls back to legacy exit_settings if direction-specific not set.
+            ExitSettings dict or None if not configured
         """
         profile = await self._get_active_profile()
         if not profile:
             return None
 
         management = profile["settings"].get("management", {})
-
-        # Try direction-specific exit settings first
-        if direction == "bullish":
-            exit_settings = management.get("long_exit_settings")
-            if exit_settings:
-                return exit_settings
-        else:  # bearish
-            exit_settings = management.get("short_exit_settings")
-            if exit_settings:
-                return exit_settings
-
-        # Fall back to legacy exit_settings (for backward compatibility)
         return management.get("exit_settings")
 
 

@@ -33,7 +33,7 @@ export interface BacktestRun {
   completed_at: string | null
   error_message: string | null
   results: BacktestResults | null
-  data_availability: Record<string, PreflightDateData> | null
+  data_availability: DataAvailabilityResponse | null
 }
 
 export interface BacktestRunListResponse {
@@ -59,31 +59,27 @@ export interface BacktestRequest {
   instrument_type?: string
   quantity?: number
   save_run?: boolean
-  data_availability?: Record<string, PreflightDateData>
 }
 
-// Preflight data check types
-export interface PreflightCountsByType {
-  total: number
-  by_type: Record<string, number>
+// Data Availability types
+export interface DataRequirement {
+  data_type: string
+  ticker: string
+  name: string | null
+  status: 'ok' | 'partial' | 'missing'
+  coverage_pct: number
+  available: number
+  expected: number
+  priority: string
+  details: string
 }
 
-export interface PreflightDateData {
-  trade_alerts: PreflightCountsByType
-  market_conditions: PreflightCountsByType
-  levels: PreflightCountsByType
-  zones: PreflightCountsByType
-  prices: PreflightCountsByType
-}
-
-export interface PreflightResponse {
-  date: string
-  end_date: string | null
-  ticker: string | null
-  trade_alerts: PreflightCountsByType
-  market_conditions: PreflightCountsByType
-  levels: PreflightCountsByType
-  zones: PreflightCountsByType
-  prices: PreflightCountsByType
-  end_date_data: PreflightDateData | null
+export interface DataAvailabilityResponse {
+  profile_name: string
+  start_date: string
+  end_date: string
+  can_proceed: boolean
+  has_gaps: boolean
+  summary: string
+  requirements: DataRequirement[]
 }

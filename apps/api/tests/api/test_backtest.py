@@ -130,92 +130,143 @@ class TestBacktestRunAPI:
         assert response.status_code == 200
 
 
-@pytest.mark.skip(reason="Endpoint /backtest/preflight not yet implemented")
-class TestBacktestPreflightAPI:
-    """Tests for backtest preflight data check endpoint."""
+class TestBacktestCheckAvailability:
+    """Tests for GET /backtest/check-availability endpoint."""
 
     @pytest.mark.asyncio
-    async def test_preflight_returns_structure(self, client):
-        """GET backtest/preflight - returns expected structure"""
+    async def test_check_availability_returns_structure(self, client):
+        """GET backtest/check-availability - returns expected structure"""
         yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
-        response = await client.get("backtest/preflight", params={"date": yesterday})
+        response = await client.get(
+            "backtest/check-availability",
+            params={
+                "profile_name": "DEFAULT",
+                "start_date": yesterday,
+            },
+        )
+
+        # 200 if profile exists, 404 if not - both are valid API behavior
+        if response.status_code == 404:
+            pytest.skip("DEFAULT profile not found in test database")
 
         assert response.status_code == 200
         data = response.json()
 
         # Check top-level structure
-        assert data["date"] == yesterday
-        assert "ticker" in data
-        assert "trade_alerts" in data
-        assert "market_conditions" in data
-        assert "levels" in data
-        assert "zones" in data
-
-        # Check nested structure
-        assert "total" in data["trade_alerts"]
-        assert "by_type" in data["trade_alerts"]
-        assert isinstance(data["trade_alerts"]["by_type"], dict)
+        assert "profile_name" in data
+        assert "start_date" in data
+        assert "end_date" in data
+        assert "can_proceed" in data
+        assert "has_gaps" in data
+        assert "summary" in data
+        assert "requirements" in data
+        assert isinstance(data["requirements"], list)
 
     @pytest.mark.asyncio
-    async def test_preflight_with_ticker_filter(self, client):
-        """GET backtest/preflight - with ticker filter"""
+    async def test_check_availability_requires_profile(self, client):
+        """GET backtest/check-availability - requires profile_name parameter"""
         yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
         response = await client.get(
-            "backtest/preflight", params={"date": yesterday, "ticker": "SPX"}
+            "backtest/check-availability",
+            params={"start_date": yesterday},
         )
 
-        assert response.status_code == 200
-        data = response.json()
-        assert data["ticker"] == "SPX"
+        # Should return 422 for missing required parameter
+        assert response.status_code == 422
 
     @pytest.mark.asyncio
-    async def test_preflight_invalid_date(self, client):
-        """GET backtest/preflight - invalid date format"""
-        response = await client.get("backtest/preflight", params={"date": "bad-date"})
+    async def test_check_availability_requires_start_date(self, client):
+        """GET backtest/check-availability - requires start_date parameter"""
+        response = await client.get(
+            "backtest/check-availability",
+            params={"profile_name": "DEFAULT"},
+        )
 
-        assert response.status_code == 400
-        data = response.json()
-        assert "error" in data
+        # Should return 422 for missing required parameter
+        assert response.status_code == 422
 
     @pytest.mark.asyncio
-    async def test_preflight_all_categories_have_by_type(self, client):
-        """GET backtest/preflight - all categories have by_type breakdown"""
+    async def test_check_availability_unknown_profile(self, client):
+        """GET backtest/check-availability - returns 404 for unknown profile"""
         yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
-        response = await client.get("backtest/preflight", params={"date": yesterday})
+        response = await client.get(
+            "backtest/check-availability",
+            params={
+                "profile_name": "NONEXISTENT_PROFILE_12345",
+                "start_date": yesterday,
+            },
+        )
 
-        assert response.status_code == 200
-        data = response.json()
-
-        # All categories should have total and by_type
-        for category in ["trade_alerts", "market_conditions", "levels", "zones"]:
-            assert "total" in data[category], f"{category} missing 'total'"
-            assert "by_type" in data[category], f"{category} missing 'by_type'"
-            assert isinstance(data[category]["by_type"], dict)
+        assert response.status_code == 404
 
     @pytest.mark.asyncio
-    async def test_preflight_with_end_date(self, client):
-        """GET backtest/preflight - with end_date for range check"""
+    async def test_check_availability_with_date_range(self, client):
+        """GET backtest/check-availability - with date range"""
         end = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
         start = (datetime.now() - timedelta(days=3)).strftime("%Y-%m-%d")
 
-        response = await client.get("backtest/preflight", params={"date": start, "end_date": end})
+        response = await client.get(
+            "backtest/check-availability",
+            params={
+                "profile_name": "DEFAULT",
+                "start_date": start,
+                "end_date": end,
+            },
+        )
+
+        # 200 if profile exists, 404 if not
+        if response.status_code == 404:
+            pytest.skip("DEFAULT profile not found in test database")
 
         assert response.status_code == 200
         data = response.json()
 
-        # Should have start date data
-        assert data["date"] == start
-        assert "trade_alerts" in data
-
-        # Should have end_date and end_date_data
+        # Should have both dates in response
+        assert data["start_date"] == start
         assert data["end_date"] == end
-        assert "end_date_data" in data
 
-        # end_date_data should have same structure
-        if data["end_date_data"]:
-            for category in ["trade_alerts", "market_conditions", "levels", "zones"]:
-                assert "total" in data["end_date_data"][category]
-                assert "by_type" in data["end_date_data"][category]
+    @pytest.mark.asyncio
+    async def test_check_availability_requirements_have_expected_fields(self, client):
+        """GET backtest/check-availability - requirements have expected fields"""
+        yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+        response = await client.get(
+            "backtest/check-availability",
+            params={
+                "profile_name": "DEFAULT",
+                "start_date": yesterday,
+            },
+        )
+
+        if response.status_code == 404:
+            pytest.skip("DEFAULT profile not found in test database")
+
+        assert response.status_code == 200
+        data = response.json()
+
+        # Check requirements structure
+        for req in data["requirements"]:
+            assert "data_type" in req
+            assert "ticker" in req
+            assert "status" in req
+            assert req["status"] in ["ok", "partial", "missing"]
+            assert "coverage_pct" in req
+            assert "available" in req
+            assert "expected" in req
+            assert "priority" in req
+
+    @pytest.mark.asyncio
+    async def test_check_availability_invalid_date_format(self, client):
+        """GET backtest/check-availability - invalid date returns error"""
+        response = await client.get(
+            "backtest/check-availability",
+            params={
+                "profile_name": "DEFAULT",
+                "start_date": "not-a-date",
+            },
+        )
+
+        # Should return 400 for invalid date format
+        assert response.status_code == 400
 
 
 class TestBacktestAlertsBySource:

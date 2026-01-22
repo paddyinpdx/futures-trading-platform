@@ -1,4 +1,4 @@
-import type { Position, PositionsPnL, Trade, Alert, Level, Condition, SystemStatus, MarketStatus, TradingProfile, TradingProfileCreate, TradingProfileUpdate, TradingProfileDuplicate, BacktestRun, BacktestRunListResponse, BacktestRequest, PreflightResponse } from './types'
+import type { Position, PositionsPnL, Trade, Alert, Level, Condition, SystemStatus, MarketStatus, TradingProfile, TradingProfileCreate, TradingProfileUpdate, TradingProfileDuplicate, BacktestRun, BacktestRunListResponse, BacktestRequest, DataAvailabilityResponse } from './types'
 import { toast } from 'sonner'
 
 class KeryxAPI {
@@ -341,13 +341,16 @@ class KeryxAPI {
   }
 
   /**
-   * Preflight data availability check for a backtest date.
-   * Returns counts of trade alerts, market conditions, levels, zones, and prices.
+   * Check data availability for a backtest BEFORE running it.
+   * Returns profile-aware validation with detailed requirements.
    */
-  async preflight(date: string, ticker?: string): Promise<PreflightResponse> {
-    const params = new URLSearchParams({ date })
-    if (ticker) params.append('ticker', ticker)
-    return this.request(`/backtest/preflight?${params}`)
+  async checkAvailability(profileName: string, startDate: string, endDate?: string): Promise<DataAvailabilityResponse> {
+    const params = new URLSearchParams({
+      profile_name: profileName,
+      start_date: startDate,
+    })
+    if (endDate) params.append('end_date', endDate)
+    return this.request(`/backtest/check-availability?${params}`)
   }
 
   /**

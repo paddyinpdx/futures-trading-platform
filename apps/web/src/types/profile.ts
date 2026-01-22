@@ -14,6 +14,7 @@ export interface ExitCondition {
   level_offset?: number                          // Points offset from level: -5 for "5 below", +3 for "3 above"
   static_price?: number                          // Static target price
   points_from_entry?: number                     // Points relative to entry
+  pct_from_entry?: number                        // Percentage relative to entry
   condition_name?: string                        // Market condition: 'momentum_state'
   condition_value?: string                       // Expected value: 'bearish', 'bullish'
   zone_type?: 'demand' | 'supply'               // Zone-based trigger
@@ -25,10 +26,38 @@ export interface ExitCondition {
   invalidate_zone_below?: number                 // Skip if entry within N pts below target
 }
 
+// Percentage-based breakeven settings
+export interface BreakevenSettings {
+  enabled: boolean
+  trigger_pct: number                            // P&L % to trigger breakeven (e.g., 35)
+  lock_pct: number                               // P&L % to lock in (e.g., 5)
+}
+
+// Trailing stop settings
+export interface TrailingSettings {
+  enabled: boolean
+  trigger_pct: number                            // P&L % to activate trailing (e.g., 15)
+  trail_pct: number                              // Points behind peak to trail (e.g., 5)
+}
+
+// EMA exit settings
+export interface EMAExitSettings {
+  enabled: boolean
+  timeframe: string                              // '5m', '1h', etc.
+  period: number                                 // EMA period (8, 21, etc.)
+  reclaim_minutes?: number                       // Minutes price must hold above EMA
+}
+
+// Consolidated exit settings - 1:1 with UI controls
 export interface ExitSettings {
-  take_profit?: ExitCondition
+  // Condition-based exits (price/level targets)
   stop_loss?: ExitCondition
-  breakeven_trigger?: ExitCondition
+  take_profit?: ExitCondition
+  // Percentage-based exits
+  breakeven?: BreakevenSettings
+  trailing?: TrailingSettings
+  // EMA-based exit
+  ema_exit?: EMAExitSettings
 }
 
 export interface RestrictionCriterion {
@@ -79,33 +108,15 @@ export interface TradingProfileSettings {
     }
   }
   management: {
-    profit_target_pct?: number | null
-    stop_loss_pct: number
+    // All exit settings consolidated here
+    exit_settings?: ExitSettings
+    // Other settings
     max_open_trades?: number
-    breakeven?: {
-      enabled: boolean
-      trigger_pct?: number
-      lock_pct?: number
-    }
-    trailing?: {
-      enabled: boolean
-      trigger_pct?: number
-      trail_pct?: number
-    }
-    exit_on_loss_of_ema?: {
-      ema?: number
-      reclaim_minutes?: number
-    }
     eod_risk_close?: {
       enabled: boolean
       minutes_before_close?: number
       min_itm_points?: number
     }
-    // Direction-specific exit settings
-    long_exit_settings?: ExitSettings
-    short_exit_settings?: ExitSettings
-    // Legacy exit_settings (deprecated - use long/short_exit_settings)
-    exit_settings?: ExitSettings
     restrictions?: RestrictionCriterion[]
   }
 }

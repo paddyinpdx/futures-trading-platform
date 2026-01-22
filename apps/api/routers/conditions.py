@@ -15,22 +15,22 @@ from utils.ticker import normalize_ticker
 router = APIRouter(prefix="/conditions", tags=["Conditions"])
 
 
-@router.get("/current", response_model=ConditionsResponse)
+@router.get("/current", response_model=ConditionsResponse, summary="Market Conditions")
 async def get_conditions(
     ticker: str = Query(..., description="Ticker symbol (e.g., SPX, MES1, SPY)"),
     limit: int = Query(default=100, ge=1, le=1000, description="Maximum conditions to return"),
     repos: Repositories = Depends(get_repositories),
 ) -> ConditionsResponse:
-    """Get market conditions for a given ticker."""
+    """Market conditions for a given ticker."""
     ticker = normalize_ticker(ticker)
     conditions = await repos.conditions.get_conditions(ticker, limit)
     items = [dict(c) for c in conditions]
     return {"items": items, "count": len(items), "limit": limit}
 
 
-@router.get("/criteria", response_model=ConditionsCriteriaResponse)
+@router.get("/criteria", response_model=ConditionsCriteriaResponse, summary="Conditions Criteria")
 async def get_conditions_criteria() -> ConditionsCriteriaResponse:
-    """Get the trading criteria thresholds from active profile configuration."""
+    """Trading criteria thresholds from active profile configuration."""
     profile_service = get_profile_config_service()
     if profile_service:
         config = await profile_service.get_config()

@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict kz7aroMbjPjbZm3gh353NLCqj5XCWLLanxqhOcdI0HsaOYAhftiZ5rXKRPgF9WS
+\restrict kGNGzDlfdWJP0sFUmHdA0lJCcJCDQgU30rwmZOo4g1Kgud6QxJ7tjtbj9VJMQ95
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -584,6 +584,7 @@ CREATE TABLE public.trades (
     backtest_run_id uuid,
     approval_required boolean DEFAULT false NOT NULL,
     quantity integer DEFAULT 1 NOT NULL,
+    exit_settings jsonb,
     CONSTRAINT check_breakeven_mode CHECK (((breakeven_mode)::text = ANY ((ARRAY['price_pct'::character varying, 'price_level'::character varying])::text[]))),
     CONSTRAINT check_direction CHECK (((direction)::text = ANY ((ARRAY['long'::character varying, 'short'::character varying])::text[]))),
     CONSTRAINT trades_status_check CHECK (((status)::text = ANY ((ARRAY['open'::character varying, 'closed'::character varying, 'pending'::character varying])::text[])))
@@ -828,6 +829,13 @@ COMMENT ON COLUMN public.trades.approval_required IS 'True when pending order wa
 --
 
 COMMENT ON COLUMN public.trades.quantity IS '[Setup] Number of contracts/shares in this trade';
+
+
+--
+-- Name: COLUMN trades.exit_settings; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.exit_settings IS 'Resolved exit configuration stored at trade entry. Contains stop_loss, take_profit, breakeven, trailing, and ema_exit settings.';
 
 
 --
@@ -1305,6 +1313,13 @@ CREATE INDEX idx_trades_config_snapshot ON public.trades USING gin (config_snaps
 
 
 --
+-- Name: idx_trades_exit_settings; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trades_exit_settings ON public.trades USING gin (exit_settings);
+
+
+--
 -- Name: idx_trades_open; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1412,5 +1427,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict kz7aroMbjPjbZm3gh353NLCqj5XCWLLanxqhOcdI0HsaOYAhftiZ5rXKRPgF9WS
+\unrestrict kGNGzDlfdWJP0sFUmHdA0lJCcJCDQgU30rwmZOo4g1Kgud6QxJ7tjtbj9VJMQ95
 

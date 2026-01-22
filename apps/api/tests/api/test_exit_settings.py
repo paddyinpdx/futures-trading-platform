@@ -28,7 +28,6 @@ class TestProfileWithExitSettings:
             "settings": {
                 "qualification": {"min_confidence": 70},
                 "management": {
-                    "stop_loss_pct": 30,
                     "max_open_trades": 3,
                     "exit_settings": {
                         "take_profit": {
@@ -74,7 +73,6 @@ class TestProfileWithExitSettings:
             "settings": {
                 "qualification": {"min_confidence": 65},
                 "management": {
-                    "stop_loss_pct": 30,
                     "exit_settings": {
                         "take_profit": {
                             "watch_ticker": "SPX",
@@ -88,9 +86,10 @@ class TestProfileWithExitSettings:
                             "zone_above": 2.0,
                             "zone_below": 2.0,
                         },
-                        "breakeven_trigger": {
-                            "watch_ticker": "SPX",
-                            "points_from_entry": 10.0,
+                        "breakeven": {
+                            "enabled": True,
+                            "trigger_pct": 35.0,
+                            "lock_pct": 5.0,
                         },
                     },
                 },
@@ -108,7 +107,7 @@ class TestProfileWithExitSettings:
 
         assert exit_settings["take_profit"]["points_from_entry"] == 20.0
         assert exit_settings["stop_loss"]["points_from_entry"] == -15.0
-        assert exit_settings["breakeven_trigger"]["points_from_entry"] == 10.0
+        assert exit_settings["breakeven"]["trigger_pct"] == 35.0
 
         # Cleanup
         await client.delete("/trading-profiles/test_entry_relative")
@@ -121,7 +120,6 @@ class TestProfileWithExitSettings:
             "settings": {
                 "qualification": {"min_confidence": 65},
                 "management": {
-                    "stop_loss_pct": 30,
                     "exit_settings": {
                         "take_profit": {
                             "watch_ticker": "SPX",
@@ -165,7 +163,6 @@ class TestProfileWithExitSettings:
             "settings": {
                 "qualification": {"min_confidence": 65},
                 "management": {
-                    "stop_loss_pct": 30,
                     "exit_settings": {
                         "take_profit": {
                             "watch_ticker": "MNQ1",  # Watch NQ while trading ES
@@ -205,7 +202,6 @@ class TestProfileWithExitSettings:
             "settings": {
                 "qualification": {"min_confidence": 65},
                 "management": {
-                    "stop_loss_pct": 30,
                     "exit_settings": {
                         "stop_loss": {
                             "watch_ticker": "SPX",
@@ -241,7 +237,6 @@ class TestProfileWithExitSettings:
             "settings": {
                 "qualification": {"min_confidence": 65},
                 "management": {
-                    "stop_loss_pct": 30,
                     "exit_settings": {
                         "take_profit": {
                             "watch_ticker": "SPX",
@@ -263,7 +258,6 @@ class TestProfileWithExitSettings:
             "settings": {
                 "qualification": {"min_confidence": 70},
                 "management": {
-                    "stop_loss_pct": 25,
                     "exit_settings": {
                         "take_profit": {
                             "watch_ticker": "SPX",
@@ -435,7 +429,6 @@ class TestExitSettingsIntegration:
             "settings": {
                 "qualification": {"min_confidence": 68},
                 "management": {
-                    "stop_loss_pct": 25,
                     "max_open_trades": 2,
                     "exit_settings": {
                         "take_profit": {
@@ -450,9 +443,10 @@ class TestExitSettingsIntegration:
                             "zone_above": 2.0,
                             "zone_below": 2.0,
                         },
-                        "breakeven_trigger": {
-                            "watch_ticker": "SPX",
-                            "points_from_entry": 8.0,
+                        "breakeven": {
+                            "enabled": True,
+                            "trigger_pct": 35.0,
+                            "lock_pct": 5.0,
                         },
                     },
                 },

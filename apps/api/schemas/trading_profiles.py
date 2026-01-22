@@ -169,10 +169,12 @@ class TrailingSettings(BaseModel):
     trail_pct: float = Field(15.0, description="Trail this % behind peak")
 
 
-class ExitOnLossOfEMASettings(BaseModel):
-    """EMA loss exit configuration."""
+class EMAExitSettings(BaseModel):
+    """EMA exit configuration - exit on loss of specified EMA."""
 
-    ema: Optional[int] = Field(8, description="EMA period to watch (null to disable)")
+    enabled: bool = Field(True, description="Whether EMA exit is enabled")
+    timeframe: str = Field("5m", description="EMA timeframe (e.g., '5m', '1h')")
+    period: int = Field(8, description="EMA period (e.g., 8, 21)")
     reclaim_minutes: int = Field(10, description="Minutes price must hold above EMA")
 
 
@@ -249,6 +251,11 @@ class ExitCondition(BaseModel):
         None, description="Points offset from entry (positive for profit, negative for loss)"
     )
 
+    # Percentage from entry price
+    pct_from_entry: Optional[float] = Field(
+        None, description="Percentage offset from entry (positive for profit, negative for loss)"
+    )
+
     # Market condition trigger
     condition_name: Optional[str] = Field(
         None, description="Market condition field (e.g., 'momentum_state')"
@@ -298,60 +305,46 @@ class ExitSettings(BaseModel):
     """
     Exit configuration for a trade or profile.
 
-    Condition-based exits replace the legacy percentage-based system.
-    Each condition can reference any ticker and any level type.
+    All exit conditions in one place with 1:1 mapping to UI controls and monitoring functions:
+    - stop_loss: ExitCondition → check_stop_loss()
+    - take_profit: ExitCondition → check_take_profit()
+    - breakeven: BreakevenSettings → check_breakeven()
+    - trailing: TrailingSettings → check_trailing_stop()
+    - ema_exit: EMAExitSettings → check_ema_exit()
     """
 
-    take_profit: Optional[ExitCondition] = Field(
-        None, description="Condition that triggers profit-taking exit"
-    )
+    # Condition-based exits (price/level targets)
     stop_loss: Optional[ExitCondition] = Field(
         None, description="Condition that triggers stop-loss exit"
     )
-    breakeven_trigger: Optional[ExitCondition] = Field(
-        None, description="Condition that moves stop to entry price"
+    take_profit: Optional[ExitCondition] = Field(
+        None, description="Condition that triggers profit-taking exit"
+    )
+
+    # Percentage-based exits
+    breakeven: Optional[BreakevenSettings] = Field(
+        None, description="Move stop to breakeven after reaching trigger % profit"
+    )
+    trailing: Optional[TrailingSettings] = Field(
+        None, description="Trail stop behind peak P&L after trigger % reached"
+    )
+
+    # EMA-based exit
+    ema_exit: Optional[EMAExitSettings] = Field(
+        None, description="Exit on loss of specified EMA level"
     )
 
 
 class ManagementSettings(BaseModel):
     """Trade management configuration."""
 
-    # === Legacy (deprecated - kept for backward compatibility) ===
-    profit_target_pct: Optional[float] = Field(
-        None, description="[DEPRECATED] Fixed profit target % - use exit_settings instead"
-    )
-    stop_loss_pct: float = Field(
-        30.0, ge=1, le=100, description="[DEPRECATED] Stop loss % - use exit_settings instead"
-    )
-    breakeven: BreakevenSettings = Field(
-        default_factory=BreakevenSettings,
-        description="[DEPRECATED] Use exit_settings.breakeven_trigger instead",
-    )
-    exit_on_loss_of_ema: ExitOnLossOfEMASettings = Field(
-        default_factory=ExitOnLossOfEMASettings,
-        description="[DEPRECATED] Use exit_settings with trigger_on='close' instead",
-    )
-
-    # === Kept for now (trailing deferred to Phase 2) ===
-    trailing: TrailingSettings = Field(default_factory=TrailingSettings)
-
-    # === Direction-specific exit settings ===
-    long_exit_settings: Optional[ExitSettings] = Field(
-        None,
-        description="Exit conditions for bullish/long trades",
-    )
-    short_exit_settings: Optional[ExitSettings] = Field(
-        None,
-        description="Exit conditions for bearish/short trades",
-    )
-
-    # === Legacy exit_settings (deprecated - use long/short_exit_settings) ===
+    # All exit settings consolidated into single field
     exit_settings: Optional[ExitSettings] = Field(
         None,
-        description="[DEPRECATED] Use long_exit_settings and short_exit_settings instead",
+        description="Consolidated exit configuration (stop loss, take profit, breakeven, trailing, EMA)",
     )
 
-    # === Other settings ===
+    # Other settings
     max_open_trades: int = Field(3, ge=1, le=10, description="Maximum concurrent open trades")
     eod_risk_close: EODRiskCloseSettings = Field(default_factory=EODRiskCloseSettings)
     restrictions: list[RestrictionCriterion] = Field(

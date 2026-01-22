@@ -146,21 +146,21 @@ async def get_trade_or_error(
 # --- Endpoints ---
 
 
-@router.get("", response_model=OpenTradesResponse)
+@router.get("", response_model=OpenTradesResponse, summary="Open Trades")
 async def get_trades(engine=Depends(get_trading_engine)) -> OpenTradesResponse:
-    """Get open trades for today."""
+    """Open trades for today."""
     # Only show today's trades on dashboard
     today_start = datetime.now(engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
     trades = await engine.get_open_trades(today_start=today_start)
     return {"open_trades": [transform_open_trade(t) for t in trades], "count": len(trades)}
 
 
-@router.get("/pending", response_model=PendingTradesResponse)
+@router.get("/pending", response_model=PendingTradesResponse, summary="Pending Trades")
 async def get_pending_trades(
     repos: Repositories = Depends(get_repositories),
     engine=Depends(get_trading_engine),
 ) -> PendingTradesResponse:
-    """Get pending limit orders for today."""
+    """Pending limit orders for today."""
     # Only show today's pending orders on dashboard
     today_start = datetime.now(engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
     pending_raw = await repos.trades.get_pending_trades(today_start=today_start)

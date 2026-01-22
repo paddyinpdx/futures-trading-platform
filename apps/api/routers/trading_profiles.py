@@ -32,10 +32,10 @@ async def list_profiles(repos: Repositories = Depends(get_repositories)):
     return {"profiles": profiles, "total": len(profiles)}
 
 
-@router.get("/active", response_model=TradingProfileResponse)
+@router.get("/active", response_model=TradingProfileResponse, summary="Active Profile")
 async def get_active_profile(repos: Repositories = Depends(get_repositories)):
     """
-    Get the currently active trading profile.
+    Currently active trading profile.
 
     Only one profile can be active at a time.
     The active profile contains position, entry, and exit settings.
@@ -46,10 +46,10 @@ async def get_active_profile(repos: Repositories = Depends(get_repositories)):
     return profile
 
 
-@router.get("/{name}", response_model=TradingProfileResponse)
+@router.get("/{name}", response_model=TradingProfileResponse, summary="Profile")
 async def get_profile(name: str, repos: Repositories = Depends(get_repositories)):
     """
-    Get a trading profile by name.
+    Trading profile by name.
 
     Profile names are case-insensitive.
     """
@@ -113,10 +113,10 @@ async def update_profile(
     return profile
 
 
-@router.delete("/{name}", status_code=204)
+@router.delete("/{name}", status_code=204, summary="Profile")
 async def delete_profile(name: str, repos: Repositories = Depends(get_repositories)):
     """
-    Delete a trading profile.
+    Remove a trading profile.
 
     The DEFAULT profile and the currently active profile cannot be deleted.
     """

@@ -12,9 +12,9 @@ from utils.dependencies import get_trading_engine
 router = APIRouter(prefix="/accounts", tags=["Accounts"])
 
 
-@router.get("", response_model=AccountsResponse)
+@router.get("", response_model=AccountsResponse, summary="Accounts")
 async def get_accounts(engine=Depends(get_trading_engine)) -> AccountsResponse:
-    """Get list of available trading accounts."""
+    """List of available trading accounts."""
     return {
         "accounts": engine.trading_config.list_accounts(),
         "active_account": engine.trading_config.active_account_name,

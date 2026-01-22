@@ -513,7 +513,7 @@ class TradeRepository(BaseRepository):
                 trade_alert_qualification_id, manual,
                 profit_target_pct, stop_loss_pct,
                 entry_order_id, live, tags, price_source,
-                config_snapshot, price_profit_target, price_stop_loss,
+                config_snapshot, exit_settings, price_profit_target, price_stop_loss,
                 breakeven_mode, price_breakeven, status, opened_at,
                 backtest_run_id
             ) VALUES (
@@ -521,9 +521,9 @@ class TradeRepository(BaseRepository):
                 $6, $7,
                 $8, $9,
                 $10, $11, $12, $13,
-                $14, $15, $16,
-                $17, $18, 'open', COALESCE($19, NOW()),
-                $20
+                $14, $15, $16, $17,
+                $18, $19, 'open', COALESCE($20, NOW()),
+                $21
             ) RETURNING *
         """,
             trade_data.get("ticker"),
@@ -540,6 +540,7 @@ class TradeRepository(BaseRepository):
             trade_data.get("tags", ""),
             trade_data.get("price_source", "live"),
             trade_data.get("config_snapshot"),
+            trade_data.get("exit_settings"),  # New: resolved exit settings JSON
             trade_data.get("price_profit_target"),
             trade_data.get("price_stop_loss"),
             trade_data.get("breakeven_mode"),

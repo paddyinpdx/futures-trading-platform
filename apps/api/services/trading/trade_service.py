@@ -1187,6 +1187,10 @@ class TradeService:
 
         config_json = json.dumps(config_snapshot)
 
+        # Get exit_settings from profile and resolve to static prices
+        exit_settings_resolved = await self._resolve_exit_settings(float(entry_price), direction)
+        exit_settings_json = json.dumps(exit_settings_resolved) if exit_settings_resolved else None
+
         # Determine if this is a manual trade
         is_manual = confidence_id is None
 
@@ -1205,6 +1209,7 @@ class TradeService:
             "tags": tags,
             "price_source": price_source,
             "config_snapshot": config_json,
+            "exit_settings": exit_settings_json,  # New: resolved exit settings
             "price_profit_target": Decimal(str(price_profit_target))
             if price_profit_target is not None
             else None,
@@ -1250,6 +1255,105 @@ class TradeService:
     # =========================================================================
     # PRIVATE - Helpers
     # =========================================================================
+
+    async def _resolve_exit_settings(self, entry_price: float, direction: str) -> dict | None:
+        """
+        Get exit settings from profile and resolve relative conditions to static prices.
+
+        Converts points_from_entry and pct_from_entry to static_price at trade entry time.
+        This ensures exit conditions are evaluated against the actual entry price.
+
+        Args:
+            entry_price: Trade entry price
+            direction: Trade direction ("bullish" or "bearish")
+
+        Returns:
+            Resolved exit settings dict with static prices, or None if not configured
+        """
+        config_service = get_profile_config_service()
+        if not config_service:
+            return None
+
+        exit_settings = await config_service.get_exit_settings()
+        if not exit_settings:
+            return None
+
+        resolved = {}
+
+        # Resolve stop_loss condition
+        if exit_settings.get("stop_loss"):
+            resolved["stop_loss"] = self._resolve_exit_condition(
+                exit_settings["stop_loss"], entry_price, direction, is_stop=True
+            )
+
+        # Resolve take_profit condition
+        if exit_settings.get("take_profit"):
+            resolved["take_profit"] = self._resolve_exit_condition(
+                exit_settings["take_profit"], entry_price, direction, is_stop=False
+            )
+
+        # Copy breakeven, trailing, ema_exit as-is (no resolution needed)
+        if exit_settings.get("breakeven"):
+            resolved["breakeven"] = exit_settings["breakeven"]
+
+        if exit_settings.get("trailing"):
+            resolved["trailing"] = exit_settings["trailing"]
+
+        if exit_settings.get("ema_exit"):
+            resolved["ema_exit"] = exit_settings["ema_exit"]
+
+        # Also copy legacy breakeven_trigger if present
+        if exit_settings.get("breakeven_trigger"):
+            resolved["breakeven_trigger"] = self._resolve_exit_condition(
+                exit_settings["breakeven_trigger"], entry_price, direction, is_stop=False
+            )
+
+        return resolved if resolved else None
+
+    def _resolve_exit_condition(
+        self,
+        condition: dict,
+        entry_price: float,
+        direction: str,
+        is_stop: bool,
+    ) -> dict:
+        """
+        Resolve a single exit condition to static price if relative.
+
+        Args:
+            condition: ExitCondition dict
+            entry_price: Trade entry price
+            direction: Trade direction
+            is_stop: True if this is a stop loss (for direction-aware calculation)
+
+        Returns:
+            Resolved condition dict with static_price if converted
+        """
+        resolved = dict(condition)  # Copy to avoid mutating original
+
+        # If already has static_price or level_name, return as-is
+        if condition.get("static_price") is not None:
+            return resolved
+        if condition.get("level_name") is not None:
+            return resolved
+
+        # Convert points_from_entry to static_price
+        if condition.get("points_from_entry") is not None:
+            points = condition["points_from_entry"]
+            resolved["static_price"] = entry_price + points
+            # Remove relative field after conversion
+            resolved.pop("points_from_entry", None)
+            return resolved
+
+        # Convert pct_from_entry to static_price
+        if condition.get("pct_from_entry") is not None:
+            pct = condition["pct_from_entry"]
+            resolved["static_price"] = entry_price * (1 + pct / 100)
+            # Remove relative field after conversion
+            resolved.pop("pct_from_entry", None)
+            return resolved
+
+        return resolved
 
     def _resolve_ticker(
         self,

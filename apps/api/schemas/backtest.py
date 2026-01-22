@@ -3,10 +3,13 @@ Pydantic models for backtest endpoints.
 """
 
 from datetime import date as DateType, datetime
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
+
+if TYPE_CHECKING:
+    from services.data_availability import BacktestAvailabilityReport
 
 
 class DateRange(BaseModel):
@@ -73,10 +76,6 @@ class BacktestRequest(BaseModel):
     skip_data_check: bool = Field(
         default=False,
         description="Skip data availability check. Use if you know data exists.",
-    )
-    data_availability: Optional[dict] = Field(
-        default=None,
-        description="DA check results from frontend preflight. Stored with run for rehydration.",
     )
 
     @model_validator(mode="after")
@@ -307,43 +306,63 @@ class DataGapItem(BaseModel):
         extra = "allow"
 
 
-# === Preflight Data Check ===
+# === Data Availability Check ===
 
 
-class PreflightCountsByType(BaseModel):
-    """Counts broken down by type/source."""
+class DataRequirementResponse(BaseModel):
+    """A single data requirement and its availability status."""
 
-    total: int = Field(description="Total count")
-    by_type: dict[str, int] = Field(description="Counts by type")
+    data_type: str = Field(description="Type: prices, levels, zones, trade_alerts")
+    ticker: str = Field(description="Ticker symbol")
+    name: Optional[str] = Field(default=None, description="Level name if applicable")
+    status: str = Field(description="ok, partial, or missing")
+    coverage_pct: float = Field(default=0, description="Percentage of expected data available")
+    available: int = Field(default=0, description="Number of data points available")
+    expected: int = Field(default=0, description="Number of data points expected")
+    priority: str = Field(description="Trade Alerts, Restrictions, Position, Exit Conditions")
+    details: str = Field(default="", description="Human-readable details about availability")
 
 
-class PreflightDateData(BaseModel):
-    """Data counts for a single date."""
+class DataAvailabilityResponse(BaseModel):
+    """Response from GET /backtest/check-availability."""
 
-    trade_alerts: PreflightCountsByType = Field(description="Trade alert counts by source")
-    market_conditions: PreflightCountsByType = Field(
-        description="Market condition counts by momentum state"
+    profile_name: str = Field(description="Name of the profile checked")
+    start_date: str = Field(description="Start date (YYYY-MM-DD)")
+    end_date: str = Field(description="End date (YYYY-MM-DD)")
+    can_proceed: bool = Field(description="Whether backtest can run with available data")
+    has_gaps: bool = Field(description="Whether data has gaps (but can still run)")
+    summary: str = Field(description="Human-readable summary of availability")
+    requirements: list[DataRequirementResponse] = Field(
+        default_factory=list, description="Detailed requirements and their status"
     )
-    levels: PreflightCountsByType = Field(description="Level counts by source|name")
-    zones: PreflightCountsByType = Field(description="Zone counts by name")
-    prices: PreflightCountsByType = Field(description="Price snapshot counts by ticker")
 
+    @classmethod
+    def from_report(cls, report: "BacktestAvailabilityReport") -> "DataAvailabilityResponse":
+        """Convert from service dataclass to response model."""
+        from services.data_availability import Priority
 
-class PreflightResponse(BaseModel):
-    """Response from GET /backtest/preflight - data availability check for a date or date range."""
+        requirements = []
+        for r in report.results:
+            requirements.append(
+                DataRequirementResponse(
+                    data_type=r.requirement.data_type.value,
+                    ticker=r.requirement.ticker,
+                    name=r.requirement.name,
+                    status=r.status.value,
+                    coverage_pct=r.coverage_pct,
+                    available=r.available,
+                    expected=r.expected,
+                    priority=Priority.label(r.requirement.priority),
+                    details=r.details,
+                )
+            )
 
-    date: str = Field(description="Start date checked (YYYY-MM-DD)")
-    end_date: Optional[str] = Field(default=None, description="End date if range (YYYY-MM-DD)")
-    ticker: Optional[str] = Field(default=None, description="Ticker filter (null = all)")
-    # Start date data (same fields as before for backward compatibility)
-    trade_alerts: PreflightCountsByType = Field(description="Trade alert counts by source")
-    market_conditions: PreflightCountsByType = Field(
-        description="Market condition counts by momentum state"
-    )
-    levels: PreflightCountsByType = Field(description="Level counts by source|name")
-    zones: PreflightCountsByType = Field(description="Zone counts by name")
-    prices: PreflightCountsByType = Field(description="Price snapshot counts by ticker")
-    # End date data (only present if end_date provided)
-    end_date_data: Optional[PreflightDateData] = Field(
-        default=None, description="Data for end date (only if range)"
-    )
+        return cls(
+            profile_name=report.profile_name,
+            start_date=str(report.date_range[0]),
+            end_date=str(report.date_range[1]),
+            can_proceed=report.can_proceed,
+            has_gaps=report.has_gaps,
+            summary=report.summary,
+            requirements=requirements,
+        )

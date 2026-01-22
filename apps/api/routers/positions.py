@@ -38,12 +38,12 @@ from utils.transformers import (
 router = APIRouter(prefix="/positions", tags=["Positions"])
 
 
-@router.get("/open", response_model=OpenPositionsResponse)
+@router.get("/open", response_model=OpenPositionsResponse, summary="Open Positions")
 async def get_open_positions(
     db=Depends(get_db),
     engine=Depends(get_trading_engine),
 ):
-    """Get open positions with current P&L."""
+    """Open positions with current P&L."""
     # Only show today's trades on dashboard
     today_start = datetime.now(engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
     trades = await engine.get_open_trades(today_start=today_start)
@@ -148,13 +148,13 @@ async def get_open_positions(
     }
 
 
-@router.get("/closed", response_model=ClosedPositionsResponse)
+@router.get("/closed", response_model=ClosedPositionsResponse, summary="Closed Positions")
 async def get_closed_positions(
     engine=Depends(get_trading_engine),
     repos: Repositories = Depends(get_repositories),
 ):
     """
-    Get closed positions from today.
+    Closed positions from today.
 
     Uses Repositories.get_closed_trades_for_dashboard() which applies the rule:
     - If a backtest run exists for today, show only trades from the LATEST run
@@ -169,14 +169,14 @@ async def get_closed_positions(
     return {"positions": positions, "count": len(positions)}
 
 
-@router.get("/history", response_model=PositionHistoryResponse)
+@router.get("/history", response_model=PositionHistoryResponse, summary="Position History")
 async def get_position_history(
     date: str = None,
     engine=Depends(get_trading_engine),
     repos: Repositories = Depends(get_repositories),
 ):
     """
-    Get historical closed positions by date.
+    Historical closed positions by date.
 
     Query params:
         date: Date to fetch trades from (YYYY-MM-DD format). If not provided, returns last 30 days.
@@ -226,13 +226,13 @@ async def get_position_history(
     return {"positions": positions, "count": len(positions)}
 
 
-@router.get("/summary", response_model=PositionsSummaryResponse)
+@router.get("/summary", response_model=PositionsSummaryResponse, summary="Positions Summary")
 async def get_positions_summary(
     db=Depends(get_db),
     engine=Depends(get_trading_engine),
     repos: Repositories = Depends(get_repositories),
 ):
-    """Get position summary stats for dashboard."""
+    """Position summary stats for dashboard."""
     # Only show today's trades on dashboard
     today_start = datetime.now(engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
 
@@ -285,7 +285,7 @@ async def get_positions_summary(
     }
 
 
-@router.get("/summary/historical")
+@router.get("/summary/historical", summary="Historical Summary")
 async def get_historical_summary(
     date: str,
     db=Depends(get_db),
@@ -293,7 +293,7 @@ async def get_historical_summary(
     repos: Repositories = Depends(get_repositories),
 ):
     """
-    Get position summary for a historical date.
+    Position summary for a historical date.
 
     Used by the UI when viewing historical data (time travel mode).
 
@@ -339,7 +339,7 @@ async def get_historical_summary(
     }
 
 
-@router.get("/prices/closing")
+@router.get("/prices/closing", summary="Closing Prices")
 async def get_closing_prices(
     date: str,
     tickers: str = "SPX,MES1,MNQ1",
@@ -347,7 +347,7 @@ async def get_closing_prices(
     engine=Depends(get_trading_engine),
 ):
     """
-    Get closing prices for a historical date.
+    Closing prices for a historical date.
 
     Used by the UI header when viewing historical data.
 

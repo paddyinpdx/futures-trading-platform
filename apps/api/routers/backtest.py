@@ -22,21 +22,23 @@ from schemas.backtest import (
     BacktestRunResponse,
     BacktestRunTradesResponse,
     DataAvailabilityInfo,
+    DataAvailabilityResponse,
     ManagementConfig,
     PositionConfig,
-    PreflightCountsByType,
-    PreflightDateData,
-    PreflightResponse,
 )
 from services.data_availability import check_backtest_requirements, DataType
 from utils.dependencies import get_config, get_db, get_repositories, get_trading_engine
-from utils.exceptions import ServiceUnavailableError, ValidationError
+from utils.exceptions import ValidationError
 from utils.logger import log_error, log_info, log_warning
 
 router = APIRouter(prefix="/backtest", tags=["Backtest"])
 
 
-@router.get("/available-dates", response_model=BacktestAvailableDatesResponse)
+@router.get(
+    "/available-dates",
+    response_model=BacktestAvailableDatesResponse,
+    summary="Backtest Available Dates",
+)
 async def get_backtest_available_dates(
     days: int = Query(
         default=730, ge=1, le=730, description="Number of days to look back (max 2 years)"
@@ -44,7 +46,7 @@ async def get_backtest_available_dates(
     db=Depends(get_db),
     engine=Depends(get_trading_engine),
 ) -> BacktestAvailableDatesResponse:
-    """Get all weekdays available for backtesting (excludes weekends and holidays)."""
+    """All weekdays available for backtesting (excludes weekends and holidays)."""
     return await backtesting.get_available_dates(db, engine.tz, days)
 
 
@@ -77,6 +79,7 @@ async def run_backtest(
 
     # --- Data Availability Check ---
     data_availability_info = None
+    da_report = None
     if not body.skip_data_check:
         log_info(f"Checking data availability for {resolved_ticker} ({date_start} to {date_end})")
 
@@ -119,13 +122,13 @@ async def run_backtest(
     run_id = None
     if body.save_run:
         try:
-            # Convert DA info to dict for storage
+            # Convert DA report to dict for storage (full report, not just summary)
             da_to_store = None
-            if body.data_availability:
-                # Frontend sent preflight data - use that
-                da_to_store = body.data_availability
+            if da_report:
+                # Store full DA report with detailed requirements
+                da_to_store = DataAvailabilityResponse.from_report(da_report).model_dump()
             elif data_availability_info:
-                # Use backend DA check results
+                # Fallback to summary if report wasn't generated
                 da_to_store = data_availability_info.model_dump()
 
             # Get quantity from profile (default to 1)
@@ -321,24 +324,26 @@ async def list_backtest_runs(
     return {"runs": runs, "total": len(runs)}
 
 
-@router.get("/runs/{run_id}", response_model=BacktestRunResponse)
+@router.get("/runs/{run_id}", response_model=BacktestRunResponse, summary="Backtest Run")
 async def get_backtest_run(
     run_id: UUID,
     repos: Repositories = Depends(get_repositories),
 ):
-    """Get details of a specific backtest run."""
+    """Details of a specific backtest run."""
     run = await repos.backtest_runs.get_by_id(run_id)
     if not run:
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
     return run
 
 
-@router.get("/runs/{run_id}/trades", response_model=BacktestRunTradesResponse)
+@router.get(
+    "/runs/{run_id}/trades", response_model=BacktestRunTradesResponse, summary="Backtest Run Trades"
+)
 async def get_backtest_run_trades(
     run_id: UUID,
     repos: Repositories = Depends(get_repositories),
 ) -> BacktestRunTradesResponse:
-    """Get trades for a specific backtest run."""
+    """Trades for a specific backtest run."""
     run = await repos.backtest_runs.get_by_id(run_id)
     if not run:
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
@@ -347,12 +352,12 @@ async def get_backtest_run_trades(
     return {"trades": trades, "total": len(trades)}
 
 
-@router.delete("/runs/{run_id}", status_code=204)
+@router.delete("/runs/{run_id}", status_code=204, summary="Backtest Run")
 async def delete_backtest_run(
     run_id: UUID,
     repos: Repositories = Depends(get_repositories),
 ):
-    """Delete a backtest run and its associated trades."""
+    """Remove a backtest run and its associated trades."""
     deleted = await repos.backtest_runs.delete(run_id)
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
@@ -406,182 +411,50 @@ async def compare_backtest_runs(
     return {"runs": comparison}
 
 
-async def _fetch_preflight_data_for_date(
-    db, target_date: dt_date, ticker: str | None
-) -> PreflightDateData:
-    """Fetch preflight data counts for a single date."""
-    ticker_filter = "AND ticker = $2" if ticker else ""
-    params_base = [target_date, ticker] if ticker else [target_date]
-
-    # Trade alerts by source (count raw alerts - backtester will qualify them during run)
-    trade_alerts_query = f"""
-        WITH all_sources AS (
-            SELECT DISTINCT source FROM trade_alerts
-        ),
-        date_counts AS (
-            SELECT source, COUNT(*) as count
-            FROM trade_alerts
-            WHERE DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $1
-            {ticker_filter}
-            GROUP BY source
-        )
-        SELECT s.source, COALESCE(c.count, 0) as count
-        FROM all_sources s
-        LEFT JOIN date_counts c ON s.source = c.source
-        ORDER BY s.source
-    """
-    trade_alert_rows = await db.fetch(trade_alerts_query, *params_base)
-    trade_alerts_by_type = {row["source"]: row["count"] for row in trade_alert_rows}
-    trade_alerts_total = sum(trade_alerts_by_type.values())
-
-    # Market conditions by momentum_state
-    conditions_query = f"""
-        WITH all_states AS (
-            SELECT DISTINCT momentum_state FROM market_conditions
-            WHERE momentum_state IS NOT NULL
-        ),
-        date_counts AS (
-            SELECT momentum_state, COUNT(*) as count
-            FROM market_conditions
-            WHERE DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $1
-            {ticker_filter}
-            AND momentum_state IS NOT NULL
-            GROUP BY momentum_state
-        )
-        SELECT s.momentum_state, COALESCE(c.count, 0) as count
-        FROM all_states s
-        LEFT JOIN date_counts c ON s.momentum_state = c.momentum_state
-        ORDER BY s.momentum_state
-    """
-    conditions_rows = await db.fetch(conditions_query, *params_base)
-    conditions_by_type = {row["momentum_state"]: row["count"] for row in conditions_rows}
-    conditions_total = sum(conditions_by_type.values())
-
-    # Levels by source|name
-    levels_query = f"""
-        WITH all_types AS (
-            SELECT DISTINCT source, name FROM levels
-        ),
-        date_counts AS (
-            SELECT source, name, COUNT(*) as count
-            FROM levels
-            WHERE DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $1
-            {ticker_filter}
-            GROUP BY source, name
-        )
-        SELECT t.source, t.name, COALESCE(c.count, 0) as count
-        FROM all_types t
-        LEFT JOIN date_counts c ON t.source = c.source AND t.name = c.name
-        ORDER BY t.source, t.name
-    """
-    levels_rows = await db.fetch(levels_query, *params_base)
-    levels_by_type = {f"{row['source']}|{row['name']}": row["count"] for row in levels_rows}
-    levels_total = sum(levels_by_type.values())
-
-    # Zones by name
-    zones_query = f"""
-        WITH all_names AS (
-            SELECT DISTINCT name FROM zones
-        ),
-        date_counts AS (
-            SELECT name, COUNT(*) as count
-            FROM zones
-            WHERE DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $1
-            {ticker_filter}
-            GROUP BY name
-        )
-        SELECT n.name, COALESCE(c.count, 0) as count
-        FROM all_names n
-        LEFT JOIN date_counts c ON n.name = c.name
-        ORDER BY n.name
-    """
-    zones_rows = await db.fetch(zones_query, *params_base)
-    zones_by_type = {row["name"]: row["count"] for row in zones_rows}
-    zones_total = sum(zones_by_type.values())
-
-    # Prices by ticker (SCHWAB and THETADATA sources only - used by backtester)
-    prices_query = f"""
-        WITH all_tickers AS (
-            SELECT DISTINCT ticker FROM prices
-            WHERE source IN ('SCHWAB', 'THETADATA')
-        ),
-        date_counts AS (
-            SELECT ticker, COUNT(*) as count
-            FROM prices
-            WHERE DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $1
-            AND source IN ('SCHWAB', 'THETADATA')
-            {ticker_filter}
-            GROUP BY ticker
-        )
-        SELECT t.ticker, COALESCE(c.count, 0) as count
-        FROM all_tickers t
-        LEFT JOIN date_counts c ON t.ticker = c.ticker
-        ORDER BY t.ticker
-    """
-    prices_rows = await db.fetch(prices_query, *params_base)
-    prices_by_type = {row["ticker"]: row["count"] for row in prices_rows}
-    prices_total = sum(prices_by_type.values())
-
-    return PreflightDateData(
-        trade_alerts=PreflightCountsByType(total=trade_alerts_total, by_type=trade_alerts_by_type),
-        market_conditions=PreflightCountsByType(total=conditions_total, by_type=conditions_by_type),
-        levels=PreflightCountsByType(total=levels_total, by_type=levels_by_type),
-        zones=PreflightCountsByType(total=zones_total, by_type=zones_by_type),
-        prices=PreflightCountsByType(total=prices_total, by_type=prices_by_type),
-    )
-
-
-@router.get("/preflight", response_model=PreflightResponse)
-async def preflight_data_check(
-    check_date: str = Query(description="Start date to check (YYYY-MM-DD)", alias="date"),
-    check_end_date: str = Query(
-        default=None, description="End date to check for range mode (YYYY-MM-DD)", alias="end_date"
+@router.get("/check-availability", response_model=DataAvailabilityResponse)
+async def check_availability(
+    profile_name: str = Query(..., description="Profile to check requirements for"),
+    start_date: str = Query(..., alias="start_date", description="Start date (YYYY-MM-DD)"),
+    end_date: str = Query(
+        None, alias="end_date", description="End date (YYYY-MM-DD), defaults to start_date"
     ),
-    ticker: str = Query(default=None, description="Ticker filter (default: all tickers)"),
     db=Depends(get_db),
-) -> PreflightResponse:
+    repos: Repositories = Depends(get_repositories),
+) -> DataAvailabilityResponse:
     """
-    Preflight data availability check for a backtest date or date range.
+    Check data availability for a backtest BEFORE running it.
 
-    Returns counts of trade alerts, market conditions, levels, and zones
-    broken down by type. Use this to verify sufficient data exists before
-    running a backtest.
+    Returns profile-aware validation: which requirements are met/missing,
+    coverage percentages, and whether the backtest can proceed.
 
-    For date ranges, provide both date and end_date to check both endpoints.
+    This endpoint runs the same DA check as the backtest itself, but returns
+    the results without actually running the backtest. Use this to validate
+    data availability before committing to a potentially slow backtest run.
     """
+    # Parse dates
     try:
-        start_date = dt_date.fromisoformat(check_date)
+        parsed_start = dt_date.fromisoformat(start_date)
     except ValueError as e:
-        raise ValidationError(f"Invalid date format: {e}", code="INVALID_DATE_FORMAT")
+        raise ValidationError(f"Invalid start_date format: {e}", code="INVALID_DATE_FORMAT")
 
-    end_date = None
-    if check_end_date:
+    parsed_end = parsed_start
+    if end_date:
         try:
-            end_date = dt_date.fromisoformat(check_end_date)
+            parsed_end = dt_date.fromisoformat(end_date)
         except ValueError as e:
             raise ValidationError(f"Invalid end_date format: {e}", code="INVALID_DATE_FORMAT")
 
-    try:
-        # Fetch data for start date
-        start_data = await _fetch_preflight_data_for_date(db, start_date, ticker)
+    # Get profile settings
+    profile = await repos.trading_profiles.get_by_name(profile_name)
+    if not profile:
+        raise HTTPException(status_code=404, detail=f"Profile '{profile_name}' not found")
 
-        # Fetch data for end date if provided
-        end_data = None
-        if end_date and end_date != start_date:
-            end_data = await _fetch_preflight_data_for_date(db, end_date, ticker)
+    # Run DA check
+    da_report = await check_backtest_requirements(
+        db_pool=db,
+        profile_name=profile_name,
+        profile_settings=profile["settings"],
+        date_range=(parsed_start, parsed_end),
+    )
 
-        return PreflightResponse(
-            date=check_date,
-            end_date=check_end_date if check_end_date and end_date != start_date else None,
-            ticker=ticker,
-            trade_alerts=start_data.trade_alerts,
-            market_conditions=start_data.market_conditions,
-            levels=start_data.levels,
-            zones=start_data.zones,
-            prices=start_data.prices,
-            end_date_data=end_data,
-        )
-
-    except Exception as e:
-        log_error(f"Preflight check failed: {e}")
-        raise ServiceUnavailableError(f"Preflight check failed: {e}", code="PREFLIGHT_CHECK_FAILED")
+    return DataAvailabilityResponse.from_report(da_report)

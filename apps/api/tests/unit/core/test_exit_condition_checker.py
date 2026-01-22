@@ -517,8 +517,8 @@ class TestCheckExitConditions:
         assert result.reason is None
 
     @pytest.mark.asyncio
-    async def test_breakeven_trigger(self, mock_repos):
-        """Breakeven trigger should fire when not already triggered."""
+    async def test_no_trigger_when_no_conditions(self, mock_repos):
+        """Should not trigger when no exit conditions are configured."""
         exit_settings = ExitSettings(
             take_profit=ExitCondition(
                 watch_ticker="SPX",
@@ -526,14 +526,8 @@ class TestCheckExitConditions:
                 zone_above=5.0,
                 zone_below=5.0,
             ),
-            breakeven_trigger=ExitCondition(
-                watch_ticker="SPX",
-                static_price=6020.0,
-                zone_above=5.0,
-                zone_below=5.0,
-            ),
         )
-        prices = {"SPX": 6018.0}  # At breakeven trigger
+        prices = {"SPX": 6020.0}  # Not at take profit
 
         result = await check_condition_based_exits(
             exit_settings=exit_settings,
@@ -541,36 +535,6 @@ class TestCheckExitConditions:
             entry_price=6000.0,
             repos=mock_repos,
             breakeven_triggered=False,
-        )
-
-        assert result.triggered is True
-        assert result.reason == "breakeven_trigger"
-
-    @pytest.mark.asyncio
-    async def test_breakeven_skipped_when_already_triggered(self, mock_repos):
-        """Breakeven should not re-trigger if already triggered."""
-        exit_settings = ExitSettings(
-            take_profit=ExitCondition(
-                watch_ticker="SPX",
-                static_price=6050.0,
-                zone_above=5.0,
-                zone_below=5.0,
-            ),
-            breakeven_trigger=ExitCondition(
-                watch_ticker="SPX",
-                static_price=6020.0,
-                zone_above=5.0,
-                zone_below=5.0,
-            ),
-        )
-        prices = {"SPX": 6018.0}
-
-        result = await check_condition_based_exits(
-            exit_settings=exit_settings,
-            current_prices=prices,
-            entry_price=6000.0,
-            repos=mock_repos,
-            breakeven_triggered=True,  # Already triggered
         )
 
         assert result.triggered is False
@@ -639,12 +603,18 @@ class TestResolveEntryRelativeConditions:
         assert resolved.stop_loss.static_price == 5985.0
         assert resolved.stop_loss.points_from_entry is None
 
-    def test_resolves_breakeven_trigger(self):
-        """Breakeven trigger points_from_entry should convert to static_price."""
+    def test_resolves_both_stop_and_take_profit(self):
+        """Both stop loss and take profit should be resolved."""
         exit_settings = ExitSettings(
-            breakeven_trigger=ExitCondition(
+            take_profit=ExitCondition(
                 watch_ticker="SPX",
-                points_from_entry=10.0,
+                points_from_entry=20.0,
+                zone_above=5.0,
+                zone_below=5.0,
+            ),
+            stop_loss=ExitCondition(
+                watch_ticker="SPX",
+                points_from_entry=-10.0,
                 zone_above=2.0,
                 zone_below=2.0,
             ),
@@ -656,8 +626,8 @@ class TestResolveEntryRelativeConditions:
             trade_ticker="SPX",
         )
 
-        assert resolved.breakeven_trigger.static_price == 6010.0
-        assert resolved.breakeven_trigger.points_from_entry is None
+        assert resolved.take_profit.static_price == 6020.0
+        assert resolved.stop_loss.static_price == 5990.0
 
     def test_leaves_non_relative_unchanged(self):
         """Static price conditions should not be modified."""
@@ -679,7 +649,7 @@ class TestResolveEntryRelativeConditions:
         assert resolved.take_profit.static_price == 6030.0
         assert resolved.take_profit.points_from_entry is None
 
-    def test_resolves_multiple_conditions(self):
+    def test_resolves_all_conditions(self):
         """All entry-relative conditions should be resolved."""
         exit_settings = ExitSettings(
             take_profit=ExitCondition(
@@ -694,12 +664,6 @@ class TestResolveEntryRelativeConditions:
                 zone_above=5.0,
                 zone_below=5.0,
             ),
-            breakeven_trigger=ExitCondition(
-                watch_ticker="SPX",
-                points_from_entry=15.0,
-                zone_above=2.0,
-                zone_below=2.0,
-            ),
         )
 
         resolved = resolve_entry_relative_conditions(
@@ -710,7 +674,6 @@ class TestResolveEntryRelativeConditions:
 
         assert resolved.take_profit.static_price == 6025.0
         assert resolved.stop_loss.static_price == 5990.0
-        assert resolved.breakeven_trigger.static_price == 6015.0
 
 
 # =============================================================================

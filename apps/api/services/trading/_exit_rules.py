@@ -4,14 +4,29 @@ Exit Rules - Private module for trade exit condition checking
 DO NOT IMPORT DIRECTLY - use TradeService public API instead.
 
 Provides consistent exit logic across live trading and backtesting.
-Combines price-based exits, EMA exits, and condition-based exits.
+
+Architecture: 1:1 mapping between UI controls and check functions:
+- Stop Loss    → check_stop_loss()
+- Take Profit  → check_take_profit()
+- Breakeven    → check_breakeven()
+- Trailing     → check_trailing_stop()
+- EMA Exit     → check_ema_exit()
+
+Legacy functions (check_price_exit, check_pnl_exit) are kept for backward
+compatibility during migration.
 """
 
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
-from schemas.trading_profiles import ExitCondition, ExitSettings
+from schemas.trading_profiles import (
+    BreakevenSettings,
+    EMAExitSettings,
+    ExitCondition,
+    ExitSettings,
+    TrailingSettings,
+)
 from utils.logger import log_debug
 
 if TYPE_CHECKING:
@@ -25,7 +40,7 @@ if TYPE_CHECKING:
 
 @dataclass
 class ExitCheckResult:
-    """Result of checking price/percentage-based exit conditions."""
+    """Result of checking price/percentage-based exit conditions (legacy)."""
 
     should_exit: bool
     exit_reason: Optional[str]
@@ -35,12 +50,259 @@ class ExitCheckResult:
 
 
 @dataclass
+class BreakevenResult:
+    """Result of checking breakeven condition."""
+
+    triggered: bool  # True if breakeven was just triggered this tick
+    active: bool  # True if breakeven is currently active (triggered previously or now)
+    lock_pct: float  # The P&L % to lock in when breakeven is active
+
+
+@dataclass
 class ExitConditionResult:
     """Result of checking condition-based exit triggers."""
 
     triggered: bool
     reason: Optional[str] = None  # e.g., "take_profit", "stop_loss", "breakeven"
     details: Optional[str] = None  # Human-readable description
+
+
+# =============================================================================
+# NEW: Focused Exit Check Functions (1:1 with UI controls)
+# =============================================================================
+
+
+def check_stop_loss(
+    condition: Optional[ExitCondition],
+    current_price: float,
+    entry_price: float,
+    direction: str,
+) -> Optional[str]:
+    """
+    Check if stop loss condition is met.
+
+    Args:
+        condition: ExitCondition with target level
+        current_price: Current price
+        entry_price: Trade entry price
+        direction: "long"/"bullish" or "short"/"bearish"
+
+    Returns:
+        "stop_loss" if triggered, None otherwise
+    """
+    if condition is None:
+        return None
+
+    # Resolve target price
+    target = _resolve_condition_price(condition, entry_price)
+    if target is None:
+        return None
+
+    # Apply zones (tolerance around target)
+    zone_high = target + (condition.zone_above or 0)
+    zone_low = target - (condition.zone_below or 0)
+
+    # Direction-aware check
+    # Long: stop when price falls to/below target
+    # Short: stop when price rises to/above target
+    if direction in ("long", "bullish"):
+        if current_price <= zone_high:
+            log_debug(f"Stop loss hit: price {current_price} <= zone_high {zone_high}")
+            return "stop_loss"
+    else:  # short/bearish
+        if current_price >= zone_low:
+            log_debug(f"Stop loss hit: price {current_price} >= zone_low {zone_low}")
+            return "stop_loss"
+
+    return None
+
+
+def check_take_profit(
+    condition: Optional[ExitCondition],
+    current_price: float,
+    entry_price: float,
+    direction: str,
+) -> Optional[str]:
+    """
+    Check if take profit condition is met.
+
+    Args:
+        condition: ExitCondition with target level
+        current_price: Current price
+        entry_price: Trade entry price
+        direction: "long"/"bullish" or "short"/"bearish"
+
+    Returns:
+        "take_profit" if triggered, None otherwise
+    """
+    if condition is None:
+        return None
+
+    # Resolve target price
+    target = _resolve_condition_price(condition, entry_price)
+    if target is None:
+        return None
+
+    # Apply zones (tolerance around target)
+    zone_high = target + (condition.zone_above or 0)
+    zone_low = target - (condition.zone_below or 0)
+
+    # Direction-aware check
+    # Long: profit when price rises to/above target
+    # Short: profit when price falls to/below target
+    if direction in ("long", "bullish"):
+        if current_price >= zone_low:
+            log_debug(f"Take profit hit: price {current_price} >= zone_low {zone_low}")
+            return "take_profit"
+    else:  # short/bearish
+        if current_price <= zone_high:
+            log_debug(f"Take profit hit: price {current_price} <= zone_high {zone_high}")
+            return "take_profit"
+
+    return None
+
+
+def check_breakeven(
+    settings: Optional[BreakevenSettings],
+    pnl_pct: float,
+    already_triggered: bool,
+) -> BreakevenResult:
+    """
+    Check if breakeven should be triggered or if breakeven stop hit.
+
+    Args:
+        settings: BreakevenSettings with trigger_pct and lock_pct
+        pnl_pct: Current P&L percentage
+        already_triggered: Whether breakeven was previously triggered
+
+    Returns:
+        BreakevenResult with triggered, active, and lock_pct
+    """
+    # Default: inactive
+    if settings is None or not settings.enabled:
+        return BreakevenResult(triggered=False, active=False, lock_pct=0.0)
+
+    trigger_pct = settings.trigger_pct
+    lock_pct = settings.lock_pct
+
+    # If already triggered, just return active state
+    if already_triggered:
+        return BreakevenResult(triggered=False, active=True, lock_pct=lock_pct)
+
+    # Check if we should trigger breakeven
+    if pnl_pct >= trigger_pct:
+        log_debug(f"Breakeven triggered: P&L {pnl_pct:.1f}% >= trigger {trigger_pct}%")
+        return BreakevenResult(triggered=True, active=True, lock_pct=lock_pct)
+
+    return BreakevenResult(triggered=False, active=False, lock_pct=lock_pct)
+
+
+def check_trailing_stop(
+    settings: Optional[TrailingSettings],
+    pnl_pct: float,
+    peak_pnl_pct: float,
+) -> Optional[str]:
+    """
+    Check if trailing stop is triggered.
+
+    Args:
+        settings: TrailingSettings with trigger_pct and trail_pct
+        pnl_pct: Current P&L percentage
+        peak_pnl_pct: Peak P&L percentage achieved
+
+    Returns:
+        "trailing_stop" if triggered, None otherwise
+    """
+    if settings is None or not settings.enabled:
+        return None
+
+    trigger_pct = settings.trigger_pct
+    trail_pct = settings.trail_pct
+
+    # Only activate trailing after peak reaches trigger
+    if peak_pnl_pct < trigger_pct:
+        return None
+
+    # Calculate trailing stop level
+    trailing_stop_level = peak_pnl_pct - trail_pct
+
+    # Check if P&L dropped to trailing stop
+    if pnl_pct <= trailing_stop_level:
+        log_debug(
+            f"Trailing stop hit: P&L {pnl_pct:.1f}% <= trailing level {trailing_stop_level:.1f}%"
+        )
+        return "trailing_stop"
+
+    return None
+
+
+def check_ema_exit_simple(
+    settings: Optional[EMAExitSettings],
+    direction: str,
+    current_price: float,
+    ema_price: Optional[float],
+) -> Optional[str]:
+    """
+    Check if price has lost the specified EMA.
+
+    Args:
+        settings: EMAExitSettings with enabled flag and config
+        direction: "long"/"bullish" or "short"/"bearish"
+        current_price: Current price
+        ema_price: Current EMA level (None if not available)
+
+    Returns:
+        "lost_ema" if triggered, None otherwise
+    """
+    if settings is None or not settings.enabled:
+        return None
+
+    if ema_price is None:
+        return None
+
+    # Long: exit if price < EMA (lost support)
+    # Short: exit if price > EMA (lost resistance)
+    if direction in ("long", "bullish") and current_price < ema_price:
+        log_debug(f"EMA exit: price {current_price} < EMA {ema_price}")
+        return "lost_ema"
+    elif direction in ("short", "bearish") and current_price > ema_price:
+        log_debug(f"EMA exit: price {current_price} > EMA {ema_price}")
+        return "lost_ema"
+
+    return None
+
+
+def _resolve_condition_price(condition: ExitCondition, entry_price: float) -> Optional[float]:
+    """
+    Resolve an ExitCondition to a concrete price.
+
+    Handles static_price, points_from_entry, and pct_from_entry.
+    Level-based conditions require async lookup (handled separately).
+
+    Args:
+        condition: The exit condition
+        entry_price: Trade entry price for relative calculations
+
+    Returns:
+        Resolved price or None if cannot be resolved synchronously
+    """
+    if condition.static_price is not None:
+        return condition.static_price
+
+    if condition.points_from_entry is not None:
+        return entry_price + condition.points_from_entry
+
+    if condition.pct_from_entry is not None:
+        return entry_price * (1 + condition.pct_from_entry / 100)
+
+    # Level-based or zone-based conditions need async resolution
+    if condition.level_name is not None:
+        return None  # Requires database lookup
+
+    if condition.zone_type is not None:
+        return None  # Requires database lookup
+
+    return None
 
 
 # =============================================================================
@@ -468,24 +730,6 @@ async def check_condition_based_exits(
                 details=details,
             )
 
-    # Check breakeven trigger (only if not already triggered)
-    if exit_settings.breakeven_trigger and not breakeven_triggered:
-        if await is_condition_met(
-            exit_settings.breakeven_trigger,
-            current_prices,
-            entry_price,
-            repos,
-            is_candle_close,
-            as_of_time,
-        ):
-            be = exit_settings.breakeven_trigger
-            details = _describe_condition(be, "breakeven trigger")
-            return ExitConditionResult(
-                triggered=True,
-                reason="breakeven_trigger",
-                details=details,
-            )
-
     return ExitConditionResult(triggered=False)
 
 
@@ -630,7 +874,7 @@ async def filter_invalidated_conditions(
     filtered = copy.deepcopy(exit_settings)
 
     # Check each condition for invalidation
-    for field in ["take_profit", "stop_loss", "breakeven_trigger"]:
+    for field in ["take_profit", "stop_loss"]:
         condition = getattr(filtered, field)
         if condition:
             if await is_condition_invalidated(condition, entry_price, trade_ticker, repos):
@@ -663,7 +907,7 @@ def resolve_entry_relative_conditions(
 
     resolved = copy.deepcopy(exit_settings)
 
-    for field in ["take_profit", "stop_loss", "breakeven_trigger"]:
+    for field in ["take_profit", "stop_loss"]:
         condition = getattr(resolved, field)
         if condition and condition.points_from_entry is not None:
             # Convert to static price
