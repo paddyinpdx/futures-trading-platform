@@ -479,12 +479,17 @@ export function TradingProfiles() {
                 <div className="flex items-center gap-3 py-2">
                   <input
                     type="checkbox"
-                    checked={editedSettings.management.trailing?.enabled ?? false}
+                    checked={editedSettings.management.exit_settings?.trailing?.enabled ?? false}
                     onChange={(e) =>
                       updateManagement({
-                        trailing: {
-                          ...editedSettings.management.trailing,
-                          enabled: e.target.checked,
+                        exit_settings: {
+                          ...editedSettings.management.exit_settings,
+                          trailing: {
+                            ...editedSettings.management.exit_settings?.trailing,
+                            enabled: e.target.checked,
+                            trigger_pct: editedSettings.management.exit_settings?.trailing?.trigger_pct ?? 30,
+                            trail_pct: editedSettings.management.exit_settings?.trailing?.trail_pct ?? 15,
+                          },
                         },
                       })
                     }
@@ -492,17 +497,22 @@ export function TradingProfiles() {
                   />
                   <span className="text-sm font-medium text-purple-600 w-24">Trailing Stop</span>
 
-                  {editedSettings.management.trailing?.enabled && (
+                  {editedSettings.management.exit_settings?.trailing?.enabled && (
                     <>
                       <span className="text-sm text-muted-foreground">Trigger at</span>
                       <input
                         type="number"
-                        value={editedSettings.management.trailing?.trigger_pct ?? 30}
+                        value={editedSettings.management.exit_settings?.trailing?.trigger_pct ?? 30}
                         onChange={(e) =>
                           updateManagement({
-                            trailing: {
-                              ...editedSettings.management.trailing,
-                              trigger_pct: parseFloat(e.target.value) || 30,
+                            exit_settings: {
+                              ...editedSettings.management.exit_settings,
+                              trailing: {
+                                ...editedSettings.management.exit_settings?.trailing,
+                                enabled: true,
+                                trigger_pct: parseFloat(e.target.value) || 30,
+                                trail_pct: editedSettings.management.exit_settings?.trailing?.trail_pct ?? 15,
+                              },
                             },
                           })
                         }
@@ -513,12 +523,17 @@ export function TradingProfiles() {
                       <span className="text-sm text-muted-foreground">Trail by</span>
                       <input
                         type="number"
-                        value={editedSettings.management.trailing?.trail_pct ?? 15}
+                        value={editedSettings.management.exit_settings?.trailing?.trail_pct ?? 15}
                         onChange={(e) =>
                           updateManagement({
-                            trailing: {
-                              ...editedSettings.management.trailing,
-                              trail_pct: parseFloat(e.target.value) || 15,
+                            exit_settings: {
+                              ...editedSettings.management.exit_settings,
+                              trailing: {
+                                ...editedSettings.management.exit_settings?.trailing,
+                                enabled: true,
+                                trigger_pct: editedSettings.management.exit_settings?.trailing?.trigger_pct ?? 30,
+                                trail_pct: parseFloat(e.target.value) || 15,
+                              },
                             },
                           })
                         }
@@ -531,21 +546,73 @@ export function TradingProfiles() {
                 </div>
 
                 {/* Breakeven */}
-                <UnifiedExitConditionEditor
-                  label="Breakeven"
-                  labelColor="text-amber-600"
-                  condition={editedSettings.management.exit_settings?.breakeven_trigger}
-                  onChange={(c) =>
-                    updateManagement({
-                      exit_settings: {
-                        ...editedSettings.management.exit_settings,
-                        breakeven_trigger: c,
-                      },
-                    })
-                  }
-                  defaultPoints={10}
-                  showPctFromEntry
-                />
+                <div className="flex items-center gap-3 py-2">
+                  <input
+                    type="checkbox"
+                    checked={editedSettings.management.exit_settings?.breakeven?.enabled ?? false}
+                    onChange={(e) =>
+                      updateManagement({
+                        exit_settings: {
+                          ...editedSettings.management.exit_settings,
+                          breakeven: e.target.checked
+                            ? {
+                                enabled: true,
+                                trigger_pct: editedSettings.management.exit_settings?.breakeven?.trigger_pct ?? 35,
+                                lock_pct: editedSettings.management.exit_settings?.breakeven?.lock_pct ?? 5,
+                              }
+                            : undefined,
+                        },
+                      })
+                    }
+                    className="h-4 w-4"
+                  />
+                  <span className="text-sm font-medium text-amber-600 w-24">Breakeven</span>
+
+                  {editedSettings.management.exit_settings?.breakeven?.enabled && (
+                    <>
+                      <span className="text-sm text-muted-foreground">Trigger at</span>
+                      <input
+                        type="number"
+                        value={editedSettings.management.exit_settings?.breakeven?.trigger_pct ?? 35}
+                        onChange={(e) =>
+                          updateManagement({
+                            exit_settings: {
+                              ...editedSettings.management.exit_settings,
+                              breakeven: {
+                                enabled: true,
+                                trigger_pct: parseFloat(e.target.value) || 35,
+                                lock_pct: editedSettings.management.exit_settings?.breakeven?.lock_pct ?? 5,
+                              },
+                            },
+                          })
+                        }
+                        className="w-16 px-2 py-1.5 border rounded bg-background text-sm"
+                        step="5"
+                      />
+                      <span className="text-sm text-muted-foreground w-8 -mr-[7px]">%</span>
+                      <span className="text-sm text-muted-foreground">Lock</span>
+                      <input
+                        type="number"
+                        value={editedSettings.management.exit_settings?.breakeven?.lock_pct ?? 5}
+                        onChange={(e) =>
+                          updateManagement({
+                            exit_settings: {
+                              ...editedSettings.management.exit_settings,
+                              breakeven: {
+                                enabled: true,
+                                trigger_pct: editedSettings.management.exit_settings?.breakeven?.trigger_pct ?? 35,
+                                lock_pct: parseFloat(e.target.value) || 5,
+                              },
+                            },
+                          })
+                        }
+                        className="w-16 px-2 py-1.5 border rounded bg-background text-sm"
+                        step="1"
+                      />
+                      <span className="text-sm text-muted-foreground w-8">%</span>
+                    </>
+                  )}
+                </div>
 
                 {/* Take Profit */}
                 <UnifiedExitConditionEditor
@@ -568,12 +635,19 @@ export function TradingProfiles() {
                 <div className="flex items-center gap-3 py-2 border-t border-border/50 mt-2 pt-4">
                   <input
                     type="checkbox"
-                    checked={editedSettings.management.exit_on_loss_of_ema?.ema !== null && editedSettings.management.exit_on_loss_of_ema?.ema !== undefined}
+                    checked={editedSettings.management.exit_settings?.ema_exit?.enabled ?? false}
                     onChange={(e) =>
                       updateManagement({
-                        exit_on_loss_of_ema: {
-                          ...editedSettings.management.exit_on_loss_of_ema,
-                          ema: e.target.checked ? 8 : undefined,
+                        exit_settings: {
+                          ...editedSettings.management.exit_settings,
+                          ema_exit: e.target.checked
+                            ? {
+                                enabled: true,
+                                timeframe: '5m',
+                                period: 8,
+                                reclaim_minutes: 10,
+                              }
+                            : undefined,
                         },
                       })
                     }

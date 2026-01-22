@@ -154,17 +154,19 @@ async def receive_alert(request: Request):
             try:
                 if alert_type == "trade":
                     stream = STREAM_TRADE_ALERTS
+                    icon = "📈"  # Trade alert icon
                 else:
                     stream = STREAM_LEVEL_ALERTS
+                    icon = "📊"  # Level alert icon
 
                 message_id = await redis_client.xadd(
                     stream,
                     {"data": json.dumps(alert_data)},
                 )
-                log_info(
-                    f"Published {alert_type} alert to {stream}: {message_id} (ticker={ticker}, source={source})",
-                    "📨",
-                )
+
+                # Log in original API format: icon, source, ticker, message preview
+                msg_preview = message[:80] + "..." if len(message) > 80 else message
+                log_info(f"Alert Received: {source} | {ticker} | {msg_preview}", icon)
 
                 return {
                     "status": "ok",

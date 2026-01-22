@@ -42,29 +42,25 @@ class AlertQualifierSubscriber:
     def __init__(
         self,
         get_db_pool: Callable,
-        get_config: Callable,
+        get_profile_config_service: Callable,
     ):
         """
         Initialize alert qualifier.
 
         Args:
             get_db_pool: Function returning database connection pool
-            get_config: Function returning trading configuration dict
+            get_profile_config_service: Function returning ProfileConfigService instance
         """
         self.get_db_pool = get_db_pool
-        self.get_config = get_config
-        self._qualifier = None  # Lazy init
+        self.get_profile_config_service = get_profile_config_service
 
-    def _get_qualifier(self):
-        """Get or create the qualifier instance."""
-        if self._qualifier is None:
-            from services.trading._qualification import TradeAlertQualifier
+    def _create_qualifier(self, config: dict):
+        """Create a fresh qualifier instance with current config."""
+        from services.trading._qualification import TradeAlertQualifier
 
-            config = self.get_config() or {}
-            tz = pytz.timezone(config.get("timezone", "America/Los_Angeles"))
-            qualifier_config = config.get("trade_alert_qualification", {})
-            self._qualifier = TradeAlertQualifier(qualifier_config, tz)
-        return self._qualifier
+        tz = pytz.timezone(config.get("timezone", "America/Los_Angeles"))
+        qualifier_config = config.get("trade_alert_qualification", {})
+        return TradeAlertQualifier(qualifier_config, tz)
 
     async def handle(self, event: TradeAlertStoredEvent) -> None:
         """
@@ -86,6 +82,14 @@ class AlertQualifierSubscriber:
         if not db_pool:
             log_error("AlertQualifierSubscriber: No database pool available")
             return
+
+        # Get fresh config from profile service (no caching - always current)
+        profile_config_service = self.get_profile_config_service()
+        if profile_config_service:
+            config = await profile_config_service.get_config()
+        else:
+            log_warning("AlertQualifierSubscriber: No profile config service, using empty config")
+            config = {}
 
         alert_repo = AlertRepository(db_pool)
 
@@ -112,8 +116,8 @@ class AlertQualifierSubscriber:
                 fvg_zones = await get_active_fvg_zones(db_pool, ticker)
                 market_conditions = await get_latest_market_conditions(db_pool, ticker)
 
-            # Run qualification
-            qualifier = self._get_qualifier()
+            # Create fresh qualifier with current config (no caching)
+            qualifier = self._create_qualifier(config)
             result = qualifier.process(
                 alert={
                     "direction": event.direction,
@@ -232,7 +236,7 @@ class TradeOpeningSubscriber:
     def __init__(
         self,
         get_trading_engine: Callable,
-        get_config: Callable,
+        get_profile_config_service: Callable,
         get_db_pool: Callable,
     ):
         """
@@ -240,11 +244,11 @@ class TradeOpeningSubscriber:
 
         Args:
             get_trading_engine: Function returning trading engine (TradeService/TradeManagementService)
-            get_config: Function returning trading configuration dict
+            get_profile_config_service: Function returning ProfileConfigService instance
             get_db_pool: Function returning database connection pool
         """
         self.get_trading_engine = get_trading_engine
-        self.get_config = get_config
+        self.get_profile_config_service = get_profile_config_service
         self.get_db_pool = get_db_pool
 
     async def handle(self, event: TradeAlertQualifiedEvent) -> None:
@@ -264,7 +268,14 @@ class TradeOpeningSubscriber:
             log_debug("TradeOpeningSubscriber: No trading engine available")
             return
 
-        config = self.get_config() or {}
+        # Get fresh config from profile service (no caching - always current)
+        profile_config_service = self.get_profile_config_service()
+        if profile_config_service:
+            config = await profile_config_service.get_config()
+        else:
+            log_warning("TradeOpeningSubscriber: No profile config service, using empty config")
+            config = {}
+
         db_pool = self.get_db_pool()
         alert_repo = AlertRepository(db_pool) if db_pool else None
         trade_repo = TradeRepository(db_pool) if db_pool else None
@@ -391,7 +402,7 @@ class TradeOpeningSubscriber:
 def register_alert_subscribers(
     event_bus: EventBus,
     get_db_pool: Callable,
-    get_config: Callable,
+    get_profile_config_service: Callable,
     get_trading_engine: Callable = None,
 ) -> None:
     """
@@ -400,13 +411,13 @@ def register_alert_subscribers(
     Args:
         event_bus: EventBus instance
         get_db_pool: Function returning database connection pool
-        get_config: Function returning trading configuration dict
+        get_profile_config_service: Function returning ProfileConfigService instance
         get_trading_engine: Function returning trading engine
     """
     # Alert qualifier - qualifies stored alerts
     qualifier = AlertQualifierSubscriber(
         get_db_pool=get_db_pool,
-        get_config=get_config,
+        get_profile_config_service=get_profile_config_service,
     )
     event_bus.subscribe("TradeAlertStoredEvent", qualifier.handle)
 
@@ -414,7 +425,7 @@ def register_alert_subscribers(
     if get_trading_engine:
         opener = TradeOpeningSubscriber(
             get_trading_engine=get_trading_engine,
-            get_config=get_config,
+            get_profile_config_service=get_profile_config_service,
             get_db_pool=get_db_pool,
         )
         event_bus.subscribe("TradeAlertQualifiedEvent", opener.handle)

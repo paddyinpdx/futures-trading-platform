@@ -384,17 +384,12 @@ async def startup_event():
     # Register alert subscribers for event-driven alert flow
     # AlertQualifierSubscriber: TradeAlertStoredEvent → qualification → TradeAlertQualifiedEvent
     # TradeOpeningSubscriber: TradeAlertQualifiedEvent → trade opening decision
-    def _get_trading_config():
-        """Get trading config from profile service or fall back to system config."""
-        if hasattr(app.state, "profile_config_service") and app.state.profile_config_service:
-            # Profile config service caches the merged config after load_active_profile()
-            return app.state.profile_config_service._merged_config or config.get("trading", {})
-        return config.get("trading", {})
-
     register_alert_subscribers(
         event_bus=event_bus,
         get_db_pool=_get_db_pool,
-        get_config=_get_trading_config,
+        get_profile_config_service=lambda: app.state.profile_config_service
+        if hasattr(app.state, "profile_config_service")
+        else None,
         get_trading_engine=_get_trading_engine,
     )
 

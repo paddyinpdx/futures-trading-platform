@@ -439,11 +439,16 @@ export function Backtest() {
                         type="date"
                         value={startDate}
                         onChange={(e) => {
-                          setStartDate(e.target.value)
+                          const newStart = e.target.value
+                          setStartDate(newStart)
+                          // Auto-adjust end date if start > end
+                          if (endDate && newStart > endDate) {
+                            setEndDate(newStart)
+                          }
                           setDatesChangedByUser(true)
                         }}
                         min={getTwoYearsAgo()}
-                        max={endDate || getToday()}
+                        max={getToday()}
                         disabled={loading}
                         className="w-full p-2 border rounded bg-background text-sm"
                         style={{ colorScheme: 'dark' }}
@@ -455,10 +460,15 @@ export function Backtest() {
                         type="date"
                         value={endDate}
                         onChange={(e) => {
-                          setEndDate(e.target.value)
+                          const newEnd = e.target.value
+                          setEndDate(newEnd)
+                          // Auto-adjust start date if end < start
+                          if (startDate && newEnd < startDate) {
+                            setStartDate(newEnd)
+                          }
                           setDatesChangedByUser(true)
                         }}
-                        min={startDate || getTwoYearsAgo()}
+                        min={getTwoYearsAgo()}
                         max={getToday()}
                         disabled={loading}
                         className="w-full p-2 border rounded bg-background text-sm"

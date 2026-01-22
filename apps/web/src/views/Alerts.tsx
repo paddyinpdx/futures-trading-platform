@@ -134,15 +134,12 @@ export function Alerts() {
   }
 
   // Split alerts into trade alerts and level alerts
-  // Trade alerts: actionable alerts with confidence scores
+  // Trade alerts: actionable alerts (REV, MAC, etc.)
   // Level alerts: informational proximity alerts (approaching levels, etc.)
   const tradeableAlerts = alerts.filter((alert) =>
-    // Include alerts that went through qualification (have raw_score)
-    (alert.raw_score != null && alert.raw_score > 0) ||
-    // Also include trade alerts with confidence (e.g., REVM alerts submitted outside market hours)
-    (alert.confidence != null && alert.confidence > 0 && alert.alert_type === 'trade') ||
-    // Include MAC (Moving Average Cross) trade alerts - they don't have confidence scores
-    (alert.source === 'MAC' && alert.alert_type === 'trade')
+    // Include all trade-type alerts (REV, MAC, REVM, etc.)
+    // Qualification status doesn't affect visibility - all trade alerts should be shown
+    alert.alert_type === 'trade'
   )
   const levelAlerts = alerts.filter((alert) =>
     alert.alert_type === 'level'
