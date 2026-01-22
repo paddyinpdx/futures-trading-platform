@@ -853,9 +853,10 @@ function UnifiedExitConditionEditor({ label, labelColor, condition, onChange, de
   }
 
   // Determine target type from condition
-  const targetType = condition?.static_price !== undefined
+  // Use != null to check for both null and undefined (API returns null for unused fields)
+  const targetType = condition?.static_price != null
     ? 'static_price'
-    : condition?.pct_from_entry !== undefined
+    : condition?.pct_from_entry != null
     ? 'pct_from_entry'
     : 'points_from_entry'
 
@@ -968,13 +969,14 @@ function ExitConditionEditor({ label, labelColor, condition, onChange, isBreakev
     onChange(newCondition)
   }
 
-  const targetType = condition?.zone_type !== undefined
+  // Use != null to check for both null and undefined (API returns null for unused fields)
+  const targetType = condition?.zone_type != null
     ? 'zone'
-    : condition?.static_price !== undefined
+    : condition?.static_price != null
     ? 'static_price'
-    : condition?.points_from_entry !== undefined
+    : condition?.points_from_entry != null
     ? 'points_from_entry'
-    : condition?.level_name !== undefined
+    : condition?.level_name != null
     ? 'level_name'
     : 'points_from_entry'
 

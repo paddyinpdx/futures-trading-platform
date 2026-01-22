@@ -16,7 +16,7 @@ from schemas.trading_profiles import (
     TradingProfileUpdate,
 )
 from utils.dependencies import get_repositories
-from utils.logger import log_info
+from utils.logger import log_debug, log_info
 
 router = APIRouter(prefix="/trading-profiles", tags=["TradingProfiles"])
 
@@ -104,11 +104,19 @@ async def update_profile(
     if not existing:
         raise HTTPException(status_code=404, detail=f"Profile '{name}' not found")
 
+    settings_dict = request.settings.model_dump()
+    log_debug(f"Updating profile '{name}' with settings keys: {list(settings_dict.keys())}")
+
     profile = await repos.trading_profiles.update(
         name=name,
-        settings=request.settings.model_dump(),
+        settings=settings_dict,
         description=request.description,
     )
+
+    if profile:
+        log_info(f"Profile '{name}' updated successfully")
+    else:
+        log_debug(f"Profile '{name}' update returned None")
 
     return profile
 
