@@ -219,6 +219,9 @@ def _extract_confidence_from_message(message: str) -> int | None:
     conf_match = re.search(r"confidence[:\s]+(\d+)", message.lower())
     if conf_match:
         return int(conf_match.group(1))
+    # MAC (MA Cross) alerts have no confidence - they always trade when enabled
+    if message.startswith("MAC|"):
+        return 100
     return None
 
 
