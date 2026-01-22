@@ -80,6 +80,116 @@ INSERT INTO level_alerts (id, created_at, ticker, source, level_name, level_pric
   ('23e804ce-6dbb-40aa-ad38-1dbc7d14e913', '2026-01-12T15:24:30.501102+00:00', 'MNQ1', 'KDL', 'settlement', 0.00, 0.00, 0.00, 'near', 'MNQ1! approaching Settlement', '📍📏');
 
 
+-- ============================================================================
+-- BACKTEST TEST DATA
+-- All backtest tests should use 2025-01-15 as the standard test date
+-- ============================================================================
+
+-- SPX Prices for backtest tests (backtester uses SPX as "family leader" for price lookups)
+-- 2025-01-15: 14:30 UTC = 6:30 AM PT (market open) through 21:00 UTC = 1:00 PM PT (0DTE close)
+INSERT INTO prices (ticker, price, source, created_at) VALUES
+  ('SPX', 6000.00, 'SCHWAB', '2025-01-15 14:30:00+00'),
+  ('SPX', 6005.00, 'SCHWAB', '2025-01-15 14:35:00+00'),
+  ('SPX', 6010.00, 'SCHWAB', '2025-01-15 14:40:00+00'),
+  ('SPX', 6015.00, 'SCHWAB', '2025-01-15 14:45:00+00'),
+  ('SPX', 6012.00, 'SCHWAB', '2025-01-15 14:50:00+00'),
+  ('SPX', 6008.00, 'SCHWAB', '2025-01-15 14:55:00+00'),
+  ('SPX', 6010.00, 'SCHWAB', '2025-01-15 15:00:00+00'),
+  ('SPX', 6012.00, 'SCHWAB', '2025-01-15 15:05:00+00'),
+  ('SPX', 6015.00, 'SCHWAB', '2025-01-15 15:10:00+00'),
+  ('SPX', 6018.00, 'SCHWAB', '2025-01-15 15:15:00+00'),
+  ('SPX', 6020.00, 'SCHWAB', '2025-01-15 15:20:00+00'),
+  ('SPX', 6022.00, 'SCHWAB', '2025-01-15 15:25:00+00'),
+  ('SPX', 6025.00, 'SCHWAB', '2025-01-15 15:30:00+00'),
+  ('SPX', 6023.00, 'SCHWAB', '2025-01-15 15:35:00+00'),
+  ('SPX', 6020.00, 'SCHWAB', '2025-01-15 15:40:00+00'),
+  ('SPX', 6018.00, 'SCHWAB', '2025-01-15 15:45:00+00'),
+  ('SPX', 6015.00, 'SCHWAB', '2025-01-15 15:50:00+00'),
+  ('SPX', 6012.00, 'SCHWAB', '2025-01-15 15:55:00+00'),
+  ('SPX', 6010.00, 'SCHWAB', '2025-01-15 16:00:00+00'),
+  ('SPX', 6008.00, 'SCHWAB', '2025-01-15 16:05:00+00'),
+  ('SPX', 6005.00, 'SCHWAB', '2025-01-15 16:10:00+00'),
+  ('SPX', 6003.00, 'SCHWAB', '2025-01-15 16:15:00+00'),
+  ('SPX', 6000.00, 'SCHWAB', '2025-01-15 16:20:00+00'),
+  ('SPX', 5998.00, 'SCHWAB', '2025-01-15 16:25:00+00'),
+  ('SPX', 5995.00, 'SCHWAB', '2025-01-15 16:30:00+00'),
+  ('SPX', 5998.00, 'SCHWAB', '2025-01-15 16:35:00+00'),
+  ('SPX', 6000.00, 'SCHWAB', '2025-01-15 16:40:00+00'),
+  ('SPX', 6005.00, 'SCHWAB', '2025-01-15 16:45:00+00'),
+  ('SPX', 6010.00, 'SCHWAB', '2025-01-15 16:50:00+00'),
+  ('SPX', 6015.00, 'SCHWAB', '2025-01-15 16:55:00+00'),
+  ('SPX', 6020.00, 'SCHWAB', '2025-01-15 17:00:00+00'),
+  ('SPX', 6025.00, 'SCHWAB', '2025-01-15 17:05:00+00'),
+  ('SPX', 6030.00, 'SCHWAB', '2025-01-15 17:10:00+00'),
+  ('SPX', 6035.00, 'SCHWAB', '2025-01-15 17:15:00+00'),
+  ('SPX', 6040.00, 'SCHWAB', '2025-01-15 17:20:00+00'),
+  ('SPX', 6045.00, 'SCHWAB', '2025-01-15 17:25:00+00'),
+  ('SPX', 6050.00, 'SCHWAB', '2025-01-15 17:30:00+00'),
+  ('SPX', 6052.00, 'SCHWAB', '2025-01-15 17:35:00+00'),
+  ('SPX', 6055.00, 'SCHWAB', '2025-01-15 17:40:00+00'),
+  ('SPX', 6058.00, 'SCHWAB', '2025-01-15 17:45:00+00'),
+  ('SPX', 6060.00, 'SCHWAB', '2025-01-15 17:50:00+00'),
+  ('SPX', 6062.00, 'SCHWAB', '2025-01-15 17:55:00+00'),
+  ('SPX', 6065.00, 'SCHWAB', '2025-01-15 18:00:00+00'),
+  ('SPX', 6068.00, 'SCHWAB', '2025-01-15 18:05:00+00'),
+  ('SPX', 6070.00, 'SCHWAB', '2025-01-15 18:10:00+00'),
+  ('SPX', 6072.00, 'SCHWAB', '2025-01-15 18:15:00+00'),
+  ('SPX', 6075.00, 'SCHWAB', '2025-01-15 18:20:00+00'),
+  ('SPX', 6078.00, 'SCHWAB', '2025-01-15 18:25:00+00'),
+  ('SPX', 6080.00, 'SCHWAB', '2025-01-15 18:30:00+00'),
+  ('SPX', 6082.00, 'SCHWAB', '2025-01-15 18:35:00+00'),
+  ('SPX', 6085.00, 'SCHWAB', '2025-01-15 18:40:00+00'),
+  ('SPX', 6087.00, 'SCHWAB', '2025-01-15 18:45:00+00'),
+  ('SPX', 6090.00, 'SCHWAB', '2025-01-15 18:50:00+00'),
+  ('SPX', 6092.00, 'SCHWAB', '2025-01-15 18:55:00+00'),
+  ('SPX', 6095.00, 'SCHWAB', '2025-01-15 19:00:00+00'),
+  ('SPX', 6097.00, 'SCHWAB', '2025-01-15 19:05:00+00'),
+  ('SPX', 6100.00, 'SCHWAB', '2025-01-15 19:10:00+00'),
+  ('SPX', 6102.00, 'SCHWAB', '2025-01-15 19:15:00+00'),
+  ('SPX', 6105.00, 'SCHWAB', '2025-01-15 19:20:00+00'),
+  ('SPX', 6107.00, 'SCHWAB', '2025-01-15 19:25:00+00'),
+  ('SPX', 6110.00, 'SCHWAB', '2025-01-15 19:30:00+00'),
+  ('SPX', 6112.00, 'SCHWAB', '2025-01-15 19:35:00+00'),
+  ('SPX', 6115.00, 'SCHWAB', '2025-01-15 19:40:00+00'),
+  ('SPX', 6117.00, 'SCHWAB', '2025-01-15 19:45:00+00'),
+  ('SPX', 6120.00, 'SCHWAB', '2025-01-15 19:50:00+00'),
+  ('SPX', 6122.00, 'SCHWAB', '2025-01-15 19:55:00+00'),
+  ('SPX', 6125.00, 'SCHWAB', '2025-01-15 20:00:00+00'),
+  ('SPX', 6127.00, 'SCHWAB', '2025-01-15 20:05:00+00'),
+  ('SPX', 6130.00, 'SCHWAB', '2025-01-15 20:10:00+00'),
+  ('SPX', 6132.00, 'SCHWAB', '2025-01-15 20:15:00+00'),
+  ('SPX', 6135.00, 'SCHWAB', '2025-01-15 20:20:00+00'),
+  ('SPX', 6137.00, 'SCHWAB', '2025-01-15 20:25:00+00'),
+  ('SPX', 6140.00, 'SCHWAB', '2025-01-15 20:30:00+00'),
+  ('SPX', 6142.00, 'SCHWAB', '2025-01-15 20:35:00+00'),
+  ('SPX', 6145.00, 'SCHWAB', '2025-01-15 20:40:00+00'),
+  ('SPX', 6147.00, 'SCHWAB', '2025-01-15 20:45:00+00'),
+  ('SPX', 6150.00, 'SCHWAB', '2025-01-15 20:50:00+00'),
+  ('SPX', 6152.00, 'SCHWAB', '2025-01-15 20:55:00+00'),
+  ('SPX', 6155.00, 'SCHWAB', '2025-01-15 21:00:00+00');
+
+-- MES1 Trade Alerts for backtest tests (2025-01-15)
+-- These alerts will be processed during backtests
+INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message, icons) VALUES
+  -- Bullish alert at 14:40 UTC (6:40 AM PT) - during morning rally
+  ('a1b2c3d4-1111-4444-aaaa-111111111111', '2025-01-15 14:40:00+00', 'MES1', 'REV', 'bullish', 6010.00, 'REV|MES1|bullish|Test Pinbar (80%)|6010.00', '🟢'),
+  -- Bearish alert at 15:45 UTC (7:45 AM PT) - during pullback
+  ('a1b2c3d4-2222-4444-aaaa-222222222222', '2025-01-15 15:45:00+00', 'MES1', 'REV', 'bearish', 6018.00, 'REV|MES1|bearish|Test Engulfing (75%)|6018.00', '🔴'),
+  -- Bullish alert at 16:35 UTC (8:35 AM PT) - at support
+  ('a1b2c3d4-3333-4444-aaaa-333333333333', '2025-01-15 16:35:00+00', 'MES1', 'REV', 'bullish', 5998.00, 'REV|MES1|bullish|Test Hammer (85%)|5998.00', '🟢');
+
+-- Trade Alert Qualifications for backtest test alerts
+INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details, created_at) VALUES
+  ('b1b2c3d4-1111-4444-bbbb-111111111111', 'a1b2c3d4-1111-4444-aaaa-111111111111', 80, 80, '{"tags": [], "action": "trade", "skip_reason": null}', '2025-01-15 14:40:00+00'),
+  ('b1b2c3d4-2222-4444-bbbb-222222222222', 'a1b2c3d4-2222-4444-aaaa-222222222222', 75, 75, '{"tags": [], "action": "trade", "skip_reason": null}', '2025-01-15 15:45:00+00'),
+  ('b1b2c3d4-3333-4444-bbbb-333333333333', 'a1b2c3d4-3333-4444-aaaa-333333333333', 85, 85, '{"tags": [], "action": "trade", "skip_reason": null}', '2025-01-15 16:35:00+00');
+
+-- Levels for backtest test date (2025-01-15)
+INSERT INTO levels (ticker, name, display_name, price, source, tv_alert_message, created_at) VALUES
+  ('SPX', '5m8EMA', '5m 8 EMA', 6008.00, 'MA', 'MA|SPX|5m8EMA|6008.00', '2025-01-15 14:30:00+00'),
+  ('SPX', '5m21EMA', '5m 21 EMA', 6005.00, 'MA', 'MA|SPX|5m21EMA|6005.00', '2025-01-15 14:30:00+00'),
+  ('SPX', 'D50EMA', 'Daily 50 EMA', 5950.00, 'MA', 'MA|SPX|D50EMA|5950.00', '2025-01-15 14:30:00+00');
+
 -- MES1 Prices for backtest tests (2025-01-15 and 2025-01-16)
 -- Price data extracted from production and backdated for test fixtures
 INSERT INTO prices (ticker, price, source, created_at) VALUES
