@@ -35,9 +35,11 @@ class TradeRepository(BaseRepository):
             t.profit_target_pct, t.stop_loss_pct,
             t.price_profit_target, t.price_stop_loss, t.breakeven_mode, t.price_breakeven,
             t.quantity,
-            c.raw_score, c.qualified_score, c.qualification_details
+            c.raw_score, c.qualified_score, c.qualification_details,
+            ta.source as alert_source
         FROM trades t
         LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
+        LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
     """
 
     async def get_trade_by_id(self, trade_id: UUID) -> Optional[dict]:
@@ -70,9 +72,11 @@ class TradeRepository(BaseRepository):
                     t.*,
                     c.raw_score,
                     c.qualified_score,
-                    c.qualification_details
+                    c.qualification_details,
+                    ta.source as alert_source
                 FROM trades t
                 LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
+                LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
                 WHERE t.status = 'open' AND t.opened_at >= $1
                 ORDER BY t.opened_at DESC
             """
@@ -83,10 +87,103 @@ class TradeRepository(BaseRepository):
                     t.*,
                     c.raw_score,
                     c.qualified_score,
-                    c.qualification_details
+                    c.qualification_details,
+                    ta.source as alert_source
                 FROM trades t
                 LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
+                LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
                 WHERE t.status = 'open'
+                ORDER BY t.opened_at DESC
+            """
+            return await self.fetch(query)
+
+    async def get_open_trades_by_run_id(
+        self, run_id: UUID, today_start: datetime = None
+    ) -> List[dict]:
+        """
+        Get open trades for a specific backtest run with confidence data.
+
+        Args:
+            run_id: Backtest run UUID
+            today_start: Optional start of day filter
+
+        Returns:
+            List of open trade dicts from the specified backtest run
+        """
+        if today_start:
+            query = """
+                SELECT
+                    t.*,
+                    c.raw_score,
+                    c.qualified_score,
+                    c.qualification_details,
+                    ta.source as alert_source
+                FROM trades t
+                LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
+                LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
+                WHERE t.status = 'open'
+                AND t.backtest_run_id = $1
+                AND t.opened_at >= $2
+                ORDER BY t.opened_at DESC
+            """
+            return await self.fetch(query, run_id, today_start)
+        else:
+            query = """
+                SELECT
+                    t.*,
+                    c.raw_score,
+                    c.qualified_score,
+                    c.qualification_details,
+                    ta.source as alert_source
+                FROM trades t
+                LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
+                LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
+                WHERE t.status = 'open'
+                AND t.backtest_run_id = $1
+                ORDER BY t.opened_at DESC
+            """
+            return await self.fetch(query, run_id)
+
+    async def get_open_trades_non_backtest(self, today_start: datetime = None) -> List[dict]:
+        """
+        Get open trades that are NOT from a backtest (live/sim trades).
+
+        Args:
+            today_start: Optional start of day filter
+
+        Returns:
+            List of open trade dicts where backtest_run_id IS NULL
+        """
+        if today_start:
+            query = """
+                SELECT
+                    t.*,
+                    c.raw_score,
+                    c.qualified_score,
+                    c.qualification_details,
+                    ta.source as alert_source
+                FROM trades t
+                LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
+                LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
+                WHERE t.status = 'open'
+                AND t.backtest_run_id IS NULL
+                AND t.opened_at >= $1
+                ORDER BY t.opened_at DESC
+            """
+            return await self.fetch(query, today_start)
+        else:
+            query = """
+                SELECT
+                    t.*,
+                    c.raw_score,
+                    c.qualified_score,
+                    c.qualification_details,
+                    ta.source as alert_source
+                FROM trades t
+                LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
+                LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
+                WHERE t.status = 'open'
+                AND t.backtest_run_id IS NULL
                 ORDER BY t.opened_at DESC
             """
             return await self.fetch(query)
@@ -108,9 +205,11 @@ class TradeRepository(BaseRepository):
                     t.*,
                     c.raw_score,
                     c.qualified_score,
-                    c.qualification_details
+                    c.qualification_details,
+                    ta.source as alert_source
                 FROM trades t
                 LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
+                LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
                 WHERE t.status = 'pending' AND t.opened_at >= $1
                 ORDER BY t.opened_at DESC
             """
@@ -121,9 +220,11 @@ class TradeRepository(BaseRepository):
                     t.*,
                     c.raw_score,
                     c.qualified_score,
-                    c.qualification_details
+                    c.qualification_details,
+                    ta.source as alert_source
                 FROM trades t
                 LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
+                LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
                 WHERE t.status = 'pending'
                 ORDER BY t.opened_at DESC
             """
@@ -235,9 +336,11 @@ class TradeRepository(BaseRepository):
                 t.live, t.tags, t.manual, t.breakeven_triggered,
                 t.peak_pnl_pct, t.max_drawdown_pct, t.price_source,
                 t.quantity,
-                c.raw_score, c.qualified_score, c.qualification_details
+                c.raw_score, c.qualified_score, c.qualification_details,
+                ta.source as alert_source
             FROM trades t
             LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
+            LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
             WHERE t.status = 'closed'
             AND t.opened_at >= $1
             AND t.opened_at <= $2
@@ -422,9 +525,11 @@ class TradeRepository(BaseRepository):
                 t.*,
                 c.raw_score,
                 c.qualified_score,
-                c.qualification_details
+                c.qualification_details,
+                ta.source as alert_source
             FROM trades t
             LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
+            LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
             WHERE t.status = 'open'
         """
         params = []

@@ -250,17 +250,15 @@ export function Alerts() {
               />
 
               {/* Confidence */}
-              <div className="flex items-center gap-1">
-                <input
-                  type="number"
-                  min="1"
-                  max="100"
-                  value={manualConfidence}
-                  onChange={(e) => setManualConfidence(parseInt(e.target.value) || 70)}
-                  className="px-2 py-1.5 text-sm bg-background border border-border rounded w-16 text-center"
-                />
-                <span className="text-sm text-muted-foreground">%</span>
-              </div>
+              <input
+                type="number"
+                min="1"
+                max="100"
+                value={manualConfidence}
+                onChange={(e) => setManualConfidence(parseInt(e.target.value) || 70)}
+                className="px-2 py-1.5 text-sm bg-background border border-border rounded w-16 text-center"
+                placeholder="Score"
+              />
 
               {/* Price */}
               <input

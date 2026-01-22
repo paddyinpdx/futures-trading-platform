@@ -53,6 +53,47 @@ from utils.tts_formatters import format_trade_close_for_tts, format_trade_open_f
 
 
 # =============================================================================
+# Shared Helpers
+# =============================================================================
+
+
+async def broadcast_positions_snapshot(
+    get_db_pool: Callable,
+    get_trading_engine: Callable,
+) -> None:
+    """
+    Shared helper to broadcast positions snapshot to frontend.
+
+    Used by multiple subscribers to ensure consistent behavior.
+    Uses PositionsService.get_positions_snapshot() which automatically
+    applies backtest run filtering for open trades.
+    """
+    if should_suppress_broadcast():
+        return
+
+    db_pool = get_db_pool() if get_db_pool else None
+    trading_engine = get_trading_engine() if get_trading_engine else None
+
+    if not db_pool or not trading_engine:
+        return
+
+    async def price_provider(ticker: str):
+        if trading_engine and trading_engine.price_provider:
+            return await trading_engine.price_provider.get_price(ticker)
+        return None
+
+    positions_service = PositionsService(
+        db_pool=db_pool,
+        price_provider=price_provider,
+        tz=trading_engine.tz if trading_engine else None,
+    )
+
+    # get_positions_snapshot() fetches filtered open trades internally
+    snapshot = await positions_service.get_positions_snapshot()
+    await send_to_frontend("PositionsSnapshotEvent", snapshot)
+
+
+# =============================================================================
 # Price Event Subscribers
 # =============================================================================
 
@@ -159,53 +200,13 @@ class PositionsSnapshotSubscriber:
         self.get_db_pool = get_db_pool
         self.get_trading_engine = get_trading_engine
 
-    def _get_positions_service(self) -> PositionsService:
-        """Lazily create PositionsService with current price provider."""
-        trading_engine = self.get_trading_engine() if self.get_trading_engine else None
-        if trading_engine is None:
-            return None
-
-        db_pool = self.get_db_pool() if self.get_db_pool else None
-        if db_pool is None:
-            return None
-
-        async def price_provider(ticker: str):
-            if trading_engine and trading_engine.price_provider:
-                return await trading_engine.price_provider.get_price(ticker)
-            return None
-
-        return PositionsService(
-            db_pool=db_pool,
-            price_provider=price_provider,
-            tz=trading_engine.tz if trading_engine else None,
-        )
-
     async def handle(self, event: PriceUpdatedEvent) -> None:
         """Broadcast positions snapshot on price update (skip during backtest)."""
         if event.historical_context is not None:
             return
 
-        if should_suppress_broadcast():
-            return
-
         try:
-            trading_engine = self.get_trading_engine() if self.get_trading_engine else None
-            if trading_engine is None:
-                return
-
-            open_trades = await trading_engine.get_open_trades()
-
-            # Skip if no open positions - nothing to update
-            if not open_trades:
-                return
-
-            positions_service = self._get_positions_service()
-            if positions_service is None:
-                return
-
-            snapshot = await positions_service.get_positions_snapshot(open_trades)
-            await send_to_frontend("PositionsSnapshotEvent", snapshot)
-
+            await broadcast_positions_snapshot(self.get_db_pool, self.get_trading_engine)
         except Exception as e:
             log_error(f"Failed to broadcast positions snapshot: {e}")
 
@@ -238,7 +239,7 @@ class TradePendingSubscriber:
         try:
             if not should_suppress_broadcast():
                 await send_to_frontend("TradePendingEvent", serialize_for_json(event.trade))
-                await self._broadcast_positions_snapshot()
+                await broadcast_positions_snapshot(self.get_db_pool, self.get_trading_engine)
 
             if kokoro_tts:
                 trade = event.trade
@@ -252,32 +253,6 @@ class TradePendingSubscriber:
 
         except Exception as e:
             log_error(f"Error in TradePendingSubscriber: {e}")
-
-    async def _broadcast_positions_snapshot(self) -> None:
-        """Broadcast positions snapshot using PositionsService."""
-        if should_suppress_broadcast():
-            return
-
-        db_pool = self.get_db_pool() if self.get_db_pool else None
-        trading_engine = self.get_trading_engine() if self.get_trading_engine else None
-
-        if not db_pool or not trading_engine:
-            return
-
-        async def price_provider(ticker: str):
-            if trading_engine and trading_engine.price_provider:
-                return await trading_engine.price_provider.get_price(ticker)
-            return None
-
-        positions_service = PositionsService(
-            db_pool=db_pool,
-            price_provider=price_provider,
-            tz=trading_engine.tz if trading_engine else None,
-        )
-
-        open_trades = await trading_engine.get_open_trades()
-        snapshot = await positions_service.get_positions_snapshot(open_trades)
-        await send_to_frontend("PositionsSnapshotEvent", snapshot)
 
 
 class TradeTriggeredSubscriber:
@@ -337,7 +312,7 @@ class TradeOpenedSubscriber:
         try:
             if not should_suppress_broadcast():
                 await send_to_frontend("TradeOpenedEvent", serialize_for_json(event.trade))
-                await self._broadcast_positions_snapshot()
+                await broadcast_positions_snapshot(self.get_db_pool, self.get_trading_engine)
 
             if kokoro_tts and db_pool:
                 msg = await format_trade_open_for_tts(event.trade, db_pool)
@@ -347,32 +322,6 @@ class TradeOpenedSubscriber:
 
         except Exception as e:
             log_error(f"Error in TradeOpenedSubscriber: {e}")
-
-    async def _broadcast_positions_snapshot(self) -> None:
-        """Broadcast positions snapshot."""
-        if should_suppress_broadcast():
-            return
-
-        db_pool = self.get_db_pool() if self.get_db_pool else None
-        trading_engine = self.get_trading_engine() if self.get_trading_engine else None
-
-        if not db_pool or not trading_engine:
-            return
-
-        async def price_provider(ticker: str):
-            if trading_engine and trading_engine.price_provider:
-                return await trading_engine.price_provider.get_price(ticker)
-            return None
-
-        positions_service = PositionsService(
-            db_pool=db_pool,
-            price_provider=price_provider,
-            tz=trading_engine.tz if trading_engine else None,
-        )
-
-        open_trades = await trading_engine.get_open_trades()
-        snapshot = await positions_service.get_positions_snapshot(open_trades)
-        await send_to_frontend("PositionsSnapshotEvent", snapshot)
 
 
 class TradeClosedSubscriber:
@@ -398,7 +347,7 @@ class TradeClosedSubscriber:
         try:
             if not should_suppress_broadcast():
                 await send_to_frontend("TradeClosedEvent", serialize_for_json(event.trade))
-                await self._broadcast_positions_snapshot()
+                await broadcast_positions_snapshot(self.get_db_pool, self.get_trading_engine)
 
             if kokoro_tts:
                 msg = format_trade_close_for_tts(event.trade)
@@ -409,32 +358,6 @@ class TradeClosedSubscriber:
 
         except Exception as e:
             log_error(f"Error in TradeClosedSubscriber: {e}")
-
-    async def _broadcast_positions_snapshot(self) -> None:
-        """Broadcast positions snapshot."""
-        if should_suppress_broadcast():
-            return
-
-        db_pool = self.get_db_pool() if self.get_db_pool else None
-        trading_engine = self.get_trading_engine() if self.get_trading_engine else None
-
-        if not db_pool or not trading_engine:
-            return
-
-        async def price_provider(ticker: str):
-            if trading_engine and trading_engine.price_provider:
-                return await trading_engine.price_provider.get_price(ticker)
-            return None
-
-        positions_service = PositionsService(
-            db_pool=db_pool,
-            price_provider=price_provider,
-            tz=trading_engine.tz if trading_engine else None,
-        )
-
-        open_trades = await trading_engine.get_open_trades()
-        snapshot = await positions_service.get_positions_snapshot(open_trades)
-        await send_to_frontend("PositionsSnapshotEvent", snapshot)
 
 
 class TradeSettingsChangedSubscriber:

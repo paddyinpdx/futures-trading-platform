@@ -206,7 +206,7 @@ export function AlertCard({ alert }: AlertCardProps) {
                 (alert.raw_score ?? 0) < 50 && "bg-red-500/20 text-red-700 dark:text-red-400 border-red-500/30"
               )}
             >
-              {alert.raw_score}%
+              {alert.raw_score}
             </span>
 
             {/* Arrow */}
@@ -230,7 +230,7 @@ export function AlertCard({ alert }: AlertCardProps) {
                 (alert.qualified_score ?? 0) < 50 && "bg-red-500/20 text-red-700 dark:text-red-400 border-red-500/30"
               )}
             >
-              {alert.qualified_score ?? 0}%
+              {alert.qualified_score ?? 0}
             </span>
 
             {/* Info Icon - Click to view qualification details */}

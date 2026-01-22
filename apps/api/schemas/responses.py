@@ -283,6 +283,9 @@ class TradeItem(BaseModel):
     qualification_details: Optional[Any] = Field(
         default=None, description="Qualification decision details"
     )
+    alert_source: Optional[str] = Field(
+        default=None, description="Trade alert source (REV, MAC, etc.)"
+    )
     approval_required: Optional[bool] = Field(
         default=None, description="Whether pending trade requires approval"
     )
@@ -454,6 +457,9 @@ class OpenPosition(BaseModel):
     qualification_details: Optional[dict[str, Any]] = Field(
         default=None, description="Qualification decision details"
     )
+    alert_source: Optional[str] = Field(
+        default=None, description="Trade alert source (REV, MAC, etc.)"
+    )
 
     # Instrument info (derived from ticker)
     instrument_type: Optional[str] = Field(
@@ -528,6 +534,9 @@ class ClosedPosition(BaseModel):
     )
     qualification_details: Optional[dict[str, Any]] = Field(
         default=None, description="Qualification decision details"
+    )
+    alert_source: Optional[str] = Field(
+        default=None, description="Trade alert source (REV, MAC, etc.)"
     )
 
     # Instrument info (derived from ticker)

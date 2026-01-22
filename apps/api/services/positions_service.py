@@ -60,15 +60,40 @@ class PositionsService:
             self._backtest_repo = BacktestRunRepository(self.db)
         return self._backtest_repo
 
+    async def get_open_trades_filtered(self) -> list[dict]:
+        """
+        Get open trades with backtest run filtering applied.
+
+        This is the SINGLE SOURCE OF TRUTH for which open trades to display:
+        - If a backtest run exists for today, show only open trades from that run
+        - Otherwise, show only non-backtest open trades (live/sim)
+
+        Returns:
+            List of open trade dicts
+        """
+        today_start = datetime.now(self.tz).replace(hour=0, minute=0, second=0, microsecond=0)
+        today_date = today_start.date()
+
+        latest_run = await self.backtest_repo.get_latest_for_date(today_date)
+
+        if latest_run:
+            return await self.trade_repo.get_open_trades_by_run_id(
+                latest_run["id"], today_start=today_start
+            )
+        else:
+            return await self.trade_repo.get_open_trades_non_backtest(today_start=today_start)
+
     async def get_positions_snapshot(
         self,
-        open_trades: list[dict],
+        open_trades: list[dict] = None,
     ) -> dict:
         """
         Get complete positions snapshot for dashboard.
 
         Args:
-            open_trades: List of open trade dicts (from trading engine)
+            open_trades: Optional list of open trade dicts. If not provided,
+                         fetches using get_open_trades_filtered() which applies
+                         backtest run filtering.
 
         Returns:
             Dict with open_positions, closed_positions, pending_orders, summary
@@ -76,6 +101,10 @@ class PositionsService:
         try:
             today_start = datetime.now(self.tz).replace(hour=0, minute=0, second=0, microsecond=0)
             today_date = today_start.date()
+
+            # Fetch open trades if not provided (uses backtest filtering)
+            if open_trades is None:
+                open_trades = await self.get_open_trades_filtered()
 
             # Calculate open positions with live P&L
             open_positions = await self._calculate_open_positions(open_trades)
@@ -179,6 +208,7 @@ class PositionsService:
                     if trade.get("qualified_score") is not None
                     else None,
                     "qualification_details": safe_jsonb(trade.get("qualification_details")),
+                    "alert_source": trade.get("alert_source"),
                     "price_source": trade.get("price_source", "live"),
                     "target_mode": trade.get("target_mode", "price_pct"),
                     "price_profit_target": float(trade["price_profit_target"])
@@ -295,6 +325,7 @@ class PositionsService:
                     if trade.get("qualified_score") is not None
                     else None,
                     "qualification_details": safe_jsonb(trade.get("qualification_details")),
+                    "alert_source": trade.get("alert_source"),
                 }
             )
 

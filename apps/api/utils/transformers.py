@@ -169,6 +169,7 @@ def transform_base_trade_fields(trade: dict) -> dict:
         "raw_confidence": safe_int(trade.get("raw_score")),
         "qualified_confidence": safe_int(trade.get("qualified_score")),
         "qualification_details": safe_jsonb(trade.get("qualification_details")),
+        "alert_source": trade.get("alert_source"),
         "price_source": trade.get("price_source", "live"),
         # Instrument type and contract multiplier (derived from ticker)
         "instrument_type": get_instrument_type(ticker),

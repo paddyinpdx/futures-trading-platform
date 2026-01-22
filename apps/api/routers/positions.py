@@ -42,11 +42,25 @@ router = APIRouter(prefix="/positions", tags=["Positions"])
 async def get_open_positions(
     db=Depends(get_db),
     engine=Depends(get_trading_engine),
+    repos: Repositories = Depends(get_repositories),
 ):
     """Open positions with current P&L."""
     # Only show today's trades on dashboard
     today_start = datetime.now(engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
-    trades = await engine.get_open_trades(today_start=today_start)
+    today_date = today_start.date()
+
+    # Apply backtest run filtering (same logic as closed trades):
+    # - If a backtest run exists for today, show only open trades from that run
+    # - Otherwise, show only non-backtest open trades (live/sim)
+    latest_run = await repos.backtest_runs.get_latest_for_date(today_date)
+
+    if latest_run:
+        trades = await repos.trades.get_open_trades_by_run_id(
+            latest_run["id"], today_start=today_start
+        )
+    else:
+        trades = await repos.trades.get_open_trades_non_backtest(today_start=today_start)
+
     positions = []
 
     total_pnl_pct = 0
