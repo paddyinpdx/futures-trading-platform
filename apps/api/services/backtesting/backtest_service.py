@@ -459,7 +459,7 @@ async def run_date_range(
         if "error" in result:
             continue
 
-        if "total_pnl_dollars" not in result or "trades" not in result:
+        if "total_pnl_dollars" not in result or "total_trades" not in result:
             continue
 
         all_trades.extend(result.get("trades_detail", []))

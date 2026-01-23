@@ -105,6 +105,7 @@ services:
     environment:
       - REDIS_URL=redis://redis:6379
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - TZ=America/Los_Angeles
     volumes:
       - ./apps/webhook:/app
       - ./apps/shared:/app/shared
