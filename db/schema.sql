@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict kGNGzDlfdWJP0sFUmHdA0lJCcJCDQgU30rwmZOo4g1Kgud6QxJ7tjtbj9VJMQ95
+\restrict ezl5ScAT9yQiPH1AhUSCUWfcNVxKyEZjNeYzDsynVmyveBzOgufJT54ZfqSJyIn
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -546,6 +546,35 @@ COMMENT ON TABLE public.trade_alerts IS 'Actionable trade signals from indicator
 
 
 --
+-- Name: trade_logs; Type: TABLE; Schema: public; Owner: keryx
+--
+
+CREATE TABLE public.trade_logs (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    trade_id uuid NOT NULL,
+    log text NOT NULL,
+    context_time_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now()
+);
+
+
+ALTER TABLE public.trade_logs OWNER TO keryx;
+
+--
+-- Name: TABLE trade_logs; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON TABLE public.trade_logs IS 'Logs for trade lifecycle events (open, exit checks, close)';
+
+
+--
+-- Name: COLUMN trade_logs.context_time_at; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trade_logs.context_time_at IS 'The logical time of the event (may be historical for backtests)';
+
+
+--
 -- Name: trades; Type: TABLE; Schema: public; Owner: keryx
 --
 
@@ -1063,6 +1092,14 @@ ALTER TABLE ONLY public.trade_alerts
 
 
 --
+-- Name: trade_logs trade_logs_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.trade_logs
+    ADD CONSTRAINT trade_logs_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: trades trades_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -1292,6 +1329,20 @@ CREATE INDEX idx_trade_alerts_timestamp ON public.trade_alerts USING btree (crea
 
 
 --
+-- Name: idx_trade_logs_context_time; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trade_logs_context_time ON public.trade_logs USING btree (trade_id, context_time_at);
+
+
+--
+-- Name: idx_trade_logs_trade_id; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trade_logs_trade_id ON public.trade_logs USING btree (trade_id);
+
+
+--
 -- Name: idx_trades_account; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1408,6 +1459,14 @@ ALTER TABLE ONLY public.trade_alert_qualifications
 
 
 --
+-- Name: trade_logs trade_logs_trade_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.trade_logs
+    ADD CONSTRAINT trade_logs_trade_id_fkey FOREIGN KEY (trade_id) REFERENCES public.trades(id) ON DELETE CASCADE;
+
+
+--
 -- Name: trades trades_backtest_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -1427,5 +1486,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict kGNGzDlfdWJP0sFUmHdA0lJCcJCDQgU30rwmZOo4g1Kgud6QxJ7tjtbj9VJMQ95
+\unrestrict ezl5ScAT9yQiPH1AhUSCUWfcNVxKyEZjNeYzDsynVmyveBzOgufJT54ZfqSJyIn
 

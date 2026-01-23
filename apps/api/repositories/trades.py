@@ -34,7 +34,7 @@ class TradeRepository(BaseRepository):
             t.peak_pnl_pct, t.max_drawdown_pct, t.price_source,
             t.profit_target_pct, t.stop_loss_pct,
             t.price_profit_target, t.price_stop_loss, t.breakeven_mode, t.price_breakeven,
-            t.quantity,
+            t.quantity, t.exit_settings,
             c.raw_score, c.qualified_score, c.qualification_details,
             ta.source as alert_source
         FROM trades t
@@ -335,7 +335,7 @@ class TradeRepository(BaseRepository):
                 t.pnl_pct, t.pnl_dollars, t.exit_reason,
                 t.live, t.tags, t.manual, t.breakeven_triggered,
                 t.peak_pnl_pct, t.max_drawdown_pct, t.price_source,
-                t.quantity,
+                t.quantity, t.exit_settings,
                 c.raw_score, c.qualified_score, c.qualification_details,
                 ta.source as alert_source
             FROM trades t

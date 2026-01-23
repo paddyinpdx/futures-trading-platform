@@ -7,259 +7,97 @@ skinparam sequenceLifeLineBorderThickness 1
 skinparam responseMessageBelowArrow true
 skinparam maxMessageSize 200
 
-title Backtest Run Sequence Diagram\nTrade Alert Qualification & Trade Management
+title Backtest Sequence Diagram\n(Thin Wrapper - Replays Events Through Trading Engine)
 
-' Define participants in logical order
-participant "Frontend\n(Backtest.tsx)" as FE
-participant "BacktestRouter\n(routers/backtest.py)" as Router
-participant "BacktestService\n(services/backtesting/)" as BT
+' Define participants
+participant "Frontend" as FE
+participant "BacktestRouter" as Router
+participant "BacktestService" as BT
 database "PostgreSQL" as DB
-participant "HistoricalTimeContext\n(services/)" as HTC
-participant "AlertProcessingService\n(services/alert_processing.py)" as APS
-participant "TradeAlertQualifier\n(handlers/)" as TAQ
-participant "TradeRepository\n(repositories/)" as TradeRepo
-participant "ProfileConfigService\n(services/profile_config.py)" as PCS
+participant "TradingEngine" as TE
 
 ' ============================================================================
 ' PHASE 1: INITIALIZATION
 ' ============================================================================
 autonumber
-== Phase 1: Initialization ==
+== Phase 1: Setup ==
 
-FE -> Router: POST /backtest\n{date, profile_name, ...}
+FE -> Router: POST /backtest\n{date, profile_name}
 activate Router
 
-Router -> Router: _build_run_config()\nresolve profile settings
-Router -> DB: SELECT profile by name
-DB --> Router: profile config (position, qualification, management)
-
-Router -> Router: _validate_backtest_request()
-note right
-  **Validation (422 if fails)**
-  - date or date_range required
-  - profile must exist
-  - profile.position.ticker required
-  - at least one alert type enabled
-end note
-
-Router -> DB: INSERT backtest_runs\n(config_snapshot, dates, profile)
-DB --> Router: run_id
-
-Router -> Router: Build BacktestRunConfig\n(Pydantic model)
-
-Router -> BT: run_backtest(BacktestRunConfig, db, engine)
+Router -> DB: Get profile, create run record
+Router -> BT: run_backtest(config, db, engine)
 activate BT
 
 ' ============================================================================
-' PHASE 2: LOAD HISTORICAL CONTEXT
+' PHASE 2: LOAD DATA
 ' ============================================================================
-== Phase 2: Load Historical Context ==
+== Phase 2: Load Historical Data ==
 
-BT -> BT: Extract ticker from config\nticker = config.position.ticker
-note right
-  **Single Ticker**
-  All data uses position.ticker (e.g., MES1):
-  - Trade alerts
-  - Prices
-  - Levels
-  - Zones
-
-  Data availability checker backfills
-  from ThetaData if needed.
-end note
-
-BT -> HTC: load_historical_context(date, ticker)
-activate HTC
-HTC -> DB: SELECT prices WHERE date = X
-note right
-  **Price Data Volume**
-  ~4,680 prices per day
-  (every 5 seconds x 6.5 hours)
-end note
-HTC -> DB: SELECT levels WHERE date = X
-HTC -> DB: SELECT zones WHERE date = X
-HTC --> BT: HistoricalTimeContext\n{prices[], levels[], zones[]}
-deactivate HTC
-
-BT -> DB: SELECT trade_alerts WHERE ticker = trade_ticker\nAND date = backtest_date
-DB --> BT: trade_alerts[] (e.g., 3 alerts for the day)
-
-BT -> BT: _create_interleaved_timeline()\nmerge signals + prices chronologically
-note right
-  **Interleaved Timeline**
-  Total events: ~4,683 (3 alerts + 4,680 prices)
-
-  Example timeline:
-  06:30:00 price  $6050.00
-  06:30:05 price  $6050.25
-  ...
-  06:45:00 **ALERT** bullish conf=75
-  06:45:00 price  $6052.00
-  ...
-  07:02:00 **ALERT** bearish conf=80
-  ...
-  07:15:00 **ALERT** bullish conf=70
-  ...
-  13:00:00 price  $6100.00 (market close)
-end note
+BT -> DB: Load prices for date
+BT -> DB: Load alerts for date
+BT -> DB: Load levels, zones, conditions
+BT -> BT: Create TimeContext\n(historical data container)
 
 ' ============================================================================
-' PHASE 3: TIMELINE PROCESSING LOOP
+' PHASE 3: REPLAY EVENTS
 ' ============================================================================
-== Phase 3: Process Timeline Events ==
+== Phase 3: Replay Events ==
 
-note over BT
-  **Event Loop**
-  Processes all ~4,683 events in order.
-  Uses same services as live trading.
-end note
+BT -> BT: Create event stream\n(prices + alerts sorted by time)
 
-loop for each event in timeline (chronological order)
+loop for each event in stream
     alt event_type == "price"
-        ' =====================================================================
-        ' PRICE EVENT: Check exits
-        ' =====================================================================
-        BT -> TradeRepo: check_open_trades(ticker, price, historical_context)
-        activate TradeRepo
-
-        TradeRepo -> DB: SELECT open trades\nWHERE ticker = X AND backtest_run_id = run_id
-        DB --> TradeRepo: open_trades[]
-
-        alt open_trades is NOT empty
-            loop for each open trade
-                TradeRepo -> TradeRepo: check_exit_conditions()\nstop_loss, profit_target
-                TradeRepo -> TradeRepo: check_breakeven_trigger()
-                TradeRepo -> TradeRepo: check_trailing_stop()
-                TradeRepo -> TradeRepo: check_eod_risk()
-                TradeRepo -> TradeRepo: update peak_pnl, max_drawdown
-            end
-        end
-
-        loop for each exit decision
-            TradeRepo -> DB: UPDATE trades SET status='closed'
-        end
-
-        TradeRepo --> BT: closed_trades[]
-        deactivate TradeRepo
-
-    else event_type == "trade_alert"
-        ' =====================================================================
-        ' TRADE ALERT EVENT: Qualify and potentially open trade
-        ' =====================================================================
-        BT -> BT: Build alert_for_processing\nalert["ticker"] = trade_ticker
+        BT -> BT: time_context.current_time = timestamp
+        BT -> TE: check_open_trades(ticker, price, time_context)
         note right
-          **Key Ticker Injection**
-          Backtester sets alert.ticker to
-          trade_ticker (e.g., MES1) from
-          profile.position.ticker
+          Trading engine handles:
+          - Exit checks (stop/target)
+          - Breakeven, trailing
+          - EMA exit
+          - Settlement (auto at market close)
         end note
-
-        BT -> APS: process_trade_alert(alert, historical_context,\nbacktest_run_id)
-        activate APS
-
-        ' Store or reuse alert
-        alt existing_alert_id provided
-            APS -> APS: Use existing alert_id\n(reusing historical alert)
-        else new alert
-            APS -> DB: INSERT trade_alerts
-            DB --> APS: alert_id
-        end
-
-        ' =====================================================================
-        ' QUALIFICATION PIPELINE
-        ' =====================================================================
-        group Qualification Pipeline
-            APS -> TAQ: qualify(alert, raw_confidence, historical_context)
-            activate TAQ
-
-            TAQ -> TAQ: Apply level_context rules\nproximity to support/resistance
-            TAQ -> TAQ: Apply zone rules\nFVG/gap proximity
-            TAQ -> TAQ: Apply market_conditions\ntrend, volatility
-            TAQ -> TAQ: Apply opinion rules\nbias alignment
-            TAQ -> TAQ: Apply time_of_day rules\nmorning premium, late penalties
-            TAQ -> TAQ: Check hard_rejections\ncounter-trend, overextension
-
-            TAQ --> APS: TradeAlertQualificationResult\n{confidence, tags[], action, skip_reason}
-            deactivate TAQ
-        end
-
-        APS -> DB: INSERT trade_alert_qualifications
-
-        ' =====================================================================
-        ' EXECUTION DECISIONS
-        ' =====================================================================
-        group Execution Decisions
-            APS -> APS: Check trading_enabled
-            APS -> APS: Check market_hours
-            APS -> APS: Check min_confidence threshold
-            APS -> DB: SELECT COUNT open_trades\nWHERE backtest_run_id = run_id
-            APS -> APS: Check max_open_trades
-        end
-
-        alt any check fails
-            APS --> BT: {action: "skip", reason: "..."}
-        else all checks pass
-            APS --> BT: {action: "ready_to_trade", confidence, tags[]}
-        end
-        deactivate APS
-
-        ' =====================================================================
-        ' TRADE OPENING
-        ' =====================================================================
-        alt action == "ready_to_trade"
-            BT -> PCS: get_position_settings()
-            PCS --> BT: {ticker, quantity}
-            BT -> TradeRepo: create_trade()
-            TradeRepo -> DB: INSERT trades (status='open',\nopened_at=historical_context.current_time,\nbacktest_run_id=run_id)
-            BT --> BT: {action: "opened", trade: {...}}
-        else action == "skip"
-            BT --> BT: {action: "skip", reason: "..."}
-        end
-
-        BT -> BT: Record to trade_log[], qualification_results[]
+    else event_type == "alert"
+        BT -> BT: time_context.current_time = timestamp
+        BT -> TE: process_trade_alert(alert, time_context)
+        note right
+          Trading engine handles:
+          - Qualification
+          - Trade opening
+        end note
     end
 end
 
 ' ============================================================================
-' PHASE 4: FINALIZATION
+' PHASE 4: RESULTS
 ' ============================================================================
-== Phase 4: End of Day Settlement ==
+== Phase 4: Collect Results ==
 
-BT -> DB: SELECT open trades WHERE backtest_run_id = run_id
-DB --> BT: remaining_open[] (trades still open at EOD)
-
-alt remaining_open is NOT empty
-    BT -> BT: Force settlement at market close price
-    loop for each remaining trade
-        BT -> TradeRepo: close_trade(trade_id, "settlement")
-        TradeRepo -> DB: UPDATE trades SET status='closed'
-    end
-end
-
-BT -> BT: Calculate summary statistics\nwin_rate, total_pnl, trade_count
-
-BT --> Router: BacktestResult\n{trades, pnl, win_rate, daily_results}
+BT -> DB: Query closed trades for run_id
+BT -> BT: Calculate statistics
+BT --> Router: BacktestResult
 deactivate BT
 
-Router -> DB: UPDATE backtest_runs SET results, status='completed'
-Router --> FE: BacktestResultResponse
+Router -> DB: Update run status
+Router --> FE: Response
 deactivate Router
 
 ' ============================================================================
-' LEGEND & NOTES
+' LEGEND
 ' ============================================================================
 legend right
-  |= Color |= Meaning |
-  | <back:#E8F5E9>   </back> | Success path |
-  | <back:#FFEBEE>   </back> | Skip/rejection path |
+  **THIN WRAPPER PATTERN**
 
-  **Key Architectural Principles:**
-  1. Backtester orchestrates, services execute
-  2. Same AlertProcessingService as live trading
-  3. All trades tagged with backtest_run_id
-  4. Qualification always runs (creates records)
-  5. Execution decisions happen AFTER qualification
-  6. max_open_trades check filters by run_id
+  Backtester responsibilities:
+  1. Load historical data
+  2. Replay events chronologically
+  3. Collect results
+
+  Trading engine responsibilities:
+  - ALL trade logic
+  - Qualification
+  - Entry/exit decisions
+  - Settlement
 endlegend
 
 @enduml

@@ -228,7 +228,10 @@ class ExitCondition(BaseModel):
     """
 
     # Which ticker to monitor (can differ from trade ticker)
-    watch_ticker: str = Field(..., description="Ticker to monitor for this condition")
+    # Optional - if None, defaults to trade ticker during monitoring
+    watch_ticker: Optional[str] = Field(
+        None, description="Ticker to monitor for this condition (defaults to trade ticker)"
+    )
 
     # === Trigger Type (mutually exclusive - set ONE) ===
 

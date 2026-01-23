@@ -12,7 +12,7 @@ The backtester MUST NOT contain trade management logic. It is purely an
 orchestration layer that:
 
 1. LOADS historical data from the database (alerts, prices, levels, zones)
-2. CREATES a HistoricalTimeContext for historical lookups
+2. CREATES a TimeContext for historical lookups
 3. MERGES events (signals + prices) into a chronological timeline
 4. REPLAYS events by CALLING THE REAL SERVICES with simulation context
 5. COLLECTS results and statistics
@@ -35,19 +35,19 @@ CORRECT PATTERN:
 # For each signal in timeline:
 result = await alert_service.process_trade_alert(
     alert=signal_data,
-    historical_context=context,  # Authority for all timestamps
+    time_context=context,  # Authority for all timestamps
 )
 if result.action == "ready_to_trade":
-    await trade_manager.open_trade(..., historical_context=context)
+    await trade_manager.open_trade(..., time_context=context)
 
 # For each price update in timeline:
 monitoring_result = await monitoring_service.check_open_trades(
     ticker=ticker,
     current_price=price,
-    historical_context=context,  # Authority for all timestamps
+    time_context=context,  # Authority for all timestamps
 )
 for exit_decision in monitoring_result.exits:
-    await trade_manager.close_trade(..., historical_context=context)
+    await trade_manager.close_trade(..., time_context=context)
 ```
 
 All trades are persisted to the database. The services query the database
@@ -67,14 +67,13 @@ if TYPE_CHECKING:
     from schemas.backtest import BacktestRunConfig
 
 from context import load_time_context
-
-# Backward compatibility alias
-load_historical_context = load_time_context
 from utils.instruments import get_futures_multiplier, get_instrument_type
-from utils.logger import log_debug, log_error, log_info
+from utils.logger import log_debug, log_info
+from utils.transformers import transform_target_fields
 
 # Constants for backtest
 BACKTEST_ACCOUNT = "Backtest"
+
 
 # Track cancelled backtest run IDs for graceful cancellation
 _cancelled_runs: set[str] = set()
@@ -233,6 +232,11 @@ async def _get_closed_backtest_trades(
         trade["entry_time"] = trade["opened_at"].isoformat() if trade.get("opened_at") else None
         trade["exit_time"] = trade["closed_at"].isoformat() if trade.get("closed_at") else None
 
+        # Extract stop/target from exit_settings using shared transformer
+        target_fields = transform_target_fields(trade)
+        trade["price_stop_loss"] = target_fields.get("price_stop_loss")
+        trade["price_profit_target"] = target_fields.get("price_profit_target")
+
         trades.append(trade)
 
     return trades
@@ -256,42 +260,31 @@ def _extract_confidence_from_message(message: str) -> int | None:
     return None
 
 
-def _create_interleaved_timeline(signals: list, prices: list, tz) -> list:
+def _create_event_stream(prices: list[tuple], alerts: list[dict], tz) -> list[tuple]:
     """
-    Create a chronologically sorted timeline of signal and price events.
-
-    This ensures that signals and price updates are processed in the order
-    they actually occurred, which is critical for accurate backtesting.
+    Simple generator that yields events in chronological order.
 
     Args:
-        signals: List of signal dicts with 'timestamp' field
         prices: List of (timestamp, price) tuples
+        alerts: List of alert dicts with 'timestamp' field
         tz: Timezone for localization
 
     Returns:
         List of (timestamp, event_type, data) tuples sorted by timestamp
-        - event_type: 'trade_alert' or 'price'
-        - data: trade_alert dict or price float
     """
-    timeline = []
 
-    # Add trade alerts to timeline
-    for signal in signals:
-        ts = signal["timestamp"]
-        if ts.tzinfo is None:
-            ts = tz.localize(ts)
-        timeline.append((ts, "trade_alert", signal))
+    # Convert to unified format with timezone
+    def ensure_tz(ts):
+        return tz.localize(ts) if ts.tzinfo is None else ts
 
-    # Add prices to timeline
-    for ts, price in prices:
-        if ts.tzinfo is None:
-            ts = tz.localize(ts)
-        timeline.append((ts, "price", price))
+    price_events = [(ensure_tz(ts), "price", price) for ts, price in prices]
+    alert_events = [(ensure_tz(a["timestamp"]), "alert", a) for a in alerts]
 
-    # Sort by timestamp
-    timeline.sort(key=lambda x: x[0])
+    # Merge and sort by timestamp
+    all_events = price_events + alert_events
+    all_events.sort(key=lambda e: e[0])
 
-    return timeline
+    return all_events
 
 
 def deep_merge(base: dict, override: dict) -> dict:
@@ -529,6 +522,15 @@ async def run_date_range(
                 tag_stats[tag]["wins"] += 1
             tag_stats[tag]["total_pnl"] += trade["pnl_dollars"]
 
+    # Calculate total points (direction-aware)
+    def calc_points(t: dict) -> float:
+        entry = t.get("entry_price", 0) or 0
+        exit_price = t.get("exit_price", 0) or 0
+        diff = exit_price - entry
+        return -diff if t.get("direction") in ("short", "bearish") else diff
+
+    total_points = sum(calc_points(t) for t in all_trades)
+
     return {
         "date_range": {
             "start": dates_to_test[0].isoformat(),
@@ -544,6 +546,7 @@ async def run_date_range(
         "losses": len(losses),
         "win_rate": round(100 * len(wins) / len(all_trades)) if all_trades else 0,
         "total_pnl_dollars": round(total_pnl),
+        "total_points": round(total_points, 1),
         "avg_win_dollars": round(sum(t["pnl_dollars"] for t in wins) / len(wins)) if wins else 0,
         "avg_loss_dollars": round(sum(t["pnl_dollars"] for t in losses) / len(losses))
         if losses
@@ -776,22 +779,22 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
 
     # =======================================================================
     # LOAD SIMULATION CONTEXT
-    # Uses HistoricalTimeContext for time-aware historical data lookups.
+    # Uses TimeContext for time-aware historical data lookups.
     # All data (prices, levels, zones) comes from the same ticker (position.ticker).
     # The DA checker handles backfilling from ThetaData if data is missing.
     # =======================================================================
-    historical_context = await load_historical_context(
+    time_context = await load_time_context(
         db_pool,
         backtest_date,
         ticker=trade_ticker,
         tz=tz,
     )
 
-    if not historical_context.prices:
+    if not time_context.prices:
         return {"error": f"No price data for {trade_ticker} on {date_str}"}
 
     # Price timeline for interleaved processing
-    price_timeline = historical_context.prices  # List of (timestamp, price) tuples
+    price_timeline = time_context.prices  # List of (timestamp, price) tuples
 
     # =======================================================================
     # NOTE: Option pricing is now handled by TradeManager/TradeMonitoringService
@@ -819,20 +822,21 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
     # - If we process all signals first, trades hit max_open and signals are skipped
     # - But if prices are interleaved, EMA exits free up slots for new trades
     # =======================================================================
-    timeline = _create_interleaved_timeline(signals, price_timeline, tz)
-    log_debug(f"Created interleaved timeline with {len(timeline)} events")
+    event_stream = _create_event_stream(price_timeline, signals, tz)
+    log_debug(f"Created event stream with {len(event_stream)} events")
 
     # Track which signals have been processed (to avoid duplicate processing)
     processed_signal_ids = set()
 
     # =======================================================================
-    # PROCESS INTERLEAVED TIMELINE
-    # For each event (signal or price), process in chronological order
+    # PROCESS EVENT STREAM
+    # For each event (alert or price), process in chronological order.
+    # Trading engine handles all logic - backtester just replays events.
     # =======================================================================
     backtest_run_id = params.get("backtest_run_id")
     cancelled = False
 
-    for event_ts, event_type, event_data in timeline:
+    for event_ts, event_type, event_data in event_stream:
         # Check for cancellation at start of each iteration
         if backtest_run_id and is_cancelled(backtest_run_id):
             log_info(f"Backtest {backtest_run_id} cancelled by user")
@@ -852,14 +856,14 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
         # ===================================================================
         if event_type == "price":
             price = event_data
-            historical_context.current_time = ts_tz
+            time_context.current_time = ts_tz
 
             # Delegate ALL trade monitoring to TradeManager -> TradeMonitoringService
-            # This handles: stop/target, breakeven, trailing, EMA exit, EOD risk, settlement
+            # This handles: stop/target, breakeven, trailing, EMA exit, EOD close
             closed_trades = await trading_engine.check_open_trades(
                 trade_ticker,
                 price,
-                historical_context=historical_context,
+                time_context=time_context,
                 account_name=BACKTEST_ACCOUNT,
             )
 
@@ -897,9 +901,7 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
         signal_time = ts_tz
         direction = signal["direction"]
         price = (
-            float(signal["price"])
-            if signal["price"]
-            else historical_context.get_price_at(signal_time)
+            float(signal["price"]) if signal["price"] else time_context.get_price_at(signal_time)
         )
 
         if not price:
@@ -909,45 +911,39 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
             continue
 
         # ===================================================================
-        # PROCESS TRADE ALERT VIA TRADEMANAGER (per architectural principle)
-        # TradeManager handles ALL qualification logic internally. The backtester
-        # treats it as a black box and only acts on the returned decision.
+        # PROCESS TRADE ALERT VIA TRADING ENGINE (thin wrapper pattern)
+        # Just call trading_engine.process_trade_alert() - it handles both
+        # qualification AND trade opening in one call.
         # ===================================================================
-        historical_context.current_time = signal_time
+        time_context.current_time = signal_time
         alert_id = signal.get("id")
         raw_confidence = signal["confidence"] or 50
 
-        # Build alert dict for process_trade_alert
-        # Trade alerts come from the same ticker as position.ticker
-        # NOTE: instrument_type is NOT passed here - TradeManager derives it from ticker
-        alert_for_processing = {
+        # Build alert dict for trading engine
+        alert_data = {
             "ticker": trade_ticker,
             "direction": direction,
-            "price": price,
             "confidence": raw_confidence,
-            "timestamp": signal_time.isoformat(),
+            "price": price,
+            "source": signal.get("source", "backtest"),
+            "tv_alert_message": signal.get("tv_alert_message", ""),
         }
 
-        # Call TradeManager.process_trade_alert() - this handles:
-        # - Storing confidence records
-        # - Running full qualification pipeline (including market conditions)
-        # - Checking trading rules (market hours, max trades, min confidence)
-        process_result = await trading_engine.process_trade_alert(
-            alert=alert_for_processing,
-            historical_context=historical_context,
-            require_approval=False,
+        # Call trading engine - handles qualification + trade opening
+        result = await trading_engine.process_trade_alert(
+            alert=alert_data,
+            time_context=time_context,
             account_name=BACKTEST_ACCOUNT,
-            backtest_run_id=params.get("backtest_run_id"),
+            backtest_run_id=backtest_run_id,
             existing_alert_id=str(alert_id) if alert_id else None,
+            position_config=params.get("position_config"),
         )
 
-        # Extract qualification info from result
-        qualified_confidence = process_result.get("qualified_confidence", raw_confidence)
-        qualification_tags = process_result.get("qualification_tags", [])
-        qualification_info = process_result.get("qualification", {})
-        action = process_result.get("action", "skip")
-        reason = process_result.get("reason")
-        original_confidence = qualification_info.get("original_confidence", raw_confidence)
+        # Extract result info for logging
+        action = result.get("action", "skip")
+        reason = result.get("reason")
+        qualified_confidence = result.get("qualified_confidence", raw_confidence)
+        qualification_tags = result.get("qualification_tags", [])
 
         # Record qualification result for analysis
         qualification_results.append(
@@ -957,18 +953,17 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
                 "raw_confidence": raw_confidence,
                 "qualified_confidence": qualified_confidence,
                 "tags": qualification_tags,
-                "qualification_trace": qualification_info.get("qualification_trace"),
-                "levels": historical_context.get_levels_at(signal_time, trade_ticker),
+                "levels": time_context.get_levels_at(signal_time, trade_ticker),
             }
         )
 
-        # Handle skip actions (qualification hard rejections, min confidence, etc.)
-        if action == "skip":
+        # Handle skip/disqualified cases
+        if action in ("skip", "disabled"):
             skipped_alerts.append(
                 {
                     "time": signal_time.isoformat(),
                     "direction": direction,
-                    "original_confidence": original_confidence,
+                    "original_confidence": raw_confidence,
                     "qualified_confidence": qualified_confidence,
                     "reason": reason,
                     "tags": qualification_tags,
@@ -976,30 +971,22 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
             )
             trade_log.append(
                 f"{signal_time.strftime('%H:%M')} SKIP {direction.upper()} - {reason} "
-                f"(conf: {original_confidence} -> {qualified_confidence})"
+                f"(conf: {raw_confidence} -> {qualified_confidence})"
             )
             continue
 
-        # ===================================================================
-        # TRADE/PENDING CREATED BY TRADEMANAGER
-        # process_trade_alert handles everything: qualification, restrictions,
-        # and opening trades or creating pending orders. We just log the result.
-        # The backtester is DUMB - it only checks if a trade was created.
-        # ===================================================================
-        option_type = "call" if direction == "bullish" else "put"
-        trade_data = process_result.get("trade")
-
+        # Handle opened/pending trades
+        trade_data = result.get("trade")
         if trade_data:
-            # A trade was created (open or pending) - log based on trade status
+            option_type = "call" if direction == "bullish" else "put"
             status = trade_data.get("status", "open")
             if status == "pending":
                 limit_price = float(trade_data.get("limit_price", 0))
                 trade_log.append(
                     f"{signal_time.strftime('%H:%M')} PENDING {direction.upper()} @ ${limit_price:.2f} "
-                    f"(conf: {original_confidence} -> {qualified_confidence})"
+                    f"(conf: {raw_confidence} -> {qualified_confidence})"
                 )
             else:
-                # Handle both options (with strike) and futures (no strike)
                 strike = trade_data.get("strike")
                 entry_price = trade_data.get("entry_option_price") or trade_data.get(
                     "entry_price", 0
@@ -1008,77 +995,12 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
                 if strike:
                     trade_log.append(
                         f"{signal_time.strftime('%H:%M')} OPEN {option_type.upper()} {strike} @ ${entry_price:.2f} "
-                        f"(conf: {original_confidence} -> {qualified_confidence}, tags: {qualification_tags})"
+                        f"(conf: {raw_confidence} -> {qualified_confidence}, tags: {qualification_tags})"
                     )
                 else:
-                    # Futures - no strike, just direction and entry price
                     trade_log.append(
                         f"{signal_time.strftime('%H:%M')} OPEN {direction.upper()} @ ${entry_price:.2f} "
-                        f"(conf: {original_confidence} -> {qualified_confidence}, tags: {qualification_tags})"
-                    )
-        else:
-            # No trade created but not a skip - log for debugging
-            log_error(f"No trade created but action was not skip: {action}")
-            trade_log.append(
-                f"{signal_time.strftime('%H:%M')} NO_TRADE {direction.upper()} - action: {action}"
-            )
-
-    # =======================================================================
-    # FORCE SETTLEMENT: Close any remaining open trades at market close
-    # This handles the case where no price events occurred at/after market close
-    # EXCEPTION: If backtesting TODAY during market hours, leave trades open
-    # so they can be managed as live positions going forward
-    # =======================================================================
-    remaining_open = await trading_engine.get_open_trades(
-        ticker=trade_ticker, account_name=BACKTEST_ACCOUNT
-    )
-    if remaining_open:
-        # Check if we're backtesting today and market is still open
-        now = datetime.now(tz)
-        is_today = backtest_date == now.date()
-        market_still_open = now.time() < trading_engine.market_close
-
-        if is_today and market_still_open:
-            # Don't force settlement - leave trades open for live management
-            log_info(
-                f"Backtesting today during market hours - leaving {len(remaining_open)} "
-                f"trades open for live management"
-            )
-        else:
-            # Normal settlement logic for historical backtests or after market close
-            settlement_time = tz.localize(
-                datetime.combine(backtest_date, trading_engine.market_close)
-            )
-            historical_context.current_time = settlement_time
-
-            # Get last price from the timeline (or use 0 if none)
-            last_price = price_timeline[-1][1] if price_timeline else 0
-
-            log_info(
-                f"Forcing settlement of {len(remaining_open)} open trades at market close "
-                f"(price={last_price})"
-            )
-
-            # Call check_open_trades - monitoring service will detect settlement time
-            settled_trades = await trading_engine.check_open_trades(
-                trade_ticker,
-                last_price,
-                historical_context=historical_context,
-                account_name=BACKTEST_ACCOUNT,
-            )
-
-            for trade in settled_trades:
-                pnl_pct = float(trade.get("pnl_pct") or 0)
-                opt_type = trade.get("option_type")
-                strike = trade.get("strike")
-                if opt_type and strike:
-                    trade_log.append(
-                        f"{settlement_time.strftime('%H:%M')} SETTLE {opt_type.upper()} {strike} ({pnl_pct:+.0f}%)"
-                    )
-                else:
-                    direction = trade.get("direction", "").upper()
-                    trade_log.append(
-                        f"{settlement_time.strftime('%H:%M')} SETTLE {direction} ({pnl_pct:+.0f}%)"
+                        f"(conf: {raw_confidence} -> {qualified_confidence}, tags: {qualification_tags})"
                     )
 
     # =======================================================================
@@ -1155,6 +1077,15 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
         source = sig.get("source", "unknown")
         alerts_by_source[source] = alerts_by_source.get(source, 0) + 1
 
+    # Calculate total points (direction-aware)
+    def calc_points(t: dict) -> float:
+        entry = t.get("entry_price", 0) or 0
+        exit = t.get("exit_price", 0) or 0
+        diff = exit - entry
+        return -diff if t.get("direction") in ("short", "bearish") else diff
+
+    total_points = sum(calc_points(t) for t in closed_trades)
+
     return {
         "date": date_str,
         "params": {
@@ -1175,6 +1106,7 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
         "losses": len(losses),
         "win_rate": round(100 * len(wins) / len(closed_trades)),
         "total_pnl_dollars": round(total_pnl),
+        "total_points": round(total_points, 1),
         "avg_win_dollars": round(sum(t["pnl_dollars"] for t in wins) / len(wins)) if wins else 0,
         "avg_loss_dollars": round(sum(t["pnl_dollars"] for t in losses) / len(losses))
         if losses

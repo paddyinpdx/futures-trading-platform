@@ -18,9 +18,6 @@ from typing import TYPE_CHECKING, List, Optional
 if TYPE_CHECKING:
     from context import TimeContext
 
-    # Backward compatibility alias
-    HistoricalTimeContext = TimeContext
-
 
 # =============================================================================
 # Price Events
@@ -45,8 +42,8 @@ class PriceUpdatedEvent:
     price: float
     timestamp: datetime
     source: Optional[str] = None
-    # For backtesting: provides historical data lookups at simulated time
-    historical_context: Optional["HistoricalTimeContext"] = None
+    # For backtesting: provides time-aware data lookups at simulated time
+    time_context: Optional["TimeContext"] = None
     # Account filter for trade monitoring (e.g., "Backtest" for backtesting)
     account_name: Optional[str] = None
 
@@ -71,7 +68,7 @@ class TradePendingEvent:
 
     trade: dict  # Full trade data
     timestamp: datetime
-    historical_context: Optional["HistoricalTimeContext"] = None
+    time_context: Optional["TimeContext"] = None
 
 
 @dataclass
@@ -89,7 +86,7 @@ class TradeTriggeredEvent:
 
     trade: dict  # Full trade data
     timestamp: datetime
-    historical_context: Optional["HistoricalTimeContext"] = None
+    time_context: Optional["TimeContext"] = None
 
 
 @dataclass
@@ -109,7 +106,7 @@ class TradeOpenedEvent:
 
     trade: dict  # Full trade data
     timestamp: datetime
-    historical_context: Optional["HistoricalTimeContext"] = None
+    time_context: Optional["TimeContext"] = None
 
 
 @dataclass
@@ -130,7 +127,7 @@ class TradeClosedEvent:
     trade: dict  # Full trade data including exit info
     exit_reason: str  # "stop_loss", "profit_target", "manual", "eod", etc.
     timestamp: datetime
-    historical_context: Optional["HistoricalTimeContext"] = None
+    time_context: Optional["TimeContext"] = None
 
 
 @dataclass
@@ -193,9 +190,10 @@ class TradeAlertQualifiedEvent:
     Trade alert qualified - alert passed qualification, may open trade.
 
     Publishers:
-        - handlers/alerts.py (after qualification)
+        - AlertQualifierSubscriber (after qualification)
 
     Subscribers:
+        - TradeOpeningSubscriber (opens trade)
         - WebSocket broadcast (alert list update)
     """
 
@@ -209,6 +207,7 @@ class TradeAlertQualifiedEvent:
     price: Optional[float]
     icons: str
     timestamp: datetime
+    confidence_id: Optional[str] = None  # UUID of stored qualification record
     qualification_details: Optional[dict] = None
     qualification_tags: Optional[List[str]] = None
     # If a trade was opened as a result

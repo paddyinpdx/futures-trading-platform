@@ -26,7 +26,7 @@ def load_config() -> dict:
                 log_info(f"Loaded config from {path}")
                 return config
     log_warning("No config file found, using defaults")
-    return {"trading": {"enabled": False}}
+    return {"trading": {}}
 
 
 class AccountConfig:

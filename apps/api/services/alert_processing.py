@@ -26,7 +26,7 @@ import pytz
 from context import TimeContext
 
 # Backward compatibility alias
-HistoricalTimeContext = TimeContext
+TimeContext = TimeContext
 from services.trading._qualification import (
     TradeAlertQualifier,
     TradeAlertQualificationResult,
@@ -156,8 +156,8 @@ class TradeAlertProcessingService:
         return self._now().time()
 
     def is_trading_enabled(self) -> bool:
-        """Check if trading is enabled."""
-        return self.config.get("enabled", False)
+        """Trading is always enabled (config option removed)."""
+        return True
 
     def is_market_hours(self, check_time: time = None) -> bool:
         """Check if within market hours."""
@@ -172,7 +172,7 @@ class TradeAlertProcessingService:
     async def process_trade_alert(
         self,
         alert: dict,
-        historical_context: HistoricalTimeContext = None,
+        time_context: TimeContext,
         require_approval: bool = False,
         existing_alert_id: str = None,
     ) -> TradeAlertProcessingResult:
@@ -181,9 +181,9 @@ class TradeAlertProcessingService:
 
         Args:
             alert: Alert data dictionary
-            historical_context: HistoricalTimeContext for backtesting/simulation.
-                               When provided, context.current_time is the authority
-                               for all time-dependent operations.
+            time_context: TimeContext for time-aware operations (required).
+                          context.current_time is the authority for all
+                          time-dependent operations.
             require_approval: If True, always return requires_confirmation
             existing_alert_id: If provided, use this alert ID instead of storing a new alert.
                               Used for backtesting with historical alerts already in DB.
@@ -192,7 +192,7 @@ class TradeAlertProcessingService:
             TradeAlertProcessingResult with action and metadata
         """
         # Extract timestamp from historical context if provided
-        simulation_timestamp = historical_context.current_time if historical_context else None
+        simulation_timestamp = time_context.current_time if time_context else None
 
         # Store the alert (or use existing ID for backtesting)
         if existing_alert_id:
@@ -229,9 +229,7 @@ class TradeAlertProcessingService:
         qualification_result = None
 
         if raw_confidence > 0:
-            qualification_result = await self._qualify_alert(
-                alert, raw_confidence, historical_context
-            )
+            qualification_result = await self._qualify_alert(alert, raw_confidence, time_context)
 
             # Store confidence record (ALWAYS, regardless of execution decisions)
             confidence_id = await self.alert_repo.store_confidence(
@@ -249,21 +247,6 @@ class TradeAlertProcessingService:
         # EXECUTION DECISIONS: Determine whether to act on the qualified alert
         # These checks happen AFTER qualification so we always have a record
         # =======================================================================
-
-        # Check trading enabled
-        if not self.is_trading_enabled():
-            skip_reason = "trading_disabled"
-            if confidence_id:
-                await self.alert_repo.set_trade_skip_reason(alert_id, skip_reason)
-            return TradeAlertProcessingResult(
-                action="skip",
-                alert_id=alert_id,
-                confidence_id=confidence_id,
-                reason=skip_reason,
-                qualified_confidence=qualified_confidence,
-                qualification_tags=qualification_tags,
-                qualification_result=qualification_result,
-            )
 
         # Check market hours (ticker-aware: futures have extended hours)
         ticker = alert.get("ticker", "")
@@ -337,7 +320,9 @@ class TradeAlertProcessingService:
                 )
 
         # Check max open trades (skip in backtest mode - backtester manages its own trade count)
-        if not historical_context:
+        # Live mode: time_context.current_time is None, check max trades
+        # Backtest mode: time_context.current_time is set, skip check
+        if time_context.current_time is None:
             open_trades = await self.trade_repo.get_open_trades_by_ticker(None, True)
             max_trades = self.config.get("max_open_trades", 1)
             if len(open_trades) >= max_trades:
@@ -429,17 +414,17 @@ class TradeAlertProcessingService:
         self,
         alert: dict,
         raw_confidence: int,
-        historical_context: HistoricalTimeContext = None,
+        time_context: TimeContext = None,
     ) -> TradeAlertQualificationResult:
         """Run alert through qualification pipeline."""
         ticker = alert.get("ticker", "SPX")
         current_price = float(alert.get("price", 0))
 
-        # Get context data - use historical_context if provided (backtesting/simulation)
-        if historical_context:
-            levels = historical_context.get_levels(ticker)
-            fvg_zones = historical_context.get_active_zones(ticker)
-            market_conditions = historical_context.get_market_conditions(ticker)
+        # Get context data - use time_context if provided (backtesting/simulation)
+        if time_context:
+            levels = time_context.get_levels(ticker)
+            fvg_zones = time_context.get_active_zones(ticker)
+            market_conditions = time_context.get_market_conditions(ticker)
         else:
             # Live mode - query database
             levels = await get_latest_levels_async(self.db, ticker)

@@ -81,7 +81,7 @@ class EventBus:
         Extract timestamp from event for database persistence.
 
         Priority:
-        1. historical_context.current_time (backtest mode - simulated time)
+        1. time_context.current_time (backtest mode - simulated time)
         2. event.timestamp (event's logical time)
         3. None (let database use NOW())
 
@@ -89,8 +89,8 @@ class EventBus:
         making event flow identical to live trading except for the time values.
         """
         # Check for historical context (backtest mode)
-        if hasattr(event, "historical_context") and event.historical_context is not None:
-            ctx = event.historical_context
+        if hasattr(event, "time_context") and event.time_context is not None:
+            ctx = event.time_context
             if hasattr(ctx, "current_time") and ctx.current_time is not None:
                 return ctx.current_time
 

@@ -139,16 +139,6 @@ class PendingTradeResponse(BaseModel):
     message: Optional[str] = None
 
 
-class FromAlertTradeResponse(BaseModel):
-    """Response when a trade is opened from an existing alert."""
-
-    status: str
-    trade_id: str
-    alert_id: str
-    direction: str
-    entry_price: float
-
-
 class ManualTradeOpenedResponse(BaseModel):
     """Response when a manual trade is opened (market order)."""
 

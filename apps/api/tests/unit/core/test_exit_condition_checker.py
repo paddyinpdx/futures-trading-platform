@@ -19,6 +19,8 @@ from services.trading._exit_rules import (
     is_condition_met,
     check_condition_based_exits,
     resolve_entry_relative_conditions,
+    check_stop_loss,
+    check_take_profit,
 )
 from schemas.trading_profiles import ExitCondition, ExitSettings
 
@@ -674,6 +676,258 @@ class TestResolveEntryRelativeConditions:
 
         assert resolved.take_profit.static_price == 6025.0
         assert resolved.stop_loss.static_price == 5990.0
+
+    def test_short_direction_stop_loss(self):
+        """For SHORT, stop loss at -10 points means 10 ABOVE entry (price going up is loss)."""
+        exit_settings = ExitSettings(
+            stop_loss=ExitCondition(
+                watch_ticker="SPX",
+                points_from_entry=-10.0,  # 10 points of loss
+                zone_above=2.0,
+                zone_below=2.0,
+            ),
+        )
+
+        resolved = resolve_entry_relative_conditions(
+            exit_settings=exit_settings,
+            entry_price=6000.0,
+            trade_ticker="SPX",
+            direction="short",
+        )
+
+        # For SHORT: -10 points loss = stop 10 ABOVE entry = 6010
+        assert resolved.stop_loss.static_price == 6010.0
+        assert resolved.stop_loss.points_from_entry is None
+
+    def test_short_direction_take_profit(self):
+        """For SHORT, take profit at +20 points means 20 BELOW entry (price going down is profit)."""
+        exit_settings = ExitSettings(
+            take_profit=ExitCondition(
+                watch_ticker="SPX",
+                points_from_entry=20.0,  # 20 points of profit
+                zone_above=5.0,
+                zone_below=5.0,
+            ),
+        )
+
+        resolved = resolve_entry_relative_conditions(
+            exit_settings=exit_settings,
+            entry_price=6000.0,
+            trade_ticker="SPX",
+            direction="short",
+        )
+
+        # For SHORT: +20 points profit = target 20 BELOW entry = 5980
+        assert resolved.take_profit.static_price == 5980.0
+        assert resolved.take_profit.points_from_entry is None
+
+    def test_short_direction_both_conditions(self):
+        """Both stop and take profit should be inverted for SHORT direction."""
+        exit_settings = ExitSettings(
+            take_profit=ExitCondition(
+                watch_ticker="SPX",
+                points_from_entry=20.0,
+                zone_above=5.0,
+                zone_below=5.0,
+            ),
+            stop_loss=ExitCondition(
+                watch_ticker="SPX",
+                points_from_entry=-10.0,
+                zone_above=2.0,
+                zone_below=2.0,
+            ),
+        )
+
+        resolved = resolve_entry_relative_conditions(
+            exit_settings=exit_settings,
+            entry_price=6000.0,
+            trade_ticker="SPX",
+            direction="bearish",  # Test alternative name
+        )
+
+        # For SHORT/BEARISH:
+        # Take profit +20 points = 20 BELOW entry = 5980
+        # Stop loss -10 points = 10 ABOVE entry = 6010
+        assert resolved.take_profit.static_price == 5980.0
+        assert resolved.stop_loss.static_price == 6010.0
+
+    def test_long_direction_explicit(self):
+        """Long direction should work the same as before (positive means above)."""
+        exit_settings = ExitSettings(
+            take_profit=ExitCondition(
+                watch_ticker="SPX",
+                points_from_entry=20.0,
+                zone_above=5.0,
+                zone_below=5.0,
+            ),
+            stop_loss=ExitCondition(
+                watch_ticker="SPX",
+                points_from_entry=-10.0,
+                zone_above=2.0,
+                zone_below=2.0,
+            ),
+        )
+
+        resolved = resolve_entry_relative_conditions(
+            exit_settings=exit_settings,
+            entry_price=6000.0,
+            trade_ticker="SPX",
+            direction="long",
+        )
+
+        # For LONG: standard behavior
+        # Take profit +20 points = 20 ABOVE entry = 6020
+        # Stop loss -10 points = 10 BELOW entry = 5990
+        assert resolved.take_profit.static_price == 6020.0
+        assert resolved.stop_loss.static_price == 5990.0
+
+
+# =============================================================================
+# Tests for check_stop_loss and check_take_profit with direction
+# =============================================================================
+
+
+class TestCheckStopLossDirection:
+    """Test stop loss checks with direction-aware points_from_entry."""
+
+    def test_long_stop_loss_triggered(self):
+        """Long stop loss triggers when price falls below stop level."""
+        condition = ExitCondition(
+            watch_ticker="SPX",
+            points_from_entry=-10.0,  # 10 points below entry
+            zone_above=0.0,
+            zone_below=0.0,
+        )
+
+        # Entry at 6000, stop at 5990 (10 below), current price at 5985 (below stop)
+        result = check_stop_loss(
+            condition, current_price=5985.0, entry_price=6000.0, direction="long"
+        )
+        assert result == "stop_loss"
+
+    def test_long_stop_loss_not_triggered(self):
+        """Long stop loss should NOT trigger when price is above stop level."""
+        condition = ExitCondition(
+            watch_ticker="SPX",
+            points_from_entry=-10.0,
+            zone_above=0.0,
+            zone_below=0.0,
+        )
+
+        # Entry at 6000, stop at 5990, current price at 5995 (above stop)
+        result = check_stop_loss(
+            condition, current_price=5995.0, entry_price=6000.0, direction="long"
+        )
+        assert result is None
+
+    def test_short_stop_loss_triggered(self):
+        """Short stop loss triggers when price rises above stop level."""
+        condition = ExitCondition(
+            watch_ticker="SPX",
+            points_from_entry=-10.0,  # 10 points of loss (above entry for short)
+            zone_above=0.0,
+            zone_below=0.0,
+        )
+
+        # Entry at 6000, stop at 6010 (10 ABOVE for short), current price at 6015 (above stop)
+        result = check_stop_loss(
+            condition, current_price=6015.0, entry_price=6000.0, direction="short"
+        )
+        assert result == "stop_loss"
+
+    def test_short_stop_loss_not_triggered(self):
+        """Short stop loss should NOT trigger when price is below stop level."""
+        condition = ExitCondition(
+            watch_ticker="SPX",
+            points_from_entry=-10.0,
+            zone_above=0.0,
+            zone_below=0.0,
+        )
+
+        # Entry at 6000, stop at 6010 (for short), current price at 6005 (below stop)
+        result = check_stop_loss(
+            condition, current_price=6005.0, entry_price=6000.0, direction="short"
+        )
+        assert result is None
+
+    def test_short_stop_loss_with_bearish_direction(self):
+        """Bearish direction should work same as short."""
+        condition = ExitCondition(
+            watch_ticker="SPX",
+            points_from_entry=-10.0,
+            zone_above=0.0,
+            zone_below=0.0,
+        )
+
+        # Entry at 6000, stop at 6010 (for short/bearish)
+        result = check_stop_loss(
+            condition, current_price=6015.0, entry_price=6000.0, direction="bearish"
+        )
+        assert result == "stop_loss"
+
+
+class TestCheckTakeProfitDirection:
+    """Test take profit checks with direction-aware points_from_entry."""
+
+    def test_long_take_profit_triggered(self):
+        """Long take profit triggers when price rises above target."""
+        condition = ExitCondition(
+            watch_ticker="SPX",
+            points_from_entry=20.0,  # 20 points above entry
+            zone_above=0.0,
+            zone_below=0.0,
+        )
+
+        # Entry at 6000, target at 6020, current price at 6025 (above target)
+        result = check_take_profit(
+            condition, current_price=6025.0, entry_price=6000.0, direction="long"
+        )
+        assert result == "take_profit"
+
+    def test_long_take_profit_not_triggered(self):
+        """Long take profit should NOT trigger when price is below target."""
+        condition = ExitCondition(
+            watch_ticker="SPX",
+            points_from_entry=20.0,
+            zone_above=0.0,
+            zone_below=0.0,
+        )
+
+        # Entry at 6000, target at 6020, current price at 6015 (below target)
+        result = check_take_profit(
+            condition, current_price=6015.0, entry_price=6000.0, direction="long"
+        )
+        assert result is None
+
+    def test_short_take_profit_triggered(self):
+        """Short take profit triggers when price falls below target."""
+        condition = ExitCondition(
+            watch_ticker="SPX",
+            points_from_entry=20.0,  # 20 points of profit (below entry for short)
+            zone_above=0.0,
+            zone_below=0.0,
+        )
+
+        # Entry at 6000, target at 5980 (20 BELOW for short), current price at 5975 (below target)
+        result = check_take_profit(
+            condition, current_price=5975.0, entry_price=6000.0, direction="short"
+        )
+        assert result == "take_profit"
+
+    def test_short_take_profit_not_triggered(self):
+        """Short take profit should NOT trigger when price is above target."""
+        condition = ExitCondition(
+            watch_ticker="SPX",
+            points_from_entry=20.0,
+            zone_above=0.0,
+            zone_below=0.0,
+        )
+
+        # Entry at 6000, target at 5980 (for short), current price at 5985 (above target)
+        result = check_take_profit(
+            condition, current_price=5985.0, entry_price=6000.0, direction="short"
+        )
+        assert result is None
 
 
 # =============================================================================

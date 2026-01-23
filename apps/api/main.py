@@ -411,7 +411,7 @@ async def startup_event():
     # TTS-related schedulers (skip if TTS is disabled)
     if kokoro_tts:
         # Trade monitoring is now event-driven (triggered by PRICE alerts in alert handler)
-        # Time-based events (settlement, EOD risk) are handled by TradeMonitoringService
+        # Time-based events (EOD close) are handled by TradeMonitoringService
         asyncio.create_task(announcement_scheduler(voice_config, _get_kokoro_tts))
 
     log_debug("startup_event complete")

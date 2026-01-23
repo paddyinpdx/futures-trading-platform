@@ -101,17 +101,6 @@ class TestAlertToTradeFlow:
         alert_ids = [a["id"] for a in data["items"]]
         assert test_alert in alert_ids
 
-    @pytest.mark.asyncio
-    async def test_trade_from_alert(self, client, test_alert):
-        """POST trades/from-alert/{id} with a real alert."""
-        response = await client.post(f"trades/from-alert/{test_alert}")
-
-        # May succeed (200), or fail (503) if price/options provider unavailable
-        assert response.status_code in [200, 503]
-        data = response.json()
-        # May succeed or return error (depends on market hours, price, etc.)
-        assert isinstance(data, dict)
-
 
 class TestMultipleTradesLifecycle:
     """Tests for managing multiple trades."""

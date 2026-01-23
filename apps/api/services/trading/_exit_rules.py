@@ -91,16 +91,25 @@ def check_stop_loss(
         "stop_loss" if triggered, None otherwise
     """
     if condition is None:
+        log_debug("check_stop_loss: condition is None")
         return None
 
-    # Resolve target price
-    target = _resolve_condition_price(condition, entry_price)
+    # Resolve target price (direction-aware for relative conditions)
+    target = _resolve_condition_price(condition, entry_price, direction)
     if target is None:
+        log_debug("check_stop_loss: target is None after resolve")
         return None
 
     # Apply zones (tolerance around target)
     zone_high = target + (condition.zone_above or 0)
     zone_low = target - (condition.zone_below or 0)
+
+    from utils.logger import log_info
+
+    log_info(
+        f"DEBUG check_stop_loss: price={current_price}, target={target}, "
+        f"zone_low={zone_low}, zone_high={zone_high}, dir={direction}"
+    )
 
     # Direction-aware check
     # Long: stop when price falls to/below target
@@ -138,8 +147,8 @@ def check_take_profit(
     if condition is None:
         return None
 
-    # Resolve target price
-    target = _resolve_condition_price(condition, entry_price)
+    # Resolve target price (direction-aware for relative conditions)
+    target = _resolve_condition_price(condition, entry_price, direction)
     if target is None:
         return None
 
@@ -272,7 +281,11 @@ def check_ema_exit_simple(
     return None
 
 
-def _resolve_condition_price(condition: ExitCondition, entry_price: float) -> Optional[float]:
+def _resolve_condition_price(
+    condition: ExitCondition,
+    entry_price: float,
+    direction: str = "long",
+) -> Optional[float]:
     """
     Resolve an ExitCondition to a concrete price.
 
@@ -282,6 +295,7 @@ def _resolve_condition_price(condition: ExitCondition, entry_price: float) -> Op
     Args:
         condition: The exit condition
         entry_price: Trade entry price for relative calculations
+        direction: Trade direction for relative calculations ("long"/"bullish" or "short"/"bearish")
 
     Returns:
         Resolved price or None if cannot be resolved synchronously
@@ -289,11 +303,21 @@ def _resolve_condition_price(condition: ExitCondition, entry_price: float) -> Op
     if condition.static_price is not None:
         return condition.static_price
 
+    # Direction matters for relative conditions:
+    # For SHORT, price going UP is a loss, so we negate the offset
+    is_short = direction in ("short", "bearish")
+
     if condition.points_from_entry is not None:
-        return entry_price + condition.points_from_entry
+        points = condition.points_from_entry
+        if is_short:
+            points = -points
+        return entry_price + points
 
     if condition.pct_from_entry is not None:
-        return entry_price * (1 + condition.pct_from_entry / 100)
+        pct = condition.pct_from_entry
+        if is_short:
+            pct = -pct
+        return entry_price * (1 + pct / 100)
 
     # Level-based or zone-based conditions need async resolution
     if condition.level_name is not None:
@@ -560,6 +584,7 @@ async def is_condition_met(
     repos: "Repositories",
     is_candle_close: bool = False,
     as_of_time: Optional[datetime] = None,
+    direction: str = "long",
 ) -> bool:
     """
     Check if an exit condition is currently met.
@@ -571,6 +596,7 @@ async def is_condition_met(
         repos: Repository container for database access
         is_candle_close: True if this is a candle close event
         as_of_time: For backtesting - evaluate as of this time
+        direction: Trade direction for relative calculations ("long"/"bullish" or "short"/"bearish")
 
     Returns:
         True if condition is met, False otherwise
@@ -652,7 +678,11 @@ async def is_condition_met(
         level = condition.static_price
 
     elif condition.points_from_entry is not None:
-        level = entry_price + condition.points_from_entry
+        # Direction matters: for SHORT, price going UP is a loss, so negate the offset
+        points = condition.points_from_entry
+        if direction in ("short", "bearish"):
+            points = -points
+        level = entry_price + points
 
     else:
         # No trigger configured
@@ -673,6 +703,7 @@ async def check_condition_based_exits(
     breakeven_triggered: bool = False,
     is_candle_close: bool = False,
     as_of_time: Optional[datetime] = None,
+    direction: str = "long",
 ) -> ExitConditionResult:
     """
     Check all condition-based exit rules and return result.
@@ -690,6 +721,7 @@ async def check_condition_based_exits(
         breakeven_triggered: Whether breakeven has already been triggered
         is_candle_close: True if this is a candle close event
         as_of_time: For backtesting
+        direction: Trade direction for relative calculations ("long"/"bullish" or "short"/"bearish")
 
     Returns:
         ExitConditionResult with triggered status and reason
@@ -703,6 +735,7 @@ async def check_condition_based_exits(
             repos,
             is_candle_close,
             as_of_time,
+            direction,
         ):
             tp = exit_settings.take_profit
             details = _describe_condition(tp, "take profit")
@@ -721,6 +754,7 @@ async def check_condition_based_exits(
             repos,
             is_candle_close,
             as_of_time,
+            direction,
         ):
             sl = exit_settings.stop_loss
             details = _describe_condition(sl, "stop loss")
@@ -780,6 +814,7 @@ async def is_condition_invalidated(
     entry_price: float,
     trade_ticker: str,
     repos: "Repositories",
+    direction: str = "long",
 ) -> bool:
     """
     Check if a condition should be invalidated because entry price is too close to target.
@@ -795,6 +830,7 @@ async def is_condition_invalidated(
         entry_price: The trade's entry price
         trade_ticker: The ticker being traded
         repos: Repository container for database access
+        direction: Trade direction for relative calculations ("long"/"bullish" or "short"/"bearish")
 
     Returns:
         True if condition should be SKIPPED (invalidated), False if it should apply
@@ -822,7 +858,11 @@ async def is_condition_invalidated(
         target_level = condition.static_price
 
     elif condition.points_from_entry is not None:
-        target_level = entry_price + condition.points_from_entry
+        # Direction matters: for SHORT, price going UP is a loss, so negate the offset
+        points = condition.points_from_entry
+        if direction in ("short", "bearish"):
+            points = -points
+        target_level = entry_price + points
 
     else:
         # Zone-based or market condition triggers don't have invalidation zones
@@ -853,6 +893,7 @@ async def filter_invalidated_conditions(
     entry_price: float,
     trade_ticker: str,
     repos: "Repositories",
+    direction: str = "long",
 ) -> ExitSettings:
     """
     Filter out exit conditions that are invalidated due to entry price proximity.
@@ -865,6 +906,7 @@ async def filter_invalidated_conditions(
         entry_price: The trade's entry price
         trade_ticker: The ticker being traded
         repos: Repository container for database access
+        direction: Trade direction for relative calculations ("long"/"bullish" or "short"/"bearish")
 
     Returns:
         New ExitSettings with invalidated conditions set to None
@@ -877,7 +919,9 @@ async def filter_invalidated_conditions(
     for field in ["take_profit", "stop_loss"]:
         condition = getattr(filtered, field)
         if condition:
-            if await is_condition_invalidated(condition, entry_price, trade_ticker, repos):
+            if await is_condition_invalidated(
+                condition, entry_price, trade_ticker, repos, direction
+            ):
                 setattr(filtered, field, None)
                 log_debug(f"Filtered out {field} due to invalidation zone")
 
@@ -888,6 +932,7 @@ def resolve_entry_relative_conditions(
     exit_settings: ExitSettings,
     entry_price: float,
     trade_ticker: str,
+    direction: str = "long",
 ) -> ExitSettings:
     """
     Resolve points_from_entry conditions to static prices at trade entry.
@@ -899,6 +944,7 @@ def resolve_entry_relative_conditions(
         exit_settings: The exit configuration
         entry_price: The trade's entry price
         trade_ticker: The ticker being traded
+        direction: Trade direction for relative calculations ("long"/"bullish" or "short"/"bearish")
 
     Returns:
         New ExitSettings with resolved static prices
@@ -907,12 +953,16 @@ def resolve_entry_relative_conditions(
 
     resolved = copy.deepcopy(exit_settings)
 
+    # Direction matters: for SHORT, price going UP is a loss, so negate the offset
+    is_short = direction in ("short", "bearish")
+
     for field in ["take_profit", "stop_loss"]:
         condition = getattr(resolved, field)
         if condition and condition.points_from_entry is not None:
             # Convert to static price
             original_points = condition.points_from_entry
-            resolved_price = entry_price + original_points
+            points = -original_points if is_short else original_points
+            resolved_price = entry_price + points
             condition.static_price = resolved_price
             condition.points_from_entry = None
             log_debug(f"Resolved {field}: {original_points} pts -> {resolved_price}")

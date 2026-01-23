@@ -103,7 +103,7 @@ class PriceUpdatedSubscriber:
 
     async def handle(self, event: PriceUpdatedEvent) -> None:
         """Broadcast to WebSocket clients (skip during backtest)."""
-        if event.historical_context is not None:
+        if event.time_context is not None:
             return
 
         if should_suppress_broadcast():
@@ -140,7 +140,7 @@ class TradeMonitoringSubscriber:
         if not trading_engine:
             return
 
-        is_backtest = event.historical_context is not None
+        is_backtest = event.time_context is not None
 
         # Only check during market hours for this ticker (skip check for backtests)
         if not is_backtest and not is_market_hours_for_ticker(event.ticker):
@@ -160,7 +160,7 @@ class TradeMonitoringSubscriber:
             closed = await trading_engine.check_open_trades(
                 event.ticker,
                 event.price,
-                historical_context=event.historical_context,
+                time_context=event.time_context,
                 account_name=event.account_name,
             )
             closed_trades.extend(closed or [])
@@ -202,7 +202,7 @@ class PositionsSnapshotSubscriber:
 
     async def handle(self, event: PriceUpdatedEvent) -> None:
         """Broadcast positions snapshot on price update (skip during backtest)."""
-        if event.historical_context is not None:
+        if event.time_context is not None:
             return
 
         try:
@@ -231,7 +231,7 @@ class TradePendingSubscriber:
 
     async def handle(self, event: TradePendingEvent) -> None:
         """Handle pending trade: broadcast and announce."""
-        if event.historical_context is not None:
+        if event.time_context is not None:
             return
 
         kokoro_tts = self.get_kokoro_tts() if self.get_kokoro_tts else None
@@ -268,7 +268,7 @@ class TradeTriggeredSubscriber:
 
     async def handle(self, event: TradeTriggeredEvent) -> None:
         """Handle triggered trade: broadcast and announce."""
-        if event.historical_context is not None:
+        if event.time_context is not None:
             return
 
         db_pool = self.get_db_pool() if self.get_db_pool else None
@@ -303,7 +303,7 @@ class TradeOpenedSubscriber:
 
     async def handle(self, event: TradeOpenedEvent) -> None:
         """Handle opened trade: broadcast, snapshot, and announce."""
-        if event.historical_context is not None:
+        if event.time_context is not None:
             return
 
         db_pool = self.get_db_pool() if self.get_db_pool else None
@@ -339,7 +339,7 @@ class TradeClosedSubscriber:
 
     async def handle(self, event: TradeClosedEvent) -> None:
         """Handle closed trade: broadcast, snapshot, and announce."""
-        if event.historical_context is not None:
+        if event.time_context is not None:
             return
 
         kokoro_tts = self.get_kokoro_tts() if self.get_kokoro_tts else None

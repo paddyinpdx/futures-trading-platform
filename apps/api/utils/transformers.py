@@ -188,12 +188,44 @@ def transform_exit_fields(trade: dict) -> dict:
 
 
 def transform_target_fields(trade: dict) -> dict:
-    """Transform profit target and stop loss fields."""
+    """Transform profit target and stop loss fields.
+
+    Extracts stop/target from exit_settings if legacy fields are not set.
+    """
+    # Try to extract stop/target from exit_settings (new system)
+    price_stop_loss = safe_float(trade.get("price_stop_loss"))
+    price_profit_target = safe_float(trade.get("price_profit_target"))
+
+    if price_stop_loss is None or price_profit_target is None:
+        exit_settings = trade.get("exit_settings")
+        if exit_settings:
+            # Handle JSON string from database
+            if isinstance(exit_settings, str):
+                import json
+
+                try:
+                    exit_settings = json.loads(exit_settings)
+                except json.JSONDecodeError:
+                    exit_settings = None
+
+            if exit_settings:
+                # Extract stop_loss.static_price
+                if price_stop_loss is None:
+                    stop_loss = exit_settings.get("stop_loss")
+                    if stop_loss:
+                        price_stop_loss = safe_float(stop_loss.get("static_price"))
+
+                # Extract take_profit.static_price
+                if price_profit_target is None:
+                    take_profit = exit_settings.get("take_profit")
+                    if take_profit:
+                        price_profit_target = safe_float(take_profit.get("static_price"))
+
     return {
         "profit_target": safe_float(trade.get("profit_target_pct")),
         "stop_loss": safe_float(trade.get("stop_loss_pct")),
-        "price_profit_target": safe_float(trade.get("price_profit_target")),
-        "price_stop_loss": safe_float(trade.get("price_stop_loss")),
+        "price_profit_target": price_profit_target,
+        "price_stop_loss": price_stop_loss,
         "breakeven_mode": trade.get("breakeven_mode", "price_pct"),
         "price_breakeven": safe_float(trade.get("price_breakeven")),
     }

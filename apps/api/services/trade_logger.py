@@ -1,0 +1,189 @@
+"""
+Trade Logger Service - Logs trade lifecycle events for debugging.
+
+Provides a simple interface to log events at each step of a trade's lifecycle.
+All logs include the context time (which may be historical for backtests).
+"""
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Optional
+from uuid import UUID
+
+from repositories import Repositories
+
+
+@dataclass
+class TradeLogEntry:
+    """A single trade log entry."""
+
+    trade_id: UUID
+    message: str
+    context_time: datetime
+
+
+class TradeLogger:
+    """
+    Logs trade lifecycle events to the database.
+
+    Usage:
+        logger = TradeLogger(repos)
+        await logger.log(trade_id, "Trade opened at $6935.50", context_time)
+        await logger.log(trade_id, "Checking stop loss: price=$6940, target=$6945.50", context_time)
+        await logger.log(trade_id, "Stop loss triggered at $6945.75", context_time)
+    """
+
+    def __init__(self, repos: Repositories):
+        self.repos = repos
+
+    async def log(
+        self,
+        trade_id: UUID,
+        message: str,
+        context_time: datetime,
+    ) -> Optional[UUID]:
+        """
+        Log a trade event.
+
+        Args:
+            trade_id: ID of the trade
+            message: Log message describing the event
+            context_time: The logical time of the event (backtests use historical time)
+
+        Returns:
+            UUID of the log entry, or None on failure
+        """
+        return await self.repos.trade_logs.insert(
+            trade_id=trade_id,
+            log=message,
+            context_time_at=context_time,
+        )
+
+    async def log_trade_opened(
+        self,
+        trade_id: UUID,
+        ticker: str,
+        direction: str,
+        entry_price: float,
+        stop_price: Optional[float],
+        target_price: Optional[float],
+        context_time: datetime,
+    ) -> Optional[UUID]:
+        """Log trade opening with entry details."""
+        parts = [f"OPENED: {ticker} {direction} @ ${entry_price:.2f}"]
+        if stop_price:
+            parts.append(f"stop=${stop_price:.2f}")
+        if target_price:
+            parts.append(f"target=${target_price:.2f}")
+        return await self.log(trade_id, ", ".join(parts), context_time)
+
+    async def log_breakeven_triggered(
+        self,
+        trade_id: UUID,
+        pnl_pct: float,
+        lock_pct: float,
+        context_time: datetime,
+    ) -> Optional[UUID]:
+        """Log when breakeven is triggered (noteworthy - changes stop behavior)."""
+        return await self.log(
+            trade_id,
+            f"BREAKEVEN TRIGGERED: P&L hit {pnl_pct:+.1f}%, locking in {lock_pct:.1f}%",
+            context_time,
+        )
+
+    async def log_ema_tracking(
+        self,
+        trade_id: UUID,
+        timeframe: str,
+        period: int,
+        ema_price: float,
+        current_price: float,
+        direction: str,
+        context_time: datetime,
+    ) -> Optional[UUID]:
+        """Log EMA level being tracked for exit monitoring."""
+        # Determine if price is above/below EMA
+        relation = "above" if current_price > ema_price else "below"
+        return await self.log(
+            trade_id,
+            f"EMA TRACKING: {timeframe} {period}EMA @ ${ema_price:.2f}, price ${current_price:.2f} ({relation})",
+            context_time,
+        )
+
+    async def log_trailing_activated(
+        self,
+        trade_id: UUID,
+        pnl_pct: float,
+        activation_pct: float,
+        trail_pct: float,
+        context_time: datetime,
+    ) -> Optional[UUID]:
+        """Log when trailing stop mode becomes active."""
+        return await self.log(
+            trade_id,
+            f"TRAILING ACTIVATED: P&L hit {pnl_pct:+.1f}% (threshold {activation_pct}%), trailing by {trail_pct}%",
+            context_time,
+        )
+
+    async def log_stop_edited(
+        self,
+        trade_id: UUID,
+        old_price: Optional[float],
+        new_price: float,
+        context_time: datetime,
+    ) -> Optional[UUID]:
+        """Log when user manually edits stop loss."""
+        old_str = f"${old_price:.2f}" if old_price else "None"
+        return await self.log(
+            trade_id,
+            f"STOP EDITED: {old_str} → ${new_price:.2f}",
+            context_time,
+        )
+
+    async def log_target_edited(
+        self,
+        trade_id: UUID,
+        old_price: Optional[float],
+        new_price: float,
+        context_time: datetime,
+    ) -> Optional[UUID]:
+        """Log when user manually edits profit target."""
+        old_str = f"${old_price:.2f}" if old_price else "None"
+        return await self.log(
+            trade_id,
+            f"TARGET EDITED: {old_str} → ${new_price:.2f}",
+            context_time,
+        )
+
+    async def log_exit_triggered(
+        self,
+        trade_id: UUID,
+        reason: str,
+        exit_price: float,
+        context_time: datetime,
+    ) -> Optional[UUID]:
+        """Log that an exit condition was triggered."""
+        return await self.log(
+            trade_id,
+            f"EXIT TRIGGERED: {reason} @ ${exit_price:.2f}",
+            context_time,
+        )
+
+    async def log_trade_closed(
+        self,
+        trade_id: UUID,
+        exit_price: float,
+        exit_reason: str,
+        pnl_pct: float,
+        context_time: datetime,
+    ) -> Optional[UUID]:
+        """Log trade closing with P&L."""
+        return await self.log(
+            trade_id,
+            f"CLOSED: {exit_reason} @ ${exit_price:.2f}, P&L={pnl_pct:+.1f}%",
+            context_time,
+        )
+
+    async def get_logs(self, trade_id: UUID) -> list[dict]:
+        """Get all logs for a trade."""
+        return await self.repos.trade_logs.get_by_trade_id(trade_id)

@@ -90,10 +90,10 @@ def mock_db():
 def mock_trading_engine():
     """Mock trading engine for unit tests."""
     engine = MagicMock()
-    engine.is_trading_enabled = MagicMock(return_value=True)
+    engine.is_trading_enabled = MagicMock(return_value=True)  # Always True
     engine.is_market_hours = MagicMock(return_value=True)
     engine.get_open_trades = AsyncMock(return_value=[])
-    engine.config = {"trading": {"enabled": True}}
+    engine.config = {"trading": {}}
     return engine
 
 

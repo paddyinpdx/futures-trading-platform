@@ -32,7 +32,7 @@ import pytz
 from context import TimeContext
 
 # Backward compatibility alias
-HistoricalTimeContext = TimeContext
+TimeContext = TimeContext
 from domain import Trade, TradeAlert
 from repositories import Repositories
 from repositories.alerts import AlertRepository
@@ -49,6 +49,7 @@ from events import (
 )
 from utils.logger import log_error, log_info, log_warning
 from utils.price_provider import PriceProvider
+from services.trade_logger import TradeLogger
 
 # Import private modules (internal use only)
 from ._qualification import TradeAlertQualificationResult, TradeAlertQualifier
@@ -158,7 +159,7 @@ class TradeService:
     async def open_trade(
         self,
         alert: dict,
-        historical_context=None,
+        time_context: TimeContext,
         require_approval: bool = False,
         account_name: str = None,
         backtest_run_id: str = None,
@@ -175,7 +176,7 @@ class TradeService:
 
         Args:
             alert: Alert data dictionary
-            historical_context: For backtesting/simulation
+            time_context: For backtesting/simulation
             require_approval: Whether to require user approval
             account_name: Account to use (e.g., "Backtest")
             backtest_run_id: ID of backtest run if applicable
@@ -187,7 +188,7 @@ class TradeService:
         """
         # Delegate alert processing to service
         result = await self.alert_service.process_trade_alert(
-            alert, historical_context, require_approval, existing_alert_id
+            alert, time_context, require_approval, existing_alert_id
         )
 
         # Handle skip actions - return as-is with API-compatible format
@@ -235,7 +236,7 @@ class TradeService:
                     confidence_id=result.confidence_id,
                     account_name=account_name,
                     approval_required=True,
-                    historical_context=historical_context,
+                    time_context=time_context,
                     position_config=position_config,
                 )
                 return {
@@ -255,7 +256,7 @@ class TradeService:
                     alert,
                     limit_price=current_price,
                     confidence_id=result.confidence_id,
-                    historical_context=historical_context,
+                    time_context=time_context,
                     position_config=position_config,
                 )
                 return {
@@ -273,7 +274,7 @@ class TradeService:
                 alert,
                 confidence_id=result.confidence_id,
                 qualification_tags=result.qualification_tags,
-                historical_context=historical_context,
+                time_context=time_context,
                 account_name=account_name,
                 backtest_run_id=backtest_run_id,
                 position_config=position_config,
@@ -293,10 +294,85 @@ class TradeService:
             "reason": f"unexpected action: {result.action}",
         }
 
+    async def open_trade_from_qualified_alert(
+        self,
+        alert_id: UUID,
+        alert: dict,
+        confidence_id: UUID = None,
+        qualification_tags: list = None,
+        account_name: str = None,
+        time_context=None,
+        backtest_run_id: str = None,
+        position_config: dict = None,
+    ) -> dict:
+        """
+        Open a trade from an already-qualified alert.
+
+        This method is used by the event-driven flow where TradeOpeningSubscriber
+        receives a TradeAlertQualifiedEvent. Qualification has already been done
+        by AlertQualifierSubscriber, so we skip re-qualification.
+
+        Args:
+            alert_id: Alert UUID (already stored)
+            alert: Alert data dict
+            confidence_id: UUID of confidence record (from qualification)
+            qualification_tags: List of qualification tag strings
+            account_name: Account to use
+            time_context: For backtesting
+            backtest_run_id: ID of backtest run if applicable
+            position_config: Position configuration override
+
+        Returns:
+            Result dict with action, trade info, etc.
+        """
+        # Check profile restrictions
+        restrictions_apply = await self.check_restrictions()
+
+        if restrictions_apply:
+            # Restrictions not met - create pending order with approval_required=True
+            current_price = float(alert.get("price", 0))
+            trade = await self.create_pending_trade(
+                alert_id,
+                alert,
+                limit_price=current_price,
+                confidence_id=confidence_id,
+                account_name=account_name,
+                approval_required=True,
+                time_context=time_context,
+                position_config=position_config,
+            )
+            return {
+                "action": "approval_required",
+                "trade_id": str(trade["id"]),
+                "alert_id": str(alert_id),
+                "confidence_id": str(confidence_id) if confidence_id else None,
+                "trade": trade,
+                "reason": "profile restrictions",
+            }
+
+        # Open the trade
+        trade = await self._create_trade(
+            alert_id,
+            alert,
+            confidence_id=confidence_id,
+            qualification_tags=qualification_tags,
+            time_context=time_context,
+            account_name=account_name,
+            backtest_run_id=backtest_run_id,
+            position_config=position_config,
+        )
+        return {
+            "action": "opened",
+            "trade_id": str(trade["id"]),
+            "alert_id": str(alert_id),
+            "confidence_id": str(confidence_id) if confidence_id else None,
+            "trade": trade,
+        }
+
     async def process_trade_alert(
         self,
         alert: dict,
-        historical_context=None,
+        time_context: TimeContext,
         require_approval: bool = False,
         account_name: str = None,
         backtest_run_id: str = None,
@@ -311,7 +387,7 @@ class TradeService:
 
         Args:
             alert: Alert data dictionary
-            historical_context: For backtesting/simulation
+            time_context: TimeContext for time-aware operations (required)
             require_approval: Whether to require user approval
             account_name: Account to use (e.g., "Backtest")
             backtest_run_id: ID of backtest run if applicable
@@ -323,7 +399,7 @@ class TradeService:
         """
         return await self.open_trade(
             alert=alert,
-            historical_context=historical_context,
+            time_context=time_context,
             require_approval=require_approval,
             account_name=account_name,
             backtest_run_id=backtest_run_id,
@@ -344,7 +420,7 @@ class TradeService:
         breakeven_mode: str = None,
         price_breakeven: float = None,
         approval_required: bool = False,
-        historical_context: HistoricalTimeContext = None,
+        time_context: TimeContext = None,
         position_config: dict = None,
     ) -> dict:
         """
@@ -358,7 +434,7 @@ class TradeService:
             account_name: Account to use
             ticker: Ticker symbol
             price_profit_target, price_stop_loss, etc: Trade parameters
-            historical_context: For backtesting (uses context.current_time for opened_at)
+            time_context: For backtesting (uses context.current_time for opened_at)
             position_config: Position settings override (ticker, quantity)
         """
         # Get position config from profile or use provided override
@@ -391,7 +467,7 @@ class TradeService:
             breakeven_mode = be_config.get("mode", "price_pct")
 
         # Extract timestamp from historical context if provided
-        simulation_timestamp = historical_context.current_time if historical_context else None
+        simulation_timestamp = time_context.current_time if time_context else None
 
         # Create pending trade via repository
         trade = await self.trade_repo.create_pending_trade(
@@ -425,7 +501,7 @@ class TradeService:
                 TradePendingEvent(
                     trade=dict(trade),
                     timestamp=simulation_timestamp or datetime.now(pytz.UTC),
-                    historical_context=historical_context,
+                    time_context=time_context,
                 ),
             )
 
@@ -437,7 +513,7 @@ class TradeService:
         exit_price: float,
         reason: str,
         closed_at: datetime = None,
-        historical_context=None,
+        time_context=None,
     ) -> dict:
         """
         Close an existing trade.
@@ -449,13 +525,20 @@ class TradeService:
             exit_price: Price at which trade was closed
             reason: Exit reason (e.g., "price_target", "stop_loss", "manual")
             closed_at: When trade was closed (default: now)
-            historical_context: For backtesting/simulation
+            time_context: For backtesting/simulation
 
         Returns:
             Updated trade dict
         """
         # Extract timestamp from historical context if provided
-        simulation_timestamp = historical_context.current_time if historical_context else closed_at
+        simulation_timestamp = time_context.current_time if time_context else closed_at
+
+        # Debug: Log what timestamp we're using
+        log_info(
+            f"close_trade: time_context={time_context is not None}, "
+            f"current_time={time_context.current_time if time_context else None}, "
+            f"simulation_timestamp={simulation_timestamp}"
+        )
 
         trade = await self.trade_repo.get_trade_by_id(trade_id)
         if not trade:
@@ -524,13 +607,24 @@ class TradeService:
             "profit" if pnl_pct > 0 else "loss",
         )
 
+        # Log to trade_logs table for debugging
+        context_time = simulation_timestamp or datetime.now(pytz.UTC)
+        logger = TradeLogger(Repositories(self.db))
+        await logger.log_trade_closed(
+            trade_id=trade_id,
+            exit_price=exit_price_float,
+            exit_reason=reason,
+            pnl_pct=float(pnl_pct),
+            context_time=context_time,
+        )
+
         return dict(updated)
 
     async def check_exits(
         self,
         ticker: str,
         current_price: float,
-        historical_context: HistoricalTimeContext = None,
+        time_context: TimeContext = None,
         account_name: str = None,
     ) -> TradeMonitoringResult:
         """
@@ -541,7 +635,7 @@ class TradeService:
         Args:
             ticker: Ticker symbol to check
             current_price: Current price
-            historical_context: For backtesting/simulation
+            time_context: TimeContext for time-aware operations (None for live trading)
             account_name: Filter by account (e.g., "Backtest")
 
         Returns:
@@ -550,7 +644,7 @@ class TradeService:
         return await self._monitoring.check_exits(
             ticker=ticker,
             current_price=current_price,
-            time_context=historical_context,
+            time_context=time_context,
             account_name=account_name,
         )
 
@@ -558,7 +652,7 @@ class TradeService:
         self,
         ticker: str,
         current_price: float,
-        historical_context: HistoricalTimeContext = None,
+        time_context: TimeContext = None,
         account_name: str = None,
     ) -> list:
         """
@@ -574,7 +668,7 @@ class TradeService:
         Args:
             ticker: Ticker symbol
             current_price: Current underlying price
-            historical_context: For backtesting/simulation
+            time_context: TimeContext for time-aware operations (None for live trading)
             account_name: Optional account filter
 
         Returns:
@@ -584,7 +678,7 @@ class TradeService:
         result = await self.check_exits(
             ticker,
             current_price,
-            historical_context=historical_context,
+            time_context=time_context,
             account_name=account_name,
         )
 
@@ -607,7 +701,7 @@ class TradeService:
                 decision.trade_id,
                 float(decision.exit_underlying),
                 decision.reason,
-                historical_context=historical_context,
+                time_context=time_context,
             )
             closed.append(closed_trade)
 
@@ -620,7 +714,7 @@ class TradeService:
                 trade=closed_trade,
                 exit_reason=decision.reason,
                 timestamp=datetime.now(pytz.UTC),
-                historical_context=historical_context,
+                time_context=time_context,
             )
             await get_event_bus().publish("TradeClosedEvent", trade_event)
 
@@ -630,7 +724,7 @@ class TradeService:
         self,
         ticker: str,
         current_price: float,
-        historical_context: HistoricalTimeContext = None,
+        time_context: TimeContext = None,
         account_name: str = None,
     ) -> list:
         """
@@ -642,7 +736,7 @@ class TradeService:
         Args:
             ticker: Ticker symbol
             current_price: Current underlying price
-            historical_context: For backtesting/simulation
+            time_context: TimeContext for time-aware operations (None for live trading)
             account_name: Optional account filter
 
         Returns:
@@ -651,7 +745,7 @@ class TradeService:
         return await self.check_and_apply_exits(
             ticker,
             current_price,
-            historical_context=historical_context,
+            time_context=time_context,
             account_name=account_name,
         )
 
@@ -659,7 +753,7 @@ class TradeService:
         self,
         ticker: str,
         current_price: float,
-        historical_context: Optional["HistoricalTimeContext"] = None,
+        time_context: Optional["TimeContext"] = None,
     ) -> None:
         """
         Trigger pending limit orders when their limit price is reached.
@@ -673,7 +767,7 @@ class TradeService:
         Args:
             ticker: Ticker symbol
             current_price: Current price
-            historical_context: Optional context for backtesting (skips TTS)
+            time_context: Optional context for backtesting (skips TTS)
         """
         # Get pending trades
         pending_trades = await self.trade_repo.get_pending_trades_by_ticker(ticker)
@@ -749,7 +843,7 @@ class TradeService:
                 TradeTriggeredEvent(
                     trade=trade,
                     timestamp=datetime.now(pytz.UTC),
-                    historical_context=historical_context,
+                    time_context=time_context,
                 ),
             )
 
@@ -814,10 +908,10 @@ class TradeService:
         self, current_price: float, simulation_timestamp: datetime = None
     ) -> list:
         """
-        Close all open trades at end of day (settlement).
+        Close all open trades at end of day (1 min before market close).
 
         Args:
-            current_price: Settlement price (SPX or reference price)
+            current_price: Current price for exit
             simulation_timestamp: Timestamp for historical simulation
 
         Returns:
@@ -842,17 +936,17 @@ class TradeService:
                 exit_price = current_price  # Fallback to provided price
 
             # Create historical context if simulation_timestamp provided
-            historical_context = None
+            time_context = None
             if simulation_timestamp:
-                historical_context = HistoricalTimeContext(current_time=simulation_timestamp)
+                time_context = TimeContext(current_time=simulation_timestamp)
 
             result = await self.close_trade(
-                trade["id"], exit_price, "settlement", historical_context=historical_context
+                trade["id"], exit_price, "eod_close", time_context=time_context
             )
             closed_trades.append(result)
 
         if closed_trades:
-            log_info(f"Settlement: Closed {len(closed_trades)} positions")
+            log_info(f"EOD close: Closed {len(closed_trades)} positions")
 
         return closed_trades
 
@@ -942,8 +1036,8 @@ class TradeService:
     # =========================================================================
 
     def is_trading_enabled(self) -> bool:
-        """Check if trading is enabled in config."""
-        return self.config.get("enabled", False)
+        """Trading is always enabled (config option removed)."""
+        return True
 
     def is_market_hours(self, check_time: time = None) -> bool:
         """
@@ -1053,16 +1147,15 @@ class TradeService:
         qualification_tags: list = None,
         account_name: str = None,
         ticker: str = None,
-        price_profit_target: float = None,
-        price_stop_loss: float = None,
-        breakeven_mode: str = None,
-        price_breakeven: float = None,
-        historical_context: HistoricalTimeContext = None,
+        time_context: TimeContext = None,
         backtest_run_id: str = None,
         position_config: dict = None,
     ) -> dict:
         """
         Create and open a new trade (simulated or live).
+
+        Exit conditions are determined by the active profile's exit_settings,
+        which are resolved to static prices at trade creation time.
 
         Args:
             alert_id: Alert UUID
@@ -1071,16 +1164,12 @@ class TradeService:
             qualification_tags: List of qualification tag strings
             account_name: Account to use
             ticker: Ticker to trade
-            price_profit_target: Profit target price (overrides config)
-            price_stop_loss: Stop loss price (overrides config)
-            breakeven_mode: "price_level" or "price_pct"
-            price_breakeven: Breakeven price (overrides config)
-            historical_context: For backtesting
+            time_context: For backtesting
             backtest_run_id: UUID of the backtest run
             position_config: Position settings override
         """
         # Extract timestamp from historical context if provided
-        simulation_timestamp = historical_context.current_time if historical_context else None
+        simulation_timestamp = time_context.current_time if time_context else None
 
         # Get position config from profile or use provided override
         if position_config is None:
@@ -1124,49 +1213,11 @@ class TradeService:
                     trade["id"],
                     float(entry_price),
                     "direction_change",
-                    historical_context=historical_context,
+                    time_context=time_context,
                 )
                 log_info(
                     f"Closed {trade.get('direction')} trade due to direction change to {direction}"
                 )
-
-        # Get management settings from config
-        profit_target = self.config.get("profit_target_pct")
-        stop_loss = self.config.get("stop_loss_pct", 30.0)
-
-        profit_target_pct = Decimal(str(profit_target)) if profit_target is not None else None
-        stop_loss_pct = Decimal(str(stop_loss))
-
-        # Determine breakeven mode
-        if breakeven_mode is None:
-            be_config = self.config.get("breakeven", {})
-            breakeven_mode = be_config.get("mode", "price_pct")
-
-        # Calculate price-based stop loss if not provided
-        if price_stop_loss is None:
-            stop_points = self.config.get("stop_loss_points", 30)
-            if direction == "bullish":
-                price_stop_loss = float(entry_price) - stop_points
-            else:
-                price_stop_loss = float(entry_price) + stop_points
-
-        # Calculate price-based profit target if not provided
-        if price_profit_target is None:
-            target_points = self.config.get("profit_target_points", 50)
-            if direction == "bullish":
-                price_profit_target = float(entry_price) + target_points
-            else:
-                price_profit_target = float(entry_price) - target_points
-
-        # Calculate breakeven price if enabled and not provided
-        if price_breakeven is None:
-            be_config = self.config.get("breakeven", {})
-            if be_config.get("enabled"):
-                trigger_offset = be_config.get("trigger_offset", 20)
-                if direction == "bullish":
-                    price_breakeven = float(entry_price) + trigger_offset
-                else:
-                    price_breakeven = float(entry_price) - trigger_offset
 
         # Determine price source
         if is_backtest:
@@ -1174,22 +1225,21 @@ class TradeService:
         else:
             price_source = "simulated"
 
-        # Capture config snapshot for audit trail
-        config_snapshot = {
-            "profit_target_pct": float(profit_target_pct) if profit_target_pct else None,
-            "stop_loss_pct": float(stop_loss_pct),
-            "max_open_trades": self.config.get("max_open_trades", 3),
-            "breakeven": self.config.get("breakeven"),
-            "trailing": self.config.get("trailing"),
-            "exit_on_loss_of_ema": self.config.get("exit_on_loss_of_ema"),
-            "eod_risk_close": self.config.get("eod_risk_close"),
-        }
-
-        config_json = json.dumps(config_snapshot)
-
         # Get exit_settings from profile and resolve to static prices
         exit_settings_resolved = await self._resolve_exit_settings(float(entry_price), direction)
         exit_settings_json = json.dumps(exit_settings_resolved) if exit_settings_resolved else None
+        log_info(
+            f"DEBUG: _create_trade: exit_settings_resolved={exit_settings_resolved is not None}, json={exit_settings_json[:100] if exit_settings_json else 'None'}"
+        )
+
+        # Capture config snapshot for audit trail (exit_settings is the source of truth)
+        config_snapshot = {
+            "max_open_trades": self.config.get("max_open_trades", 3),
+            "eod_risk_close": self.config.get("eod_risk_close"),
+            "exit_settings": exit_settings_resolved,
+        }
+
+        config_json = json.dumps(config_snapshot)
 
         # Determine if this is a manual trade
         is_manual = confidence_id is None
@@ -1203,23 +1253,11 @@ class TradeService:
             "quantity": trade_quantity,
             "trade_alert_qualification_id": confidence_id,
             "manual": is_manual,
-            "profit_target_pct": profit_target_pct,
-            "stop_loss_pct": stop_loss_pct,
             "live": False,
             "tags": tags,
             "price_source": price_source,
             "config_snapshot": config_json,
-            "exit_settings": exit_settings_json,  # New: resolved exit settings
-            "price_profit_target": Decimal(str(price_profit_target))
-            if price_profit_target is not None
-            else None,
-            "price_stop_loss": Decimal(str(price_stop_loss))
-            if price_stop_loss is not None
-            else None,
-            "breakeven_mode": breakeven_mode,
-            "price_breakeven": Decimal(str(price_breakeven))
-            if price_breakeven is not None
-            else None,
+            "exit_settings": exit_settings_json,
             "opened_at": simulation_timestamp,
             "backtest_run_id": backtest_run_id,
         }
@@ -1229,13 +1267,34 @@ class TradeService:
         # field distinguishes backtest trades - no special upsert logic needed.
         trade = await self.trade_repo.create_trade(trade_data)
 
-        # Log the trade
-        target_str = f"{profit_target_pct}%" if profit_target_pct else "runner"
-        stop_str = f"{stop_loss_pct}%"
+        # Log the trade with exit_settings info
+        stop_price = None
+        target_price = None
+        if exit_settings_resolved:
+            if exit_settings_resolved.get("stop_loss"):
+                stop_price = exit_settings_resolved["stop_loss"].get("static_price")
+            if exit_settings_resolved.get("take_profit"):
+                target_price = exit_settings_resolved["take_profit"].get("static_price")
 
-        log_info(
-            f"[PAPER] Opened trade: {ticker} {direction} @ ${entry_price:.2f} "
-            f"(target: {target_str}, stop: {stop_str})"
+        exit_info = ""
+        if stop_price:
+            exit_info += f", stop: ${stop_price:.2f}"
+        if target_price:
+            exit_info += f", target: ${target_price:.2f}"
+
+        log_info(f"[PAPER] Opened trade: {ticker} {direction} @ ${entry_price:.2f}{exit_info}")
+
+        # Log to trade_logs table for debugging
+        context_time = simulation_timestamp or datetime.now(pytz.UTC)
+        logger = TradeLogger(Repositories(self.db))
+        await logger.log_trade_opened(
+            trade_id=trade["id"],
+            ticker=ticker,
+            direction=direction,
+            entry_price=float(entry_price),
+            stop_price=stop_price,
+            target_price=target_price,
+            context_time=context_time,
         )
 
         # Publish TradeOpenedEvent (subscribers handle WebSocket broadcast, TTS, positions snapshot)
@@ -1246,7 +1305,7 @@ class TradeService:
                 TradeOpenedEvent(
                     trade=dict(trade),
                     timestamp=simulation_timestamp or datetime.now(pytz.UTC),
-                    historical_context=historical_context,
+                    time_context=time_context,
                 ),
             )
 
@@ -1272,11 +1331,19 @@ class TradeService:
         """
         config_service = get_profile_config_service()
         if not config_service:
+            log_info("DEBUG: _resolve_exit_settings: config_service is None!")
             return None
 
+        log_info(f"DEBUG: _resolve_exit_settings: config_service={config_service}")
         exit_settings = await config_service.get_exit_settings()
+        log_info(f"DEBUG: _resolve_exit_settings: exit_settings={exit_settings}")
         if not exit_settings:
+            log_info("DEBUG: _resolve_exit_settings: No exit_settings in profile")
             return None
+
+        log_info(
+            f"DEBUG: _resolve_exit_settings: Got exit_settings, stop_loss={exit_settings.get('stop_loss')}"
+        )
 
         resolved = {}
 
@@ -1338,16 +1405,22 @@ class TradeService:
             return resolved
 
         # Convert points_from_entry to static_price
+        # Direction matters: for SHORT, price going UP is a loss, so negate points
         if condition.get("points_from_entry") is not None:
             points = condition["points_from_entry"]
+            if direction in ("bearish", "short"):
+                points = -points
             resolved["static_price"] = entry_price + points
             # Remove relative field after conversion
             resolved.pop("points_from_entry", None)
             return resolved
 
         # Convert pct_from_entry to static_price
+        # Direction matters: for SHORT, price going UP is a loss, so negate pct
         if condition.get("pct_from_entry") is not None:
             pct = condition["pct_from_entry"]
+            if direction in ("bearish", "short"):
+                pct = -pct
             resolved["static_price"] = entry_price * (1 + pct / 100)
             # Remove relative field after conversion
             resolved.pop("pct_from_entry", None)

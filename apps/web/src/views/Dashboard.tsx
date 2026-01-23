@@ -107,13 +107,24 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     )
   }
 
+  // Calculate points for a position (direction-aware)
+  const calculatePoints = (p: ClosedPosition) => {
+    if (!p.exit_price || !p.entry_price) return 0
+    const diff = p.exit_price - p.entry_price
+    return p.direction === 'short' ? -diff : diff
+  }
+
   // Calculate summary stats for historical view
   const historicalSummary = !isToday ? {
     total_trades: historicalPositions.length,
     total_pnl_dollars: historicalPositions.reduce((sum, p) => sum + (p.pnl_dollars || 0), 0),
+    total_points: historicalPositions.reduce((sum, p) => sum + calculatePoints(p), 0),
     wins: historicalPositions.filter(p => (p.pnl_dollars || 0) > 0).length,
     losses: historicalPositions.filter(p => (p.pnl_dollars || 0) < 0).length,
   } : null
+
+  // Calculate total points for today's closed positions
+  const todayTotalPoints = closedPositions.reduce((sum, p) => sum + calculatePoints(p), 0)
 
   // Positions to display
   const displayedClosedPositions = isToday ? closedPositions : historicalPositions
@@ -121,7 +132,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   return (
     <div className="space-y-6">
       {/* Stats Row */}
-      <div className="grid gap-4 md:grid-cols-4">
+      <div className="grid gap-4 md:grid-cols-5">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">
@@ -146,6 +157,24 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
               {isToday
                 ? (summary?.closed_count ?? 0)
                 : `${historicalSummary?.wins}W / ${historicalSummary?.losses}L`
+              }
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">Total Points</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold">
+              {isToday
+                ? <span className={todayTotalPoints >= 0 ? 'text-green-500' : 'text-red-500'}>
+                    {todayTotalPoints >= 0 ? '+' : ''}{todayTotalPoints.toFixed(1)}
+                  </span>
+                : historicalSummary && <span className={historicalSummary.total_points >= 0 ? 'text-green-500' : 'text-red-500'}>
+                    {historicalSummary.total_points >= 0 ? '+' : ''}{historicalSummary.total_points.toFixed(1)}
+                  </span>
               }
             </div>
           </CardContent>

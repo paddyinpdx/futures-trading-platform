@@ -12,7 +12,7 @@ import { toast } from 'sonner'
 // Helper to derive instrument type from ticker
 function getInstrumentTypeFromTicker(ticker: string): InstrumentType {
   if (ticker === 'MES1' || ticker === 'MNQ1') return 'future'
-  return 'stock'
+  return 'stock'  // SPX, SPY, QQQ, etc.
 }
 
 export function TradingProfiles() {
@@ -52,9 +52,27 @@ export function TradingProfiles() {
 
   const selectProfile = (profile: TradingProfile) => {
     setSelectedProfile(profile)
-    setEditedSettings(JSON.parse(JSON.stringify(profile.settings)))
+    const settings = JSON.parse(JSON.stringify(profile.settings))
+
+    // Auto-migrate non-SPX tickers to SPX (we only support SPX now)
+    const ALLOWED_TICKERS = ['SPX']
+    let migrated = false
+
+    if (settings.position?.ticker && !ALLOWED_TICKERS.includes(settings.position.ticker)) {
+      settings.position.ticker = 'SPX'
+      settings.position.instrument_type = 'stock'
+      migrated = true
+    }
+    // Also migrate exit_settings watch_ticker
+    if (settings.management?.exit_settings?.stop_loss?.watch_ticker &&
+        !ALLOWED_TICKERS.includes(settings.management.exit_settings.stop_loss.watch_ticker)) {
+      settings.management.exit_settings.stop_loss.watch_ticker = 'SPX'
+      migrated = true
+    }
+
+    setEditedSettings(settings)
     setRestrictions(profile.settings.management?.restrictions || [])
-    setHasChanges(false)
+    setHasChanges(migrated) // Mark dirty if ticker was migrated
   }
 
   const handleActivate = async (name: string) => {
@@ -184,7 +202,7 @@ export function TradingProfiles() {
     )
   }
 
-  const currentTicker = editedSettings?.position?.ticker || 'MES1'
+  const currentTicker = editedSettings?.position?.ticker || 'SPX'
 
   return (
     <div className="flex gap-6 h-full">
@@ -302,10 +320,7 @@ export function TradingProfiles() {
                     }}
                     className="w-24 px-2 py-1 border rounded-md bg-background text-sm"
                   >
-                    <option value="MES1">MES1</option>
-                    <option value="MNQ1">MNQ1</option>
-                    <option value="SPY">SPY</option>
-                    <option value="QQQ">QQQ</option>
+                    <option value="SPX">SPX</option>
                   </select>
                 </div>
                 <span className="text-2xl text-muted-foreground mb-1">×</span>
@@ -772,8 +787,6 @@ function RestrictionRow({
             className="px-2 py-1 border rounded bg-background text-sm"
           >
             <option value="SPX">SPX</option>
-            <option value="MES1">MES1</option>
-            <option value="MNQ1">MNQ1</option>
           </select>
           <select
             value={restriction.operator}
@@ -1027,8 +1040,6 @@ function ExitConditionEditor({ label, labelColor, condition, onChange, isBreakev
               className="px-2 py-1 border rounded bg-background text-sm"
             >
               <option value="SPX">SPX</option>
-              <option value="MES1">MES1</option>
-              <option value="MNQ1">MNQ1</option>
             </select>
           </div>
 

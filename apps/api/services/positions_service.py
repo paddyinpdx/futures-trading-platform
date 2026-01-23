@@ -13,7 +13,12 @@ import pytz
 from repositories.backtest_runs import BacktestRunRepository
 from repositories.trades import TradeRepository
 from utils.logger import log_error
-from utils.transformers import format_tags, safe_jsonb
+from utils.transformers import (
+    format_tags,
+    safe_jsonb,
+    transform_closed_position,
+    transform_target_fields,
+)
 
 
 class PositionsService:
@@ -210,20 +215,11 @@ class PositionsService:
                     "qualification_details": safe_jsonb(trade.get("qualification_details")),
                     "alert_source": trade.get("alert_source"),
                     "price_source": trade.get("price_source", "live"),
-                    "target_mode": trade.get("target_mode", "price_pct"),
-                    "price_profit_target": float(trade["price_profit_target"])
-                    if trade.get("price_profit_target")
-                    else None,
-                    "price_stop_loss": float(trade["price_stop_loss"])
-                    if trade.get("price_stop_loss")
-                    else None,
-                    "breakeven_mode": trade.get("breakeven_mode", "price_pct"),
-                    "price_breakeven": float(trade["price_breakeven"])
-                    if trade.get("price_breakeven")
-                    else None,
                     "instrument_type": instrument_type,
                     "contract_multiplier": contract_multiplier,
                     "quantity": quantity,
+                    # Use shared transformer for stop/target extraction (DRY)
+                    **transform_target_fields(dict(trade)),
                 }
             )
 
@@ -292,41 +288,8 @@ class PositionsService:
         else:
             closed_trades_raw = await self.trade_repo.get_closed_trades_today(today_start)
 
-        closed_positions = []
-        closed_pnl_total = 0.0
-
-        for trade in closed_trades_raw:
-            pnl_dollars = float(trade["pnl_dollars"] or 0)
-            closed_pnl_total += pnl_dollars
-
-            closed_positions.append(
-                {
-                    "id": str(trade["id"]),
-                    "opened_at": trade["opened_at"].isoformat(),
-                    "closed_at": trade["closed_at"].isoformat() if trade.get("closed_at") else None,
-                    "ticker": trade.get("ticker", "MES1"),
-                    "trading_account": trade["trading_account"],
-                    "direction": trade.get("direction", "bullish"),
-                    "instrument_type": trade.get("instrument_type", "future"),
-                    "quantity": trade.get("quantity", 1),
-                    "entry_price": float(trade["entry_price"]) if trade.get("entry_price") else 0,
-                    "exit_price": float(trade["exit_price"]) if trade.get("exit_price") else 0,
-                    "pnl_pct": round(float(trade["pnl_pct"] or 0), 2),
-                    "pnl_dollars": round(pnl_dollars, 2),
-                    "peak_pnl_pct": round(float(trade["peak_pnl_pct"] or 0), 2),
-                    "max_drawdown_pct": round(float(trade["max_drawdown_pct"] or 0), 2),
-                    "exit_reason": trade.get("exit_reason"),
-                    "tags": format_tags(trade.get("tags")),
-                    "manual": trade.get("manual", False),
-                    "raw_confidence": int(trade.get("raw_score"))
-                    if trade.get("raw_score") is not None
-                    else None,
-                    "qualified_confidence": int(trade.get("qualified_score"))
-                    if trade.get("qualified_score") is not None
-                    else None,
-                    "qualification_details": safe_jsonb(trade.get("qualification_details")),
-                    "alert_source": trade.get("alert_source"),
-                }
-            )
+        # Use shared transformer for consistent field handling (DRY)
+        closed_positions = [transform_closed_position(dict(trade)) for trade in closed_trades_raw]
+        closed_pnl_total = sum(float(trade["pnl_dollars"] or 0) for trade in closed_trades_raw)
 
         return closed_positions, closed_pnl_total

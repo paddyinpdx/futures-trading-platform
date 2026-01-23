@@ -5,10 +5,12 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { PnLDisplay } from './PnLDisplay'
 import { DirectionBadge } from './DirectionBadge'
 import { PriceTargetEditor } from './PriceTargetEditor'
+import { TradeLogsDialog } from './TradeLogsDialog'
 import { PriceAge } from '@/components/common/PriceAge'
 import { formatPrice } from '@/lib/utils'
 import type { Position } from '@/api/types'
 import { api } from '@/api/client'
+import { FileText } from 'lucide-react'
 
 // Calculate points change for futures (whole dollar change)
 function calculatePoints(entryPrice: number, currentPrice: number, direction: string): number {
@@ -72,6 +74,7 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
   const [closing, setClosing] = useState(false)
   const [showPriceEditor, setShowPriceEditor] = useState(false)
   const [priceEditorMode, setPriceEditorMode] = useState<'target' | 'stop'>('target')
+  const [showLogs, setShowLogs] = useState(false)
 
   const direction = position.direction
   const duration = isClosed ? formatDuration(position.opened_at, position.closed_at) : null
@@ -105,15 +108,27 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
           <div className="text-xs text-muted-foreground">
             {isClosed ? `${entryTime} - ${exitTime} • ${duration}` : `${entryTime} • ${formatDuration(position.opened_at)}`}
           </div>
-          <div
-            className="text-[10px] text-muted-foreground/60 cursor-pointer hover:text-muted-foreground transition-colors"
-            onClick={(e) => {
-              e.stopPropagation()
-              navigator.clipboard.writeText(position.id)
-            }}
-            title="Click to copy full ID"
-          >
-            ID: {position.id.substring(0, 8)}
+          <div className="flex items-center gap-2">
+            <div
+              className="text-[10px] text-muted-foreground/60 cursor-pointer hover:text-muted-foreground transition-colors"
+              onClick={(e) => {
+                e.stopPropagation()
+                navigator.clipboard.writeText(position.id)
+              }}
+              title="Click to copy full ID"
+            >
+              ID: {position.id.substring(0, 8)}
+            </div>
+            <button
+              onClick={(e) => {
+                e.stopPropagation()
+                setShowLogs(true)
+              }}
+              className="text-muted-foreground/60 hover:text-muted-foreground transition-colors"
+              title="View trade logs"
+            >
+              <FileText className="h-3.5 w-3.5" />
+            </button>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -255,7 +270,16 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
               ) : (
                 <p className="font-medium text-green-500">
                   {position.price_profit_target
-                    ? `$${position.price_profit_target.toFixed(2)}`
+                    ? <>
+                        ${position.price_profit_target.toFixed(2)}
+                        <span className={`text-xs ml-1 ${
+                          calculatePoints(position.entry_price, position.price_profit_target, position.direction) >= 0
+                            ? 'text-green-500'
+                            : 'text-red-500'
+                        }`}>
+                          ({formatPoints(calculatePoints(position.entry_price, position.price_profit_target, position.direction))})
+                        </span>
+                      </>
                     : position.profit_target
                     ? `${position.profit_target}%`
                     : 'None'}
@@ -296,7 +320,16 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
               ) : (
                 <p className={`font-medium ${position.breakeven_triggered ? 'text-blue-500' : 'text-red-500'}`}>
                   {position.price_stop_loss
-                    ? `$${position.price_stop_loss.toFixed(2)}`
+                    ? <>
+                        ${position.price_stop_loss.toFixed(2)}
+                        <span className={`text-xs ml-1 ${
+                          calculatePoints(position.entry_price, position.price_stop_loss, position.direction) >= 0
+                            ? 'text-green-500'
+                            : 'text-red-500'
+                        }`}>
+                          ({formatPoints(calculatePoints(position.entry_price, position.price_stop_loss, position.direction))})
+                        </span>
+                      </>
                     : position.breakeven_triggered
                     ? 'BE'
                     : position.stop_loss
@@ -350,6 +383,13 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
           )}
         </div>
       </CardContent>
+
+      <TradeLogsDialog
+        isOpen={showLogs}
+        onClose={() => setShowLogs(false)}
+        tradeId={position.id}
+        ticker={position.ticker}
+      />
     </Card>
   )
 }

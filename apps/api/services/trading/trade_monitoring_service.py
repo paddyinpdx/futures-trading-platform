@@ -12,8 +12,9 @@ Usage:
     # Result contains exit decisions - caller applies them via TradeManagementService
 """
 
+import json
 from dataclasses import dataclass, field
-from datetime import date, datetime, time
+from datetime import datetime, time
 from decimal import Decimal
 from typing import TYPE_CHECKING, List, Optional
 from uuid import UUID
@@ -23,15 +24,13 @@ import pytz
 from context import TimeContext
 from repositories import Repositories
 from schemas.trading_profiles import ExitSettings
+from services.trade_logger import TradeLogger
 from utils.logger import log_debug, log_info
 
 # Import private modules
 from ._exit_rules import (
-    ExitCheckResult,
     check_breakeven,
-    check_ema_exit,
     check_ema_exit_simple,
-    check_price_exit,
     check_stop_loss,
     check_take_profit,
     check_trailing_stop,
@@ -64,6 +63,7 @@ class TradeMonitoringResult:
 
     exits: List[TradeExitDecision] = field(default_factory=list)
     breakeven_triggers: List[UUID] = field(default_factory=list)
+    trailing_activations: List[UUID] = field(default_factory=list)
     peak_pnl_updates: List[tuple] = field(default_factory=list)
     max_drawdown_updates: List[tuple] = field(default_factory=list)
 
@@ -75,7 +75,7 @@ class TradeMonitoringService:
     Responsibilities:
     - Check price-based exits (stop loss, profit target, breakeven, trailing)
     - Check condition-based exits (zones, levels, EMA)
-    - Check settlement (market close)
+    - Check EOD close (1 min before market close)
     - Track peak P&L and drawdown
 
     Does NOT:
@@ -107,6 +107,8 @@ class TradeMonitoringService:
 
         # Parse market times
         self.market_close = self._parse_time(config.get("market_close", "13:00"))
+        # EOD exit happens 1 minute before market close
+        self.eod_exit_time = self._parse_time(config.get("eod_exit_time", "12:59"))
 
     # =========================================================================
     # PUBLIC API
@@ -123,10 +125,9 @@ class TradeMonitoringService:
         Check all open trades for exit conditions.
 
         Evaluates exits in priority order:
-        1. Settlement (at/after market close)
-        2. Condition-based exits (zones, levels, market conditions)
-        3. Price-based exits (stop/target with breakeven & trailing)
-        4. EMA loss exits
+        1. Condition-based exits (stop/target, breakeven, trailing)
+        2. EMA loss exits
+        3. EOD close (1 minute before market close) - only if no other exit triggered
 
         Args:
             ticker: Ticker symbol to check
@@ -162,31 +163,12 @@ class TradeMonitoringService:
         check_time = simulation_timestamp if simulation_timestamp else now
         check_time_of_day = check_time.time() if hasattr(check_time, "time") else current_time
 
-        # Determine the date for market close calculation
-        check_date = check_time.date() if hasattr(check_time, "date") else date.today()
-
-        # Calculate minutes to close for time decay
-        market_close_dt = datetime.combine(check_date, self.market_close)
-        market_close_dt = self.tz.localize(market_close_dt)
-        minutes_to_close = (market_close_dt - check_time).total_seconds() / 60
-
-        # =====================================================================
-        # SETTLEMENT: Close all trades at/after market close
-        # =====================================================================
-        if check_time_of_day >= self.market_close:
+        # Track if we're at EOD close time (1 min before market close)
+        is_eod_close_time = check_time_of_day >= self.eod_exit_time
+        if is_eod_close_time:
             log_info(
-                f"Settlement time reached ({check_time_of_day}), marking {len(open_trades)} trades for exit"
+                f"EOD close time reached ({check_time_of_day}), will check exits then close remaining"
             )
-            for trade in open_trades:
-                result.exits.append(
-                    TradeExitDecision(
-                        trade_id=trade["id"],
-                        trade=dict(trade),
-                        reason="settlement",
-                        exit_underlying=Decimal(str(current_price)),
-                    )
-                )
-            return result  # All trades settled, no need for further checks
 
         for trade in open_trades:
             breakeven_triggered = trade.get("breakeven_triggered", False)
@@ -222,13 +204,29 @@ class TradeMonitoringService:
             # =================================================================
             if trade.get("exit_settings"):
                 exit_settings_dict = trade["exit_settings"]
+                # Handle JSON string from database (asyncpg may return string for JSONB)
+                if isinstance(exit_settings_dict, str):
+                    exit_settings_dict = json.loads(exit_settings_dict)
+                log_info(f"DEBUG Trade {trade['id']}: parsing exit_settings")
                 try:
                     exit_settings = ExitSettings(**exit_settings_dict)
+                    log_info(
+                        f"DEBUG Trade {trade['id']}: parsed OK, stop_loss.static_price={exit_settings.stop_loss.static_price if exit_settings.stop_loss else None}"
+                    )
                 except Exception as e:
-                    log_debug(f"Failed to parse exit_settings: {e}, falling back to legacy")
+                    log_info(f"PARSE FAILED for trade {trade['id']}: {e}")
                     exit_settings = None
 
                 if exit_settings:
+                    log_info(
+                        f"DEBUG Trade {trade['id']}: checking exits at price={current_price}, "
+                        f"stop={exit_settings.stop_loss.static_price if exit_settings.stop_loss else None}, "
+                        f"direction={direction}"
+                    )
+                    # Get context time for logging (only used when something noteworthy happens)
+                    context_time = simulation_timestamp or now
+                    trade_logger = TradeLogger(self.repos)
+
                     # Check stop_loss with new focused function
                     if exit_settings.stop_loss:
                         stop_result = check_stop_loss(
@@ -239,6 +237,12 @@ class TradeMonitoringService:
                         )
                         if stop_result:
                             log_info(f"Stop loss triggered at {current_price}")
+                            await trade_logger.log_exit_triggered(
+                                trade_id=trade["id"],
+                                reason="stop_loss",
+                                exit_price=current_price,
+                                context_time=context_time,
+                            )
                             result.exits.append(
                                 TradeExitDecision(
                                     trade_id=trade["id"],
@@ -259,6 +263,12 @@ class TradeMonitoringService:
                         )
                         if profit_result:
                             log_info(f"Take profit triggered at {current_price}")
+                            await trade_logger.log_exit_triggered(
+                                trade_id=trade["id"],
+                                reason="take_profit",
+                                exit_price=current_price,
+                                context_time=context_time,
+                            )
                             result.exits.append(
                                 TradeExitDecision(
                                     trade_id=trade["id"],
@@ -285,10 +295,22 @@ class TradeMonitoringService:
                             if be_result.triggered:
                                 result.breakeven_triggers.append(trade["id"])
                                 log_info(f"Breakeven triggered at {pnl_pct:.1f}%")
+                                await trade_logger.log_breakeven_triggered(
+                                    trade_id=trade["id"],
+                                    pnl_pct=pnl_pct,
+                                    lock_pct=be_result.lock_pct,
+                                    context_time=context_time,
+                                )
                             # If breakeven is active and P&L drops below lock, exit
                             if be_result.active and pnl_pct <= be_result.lock_pct:
                                 log_info(
                                     f"Breakeven exit: P&L {pnl_pct:.1f}% <= lock {be_result.lock_pct}%"
+                                )
+                                await trade_logger.log_exit_triggered(
+                                    trade_id=trade["id"],
+                                    reason=f"breakeven_exit (P&L {pnl_pct:.1f}% <= lock {be_result.lock_pct}%)",
+                                    exit_price=current_price,
+                                    context_time=context_time,
                                 )
                                 result.exits.append(
                                     TradeExitDecision(
@@ -310,6 +332,22 @@ class TradeMonitoringService:
                                 if isinstance(exit_settings.trailing, TrailingSettings)
                                 else TrailingSettings(**exit_settings.trailing)
                             )
+                            # Log when trailing mode activates (peak reaches trigger)
+                            # Track in result to avoid repeat logging in same monitoring cycle
+                            if (
+                                trailing_settings.enabled
+                                and peak_pnl >= trailing_settings.trigger_pct
+                                and trade["id"] not in result.trailing_activations
+                            ):
+                                await trade_logger.log_trailing_activated(
+                                    trade_id=trade["id"],
+                                    pnl_pct=pnl_pct,
+                                    activation_pct=trailing_settings.trigger_pct,
+                                    trail_pct=trailing_settings.trail_pct,
+                                    context_time=context_time,
+                                )
+                                result.trailing_activations.append(trade["id"])
+
                             trailing_result = check_trailing_stop(
                                 settings=trailing_settings,
                                 pnl_pct=pnl_pct,
@@ -318,6 +356,12 @@ class TradeMonitoringService:
                             if trailing_result:
                                 log_info(
                                     f"Trailing stop triggered: P&L {pnl_pct:.1f}%, peak {peak_pnl:.1f}%"
+                                )
+                                await trade_logger.log_exit_triggered(
+                                    trade_id=trade["id"],
+                                    reason=f"trailing_stop (P&L {pnl_pct:.1f}%, peak was {peak_pnl:.1f}%)",
+                                    exit_price=current_price,
+                                    context_time=context_time,
                                 )
                                 result.exits.append(
                                     TradeExitDecision(
@@ -346,6 +390,19 @@ class TradeMonitoringService:
                                 ema_settings.period,
                                 time_context,
                             )
+
+                            # Log EMA level being tracked (once per monitoring cycle)
+                            if ema_level:
+                                await trade_logger.log_ema_tracking(
+                                    trade_id=trade["id"],
+                                    timeframe=ema_settings.timeframe,
+                                    period=ema_settings.period,
+                                    ema_price=ema_level,
+                                    current_price=current_price,
+                                    direction=direction,
+                                    context_time=context_time,
+                                )
+
                             ema_result = check_ema_exit_simple(
                                 settings=ema_settings,
                                 direction=direction,
@@ -355,6 +412,12 @@ class TradeMonitoringService:
                             if ema_result:
                                 log_info(
                                     f"EMA exit triggered: price {current_price} lost EMA {ema_level}"
+                                )
+                                await trade_logger.log_exit_triggered(
+                                    trade_id=trade["id"],
+                                    reason=f"lost_ema (price {current_price:.2f} vs EMA {ema_level:.2f})",
+                                    exit_price=current_price,
+                                    context_time=context_time,
                                 )
                                 result.exits.append(
                                     TradeExitDecision(
@@ -368,160 +431,33 @@ class TradeMonitoringService:
                         except Exception as e:
                             log_debug(f"Failed to check EMA exit: {e}")
 
-                            # No exit triggered from exit_settings
-                            # The new focused functions above (check_stop_loss, check_take_profit, etc.)
-                            # handle all exit conditions
-                            continue
-
-                    # No exit triggered from exit_settings, skip legacy checks
-                    continue
+                    # No exit triggered from exit_settings
+                    # Fall through to EOD close check below
 
             # =================================================================
-            # PRICE-BASED EXIT CHECKS
+            # EOD CLOSE: If no exit triggered and it's 1 min before market close
             # =================================================================
-            log_debug(
-                f"Trade {trade['id']}: "
-                f"stop={trade.get('price_stop_loss')}, target={trade.get('price_profit_target')}"
-            )
-
-            exit_result = self._check_price_exit(
-                trade=dict(trade),
-                current_price=current_price,
-                direction=direction,
-                pnl_pct=pnl_pct,
-                peak_pnl_pct=peak_pnl,
-                minutes_to_close=minutes_to_close,
-            )
-
-            # Track breakeven triggers
-            if exit_result.breakeven_just_triggered:
-                result.breakeven_triggers.append(trade["id"])
-                log_info(
-                    f"Breakeven triggered for {trade['ticker']} {trade['direction']} at {pnl_pct:.1f}%"
-                )
-
-            # Check EMA exit (if configured and no other exit triggered)
-            ema_exit_reason = None
-            if not exit_result.should_exit:
-                ema_exit_reason = await self._check_ema_exit(
-                    trade=trade,
-                    ticker=ticker,
-                    direction=direction,
-                    current_price=current_price,
-                    time_context=time_context,
-                    now=now,
-                )
-
-            if exit_result.should_exit or ema_exit_reason:
-                final_exit_reason = ema_exit_reason if ema_exit_reason else exit_result.exit_reason
+            if is_eod_close_time:
+                log_info(f"Trade {trade['id']} closing before EOD")
                 result.exits.append(
                     TradeExitDecision(
                         trade_id=trade["id"],
                         trade=dict(trade),
-                        reason=final_exit_reason,
+                        reason="eod_close",
                         exit_underlying=Decimal(str(current_price)),
                     )
                 )
+                continue
+
+            # Trade has no exit_settings and not EOD time - will exit at EOD
+            if not trade.get("exit_settings"):
+                log_debug(f"Trade {trade['id']} has no exit_settings - will exit at EOD")
 
         return result
 
     # =========================================================================
     # PRIVATE - Exit Checking Helpers
     # =========================================================================
-
-    def _check_price_exit(
-        self,
-        trade: dict,
-        current_price: float,
-        direction: str,
-        pnl_pct: float,
-        peak_pnl_pct: float,
-        minutes_to_close: float,
-    ) -> ExitCheckResult:
-        """
-        Check if a trade should exit based on price targets.
-
-        Uses the _exit_rules module for actual calculations.
-        Extracts all required parameters from the trade dict.
-        """
-        # Extract price targets
-        price_profit_target = trade.get("price_profit_target")
-        if price_profit_target is not None:
-            price_profit_target = float(price_profit_target)
-
-        price_stop_loss = trade.get("price_stop_loss")
-        if price_stop_loss is not None:
-            price_stop_loss = float(price_stop_loss)
-
-        # Breakeven state and config
-        breakeven_triggered = trade.get("breakeven_triggered", False)
-        breakeven_mode = trade.get("breakeven_mode", "price_pct")
-        price_breakeven = trade.get("price_breakeven")
-        if price_breakeven is not None:
-            price_breakeven = float(price_breakeven)
-
-        # Build config dicts from trade fields
-        breakeven_config = {
-            "enabled": trade.get("breakeven_enabled", False),
-            "trigger_pct": float(trade.get("breakeven_trigger_pct") or 25),
-            "lock_pct": float(trade.get("breakeven_lock_pct") or 2),
-        }
-
-        trailing_config = {
-            "enabled": trade.get("trailing_stop_enabled", False),
-            "trigger_pct": float(trade.get("trailing_trigger_pct") or 15),
-            "trail_pct": float(trade.get("trailing_stop_pct") or 5),
-        }
-
-        return check_price_exit(
-            direction=direction,
-            current_price=current_price,
-            price_profit_target=price_profit_target,
-            price_stop_loss=price_stop_loss,
-            pnl_pct=pnl_pct,
-            peak_pnl_pct=peak_pnl_pct,
-            breakeven_triggered=breakeven_triggered,
-            breakeven_mode=breakeven_mode,
-            price_breakeven=price_breakeven,
-            breakeven_config=breakeven_config,
-            trailing_config=trailing_config,
-        )
-
-    async def _check_ema_exit(
-        self,
-        trade: dict,
-        ticker: str,
-        direction: str,
-        current_price: float,
-        time_context: TimeContext = None,
-        now: datetime = None,
-    ) -> Optional[str]:
-        """
-        Check if a trade should exit based on EMA conditions.
-
-        Returns exit reason string if should exit, None otherwise.
-        """
-        # Get EMA configuration from trade
-        ema_exit_enabled = trade.get("ema_exit_enabled", False)
-        if not ema_exit_enabled:
-            return None
-
-        ema_timeframe = trade.get("ema_exit_timeframe", "5m")
-        ema_period = trade.get("ema_exit_period", 8)
-
-        # Get the EMA level
-        ema_level = await self._get_ema_level(ticker, ema_timeframe, ema_period, time_context)
-
-        if ema_level is None:
-            log_debug(f"No EMA level found for {ticker} {ema_timeframe} {ema_period}")
-            return None
-
-        # Check using the shared exit rules
-        return check_ema_exit(
-            direction=direction,
-            current_price=current_price,
-            ema_price=ema_level,
-        )
 
     async def _get_ema_level(
         self,

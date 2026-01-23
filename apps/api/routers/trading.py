@@ -18,7 +18,6 @@ from schemas.responses import (
     CancelTradeResponse,
     CloseAllResponse,
     ConfirmTradeResponse,
-    FromAlertTradeResponse,
     ManualTradeOpenedResponse,
     OpenTradesResponse,
     PendingTradeResponse,
@@ -54,7 +53,6 @@ from utils.dependencies import (
 )
 from utils.exceptions import (
     AlertNotFoundError,
-    ConflictError,
     InvalidTradeOperationError,
     QuoteNotAvailableError,
     ServiceUnavailableError,
@@ -63,6 +61,7 @@ from utils.exceptions import (
 )
 from utils.logger import log_error, log_info
 from utils.prices import get_ticker_price
+from services.trade_logger import TradeLogger
 from utils.transformers import transform_open_trade, transform_pending_trade
 from utils.validation import parse_uuid, safe_float
 
@@ -240,8 +239,19 @@ async def update_trade_price_profit_target(
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
 
+    old_value = safe_float(trade.get("price_profit_target"))
+
     updated = await repos.trades.update_trade_price_profit_target(
         trade_uuid, body.price_profit_target
+    )
+
+    # Log the manual edit to trade_logs
+    logger = TradeLogger(repos)
+    await logger.log_target_edited(
+        trade_id=trade_uuid,
+        old_price=old_value,
+        new_price=float(body.price_profit_target),
+        context_time=datetime.now(pytz.UTC),
     )
 
     # Publish trade update event (triggers WebSocket broadcast)
@@ -254,7 +264,7 @@ async def update_trade_price_profit_target(
     return {
         "status": "ok",
         "trade_id": trade_id,
-        "previous": safe_float(trade.get("price_profit_target")),
+        "previous": old_value,
         "new_value": float(body.price_profit_target),
     }
 
@@ -267,7 +277,18 @@ async def update_trade_price_stop_loss(
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
 
+    old_value = safe_float(trade.get("price_stop_loss"))
+
     updated = await repos.trades.update_trade_price_stop_loss(trade_uuid, body.price_stop_loss)
+
+    # Log the manual edit to trade_logs
+    logger = TradeLogger(repos)
+    await logger.log_stop_edited(
+        trade_id=trade_uuid,
+        old_price=old_value,
+        new_price=float(body.price_stop_loss),
+        context_time=datetime.now(pytz.UTC),
+    )
 
     # Publish trade update event (triggers WebSocket broadcast)
     await get_event_bus().publish(
@@ -279,7 +300,7 @@ async def update_trade_price_stop_loss(
     return {
         "status": "ok",
         "trade_id": trade_id,
-        "previous": safe_float(trade.get("price_stop_loss")),
+        "previous": old_value,
         "new_value": float(body.price_stop_loss),
     }
 
@@ -331,59 +352,6 @@ async def update_pending_trade(
     )
 
     return {"status": "ok", "trade": dict(updated_trade)}
-
-
-@router.post("/from-alert/{alert_id}", response_model=FromAlertTradeResponse)
-async def open_trade_from_alert(
-    alert_id: str,
-    engine=Depends(get_trading_engine),
-    repos: Repositories = Depends(get_repositories),
-) -> FromAlertTradeResponse:
-    """
-    Manually trigger a trade from an existing alert.
-    Bypasses confidence threshold and max trades check.
-    """
-    alert_uuid = parse_uuid(alert_id, "alert_id")
-
-    # Fetch the alert from trade_alerts
-    alert = await repos.alerts.get_alert_by_id(alert_uuid)
-
-    if not alert:
-        raise AlertNotFoundError(alert_id)
-
-    # Check if trade already exists for this alert (via confidence record)
-    existing = await repos.trades.get_trade_by_alert_id(alert_uuid)
-
-    if existing:
-        raise ConflictError(
-            "Trade already exists for this alert",
-            code="TRADE_EXISTS",
-            details={"trade_id": str(existing["id"])},
-        )
-
-    try:
-        # Open the trade
-        # TradeOpenedEvent is published internally by trade_service._create_trade()
-        trade = await engine.open_trade(
-            alert_uuid,
-            {
-                "ticker": alert["ticker"],
-                "direction": alert["direction"],
-                "price": float(alert["price"]),
-                "confidence": alert["confidence"],
-            },
-        )
-
-        return {
-            "status": "opened",
-            "trade_id": str(trade["id"]),
-            "alert_id": alert_id,
-            "direction": alert["direction"],
-            "entry_price": float(trade["entry_price"]),
-        }
-    except Exception as e:
-        log_error(f"Failed to open trade from alert {alert_id}: {e}")
-        raise ServiceUnavailableError(f"Failed to open trade: {e}", code="TRADE_OPEN_FAILED")
 
 
 @router.post("/manual", response_model=PendingTradeResponse | ManualTradeOpenedResponse)
@@ -638,4 +606,43 @@ async def close_all_trades_manually(db=Depends(get_db), engine=Depends(get_tradi
         "count": len(closed_trades),
         "total_pnl_dollars": round(total_pnl, 2),
         "trades": closed_trades,
+    }
+
+
+@router.get("/{trade_id}/logs")
+async def get_trade_logs(
+    trade_id: str,
+    repos: Repositories = Depends(get_repositories),
+):
+    """
+    Get all logs for a trade.
+
+    Returns chronological log entries showing the trade's lifecycle:
+    - Trade opened (with entry details)
+    - Exit condition checks
+    - Exit triggered events
+    - Trade closed (with P&L)
+
+    Useful for debugging why a trade exited at a specific price.
+    """
+    trade_uuid = parse_uuid(trade_id, "trade_id")
+
+    # Verify trade exists
+    trade = await repos.trades.get_trade_by_id(trade_uuid)
+    if not trade:
+        raise TradeNotFoundError(trade_id)
+
+    logs = await repos.trade_logs.get_by_trade_id(trade_uuid)
+
+    return {
+        "trade_id": trade_id,
+        "logs": [
+            {
+                "id": str(log["id"]),
+                "log": log["log"],
+                "context_time_at": log["context_time_at"].isoformat(),
+                "created_at": log["created_at"].isoformat(),
+            }
+            for log in logs
+        ],
     }

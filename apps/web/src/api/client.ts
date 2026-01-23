@@ -139,6 +139,18 @@ class KeryxAPI {
     return result
   }
 
+  async getTradeLogs(tradeId: string): Promise<{
+    trade_id: string
+    logs: Array<{
+      id: string
+      log: string
+      context_time_at: string
+      created_at: string
+    }>
+  }> {
+    return this.request(`/trades/${tradeId}/logs`)
+  }
+
   async getPendingOrders(): Promise<{ pending_trades: any[]; count: number }> {
     return this.request('/trades/pending')
   }
@@ -525,8 +537,8 @@ class KeryxAPI {
     formData.append('file', file)
 
     const url = dataType
-      ? `${this.baseURL}/backfill/preview?data_type=${dataType}`
-      : `${this.baseURL}/backfill/preview`
+      ? `${this.baseURL}/alerts/backfill/preview?data_type=${dataType}`
+      : `${this.baseURL}/alerts/backfill/preview`
 
     const response = await fetch(url, {
       method: 'POST',
@@ -555,8 +567,8 @@ class KeryxAPI {
     formData.append('file', file)
 
     const url = dataType
-      ? `${this.baseURL}/backfill/upload?data_type=${dataType}`
-      : `${this.baseURL}/backfill/upload`
+      ? `${this.baseURL}/alerts/backfill/upload?data_type=${dataType}`
+      : `${this.baseURL}/alerts/backfill/upload`
 
     const response = await fetch(url, {
       method: 'POST',

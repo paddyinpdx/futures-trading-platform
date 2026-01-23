@@ -299,6 +299,7 @@ def _extract_results(result: dict) -> dict:
         "losses": result.get("losses", 0),
         "win_rate": result.get("win_rate", 0),
         "total_pnl_dollars": result.get("total_pnl_dollars", 0),
+        "total_points": result.get("total_points", 0),
         "profit_factor": result.get("profit_factor", 0),
         "max_drawdown_pct": result.get("max_drawdown_pct", 0),
         "alerts_processed": result.get("alerts_processed", 0),

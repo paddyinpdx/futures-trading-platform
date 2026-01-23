@@ -39,6 +39,7 @@ interface BacktestResult {
   losses: number
   win_rate: number
   total_pnl_dollars: number
+  total_points: number
   avg_win_dollars: number
   avg_loss_dollars: number
   profit_factor: number
@@ -767,6 +768,13 @@ export function Backtest() {
                         <span className="text-muted-foreground">Win Rate:</span>
                         <span className={`font-medium ${result.win_rate >= 70 ? 'text-green-500' : result.win_rate >= 50 ? 'text-yellow-500' : 'text-red-500'}`}>
                           {result.win_rate}%
+                        </span>
+                      </div>
+                      <div className="text-border">|</div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-muted-foreground">Points:</span>
+                        <span className={`font-bold ${result.total_points >= 0 ? 'text-green-500' : 'text-red-500'}`}>
+                          {result.total_points >= 0 ? '+' : ''}{result.total_points?.toFixed(1) || '0'}
                         </span>
                       </div>
                       <div className="text-border">|</div>

@@ -4,131 +4,153 @@ skinparam backgroundColor white
 skinparam sequenceArrowThickness 1.5
 skinparam responseMessageBelowArrow true
 
-title Live Trading Flow\n(Price Updates & Trade Alert Processing)
+title Live Trading Flow\n(Event-Driven Alert Processing)
 
 ' Define participants
-participant "PriceScheduler\n(every 5s)" as Sched
-participant "PriceService" as PS
-participant "PriceProcessor" as PP
+participant "TradingView" as TV
+participant "Webhook\n(handlers/alerts.py)" as Webhook
+participant "AlertService\n(services/alerts/)" as AS
 database "PostgreSQL" as DB
 participant "EventBus" as Events
-participant "Subscribers" as Subs
-participant "PositionsService" as Positions
-participant "WebSocket" as WS
-participant "Webhook\nService" as Webhook
-participant "Redis" as Redis
-participant "AlertConsumer" as Consumer
-participant "AlertHandler" as AH
-participant "AlertProcessingService" as APS
+participant "AlertQualifierSubscriber\n(subscribers/alert_subscriber.py)" as AQS
+participant "TradeAlertQualifier\n(services/trading/_qualification)" as TAQ
+participant "TradeOpeningSubscriber\n(subscribers/alert_subscriber.py)" as TOS
+participant "TradeService\n(services/trading/trade_service.py)" as TS
 
 ' ============================================================================
-' FLOW 1: PRICE UPDATE (every 5 seconds)
+' FLOW: TRADE ALERT (from TradingView)
 ' ============================================================================
-== Price Update Flow (every 5 seconds) ==
+== Trade Alert Flow (TradingView -> Webhook -> Event-Driven Processing) ==
 
-Sched -> PS: get_price(ticker)
-activate PS
-PS --> Sched: price
-deactivate PS
+TV -> Webhook: POST /webhook/alert\n{message: "REV|SPX|bullish|6050|75|..."}
+activate Webhook
 
-Sched -> PS: on_price_update(ticker, price, "SCHWAB")
-activate PS
-
-PS -> PP: process_price_update(ticker, price, ...)
-activate PP
-
-PP -> DB: INSERT prices
-PP -> Events: publish(PriceUpdatedEvent)
-deactivate PP
-
-note right of Events
-  **Event-Driven Trade Monitoring**
-  PriceUpdatedEvent triggers subscribers
-  for exit checking and UI updates
-end note
-
-Events -> Subs: PriceUpdatedSubscriber
-Subs -> WS: broadcast_price_update()
-
-Events -> Subs: TradeMonitoringSubscriber
-activate Subs
-
-Subs -> DB: get_open_trades(ticker)
-DB --> Subs: open_trades[]
-
-loop for each open trade
-    Subs -> Subs: check_exit_conditions()\n- stop_loss / profit_target\n- breakeven trigger\n- trailing stop\n- EMA exit\n- EOD risk close
-end
-
-alt exit triggered
-    Subs -> DB: UPDATE trades SET status='closed'
-    Subs -> Events: publish(TradeClosedEvent)
-end
-
-deactivate Subs
-
-Events -> Subs: PositionsSnapshotSubscriber
-activate Subs
-Subs -> Positions: get_positions_snapshot()
-Positions -> DB: get_open_trades_filtered()
-Positions --> Subs: snapshot with P&L
-Subs -> WS: broadcast_positions_snapshot()
-deactivate Subs
-
-deactivate PS
-
-' ============================================================================
-' FLOW 2: TRADE ALERT (from TradingView via Webhook)
-' ============================================================================
-== Trade Alert Flow (TradingView -> Webhook -> Redis -> API) ==
-
-Webhook -> Redis: XADD alerts:trade\n{message, ticker, source}
-note right of Webhook
-  Webhook returns 200 immediately.
-  No DB access, no business logic.
-end note
-
-Consumer -> Redis: XREADGROUP alerts:trade
-Redis --> Consumer: alert data
-
-Consumer -> AH: handle_alert(message)
-activate AH
-
-AH -> AH: parse_alert(message)
+Webhook -> Webhook: parse_alert(message)
 note right: Extract ticker, direction,\nconfidence, price, source
 
-alt is_trade_alert (REV, MAC, etc.)
-    AH -> APS: process_trade_alert(alert)
-    activate APS
+Webhook -> AS: store_trade_alert(alert)
+activate AS
 
-    APS -> DB: INSERT trade_alerts
+AS -> DB: INSERT trade_alerts
+DB --> AS: alert_id
 
-    group Qualification Pipeline
-        APS -> APS: qualify()\n- level_context rules\n- zone rules\n- market_conditions\n- time_of_day\n- hard_rejections
-    end
+AS -> Events: publish(TradeAlertStoredEvent)
+note right of Events
+  **Event contains:**
+  - alert_id
+  - ticker
+  - direction
+  - confidence (raw)
+  - price
+  - time_context (None for live)
+end note
 
-    APS -> DB: INSERT trade_alert_qualifications
+AS --> Webhook: (alert_id, is_new)
+deactivate AS
 
-    APS -> APS: Check execution conditions:\n- trading_enabled?\n- market_hours?\n- min_confidence?\n- max_open_trades?
+Webhook --> TV: 200 OK
+note right: Always return 200\nto TradingView
+deactivate Webhook
 
-    APS --> AH: {action, confidence, tags}
-    deactivate APS
+' ============================================================================
+' SUBSCRIBER 1: AlertQualifierSubscriber (Qualification)
+' ============================================================================
+== AlertQualifierSubscriber: Qualification Pipeline ==
 
-    alt action == "ready_to_trade"
-        AH -> DB: INSERT trades (status='open')
-        AH -> Events: publish(TradeOpenedEvent)
-        AH --> Consumer: {action: "opened", trade}
-    else action == "skip"
-        AH --> Consumer: {action: "skip", reason}
-    end
+Events -> AQS: handle(TradeAlertStoredEvent)
+activate AQS
 
-else is_level_alert (MA, KDL, etc.)
-    AH -> DB: INSERT levels
+AQS -> AQS: get_profile_config_service()\nFetch current profile config
+
+AQS -> DB: get_latest_levels(ticker)
+AQS -> DB: get_active_fvg_zones(ticker)
+AQS -> DB: get_market_conditions(ticker)
+
+AQS -> TAQ: process(alert, levels, price, zones, conditions)
+activate TAQ
+
+note right of TAQ
+  **Qualification Pipeline:**
+  1. Level context (support/resistance)
+  2. FVG zone proximity
+  3. Market conditions
+  4. Opinion alignment
+  5. Time of day rules
+  6. Hard rejections
+end note
+
+TAQ --> AQS: TradeAlertQualificationResult\n{confidence, tags[], action, skip_reason}
+deactivate TAQ
+
+AQS -> DB: INSERT trade_alert_qualifications\n(stores confidence_id)
+
+alt result.action == "skip"
+    AQS -> DB: set_trade_skip_reason(alert_id, reason)
+    AQS -> Events: publish(TradeAlertDisqualifiedEvent)
+else result.action != "skip"
+    AQS -> Events: publish(TradeAlertQualifiedEvent)
+    note right of Events
+      **Event contains:**
+      - alert_id
+      - ticker
+      - qualified_confidence
+      - qualification_tags
+      - **confidence_id** (new)
+    end note
 end
 
-deactivate AH
+AQS --> Events: return {action, confidence, tags, confidence_id}
+deactivate AQS
 
-Consumer -> Redis: XACK (acknowledge processed)
+' ============================================================================
+' SUBSCRIBER 2: TradeOpeningSubscriber (Execution Decisions)
+' ============================================================================
+== TradeOpeningSubscriber: Execution Decisions ==
+
+Events -> TOS: handle(TradeAlertQualifiedEvent)
+activate TOS
+
+TOS -> TOS: get_profile_config_service()\nFetch current profile config
+
+group Execution Checks
+    TOS -> TOS: is_market_hours_for_ticker(ticker, now)
+    note right: Ticker-aware market hours\n(futures have extended hours)
+
+    TOS -> TOS: Check allowed_tickers
+    TOS -> TOS: Check min_confidence threshold
+
+    TOS -> DB: get_open_trades_by_ticker()\n(count open trades)
+    TOS -> TOS: Check max_open_trades
+
+    TOS -> TOS: Check past last_entry_time
+end
+
+alt any check fails
+    TOS -> DB: set_trade_skip_reason(alert_id, reason)
+    TOS --> Events: {action: "skip", reason}
+else past_last_entry_time
+    TOS -> Events: publish(TradeConfirmationRequiredEvent)
+    TOS --> Events: {action: "skip", reason: "requires_confirmation"}
+else all checks pass
+    TOS -> TS: open_trade_from_qualified_alert(\n  alert_id, alert_data,\n  confidence_id,\n  qualification_tags)
+    activate TS
+
+    note right of TS
+      **Skips re-qualification!**
+      Qualification already done by
+      AlertQualifierSubscriber.
+      Uses confidence_id from event.
+    end note
+
+    TS -> DB: INSERT trades (status='open')
+    TS -> Events: publish(TradeOpenedEvent)
+    TS --> TOS: {action: "opened", trade}
+    deactivate TS
+
+    TOS --> Events: {action: "opened", trade}
+end
+
+deactivate TOS
 
 ' ============================================================================
 ' KEY OBSERVATIONS
@@ -136,23 +158,22 @@ Consumer -> Redis: XACK (acknowledge processed)
 legend right
   **Key Observations:**
 
-  1. **Webhook Separation:**
-     - Webhook Service only receives & queues
-     - API consumes from Redis Streams
-     - Security isolation achieved
+  1. **Two-Stage Event Flow:**
+     - TradeAlertStoredEvent -> Qualification
+     - TradeAlertQualifiedEvent -> Execution
 
-  2. **Price updates drive trade monitoring**
-     - Scheduler polls every 5 seconds
-     - PriceUpdatedEvent triggers exits
+  2. **Qualification is separate from execution:**
+     - AlertQualifierSubscriber: qualifies alert
+     - TradeOpeningSubscriber: checks restrictions, opens trade
 
-  3. **PositionsService is single source of truth**
-     - Both REST API and WebSocket use it
-     - Handles backtest run filtering
+  3. **No re-qualification:**
+     - TradeOpeningSubscriber receives already-qualified alerts
+     - Uses confidence_id from event
+     - Calls open_trade_from_qualified_alert()
 
-  4. **Event-driven architecture**
-     - Publishers emit events
-     - Subscribers react independently
-     - Decoupled, extensible
+  4. **Same code path as backtest:**
+     - Backtest calls these same subscriber handlers
+     - Ensures identical qualification logic
 endlegend
 
 @enduml
