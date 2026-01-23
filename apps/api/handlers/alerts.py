@@ -361,7 +361,9 @@ async def handle_trade_alert(
 
         elif source.upper() == "MAC":
             # MAC alerts (Golden Cross, Death Cross) - store as trade alerts
-            alert["confidence"] = 0  # MAC alerts are informational
+            # MAC alerts do not include a confidence score so we assign an arbitrary score
+            # to ensure it will get qualified as a trade alert.
+            alert["confidence"] = 75
             alert_service = AlertService(db_pool)
             alert_id, is_new = await alert_service.store_trade_alert(alert)
             result = {

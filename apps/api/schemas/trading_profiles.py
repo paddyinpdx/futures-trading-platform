@@ -8,7 +8,7 @@ single source of truth for all trading configuration.
 from datetime import datetime
 from typing import Any, Literal, Optional, Union
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 # === Profile Type ===
@@ -42,13 +42,31 @@ class PositionSettings(BaseModel):
 # === Nested Settings Models ===
 
 
-class AlertTypesSettings(BaseModel):
-    """Which alert types are enabled for trading."""
+class AlertTypeConfig(BaseModel):
+    """Configuration for a single alert type."""
 
-    reversals: bool = True
-    death_cross: bool = True
-    golden_cross: bool = True
-    orb: bool = False
+    enabled: bool = Field(True, description="Whether this alert type is enabled for trading")
+    trade_alert_ticker: Optional[str] = Field(
+        None,
+        description="Ticker to watch for this alert type. None = use position ticker.",
+    )
+
+
+class AlertTypesSettings(BaseModel):
+    """Which alert types are enabled for trading and their watch tickers."""
+
+    reversals: AlertTypeConfig = Field(default_factory=AlertTypeConfig)
+    death_cross: AlertTypeConfig = Field(default_factory=AlertTypeConfig)
+    golden_cross: AlertTypeConfig = Field(default_factory=AlertTypeConfig)
+    orb: AlertTypeConfig = Field(default_factory=lambda: AlertTypeConfig(enabled=False))
+
+    @field_validator("reversals", "death_cross", "golden_cross", "orb", mode="before")
+    @classmethod
+    def convert_bool_to_config(cls, v: Any) -> AlertTypeConfig | dict:
+        """Backward compatibility: convert bool to AlertTypeConfig."""
+        if isinstance(v, bool):
+            return AlertTypeConfig(enabled=v, trade_alert_ticker=None)
+        return v
 
 
 class LevelWeights(BaseModel):

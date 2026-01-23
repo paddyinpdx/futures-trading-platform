@@ -68,15 +68,21 @@ export interface RestrictionCriterion {
   value: number | string                       // Price number or time string "HH:MM" in PT
 }
 
+// Configuration for a single alert type
+export interface AlertTypeConfig {
+  enabled: boolean
+  trade_alert_ticker?: string | null  // Ticker to watch for this alert type. null = use position ticker
+}
+
 export interface TradingProfileSettings {
   position?: PositionSettings
   qualification: {
     min_confidence: number
     alert_types?: {
-      reversals?: boolean
-      death_cross?: boolean
-      golden_cross?: boolean
-      orb?: boolean
+      reversals?: AlertTypeConfig | boolean  // boolean for backward compat
+      death_cross?: AlertTypeConfig | boolean
+      golden_cross?: AlertTypeConfig | boolean
+      orb?: AlertTypeConfig | boolean
     }
     level_context?: {
       threshold?: number

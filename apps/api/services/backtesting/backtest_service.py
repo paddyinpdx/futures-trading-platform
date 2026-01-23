@@ -57,7 +57,6 @@ See: plans/backtester-dry-refactoring.md for the full refactoring plan.
 ===============================================================================
 """
 
-import json
 import re
 from collections import defaultdict
 from datetime import date, datetime, timedelta
@@ -66,14 +65,17 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from schemas.backtest import BacktestRunConfig
 
+
+from uuid import UUID
+
 from context import load_time_context
+from services.data_availability import get_backtest_trade_alerts
 from utils.instruments import get_futures_multiplier, get_instrument_type
 from utils.logger import log_debug, log_info
-from utils.transformers import transform_target_fields
+from utils.transformers import serialize_for_json
 
 # Constants for backtest
 BACKTEST_ACCOUNT = "Backtest"
-
 
 # Track cancelled backtest run IDs for graceful cancellation
 _cancelled_runs: set[str] = set()
@@ -129,117 +131,6 @@ def clear_cancelled(run_id: str) -> None:
 # each run creates its own qualification and trade records. No cleanup needed.
 # Previous runs are preserved for historical comparison.
 # See: plans/qualification-simplification.md Part D
-
-
-async def _get_closed_backtest_trades(
-    db_pool, backtest_date: date, tz, trade_ticker: str, backtest_run_id: str = None
-) -> list:
-    """
-    Query closed backtest trades for a date from the database.
-
-    Args:
-        db_pool: Database connection pool
-        backtest_date: Date to query
-        tz: Timezone string
-        trade_ticker: Ticker for trades (e.g., MES1 for futures)
-        backtest_run_id: UUID of the backtest run to filter by (required for isolation)
-
-    Returns:
-        List of closed trade dicts
-    """
-    # Build query with optional backtest_run_id filter
-    if backtest_run_id:
-        rows = await db_pool.fetch(
-            """
-            SELECT
-                t.*,
-                ta.tv_alert_message,
-                taq.raw_score as original_confidence,
-                taq.qualified_score as qualified_confidence,
-                taq.qualification_details
-            FROM trades t
-            LEFT JOIN trade_alert_qualifications taq ON t.trade_alert_qualification_id = taq.id
-            LEFT JOIN trade_alerts ta ON taq.trade_alert_id = ta.id
-            WHERE DATE(t.opened_at AT TIME ZONE $1) = $2
-              AND t.trading_account = $3
-              AND t.ticker = $4
-              AND t.status = 'closed'
-              AND t.backtest_run_id = $5
-            ORDER BY t.opened_at
-            """,
-            str(tz),
-            backtest_date,
-            BACKTEST_ACCOUNT,
-            trade_ticker,
-            backtest_run_id,
-        )
-    else:
-        # Fallback for legacy calls without run_id (shouldn't happen)
-        rows = await db_pool.fetch(
-            """
-            SELECT
-                t.*,
-                ta.tv_alert_message,
-                taq.raw_score as original_confidence,
-                taq.qualified_score as qualified_confidence,
-                taq.qualification_details
-            FROM trades t
-            LEFT JOIN trade_alert_qualifications taq ON t.trade_alert_qualification_id = taq.id
-            LEFT JOIN trade_alerts ta ON taq.trade_alert_id = ta.id
-            WHERE DATE(t.opened_at AT TIME ZONE $1) = $2
-              AND t.trading_account = $3
-              AND t.ticker = $4
-              AND t.status = 'closed'
-            ORDER BY t.opened_at
-            """,
-            str(tz),
-            backtest_date,
-            BACKTEST_ACCOUNT,
-            trade_ticker,
-        )
-
-    trades = []
-    for row in rows:
-        trade = dict(row)
-        # Parse qualification details if present
-        if trade.get("qualification_details"):
-            try:
-                details = json.loads(trade["qualification_details"])
-                trade["tags"] = details.get("tags", [])
-            except (json.JSONDecodeError, TypeError):
-                trade["tags"] = []
-        else:
-            trade["tags"] = []
-
-        # Convert Decimal fields to float for JSON serialization
-        for field in [
-            "entry_price",
-            "exit_price",
-            "entry_option_price",
-            "exit_option_price",
-            "strike",
-            "pnl_pct",
-            "pnl_dollars",
-            "peak_pnl_pct",
-            "max_drawdown_pct",
-        ]:
-            if trade.get(field) is not None:
-                trade[field] = float(trade[field])
-
-        # Map DB fields to expected output format
-        trade["entry_option"] = trade.get("entry_option_price")
-        trade["exit_option"] = trade.get("exit_option_price")
-        trade["entry_time"] = trade["opened_at"].isoformat() if trade.get("opened_at") else None
-        trade["exit_time"] = trade["closed_at"].isoformat() if trade.get("closed_at") else None
-
-        # Extract stop/target from exit_settings using shared transformer
-        target_fields = transform_target_fields(trade)
-        trade["price_stop_loss"] = target_fields.get("price_stop_loss")
-        trade["price_profit_target"] = target_fields.get("price_profit_target")
-
-        trades.append(trade)
-
-    return trades
 
 
 def _extract_confidence_from_message(message: str) -> int | None:
@@ -747,23 +638,13 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
         + (f" [multiplier: ${futures_multiplier}/pt]" if futures_multiplier else "")
     )
 
-    # Load trade alerts from database
-    # Trade alerts must come from the same ticker as position.ticker
-    raw_signals = await db_pool.fetch(
-        """
-        SELECT a.id, a.ticker, a.direction, a.price,
-               a.source, a.tv_alert_message, a.created_at as timestamp,
-               c.raw_score as stored_confidence
-        FROM trade_alerts a
-        LEFT JOIN trade_alert_qualifications c ON c.trade_alert_id = a.id AND c.backtest_run_id IS NULL
-        WHERE a.ticker = $1
-          AND DATE(a.created_at AT TIME ZONE $2) = $3
-          AND a.direction IS NOT NULL
-        ORDER BY a.created_at
-        """,
-        trade_ticker,
-        str(tz),
-        backtest_date,
+    # Load trade alerts from database via data_availability service
+    # This handles building usable pairs and fetching alerts
+    raw_signals = await get_backtest_trade_alerts(
+        db_pool=db_pool,
+        profile_settings={"position": {"ticker": trade_ticker}, "qualification": qualifier_config},
+        backtest_date=backtest_date,
+        tz=tz,
     )
 
     # Convert to dicts and extract confidence from message if not stored
@@ -1026,9 +907,9 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
     # CALCULATE STATS FROM DATABASE
     # Trades are now created and closed via TradeManager, query DB for results
     # =======================================================================
-    closed_trades = await _get_closed_backtest_trades(
-        db_pool, backtest_date, tz, trade_ticker, backtest_run_id
-    )
+    closed_trades_raw = await trading_engine.get_closed_trades_for_run(UUID(backtest_run_id))
+    # Serialize for JSON (converts Decimal to float, UUID to str, datetime to isoformat)
+    closed_trades = serialize_for_json(closed_trades_raw)
 
     if not closed_trades:
         # Count alerts by source even when no trades
@@ -1065,7 +946,10 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
 
     tag_stats = {}
     for trade in closed_trades:
-        for tag in trade.get("tags", []):
+        # Tags stored as comma-separated string in DB
+        tags_str = trade.get("tags") or ""
+        tags_list = [t for t in tags_str.split(",") if t]
+        for tag in tags_list:
             if tag not in tag_stats:
                 tag_stats[tag] = {"count": 0, "wins": 0, "total_pnl": 0}
             tag_stats[tag]["count"] += 1

@@ -94,14 +94,12 @@ export function Backtest() {
 
   // Results state - will be rehydrated from saved run
   const [result, setResult] = useState<BacktestResult | null>(null)
-  const [multiProfileResults, setMultiProfileResults] = useState<Record<string, BacktestResult> | null>(null)
-  const [selectedProfileTab, setSelectedProfileTab] = useState<string>(() => {
+
+  // Profile selection (single profile)
+  const [profiles, setProfiles] = useState<TradingProfile[]>([])
+  const [selectedProfile, setSelectedProfile] = useState<string>(() => {
     return localStorage.getItem(BACKTEST_SELECTED_PROFILE_KEY) || ''
   })
-
-  // Profile selection (up to 4 profiles for comparison)
-  const [profiles, setProfiles] = useState<TradingProfile[]>([])
-  const [selectedProfiles, setSelectedProfiles] = useState<string[]>([])
 
   // Data availability check state
   const [availabilityResult, setAvailabilityResult] = useState<DataAvailabilityResponse | null>(null)
@@ -116,23 +114,24 @@ export function Backtest() {
       let selectedProfile: TradingProfile | undefined
 
       // Auto-select BACKTEST profile if available, otherwise DEFAULT
+      let autoSelectedProfile: TradingProfile | undefined
       if (data.profiles.length > 0) {
         const backtestProfile = data.profiles.find(p => p.name === 'BACKTEST')
         const defaultProfile = data.profiles.find(p => p.name === 'DEFAULT')
         if (backtestProfile) {
-          selectedProfile = backtestProfile
-          setSelectedProfiles([backtestProfile.name])
+          autoSelectedProfile = backtestProfile
+          setSelectedProfile(backtestProfile.name)
         } else if (defaultProfile) {
-          selectedProfile = defaultProfile
-          setSelectedProfiles([defaultProfile.name])
+          autoSelectedProfile = defaultProfile
+          setSelectedProfile(defaultProfile.name)
         } else {
-          selectedProfile = data.profiles[0]
-          setSelectedProfiles([data.profiles[0].name])
+          autoSelectedProfile = data.profiles[0]
+          setSelectedProfile(data.profiles[0].name)
         }
       }
 
       // Get ticker from selected profile (default to SPY)
-      const ticker = selectedProfile?.settings?.position?.ticker || 'SPY'
+      const ticker = autoSelectedProfile?.settings?.position?.ticker || 'SPY'
       return { profiles: data.profiles, selectedTicker: ticker }
     } catch (error) {
       console.error('Failed to load profiles:', error)
@@ -191,14 +190,23 @@ export function Backtest() {
               setResult(run.results as unknown as BacktestResult)
             }
 
-            if (run.data_availability) {
-              setAvailabilityResult(run.data_availability)
+            // Check if stored DA is in new format (has ✓/✗ in trade_alerts details)
+            const da = run.data_availability as DataAvailabilityResponse | null
+            const hasNewFormat = da?.requirements?.some(r =>
+              r.data_type === 'trade_alerts' &&
+              (r.details?.includes('✓') || r.details?.includes('✗'))
+            )
+
+            if (da && hasNewFormat) {
+              // New format - use it directly
+              setAvailabilityResult(da)
               setLastCheckedEndDate(run.date_range_end)
             }
+            // If old format or no DA, leave availabilityResult null
+            // The user can click refresh to get new format
 
             if (run.profile_name) {
-              setSelectedProfiles([run.profile_name])
-              setSelectedProfileTab(run.profile_name)
+              setSelectedProfile(run.profile_name)
             }
 
             setResultsTab('latest')
@@ -224,12 +232,12 @@ export function Backtest() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Persist selected profile tab to localStorage
+  // Persist selected profile to localStorage
   useEffect(() => {
-    if (selectedProfileTab) {
-      localStorage.setItem(BACKTEST_SELECTED_PROFILE_KEY, selectedProfileTab)
+    if (selectedProfile) {
+      localStorage.setItem(BACKTEST_SELECTED_PROFILE_KEY, selectedProfile)
     }
-  }, [selectedProfileTab])
+  }, [selectedProfile])
 
   // Track the last checked date range
   const [lastCheckedEndDate, setLastCheckedEndDate] = useState<string | null>(null)
@@ -239,16 +247,14 @@ export function Backtest() {
     setResultsTab('datacheck')
 
     if (!startDate || !endDate) return
-    if (selectedProfiles.length === 0) return
-
-    const profileName = selectedProfiles[0]
+    if (!selectedProfile) return
 
     setAvailabilityLoading(true)
     setAvailabilityResult(null)
 
     try {
       // Use the new profile-aware check-availability endpoint
-      const result = await api.checkAvailability(profileName, startDate, endDate)
+      const result = await api.checkAvailability(selectedProfile, startDate, endDate)
       setAvailabilityResult(result)
       setLastCheckedEndDate(endDate)
     } catch (err) {
@@ -267,15 +273,14 @@ export function Backtest() {
       return
     }
 
-    if (selectedProfiles.length === 0) {
-      setError('Please select at least one profile')
+    if (!selectedProfile) {
+      setError('Please select a profile')
       return
     }
 
     setLoading(true)
     setError('')
     setResult(null)
-    setMultiProfileResults(null)
     setResultsTab('latest')
     // Clear previous run ID - will be replaced when new run completes
     localStorage.removeItem(BACKTEST_RUN_ID_KEY)
@@ -289,103 +294,43 @@ export function Backtest() {
     const isSingleDay = startDate === endDate
 
     try {
-      // Helper to build request body for a profile
-      const buildRequestBody = (profileName: string) => {
-        const requestBody: any = {
-          profile_name: profileName,
-          save_run: true, // Always save runs for history
-        }
-
-        // Add date or date_range based on whether start == end
-        if (isSingleDay) {
-          requestBody.date = startDate
-        } else {
-          requestBody.date_range = { start: startDate, end: endDate }
-        }
-
-        return requestBody
+      const requestBody: any = {
+        profile_name: selectedProfile,
       }
 
-      // If multiple profiles selected, run comparison
-      if (selectedProfiles.length > 1) {
-        const results: Record<string, BacktestResult> = {}
-
-        // Run all selected profiles in parallel
-        await Promise.all(
-          selectedProfiles.map(async (profileName) => {
-            console.log(`[Backtest] Running profile: ${profileName}`)
-            const requestBody = buildRequestBody(profileName)
-
-            const response = await fetch('/api/backtest', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(requestBody),
-              signal: controller.signal
-            })
-
-            const data = await response.json()
-            console.log(`[Backtest] ${profileName} result:`, {
-              pnl: data.total_pnl_dollars,
-              winRate: data.win_rate,
-              trades: data.total_trades,
-              profile: profileName
-            })
-            if (!data.error) {
-              results[profileName] = data
-            }
-          })
-        )
-
-        setMultiProfileResults(results)
-        // Default to the profile with highest P&L
-        const sortedResults = Object.entries(results)
-          .sort(([, a], [, b]) => b.total_pnl_dollars - a.total_pnl_dollars)
-        const bestProfile = sortedResults[0]?.[0]
-        const bestResult = sortedResults[0]?.[1]
-        // Get first day's P&L from daily_results, or total if single day
-        const firstDayPnL = bestResult?.daily_results?.[0]?.pnl_dollars ?? bestResult?.total_pnl_dollars
-        if (bestProfile) {
-          setSelectedProfileTab(bestProfile)
-        }
-        // Store run_id from best result for rehydration
-        if (bestResult?.run_id) {
-          localStorage.setItem(BACKTEST_RUN_ID_KEY, bestResult.run_id)
-          setSavedRunId(bestResult.run_id)
-        }
-        // Enter historical mode with first day of range and first day's P&L
-        enterHistoricalMode(startDate, bestProfile, firstDayPnL)
+      // Add date or date_range based on whether start == end
+      if (isSingleDay) {
+        requestBody.date = startDate
       } else {
-        // Single profile backtest
-        const profileName = selectedProfiles[0]
-        const requestBody = buildRequestBody(profileName)
+        requestBody.date_range = { start: startDate, end: endDate }
+      }
 
-        const response = await fetch('/api/backtest', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(requestBody),
-          signal: controller.signal
-        })
+      const response = await fetch('/api/backtest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(requestBody),
+        signal: controller.signal
+      })
 
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}`)
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`)
+      }
+
+      const data = await response.json()
+
+      if (data.error) {
+        setError(data.error)
+      } else {
+        setResult(data)
+        // Store run_id for rehydration
+        if (data.run_id) {
+          localStorage.setItem(BACKTEST_RUN_ID_KEY, data.run_id)
+          setSavedRunId(data.run_id)
         }
-
-        const data = await response.json()
-
-        if (data.error) {
-          setError(data.error)
-        } else {
-          setResult(data)
-          // Store run_id for rehydration
-          if (data.run_id) {
-            localStorage.setItem(BACKTEST_RUN_ID_KEY, data.run_id)
-            setSavedRunId(data.run_id)
-          }
-          // Get first day's P&L from daily_results, or total if single day
-          const firstDayPnL = data.daily_results?.[0]?.pnl_dollars ?? data.total_pnl_dollars
-          // Enter historical mode with first day of range and first day's P&L
-          enterHistoricalMode(startDate, profileName, firstDayPnL)
-        }
+        // Get first day's P&L from daily_results, or total if single day
+        const firstDayPnL = data.daily_results?.[0]?.pnl_dollars ?? data.total_pnl_dollars
+        // Enter historical mode with first day of range and first day's P&L
+        enterHistoricalMode(startDate, selectedProfile, firstDayPnL)
       }
 
     } catch (err: any) {
@@ -513,72 +458,56 @@ export function Backtest() {
 
               {/* ===== TRADING PROFILE ===== */}
               <div className="relative pb-6">
-                <div className="mb-3">
+                <div className="mb-3 flex items-center justify-between">
                   <h3 className="text-sm font-semibold">Trading Profile</h3>
-                  <p className="text-xs text-muted-foreground">Select up to 4 profiles to compare</p>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setActiveTab('profiles')}
+                    className="flex items-center gap-1 h-7 text-xs"
+                  >
+                    <Settings className="w-3 h-3" />
+                    Manage
+                  </Button>
                 </div>
 
-                <div className="space-y-4">
-                  {/* Profile Selection */}
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <label className="text-sm font-medium">Select Profiles</label>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setActiveTab('profiles')}
-                        className="flex items-center gap-1 h-7 text-xs"
-                      >
-                        <Settings className="w-3 h-3" />
-                        Manage
-                      </Button>
+                <div className="space-y-2">
+                  {profiles.map((profile) => (
+                    <div key={profile.name} className="flex items-center gap-2">
+                      <input
+                        type="radio"
+                        name="profile"
+                        id={`profile-${profile.name}`}
+                        checked={selectedProfile === profile.name}
+                        onChange={() => setSelectedProfile(profile.name)}
+                        disabled={loading || isRehydrating}
+                        className="cursor-pointer disabled:cursor-not-allowed"
+                      />
+                      <label htmlFor={`profile-${profile.name}`} className="text-sm cursor-pointer flex-1">
+                        {profile.name}
+                      </label>
                     </div>
-                    <div className="space-y-2">
-                      {profiles.map((profile) => (
-                        <div key={profile.name} className="flex items-center gap-2">
-                          <input
-                            type="checkbox"
-                            id={`profile-${profile.name}`}
-                            checked={selectedProfiles.includes(profile.name)}
-                            onChange={(e) => {
-                              if (e.target.checked) {
-                                if (selectedProfiles.length < 4) {
-                                  setSelectedProfiles([...selectedProfiles, profile.name])
-                                }
-                              } else {
-                                setSelectedProfiles(selectedProfiles.filter(p => p !== profile.name))
-                              }
-                            }}
-                            disabled={loading || isRehydrating || (!selectedProfiles.includes(profile.name) && selectedProfiles.length >= 4)}
-                            className="cursor-pointer disabled:cursor-not-allowed"
-                          />
-                          <label htmlFor={`profile-${profile.name}`} className="text-sm cursor-pointer flex-1">
-                            {profile.name}
-                          </label>
-                        </div>
-                      ))}
-                    </div>
+                  ))}
 
-                    {profiles.length === 0 && (
-                      <div className="text-sm text-muted-foreground py-4 text-center">
-                        No profiles found. Create one on the Profiles tab.
-                      </div>
-                    )}
-                  </div>
+                  {profiles.length === 0 && (
+                    <div className="text-sm text-muted-foreground py-4 text-center">
+                      No profiles found. Create one on the Profiles tab.
+                    </div>
+                  )}
                 </div>
               </div>
 
               {/* Run Button */}
               <Button
                 onClick={runBacktest}
-                disabled={loading || isRehydrating || selectedProfiles.length === 0 || !startDate || !endDate}
+                disabled={loading || isRehydrating || !selectedProfile || !startDate || !endDate}
                 className="w-full bg-green-600 hover:bg-green-700"
                 size="lg"
               >
                 {loading ? 'Running Backtest...' : (
                   <span className="flex items-center gap-2">
                     <PlayCircle className="w-5 h-5" />
-                    Run Backtest {selectedProfiles.length > 1 ? `(${selectedProfiles.length} profiles)` : ''}
+                    Run Backtest
                   </span>
                 )}
               </Button>
@@ -648,103 +577,19 @@ export function Backtest() {
                 </Card>
               )}
 
-              {!loading && !result && !multiProfileResults && (
+              {!loading && !result && (
                 <Card>
                   <CardContent className="flex items-center justify-center h-64">
                     <div className="text-center text-muted-foreground">
                       <div className="text-lg mb-2">No results yet</div>
-                      <div className="text-sm">Select dates and profiles, then run a backtest</div>
+                      <div className="text-sm">Select dates and a profile, then run a backtest</div>
                     </div>
                   </CardContent>
                 </Card>
               )}
 
-              {/* Multi-Profile Results (Profile comparison) */}
-              {!loading && multiProfileResults && (
-                <div className="space-y-6">
-                  {/* Profile Comparison Cards */}
-                  <Card>
-                    <CardHeader>
-                      <CardTitle>Profile Comparison</CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                      <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                        {Object.entries(multiProfileResults)
-                          .sort(([, a], [, b]) => b.total_pnl_dollars - a.total_pnl_dollars)
-                          .map(([profileName, pr]) => (
-                            <button
-                              key={profileName}
-                              onClick={() => setSelectedProfileTab(profileName)}
-                              className={`p-3 rounded-lg border-2 transition-all cursor-pointer ${
-                                selectedProfileTab === profileName
-                                  ? 'border-blue-500 bg-blue-500/20 shadow-lg'
-                                  : 'border-border hover:border-blue-500/50 hover:bg-blue-500/5 hover:shadow-md'
-                              }`}
-                            >
-                              <div className="font-semibold mb-1">{profileName}</div>
-                              <div className={`text-2xl font-bold ${pr.total_pnl_dollars >= 0 ? 'text-green-500' : 'text-red-500'}`}>
-                                {pr.total_pnl_dollars >= 0 ? '+' : ''}${pr.total_pnl_dollars.toFixed(0)}
-                              </div>
-                              <div className="text-sm text-muted-foreground">{pr.win_rate}% WR • {pr.trades} trades</div>
-                            </button>
-                          ))}
-                      </div>
-                      <div className="text-xs text-muted-foreground mt-2 text-center">
-                        Click a profile to see detailed breakdown below
-                      </div>
-                    </CardContent>
-                  </Card>
-
-                  {/* Selected Profile Detailed Results */}
-                  {multiProfileResults[selectedProfileTab] && (() => {
-                    const profileResult = multiProfileResults[selectedProfileTab]
-                    return (
-                      <>
-                        {/* Tag Analysis */}
-                        {profileResult.tag_analysis && Object.keys(profileResult.tag_analysis).length > 0 && (
-                          <Card>
-                            <CardHeader>
-                              <CardTitle>Tag Performance Analysis</CardTitle>
-                              <div className="text-sm text-blue-500 mt-1">Profile: {selectedProfileTab}</div>
-                            </CardHeader>
-                            <CardContent>
-                              <div className="space-y-2">
-                                {Object.entries(profileResult.tag_analysis)
-                                  .sort(([, a], [, b]) => b.total_pnl - a.total_pnl)
-                                  .map(([tag, stats]) => {
-                                    const winRate = stats.count > 0 ? (stats.wins / stats.count) * 100 : 0
-
-                                    return (
-                                      <div
-                                        key={tag}
-                                        className="flex items-center justify-between p-3 rounded bg-muted/30 gap-3"
-                                      >
-                                        <div className="flex-1">
-                                          <Badge variant="secondary" className="text-sm font-normal">
-                                            {tag}
-                                          </Badge>
-                                          <div className="text-xs text-muted-foreground mt-1">
-                                            {stats.count} trades • {stats.wins}/{stats.count} wins ({winRate.toFixed(0)}%)
-                                          </div>
-                                        </div>
-                                        <div className={`font-bold text-lg ${stats.total_pnl >= 0 ? 'text-green-500' : 'text-red-500'}`}>
-                                          {stats.total_pnl >= 0 ? '+' : ''}${stats.total_pnl.toFixed(0)}
-                                        </div>
-                                      </div>
-                                    )
-                                  })}
-                              </div>
-                            </CardContent>
-                          </Card>
-                        )}
-                      </>
-                    )
-                  })()}
-                </div>
-              )}
-
-              {/* Single Profile Results */}
-              {!loading && result && !multiProfileResults && (
+              {/* Results */}
+              {!loading && result && (
                 <div className="space-y-4">
                   {/* Compact Summary Bar */}
                   <div className="p-4 rounded-lg border bg-card">
@@ -806,7 +651,7 @@ export function Backtest() {
                           const select = document.getElementById('dashboard-date-select') as HTMLSelectElement
                           const selectedDate = select.value
                           const dayResult = result.daily_results?.find(d => d.date === selectedDate)
-                          enterHistoricalMode(selectedDate, selectedProfiles[0], dayResult?.pnl_dollars)
+                          enterHistoricalMode(selectedDate, selectedProfile, dayResult?.pnl_dollars)
                           setActiveTab('dashboard')
                         }}
                         className="bg-green-600 hover:bg-green-700"
@@ -819,7 +664,7 @@ export function Backtest() {
                   ) : (
                     <Button
                       onClick={() => {
-                        enterHistoricalMode(startDate, selectedProfiles[0], result.total_pnl_dollars)
+                        enterHistoricalMode(startDate, selectedProfile, result.total_pnl_dollars)
                         setActiveTab('dashboard')
                       }}
                       className="w-full bg-green-600 hover:bg-green-700"
@@ -903,6 +748,11 @@ export function Backtest() {
                     <div className="flex items-center justify-between mb-2">
                       <span className="font-semibold">
                         Data Availability Report for Profile "{availabilityResult.profile_name}"
+                        {(() => {
+                          const profile = profiles.find(p => p.name === availabilityResult.profile_name)
+                          const ticker = profile?.settings?.position?.ticker
+                          return ticker ? ` (${ticker})` : ''
+                        })()}
                       </span>
                       <div className="text-right">
                         <div className="text-xs text-muted-foreground">
@@ -964,8 +814,17 @@ export function Backtest() {
                                   </span>
                                 )}
                               </td>
-                              <td className="p-2 text-muted-foreground">
-                                {req.details}
+                              <td className="p-2 text-muted-foreground whitespace-pre-line">
+                                {req.details.split('\n').map((line, i) => (
+                                  <span key={i}>
+                                    {i > 0 && <br />}
+                                    {line.startsWith('✓') ? (
+                                      <><span className="text-green-500">✓</span>{line.slice(1)}</>
+                                    ) : line.startsWith('✗') ? (
+                                      <><span className="text-red-500">✗</span>{line.slice(1)}</>
+                                    ) : line}
+                                  </span>
+                                ))}
                               </td>
                             </tr>
                           )

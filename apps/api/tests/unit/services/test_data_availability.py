@@ -498,3 +498,114 @@ class TestWompWompMessage:
         assert "CAN PROCEED (with gaps)" in summary
         assert "gaps remain after backfill" in summary
         assert "Womp womp" not in summary
+
+
+class TestBuildUsableAlertPairs:
+    """Tests for _build_usable_alert_pairs helper function."""
+
+    def test_default_config_returns_all_enabled_types(self):
+        """Default config should enable REV and MAC for position ticker."""
+        from services.data_availability import _build_usable_alert_pairs
+
+        profile = {"qualification": {}}
+        pairs = _build_usable_alert_pairs(profile, "MES1")
+
+        # Default: reversals, death_cross, golden_cross enabled; orb disabled
+        assert ("REV", "MES1") in pairs
+        assert ("MAC", "MES1") in pairs
+        assert ("ORB", "MES1") not in pairs
+
+    def test_boolean_format_backward_compatibility(self):
+        """Old boolean format should work correctly."""
+        from services.data_availability import _build_usable_alert_pairs
+
+        profile = {
+            "qualification": {
+                "alert_types": {
+                    "reversals": True,
+                    "death_cross": False,
+                    "golden_cross": False,
+                    "orb": False,
+                }
+            }
+        }
+        pairs = _build_usable_alert_pairs(profile, "SPX")
+
+        assert ("REV", "SPX") in pairs
+        assert ("MAC", "SPX") not in pairs  # Both death_cross and golden_cross disabled
+        assert ("ORB", "SPX") not in pairs
+
+    def test_new_object_format_with_custom_ticker(self):
+        """New object format should use trade_alert_ticker."""
+        from services.data_availability import _build_usable_alert_pairs
+
+        profile = {
+            "qualification": {
+                "alert_types": {
+                    "reversals": {"enabled": True, "trade_alert_ticker": "SPX"},
+                    "death_cross": {"enabled": True, "trade_alert_ticker": "MES1"},
+                    "golden_cross": {"enabled": True, "trade_alert_ticker": "MES1"},
+                }
+            }
+        }
+        pairs = _build_usable_alert_pairs(profile, "MES1")
+
+        # Reversals configured for SPX
+        assert ("REV", "SPX") in pairs
+        assert ("REV", "MES1") not in pairs
+
+        # MAC configured for MES1
+        assert ("MAC", "MES1") in pairs
+        assert ("MAC", "SPX") not in pairs
+
+    def test_null_trade_alert_ticker_falls_back_to_position(self):
+        """When trade_alert_ticker is null, should use position ticker."""
+        from services.data_availability import _build_usable_alert_pairs
+
+        profile = {
+            "qualification": {
+                "alert_types": {
+                    "reversals": {"enabled": True, "trade_alert_ticker": None},
+                }
+            }
+        }
+        pairs = _build_usable_alert_pairs(profile, "MES1")
+
+        assert ("REV", "MES1") in pairs
+
+    def test_disabled_alert_type_not_in_pairs(self):
+        """Disabled alert types should not appear in usable pairs."""
+        from services.data_availability import _build_usable_alert_pairs
+
+        profile = {
+            "qualification": {
+                "alert_types": {
+                    "reversals": {"enabled": False, "trade_alert_ticker": "SPX"},
+                }
+            }
+        }
+        pairs = _build_usable_alert_pairs(profile, "MES1")
+
+        assert ("REV", "SPX") not in pairs
+        assert ("REV", "MES1") not in pairs
+
+    def test_mixed_tickers_for_different_alert_types(self):
+        """Different alert types can have different tickers."""
+        from services.data_availability import _build_usable_alert_pairs
+
+        profile = {
+            "qualification": {
+                "alert_types": {
+                    "reversals": {"enabled": True, "trade_alert_ticker": "SPX"},
+                    "death_cross": {"enabled": True, "trade_alert_ticker": "MES1"},
+                    "golden_cross": {"enabled": True, "trade_alert_ticker": "MES1"},
+                    "orb": {"enabled": True, "trade_alert_ticker": "SPX"},
+                }
+            }
+        }
+        pairs = _build_usable_alert_pairs(profile, "MES1")
+
+        assert ("REV", "SPX") in pairs
+        assert ("MAC", "MES1") in pairs
+        assert ("ORB", "SPX") in pairs
+        assert len(pairs) == 3  # REV, MAC, ORB (MAC appears once for both death/golden)

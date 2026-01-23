@@ -32,6 +32,9 @@ forbidden_modules =
     repositories.trades
     repositories.alerts
     repositories.levels
+# data_availability is a service that legitimately uses repositories for alert fetching
+ignore_imports =
+    services.backtesting.backtest_service -> services.data_availability
 
 # =============================================================================
 # Router/Handler Encapsulation

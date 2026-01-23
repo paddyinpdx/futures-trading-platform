@@ -1037,6 +1037,18 @@ class TradeService:
         """
         return await self.alert_repo.get_confidence_with_alert(alert_id)
 
+    async def get_closed_trades_for_run(self, run_id: UUID) -> list[dict]:
+        """
+        Get closed trades for a backtest run.
+
+        Args:
+            run_id: Backtest run UUID
+
+        Returns:
+            List of closed trade dicts with qualification details
+        """
+        return await self.trade_repo.get_closed_trades_by_run_id(run_id)
+
     # =========================================================================
     # PUBLIC API - Qualification
     # =========================================================================

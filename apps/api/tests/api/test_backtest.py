@@ -278,7 +278,7 @@ class TestBacktestAlertsBySource:
         yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
         response = await client.post(
             "backtest",
-            json={"date": yesterday, "save_run": False},
+            json={"date": yesterday},
         )
 
         assert response.status_code == 200
@@ -307,7 +307,7 @@ class TestBacktestDailyResultsSchema:
 
         response = await client.post(
             "backtest",
-            json={"date_range": {"start": start, "end": end}, "save_run": False},
+            json={"date_range": {"start": start, "end": end}},
         )
 
         assert response.status_code == 200
@@ -354,7 +354,7 @@ class TestBacktestProfileTickerResolution:
         ), f"Failed to create profile: {create_response.text}"
 
         try:
-            # Run backtest with the profile (don't save to avoid polluting DB)
+            # Run backtest with the profile
             # Skip data check to test actual ticker resolution, not DA check
             yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
             response = await client.post(
@@ -362,7 +362,6 @@ class TestBacktestProfileTickerResolution:
                 json={
                     "date": yesterday,
                     "profile_name": profile_name,
-                    "save_run": False,
                     "skip_data_check": True,
                 },
             )
@@ -439,7 +438,7 @@ class TestBacktestFuturesInstrumentType:
             # Run backtest on our test date with prepared data
             response = await client.post(
                 "backtest",
-                json={"date": self.TEST_DATE, "profile_name": profile_name, "save_run": True},
+                json={"date": self.TEST_DATE, "profile_name": profile_name},
             )
 
             assert response.status_code == 200
@@ -522,7 +521,7 @@ class TestBacktestFuturesInstrumentType:
             # Run backtest
             response = await client.post(
                 "backtest",
-                json={"date": self.TEST_DATE, "profile_name": profile_name, "save_run": True},
+                json={"date": self.TEST_DATE, "profile_name": profile_name},
             )
 
             assert response.status_code == 200
@@ -591,7 +590,7 @@ class TestBacktestFuturesInstrumentType:
 
             response = await client.post(
                 "backtest",
-                json={"date": self.TEST_DATE, "profile_name": profile_name, "save_run": True},
+                json={"date": self.TEST_DATE, "profile_name": profile_name},
             )
 
             assert response.status_code == 200
@@ -655,7 +654,7 @@ class TestBacktestRunTradesLinkage:
     @pytest.mark.asyncio
     async def test_backtest_run_trades_are_linked(self, client, db_pool):
         """
-        POST backtest with save_run=True - trades should be linked to the run via backtest_run_id.
+        POST backtest - trades should be linked to the run via backtest_run_id.
 
         This verifies:
         1. Run is created and completed
@@ -666,7 +665,7 @@ class TestBacktestRunTradesLinkage:
         try:
             response = await client.post(
                 "backtest",
-                json={"date": self.TEST_DATE, "save_run": True},
+                json={"date": self.TEST_DATE},
             )
 
             assert response.status_code == 200
@@ -724,7 +723,7 @@ class TestBacktestFieldNameConsistency:
         yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
         response = await client.post(
             "backtest",
-            json={"date": yesterday, "save_run": False},
+            json={"date": yesterday},
         )
 
         assert response.status_code == 200
@@ -756,7 +755,7 @@ class TestBacktestFieldNameConsistency:
             # Create a saved run
             response = await client.post(
                 "backtest",
-                json={"date": yesterday, "save_run": True},
+                json={"date": yesterday},
             )
 
             assert response.status_code == 200
@@ -805,7 +804,7 @@ class TestBacktestFieldNameConsistency:
             for date in [yesterday, day_before]:
                 response = await client.post(
                     "backtest",
-                    json={"date": date, "save_run": True},
+                    json={"date": date},
                 )
                 if response.status_code == 200:
                     data = response.json()
@@ -895,7 +894,6 @@ class TestBacktestRunIsolation:
                     json={
                         "date": self.TEST_DATE,
                         "profile_name": profile_name,
-                        "save_run": True,
                         "skip_data_check": True,
                     },
                 )
@@ -993,7 +991,6 @@ class TestBacktestRunIsolation:
                     json={
                         "date": self.TEST_DATE,
                         "profile_name": profile_name,
-                        "save_run": True,
                         "skip_data_check": True,
                     },
                 )

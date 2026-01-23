@@ -21,12 +21,23 @@ from datetime import date
 from enum import Enum
 from typing import Callable
 
+import pytz
+
+from repositories.alerts import AlertRepository
 from services.historical_prices import get_historical_prices
 from utils.logger import log_debug, log_info, log_warning
 
 # Time estimate for backfilling one day of price data (seconds)
 # ThetaData API typically takes 2-5 seconds per day
 BACKFILL_SECONDS_PER_DAY = 3
+
+# Mapping from alert type field names to trade alert source codes
+ALERT_TYPE_TO_SOURCE = {
+    "reversals": "REV",
+    "death_cross": "MAC",
+    "golden_cross": "MAC",
+    "orb": "ORB",
+}
 
 # Progress callback type: (message: str, percent_complete: int) -> None
 ProgressCallback = Callable[[str, int], None]
@@ -539,46 +550,136 @@ async def _check_zone_availability(
     )
 
 
+def _build_usable_alert_pairs(profile_settings: dict, position_ticker: str) -> set[tuple[str, str]]:
+    """Build set of (source, ticker) pairs that are usable based on profile config.
+
+    Args:
+        profile_settings: The 'settings' dict from a TradingProfile
+        position_ticker: Default ticker when trade_alert_ticker is not set
+
+    Returns:
+        Set of (source, ticker) tuples representing usable alert combinations
+    """
+    usable_pairs: set[tuple[str, str]] = set()
+
+    qualification = profile_settings.get("qualification", {})
+    alert_types = qualification.get("alert_types", {})
+
+    for alert_type_name, source_code in ALERT_TYPE_TO_SOURCE.items():
+        config = alert_types.get(alert_type_name)
+
+        # Handle backward compatibility: bool or AlertTypeConfig dict
+        if config is None:
+            # Default: enabled for all except ORB
+            enabled = alert_type_name != "orb"
+            ticker = position_ticker
+        elif isinstance(config, bool):
+            enabled = config
+            ticker = position_ticker
+        else:
+            # New format: {enabled: bool, trade_alert_ticker: str | None}
+            enabled = config.get("enabled", True)
+            ticker = config.get("trade_alert_ticker") or position_ticker
+
+        if enabled:
+            usable_pairs.add((source_code, ticker))
+
+    return usable_pairs
+
+
 async def _check_trade_alerts_availability(
     db_pool,
     ticker: str,
     start_date: date,
     end_date: date,
+    usable_pairs: set[tuple[str, str]] | None = None,
 ) -> AvailabilityResult:
     """Check if trade alerts exist for the ticker in the date range.
 
     Trade alerts are required for backtesting - without them, there's nothing to test.
-    We check for alerts from the specified ticker (same as position.ticker).
+    Shows all discovered alerts grouped by ticker+source with usability based on
+    the profile's alert type configuration.
+
+    Args:
+        db_pool: Database connection pool
+        ticker: Position ticker (used for display and fallback)
+        start_date: Start date for alert search
+        end_date: End date for alert search
+        usable_pairs: Set of (source, ticker) pairs that are usable. If None,
+            falls back to simple ticker matching.
     """
-    # Count days with at least one trade alert
-    days_with_alerts = await db_pool.fetchval(
+    # Get all trade alerts in the date range, grouped by ticker and source
+    all_alerts = await db_pool.fetch(
         """
-        SELECT COUNT(DISTINCT DATE(created_at AT TIME ZONE 'America/Los_Angeles'))
+        SELECT ticker, source, COUNT(*) as count
         FROM trade_alerts
-        WHERE ticker = $1
-          AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $2
-          AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $3
+        WHERE DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $1
+          AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $2
           AND direction IS NOT NULL
+        GROUP BY ticker, source
+        ORDER BY ticker, source
         """,
-        ticker,
         start_date,
         end_date,
     )
 
-    # Also get total alert count for details
-    total_alerts = await db_pool.fetchval(
-        """
-        SELECT COUNT(*)
-        FROM trade_alerts
-        WHERE ticker = $1
-          AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $2
-          AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $3
-          AND direction IS NOT NULL
-        """,
-        ticker,
-        start_date,
-        end_date,
-    )
+    # Count usable alerts based on profile config
+    if usable_pairs:
+        matching_alerts = sum(
+            row["count"] for row in all_alerts if (row["source"], row["ticker"]) in usable_pairs
+        )
+    else:
+        # Fallback: simple ticker matching
+        matching_alerts = sum(row["count"] for row in all_alerts if row["ticker"] == ticker)
+    total_alerts = sum(row["count"] for row in all_alerts)
+
+    # Count days with at least one usable alert (for coverage calculation)
+    if usable_pairs:
+        # Build WHERE clause for usable pairs
+        pair_conditions = " OR ".join(
+            f"(source = '{src}' AND ticker = '{tkr}')" for src, tkr in usable_pairs
+        )
+        if pair_conditions:
+            days_with_alerts = await db_pool.fetchval(
+                f"""
+                SELECT COUNT(DISTINCT DATE(created_at AT TIME ZONE 'America/Los_Angeles'))
+                FROM trade_alerts
+                WHERE DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $1
+                  AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $2
+                  AND direction IS NOT NULL
+                  AND ({pair_conditions})
+                """,
+                start_date,
+                end_date,
+            )
+        else:
+            days_with_alerts = 0
+    else:
+        days_with_alerts = await db_pool.fetchval(
+            """
+            SELECT COUNT(DISTINCT DATE(created_at AT TIME ZONE 'America/Los_Angeles'))
+            FROM trade_alerts
+            WHERE ticker = $1
+              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $2
+              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $3
+              AND direction IS NOT NULL
+            """,
+            ticker,
+            start_date,
+            end_date,
+        )
+
+    # Build details breakdown: each ticker+source with usability indicator
+    # Format: [check/block] [ticker] [qty] [source]
+    detail_lines = []
+    for row in all_alerts:
+        if usable_pairs:
+            is_usable = (row["source"], row["ticker"]) in usable_pairs
+        else:
+            is_usable = row["ticker"] == ticker
+        indicator = "\u2713" if is_usable else "\u2717"  # check mark or X
+        qty = row["count"]
+        detail_lines.append(f"{indicator} {row['ticker']}: {qty} {row['source']}")
 
     # Count expected trading days
     expected_days = _count_trading_days(start_date, end_date)
@@ -592,6 +693,15 @@ async def _check_trade_alerts_availability(
 
     coverage = (days_with_alerts / expected_days * 100) if expected_days > 0 else 0.0
 
+    # Summary line + breakdown
+    if total_alerts == 0:
+        details = "No trade alerts found"
+    elif detail_lines:
+        summary = f"{matching_alerts} usable of {total_alerts} total"
+        details = f"{summary}\n" + "\n".join(detail_lines)
+    else:
+        details = f"{matching_alerts} trade alert{'s' if matching_alerts != 1 else ''}"
+
     return AvailabilityResult(
         requirement=DataRequirement(
             data_type=DataType.TRADE_ALERTS,
@@ -599,11 +709,11 @@ async def _check_trade_alerts_availability(
             source="",
         ),
         status=status,
-        available=total_alerts,  # Total alert count (not days)
+        available=matching_alerts,  # Usable alert count
         expected=expected_days,  # Expected trading days
         missing=max(0, expected_days - days_with_alerts),
         coverage_pct=coverage,
-        details=f"{total_alerts} trade alert{'s' if total_alerts != 1 else ''}",
+        details=details,
     )
 
 
@@ -637,6 +747,12 @@ async def check_backtest_requirements(
     # Extract all requirements from the profile
     requirements = extract_requirements_from_profile(profile_settings)
     log_debug(f"Found {len(requirements)} data requirements")
+
+    # Build usable alert pairs from profile config for trade alert checking
+    position = profile_settings.get("position", {})
+    position_ticker = position.get("ticker", "MES1")
+    usable_alert_pairs = _build_usable_alert_pairs(profile_settings, position_ticker)
+    log_debug(f"Usable alert pairs: {usable_alert_pairs}")
 
     # Count price requirements for time estimation
     price_reqs = [r for r in requirements if r.data_type == DataType.PRICES]
@@ -694,7 +810,7 @@ async def check_backtest_requirements(
 
         elif req.data_type == DataType.TRADE_ALERTS:
             result = await _check_trade_alerts_availability(
-                db_pool, req.ticker, start_date, end_date
+                db_pool, req.ticker, start_date, end_date, usable_alert_pairs
             )
             result.requirement = req
 
@@ -721,3 +837,40 @@ async def check_backtest_requirements(
     log_info(f"Availability check complete: can_proceed={report.can_proceed}")
 
     return report
+
+
+async def get_backtest_trade_alerts(
+    db_pool,
+    profile_settings: dict,
+    backtest_date: date,
+    tz: pytz.BaseTzInfo,
+) -> list[dict]:
+    """
+    Get trade alerts for backtesting based on profile's alert type configuration.
+
+    This combines the usable pairs logic with the alert fetching, providing
+    a single function for the backtester to call.
+
+    Args:
+        db_pool: Database connection pool
+        profile_settings: The 'settings' dict from a TradingProfile
+        backtest_date: The date to load alerts for
+        tz: Timezone for date comparison
+
+    Returns:
+        List of trade alert dicts with stored confidence if available
+    """
+    position = profile_settings.get("position", {})
+    position_ticker = position.get("ticker", "MES1")
+
+    # Build usable pairs from profile config
+    usable_pairs = _build_usable_alert_pairs(profile_settings, position_ticker)
+    log_debug(f"Usable alert pairs for backtest: {usable_pairs}")
+
+    # Fetch alerts using repository
+    alert_repo = AlertRepository(db_pool)
+    return await alert_repo.get_trade_alerts_for_backtest(
+        backtest_date=backtest_date,
+        usable_pairs=usable_pairs,
+        tz=tz,
+    )

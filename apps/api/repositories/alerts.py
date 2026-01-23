@@ -90,6 +90,49 @@ class AlertRepository(BaseRepository):
         params.extend([limit, offset])
         return await self.fetch(query, *params)
 
+    async def get_trade_alerts_for_backtest(
+        self,
+        backtest_date: date,
+        usable_pairs: set[tuple[str, str]],
+        tz: pytz.BaseTzInfo,
+    ) -> List[dict]:
+        """
+        Get trade alerts for backtesting, filtered by usable (source, ticker) pairs.
+
+        This is used by the backtester to load alerts based on the profile's
+        per-alert-type trade_alert_ticker configuration.
+
+        Args:
+            backtest_date: The date to load alerts for
+            usable_pairs: Set of (source, ticker) tuples that are usable
+            tz: Timezone for date comparison
+
+        Returns:
+            List of trade alert dicts with stored confidence if available
+        """
+        if not usable_pairs:
+            return []
+
+        # Build WHERE clause for usable pairs
+        pair_conditions = " OR ".join(
+            f"(a.source = '{src}' AND a.ticker = '{tkr}')" for src, tkr in usable_pairs
+        )
+
+        query = f"""
+            SELECT a.id, a.ticker, a.direction, a.price,
+                   a.source, a.tv_alert_message, a.created_at as timestamp,
+                   c.raw_score as stored_confidence
+            FROM trade_alerts a
+            LEFT JOIN trade_alert_qualifications c
+                ON c.trade_alert_id = a.id AND c.backtest_run_id IS NULL
+            WHERE ({pair_conditions})
+              AND DATE(a.created_at AT TIME ZONE $1) = $2
+              AND a.direction IS NOT NULL
+            ORDER BY a.created_at
+        """
+
+        return await self.fetch(query, str(tz), backtest_date)
+
     async def get_level_alerts(
         self,
         start_date: Optional[date] = None,

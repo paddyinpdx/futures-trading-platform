@@ -28,7 +28,7 @@ from schemas.backtest import (
 from services.data_availability import check_backtest_requirements, DataType
 from utils.dependencies import get_config, get_db, get_repositories, get_trading_engine
 from utils.exceptions import ValidationError
-from utils.logger import log_error, log_info, log_warning
+from utils.logger import log_info, log_warning
 
 router = APIRouter(prefix="/backtest", tags=["Backtest"])
 
@@ -117,35 +117,29 @@ async def run_backtest(
                 f"Data availability check passed with gaps ({overall_coverage:.1f}% coverage)"
             )
 
-    # Create backtest run record (if saving)
-    run_id = None
-    if body.save_run:
-        try:
-            # Convert DA report to dict for storage (full report, not just summary)
-            da_to_store = None
-            if da_report:
-                # Store full DA report with detailed requirements
-                da_to_store = DataAvailabilityResponse.from_report(da_report).model_dump()
-            elif data_availability_info:
-                # Fallback to summary if report wasn't generated
-                da_to_store = data_availability_info.model_dump()
+    # Create backtest run record (always saved for trade linkage)
+    da_to_store = None
+    if da_report:
+        # Store full DA report with detailed requirements
+        da_to_store = DataAvailabilityResponse.from_report(da_report).model_dump()
+    elif data_availability_info:
+        # Fallback to summary if report wasn't generated
+        da_to_store = data_availability_info.model_dump()
 
-            # Get quantity from profile (default to 1)
-            resolved_quantity = run_config.get("position", {}).get("quantity", 1)
+    # Get quantity from profile (default to 1)
+    resolved_quantity = run_config.get("position", {}).get("quantity", 1)
 
-            run_record = await repos.backtest_runs.create(
-                config_snapshot=run_config,
-                date_range_start=date_start,
-                date_range_end=date_end,
-                ticker=resolved_ticker,
-                quantity=resolved_quantity,
-                profile_name=resolved_profile_name,
-                data_availability=da_to_store,
-            )
-            run_id = run_record["id"]
-            log_info(f"Created backtest run {run_id}")
-        except Exception as e:
-            log_error(f"Failed to create backtest run record: {e}")
+    run_record = await repos.backtest_runs.create(
+        config_snapshot=run_config,
+        date_range_start=date_start,
+        date_range_end=date_end,
+        ticker=resolved_ticker,
+        quantity=resolved_quantity,
+        profile_name=resolved_profile_name,
+        data_availability=da_to_store,
+    )
+    run_id = run_record["id"]
+    log_info(f"Created backtest run {run_id}")
 
     # Build validated config for backtester
     position = run_config.get("position", {})
@@ -176,12 +170,11 @@ async def run_backtest(
         result = await backtesting.run_backtest(backtest_config, db, engine, config)
 
         # Update run record with results
-        if run_id and "error" not in result:
+        if "error" not in result:
             results_data = _extract_results(result)
             await repos.backtest_runs.complete(run_id, results_data)
             result["run_id"] = str(run_id)
-
-        elif run_id and "error" in result:
+        else:
             await repos.backtest_runs.fail(run_id, result["error"])
 
         # Include data availability info in response
@@ -191,8 +184,7 @@ async def run_backtest(
         return result
 
     except Exception as e:
-        if run_id:
-            await repos.backtest_runs.fail(run_id, str(e))
+        await repos.backtest_runs.fail(run_id, str(e))
         raise
 
 

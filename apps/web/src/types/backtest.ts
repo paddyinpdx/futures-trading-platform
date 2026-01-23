@@ -58,7 +58,6 @@ export interface BacktestRequest {
   ticker?: string
   instrument_type?: string
   quantity?: number
-  save_run?: boolean
 }
 
 // Data Availability types

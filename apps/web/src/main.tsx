@@ -18,7 +18,7 @@ function Root() {
         richColors
         toastOptions={{
           style: {
-            marginTop: '6rem',
+            marginTop: '10rem',
           },
         }}
       />

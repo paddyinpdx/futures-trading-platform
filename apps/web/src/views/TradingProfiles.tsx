@@ -9,6 +9,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Copy, Trash2, Play, Plus, X, Check } from 'lucide-react'
 import { toast } from 'sonner'
 
+// Supported tickers for position and alert watching
+const ALLOWED_TICKERS = ['SPX', 'MES1']
+
 // Helper to derive instrument type from ticker
 function getInstrumentTypeFromTicker(ticker: string): InstrumentType {
   if (ticker === 'MES1' || ticker === 'MNQ1') return 'future'
@@ -54,8 +57,7 @@ export function TradingProfiles() {
     setSelectedProfile(profile)
     const settings = JSON.parse(JSON.stringify(profile.settings))
 
-    // Auto-migrate non-SPX tickers to SPX (we only support SPX now)
-    const ALLOWED_TICKERS = ['SPX']
+    // Auto-migrate unsupported tickers to SPX
     let migrated = false
 
     if (settings.position?.ticker && !ALLOWED_TICKERS.includes(settings.position.ticker)) {
@@ -204,6 +206,45 @@ export function TradingProfiles() {
 
   const currentTicker = editedSettings?.position?.ticker || 'SPX'
 
+  // Helper to get alert type enabled state (handles both old bool and new object format)
+  const getAlertTypeEnabled = (alertType: string, defaultEnabled: boolean = true): boolean => {
+    const config = editedSettings.qualification.alert_types?.[alertType as keyof typeof editedSettings.qualification.alert_types]
+    if (config === undefined) return defaultEnabled
+    if (typeof config === 'boolean') return config
+    return config?.enabled ?? defaultEnabled
+  }
+
+  // Helper to get alert type ticker (handles both old bool and new object format)
+  const getAlertTypeTicker = (alertType: string): string => {
+    const config = editedSettings.qualification.alert_types?.[alertType as keyof typeof editedSettings.qualification.alert_types]
+    if (config === undefined || typeof config === 'boolean') return currentTicker
+    return config?.trade_alert_ticker || currentTicker
+  }
+
+  // Helper to update alert type with new object format
+  const updateAlertType = (alertType: string, enabled: boolean, ticker?: string) => {
+    updateQualification({
+      alert_types: {
+        ...editedSettings.qualification.alert_types,
+        [alertType]: {
+          enabled,
+          trade_alert_ticker: ticker || null,
+        },
+      },
+    })
+  }
+
+  // Update both death_cross and golden_cross together (they share the MAC source)
+  const updateMACAlertType = (enabled: boolean, ticker?: string) => {
+    updateQualification({
+      alert_types: {
+        ...editedSettings.qualification.alert_types,
+        death_cross: { enabled, trade_alert_ticker: ticker || null },
+        golden_cross: { enabled, trade_alert_ticker: ticker || null },
+      },
+    })
+  }
+
   return (
     <div className="flex gap-6 h-full">
       {/* Left Column - Profile List */}
@@ -320,10 +361,10 @@ export function TradingProfiles() {
                     }}
                     className="w-24 px-2 py-1 border rounded-md bg-background text-sm"
                   >
-                    <option value="SPX">SPX</option>
+                    {ALLOWED_TICKERS.map(t => <option key={t} value={t}>{t}</option>)}
                   </select>
                 </div>
-                <span className="text-2xl text-muted-foreground mb-1">×</span>
+                <span className="text-2xl text-muted-foreground self-center mt-5">×</span>
                 <div className="flex flex-col">
                   <Label>Qty</Label>
                   <input
@@ -394,59 +435,76 @@ export function TradingProfiles() {
             {/* Entry Settings */}
             <Section title="Entry Settings">
               <div className="space-y-4">
-                {/* Trade Alerts (moved above Min Confidence per Part C) */}
-                <div className="flex items-center gap-4">
-                  <Label className="w-32">Trade Alerts</Label>
-                  <div className="flex gap-4">
-                    <label className="flex items-center gap-2 text-sm">
+                {/* Trade Alerts - each on its own row with ticker dropdown */}
+                <div className="space-y-2">
+                  <Label className="text-sm font-medium">Trade Alerts</Label>
+
+                  {/* Reversals */}
+                  <div className="flex items-center gap-3 ml-4">
+                    <label className="flex items-center gap-2 text-sm w-52">
                       <input
                         type="checkbox"
-                        checked={editedSettings.qualification.alert_types?.reversals ?? true}
-                        onChange={(e) =>
-                          updateQualification({
-                            alert_types: {
-                              ...editedSettings.qualification.alert_types,
-                              reversals: e.target.checked,
-                            },
-                          })
-                        }
+                        checked={getAlertTypeEnabled('reversals', true)}
+                        onChange={(e) => updateAlertType('reversals', e.target.checked, getAlertTypeTicker('reversals'))}
                         className="h-3.5 w-3.5"
                       />
-                      Reversals
+                      Reversals (REV)
                     </label>
-                    <label className="flex items-center gap-2 text-sm">
+                    <span className="text-sm text-muted-foreground">for</span>
+                    <select
+                      value={getAlertTypeTicker('reversals')}
+                      onChange={(e) => updateAlertType('reversals', getAlertTypeEnabled('reversals'), e.target.value)}
+                      disabled={!getAlertTypeEnabled('reversals', true)}
+                      className="px-2 py-1 border rounded bg-background text-sm disabled:opacity-50"
+                    >
+                      {ALLOWED_TICKERS.map(t => <option key={t} value={t}>{t}</option>)}
+                    </select>
+                  </div>
+
+                  {/* 5m 8 EMA Cross (death_cross + golden_cross) */}
+                  <div className="flex items-center gap-3 ml-4">
+                    <label className="flex items-center gap-2 text-sm w-52">
                       <input
                         type="checkbox"
-                        checked={(editedSettings.qualification.alert_types?.death_cross ?? true) && (editedSettings.qualification.alert_types?.golden_cross ?? true)}
-                        onChange={(e) =>
-                          updateQualification({
-                            alert_types: {
-                              ...editedSettings.qualification.alert_types,
-                              death_cross: e.target.checked,
-                              golden_cross: e.target.checked,
-                            },
-                          })
-                        }
+                        checked={getAlertTypeEnabled('death_cross', true) && getAlertTypeEnabled('golden_cross', true)}
+                        onChange={(e) => updateMACAlertType(e.target.checked, getAlertTypeTicker('death_cross'))}
                         className="h-3.5 w-3.5"
                       />
-                      5m 8 EMA Cross
+                      5m 8 EMA Cross (MAC)
                     </label>
-                    <label className="flex items-center gap-2 text-sm">
+                    <span className="text-sm text-muted-foreground">for</span>
+                    <select
+                      value={getAlertTypeTicker('death_cross')}
+                      onChange={(e) => updateMACAlertType(getAlertTypeEnabled('death_cross'), e.target.value)}
+                      disabled={!getAlertTypeEnabled('death_cross', true)}
+                      className="px-2 py-1 border rounded bg-background text-sm disabled:opacity-50"
+                    >
+                      {ALLOWED_TICKERS.map(t => <option key={t} value={t}>{t}</option>)}
+                    </select>
+                  </div>
+
+                  {/* ORB (not implemented yet) */}
+                  <div className="flex items-center gap-3 ml-4">
+                    <label className="flex items-center gap-2 text-sm w-52">
                       <input
                         type="checkbox"
-                        checked={editedSettings.qualification.alert_types?.orb ?? true}
-                        onChange={(e) =>
-                          updateQualification({
-                            alert_types: {
-                              ...editedSettings.qualification.alert_types,
-                              orb: e.target.checked,
-                            },
-                          })
-                        }
+                        checked={getAlertTypeEnabled('orb', false)}
+                        onChange={(e) => updateAlertType('orb', e.target.checked, getAlertTypeTicker('orb'))}
                         className="h-3.5 w-3.5"
+                        disabled
                       />
-                      ORB
+                      <span className="text-muted-foreground">Opening Range Breakout (ORB)</span>
                     </label>
+                    <span className="text-sm text-muted-foreground">for</span>
+                    <select
+                      value={getAlertTypeTicker('orb')}
+                      onChange={(e) => updateAlertType('orb', getAlertTypeEnabled('orb'), e.target.value)}
+                      disabled
+                      className="px-2 py-1 border rounded bg-background text-sm disabled:opacity-50"
+                    >
+                      {ALLOWED_TICKERS.map(t => <option key={t} value={t}>{t}</option>)}
+                    </select>
+                    <span className="text-xs text-muted-foreground italic">(coming soon)</span>
                   </div>
                 </div>
 
@@ -786,7 +844,7 @@ function RestrictionRow({
             onChange={(e) => onUpdate({ ticker: e.target.value })}
             className="px-2 py-1 border rounded bg-background text-sm"
           >
-            <option value="SPX">SPX</option>
+            {ALLOWED_TICKERS.map(t => <option key={t} value={t}>{t}</option>)}
           </select>
           <select
             value={restriction.operator}
@@ -1039,7 +1097,7 @@ function ExitConditionEditor({ label, labelColor, condition, onChange, isBreakev
               onChange={(e) => updateField('watch_ticker', e.target.value)}
               className="px-2 py-1 border rounded bg-background text-sm"
             >
-              <option value="SPX">SPX</option>
+              {ALLOWED_TICKERS.map(t => <option key={t} value={t}>{t}</option>)}
             </select>
           </div>
 

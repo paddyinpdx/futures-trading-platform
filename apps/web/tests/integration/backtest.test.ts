@@ -81,7 +81,6 @@ describe('Backtester API', () => {
       const requestBody = {
         date: '2026-01-09', // Single date format
         profile_name: 'DEFAULT',
-        save_run: false
       }
 
       const response = await fetch(`${TEST_API_BASE}/backtest`, {
@@ -108,7 +107,6 @@ describe('Backtester API', () => {
           end: '2026-01-09'
         },
         profile_name: 'DEFAULT',
-        save_run: false
       }
 
       const response = await fetch(`${TEST_API_BASE}/backtest`, {
@@ -128,7 +126,6 @@ describe('Backtester API', () => {
       const requestBody = {
         date: '2026-01-09',
         profile_name: 'BACKTEST',
-        save_run: false
       }
 
       const response = await fetch(`${TEST_API_BASE}/backtest`, {
@@ -147,7 +144,6 @@ describe('Backtester API', () => {
       const requestBody = {
         date: '2026-01-09',
         profile_name: 'DEFAULT',
-        save_run: false
       }
 
       const response = await fetch(`${TEST_API_BASE}/backtest`, {
@@ -169,7 +165,6 @@ describe('Backtester API', () => {
     it('should use DEFAULT profile when profile_name not provided', async () => {
       const requestBody = {
         date: '2026-01-09',
-        save_run: false
         // No profile_name - should default to DEFAULT
       }
 
@@ -187,7 +182,6 @@ describe('Backtester API', () => {
       const requestBody = {
         date: 'invalid-date',
         profile_name: 'DEFAULT',
-        save_run: false
       }
 
       const response = await fetch(`${TEST_API_BASE}/backtest`, {
@@ -204,7 +198,6 @@ describe('Backtester API', () => {
       const requestBody = {
         date: '2026-01-09',
         profile_name: 'NON_EXISTENT_PROFILE',
-        save_run: false
       }
 
       const response = await fetch(`${TEST_API_BASE}/backtest`, {

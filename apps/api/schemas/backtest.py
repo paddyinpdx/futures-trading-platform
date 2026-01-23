@@ -72,7 +72,6 @@ class BacktestRequest(BaseModel):
     )
 
     # Run options
-    save_run: bool = Field(default=True, description="Whether to persist run to history.")
     skip_data_check: bool = Field(
         default=False,
         description="Skip data availability check. Use if you know data exists.",
@@ -229,7 +228,7 @@ class BacktestResultResponse(BaseModel):
     daily_results: list[BacktestDailyResult] = Field(
         default=[], description="Results broken down by day"
     )
-    run_id: Optional[str] = Field(default=None, description="ID of saved run (if save_run=True)")
+    run_id: Optional[str] = Field(default=None, description="ID of saved run")
     error: Optional[str] = Field(default=None, description="Error message if backtest failed")
     data_availability: Optional[DataAvailabilityInfo] = Field(
         default=None, description="Data availability check result (if check was run)"
