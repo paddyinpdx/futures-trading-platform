@@ -62,10 +62,17 @@ function formatTime(timestamp: string): string {
 
 function formatExitReason(reason: string): string {
   if (!reason) return 'Manual'
-  // Replace underscores with spaces and use title case
+  // Handle special cases first
+  if (reason.toLowerCase() === 'lost_ema') return 'Lost 5m 8 EMA'
+
+  const acronyms = ['EOD', 'EMA', 'BE', 'PT', 'SL']
   return reason
     .split('_')
-    .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    .map(word => {
+      const upper = word.toUpperCase()
+      if (acronyms.includes(upper)) return upper
+      return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()
+    })
     .join(' ')
 }
 
@@ -206,7 +213,15 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
                 </div>
               ) : (
                 <div className="font-medium">
-                  {position.alert_source ?? 'N/A'}: {position.qualified_confidence ?? 0}
+                  {position.alert_source ?? 'N/A'}: {position.raw_confidence ?? 0}
+                  <span className={
+                    (position.qualified_confidence ?? 0) > (position.raw_confidence ?? 0)
+                      ? 'text-green-500'
+                      : (position.qualified_confidence ?? 0) < (position.raw_confidence ?? 0)
+                      ? 'text-red-500'
+                      : 'text-muted-foreground'
+                  }> → </span>
+                  {position.qualified_confidence ?? 0}
                 </div>
               )}
             </div>
