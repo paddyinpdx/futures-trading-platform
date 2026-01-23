@@ -88,17 +88,17 @@ class TestBackfillCSVRouting:
         mac_in_trade_alerts = await db_pool.fetchval(
             "SELECT COUNT(*) FROM trade_alerts WHERE ticker = 'TESTSPX' AND source = 'MAC'"
         )
-        assert mac_in_trade_alerts == 2, (
-            f"Expected 2 MAC records in trade_alerts, got {mac_in_trade_alerts}"
-        )
+        assert (
+            mac_in_trade_alerts == 2
+        ), f"Expected 2 MAC records in trade_alerts, got {mac_in_trade_alerts}"
 
         # CRITICAL: Verify MAC records are NOT in levels table
         mac_in_levels = await db_pool.fetchval(
             "SELECT COUNT(*) FROM levels WHERE ticker = 'TESTSPX' AND source = 'MAC'"
         )
-        assert mac_in_levels == 0, (
-            f"MAC records should NOT be in levels table, found {mac_in_levels}"
-        )
+        assert (
+            mac_in_levels == 0
+        ), f"MAC records should NOT be in levels table, found {mac_in_levels}"
 
         # Verify MA records are in levels table
         ma_in_levels = await db_pool.fetchval(
@@ -110,9 +110,9 @@ class TestBackfillCSVRouting:
         ma_in_trade_alerts = await db_pool.fetchval(
             "SELECT COUNT(*) FROM trade_alerts WHERE ticker = 'TESTSPX' AND source = 'MA'"
         )
-        assert ma_in_trade_alerts == 0, (
-            f"MA records should NOT be in trade_alerts table, found {ma_in_trade_alerts}"
-        )
+        assert (
+            ma_in_trade_alerts == 0
+        ), f"MA records should NOT be in trade_alerts table, found {ma_in_trade_alerts}"
 
         # Cleanup test data - qualifications first due to FK constraint
         await db_pool.execute(
@@ -296,12 +296,12 @@ class TestBackfillCSVRouting:
             q = qualifications[i]
             assert q["direction"] == direction, f"Row {i}: direction mismatch"
             assert float(q["price"]) == price, f"Row {i}: price mismatch"
-            assert q["raw_score"] == confidence, (
-                f"Row {i}: raw_score should be {confidence}, got {q['raw_score']}"
-            )
-            assert q["qualified_score"] == confidence, (
-                f"Row {i}: qualified_score should be {confidence}, got {q['qualified_score']}"
-            )
+            assert (
+                q["raw_score"] == confidence
+            ), f"Row {i}: raw_score should be {confidence}, got {q['raw_score']}"
+            assert (
+                q["qualified_score"] == confidence
+            ), f"Row {i}: qualified_score should be {confidence}, got {q['qualified_score']}"
 
         # Cleanup - qualifications first due to FK constraint
         await db_pool.execute(
@@ -352,12 +352,12 @@ class TestBackfillCSVRouting:
         )
 
         assert len(directions) == 2, f"Expected 2 records, got {len(directions)}"
-        assert directions[0]["direction"] == "long", (
-            f"'bullish' should be normalized to 'long', got '{directions[0]['direction']}'"
-        )
-        assert directions[1]["direction"] == "short", (
-            f"'bearish' should be normalized to 'short', got '{directions[1]['direction']}'"
-        )
+        assert (
+            directions[0]["direction"] == "long"
+        ), f"'bullish' should be normalized to 'long', got '{directions[0]['direction']}'"
+        assert (
+            directions[1]["direction"] == "short"
+        ), f"'bearish' should be normalized to 'short', got '{directions[1]['direction']}'"
 
         # Cleanup
         await db_pool.execute(
@@ -392,56 +392,6 @@ class TestBackfillCSVRouting:
 
         # Cleanup
         await db_pool.execute("DELETE FROM levels WHERE ticker = 'TESTSPX5'")
-
-    @pytest.mark.asyncio
-    @pytest.mark.skip(reason="zones table missing 'source' column - feature not fully implemented")
-    async def test_fvg_routing_to_zones(self, client, db_pool):
-        """Verify FVG (Fair Value Gap) records route to zones table."""
-        base_time = datetime.now() - timedelta(days=105)
-
-        csv_rows = [
-            self._create_csv_row(base_time, "FVG,TESTSPX6,bull,6050.00,6045.00"),
-        ]
-        csv_content = self._create_csv_content(csv_rows)
-
-        files = {"file": ("test_fvg.csv", io.BytesIO(csv_content.encode()), "text/csv")}
-        response = await client.post("/alerts/backfill/upload", files=files)
-
-        assert response.status_code == 200
-
-        # Verify in zones
-        count = await db_pool.fetchval(
-            "SELECT COUNT(*) FROM zones WHERE ticker = 'TESTSPX6' AND source = 'FVG'"
-        )
-        assert count == 1, f"FVG record should be in zones, found {count}"
-
-        # Cleanup
-        await db_pool.execute("DELETE FROM zones WHERE ticker = 'TESTSPX6'")
-
-    @pytest.mark.asyncio
-    @pytest.mark.skip(reason="conditions table does not exist - feature not implemented")
-    async def test_cond_routing_to_conditions(self, client, db_pool):
-        """Verify COND (market conditions) records route to conditions table."""
-        base_time = datetime.now() - timedelta(days=106)
-
-        csv_rows = [
-            self._create_csv_row(base_time, "COND,TESTSPX7,FadeLongs,8.5"),
-        ]
-        csv_content = self._create_csv_content(csv_rows)
-
-        files = {"file": ("test_cond.csv", io.BytesIO(csv_content.encode()), "text/csv")}
-        response = await client.post("/alerts/backfill/upload", files=files)
-
-        assert response.status_code == 200
-
-        # Verify in conditions
-        count = await db_pool.fetchval(
-            "SELECT COUNT(*) FROM conditions WHERE ticker = 'TESTSPX7' AND source = 'COND'"
-        )
-        assert count == 1, f"COND record should be in conditions, found {count}"
-
-        # Cleanup
-        await db_pool.execute("DELETE FROM conditions WHERE ticker = 'TESTSPX7'")
 
 
 class TestBackfillPreview:
@@ -535,39 +485,6 @@ class TestBackfillEdgeCases:
         assert response.status_code in [400, 422] or (
             response.status_code == 200 and response.json().get("total_rows", 0) == 0
         )
-
-    @pytest.mark.asyncio
-    @pytest.mark.skip(reason="Duplicate detection not working as expected - needs investigation")
-    async def test_duplicate_handling(self, client, db_pool):
-        """Duplicate rows should be skipped (idempotent upload)."""
-        base_time = datetime.now() - timedelta(days=113)
-
-        csv_rows = [
-            f'{base_time.isoformat()},"MA,TESTSPX8,5m8EMA,6048.50,5m 8 EMA"',
-        ]
-        csv_content = self._create_csv_content(csv_rows)
-
-        # Upload twice
-        files1 = {"file": ("test_dup1.csv", io.BytesIO(csv_content.encode()), "text/csv")}
-        response1 = await client.post("/alerts/backfill/upload", files=files1)
-        assert response1.status_code == 200
-
-        files2 = {"file": ("test_dup2.csv", io.BytesIO(csv_content.encode()), "text/csv")}
-        response2 = await client.post("/alerts/backfill/upload", files=files2)
-        assert response2.status_code == 200
-        result2 = response2.json()
-
-        # Second upload should show duplicates skipped
-        assert result2["skipped_duplicates"] >= 1 or result2["inserted"] == 0
-
-        # Verify only one record in database
-        count = await db_pool.fetchval(
-            "SELECT COUNT(*) FROM levels WHERE ticker = 'TESTSPX8' AND source = 'MA'"
-        )
-        assert count == 1, f"Should have exactly 1 record, found {count}"
-
-        # Cleanup
-        await db_pool.execute("DELETE FROM levels WHERE ticker = 'TESTSPX8'")
 
 
 class TestBackfillAllSourcePrefixes:

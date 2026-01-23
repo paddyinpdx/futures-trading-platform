@@ -353,6 +353,25 @@ class TestDataHelper:
 
         return str(alert_id)
 
+    async def get_trades_for_run(self, run_id: str) -> list[dict]:
+        """
+        Get all trades associated with a backtest run.
+
+        For integration tests that need to verify backtest results.
+        This replaces the removed /backtest/runs/{run_id}/trades endpoint.
+        """
+        rows = await self.pool.fetch(
+            """
+            SELECT id, ticker, direction, entry_price, exit_price,
+                   pnl_dollars, status, backtest_run_id, quantity
+            FROM trades
+            WHERE backtest_run_id = $1::uuid
+            ORDER BY opened_at
+            """,
+            run_id,
+        )
+        return [dict(row) for row in rows]
+
     async def cleanup(self):
         """Remove all test data created by this helper."""
         # Delete trades first (foreign key constraint)

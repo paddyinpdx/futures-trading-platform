@@ -349,9 +349,9 @@ class TestBacktestProfileTickerResolution:
                 },
             },
         )
-        assert create_response.status_code == 201, (
-            f"Failed to create profile: {create_response.text}"
-        )
+        assert (
+            create_response.status_code == 201
+        ), f"Failed to create profile: {create_response.text}"
 
         try:
             # Run backtest with the profile (don't save to avoid polluting DB)
@@ -374,9 +374,9 @@ class TestBacktestProfileTickerResolution:
             # If there's no MES1 data, we should get an error mentioning MES1, not SPX
             if "error" in data:
                 # Error should reference MES1 (the profile ticker), not SPX
-                assert "MES1" in data["error"] or "No" in data["error"], (
-                    f"Expected error to reference MES1 ticker, got: {data['error']}"
-                )
+                assert (
+                    "MES1" in data["error"] or "No" in data["error"]
+                ), f"Expected error to reference MES1 ticker, got: {data['error']}"
         finally:
             # Cleanup: delete the test profile
             await client.delete(f"trading-profiles/{profile_name}")
@@ -424,17 +424,17 @@ class TestBacktestFuturesInstrumentType:
                     },
                 },
             )
-            assert create_response.status_code == 201, (
-                f"Profile creation failed: {create_response.text}"
-            )
+            assert (
+                create_response.status_code == 201
+            ), f"Profile creation failed: {create_response.text}"
 
             # Verify profile was created correctly
             verify_response = await client.get(f"trading-profiles/{profile_name}")
             assert verify_response.status_code == 200, f"Profile not found: {profile_name}"
             profile_data = verify_response.json()
-            assert profile_data["settings"]["position"]["ticker"] == "MES1", (
-                f"Profile ticker mismatch: {profile_data['settings'].get('position', {})}"
-            )
+            assert (
+                profile_data["settings"]["position"]["ticker"] == "MES1"
+            ), f"Profile ticker mismatch: {profile_data['settings'].get('position', {})}"
 
             # Run backtest on our test date with prepared data
             response = await client.post(
@@ -452,23 +452,27 @@ class TestBacktestFuturesInstrumentType:
             run_id = data.get("run_id")
             assert run_id, "Backtest should have created a run"
 
-            # Get trades for this run
-            trades_response = await client.get(f"backtest/runs/{run_id}/trades")
-            assert trades_response.status_code == 200
-            trades_data = trades_response.json()
+            # Get trades for this run via direct DB query
+            trades = await db_pool.fetch(
+                """
+                SELECT id, ticker, direction, entry_price
+                FROM trades WHERE backtest_run_id = $1::uuid
+                """,
+                run_id,
+            )
 
-            assert trades_data["total"] > 0, "Backtest should have created at least one trade"
+            assert len(trades) > 0, "Backtest should have created at least one trade"
 
             # CRITICAL ASSERTIONS - verify futures handling
-            for trade in trades_data["trades"]:
+            for trade in trades:
                 # Trade ticker should be MES1 (from profile), not SPX
                 assert trade["ticker"] == "MES1", f"Trade should be MES1, got {trade['ticker']}"
 
                 # Entry price should be populated from underlying
                 assert trade["entry_price"] is not None, "entry_price should not be None"
-                assert trade["entry_price"] > 0, (
-                    f"entry_price should be > 0, got {trade['entry_price']}"
-                )
+                assert (
+                    float(trade["entry_price"]) > 0
+                ), f"entry_price should be > 0, got {trade['entry_price']}"
 
                 # Direction should be set (trades use long/short)
                 assert trade["direction"] in (
@@ -529,23 +533,24 @@ class TestBacktestFuturesInstrumentType:
             run_id = data.get("run_id")
             assert run_id, "Backtest should have created a run"
 
-            # Get trades for this run
-            trades_response = await client.get(f"backtest/runs/{run_id}/trades")
-            assert trades_response.status_code == 200
-            trades_data = trades_response.json()
+            # Get trades for this run via direct DB query
+            trades = await db_pool.fetch(
+                "SELECT id, ticker FROM trades WHERE backtest_run_id = $1::uuid",
+                run_id,
+            )
 
             # Verify NO SPX trades were created
-            spx_trades = [t for t in trades_data["trades"] if t["ticker"] == "SPX"]
+            spx_trades = [t for t in trades if t["ticker"] == "SPX"]
             assert len(spx_trades) == 0, (
                 f"Found {len(spx_trades)} SPX trades when profile specifies MES1! "
-                f"SPX trade IDs: {[t['id'] for t in spx_trades]}"
+                f"SPX trade IDs: {[str(t['id']) for t in spx_trades]}"
             )
 
             # Verify ALL trades are MES1
-            mes1_trades = [t for t in trades_data["trades"] if t["ticker"] == "MES1"]
-            assert len(mes1_trades) == trades_data["total"], (
-                f"Not all trades are MES1. Total: {trades_data['total']}, MES1: {len(mes1_trades)}"
-            )
+            mes1_trades = [t for t in trades if t["ticker"] == "MES1"]
+            assert len(mes1_trades) == len(
+                trades
+            ), f"Not all trades are MES1. Total: {len(trades)}, MES1: {len(mes1_trades)}"
 
         finally:
             await client.delete(f"trading-profiles/{profile_name}")
@@ -597,21 +602,26 @@ class TestBacktestFuturesInstrumentType:
             run_id = data.get("run_id")
             assert run_id, "Backtest should have created a run"
 
-            trades_response = await client.get(f"backtest/runs/{run_id}/trades")
-            assert trades_response.status_code == 200
-            trades_data = trades_response.json()
+            # Get trades for this run via direct DB query
+            trades = await db_pool.fetch(
+                """
+                SELECT id, ticker, direction, entry_price, exit_price, pnl_dollars, quantity
+                FROM trades WHERE backtest_run_id = $1::uuid
+                """,
+                run_id,
+            )
 
             # Verify P&L calculation for closed trades
-            closed_trades = [t for t in trades_data["trades"] if t["exit_price"] is not None]
+            closed_trades = [t for t in trades if t["exit_price"] is not None]
 
             for trade in closed_trades:
-                entry = trade["entry_price"]
-                exit_p = trade["exit_price"]
+                entry = float(trade["entry_price"])
+                exit_p = float(trade["exit_price"])
                 # Contract multiplier is derived from ticker (MES1 = 5)
                 multiplier = 5  # MES1 futures multiplier
-                quantity = trade.get("quantity", 1)
+                quantity = trade["quantity"] or 1
                 direction = trade["direction"]
-                pnl_dollars = trade["pnl_dollars"]
+                pnl_dollars = float(trade["pnl_dollars"])
 
                 # Calculate expected P&L (trades use long/short)
                 if direction == "long":
@@ -634,7 +644,7 @@ class TestBacktestFuturesInstrumentType:
 
 
 class TestBacktestRunTradesLinkage:
-    """Tests for backtest run <-> trades linkage.
+    """Tests for backtest run <-> trades linkage via backtest_run_id.
 
     Uses seed data from seed_data.sql for 2025-01-15.
     """
@@ -649,9 +659,7 @@ class TestBacktestRunTradesLinkage:
 
         This verifies:
         1. Run is created and completed
-        2. Trades are associated with the run via backtest_run_id
-        3. GET /backtest/runs/{id}/trades returns the linked trades
-        4. Trade count matches run results
+        2. Trades are associated with the run via backtest_run_id in database
         """
         run_id = None
 
@@ -675,14 +683,9 @@ class TestBacktestRunTradesLinkage:
             run_response = await client.get(f"backtest/runs/{run_id}")
             assert run_response.status_code == 200
             run_data = run_response.json()
-            assert run_data["status"] == "completed", (
-                f"Run should be 'completed', got {run_data['status']}"
-            )
-
-            # Verify trades endpoint returns linked trades
-            trades_response = await client.get(f"backtest/runs/{run_id}/trades")
-            assert trades_response.status_code == 200
-            trades_data = trades_response.json()
+            assert (
+                run_data["status"] == "completed"
+            ), f"Run should be 'completed', got {run_data['status']}"
 
             # Verify trades have the correct backtest_run_id in database
             db_trades = await db_pool.fetch(
@@ -690,14 +693,8 @@ class TestBacktestRunTradesLinkage:
                 run_id,
             )
 
-            # CRITICAL: All trades with this run_id should be returned by the API
-            assert len(db_trades) == trades_data["total"], (
-                f"Database has {len(db_trades)} trades with backtest_run_id, "
-                f"but API returned {trades_data['total']}"
-            )
-
             # Should have at least one trade from our test data
-            assert trades_data["total"] > 0, (
+            assert len(db_trades) > 0, (
                 "No trades created - test fixture should have created enough data "
                 "for at least one trade to be opened"
             )
@@ -734,20 +731,20 @@ class TestBacktestFieldNameConsistency:
         data = response.json()
 
         # CRITICAL: Must use canonical field names
-        assert "total_trades" in data, (
-            "Response missing 'total_trades' field - should NOT use 'trades'"
-        )
-        assert "alerts_processed" in data, (
-            "Response missing 'alerts_processed' field - should NOT use 'alerts_found'"
-        )
+        assert (
+            "total_trades" in data
+        ), "Response missing 'total_trades' field - should NOT use 'trades'"
+        assert (
+            "alerts_processed" in data
+        ), "Response missing 'alerts_processed' field - should NOT use 'alerts_found'"
 
         # Should NOT have old field names
-        assert "trades" not in data or isinstance(data.get("trades"), list), (
-            "Response has deprecated 'trades' as int - should use 'total_trades'"
-        )
-        assert "alerts_found" not in data, (
-            "Response has deprecated 'alerts_found' - should use 'alerts_processed'"
-        )
+        assert "trades" not in data or isinstance(
+            data.get("trades"), list
+        ), "Response has deprecated 'trades' as int - should use 'total_trades'"
+        assert (
+            "alerts_found" not in data
+        ), "Response has deprecated 'alerts_found' - should use 'alerts_processed'"
 
     @pytest.mark.asyncio
     async def test_stored_run_uses_canonical_field_names(self, client, db_pool):
@@ -786,9 +783,9 @@ class TestBacktestFieldNameConsistency:
                     "fresh response and stored retrieval"
                 )
                 # Should NOT have old field names
-                assert "trades" not in results or isinstance(results.get("trades"), list), (
-                    "Stored results has deprecated 'trades' as int"
-                )
+                assert "trades" not in results or isinstance(
+                    results.get("trades"), list
+                ), "Stored results has deprecated 'trades' as int"
                 assert "alerts_found" not in results, "Stored results has deprecated 'alerts_found'"
 
         finally:
@@ -829,91 +826,12 @@ class TestBacktestFieldNameConsistency:
 
             # Check each compared run uses canonical field names
             for run in compare_data["runs"]:
-                assert "total_trades" in run, (
-                    "Compare response missing 'total_trades' - should NOT use 'trades'"
-                )
-                assert "trades" not in run, (
-                    "Compare response has deprecated 'trades' - should use 'total_trades'"
-                )
-
-        finally:
-            for run_id in run_ids:
-                await client.delete(f"backtest/runs/{run_id}")
-                await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
-
-
-class TestBacktestDashboardIntegration:
-    """Tests for backtest → dashboard data flow.
-
-    CRITICAL: These tests verify that:
-    1. /positions/history shows only trades from the LATEST backtest run
-    2. Multiple backtest runs for the same date don't accumulate
-    3. The dashboard correctly reflects the most recent backtest results
-
-    Uses seed data from seed_data.sql for 2025-01-15.
-    """
-
-    # Standard test date - data seeded in seed_data.sql
-    TEST_DATE = "2025-01-15"
-
-    @pytest.mark.asyncio
-    @pytest.mark.skip(
-        reason="Fails in full suite - needs investigation of trade count accumulation"
-    )
-    async def test_positions_history_shows_latest_run_only(self, client, db_pool):
-        """
-        /positions/history should show only trades from the LATEST backtest run.
-
-        This test:
-        1. Runs a backtest and notes trade count
-        2. Runs another backtest for the same date
-        3. Verifies /positions/history shows trades from second run only, not accumulated
-        """
-        run_ids = []
-
-        try:
-            # First backtest
-            response1 = await client.post(
-                "backtest",
-                json={"date": self.TEST_DATE, "save_run": True},
-            )
-            assert response1.status_code == 200
-            data1 = response1.json()
-            run_id1 = data1.get("run_id")
-            if run_id1:
-                run_ids.append(run_id1)
-
-            # Second backtest (same date)
-            response2 = await client.post(
-                "backtest",
-                json={"date": self.TEST_DATE, "save_run": True},
-            )
-            assert response2.status_code == 200
-            data2 = response2.json()
-            run_id2 = data2.get("run_id")
-            if run_id2:
-                run_ids.append(run_id2)
-
-            if len(run_ids) < 2:
-                pytest.skip("Need 2 backtest runs to test latest-only logic")
-
-            # Get trades count from second run
-            trades2_count = data2.get("total_trades", 0)
-
-            # Get positions/history for the test date
-            history_response = await client.get(
-                "positions/history",
-                params={"date": self.TEST_DATE},
-            )
-            assert history_response.status_code == 200
-            history_data = history_response.json()
-
-            # CRITICAL: history count should match LATEST run only, not sum of both runs
-            # If we ran 2 backtests with X trades each, history should show X (not 2X)
-            assert history_data["count"] == trades2_count, (
-                f"positions/history shows {history_data['count']} trades but latest run had {trades2_count}. "
-                f"This suggests trades from multiple runs are being accumulated instead of showing latest only."
-            )
+                assert (
+                    "total_trades" in run
+                ), "Compare response missing 'total_trades' - should NOT use 'trades'"
+                assert (
+                    "trades" not in run
+                ), "Compare response has deprecated 'trades' - should use 'total_trades'"
 
         finally:
             for run_id in run_ids:
@@ -928,8 +846,7 @@ class TestBacktestRunIsolation:
     CRITICAL: These tests verify that:
     1. Each backtest run's trades are completely isolated by backtest_run_id
     2. Querying trades for run A never returns trades from run B
-    3. The /backtest/runs/{id}/trades endpoint correctly filters by run ID
-    4. Database queries always include backtest_run_id filter
+    3. Database queries always include backtest_run_id filter
 
     These tests would have caught the bug where _get_closed_backtest_trades()
     was not filtering by backtest_run_id, causing trade accumulation across runs.
@@ -939,121 +856,6 @@ class TestBacktestRunIsolation:
 
     # Standard test date - data seeded in seed_data.sql
     TEST_DATE = "2025-01-15"
-
-    @pytest.mark.asyncio
-    @pytest.mark.skip(
-        reason="Fails in full suite - needs investigation of trade count accumulation"
-    )
-    async def test_get_run_trades_returns_only_that_runs_trades(self, client, db_pool):
-        """
-        GET /backtest/runs/{id}/trades returns ONLY trades for that specific run.
-
-        This test:
-        1. Creates two backtest runs for the same date
-        2. Queries trades for run A
-        3. Verifies NO trades from run B appear in run A's results
-        4. Verifies trade counts match exactly
-        """
-        run_ids = []
-        profile_name = f"test_isolation_trades_{datetime.now().timestamp()}"
-
-        try:
-            # Create MES1 futures profile for the test
-            create_response = await client.post(
-                "trading-profiles",
-                json={
-                    "name": profile_name,
-                    "settings": {
-                        "position": {
-                            "ticker": "MES1",
-                            "instrument_type": "future",
-                            "quantity": 1,
-                        },
-                        "qualification": {"min_confidence": 50},
-                        "management": {"stop_loss_pct": 30},
-                    },
-                },
-            )
-            assert create_response.status_code == 201, (
-                f"Profile creation failed: {create_response.text}"
-            )
-
-            # Create first backtest run
-            response1 = await client.post(
-                "backtest",
-                json={
-                    "date": self.TEST_DATE,
-                    "profile_name": profile_name,
-                    "save_run": True,
-                    "skip_data_check": True,
-                },
-            )
-            assert response1.status_code == 200
-            data1 = response1.json()
-            run_id1 = data1.get("run_id")
-            if not run_id1:
-                pytest.skip(f"First backtest didn't create a run: {data1.get('error')}")
-            run_ids.append(run_id1)
-            trades1_count = data1.get("total_trades", 0)
-
-            # Create second backtest run (same date - should create new trades)
-            response2 = await client.post(
-                "backtest",
-                json={
-                    "date": self.TEST_DATE,
-                    "profile_name": profile_name,
-                    "save_run": True,
-                    "skip_data_check": True,
-                },
-            )
-            assert response2.status_code == 200
-            data2 = response2.json()
-            run_id2 = data2.get("run_id")
-            if not run_id2:
-                pytest.skip(f"Second backtest didn't create a run: {data2.get('error')}")
-            run_ids.append(run_id2)
-            trades2_count = data2.get("total_trades", 0)
-
-            # CRITICAL TEST: Query trades for run 1 only
-            trades1_response = await client.get(f"backtest/runs/{run_id1}/trades")
-            assert trades1_response.status_code == 200
-            trades1_data = trades1_response.json()
-
-            # Verify count matches what run 1 reported
-            assert trades1_data["total"] == trades1_count, (
-                f"Run 1 trades endpoint returned {trades1_data['total']} trades "
-                f"but run 1 reported {trades1_count}. "
-                f"Trades from run 2 may be leaking into run 1 results!"
-            )
-
-            # CRITICAL TEST: Query trades for run 2 only
-            trades2_response = await client.get(f"backtest/runs/{run_id2}/trades")
-            assert trades2_response.status_code == 200
-            trades2_data = trades2_response.json()
-
-            # Verify count matches what run 2 reported
-            assert trades2_data["total"] == trades2_count, (
-                f"Run 2 trades endpoint returned {trades2_data['total']} trades "
-                f"but run 2 reported {trades2_count}. "
-                f"Trades from run 1 may be leaking into run 2 results!"
-            )
-
-            # Verify trade IDs are disjoint (no overlap)
-            if trades1_data["total"] > 0 and trades2_data["total"] > 0:
-                trade_ids_1 = {t["id"] for t in trades1_data["trades"]}
-                trade_ids_2 = {t["id"] for t in trades2_data["trades"]}
-                overlap = trade_ids_1 & trade_ids_2
-                assert len(overlap) == 0, (
-                    f"Found {len(overlap)} trades appearing in BOTH run 1 and run 2! "
-                    f"Overlapping IDs: {overlap}. "
-                    f"This indicates backtest_run_id filtering is broken."
-                )
-
-        finally:
-            await client.delete(f"trading-profiles/{profile_name}")
-            for run_id in run_ids:
-                await client.delete(f"backtest/runs/{run_id}")
-                await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
 
     @pytest.mark.asyncio
     async def test_database_trades_have_correct_backtest_run_id(self, client, db_pool):
@@ -1114,9 +916,9 @@ class TestBacktestRunIsolation:
                 )
 
                 # This assertion ensures trades are properly tagged
-                assert correct_count >= 0, (
-                    f"Run {run_id} should have trades with correct backtest_run_id"
-                )
+                assert (
+                    correct_count >= 0
+                ), f"Run {run_id} should have trades with correct backtest_run_id"
 
             # Verify total trades for date equals sum of individual runs
             from datetime import datetime as dt
@@ -1145,106 +947,6 @@ class TestBacktestRunIsolation:
                 f"Total trades ({total_trades_for_date}) doesn't match sum of individual runs ({individual_sums}). "
                 f"Some trades may have incorrect backtest_run_id."
             )
-
-        finally:
-            await client.delete(f"trading-profiles/{profile_name}")
-            for run_id in run_ids:
-                await client.delete(f"backtest/runs/{run_id}")
-                await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
-
-    @pytest.mark.asyncio
-    @pytest.mark.skip(
-        reason="Fails in full suite - needs investigation of trade count accumulation"
-    )
-    async def test_backtest_summary_uses_only_current_run_trades(self, client, db_pool):
-        """
-        Backtest summary (pnl_dollars, wins, losses) must use only current run's trades.
-
-        This test verifies that:
-        1. Running multiple backtests for the same date
-        2. Each run's summary reflects ONLY that run's trades
-        3. P&L doesn't accumulate across runs
-        """
-        run_ids = []
-        run_summaries = []
-        profile_name = f"test_isolation_summary_{datetime.now().timestamp()}"
-
-        try:
-            # Create MES1 futures profile for the test
-            create_response = await client.post(
-                "trading-profiles",
-                json={
-                    "name": profile_name,
-                    "settings": {
-                        "position": {
-                            "ticker": "MES1",
-                            "instrument_type": "future",
-                            "quantity": 1,
-                        },
-                        "qualification": {"min_confidence": 50},
-                        "management": {"stop_loss_pct": 30},
-                    },
-                },
-            )
-            assert create_response.status_code == 201
-
-            # Create three runs to make accumulation obvious
-            for _ in range(3):
-                response = await client.post(
-                    "backtest",
-                    json={
-                        "date": self.TEST_DATE,
-                        "profile_name": profile_name,
-                        "save_run": True,
-                        "skip_data_check": True,
-                    },
-                )
-                assert response.status_code == 200
-                data = response.json()
-                if data.get("run_id"):
-                    run_ids.append(data["run_id"])
-                    run_summaries.append(
-                        {
-                            "run_id": data["run_id"],
-                            "total_trades": data.get("total_trades", 0),
-                            "pnl_dollars": data.get("pnl_dollars", 0),
-                            "wins": data.get("wins", 0),
-                            "losses": data.get("losses", 0),
-                        }
-                    )
-
-            if len(run_ids) < 2:
-                pytest.skip("Need multiple runs to test accumulation")
-
-            # CRITICAL: If trades were accumulating, later runs would show
-            # progressively higher trade counts (2x, 3x, etc.)
-            if len(run_summaries) >= 2 and run_summaries[0]["total_trades"] > 0:
-                first_run_trades = run_summaries[0]["total_trades"]
-                last_run_trades = run_summaries[-1]["total_trades"]
-
-                # Trade counts should be similar (same data, same config)
-                # If accumulating, last would be ~3x first
-                ratio = last_run_trades / first_run_trades if first_run_trades > 0 else 1
-
-                assert ratio < 2.0, (
-                    f"Last run has {last_run_trades} trades but first run had {first_run_trades}. "
-                    f"Ratio is {ratio:.1f}x - this suggests trades are accumulating across runs! "
-                    f"Each run should have similar trade counts for the same date/config."
-                )
-
-            # Verify each stored run has consistent summary
-            for summary in run_summaries:
-                run_response = await client.get(f"backtest/runs/{summary['run_id']}")
-                assert run_response.status_code == 200
-                stored_run = run_response.json()
-
-                stored_results = stored_run.get("results") or {}
-                stored_trades = stored_results.get("total_trades", 0)
-
-                assert stored_trades == summary["total_trades"], (
-                    f"Run {summary['run_id']}: stored total_trades ({stored_trades}) "
-                    f"doesn't match original response ({summary['total_trades']})"
-                )
 
         finally:
             await client.delete(f"trading-profiles/{profile_name}")

@@ -265,13 +265,6 @@ class BacktestTradeItem(BaseModel):
         extra = "allow"
 
 
-class BacktestRunTradesResponse(BaseModel):
-    """Response from GET /backtest/runs/{run_id}/trades."""
-
-    trades: list[BacktestTradeItem] = Field(description="Trades from this run")
-    total: int = Field(description="Total number of trades")
-
-
 class BacktestCompareItem(BaseModel):
     """Comparison data for a single backtest run."""
 

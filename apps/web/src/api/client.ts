@@ -483,10 +483,6 @@ class KeryxAPI {
     return this.request(`/backtest/runs/${runId}`)
   }
 
-  async getBacktestRunTrades(runId: string): Promise<{ trades: Trade[]; total: number }> {
-    return this.request(`/backtest/runs/${runId}/trades`)
-  }
-
   async deleteBacktestRun(runId: string): Promise<void> {
     await this.request(`/backtest/runs/${runId}`, {
       method: 'DELETE',

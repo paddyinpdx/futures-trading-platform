@@ -20,7 +20,6 @@ from schemas.backtest import (
     BacktestRunConfig,
     BacktestRunListResponse,
     BacktestRunResponse,
-    BacktestRunTradesResponse,
     DataAvailabilityInfo,
     DataAvailabilityResponse,
     ManagementConfig,
@@ -335,22 +334,6 @@ async def get_backtest_run(
     if not run:
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
     return run
-
-
-@router.get(
-    "/runs/{run_id}/trades", response_model=BacktestRunTradesResponse, summary="Backtest Run Trades"
-)
-async def get_backtest_run_trades(
-    run_id: UUID,
-    repos: Repositories = Depends(get_repositories),
-) -> BacktestRunTradesResponse:
-    """Trades for a specific backtest run."""
-    run = await repos.backtest_runs.get_by_id(run_id)
-    if not run:
-        raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
-
-    trades = await repos.backtest_runs.get_trades_for_run(run_id)
-    return {"trades": trades, "total": len(trades)}
 
 
 @router.delete("/runs/{run_id}", status_code=204, summary="Backtest Run")

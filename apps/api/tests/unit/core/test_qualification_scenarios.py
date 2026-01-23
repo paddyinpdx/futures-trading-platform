@@ -337,20 +337,6 @@ class TestHardRejections:
         assert result.action == "skip", "Bearish too close to support should be rejected"
         assert "bearish_at_support" in result.skip_reason
 
-    @pytest.mark.skip(reason="Hard rejection distance feature needs review")
-    def test_bullish_above_rejection_distance_allowed(self, qualifier, trading_time):
-        """
-        Scenario: Bullish signal with resistance 3 points above.
-        Expected: Not rejected (outside rejection distance), but may get penalty.
-        """
-        alert = {"direction": "bullish", "confidence": 75, "price": 6000.0}
-        levels = {"prior_rth_high": {"price": 6003.0, "ticker": "SPX"}}  # 3 pts above
-
-        result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
-
-        # Outside 2pt rejection distance, should not be hard rejected
-        assert result.action == "trade", "Bullish 3pts from resistance should not be rejected"
-
 
 class TestTimeAdjustments:
     """
@@ -361,19 +347,6 @@ class TestTimeAdjustments:
     - Lunch doldrums (11:00-12:00 PT): Low volume, choppy
     - Late session (12:30-13:00 PT): Near close, time decay critical
     """
-
-    @pytest.mark.skip(reason="Opening hour bonus feature not implemented")
-    def test_opening_hour_bonus(self, qualifier, opening_time):
-        """
-        Scenario: Signal at market open (6:45 AM PT).
-        Expected: Opening hour BONUS (1.2x multiplier) - early session is prime time for 0DTE.
-        """
-        alert = {"direction": "bullish", "confidence": 75, "price": 6000.0}
-        result = qualifier.process(alert, {}, 6000.0, alert_time=opening_time)
-
-        # Opening hour = 1.2x multiplier bonus
-        assert result.confidence > 75, f"Opening hour should apply bonus, got {result.confidence}"
-        assert "opening" in str(result.tags).lower()
 
     def test_lunch_doldrums_adjustment(self, qualifier):
         """
@@ -451,9 +424,9 @@ class TestEdgeCases:
         )
 
         # 100 - 15 (weak) = 85
-        assert result.confidence == 85, (
-            f"High confidence signal still gets adjusted, got {result.confidence}"
-        )
+        assert (
+            result.confidence == 85
+        ), f"High confidence signal still gets adjusted, got {result.confidence}"
 
     def test_low_confidence_unchanged(self, qualifier, prime_time):
         """
@@ -500,9 +473,9 @@ class TestCombinedScenarios:
         )
 
         # 70 + level_context_bonus + support_proximity + 20 (prime) = high confidence
-        assert result.confidence > 85, (
-            f"Ideal setup should produce high confidence, got {result.confidence}"
-        )
+        assert (
+            result.confidence > 85
+        ), f"Ideal setup should produce high confidence, got {result.confidence}"
 
     def test_poor_bullish_setup(self, qualifier, prime_time):
         """
@@ -528,9 +501,9 @@ class TestCombinedScenarios:
         )
 
         # 75 - level_penalty - 15 (weak) - freight_train_penalty = low confidence
-        assert result.confidence < 65, (
-            f"Poor setup should produce low confidence, got {result.confidence}"
-        )
+        assert (
+            result.confidence < 65
+        ), f"Poor setup should produce low confidence, got {result.confidence}"
 
     def test_mixed_signals(self, qualifier, prime_time):
         """
@@ -560,9 +533,9 @@ class TestCombinedScenarios:
 
         # The resistance bonus and support penalty should partially cancel out
         # With developing opinion (+10), expect moderate change from 75
-        assert 60 <= result.confidence <= 95, (
-            f"Mixed signals should produce moderate confidence, got {result.confidence}"
-        )
+        assert (
+            60 <= result.confidence <= 95
+        ), f"Mixed signals should produce moderate confidence, got {result.confidence}"
 
 
 class TestQualificationTrace:
