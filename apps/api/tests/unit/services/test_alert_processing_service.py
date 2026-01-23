@@ -267,7 +267,7 @@ class TestQualificationPipeline:
 
         mock_qualifier.process.assert_called_once()
         mock_alert_repo.store_confidence.assert_called_once()
-        assert result.confidence_id is not None
+        assert result.trade_alert_qualification_id is not None
 
     @pytest.mark.asyncio
     async def test_skips_qualification_when_confidence_zero(

@@ -87,7 +87,7 @@ class ConfirmTradeRequest(BaseModel):
     alert_id: str
     action: Literal["confirm", "decline"]
     alert: Optional[dict] = None
-    confidence_id: Optional[str] = None
+    trade_alert_qualification_id: Optional[str] = None
     qualification_tags: list[str] = Field(default_factory=list)
 
 

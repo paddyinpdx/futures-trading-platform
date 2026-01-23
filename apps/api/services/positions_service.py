@@ -70,7 +70,9 @@ class PositionsService:
         Get open trades with backtest run filtering applied.
 
         This is the SINGLE SOURCE OF TRUTH for which open trades to display:
-        - If a backtest run exists for today, show only open trades from that run
+        - If a backtest run exists for today, show trades from that run
+          PLUS any non-backtest open trades opened AFTER the run completed
+          (allows live trading during the day after running a backtest)
         - Otherwise, show only non-backtest open trades (live/sim)
 
         Returns:
@@ -82,9 +84,15 @@ class PositionsService:
         latest_run = await self.backtest_repo.get_latest_for_date(today_date)
 
         if latest_run:
-            return await self.trade_repo.get_open_trades_by_run_id(
+            # Get backtest trades
+            backtest_trades = await self.trade_repo.get_open_trades_by_run_id(
                 latest_run["id"], today_start=today_start
             )
+            # Also get any non-backtest trades opened after the backtest completed
+            live_trades_after = await self.trade_repo.get_open_trades_non_backtest_after(
+                latest_run["completed_at"], today_start
+            )
+            return backtest_trades + live_trades_after
         else:
             return await self.trade_repo.get_open_trades_non_backtest(today_start=today_start)
 

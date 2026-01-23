@@ -90,7 +90,7 @@ class AlertQualifierSubscriber:
                 "qualified_confidence": event.confidence,
                 "reason": "no_db_pool",
                 "qualification_tags": [],
-                "confidence_id": None,
+                "trade_alert_qualification_id": None,
             }
 
         # Get fresh config from profile service (no caching - always current)
@@ -117,7 +117,7 @@ class AlertQualifierSubscriber:
                     "action": "qualified",
                     "qualified_confidence": raw_confidence,
                     "qualification_tags": [],
-                    "confidence_id": None,
+                    "trade_alert_qualification_id": None,
                 }
 
             # Get context data - use time_context if provided (backtesting)
@@ -148,7 +148,9 @@ class AlertQualifierSubscriber:
 
             # Store confidence record and capture the ID
             alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
-            confidence_id = await alert_repo.store_confidence(alert_id, raw_confidence, result)
+            trade_alert_qualification_id = await alert_repo.store_confidence(
+                alert_id, raw_confidence, result
+            )
 
             qualified_confidence = result.confidence
             qualification_tags = result.tags
@@ -170,17 +172,25 @@ class AlertQualifierSubscriber:
                     "qualified_confidence": qualified_confidence,
                     "reason": result.skip_reason,
                     "qualification_tags": qualification_tags,
-                    "confidence_id": str(confidence_id) if confidence_id else None,
+                    "trade_alert_qualification_id": str(trade_alert_qualification_id)
+                    if trade_alert_qualification_id
+                    else None,
                 }
             else:
                 await self._publish_qualified(
-                    event, qualified_confidence, qualification_tags, result, confidence_id
+                    event,
+                    qualified_confidence,
+                    qualification_tags,
+                    result,
+                    trade_alert_qualification_id,
                 )
                 return {
                     "action": "qualified",
                     "qualified_confidence": qualified_confidence,
                     "qualification_tags": qualification_tags,
-                    "confidence_id": str(confidence_id) if confidence_id else None,
+                    "trade_alert_qualification_id": str(trade_alert_qualification_id)
+                    if trade_alert_qualification_id
+                    else None,
                 }
 
         except Exception as e:
@@ -194,7 +204,7 @@ class AlertQualifierSubscriber:
                 "qualified_confidence": event.confidence,
                 "reason": f"qualification_error: {e}",
                 "qualification_tags": [],
-                "confidence_id": None,
+                "trade_alert_qualification_id": None,
             }
 
     async def _publish_qualified(
@@ -203,7 +213,7 @@ class AlertQualifierSubscriber:
         qualified_confidence: int,
         tags: list,
         result,
-        confidence_id: UUID = None,
+        trade_alert_qualification_id: UUID = None,
     ) -> None:
         """Publish TradeAlertQualifiedEvent."""
         await get_event_bus().publish(
@@ -219,7 +229,9 @@ class AlertQualifierSubscriber:
                 price=event.price,
                 icons=event.icons,
                 timestamp=datetime.now(pytz.UTC),
-                confidence_id=str(confidence_id) if confidence_id else None,
+                trade_alert_qualification_id=str(trade_alert_qualification_id)
+                if trade_alert_qualification_id
+                else None,
                 qualification_details=result.to_dict() if result else None,
                 qualification_tags=tags,
                 trade_opened=False,  # Not yet - TradeOpeningSubscriber handles this
@@ -453,15 +465,19 @@ class TradeOpeningSubscriber:
                 "icons": event.icons,
             }
 
-            # Parse confidence_id from event
-            confidence_id = UUID(event.confidence_id) if event.confidence_id else None
+            # Parse trade_alert_qualification_id from event
+            trade_alert_qualification_id = (
+                UUID(event.trade_alert_qualification_id)
+                if event.trade_alert_qualification_id
+                else None
+            )
 
             # Call open_trade_from_qualified_alert - skips re-qualification
             # since AlertQualifierSubscriber already did it
             result = await trading_engine.open_trade_from_qualified_alert(
                 alert_id=alert_id,
                 alert=alert_data,
-                confidence_id=confidence_id,
+                trade_alert_qualification_id=trade_alert_qualification_id,
                 qualification_tags=event.qualification_tags,
                 account_name=account_name,
                 time_context=time_context,

@@ -372,7 +372,7 @@ async def open_manual_trade(
 
     # Manual trades don't create alert entries or confidence records
     alert_id = None
-    confidence_id = None
+    trade_alert_qualification_id = None
 
     # Check if this should be a pending limit order
     current_price = price_cache.get(body.ticker, {}).get("price")
@@ -397,7 +397,7 @@ async def open_manual_trade(
                 "price": body.price,
             },
             limit_price=body.price,
-            confidence_id=confidence_id,
+            trade_alert_qualification_id=trade_alert_qualification_id,
             account_name=body.account,
             ticker=body.ticker,
             price_profit_target=body.price_profit_target,
@@ -425,7 +425,7 @@ async def open_manual_trade(
                 "direction": body.direction,
                 "price": body.price,
             },
-            confidence_id=confidence_id,
+            trade_alert_qualification_id=trade_alert_qualification_id,
             account_name=body.account,
             ticker=body.ticker,
             price_profit_target=body.price_profit_target,
@@ -472,7 +472,9 @@ async def confirm_trade(
     # Validate UUIDs
     alert_uuid = parse_uuid(body.alert_id, "alert_id")
     confidence_uuid = (
-        parse_uuid(body.confidence_id, "confidence_id") if body.confidence_id else None
+        parse_uuid(body.trade_alert_qualification_id, "trade_alert_qualification_id")
+        if body.trade_alert_qualification_id
+        else None
     )
 
     # Get alert details - use provided or fetch from database
@@ -493,7 +495,7 @@ async def confirm_trade(
         trade = await engine.open_trade(
             alert_uuid,
             alert,
-            confidence_id=confidence_uuid,
+            trade_alert_qualification_id=confidence_uuid,
             qualification_tags=body.qualification_tags,
         )
 

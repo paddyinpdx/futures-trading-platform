@@ -74,7 +74,7 @@ class PendingTradeDecision:
 
     pending_trade: dict
     trigger_price: float
-    confidence_id: Optional[UUID] = None
+    trade_alert_qualification_id: Optional[UUID] = None
     alert_id: Optional[UUID] = None
 
 
@@ -201,8 +201,8 @@ class TradeService:
             }
             if result.reason and result.reason != "trading_disabled":
                 response["reason"] = result.reason.replace("_", " ")
-            if result.confidence_id:
-                response["confidence_id"] = str(result.confidence_id)
+            if result.trade_alert_qualification_id:
+                response["trade_alert_qualification_id"] = str(result.trade_alert_qualification_id)
             if result.qualified_confidence is not None:
                 response["qualified_confidence"] = result.qualified_confidence
             if result.qualification_tags:
@@ -219,7 +219,9 @@ class TradeService:
                 "alert": result.alert,
                 "qualified_confidence": result.qualified_confidence,
                 "qualification_tags": result.qualification_tags,
-                "confidence_id": str(result.confidence_id) if result.confidence_id else None,
+                "trade_alert_qualification_id": str(result.trade_alert_qualification_id)
+                if result.trade_alert_qualification_id
+                else None,
                 "reason": result.reason.replace("_", " ") if result.reason else None,
             }
 
@@ -235,7 +237,7 @@ class TradeService:
                     result.alert_id,
                     alert,
                     limit_price=current_price,
-                    confidence_id=result.confidence_id,
+                    trade_alert_qualification_id=result.trade_alert_qualification_id,
                     account_name=account_name,
                     approval_required=True,
                     time_context=time_context,
@@ -246,7 +248,9 @@ class TradeService:
                     "action": "approval_required",
                     "trade_id": str(trade["id"]),
                     "alert_id": str(result.alert_id),
-                    "confidence_id": str(result.confidence_id) if result.confidence_id else None,
+                    "trade_alert_qualification_id": str(result.trade_alert_qualification_id)
+                    if result.trade_alert_qualification_id
+                    else None,
                     "trade": trade,
                     "reason": "profile restrictions",
                 }
@@ -258,7 +262,7 @@ class TradeService:
                     result.alert_id,
                     alert,
                     limit_price=current_price,
-                    confidence_id=result.confidence_id,
+                    trade_alert_qualification_id=result.trade_alert_qualification_id,
                     time_context=time_context,
                     position_config=position_config,
                     profile_name=profile_name,
@@ -267,7 +271,9 @@ class TradeService:
                     "action": "pending",
                     "trade_id": str(trade["id"]),
                     "alert_id": str(result.alert_id),
-                    "confidence_id": str(result.confidence_id) if result.confidence_id else None,
+                    "trade_alert_qualification_id": str(result.trade_alert_qualification_id)
+                    if result.trade_alert_qualification_id
+                    else None,
                     "trade": trade,
                     "reason": "require_approval enabled",
                 }
@@ -276,8 +282,9 @@ class TradeService:
             trade = await self._create_trade(
                 result.alert_id,
                 alert,
-                confidence_id=result.confidence_id,
+                trade_alert_qualification_id=result.trade_alert_qualification_id,
                 qualification_tags=result.qualification_tags,
+                qualification_result=result.qualification_result,
                 time_context=time_context,
                 account_name=account_name,
                 backtest_run_id=backtest_run_id,
@@ -288,7 +295,9 @@ class TradeService:
                 "action": "opened",
                 "trade_id": str(trade["id"]),
                 "alert_id": str(result.alert_id),
-                "confidence_id": str(result.confidence_id) if result.confidence_id else None,
+                "trade_alert_qualification_id": str(result.trade_alert_qualification_id)
+                if result.trade_alert_qualification_id
+                else None,
                 "trade": trade,
             }
 
@@ -303,8 +312,9 @@ class TradeService:
         self,
         alert_id: UUID,
         alert: dict,
-        confidence_id: UUID = None,
+        trade_alert_qualification_id: UUID = None,
         qualification_tags: list = None,
+        qualification_result: TradeAlertQualificationResult = None,
         account_name: str = None,
         time_context=None,
         backtest_run_id: str = None,
@@ -321,8 +331,9 @@ class TradeService:
         Args:
             alert_id: Alert UUID (already stored)
             alert: Alert data dict
-            confidence_id: UUID of confidence record (from qualification)
+            trade_alert_qualification_id: UUID of confidence record (from qualification)
             qualification_tags: List of qualification tag strings
+            qualification_result: Full qualification result with scores and context
             account_name: Account to use
             time_context: For backtesting
             backtest_run_id: ID of backtest run if applicable
@@ -342,7 +353,7 @@ class TradeService:
                 alert_id,
                 alert,
                 limit_price=current_price,
-                confidence_id=confidence_id,
+                trade_alert_qualification_id=trade_alert_qualification_id,
                 account_name=account_name,
                 approval_required=True,
                 time_context=time_context,
@@ -353,7 +364,9 @@ class TradeService:
                 "action": "approval_required",
                 "trade_id": str(trade["id"]),
                 "alert_id": str(alert_id),
-                "confidence_id": str(confidence_id) if confidence_id else None,
+                "trade_alert_qualification_id": str(trade_alert_qualification_id)
+                if trade_alert_qualification_id
+                else None,
                 "trade": trade,
                 "reason": "profile restrictions",
             }
@@ -362,8 +375,9 @@ class TradeService:
         trade = await self._create_trade(
             alert_id,
             alert,
-            confidence_id=confidence_id,
+            trade_alert_qualification_id=trade_alert_qualification_id,
             qualification_tags=qualification_tags,
+            qualification_result=qualification_result,
             time_context=time_context,
             account_name=account_name,
             backtest_run_id=backtest_run_id,
@@ -374,7 +388,9 @@ class TradeService:
             "action": "opened",
             "trade_id": str(trade["id"]),
             "alert_id": str(alert_id),
-            "confidence_id": str(confidence_id) if confidence_id else None,
+            "trade_alert_qualification_id": str(trade_alert_qualification_id)
+            if trade_alert_qualification_id
+            else None,
             "trade": trade,
         }
 
@@ -424,7 +440,7 @@ class TradeService:
         alert_id: UUID,
         alert: dict,
         limit_price: float,
-        confidence_id: UUID = None,
+        trade_alert_qualification_id: UUID = None,
         account_name: str = None,
         ticker: str = None,
         price_profit_target: float = None,
@@ -443,7 +459,7 @@ class TradeService:
             alert_id: Alert UUID
             alert: Alert data dict
             limit_price: Price to wait for
-            confidence_id: UUID of confidence record
+            trade_alert_qualification_id: UUID of confidence record
             account_name: Account to use
             ticker: Ticker symbol
             price_profit_target, price_stop_loss, etc: Trade parameters
@@ -505,7 +521,7 @@ class TradeService:
         # Create pending trade via repository
         trade = await self.trade_repo.create_pending_trade(
             {
-                "trade_alert_qualification_id": confidence_id,
+                "trade_alert_qualification_id": trade_alert_qualification_id,
                 "ticker": ticker,
                 "direction": direction,
                 "entry_price": Decimal(str(limit_price)),
@@ -822,7 +838,7 @@ class TradeService:
                     PendingTradeDecision(
                         pending_trade=dict(pending),
                         trigger_price=current_price,
-                        confidence_id=pending.get("trade_alert_qualification_id"),
+                        trade_alert_qualification_id=pending.get("trade_alert_qualification_id"),
                         alert_id=pending.get("alert_id"),
                     )
                 )
@@ -865,7 +881,7 @@ class TradeService:
                     "direction": direction,
                     "price": decision.trigger_price,
                 },
-                confidence_id=decision.confidence_id,
+                trade_alert_qualification_id=decision.trade_alert_qualification_id,
                 account_name=pending.get("trading_account"),
                 ticker=ticker,
                 price_profit_target=take_profit.get("static_price"),
@@ -1034,7 +1050,7 @@ class TradeService:
             alert_id: Alert ID (string UUID)
 
         Returns:
-            Tuple of (confidence_id, alert_dict) or None if not found
+            Tuple of (trade_alert_qualification_id, alert_dict) or None if not found
         """
         return await self.alert_repo.get_confidence_with_alert(alert_id)
 
@@ -1192,8 +1208,9 @@ class TradeService:
         self,
         alert_id: UUID,
         alert: dict,
-        confidence_id: UUID = None,
+        trade_alert_qualification_id: UUID = None,
         qualification_tags: list = None,
+        qualification_result: TradeAlertQualificationResult = None,
         account_name: str = None,
         ticker: str = None,
         time_context: TimeContext = None,
@@ -1210,8 +1227,9 @@ class TradeService:
         Args:
             alert_id: Alert UUID
             alert: Alert data dict
-            confidence_id: UUID of confidence record
+            trade_alert_qualification_id: UUID of confidence record
             qualification_tags: List of qualification tag strings
+            qualification_result: Full qualification result with scores and context
             account_name: Account to use
             ticker: Ticker to trade
             time_context: For backtesting
@@ -1295,7 +1313,7 @@ class TradeService:
         config_json = json.dumps(config_snapshot)
 
         # Determine if this is a manual trade
-        is_manual = confidence_id is None
+        is_manual = trade_alert_qualification_id is None
 
         # Build trade data dict
         trade_data = {
@@ -1304,7 +1322,7 @@ class TradeService:
             "direction": direction,
             "entry_price": entry_price,
             "quantity": trade_quantity,
-            "trade_alert_qualification_id": confidence_id,
+            "trade_alert_qualification_id": trade_alert_qualification_id,
             "manual": is_manual,
             "live": False,
             "tags": tags,
@@ -1340,6 +1358,22 @@ class TradeService:
         # Log to trade_logs table for debugging
         context_time = simulation_timestamp or datetime.now(pytz.UTC)
         logger = TradeLogger(Repositories(self.db))
+
+        # Log qualification summary first (if qualification data available)
+        if qualification_result:
+            await logger.log_qualification_summary(
+                trade_id=trade["id"],
+                source=alert.get("source", "MANUAL"),
+                ticker=ticker,
+                direction=direction,
+                raw_score=qualification_result.original_confidence,
+                qualified_score=qualification_result.confidence,
+                tags=qualification_result.tags or [],
+                context_time=context_time,
+                nearest_support=qualification_result.nearest_support,
+                nearest_resistance=qualification_result.nearest_resistance,
+            )
+
         await logger.log_trade_opened(
             trade_id=trade["id"],
             ticker=ticker,

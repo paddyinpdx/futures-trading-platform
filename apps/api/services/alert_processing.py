@@ -47,7 +47,7 @@ class TradeAlertProcessingResult:
 
     action: str  # "skip", "ready_to_trade", "requires_confirmation"
     alert_id: Optional[UUID] = None
-    confidence_id: Optional[UUID] = None
+    trade_alert_qualification_id: Optional[UUID] = None
     reason: Optional[str] = None
     qualified_confidence: Optional[int] = None
     qualification_tags: list = field(default_factory=list)
@@ -59,8 +59,8 @@ class TradeAlertProcessingResult:
         result = {"action": self.action}
         if self.alert_id:
             result["alert_id"] = str(self.alert_id)
-        if self.confidence_id:
-            result["confidence_id"] = str(self.confidence_id)
+        if self.trade_alert_qualification_id:
+            result["trade_alert_qualification_id"] = str(self.trade_alert_qualification_id)
         if self.reason:
             result["reason"] = self.reason
         if self.qualified_confidence is not None:
@@ -223,7 +223,7 @@ class TradeAlertProcessingService:
         # This creates a confidence record regardless of execution decisions
         # =======================================================================
         raw_confidence = alert.get("confidence", 0) or 0
-        confidence_id = None
+        trade_alert_qualification_id = None
         qualified_confidence = raw_confidence
         qualification_tags = []
         qualification_result = None
@@ -232,7 +232,7 @@ class TradeAlertProcessingService:
             qualification_result = await self._qualify_alert(alert, raw_confidence, time_context)
 
             # Store confidence record (ALWAYS, regardless of execution decisions)
-            confidence_id = await self.alert_repo.store_confidence(
+            trade_alert_qualification_id = await self.alert_repo.store_confidence(
                 alert_id, raw_confidence, qualification_result
             )
 
@@ -255,12 +255,12 @@ class TradeAlertProcessingService:
 
         if not is_market_hours_for_ticker(ticker, check_datetime, timezone):
             skip_reason = "outside_market_hours"
-            if confidence_id:
+            if trade_alert_qualification_id:
                 await self.alert_repo.set_trade_skip_reason(alert_id, skip_reason)
             return TradeAlertProcessingResult(
                 action="skip",
                 alert_id=alert_id,
-                confidence_id=confidence_id,
+                trade_alert_qualification_id=trade_alert_qualification_id,
                 reason=skip_reason,
                 qualified_confidence=qualified_confidence,
                 qualification_tags=qualification_tags,
@@ -271,12 +271,12 @@ class TradeAlertProcessingService:
         allowed = self.config.get("allowed_tickers", [])
         if allowed and ticker not in allowed:
             skip_reason = f"ticker_{ticker}_not_allowed"
-            if confidence_id:
+            if trade_alert_qualification_id:
                 await self.alert_repo.set_trade_skip_reason(alert_id, skip_reason)
             return TradeAlertProcessingResult(
                 action="skip",
                 alert_id=alert_id,
-                confidence_id=confidence_id,
+                trade_alert_qualification_id=trade_alert_qualification_id,
                 reason=skip_reason,
                 qualified_confidence=qualified_confidence,
                 qualification_tags=qualification_tags,
@@ -292,7 +292,7 @@ class TradeAlertProcessingService:
             return TradeAlertProcessingResult(
                 action="skip",
                 alert_id=alert_id,
-                confidence_id=confidence_id,
+                trade_alert_qualification_id=trade_alert_qualification_id,
                 reason=qualification_result.skip_reason,
                 qualification_result=qualification_result,
             )
@@ -307,12 +307,12 @@ class TradeAlertProcessingService:
                 log_debug(
                     f"Alert below minimum confidence: {qualified_confidence} < {min_confidence}"
                 )
-                if confidence_id:
+                if trade_alert_qualification_id:
                     await self.alert_repo.set_trade_skip_reason(alert_id, skip_reason)
                 return TradeAlertProcessingResult(
                     action="skip",
                     alert_id=alert_id,
-                    confidence_id=confidence_id,
+                    trade_alert_qualification_id=trade_alert_qualification_id,
                     reason=skip_reason,
                     qualified_confidence=qualified_confidence,
                     qualification_tags=qualification_tags,
@@ -327,12 +327,12 @@ class TradeAlertProcessingService:
             max_trades = self.config.get("max_open_trades", 1)
             if len(open_trades) >= max_trades:
                 skip_reason = f"max_trades_{max_trades}_reached"
-                if confidence_id:
+                if trade_alert_qualification_id:
                     await self.alert_repo.set_trade_skip_reason(alert_id, skip_reason)
                 return TradeAlertProcessingResult(
                     action="skip",
                     alert_id=alert_id,
-                    confidence_id=confidence_id,
+                    trade_alert_qualification_id=trade_alert_qualification_id,
                     reason=skip_reason,
                     qualified_confidence=qualified_confidence,
                     qualification_tags=qualification_tags,
@@ -344,7 +344,7 @@ class TradeAlertProcessingService:
             return TradeAlertProcessingResult(
                 action="requires_confirmation",
                 alert_id=alert_id,
-                confidence_id=confidence_id,
+                trade_alert_qualification_id=trade_alert_qualification_id,
                 reason="past_last_entry_time",
                 qualified_confidence=qualified_confidence,
                 qualification_tags=qualification_tags,
@@ -357,7 +357,7 @@ class TradeAlertProcessingService:
             return TradeAlertProcessingResult(
                 action="requires_confirmation",
                 alert_id=alert_id,
-                confidence_id=confidence_id,
+                trade_alert_qualification_id=trade_alert_qualification_id,
                 reason="require_approval_enabled",
                 qualified_confidence=qualified_confidence,
                 qualification_tags=qualification_tags,
@@ -369,7 +369,7 @@ class TradeAlertProcessingService:
         return TradeAlertProcessingResult(
             action="ready_to_trade",
             alert_id=alert_id,
-            confidence_id=confidence_id,
+            trade_alert_qualification_id=trade_alert_qualification_id,
             qualified_confidence=qualified_confidence,
             qualification_tags=qualification_tags,
             qualification_result=qualification_result,

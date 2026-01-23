@@ -47,15 +47,23 @@ async def get_open_positions(
     today_start = datetime.now(engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
     today_date = today_start.date()
 
-    # Apply backtest run filtering (same logic as closed trades):
-    # - If a backtest run exists for today, show only open trades from that run
+    # Apply backtest run filtering:
+    # - If a backtest run exists for today, show trades from that run
+    #   PLUS any non-backtest open trades opened AFTER the run completed
+    #   (allows live trading during the day after running a backtest)
     # - Otherwise, show only non-backtest open trades (live/sim)
     latest_run = await repos.backtest_runs.get_latest_for_date(today_date)
 
     if latest_run:
-        trades = await repos.trades.get_open_trades_by_run_id(
+        # Get backtest trades
+        backtest_trades = await repos.trades.get_open_trades_by_run_id(
             latest_run["id"], today_start=today_start
         )
+        # Also get any non-backtest trades opened after the backtest completed
+        live_trades_after = await repos.trades.get_open_trades_non_backtest_after(
+            latest_run["completed_at"], today_start
+        )
+        trades = backtest_trades + live_trades_after
     else:
         trades = await repos.trades.get_open_trades_non_backtest(today_start=today_start)
 

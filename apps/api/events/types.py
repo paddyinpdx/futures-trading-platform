@@ -207,7 +207,7 @@ class TradeAlertQualifiedEvent:
     price: Optional[float]
     icons: str
     timestamp: datetime
-    confidence_id: Optional[str] = None  # UUID of stored qualification record
+    trade_alert_qualification_id: Optional[str] = None  # UUID of stored qualification record
     qualification_details: Optional[dict] = None
     qualification_tags: Optional[List[str]] = None
     # If a trade was opened as a result

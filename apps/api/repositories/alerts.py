@@ -498,9 +498,9 @@ class AlertRepository(BaseRepository):
         return row["qualified_score"] if row else None
 
     # Keep old method name as alias for backward compatibility
-    async def get_confidence_score(self, confidence_id: UUID) -> Optional[int]:
+    async def get_confidence_score(self, trade_alert_qualification_id: UUID) -> Optional[int]:
         """Alias for get_qualification_score for backward compatibility."""
-        return await self.get_qualification_score(confidence_id)
+        return await self.get_qualification_score(trade_alert_qualification_id)
 
     async def store_level(
         self,

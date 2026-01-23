@@ -188,6 +188,40 @@ class TradeRepository(BaseRepository):
             """
             return await self.fetch(query)
 
+    async def get_open_trades_non_backtest_after(
+        self, opened_after: datetime, today_start: datetime
+    ) -> List[dict]:
+        """
+        Get non-backtest open trades that were opened after a specific timestamp.
+
+        Used to get live/sim trades that were opened AFTER a backtest completed,
+        so they can be combined with backtest trades for the open positions view.
+
+        Args:
+            opened_after: Only include trades opened after this timestamp
+            today_start: Start of today (for date filtering)
+
+        Returns:
+            List of open trade dicts with confidence info
+        """
+        query = """
+            SELECT
+                t.*,
+                c.raw_score,
+                c.qualified_score,
+                c.qualification_details,
+                ta.source as alert_source
+            FROM trades t
+            LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
+            LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
+            WHERE t.status = 'open'
+            AND t.backtest_run_id IS NULL
+            AND t.opened_at >= $1
+            AND t.opened_at > $2
+            ORDER BY t.opened_at DESC
+        """
+        return await self.fetch(query, today_start, opened_after)
+
     async def get_pending_trades(self, today_start: datetime = None) -> List[dict]:
         """
         Get pending limit orders with confidence data.

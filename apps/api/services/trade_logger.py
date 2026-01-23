@@ -59,6 +59,74 @@ class TradeLogger:
             context_time_at=context_time,
         )
 
+    async def log_qualification_summary(
+        self,
+        trade_id: UUID,
+        source: str,
+        ticker: str,
+        direction: str,
+        raw_score: int,
+        qualified_score: int,
+        tags: list[str],
+        context_time: datetime,
+        nearest_support: Optional[dict] = None,
+        nearest_resistance: Optional[dict] = None,
+    ) -> Optional[UUID]:
+        """
+        Log the trade alert qualification summary as the first trade log entry.
+
+        Args:
+            trade_id: ID of the trade
+            source: Alert source (REV, MAC, etc.)
+            ticker: Alert ticker (SPX, MES1, etc.)
+            direction: Trade direction (bullish, bearish)
+            raw_score: Original confidence score from indicator
+            qualified_score: Adjusted score after qualification
+            tags: Qualification tags applied
+            context_time: The logical time of the event
+            nearest_support: Optional nearest support level info
+            nearest_resistance: Optional nearest resistance level info
+
+        Returns:
+            UUID of the log entry, or None on failure
+        """
+        delta = qualified_score - raw_score
+        delta_str = f"+{delta}" if delta >= 0 else str(delta)
+
+        # Build main message
+        parts = [f"QUALIFIED: {source} {ticker} {direction}"]
+        parts.append(f"{raw_score} → {qualified_score} ({delta_str})")
+
+        # Add tags if any
+        if tags:
+            parts.append(f"tags: [{', '.join(tags)}]")
+
+        msg = ", ".join(parts)
+
+        # Add level context on a second line if available
+        level_info = []
+        if nearest_support:
+            name = nearest_support.get("name", "support")
+            price = nearest_support.get("price")
+            distance = nearest_support.get("distance_pts")
+            if price:
+                level_info.append(f"support: {name} @ ${price:.2f}")
+                if distance is not None:
+                    level_info[-1] += f" ({distance:.1f} pts)"
+        if nearest_resistance:
+            name = nearest_resistance.get("name", "resistance")
+            price = nearest_resistance.get("price")
+            distance = nearest_resistance.get("distance_pts")
+            if price:
+                level_info.append(f"resistance: {name} @ ${price:.2f}")
+                if distance is not None:
+                    level_info[-1] += f" ({distance:.1f} pts)"
+
+        if level_info:
+            msg += f" | {', '.join(level_info)}"
+
+        return await self.log(trade_id, msg, context_time)
+
     async def log_trade_opened(
         self,
         trade_id: UUID,
