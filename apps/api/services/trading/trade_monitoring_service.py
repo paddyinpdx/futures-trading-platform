@@ -207,22 +207,12 @@ class TradeMonitoringService:
                 # Handle JSON string from database (asyncpg may return string for JSONB)
                 if isinstance(exit_settings_dict, str):
                     exit_settings_dict = json.loads(exit_settings_dict)
-                log_info(f"DEBUG Trade {trade['id']}: parsing exit_settings")
                 try:
                     exit_settings = ExitSettings(**exit_settings_dict)
-                    log_info(
-                        f"DEBUG Trade {trade['id']}: parsed OK, stop_loss.static_price={exit_settings.stop_loss.static_price if exit_settings.stop_loss else None}"
-                    )
-                except Exception as e:
-                    log_info(f"PARSE FAILED for trade {trade['id']}: {e}")
+                except Exception:
                     exit_settings = None
 
                 if exit_settings:
-                    log_info(
-                        f"DEBUG Trade {trade['id']}: checking exits at price={current_price}, "
-                        f"stop={exit_settings.stop_loss.static_price if exit_settings.stop_loss else None}, "
-                        f"direction={direction}"
-                    )
                     # Get context time for logging (only used when something noteworthy happens)
                     context_time = simulation_timestamp or now
                     trade_logger = TradeLogger(self.repos)

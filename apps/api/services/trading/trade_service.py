@@ -1346,19 +1346,11 @@ class TradeService:
         """
         config_service = get_profile_config_service()
         if not config_service:
-            log_info("DEBUG: _resolve_exit_settings: config_service is None!")
             return None
 
-        log_info(f"DEBUG: _resolve_exit_settings: config_service={config_service}")
         exit_settings = await config_service.get_exit_settings()
-        log_info(f"DEBUG: _resolve_exit_settings: exit_settings={exit_settings}")
         if not exit_settings:
-            log_info("DEBUG: _resolve_exit_settings: No exit_settings in profile")
             return None
-
-        log_info(
-            f"DEBUG: _resolve_exit_settings: Got exit_settings, stop_loss={exit_settings.get('stop_loss')}"
-        )
 
         resolved = {}
 

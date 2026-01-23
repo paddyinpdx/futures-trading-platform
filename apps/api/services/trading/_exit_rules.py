@@ -117,13 +117,6 @@ def check_stop_loss(
     zone_high = target + (condition.zone_above or 0)
     zone_low = target - (condition.zone_below or 0)
 
-    from utils.logger import log_info
-
-    log_info(
-        f"DEBUG check_stop_loss: price={current_price}, target={target}, "
-        f"zone_low={zone_low}, zone_high={zone_high}, dir={direction}"
-    )
-
     # Direction-aware check
     # Long: stop when price falls to/below target
     # Short: stop when price rises to/above target
