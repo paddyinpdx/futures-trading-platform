@@ -152,21 +152,21 @@ class TestPendingTradesDataTypes:
         # If there are pending trades, verify limit_price is a number
         for trade in data.get("pending_trades", []):
             if trade.get("limit_price") is not None:
-                assert isinstance(
-                    trade["limit_price"], (int, float)
-                ), f"limit_price should be numeric, got {type(trade['limit_price'])}"
+                assert isinstance(trade["limit_price"], (int, float)), (
+                    f"limit_price should be numeric, got {type(trade['limit_price'])}"
+                )
             if trade.get("entry_price") is not None:
-                assert isinstance(
-                    trade["entry_price"], (int, float)
-                ), f"entry_price should be numeric, got {type(trade['entry_price'])}"
+                assert isinstance(trade["entry_price"], (int, float)), (
+                    f"entry_price should be numeric, got {type(trade['entry_price'])}"
+                )
             if trade.get("price_profit_target") is not None:
-                assert isinstance(
-                    trade["price_profit_target"], (int, float)
-                ), f"price_profit_target should be numeric, got {type(trade['price_profit_target'])}"
+                assert isinstance(trade["price_profit_target"], (int, float)), (
+                    f"price_profit_target should be numeric, got {type(trade['price_profit_target'])}"
+                )
             if trade.get("price_stop_loss") is not None:
-                assert isinstance(
-                    trade["price_stop_loss"], (int, float)
-                ), f"price_stop_loss should be numeric, got {type(trade['price_stop_loss'])}"
+                assert isinstance(trade["price_stop_loss"], (int, float)), (
+                    f"price_stop_loss should be numeric, got {type(trade['price_stop_loss'])}"
+                )
 
     @pytest.mark.asyncio
     async def test_get_pending_trades_response_structure(self, client):

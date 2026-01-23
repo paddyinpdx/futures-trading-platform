@@ -165,6 +165,7 @@ class TradeService:
         backtest_run_id: str = None,
         existing_alert_id: str = None,
         position_config: dict = None,
+        profile_name: str = None,
     ) -> dict:
         """
         Process a trade alert and potentially open a trade.
@@ -182,6 +183,7 @@ class TradeService:
             backtest_run_id: ID of backtest run if applicable
             existing_alert_id: Existing alert ID to link to
             position_config: Position configuration override
+            profile_name: Profile to use for exit settings. If None, uses system default.
 
         Returns:
             Result dict with action, trade info, etc.
@@ -238,6 +240,7 @@ class TradeService:
                     approval_required=True,
                     time_context=time_context,
                     position_config=position_config,
+                    profile_name=profile_name,
                 )
                 return {
                     "action": "approval_required",
@@ -258,6 +261,7 @@ class TradeService:
                     confidence_id=result.confidence_id,
                     time_context=time_context,
                     position_config=position_config,
+                    profile_name=profile_name,
                 )
                 return {
                     "action": "pending",
@@ -278,6 +282,7 @@ class TradeService:
                 account_name=account_name,
                 backtest_run_id=backtest_run_id,
                 position_config=position_config,
+                profile_name=profile_name,
             )
             return {
                 "action": "opened",
@@ -304,6 +309,7 @@ class TradeService:
         time_context=None,
         backtest_run_id: str = None,
         position_config: dict = None,
+        profile_name: str = None,
     ) -> dict:
         """
         Open a trade from an already-qualified alert.
@@ -321,6 +327,7 @@ class TradeService:
             time_context: For backtesting
             backtest_run_id: ID of backtest run if applicable
             position_config: Position configuration override
+            profile_name: Profile to use for exit settings. If None, uses system default.
 
         Returns:
             Result dict with action, trade info, etc.
@@ -340,6 +347,7 @@ class TradeService:
                 approval_required=True,
                 time_context=time_context,
                 position_config=position_config,
+                profile_name=profile_name,
             )
             return {
                 "action": "approval_required",
@@ -360,6 +368,7 @@ class TradeService:
             account_name=account_name,
             backtest_run_id=backtest_run_id,
             position_config=position_config,
+            profile_name=profile_name,
         )
         return {
             "action": "opened",
@@ -378,6 +387,7 @@ class TradeService:
         backtest_run_id: str = None,
         existing_alert_id: str = None,
         position_config: dict = None,
+        profile_name: str = None,
     ) -> dict:
         """
         Process incoming trade alert and potentially open trade.
@@ -393,6 +403,7 @@ class TradeService:
             backtest_run_id: ID of backtest run if applicable
             existing_alert_id: Existing alert ID to link to
             position_config: Position configuration override
+            profile_name: Profile to use for exit settings. If None, uses system default.
 
         Returns:
             Result dict with action, trade info, etc.
@@ -405,6 +416,7 @@ class TradeService:
             backtest_run_id=backtest_run_id,
             existing_alert_id=existing_alert_id,
             position_config=position_config,
+            profile_name=profile_name,
         )
 
     async def create_pending_trade(
@@ -422,6 +434,7 @@ class TradeService:
         approval_required: bool = False,
         time_context: TimeContext = None,
         position_config: dict = None,
+        profile_name: str = None,
     ) -> dict:
         """
         Create a pending limit order that will open when limit price is reached.
@@ -436,6 +449,7 @@ class TradeService:
             price_profit_target, price_stop_loss, etc: Trade parameters
             time_context: For backtesting (uses context.current_time for opened_at)
             position_config: Position settings override (ticker, quantity)
+            profile_name: Profile to use for exit settings. If None, uses system default.
         """
         # Get position config from profile or use provided override
         if position_config is None:
@@ -469,17 +483,24 @@ class TradeService:
         # Extract timestamp from historical context if provided
         simulation_timestamp = time_context.current_time if time_context else None
 
-        # Build exit_settings JSONB from individual parameters
+        # Build exit_settings: use explicit params if provided, otherwise resolve from profile
         exit_settings = {}
-        if price_stop_loss is not None:
-            exit_settings["stop_loss"] = {"static_price": price_stop_loss}
-        if price_profit_target is not None:
-            exit_settings["take_profit"] = {"static_price": price_profit_target}
-        if price_breakeven is not None or breakeven_mode:
-            exit_settings["breakeven"] = {
-                "mode": breakeven_mode or "price_pct",
-                "static_price": price_breakeven,
-            }
+        if price_stop_loss is not None or price_profit_target is not None:
+            # Explicit params provided - use them
+            if price_stop_loss is not None:
+                exit_settings["stop_loss"] = {"static_price": price_stop_loss}
+            if price_profit_target is not None:
+                exit_settings["take_profit"] = {"static_price": price_profit_target}
+            if price_breakeven is not None or breakeven_mode:
+                exit_settings["breakeven"] = {
+                    "mode": breakeven_mode or "price_pct",
+                    "static_price": price_breakeven,
+                }
+        else:
+            # No explicit exit params - resolve from profile
+            resolved = await self._resolve_exit_settings(limit_price, direction, profile_name)
+            if resolved:
+                exit_settings = resolved
 
         # Create pending trade via repository
         trade = await self.trade_repo.create_pending_trade(
@@ -1165,11 +1186,12 @@ class TradeService:
         time_context: TimeContext = None,
         backtest_run_id: str = None,
         position_config: dict = None,
+        profile_name: str = None,
     ) -> dict:
         """
         Create and open a new trade (simulated or live).
 
-        Exit conditions are determined by the active profile's exit_settings,
+        Exit conditions are determined by the specified profile's exit_settings,
         which are resolved to static prices at trade creation time.
 
         Args:
@@ -1182,6 +1204,7 @@ class TradeService:
             time_context: For backtesting
             backtest_run_id: UUID of the backtest run
             position_config: Position settings override
+            profile_name: Profile to use for exit settings. If None, uses system default.
         """
         # Extract timestamp from historical context if provided
         simulation_timestamp = time_context.current_time if time_context else None
@@ -1241,10 +1264,12 @@ class TradeService:
             price_source = "simulated"
 
         # Get exit_settings from profile and resolve to static prices
-        exit_settings_resolved = await self._resolve_exit_settings(float(entry_price), direction)
+        exit_settings_resolved = await self._resolve_exit_settings(
+            float(entry_price), direction, profile_name
+        )
         exit_settings_json = json.dumps(exit_settings_resolved) if exit_settings_resolved else None
         log_info(
-            f"DEBUG: _create_trade: exit_settings_resolved={exit_settings_resolved is not None}, json={exit_settings_json[:100] if exit_settings_json else 'None'}"
+            f"DEBUG: _create_trade: profile={profile_name}, exit_settings_resolved={exit_settings_resolved is not None}, json={exit_settings_json[:100] if exit_settings_json else 'None'}"
         )
 
         # Capture config snapshot for audit trail (exit_settings is the source of truth)
@@ -1330,7 +1355,9 @@ class TradeService:
     # PRIVATE - Helpers
     # =========================================================================
 
-    async def _resolve_exit_settings(self, entry_price: float, direction: str) -> dict | None:
+    async def _resolve_exit_settings(
+        self, entry_price: float, direction: str, profile_name: str = None
+    ) -> dict | None:
         """
         Get exit settings from profile and resolve relative conditions to static prices.
 
@@ -1340,15 +1367,22 @@ class TradeService:
         Args:
             entry_price: Trade entry price
             direction: Trade direction ("bullish" or "bearish")
+            profile_name: Profile name to use. If None, uses system default.
 
         Returns:
             Resolved exit settings dict with static prices, or None if not configured
         """
-        config_service = get_profile_config_service()
-        if not config_service:
-            return None
+        # Query profile directly - no global singleton
+        if profile_name:
+            profile = await self.repos.trading_profiles.get_by_name(profile_name)
+            if not profile:
+                raise ValueError(f"Profile '{profile_name}' not found")
+        else:
+            profile = await self.repos.trading_profiles.get_system_default()
+            if not profile:
+                raise ValueError("No system default profile configured")
 
-        exit_settings = await config_service.get_exit_settings()
+        exit_settings = profile["settings"].get("management", {}).get("exit_settings")
         if not exit_settings:
             return None
 

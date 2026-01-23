@@ -66,6 +66,22 @@ class TradingProfileRepository(BaseRepository):
         row = await self.fetchrow(query)
         return self._parse_profile(row)
 
+    async def get_system_default(self) -> Optional[dict]:
+        """
+        Get the system default profile (is_system = true).
+
+        This is the fallback profile used when no specific profile is specified.
+        There should always be exactly one system profile.
+        """
+        query = """
+            SELECT name, profile_type, settings, is_active, is_system, description,
+                   created_at, updated_at
+            FROM trading_profiles
+            WHERE is_system = true
+        """
+        row = await self.fetchrow(query)
+        return self._parse_profile(row)
+
     async def create(
         self,
         name: str,

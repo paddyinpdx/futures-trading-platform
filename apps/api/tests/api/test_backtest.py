@@ -349,9 +349,9 @@ class TestBacktestProfileTickerResolution:
                 },
             },
         )
-        assert (
-            create_response.status_code == 201
-        ), f"Failed to create profile: {create_response.text}"
+        assert create_response.status_code == 201, (
+            f"Failed to create profile: {create_response.text}"
+        )
 
         try:
             # Run backtest with the profile (don't save to avoid polluting DB)
@@ -374,9 +374,9 @@ class TestBacktestProfileTickerResolution:
             # If there's no MES1 data, we should get an error mentioning MES1, not SPX
             if "error" in data:
                 # Error should reference MES1 (the profile ticker), not SPX
-                assert (
-                    "MES1" in data["error"] or "No" in data["error"]
-                ), f"Expected error to reference MES1 ticker, got: {data['error']}"
+                assert "MES1" in data["error"] or "No" in data["error"], (
+                    f"Expected error to reference MES1 ticker, got: {data['error']}"
+                )
         finally:
             # Cleanup: delete the test profile
             await client.delete(f"trading-profiles/{profile_name}")
@@ -424,17 +424,17 @@ class TestBacktestFuturesInstrumentType:
                     },
                 },
             )
-            assert (
-                create_response.status_code == 201
-            ), f"Profile creation failed: {create_response.text}"
+            assert create_response.status_code == 201, (
+                f"Profile creation failed: {create_response.text}"
+            )
 
             # Verify profile was created correctly
             verify_response = await client.get(f"trading-profiles/{profile_name}")
             assert verify_response.status_code == 200, f"Profile not found: {profile_name}"
             profile_data = verify_response.json()
-            assert (
-                profile_data["settings"]["position"]["ticker"] == "MES1"
-            ), f"Profile ticker mismatch: {profile_data['settings'].get('position', {})}"
+            assert profile_data["settings"]["position"]["ticker"] == "MES1", (
+                f"Profile ticker mismatch: {profile_data['settings'].get('position', {})}"
+            )
 
             # Run backtest on our test date with prepared data
             response = await client.post(
@@ -466,9 +466,9 @@ class TestBacktestFuturesInstrumentType:
 
                 # Entry price should be populated from underlying
                 assert trade["entry_price"] is not None, "entry_price should not be None"
-                assert (
-                    trade["entry_price"] > 0
-                ), f"entry_price should be > 0, got {trade['entry_price']}"
+                assert trade["entry_price"] > 0, (
+                    f"entry_price should be > 0, got {trade['entry_price']}"
+                )
 
                 # Direction should be set (trades use long/short)
                 assert trade["direction"] in (
@@ -543,9 +543,9 @@ class TestBacktestFuturesInstrumentType:
 
             # Verify ALL trades are MES1
             mes1_trades = [t for t in trades_data["trades"] if t["ticker"] == "MES1"]
-            assert (
-                len(mes1_trades) == trades_data["total"]
-            ), f"Not all trades are MES1. Total: {trades_data['total']}, MES1: {len(mes1_trades)}"
+            assert len(mes1_trades) == trades_data["total"], (
+                f"Not all trades are MES1. Total: {trades_data['total']}, MES1: {len(mes1_trades)}"
+            )
 
         finally:
             await client.delete(f"trading-profiles/{profile_name}")
@@ -675,9 +675,9 @@ class TestBacktestRunTradesLinkage:
             run_response = await client.get(f"backtest/runs/{run_id}")
             assert run_response.status_code == 200
             run_data = run_response.json()
-            assert (
-                run_data["status"] == "completed"
-            ), f"Run should be 'completed', got {run_data['status']}"
+            assert run_data["status"] == "completed", (
+                f"Run should be 'completed', got {run_data['status']}"
+            )
 
             # Verify trades endpoint returns linked trades
             trades_response = await client.get(f"backtest/runs/{run_id}/trades")
@@ -734,20 +734,20 @@ class TestBacktestFieldNameConsistency:
         data = response.json()
 
         # CRITICAL: Must use canonical field names
-        assert (
-            "total_trades" in data
-        ), "Response missing 'total_trades' field - should NOT use 'trades'"
-        assert (
-            "alerts_processed" in data
-        ), "Response missing 'alerts_processed' field - should NOT use 'alerts_found'"
+        assert "total_trades" in data, (
+            "Response missing 'total_trades' field - should NOT use 'trades'"
+        )
+        assert "alerts_processed" in data, (
+            "Response missing 'alerts_processed' field - should NOT use 'alerts_found'"
+        )
 
         # Should NOT have old field names
-        assert "trades" not in data or isinstance(
-            data.get("trades"), list
-        ), "Response has deprecated 'trades' as int - should use 'total_trades'"
-        assert (
-            "alerts_found" not in data
-        ), "Response has deprecated 'alerts_found' - should use 'alerts_processed'"
+        assert "trades" not in data or isinstance(data.get("trades"), list), (
+            "Response has deprecated 'trades' as int - should use 'total_trades'"
+        )
+        assert "alerts_found" not in data, (
+            "Response has deprecated 'alerts_found' - should use 'alerts_processed'"
+        )
 
     @pytest.mark.asyncio
     async def test_stored_run_uses_canonical_field_names(self, client, db_pool):
@@ -786,9 +786,9 @@ class TestBacktestFieldNameConsistency:
                     "fresh response and stored retrieval"
                 )
                 # Should NOT have old field names
-                assert "trades" not in results or isinstance(
-                    results.get("trades"), list
-                ), "Stored results has deprecated 'trades' as int"
+                assert "trades" not in results or isinstance(results.get("trades"), list), (
+                    "Stored results has deprecated 'trades' as int"
+                )
                 assert "alerts_found" not in results, "Stored results has deprecated 'alerts_found'"
 
         finally:
@@ -829,12 +829,12 @@ class TestBacktestFieldNameConsistency:
 
             # Check each compared run uses canonical field names
             for run in compare_data["runs"]:
-                assert (
-                    "total_trades" in run
-                ), "Compare response missing 'total_trades' - should NOT use 'trades'"
-                assert (
-                    "trades" not in run
-                ), "Compare response has deprecated 'trades' - should use 'total_trades'"
+                assert "total_trades" in run, (
+                    "Compare response missing 'total_trades' - should NOT use 'trades'"
+                )
+                assert "trades" not in run, (
+                    "Compare response has deprecated 'trades' - should use 'total_trades'"
+                )
 
         finally:
             for run_id in run_ids:
@@ -974,9 +974,9 @@ class TestBacktestRunIsolation:
                     },
                 },
             )
-            assert (
-                create_response.status_code == 201
-            ), f"Profile creation failed: {create_response.text}"
+            assert create_response.status_code == 201, (
+                f"Profile creation failed: {create_response.text}"
+            )
 
             # Create first backtest run
             response1 = await client.post(
@@ -1114,9 +1114,9 @@ class TestBacktestRunIsolation:
                 )
 
                 # This assertion ensures trades are properly tagged
-                assert (
-                    correct_count >= 0
-                ), f"Run {run_id} should have trades with correct backtest_run_id"
+                assert correct_count >= 0, (
+                    f"Run {run_id} should have trades with correct backtest_run_id"
+                )
 
             # Verify total trades for date equals sum of individual runs
             from datetime import datetime as dt

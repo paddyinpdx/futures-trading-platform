@@ -197,9 +197,9 @@ class TestClosedPositionsSanityValidation:
             if closed_at:
                 duration_seconds = (closed_at - opened_at).total_seconds()
                 # Trades shouldn't close in negative time
-                assert (
-                    duration_seconds >= 0
-                ), f"Trade closed before it opened! Opened: {opened_at}, Closed: {closed_at}"
+                assert duration_seconds >= 0, (
+                    f"Trade closed before it opened! Opened: {opened_at}, Closed: {closed_at}"
+                )
 
     @pytest.mark.asyncio
     async def test_quantity_is_present(self, client):

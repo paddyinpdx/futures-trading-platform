@@ -623,6 +623,7 @@ def _config_to_params(run_config: "BacktestRunConfig") -> dict:
         "date": run_config.date_start.isoformat(),
         "ticker": run_config.position.ticker,
         "quantity": run_config.position.quantity,
+        "profile_name": run_config.profile_name,
         "position_config": {
             "ticker": run_config.position.ticker,
             "quantity": run_config.position.quantity,
@@ -937,6 +938,7 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
             backtest_run_id=backtest_run_id,
             existing_alert_id=str(alert_id) if alert_id else None,
             position_config=params.get("position_config"),
+            profile_name=params.get("profile_name"),
         )
 
         # Extract result info for logging
