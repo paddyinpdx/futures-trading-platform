@@ -165,10 +165,6 @@ def parse_level_alert(message: str, level_names: dict = None) -> Optional[dict]:
     - DVW|MES1!|2D|6042.75                (Daily VWAP)
     - COND|SPX|Fade Longs|8.5|PRIME|...  (Conditions/Reversal Setup)
 
-    Legacy formats (still supported):
-    - STATIC|MES1!|sett:6050|ph:6075|...
-    - DYNAMIC|MES1!|price:6045|vwap:6048|...
-
     Args:
         message: Raw alert message
         level_names: Optional mapping of short names to full names
@@ -191,16 +187,8 @@ def parse_level_alert(message: str, level_names: dict = None) -> Optional[dict]:
 
     result = None
 
-    # Legacy formats
-    if alert_type in ("STATIC", "DYNAMIC"):
-        result = _parse_level_alert(
-            alert_type.lower(), ticker, parts[2:], level_names, source=alert_type
-        )
-        if result:
-            result["source"] = alert_type
-
     # Key Daily Levels (batch, key:value format)
-    elif alert_type == "KDL":
+    if alert_type == "KDL":
         result = _parse_level_alert("static", ticker, parts[2:], level_names, source="KDL")
         if result:
             result["source"] = "KDL"
@@ -264,7 +252,7 @@ def parse_level_alert(message: str, level_names: dict = None) -> Optional[dict]:
 def _parse_level_alert(
     alert_type: str, ticker: str, data_parts: list, level_names: dict, source: str = None
 ) -> dict:
-    """Parse KDL, MPL, STATIC, or DYNAMIC level alert (batch key:value format)."""
+    """Parse KDL or MPL level alert (batch key:value format)."""
     levels = {}
     current_price = None
     gap_metadata = {}
@@ -833,16 +821,6 @@ if __name__ == "__main__":
     test_mpl = "MPL|MES1!|poc:6045|vah:6060|val:6030"
     result = parse_level_alert(test_mpl)
     log_info(f"MPL: {result}")
-
-    log_info("\n=== Legacy Format Tests ===")
-
-    test_static = "STATIC|MES1!|sett:6050|ph:6075|pl:5980"
-    result = parse_level_alert(test_static)
-    log_info(f"STATIC: {result}")
-
-    test_dynamic = "DYNAMIC|MES1!|price:6045|vwap:6048|dhb:6042"
-    result = parse_level_alert(test_dynamic)
-    log_info(f"DYNAMIC: {result}")
 
     log_info("\n=== FVG Tests (zone format) ===")
 

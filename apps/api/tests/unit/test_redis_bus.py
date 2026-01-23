@@ -147,8 +147,6 @@ class TestAlertRouting:
         "PRICE",
         "COND",
         "CAG",
-        "STATIC",
-        "DYNAMIC",
     }
 
     def _get_alert_type(self, message: str) -> str:

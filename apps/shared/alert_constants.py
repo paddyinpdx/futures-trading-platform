@@ -22,8 +22,6 @@ LEVEL_ALERT_SOURCES = {
     "PRICE",  # Price updates
     "COND",  # Market conditions
     "CAG",  # Close and Gap
-    "STATIC",  # Legacy static levels
-    "DYNAMIC",  # Legacy dynamic levels
 }
 
 

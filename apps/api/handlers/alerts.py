@@ -197,7 +197,7 @@ async def handle_level_alert(
             log_error(f"Error storing market conditions: {e}")
             return {"status": "error", "type": "market_conditions", "message": str(e)}
 
-    # Handle batch level updates (KDL/MPL/STATIC/DYNAMIC)
+    # Handle batch level updates (KDL/MPL)
     if parsed["type"] == "levels":
         for name, level_data in parsed.get("levels", {}).items():
             # Handle both old format (price only) and new format (dict with price and display_name)
