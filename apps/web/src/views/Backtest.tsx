@@ -608,7 +608,7 @@ export function Backtest() {
                   active={resultsTab === 'latest'}
                   onClick={() => setResultsTab('latest')}
                 >
-                  Results
+                  Backtest Results
                 </TabsTrigger>
               </TabsList>
             </Tabs>
@@ -901,25 +901,13 @@ export function Backtest() {
                       : 'border-red-500/50 bg-red-500/5'
                   }`}>
                     <div className="flex items-center justify-between mb-2">
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold">
-                          {availabilityResult.can_proceed
-                            ? availabilityResult.has_gaps
-                              ? 'Can Proceed (with gaps)'
-                              : 'Ready'
-                            : 'Cannot Proceed'}
-                        </span>
-                        <Badge variant={availabilityResult.can_proceed ? 'default' : 'destructive'}>
-                          {availabilityResult.profile_name}
-                        </Badge>
-                      </div>
+                      <span className="font-semibold">
+                        Data Availability Report for Profile "{availabilityResult.profile_name}"
+                      </span>
                       <span className="text-xs text-muted-foreground">
                         {availabilityResult.start_date} → {availabilityResult.end_date}
                       </span>
                     </div>
-                    <p className="text-sm text-muted-foreground">
-                      {availabilityResult.summary.split('\n')[0]}
-                    </p>
                   </div>
 
                   {/* Requirements Table */}
@@ -929,44 +917,57 @@ export function Backtest() {
                         <tr>
                           <th className="text-left p-2">Requirement</th>
                           <th className="text-left p-2">Ticker</th>
-                          <th className="text-left p-2">Status</th>
                           <th className="text-left p-2">Coverage</th>
                           <th className="text-left p-2">Details</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {availabilityResult.requirements.map((req, idx) => (
-                          <tr key={idx} className="border-t">
-                            <td className="p-2">
-                              <div className="flex items-center gap-2">
-                                <span className="font-medium">{req.data_type}</span>
-                                {req.name && <span className="text-muted-foreground">({req.name})</span>}
-                              </div>
-                              <div className="text-xs text-muted-foreground">{req.priority}</div>
-                            </td>
-                            <td className="p-2">{req.ticker}</td>
-                            <td className="p-2">
-                              <Badge variant={
-                                req.status === 'ok' ? 'default' :
-                                req.status === 'partial' ? 'secondary' : 'destructive'
-                              }>
-                                {req.status}
-                              </Badge>
-                            </td>
-                            <td className="p-2">
-                              <span className={
-                                req.coverage_pct >= 90 ? 'text-green-500' :
-                                req.coverage_pct >= 50 ? 'text-yellow-500' : 'text-red-500'
-                              }>
-                                {req.coverage_pct.toFixed(0)}%
-                              </span>
-                              <span className="text-muted-foreground text-xs ml-1">
-                                ({req.available}/{req.expected})
-                              </span>
-                            </td>
-                            <td className="p-2 text-xs text-muted-foreground">{req.details}</td>
-                          </tr>
-                        ))}
+                        {availabilityResult.requirements.map((req, idx) => {
+                          // Format requirement name
+                          const reqName = req.data_type === 'trade_alerts' ? 'Trade Alerts' :
+                                         req.data_type === 'prices' ? 'Prices' :
+                                         req.data_type.charAt(0).toUpperCase() + req.data_type.slice(1)
+
+                          // Calculate coverage display for trade alerts
+                          const getAlertCoverage = (count: number) => {
+                            if (count > 7) return { label: 'Excellent', color: 'text-green-500' }
+                            if (count >= 4) return { label: 'Good', color: 'text-blue-500' }
+                            if (count >= 2) return { label: 'OK', color: 'text-yellow-500' }
+                            return { label: 'Minimal', color: 'text-orange-500' }
+                          }
+
+                          // Calculate trading days from details or expected
+                          const tradingDays = req.expected > 0 ?
+                            (req.data_type === 'prices' ? Math.ceil(req.expected / 4680) : 1) : 1
+
+                          return (
+                            <tr key={idx} className="border-t">
+                              <td className="p-2 font-medium">{reqName}</td>
+                              <td className="p-2">{req.ticker}</td>
+                              <td className="p-2">
+                                {req.data_type === 'trade_alerts' ? (
+                                  <span className={getAlertCoverage(req.available).color}>
+                                    {getAlertCoverage(req.available).label}
+                                  </span>
+                                ) : (
+                                  <span className={
+                                    req.coverage_pct >= 90 ? 'text-green-500' :
+                                    req.coverage_pct >= 50 ? 'text-yellow-500' : 'text-red-500'
+                                  }>
+                                    {req.coverage_pct.toFixed(0)}%
+                                  </span>
+                                )}
+                              </td>
+                              <td className="p-2 text-muted-foreground">
+                                {req.data_type === 'trade_alerts' ? (
+                                  `${req.available} alert${req.available !== 1 ? 's' : ''} across ${tradingDays} trading day${tradingDays !== 1 ? 's' : ''}`
+                                ) : (
+                                  `${req.available}/${req.expected} points across ${tradingDays} trading day${tradingDays !== 1 ? 's' : ''}`
+                                )}
+                              </td>
+                            </tr>
+                          )
+                        })}
                       </tbody>
                     </table>
                   </div>
