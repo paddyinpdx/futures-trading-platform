@@ -227,7 +227,7 @@ async def _build_run_config(
     if body.settings_override:
         run_config = backtesting.deep_merge(run_config, body.settings_override)
 
-    # Legacy: apply trade_alert_qualification override
+    # Apply trade_alert_qualification override (convenience param for qualification settings)
     if body.trade_alert_qualification:
         if "qualification" not in run_config:
             run_config["qualification"] = {}

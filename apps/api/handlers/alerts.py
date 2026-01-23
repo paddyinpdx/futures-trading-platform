@@ -241,36 +241,6 @@ async def handle_level_alert(
         log_debug(f"Stored {source} level: {display_name} = {price}")
         return {"status": "ok", "type": "level", "name": name, "price": price}
 
-    # Handle OAG (Open and Gap) alerts - LEGACY support (deprecated, use CAG)
-    if source == "OAG" and "open" in parsed:
-        open_price = parsed.get("open")
-
-        # Store opening price in underlying_prices table (idempotent - ignore duplicates)
-        await db_pool.execute(
-            """
-            INSERT INTO prices (created_at, ticker, price, timeframe, source)
-            VALUES (NOW(), $1, $2, $3, $4)
-            ON CONFLICT (ticker, created_at, source) DO NOTHING
-        """,
-            ticker,
-            open_price,
-            None,
-            "TV-OAG",
-        )
-
-        # Update in-memory caches
-        if ticker == "SPX":
-            spx_price_cache["price"] = open_price
-            tz = pytz.timezone("America/Los_Angeles")
-            spx_price_cache["date"] = datetime.now(tz).date()
-            spx_price_cache["timestamp"] = datetime.now(pytz.UTC)
-
-        # Log opening price
-        log_info(f"Price update: {ticker} Open ${open_price:.2f} TV-OAG (LEGACY)")
-
-        # Continue processing for gap metadata (levels/gaps are handled above)
-        return {"status": "ok", "type": "open_price", "ticker": ticker, "price": open_price}
-
     # Handle zone updates (FVG)
     if parsed["type"] == "zone":
         zone_type = parsed.get("zone_type", "unknown")

@@ -32,14 +32,14 @@ async def load_spx_price_from_db(db_pool, spx_price_cache: dict):
         return
 
     try:
-        # Load SPX reference price from TV-CAG (prev close) or TV-OAG (legacy) source
+        # Load SPX reference price from TV-CAG (prev close)
         # Only if from today
         today = datetime.now().date()
         ref_row = await db_pool.fetchrow(
             """
             SELECT price, created_at, source
             FROM prices
-            WHERE ticker = 'SPX' AND source IN ('TV-CAG', 'TV-OAG')
+            WHERE ticker = 'SPX' AND source = 'TV-CAG'
                 AND DATE(created_at) = $1
             ORDER BY created_at DESC
             LIMIT 1

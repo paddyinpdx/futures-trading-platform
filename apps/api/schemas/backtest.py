@@ -53,10 +53,10 @@ class BacktestRequest(BaseModel):
         description="Custom settings to override profile settings.",
     )
 
-    # Legacy parameter (for backward compatibility)
+    # Convenience parameter to override just the qualification settings
     trade_alert_qualification: Optional[dict] = Field(
         default=None,
-        description="Override trade alert qualification config (legacy - prefer settings_override).",
+        description="Override trade alert qualification config (merged into qualification).",
     )
 
     # Deprecated trade parameters - values come from profile.position
