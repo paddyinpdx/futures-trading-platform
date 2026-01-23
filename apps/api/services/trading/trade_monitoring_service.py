@@ -25,7 +25,7 @@ from context import TimeContext
 from repositories import Repositories
 from schemas.trading_profiles import ExitSettings
 from services.trade_logger import TradeLogger
-from utils.logger import log_debug, log_info
+from utils.logger import log_debug, log_error, log_info
 
 # Import private modules
 from ._exit_rules import (
@@ -104,6 +104,9 @@ class TradeMonitoringService:
 
         # Initialize repositories
         self.repos = Repositories(db_pool)
+
+        # Track trades that have had initial EMA state logged (to avoid re-logging)
+        self._ema_initial_logged: set[UUID] = set()
 
         # Parse market times
         self.market_close = self._parse_time(config.get("market_close", "13:00"))
@@ -209,7 +212,8 @@ class TradeMonitoringService:
                     exit_settings_dict = json.loads(exit_settings_dict)
                 try:
                     exit_settings = ExitSettings(**exit_settings_dict)
-                except Exception:
+                except Exception as e:
+                    log_error(f"Failed to parse exit_settings for trade {trade['id']}: {e}")
                     exit_settings = None
 
                 if exit_settings:
@@ -225,12 +229,14 @@ class TradeMonitoringService:
                             entry_price=entry_price,
                             direction=direction,
                         )
-                        if stop_result:
-                            log_info(f"Stop loss triggered at {current_price}")
+                        if stop_result.triggered:
+                            # Use stop level as exit price (simulates broker stop order fill)
+                            stop_exit_price = stop_result.exit_price or current_price
+                            log_info(f"Stop loss triggered at {stop_exit_price}")
                             await trade_logger.log_exit_triggered(
                                 trade_id=trade["id"],
                                 reason="stop_loss",
-                                exit_price=current_price,
+                                exit_price=stop_exit_price,
                                 context_time=context_time,
                             )
                             result.exits.append(
@@ -238,7 +244,7 @@ class TradeMonitoringService:
                                     trade_id=trade["id"],
                                     trade=dict(trade),
                                     reason="stop_loss",
-                                    exit_underlying=Decimal(str(current_price)),
+                                    exit_underlying=Decimal(str(stop_exit_price)),
                                 )
                             )
                             continue
@@ -251,12 +257,14 @@ class TradeMonitoringService:
                             entry_price=entry_price,
                             direction=direction,
                         )
-                        if profit_result:
-                            log_info(f"Take profit triggered at {current_price}")
+                        if profit_result.triggered:
+                            # Use target level as exit price (simulates broker limit order fill)
+                            target_exit_price = profit_result.exit_price or current_price
+                            log_info(f"Take profit triggered at {target_exit_price}")
                             await trade_logger.log_exit_triggered(
                                 trade_id=trade["id"],
                                 reason="take_profit",
-                                exit_price=current_price,
+                                exit_price=target_exit_price,
                                 context_time=context_time,
                             )
                             result.exits.append(
@@ -264,12 +272,15 @@ class TradeMonitoringService:
                                     trade_id=trade["id"],
                                     trade=dict(trade),
                                     reason="take_profit",
-                                    exit_underlying=Decimal(str(current_price)),
+                                    exit_underlying=Decimal(str(target_exit_price)),
                                 )
                             )
                             continue
 
-                    # Check percentage-based breakeven (new)
+                    # Check breakeven TRIGGER (just to record that breakeven activated)
+                    # Note: breakeven EXIT is checked AFTER EMA exit below
+                    be_result = None
+                    be_settings = None
                     if exit_settings.breakeven:
                         try:
                             be_settings = (
@@ -279,40 +290,34 @@ class TradeMonitoringService:
                             )
                             be_result = check_breakeven(
                                 settings=be_settings,
-                                pnl_pct=pnl_pct,
+                                current_price=current_price,
+                                entry_price=entry_price,
+                                direction=direction,
                                 already_triggered=breakeven_triggered,
                             )
                             if be_result.triggered:
                                 result.breakeven_triggers.append(trade["id"])
-                                log_info(f"Breakeven triggered at {pnl_pct:.1f}%")
+                                # Log with appropriate message based on trigger type
+                                trigger_type = getattr(be_settings, "trigger_type", "percentage")
+                                trigger_value = getattr(be_settings, "trigger_value", None)
+                                if trigger_type == "points" and trigger_value:
+                                    log_info(
+                                        f"Breakeven triggered: up {trigger_value} pts, stop moved to entry"
+                                    )
+                                else:
+                                    log_info(
+                                        f"Breakeven triggered at {pnl_pct:.1f}%, stop moved to entry"
+                                    )
                                 await trade_logger.log_breakeven_triggered(
                                     trade_id=trade["id"],
                                     pnl_pct=pnl_pct,
-                                    lock_pct=be_result.lock_pct,
+                                    lock_pct=0.0,  # Simplified: no lock, just breakeven
                                     context_time=context_time,
+                                    trigger_type=trigger_type,
+                                    trigger_value=trigger_value,
                                 )
-                            # If breakeven is active and P&L drops below lock, exit
-                            if be_result.active and pnl_pct <= be_result.lock_pct:
-                                log_info(
-                                    f"Breakeven exit: P&L {pnl_pct:.1f}% <= lock {be_result.lock_pct}%"
-                                )
-                                await trade_logger.log_exit_triggered(
-                                    trade_id=trade["id"],
-                                    reason=f"breakeven_exit (P&L {pnl_pct:.1f}% <= lock {be_result.lock_pct}%)",
-                                    exit_price=current_price,
-                                    context_time=context_time,
-                                )
-                                result.exits.append(
-                                    TradeExitDecision(
-                                        trade_id=trade["id"],
-                                        trade=dict(trade),
-                                        reason="breakeven_exit",
-                                        exit_underlying=Decimal(str(current_price)),
-                                    )
-                                )
-                                continue
                         except Exception as e:
-                            log_debug(f"Failed to check breakeven: {e}")
+                            log_error(f"Failed to check breakeven: {e}")
 
                     # Check trailing stop (new)
                     if exit_settings.trailing:
@@ -363,7 +368,7 @@ class TradeMonitoringService:
                                 )
                                 continue
                         except Exception as e:
-                            log_debug(f"Failed to check trailing: {e}")
+                            log_error(f"Failed to check trailing: {e}")
 
                     # Check EMA exit with reclaim window support
                     if exit_settings.ema_exit:
@@ -381,18 +386,6 @@ class TradeMonitoringService:
                                 time_context,
                             )
 
-                            # Log EMA level being tracked (once per monitoring cycle)
-                            if ema_level:
-                                await trade_logger.log_ema_tracking(
-                                    trade_id=trade["id"],
-                                    timeframe=ema_settings.timeframe,
-                                    period=ema_settings.period,
-                                    ema_price=ema_level,
-                                    current_price=current_price,
-                                    direction=direction,
-                                    context_time=context_time,
-                                )
-
                             # Use reclaim-aware EMA exit check
                             ema_reclaim_start = trade.get("ema_reclaim_start")
                             ema_result = check_ema_exit(
@@ -403,6 +396,28 @@ class TradeMonitoringService:
                                 ema_reclaim_start=ema_reclaim_start,
                                 current_time=context_time,
                             )
+
+                            # Log initial EMA state (once per trade)
+                            trade_uuid = trade["id"]
+                            if trade_uuid not in self._ema_initial_logged:
+                                self._ema_initial_logged.add(trade_uuid)
+                                ema_name = f"{ema_settings.timeframe} {ema_settings.period} EMA"
+                                if ema_level:
+                                    is_long = direction in ("long", "bullish")
+                                    side = (
+                                        "above"
+                                        if (is_long and not ema_result.price_below_ema)
+                                        or (not is_long and ema_result.price_below_ema)
+                                        else "below"
+                                    )
+                                    log_info(
+                                        f"EMA tracking started: trade {trade_uuid} price {current_price:.2f} "
+                                        f"{side} {ticker} {ema_name} ({ema_level:.2f})"
+                                    )
+                                else:
+                                    log_info(
+                                        f"EMA tracking started: trade {trade_uuid} - no {ticker} {ema_name} level available"
+                                    )
 
                             # Handle EMA reclaim state transitions
                             if ema_result.reclaimed:
@@ -466,7 +481,30 @@ class TradeMonitoringService:
                                 )
                                 continue
                         except Exception as e:
-                            log_debug(f"Failed to check EMA exit: {e}")
+                            log_error(f"Failed to check EMA exit: {e}")
+
+                    # Check breakeven EXIT (after EMA check, so EMA exit has priority)
+                    # This only fires if:
+                    # 1. Breakeven was already triggered (be_result.active)
+                    # 2. P&L has returned to 0 or negative
+                    # 3. EMA exit didn't already trigger above
+                    if be_result and be_result.active and pnl_pct <= 0:
+                        log_info(f"Breakeven exit: P&L {pnl_pct:.1f}% (price hit entry)")
+                        await trade_logger.log_exit_triggered(
+                            trade_id=trade["id"],
+                            reason="breakeven_exit (price returned to entry)",
+                            exit_price=entry_price,  # Exit at entry price
+                            context_time=context_time,
+                        )
+                        result.exits.append(
+                            TradeExitDecision(
+                                trade_id=trade["id"],
+                                trade=dict(trade),
+                                reason="breakeven_exit",
+                                exit_underlying=Decimal(str(entry_price)),
+                            )
+                        )
+                        continue
 
                     # No exit triggered from exit_settings
                     # Fall through to EOD close check below
@@ -506,8 +544,11 @@ class TradeMonitoringService:
         """
         Get current EMA level from database or time context.
 
+        First checks the position ticker's EMA levels. If not found within a 5m window,
+        falls back to SPX EMA levels (since SPX and futures EMAs closely correlate).
+
         Args:
-            ticker: Ticker symbol
+            ticker: Ticker symbol (position ticker)
             timeframe: EMA timeframe (e.g., "5m")
             period: EMA period (e.g., 8)
             time_context: For backtesting (provides historical levels)
@@ -516,13 +557,63 @@ class TradeMonitoringService:
             EMA level value or None if not found
         """
         level_name = f"{timeframe}{period}EMA"
+        fallback_ticker = "SPX"
 
         # Use time context for backtesting
         if time_context:
-            return time_context.get_level(ticker, level_name)
+            ema_level = time_context.get_level(ticker, level_name)
+            if ema_level is not None:
+                log_debug(f"EMA check using {ticker} {level_name}: {ema_level}")
+                return ema_level
+
+            # Fallback: query database for SPX level at context time (if ticker != SPX)
+            if ticker != fallback_ticker and time_context.current_time:
+                spx_level = await self._get_fallback_ema_from_db(
+                    fallback_ticker, level_name, time_context.current_time
+                )
+                if spx_level is not None:
+                    log_debug(
+                        f"EMA check using {fallback_ticker} {level_name} (fallback): {spx_level}"
+                    )
+                    return spx_level
+
+            log_debug(f"No EMA level found for {ticker} or {fallback_ticker}")
+            return None
 
         # Live mode - query database
-        level = await self.repos.levels.get_latest(ticker, level_name)
+        level = await self.repos.levels.get_level_by_name(ticker, level_name)
+        if level:
+            ema_level = float(level["price"])
+            log_debug(f"EMA check using {ticker} {level_name}: {ema_level}")
+            return ema_level
+
+        # Fallback to SPX in live mode (if ticker != SPX)
+        if ticker != fallback_ticker:
+            level = await self.repos.levels.get_level_by_name(fallback_ticker, level_name)
+            if level:
+                ema_level = float(level["price"])
+                log_debug(f"EMA check using {fallback_ticker} {level_name} (fallback): {ema_level}")
+                return ema_level
+
+        log_debug(f"No EMA level found for {ticker} or {fallback_ticker}")
+        return None
+
+    async def _get_fallback_ema_from_db(
+        self,
+        ticker: str,
+        level_name: str,
+        as_of_time: datetime,
+    ) -> Optional[float]:
+        """
+        Get EMA level from database at a specific time (for backtest fallback).
+
+        Returns the most recent level within a 5-minute window before as_of_time.
+        """
+        from datetime import timedelta
+
+        # Look for level within 5 minute window
+        window_start = as_of_time - timedelta(minutes=5)
+        level = await self.repos.levels.get_at_time(ticker, level_name, as_of_time, window_start)
         return float(level["price"]) if level else None
 
     def _parse_time(self, time_str: str) -> time:

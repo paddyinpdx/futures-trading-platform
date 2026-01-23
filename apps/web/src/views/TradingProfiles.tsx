@@ -72,9 +72,20 @@ export function TradingProfiles() {
       migrated = true
     }
 
+    // Migrate legacy breakeven settings (trigger_pct/lock_pct -> trigger_type/trigger_value)
+    const breakeven = settings.management?.exit_settings?.breakeven
+    if (breakeven?.enabled && breakeven?.trigger_pct !== undefined && breakeven?.trigger_type === undefined) {
+      settings.management.exit_settings.breakeven = {
+        enabled: true,
+        trigger_type: 'percentage',
+        trigger_value: breakeven.trigger_pct,
+      }
+      migrated = true
+    }
+
     setEditedSettings(settings)
     setRestrictions(profile.settings.management?.restrictions || [])
-    setHasChanges(migrated) // Mark dirty if ticker was migrated
+    setHasChanges(migrated) // Mark dirty if settings were migrated
   }
 
   const handleActivate = async (name: string) => {
@@ -630,8 +641,8 @@ export function TradingProfiles() {
                           breakeven: e.target.checked
                             ? {
                                 enabled: true,
-                                trigger_pct: editedSettings.management.exit_settings?.breakeven?.trigger_pct ?? 35,
-                                lock_pct: editedSettings.management.exit_settings?.breakeven?.lock_pct ?? 5,
+                                trigger_type: editedSettings.management.exit_settings?.breakeven?.trigger_type ?? 'points',
+                                trigger_value: editedSettings.management.exit_settings?.breakeven?.trigger_value ?? 10,
                               }
                             : undefined,
                         },
@@ -643,46 +654,46 @@ export function TradingProfiles() {
 
                   {editedSettings.management.exit_settings?.breakeven?.enabled && (
                     <>
-                      <span className="text-sm text-muted-foreground">Trigger at</span>
-                      <input
-                        type="number"
-                        value={editedSettings.management.exit_settings?.breakeven?.trigger_pct ?? 35}
+                      <select
+                        value={editedSettings.management.exit_settings?.breakeven?.trigger_type ?? 'points'}
                         onChange={(e) =>
                           updateManagement({
                             exit_settings: {
                               ...editedSettings.management.exit_settings,
                               breakeven: {
                                 enabled: true,
-                                trigger_pct: parseFloat(e.target.value) || 35,
-                                lock_pct: editedSettings.management.exit_settings?.breakeven?.lock_pct ?? 5,
+                                trigger_type: e.target.value as 'points' | 'percentage',
+                                trigger_value: e.target.value === 'points' ? 10 : 35,
                               },
                             },
                           })
                         }
-                        className="w-16 px-2 py-1.5 border rounded bg-background text-sm"
-                        step="5"
-                      />
-                      <span className="text-sm text-muted-foreground w-8 -mr-[7px]">%</span>
-                      <span className="text-sm text-muted-foreground">Lock</span>
+                        className="px-2 py-1.5 border rounded bg-background text-sm"
+                      >
+                        <option value="points">Points from Entry</option>
+                        <option value="percentage">Percentage Gain</option>
+                      </select>
                       <input
                         type="number"
-                        value={editedSettings.management.exit_settings?.breakeven?.lock_pct ?? 5}
+                        value={editedSettings.management.exit_settings?.breakeven?.trigger_value ?? 10}
                         onChange={(e) =>
                           updateManagement({
                             exit_settings: {
                               ...editedSettings.management.exit_settings,
                               breakeven: {
                                 enabled: true,
-                                trigger_pct: editedSettings.management.exit_settings?.breakeven?.trigger_pct ?? 35,
-                                lock_pct: parseFloat(e.target.value) || 5,
+                                trigger_type: editedSettings.management.exit_settings?.breakeven?.trigger_type ?? 'points',
+                                trigger_value: parseFloat(e.target.value) || 10,
                               },
                             },
                           })
                         }
-                        className="w-16 px-2 py-1.5 border rounded bg-background text-sm"
-                        step="1"
+                        className="w-20 px-2 py-1.5 border rounded bg-background text-sm"
+                        step={editedSettings.management.exit_settings?.breakeven?.trigger_type === 'percentage' ? '5' : '1'}
                       />
-                      <span className="text-sm text-muted-foreground w-8">%</span>
+                      <span className="text-sm text-muted-foreground w-8">
+                        {editedSettings.management.exit_settings?.breakeven?.trigger_type === 'percentage' ? '%' : 'pts'}
+                      </span>
                     </>
                   )}
                 </div>

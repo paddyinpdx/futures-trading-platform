@@ -172,11 +172,21 @@ class QualificationSettings(BaseModel):
 
 
 class BreakevenSettings(BaseModel):
-    """Breakeven stop configuration."""
+    """Breakeven stop configuration - move stop to entry when trigger condition met."""
 
     enabled: bool = True
-    trigger_pct: float = Field(35.0, description="Move to breakeven after this % profit")
-    lock_pct: float = Field(5.0, description="Lock in this % profit at breakeven")
+    trigger_type: Literal["points", "percentage"] = Field(
+        "points", description="Type of trigger: 'points' (from entry) or 'percentage' (gain)"
+    )
+    trigger_value: float = Field(
+        10.0, description="Trigger value: points if type=points, percentage if type=percentage"
+    )
+
+    # Legacy fields for backward compatibility (deprecated)
+    trigger_pct: Optional[float] = Field(
+        None, description="DEPRECATED: Use trigger_type='percentage' and trigger_value instead"
+    )
+    lock_pct: Optional[float] = Field(None, description="DEPRECATED: Lock is no longer supported")
 
 
 class TrailingSettings(BaseModel):

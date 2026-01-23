@@ -849,7 +849,8 @@ class TradeService:
 
                 try:
                     pending_exit_settings = json.loads(pending_exit_settings)
-                except (json.JSONDecodeError, TypeError):
+                except (json.JSONDecodeError, TypeError) as e:
+                    log_error(f"Failed to parse pending exit_settings: {e}")
                     pending_exit_settings = {}
 
             stop_loss = pending_exit_settings.get("stop_loss", {})

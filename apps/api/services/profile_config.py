@@ -122,7 +122,7 @@ class ProfileConfigService:
         merged["trade_alert_qualification"] = {"min_confidence": 65}
         merged["max_open_trades"] = 3
         merged["exit_settings"] = {
-            "breakeven": {"enabled": True, "trigger_pct": 35, "lock_pct": 5},
+            "breakeven": {"enabled": True, "trigger_type": "points", "trigger_value": 10},
             "trailing": {"enabled": False, "trigger_pct": 30, "trail_pct": 15},
             "ema_exit": {"enabled": True, "timeframe": "5m", "period": 8, "reclaim_minutes": 10},
         }
@@ -181,7 +181,7 @@ class ProfileConfigService:
         return {
             "max_open_trades": 3,
             "exit_settings": {
-                "breakeven": {"enabled": True, "trigger_pct": 35, "lock_pct": 5},
+                "breakeven": {"enabled": True, "trigger_type": "points", "trigger_value": 10},
                 "trailing": {"enabled": False, "trigger_pct": 30, "trail_pct": 15},
                 "ema_exit": {
                     "enabled": True,

@@ -83,13 +83,15 @@ class TradeLogger:
         pnl_pct: float,
         lock_pct: float,
         context_time: datetime,
+        trigger_type: str = None,
+        trigger_value: float = None,
     ) -> Optional[UUID]:
-        """Log when breakeven is triggered (noteworthy - changes stop behavior)."""
-        return await self.log(
-            trade_id,
-            f"BREAKEVEN TRIGGERED: P&L hit {pnl_pct:+.1f}%, locking in {lock_pct:.1f}%",
-            context_time,
-        )
+        """Log when breakeven is triggered (stop moved to entry)."""
+        if trigger_type == "points" and trigger_value is not None:
+            msg = f"BREAKEVEN TRIGGERED: up {trigger_value:.1f} pts, stop moved to entry"
+        else:
+            msg = f"BREAKEVEN TRIGGERED: P&L hit {pnl_pct:+.1f}%, stop moved to entry"
+        return await self.log(trade_id, msg, context_time)
 
     async def log_ema_tracking(
         self,
@@ -100,15 +102,15 @@ class TradeLogger:
         current_price: float,
         direction: str,
         context_time: datetime,
+        note: str = None,
     ) -> Optional[UUID]:
         """Log EMA level being tracked for exit monitoring."""
         # Determine if price is above/below EMA
         relation = "above" if current_price > ema_price else "below"
-        return await self.log(
-            trade_id,
-            f"EMA TRACKING: {timeframe} {period}EMA @ ${ema_price:.2f}, price ${current_price:.2f} ({relation})",
-            context_time,
-        )
+        msg = f"EMA TRACKING: {timeframe} {period}EMA @ ${ema_price:.2f}, price ${current_price:.2f} ({relation})"
+        if note:
+            msg = f"{msg} - {note}"
+        return await self.log(trade_id, msg, context_time)
 
     async def log_trailing_activated(
         self,

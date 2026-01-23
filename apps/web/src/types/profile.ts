@@ -26,11 +26,14 @@ export interface ExitCondition {
   invalidate_zone_below?: number                 // Skip if entry within N pts below target
 }
 
-// Percentage-based breakeven settings
+// Breakeven settings - move stop to entry when trigger condition met
 export interface BreakevenSettings {
   enabled: boolean
-  trigger_pct: number                            // P&L % to trigger breakeven (e.g., 35)
-  lock_pct: number                               // P&L % to lock in (e.g., 5)
+  trigger_type: 'points' | 'percentage'          // Type of trigger
+  trigger_value: number                          // Trigger value: points if type=points, percentage if type=percentage
+  // Legacy fields (deprecated, for backward compat only)
+  trigger_pct?: number
+  lock_pct?: number
 }
 
 // Trailing stop settings
