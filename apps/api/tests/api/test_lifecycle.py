@@ -12,40 +12,40 @@ class TestTradeLifecycle:
     """Tests for complete trade lifecycle workflows."""
 
     @pytest.mark.asyncio
-    async def test_trade_appears_in_open_trades(self, client, test_trade):
-        """Verify a created trade appears in GET /trades."""
-        response = await client.get("trades")
+    async def test_trade_appears_in_open_positions(self, client, test_trade):
+        """Verify a created trade appears in GET /positions/open."""
+        response = await client.get("positions/open")
 
         assert response.status_code == 200
         data = response.json()
-        trade_ids = [t["id"] for t in data["open_trades"]]
+        trade_ids = [t["id"] for t in data["positions"]]
         assert test_trade in trade_ids
 
     @pytest.mark.asyncio
-    async def test_update_stop_loss_on_real_trade(self, client, test_trade):
-        """PATCH trades/{id}/stop-loss on a real trade."""
+    async def test_update_price_stop_loss_on_real_trade(self, client, test_trade):
+        """PATCH trades/{id}/price-stop-loss on a real trade."""
         response = await client.patch(
-            f"trades/{test_trade}/stop-loss", json={"stop_loss_pct": 35.0}
+            f"trades/{test_trade}/price-stop-loss", json={"price_stop_loss": 5950.0}
         )
 
         assert response.status_code == 200
         data = response.json()
         assert data["status"] == "ok"
         assert data["trade_id"] == test_trade
-        assert data["new_value"] == 35.0
+        assert data["new_value"] == 5950.0
 
     @pytest.mark.asyncio
-    async def test_update_profit_target_on_real_trade(self, client, test_trade):
-        """PATCH trades/{id}/profit-target on a real trade."""
+    async def test_update_price_profit_target_on_real_trade(self, client, test_trade):
+        """PATCH trades/{id}/price-profit-target on a real trade."""
         response = await client.patch(
-            f"trades/{test_trade}/profit-target", json={"profit_target_pct": 150.0}
+            f"trades/{test_trade}/price-profit-target", json={"price_profit_target": 6100.0}
         )
 
         assert response.status_code == 200
         data = response.json()
         assert data["status"] == "ok"
         assert data["trade_id"] == test_trade
-        assert data["new_value"] == 150.0
+        assert data["new_value"] == 6100.0
 
     @pytest.mark.asyncio
     async def test_close_real_trade(self, client, test_trade):
@@ -77,14 +77,14 @@ class TestTradeModificationSequence:
     """Tests for sequential trade modifications."""
 
     @pytest.mark.asyncio
-    async def test_multiple_stop_loss_updates(self, client, test_trade):
-        """Update stop loss multiple times."""
-        for pct in [30.0, 40.0, 25.0]:
+    async def test_multiple_price_stop_loss_updates(self, client, test_trade):
+        """Update price stop loss multiple times."""
+        for price in [5950.0, 5960.0, 5940.0]:
             response = await client.patch(
-                f"trades/{test_trade}/stop-loss", json={"stop_loss_pct": pct}
+                f"trades/{test_trade}/price-stop-loss", json={"price_stop_loss": price}
             )
             assert response.status_code == 200
-            assert response.json()["new_value"] == pct
+            assert response.json()["new_value"] == price
 
 
 class TestAlertToTradeFlow:
@@ -114,10 +114,10 @@ class TestMultipleTradesLifecycle:
             trade_ids.append(trade_id)
 
         # Verify all trades appear
-        response = await client.get("trades")
+        response = await client.get("positions/open")
         assert response.status_code == 200
         data = response.json()
-        open_trade_ids = [t["id"] for t in data["open_trades"]]
+        open_trade_ids = [t["id"] for t in data["positions"]]
 
         for trade_id in trade_ids:
             assert trade_id in open_trade_ids

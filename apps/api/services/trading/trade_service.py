@@ -469,6 +469,18 @@ class TradeService:
         # Extract timestamp from historical context if provided
         simulation_timestamp = time_context.current_time if time_context else None
 
+        # Build exit_settings JSONB from individual parameters
+        exit_settings = {}
+        if price_stop_loss is not None:
+            exit_settings["stop_loss"] = {"static_price": price_stop_loss}
+        if price_profit_target is not None:
+            exit_settings["take_profit"] = {"static_price": price_profit_target}
+        if price_breakeven is not None or breakeven_mode:
+            exit_settings["breakeven"] = {
+                "mode": breakeven_mode or "price_pct",
+                "static_price": price_breakeven,
+            }
+
         # Create pending trade via repository
         trade = await self.trade_repo.create_pending_trade(
             {
@@ -479,12 +491,7 @@ class TradeService:
                 "limit_price": Decimal(str(limit_price)),
                 "trading_account": account_name,
                 "quantity": trade_quantity,
-                "breakeven_mode": breakeven_mode,
-                "price_profit_target": Decimal(str(price_profit_target))
-                if price_profit_target
-                else None,
-                "price_stop_loss": Decimal(str(price_stop_loss)) if price_stop_loss else None,
-                "price_breakeven": Decimal(str(price_breakeven)) if price_breakeven else None,
+                "exit_settings": exit_settings if exit_settings else None,
                 "approval_required": approval_required,
                 "opened_at": simulation_timestamp,
             }
@@ -814,6 +821,20 @@ class TradeService:
             # Delete pending trade
             await self.trade_repo.delete_pending_trade(pending["id"])
 
+            # Extract exit settings from pending trade's exit_settings JSONB
+            pending_exit_settings = pending.get("exit_settings") or {}
+            if isinstance(pending_exit_settings, str):
+                import json
+
+                try:
+                    pending_exit_settings = json.loads(pending_exit_settings)
+                except (json.JSONDecodeError, TypeError):
+                    pending_exit_settings = {}
+
+            stop_loss = pending_exit_settings.get("stop_loss", {})
+            take_profit = pending_exit_settings.get("take_profit", {})
+            breakeven = pending_exit_settings.get("breakeven", {})
+
             # Open the actual trade
             trade = await self._create_trade(
                 decision.alert_id,
@@ -825,16 +846,10 @@ class TradeService:
                 confidence_id=decision.confidence_id,
                 account_name=pending.get("trading_account"),
                 ticker=ticker,
-                price_profit_target=float(pending["price_profit_target"])
-                if pending.get("price_profit_target")
-                else None,
-                price_stop_loss=float(pending["price_stop_loss"])
-                if pending.get("price_stop_loss")
-                else None,
-                breakeven_mode=pending.get("breakeven_mode"),
-                price_breakeven=float(pending["price_breakeven"])
-                if pending.get("price_breakeven")
-                else None,
+                price_profit_target=take_profit.get("static_price"),
+                price_stop_loss=stop_loss.get("static_price"),
+                breakeven_mode=breakeven.get("mode"),
+                price_breakeven=breakeven.get("static_price"),
             )
 
             # Publish trade event for TTS announcement

@@ -1,7 +1,7 @@
 """
-Positions Router
+Trade Positions Router
 
-Endpoints for viewing open, closed, and historical trading positions.
+Endpoints for viewing open and closed trading positions.
 """
 
 from datetime import datetime
@@ -25,17 +25,15 @@ from utils.prices import (
 from schemas.responses import (
     ClosedPositionsResponse,
     OpenPositionsResponse,
-    PositionHistoryResponse,
     PositionsSummaryResponse,
 )
 from utils.transformers import (
     transform_base_trade_fields,
     transform_closed_position,
-    transform_history_position,
     transform_target_fields,
 )
 
-router = APIRouter(prefix="/positions", tags=["Positions"])
+router = APIRouter(prefix="/positions", tags=["Trade Positions"])
 
 
 @router.get("/open", response_model=OpenPositionsResponse, summary="Open Positions")
@@ -164,83 +162,35 @@ async def get_open_positions(
 
 @router.get("/closed", response_model=ClosedPositionsResponse, summary="Closed Positions")
 async def get_closed_positions(
-    engine=Depends(get_trading_engine),
-    repos: Repositories = Depends(get_repositories),
-):
-    """
-    Closed positions from today.
-
-    Uses Repositories.get_closed_trades_for_dashboard() which applies the rule:
-    - If a backtest run exists for today, show only trades from the LATEST run
-    - Otherwise, show all closed trades from today
-    """
-    today = datetime.now(engine.tz).date()
-    today_start = datetime.now(engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
-
-    closed_trades = await repos.get_closed_trades_for_dashboard(today, today_start)
-    positions = [transform_closed_position(trade) for trade in closed_trades]
-
-    return {"positions": positions, "count": len(positions)}
-
-
-@router.get("/history", response_model=PositionHistoryResponse, summary="Position History")
-async def get_position_history(
     date: str = None,
     engine=Depends(get_trading_engine),
     repos: Repositories = Depends(get_repositories),
 ):
     """
-    Historical closed positions by date.
-
-    Uses the same "latest backtest run only" logic as /positions/closed:
-    - If a backtest run exists for the requested date, show only trades from the latest run
-    - Otherwise, show all closed trades from that date
+    Closed positions for a given date (defaults to today).
 
     Query params:
-        date: Date to fetch trades from (YYYY-MM-DD format). Required.
+        date: Optional date in YYYY-MM-DD format. Defaults to today if not provided.
 
-    Returns:
-        {"positions": [...], "count": N}
+    Uses Repositories.get_closed_trades_for_date() which applies the rule:
+    - If a backtest run exists for the date, show only trades from the LATEST run
+    - Otherwise, show all closed trades from that date
     """
-    if not date:
-        raise ValidationError(
-            "Date parameter is required. Use YYYY-MM-DD format.",
-            code="MISSING_DATE",
-            details={"field": "date"},
-        )
-
-    try:
-        target_date = datetime.strptime(date, "%Y-%m-%d").replace(tzinfo=engine.tz)
-        date_start = target_date.replace(hour=0, minute=0, second=0, microsecond=0)
-    except ValueError:
-        raise ValidationError(
-            "Invalid date format. Use YYYY-MM-DD",
-            code="INVALID_DATE_FORMAT",
-            details={"field": "date", "value": date},
-        )
-
-    # Use the same logic as /positions/closed: latest backtest run only
-    closed_trades = await repos.get_closed_trades_for_date(target_date.date(), date_start)
-
-    positions = []
-    for trade in closed_trades:
-        peak_pnl_pct = float(trade["peak_pnl_pct"]) if trade["peak_pnl_pct"] else 0
-        max_drawdown_pct = float(trade["max_drawdown_pct"]) if trade["max_drawdown_pct"] else 0
-
-        # Calculate dollar values from percentages
-        entry_price = float(trade["entry_price"]) if trade.get("entry_price") else 0
-        ticker = trade.get("ticker", "MES1")
-        from utils.instruments import get_contract_multiplier
-
-        contract_multiplier = get_contract_multiplier(ticker)
-        peak_pnl_dollars = (peak_pnl_pct / 100) * entry_price * contract_multiplier
-        max_drawdown_dollars = (max_drawdown_pct / 100) * entry_price * contract_multiplier
-
-        positions.append(
-            transform_history_position(
-                trade, peak_pnl_pct, peak_pnl_dollars, max_drawdown_pct, max_drawdown_dollars
+    if date:
+        try:
+            target_date = datetime.strptime(date, "%Y-%m-%d").replace(tzinfo=engine.tz)
+        except ValueError:
+            raise ValidationError(
+                "Invalid date format. Use YYYY-MM-DD",
+                code="INVALID_DATE_FORMAT",
+                details={"field": "date", "value": date},
             )
-        )
+    else:
+        target_date = datetime.now(engine.tz)
+
+    date_start = target_date.replace(hour=0, minute=0, second=0, microsecond=0)
+    closed_trades = await repos.get_closed_trades_for_date(target_date.date(), date_start)
+    positions = [transform_closed_position(trade) for trade in closed_trades]
 
     return {"positions": positions, "count": len(positions)}
 

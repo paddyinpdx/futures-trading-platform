@@ -22,6 +22,7 @@ async def db_with_trades(db):
     All trades in this fixture have live=TRUE because they simulate real
     dashboard data (production trades). The dashboard queries now filter
     by live=TRUE by default to exclude simulated/backtest trades.
+    Exit settings stored in exit_settings JSONB column.
     """
     # Insert sample open trades (live=TRUE for dashboard visibility)
     trade1_id = uuid4()
@@ -31,10 +32,11 @@ async def db_with_trades(db):
         INSERT INTO trades (
             id, ticker, trading_account, direction,
             entry_price, status, opened_at,
-            profit_target_pct, stop_loss_pct, live
+            exit_settings, live
         )
         VALUES ($1, 'MES1', 'Test', 'long',
-                5995.00, 'open', NOW(), 50.0, 30.0, TRUE)
+                5995.00, 'open', NOW(),
+                '{"stop_loss": {"static_price": 5965}, "take_profit": {"static_price": 6045}}', TRUE)
     """,
         trade1_id,
     )
@@ -43,10 +45,11 @@ async def db_with_trades(db):
         INSERT INTO trades (
             id, ticker, trading_account, direction,
             entry_price, status, opened_at,
-            profit_target_pct, stop_loss_pct, live
+            exit_settings, live
         )
         VALUES ($1, 'MES1', 'Test', 'short',
-                6055.00, 'open', NOW() - INTERVAL '1 hour', 50.0, 30.0, TRUE)
+                6055.00, 'open', NOW() - INTERVAL '1 hour',
+                '{"stop_loss": {"static_price": 6085}, "take_profit": {"static_price": 6005}}', TRUE)
     """,
         trade2_id,
     )
@@ -419,45 +422,12 @@ class TestCancelTrade:
         assert updated["closed_at"] is not None
 
 
-class TestUpdateTradeStopLoss:
-    """Tests for update_trade_stop_loss method."""
-
-    @pytest.mark.asyncio
-    async def test_updates_stop_loss(self, db_with_trades):
-        """Should update stop loss percentage."""
-        repo = TradeRepository(db_with_trades)
-
-        row = await db_with_trades.fetchrow("SELECT id FROM trades WHERE status = 'open' LIMIT 1")
-
-        updated = await repo.update_trade_stop_loss(row["id"], 45.0)
-
-        assert updated is not None
-        assert float(updated["stop_loss_pct"]) == 45.0
-        assert updated["breakeven_triggered"] is False
-
-
-class TestUpdateTradeProfitTarget:
-    """Tests for update_trade_profit_target method."""
-
-    @pytest.mark.asyncio
-    async def test_updates_profit_target(self, db_with_trades):
-        """Should update profit target percentage."""
-        repo = TradeRepository(db_with_trades)
-
-        row = await db_with_trades.fetchrow("SELECT id FROM trades WHERE status = 'open' LIMIT 1")
-
-        updated = await repo.update_trade_profit_target(row["id"], 75.0)
-
-        assert updated is not None
-        assert float(updated["profit_target_pct"]) == 75.0
-
-
 class TestUpdateTradePriceProfitTarget:
     """Tests for update_trade_price_profit_target method."""
 
     @pytest.mark.asyncio
     async def test_updates_price_profit_target(self, db_with_trades):
-        """Should update price profit target."""
+        """Should update price profit target in exit_settings JSONB."""
         repo = TradeRepository(db_with_trades)
 
         row = await db_with_trades.fetchrow("SELECT id FROM trades WHERE status = 'open' LIMIT 1")
@@ -465,7 +435,13 @@ class TestUpdateTradePriceProfitTarget:
         updated = await repo.update_trade_price_profit_target(row["id"], Decimal("6100.00"))
 
         assert updated is not None
-        assert float(updated["price_profit_target"]) == 6100.00
+        # Verify exit_settings JSONB was updated
+        import json
+
+        exit_settings = updated["exit_settings"]
+        if isinstance(exit_settings, str):
+            exit_settings = json.loads(exit_settings)
+        assert exit_settings["take_profit"]["static_price"] == 6100.00
 
 
 class TestUpdateTradePriceStopLoss:
@@ -473,7 +449,7 @@ class TestUpdateTradePriceStopLoss:
 
     @pytest.mark.asyncio
     async def test_updates_price_stop_loss(self, db_with_trades):
-        """Should update price stop loss and reset breakeven."""
+        """Should update price stop loss in exit_settings JSONB and reset breakeven."""
         repo = TradeRepository(db_with_trades)
 
         row = await db_with_trades.fetchrow("SELECT id FROM trades WHERE status = 'open' LIMIT 1")
@@ -481,7 +457,13 @@ class TestUpdateTradePriceStopLoss:
         updated = await repo.update_trade_price_stop_loss(row["id"], Decimal("5900.00"))
 
         assert updated is not None
-        assert float(updated["price_stop_loss"]) == 5900.00
+        # Verify exit_settings JSONB was updated
+        import json
+
+        exit_settings = updated["exit_settings"]
+        if isinstance(exit_settings, str):
+            exit_settings = json.loads(exit_settings)
+        assert exit_settings["stop_loss"]["static_price"] == 5900.00
         assert updated["breakeven_triggered"] is False
 
 
@@ -751,8 +733,10 @@ class TestCreateTrade:
             "trading_account": "Test",
             "direction": "long",
             "entry_price": Decimal("6000.00"),
-            "profit_target_pct": Decimal("50.0"),
-            "stop_loss_pct": Decimal("30.0"),
+            "exit_settings": {
+                "stop_loss": {"static_price": 5970.00},
+                "take_profit": {"static_price": 6050.00},
+            },
         }
 
         trade = await repo.create_trade(trade_data)
@@ -797,17 +781,16 @@ class TestCreateTrade:
             "trading_account": "Test",
             "direction": "long",
             "entry_price": Decimal("6000.00"),
-            "profit_target_pct": Decimal("50.0"),
-            "stop_loss_pct": Decimal("30.0"),
             "entry_order_id": "12345",
             "live": True,
             "tags": "reversal,key-level",
             "price_source": "schwab",
             "config_snapshot": '{"trailing_stop": true}',
-            "price_profit_target": Decimal("6020.00"),
-            "price_stop_loss": Decimal("5980.00"),
-            "breakeven_mode": "price_level",
-            "price_breakeven": Decimal("6005.00"),
+            "exit_settings": {
+                "stop_loss": {"static_price": 5980.00},
+                "take_profit": {"static_price": 6020.00},
+                "breakeven": {"mode": "price_level", "static_price": 6005.00},
+            },
             "manual": False,
         }
 
@@ -817,7 +800,13 @@ class TestCreateTrade:
         assert trade["trade_alert_qualification_id"] == confidence_id
         assert trade["live"] is True
         assert trade["tags"] == "reversal,key-level"
-        assert float(trade["price_profit_target"]) == 6020.00
+        # Verify exit_settings JSONB
+        import json
+
+        exit_settings = trade["exit_settings"]
+        if isinstance(exit_settings, str):
+            exit_settings = json.loads(exit_settings)
+        assert exit_settings["take_profit"]["static_price"] == 6020.00
 
     @pytest.mark.asyncio
     async def test_create_trade_returns_id(self, db):
@@ -829,8 +818,10 @@ class TestCreateTrade:
             "trading_account": "Test",
             "direction": "short",
             "entry_price": Decimal("6050.00"),
-            "profit_target_pct": Decimal("50.0"),
-            "stop_loss_pct": Decimal("30.0"),
+            "exit_settings": {
+                "stop_loss": {"static_price": 6080.00},
+                "take_profit": {"static_price": 6000.00},
+            },
         }
 
         trade = await repo.create_trade(trade_data)
@@ -851,8 +842,9 @@ class TestCreateTrade:
             "trading_account": "Test",
             "direction": "bullish",  # Legacy value
             "entry_price": Decimal("6000.00"),
-            "profit_target_pct": Decimal("50.0"),
-            "stop_loss_pct": Decimal("30.0"),
+            "exit_settings": {
+                "stop_loss": {"static_price": 5970.00},
+            },
         }
 
         trade = await repo.create_trade(trade_data)
@@ -953,10 +945,11 @@ class TestCloseTrade:
             INSERT INTO trades (
                 ticker, trading_account, direction,
                 entry_price, status, opened_at,
-                profit_target_pct, stop_loss_pct
+                exit_settings
             )
             VALUES ('MES1', 'Test', 'long',
-                    6000.00, 'open', NOW(), 50.0, 30.0)
+                    6000.00, 'open', NOW(),
+                    '{"stop_loss": {"static_price": 5980}, "take_profit": {"static_price": 6050}}'::jsonb)
             RETURNING id
         """)
         trade_id = row["id"]

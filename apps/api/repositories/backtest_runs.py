@@ -269,7 +269,7 @@ class BacktestRunRepository(BaseRepository):
             SELECT t.id, t.ticker, t.direction, t.entry_price, t.exit_price,
                    t.pnl_dollars, t.pnl_pct, t.exit_reason,
                    t.opened_at, t.closed_at,
-                   t.quantity, t.stop_loss_pct, t.tags, t.trading_account
+                   t.quantity, t.exit_settings, t.tags, t.trading_account
             FROM trades t
             WHERE t.backtest_run_id = $1
             ORDER BY t.opened_at

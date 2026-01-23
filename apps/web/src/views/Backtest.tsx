@@ -904,9 +904,19 @@ export function Backtest() {
                       <span className="font-semibold">
                         Data Availability Report for Profile "{availabilityResult.profile_name}"
                       </span>
-                      <span className="text-xs text-muted-foreground">
-                        {availabilityResult.start_date} → {availabilityResult.end_date}
-                      </span>
+                      <div className="text-right">
+                        <div className="text-xs text-muted-foreground">
+                          {availabilityResult.start_date} → {availabilityResult.end_date}
+                        </div>
+                        <div className="text-xs text-muted-foreground">
+                          {(() => {
+                            // Calculate trading days from price requirement's expected field
+                            const priceReq = availabilityResult.requirements.find(r => r.data_type === 'prices')
+                            const days = priceReq ? Math.ceil(priceReq.expected / 4680) : 1
+                            return `${days} trading day${days !== 1 ? 's' : ''}`
+                          })()}
+                        </div>
+                      </div>
                     </div>
                   </div>
 
@@ -936,10 +946,6 @@ export function Backtest() {
                             return { label: 'Minimal', color: 'text-orange-500' }
                           }
 
-                          // Calculate trading days from details or expected
-                          const tradingDays = req.expected > 0 ?
-                            (req.data_type === 'prices' ? Math.ceil(req.expected / 4680) : 1) : 1
-
                           return (
                             <tr key={idx} className="border-t">
                               <td className="p-2 font-medium">{reqName}</td>
@@ -959,11 +965,7 @@ export function Backtest() {
                                 )}
                               </td>
                               <td className="p-2 text-muted-foreground">
-                                {req.data_type === 'trade_alerts' ? (
-                                  `${req.available} alert${req.available !== 1 ? 's' : ''} across ${tradingDays} trading day${tradingDays !== 1 ? 's' : ''}`
-                                ) : (
-                                  `${req.available}/${req.expected} points across ${tradingDays} trading day${tradingDays !== 1 ? 's' : ''}`
-                                )}
+                                {req.details}
                               </td>
                             </tr>
                           )

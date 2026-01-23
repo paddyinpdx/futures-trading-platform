@@ -63,16 +63,6 @@ describe('Trades API', () => {
     }
   })
 
-  it('should return open trades list', async () => {
-    const response = await fetch(`${TEST_API_BASE}/trades`)
-    expect(response.ok).toBe(true)
-
-    const data = await response.json()
-    expect(data).toHaveProperty('open_trades')
-    expect(data).toHaveProperty('count')
-    expect(Array.isArray(data.open_trades)).toBe(true)
-  })
-
   it('should return pending orders list', async () => {
     const response = await fetch(`${TEST_API_BASE}/trades/pending`)
     expect(response.ok).toBe(true)

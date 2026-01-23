@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict ezl5ScAT9yQiPH1AhUSCUWfcNVxKyEZjNeYzDsynVmyveBzOgufJT54ZfqSJyIn
+\restrict pikS0pHQpFDth8EaufbPpBtRXAA5Rj6PuaPrUEuhZHaMUFMKl0VQQ7r7CylyXWX
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -584,8 +584,6 @@ CREATE TABLE public.trades (
     ticker character varying(20) NOT NULL,
     direction character varying(10) NOT NULL,
     entry_price numeric(10,2) NOT NULL,
-    profit_target_pct numeric(5,2),
-    stop_loss_pct numeric(5,2),
     closed_at timestamp with time zone,
     exit_price numeric(10,2),
     exit_reason character varying(20),
@@ -601,10 +599,6 @@ CREATE TABLE public.trades (
     price_source character varying(20) DEFAULT 'live'::character varying,
     trading_account character varying(50) NOT NULL,
     config_snapshot jsonb,
-    price_profit_target numeric(10,2),
-    price_stop_loss numeric(10,2),
-    breakeven_mode character varying(20) DEFAULT 'price_pct'::character varying,
-    price_breakeven numeric(10,2),
     trade_alert_qualification_id uuid,
     manual boolean DEFAULT false,
     limit_price numeric(10,2),
@@ -614,7 +608,6 @@ CREATE TABLE public.trades (
     approval_required boolean DEFAULT false NOT NULL,
     quantity integer DEFAULT 1 NOT NULL,
     exit_settings jsonb,
-    CONSTRAINT check_breakeven_mode CHECK (((breakeven_mode)::text = ANY ((ARRAY['price_pct'::character varying, 'price_level'::character varying])::text[]))),
     CONSTRAINT check_direction CHECK (((direction)::text = ANY ((ARRAY['long'::character varying, 'short'::character varying])::text[]))),
     CONSTRAINT trades_status_check CHECK (((status)::text = ANY ((ARRAY['open'::character varying, 'closed'::character varying, 'pending'::character varying])::text[])))
 );
@@ -655,20 +648,6 @@ COMMENT ON COLUMN public.trades.direction IS 'Market direction: bullish (long) o
 --
 
 COMMENT ON COLUMN public.trades.entry_price IS '[Entry] SPX/underlying price at entry';
-
-
---
--- Name: COLUMN trades.profit_target_pct; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.profit_target_pct IS '[Exit Config] Profit target as percentage gain';
-
-
---
--- Name: COLUMN trades.stop_loss_pct; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.stop_loss_pct IS '[Exit Config] Stop loss as percentage loss';
 
 
 --
@@ -774,34 +753,6 @@ COMMENT ON COLUMN public.trades.trading_account IS '[Identity] Account context: 
 --
 
 COMMENT ON COLUMN public.trades.config_snapshot IS '[Identity] Trading config snapshot at trade open time';
-
-
---
--- Name: COLUMN trades.price_profit_target; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.price_profit_target IS '[Exit Config] Price level for profit target (when target_mode=price_level)';
-
-
---
--- Name: COLUMN trades.price_stop_loss; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.price_stop_loss IS '[Exit Config] Price level for stop loss (when target_mode=price_level)';
-
-
---
--- Name: COLUMN trades.breakeven_mode; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.breakeven_mode IS '[Exit Config] Breakeven calculation: price_pct or price_level';
-
-
---
--- Name: COLUMN trades.price_breakeven; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.price_breakeven IS '[Exit Config] Price level for breakeven lock (when breakeven_mode=price_level)';
 
 
 --
@@ -1486,5 +1437,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict ezl5ScAT9yQiPH1AhUSCUWfcNVxKyEZjNeYzDsynVmyveBzOgufJT54ZfqSJyIn
+\unrestrict pikS0pHQpFDth8EaufbPpBtRXAA5Rj6PuaPrUEuhZHaMUFMKl0VQQ7r7CylyXWX
 

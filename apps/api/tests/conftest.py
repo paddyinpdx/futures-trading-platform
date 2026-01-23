@@ -110,8 +110,10 @@ def sample_trade():
         "trading_account": "Test",
         "direction": "long",  # New schema uses long/short
         "entry_price": Decimal("5995"),
-        "profit_target_pct": Decimal("100"),
-        "stop_loss_pct": Decimal("50"),
+        "exit_settings": {
+            "stop_loss": {"static_price": 5980},
+            "take_profit": {"static_price": 6050},
+        },
         "status": "open",
         "opened_at": datetime.now(),
         "peak_pnl_pct": Decimal("0"),
@@ -287,12 +289,12 @@ class TestDataHelper:
             """
             INSERT INTO trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
-                entry_price, profit_target_pct, stop_loss_pct, status,
+                entry_price, exit_settings, status,
                 peak_pnl_pct, max_drawdown_pct, breakeven_triggered, price_source
             ) VALUES (
                 $1, $2, $3, $4, $5,
-                $6, $7, $8, $9,
-                $10, $11, $12, $13
+                $6, $7, $8,
+                $9, $10, $11, $12
             )
             """,
             trade_id,
@@ -301,8 +303,7 @@ class TestDataHelper:
             "Test",
             direction,
             Decimal(str(entry_price)),
-            Decimal("100"),
-            Decimal("50"),
+            '{"stop_loss": {"static_price": 5980}, "take_profit": {"static_price": 6050}}',
             status,
             Decimal("0"),
             Decimal("0"),

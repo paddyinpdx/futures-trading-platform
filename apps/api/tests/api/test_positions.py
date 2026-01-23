@@ -74,21 +74,11 @@ class TestPositionsAPI:
         assert "exit_reason" in pos, "ClosedPosition missing 'exit_reason'"
 
     @pytest.mark.asyncio
-    async def test_get_position_history_no_date(self, client):
-        """GET positions/history - requires date parameter"""
-        response = await client.get("positions/history")
-
-        # Date parameter is required to ensure consistent "latest backtest run" filtering
-        assert response.status_code == 400
-        data = response.json()
-        assert "MISSING_DATE" in str(data)
-
-    @pytest.mark.asyncio
-    async def test_get_position_history_with_date(self, client):
-        """GET positions/history?date=YYYY-MM-DD"""
+    async def test_get_closed_positions_with_date(self, client):
+        """GET positions/closed?date=YYYY-MM-DD - historical closed positions"""
         yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
 
-        response = await client.get("positions/history", params={"date": yesterday})
+        response = await client.get("positions/closed", params={"date": yesterday})
 
         assert response.status_code == 200
         data = response.json()
@@ -98,9 +88,9 @@ class TestPositionsAPI:
         assert isinstance(data["positions"], list)
 
     @pytest.mark.asyncio
-    async def test_get_position_history_invalid_date(self, client):
-        """GET positions/history?date=invalid - returns 400 with structured error"""
-        response = await client.get("positions/history", params={"date": "not-a-date"})
+    async def test_get_closed_positions_invalid_date(self, client):
+        """GET positions/closed?date=invalid - returns 400 with structured error"""
+        response = await client.get("positions/closed", params={"date": "not-a-date"})
 
         assert response.status_code == 400
         data = response.json()

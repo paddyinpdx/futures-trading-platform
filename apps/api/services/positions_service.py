@@ -195,12 +195,6 @@ class PositionsService:
                     "peak_pnl_dollars": round(peak_pnl_dollars, 2),
                     "max_drawdown_pct": round(max_drawdown_pct, 2),
                     "max_drawdown_dollars": round(max_drawdown_dollars, 2),
-                    "profit_target": float(trade["profit_target_pct"])
-                    if trade.get("profit_target_pct") is not None
-                    else None,
-                    "stop_loss": float(trade["stop_loss_pct"])
-                    if trade.get("stop_loss_pct") is not None
-                    else None,
                     "breakeven_triggered": trade.get("breakeven_triggered", False),
                     "management_mode": trade.get("management_mode"),
                     "is_live": trade.get("live", False),
@@ -241,16 +235,8 @@ class PositionsService:
                     "entry_price_mode": order.get("entry_price_mode", "limit_price"),
                     "trading_account": order["trading_account"],
                     "target_mode": order.get("target_mode"),
-                    "price_profit_target": float(order["price_profit_target"])
-                    if order.get("price_profit_target")
-                    else None,
-                    "price_stop_loss": float(order["price_stop_loss"])
-                    if order.get("price_stop_loss")
-                    else None,
-                    "breakeven_mode": order.get("breakeven_mode"),
-                    "price_breakeven": float(order["price_breakeven"])
-                    if order.get("price_breakeven")
-                    else None,
+                    # Use shared transformer for stop/target extraction from exit_settings
+                    **transform_target_fields(dict(order)),
                     "raw_score": int(order.get("raw_score"))
                     if order.get("raw_score") is not None
                     else None,

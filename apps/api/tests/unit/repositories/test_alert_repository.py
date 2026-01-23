@@ -553,10 +553,11 @@ class TestTradeApprovalRequired:
         trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, direction, status, entry_price, stop_loss_pct,
-                              profit_target_pct, trade_alert_qualification_id,
-                              approval_required, trading_account)
-            VALUES ($1, 'SPX', 'long', 'pending', 6000.00, 30, 50, $2, TRUE, 'test')
+            INSERT INTO trades (id, ticker, direction, status, entry_price,
+                              trade_alert_qualification_id,
+                              approval_required, trading_account, exit_settings)
+            VALUES ($1, 'SPX', 'long', 'pending', 6000.00, $2, TRUE, 'test',
+                   '{"stop_loss": {"static_price": 5970}, "take_profit": {"static_price": 6050}}')
         """,
             trade_id,
             conf_id,
@@ -601,10 +602,11 @@ class TestTradeApprovalRequired:
         trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, direction, status, entry_price, stop_loss_pct,
-                              profit_target_pct, trade_alert_qualification_id,
-                              approval_required, trading_account)
-            VALUES ($1, 'SPX', 'long', 'pending', 6000.00, 30, 50, $2, FALSE, 'test')
+            INSERT INTO trades (id, ticker, direction, status, entry_price,
+                              trade_alert_qualification_id,
+                              approval_required, trading_account, exit_settings)
+            VALUES ($1, 'SPX', 'long', 'pending', 6000.00, $2, FALSE, 'test',
+                   '{"stop_loss": {"static_price": 5970}, "take_profit": {"static_price": 6050}}')
         """,
             trade_id,
             conf_id,
@@ -684,10 +686,11 @@ class TestTradeApprovalRequired:
         trade_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trades (id, ticker, direction, status, entry_price, stop_loss_pct,
-                              profit_target_pct, trade_alert_qualification_id,
-                              approval_required, trading_account)
-            VALUES ($1, 'SPX', 'long', 'open', 6000.00, 30, 50, $2, TRUE, 'test')
+            INSERT INTO trades (id, ticker, direction, status, entry_price,
+                              trade_alert_qualification_id,
+                              approval_required, trading_account, exit_settings)
+            VALUES ($1, 'SPX', 'long', 'open', 6000.00, $2, TRUE, 'test',
+                   '{"stop_loss": {"static_price": 5970}, "take_profit": {"static_price": 6050}}')
         """,
             trade_id,
             conf_id,

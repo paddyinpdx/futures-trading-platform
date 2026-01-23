@@ -18,7 +18,7 @@ from schemas.trading_profiles import (
 from utils.dependencies import get_repositories
 from utils.logger import log_debug, log_info
 
-router = APIRouter(prefix="/trading-profiles", tags=["TradingProfiles"])
+router = APIRouter(prefix="/trading-profiles", tags=["Trade Profiles"])
 
 
 @router.get("", response_model=TradingProfileListResponse)

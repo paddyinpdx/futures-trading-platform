@@ -436,7 +436,7 @@ async def _fetch_and_backfill_prices_for_range(
         expected=total_expected,
         missing=total_gaps,
         coverage_pct=round(coverage_pct, 1),
-        details=f"{days_checked} trading days, {total_actual}/{total_expected} points",
+        details=f"{total_actual}/{total_expected} price points",
     )
 
 
@@ -599,11 +599,11 @@ async def _check_trade_alerts_availability(
             source="",
         ),
         status=status,
-        available=days_with_alerts,
-        expected=expected_days,
+        available=total_alerts,  # Total alert count (not days)
+        expected=expected_days,  # Expected trading days
         missing=max(0, expected_days - days_with_alerts),
         coverage_pct=coverage,
-        details=f"Found {total_alerts} trade alerts across {days_with_alerts}/{expected_days} days",
+        details=f"{total_alerts} trade alert{'s' if total_alerts != 1 else ''}",
     )
 
 

@@ -205,7 +205,24 @@ async def get_db_pool():
 
 
 # --- Global State ---
-app = FastAPI()
+
+# Define tags in alphabetical order for OpenAPI/Swagger UI
+openapi_tags = [
+    {"name": "Accounts"},
+    {"name": "Alerts"},
+    {"name": "Backtest"},
+    {"name": "Conditions"},
+    {"name": "Gaps"},
+    {"name": "Health"},
+    {"name": "Levels"},
+    {"name": "Settings"},
+    {"name": "Trade Management"},
+    {"name": "Trade Positions"},
+    {"name": "Trade Profiles"},
+    {"name": "Zones"},
+]
+
+app = FastAPI(openapi_tags=openapi_tags)
 
 # CORS middleware for development (allow any localhost port)
 app.add_middleware(

@@ -345,16 +345,6 @@ class TestTradeWithExitSettings:
     """Test trades receiving exit_settings from profiles."""
 
     @pytest.mark.asyncio
-    async def test_get_trades_returns_exit_settings(self, client):
-        """Open trades endpoint returns exit_settings if present."""
-        response = await client.get("/trades")
-        assert response.status_code == 200
-
-        data = response.json()
-        # Structure check - exit_settings should be part of trade schema
-        assert "open_trades" in data
-
-    @pytest.mark.asyncio
     async def test_positions_include_exit_settings(self, client):
         """Positions endpoint includes exit_settings for open positions."""
         response = await client.get("/positions/open")

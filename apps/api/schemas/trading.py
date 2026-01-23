@@ -10,18 +10,6 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from utils.instruments import get_valid_tickers
 
 
-class StopLossUpdate(BaseModel):
-    """Update stop loss percentage."""
-
-    stop_loss_pct: float = Field(ge=5, le=100)
-
-
-class ProfitTargetUpdate(BaseModel):
-    """Update profit target percentage."""
-
-    profit_target_pct: float = Field(ge=10, le=500)
-
-
 class PriceProfitTargetUpdate(BaseModel):
     """Update price-based profit target."""
 

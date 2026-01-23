@@ -19,7 +19,6 @@ from schemas.responses import (
     CloseAllResponse,
     ConfirmTradeResponse,
     ManualTradeOpenedResponse,
-    OpenTradesResponse,
     PendingTradeResponse,
     PendingTradesResponse,
     TradeClosedResponse,
@@ -31,8 +30,6 @@ from schemas.trading import (
     PendingTradeUpdate,
     PriceProfitTargetUpdate,
     PriceStopLossUpdate,
-    ProfitTargetUpdate,
-    StopLossUpdate,
 )
 from events import (
     TradePendingEvent,
@@ -62,10 +59,10 @@ from utils.exceptions import (
 from utils.logger import log_error, log_info
 from utils.prices import get_ticker_price
 from services.trade_logger import TradeLogger
-from utils.transformers import transform_open_trade, transform_pending_trade
+from utils.transformers import transform_pending_trade
 from utils.validation import parse_uuid, safe_float
 
-router = APIRouter(prefix="/trades", tags=["Trades"])
+router = APIRouter(prefix="/trades", tags=["Trade Management"])
 
 
 @router.get("/market-status")
@@ -145,15 +142,6 @@ async def get_trade_or_error(
 # --- Endpoints ---
 
 
-@router.get("", response_model=OpenTradesResponse, summary="Open Trades")
-async def get_trades(engine=Depends(get_trading_engine)) -> OpenTradesResponse:
-    """Open trades for today."""
-    # Only show today's trades on dashboard
-    today_start = datetime.now(engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
-    trades = await engine.get_open_trades(today_start=today_start)
-    return {"open_trades": [transform_open_trade(t) for t in trades], "count": len(trades)}
-
-
 @router.get("/pending", response_model=PendingTradesResponse, summary="Pending Trades")
 async def get_pending_trades(
     repos: Repositories = Depends(get_repositories),
@@ -181,54 +169,37 @@ async def cancel_pending_trade(
     return {"status": "ok", "message": "Pending order cancelled"}
 
 
-@router.patch("/{trade_id}/stop-loss", response_model=TradeUpdateResponse)
-async def update_trade_stop_loss(
-    trade_id: str, body: StopLossUpdate, repos: Repositories = Depends(get_repositories)
-):
-    """Update stop loss percentage."""
-    trade_uuid = parse_uuid(trade_id, "trade_id")
-    trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
+def _get_exit_setting_price(trade: dict, setting_path: str) -> Optional[float]:
+    """Extract a price from exit_settings JSONB.
 
-    updated = await repos.trades.update_trade_stop_loss(trade_uuid, body.stop_loss_pct)
+    Args:
+        trade: Trade dict with exit_settings
+        setting_path: Path like "stop_loss.static_price" or "take_profit.static_price"
 
-    # Publish trade update event (triggers WebSocket broadcast)
-    await get_event_bus().publish(
-        "TradeSettingsChangedEvent",
-        TradeSettingsChangedEvent(trade=dict(updated), timestamp=datetime.now(pytz.UTC)),
-    )
+    Returns:
+        The price as float, or None if not found
+    """
+    import json
 
-    log_info(f"Trade {trade_id} stop loss changed to {body.stop_loss_pct}%")
-    return {
-        "status": "ok",
-        "trade_id": trade_id,
-        "previous": safe_float(trade.get("stop_loss_pct")),
-        "new_value": body.stop_loss_pct,
-    }
+    exit_settings = trade.get("exit_settings")
+    if not exit_settings:
+        return None
 
+    if isinstance(exit_settings, str):
+        try:
+            exit_settings = json.loads(exit_settings)
+        except (json.JSONDecodeError, TypeError):
+            return None
 
-@router.patch("/{trade_id}/profit-target", response_model=TradeUpdateResponse)
-async def update_trade_profit_target(
-    trade_id: str, body: ProfitTargetUpdate, repos: Repositories = Depends(get_repositories)
-):
-    """Update profit target percentage."""
-    trade_uuid = parse_uuid(trade_id, "trade_id")
-    trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
+    parts = setting_path.split(".")
+    value = exit_settings
+    for part in parts:
+        if isinstance(value, dict):
+            value = value.get(part)
+        else:
+            return None
 
-    updated = await repos.trades.update_trade_profit_target(trade_uuid, body.profit_target_pct)
-
-    # Publish trade update event (triggers WebSocket broadcast)
-    await get_event_bus().publish(
-        "TradeSettingsChangedEvent",
-        TradeSettingsChangedEvent(trade=dict(updated), timestamp=datetime.now(pytz.UTC)),
-    )
-
-    log_info(f"Trade {trade_id} profit target changed to {body.profit_target_pct}%")
-    return {
-        "status": "ok",
-        "trade_id": trade_id,
-        "previous": safe_float(trade.get("profit_target_pct")),
-        "new_value": body.profit_target_pct,
-    }
+    return safe_float(value)
 
 
 @router.patch("/{trade_id}/price-profit-target", response_model=TradeUpdateResponse)
@@ -239,7 +210,7 @@ async def update_trade_price_profit_target(
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
 
-    old_value = safe_float(trade.get("price_profit_target"))
+    old_value = _get_exit_setting_price(trade, "take_profit.static_price")
 
     updated = await repos.trades.update_trade_price_profit_target(
         trade_uuid, body.price_profit_target
@@ -277,7 +248,7 @@ async def update_trade_price_stop_loss(
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
 
-    old_value = safe_float(trade.get("price_stop_loss"))
+    old_value = _get_exit_setting_price(trade, "stop_loss.static_price")
 
     updated = await repos.trades.update_trade_price_stop_loss(trade_uuid, body.price_stop_loss)
 

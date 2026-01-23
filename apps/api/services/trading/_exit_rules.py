@@ -11,9 +11,6 @@ Architecture: 1:1 mapping between UI controls and check functions:
 - Breakeven    → check_breakeven()
 - Trailing     → check_trailing_stop()
 - EMA Exit     → check_ema_exit()
-
-Legacy functions (check_price_exit, check_pnl_exit) are kept for backward
-compatibility during migration.
 """
 
 from dataclasses import dataclass
@@ -65,6 +62,22 @@ class ExitConditionResult:
     triggered: bool
     reason: Optional[str] = None  # e.g., "take_profit", "stop_loss", "breakeven"
     details: Optional[str] = None  # Human-readable description
+
+
+@dataclass
+class EMAExitResult:
+    """Result of checking EMA exit with reclaim tracking.
+
+    States:
+    - price_below_ema=False: Price is on the right side of EMA, no action needed
+    - price_below_ema=True, should_exit=False: Price lost EMA, waiting for reclaim
+    - price_below_ema=True, should_exit=True: Reclaim window expired, exit trade
+    - reclaimed=True: Price was below but has reclaimed (reset tracking)
+    """
+
+    price_below_ema: bool  # True if price is on wrong side of EMA
+    should_exit: bool  # True if reclaim window expired and should exit
+    reclaimed: bool  # True if price just reclaimed EMA (was below, now above)
 
 
 # =============================================================================
@@ -245,40 +258,83 @@ def check_trailing_stop(
     return None
 
 
-def check_ema_exit_simple(
+def check_ema_exit(
     settings: Optional[EMAExitSettings],
     direction: str,
     current_price: float,
     ema_price: Optional[float],
-) -> Optional[str]:
+    ema_reclaim_start: Optional[datetime] = None,
+    current_time: Optional[datetime] = None,
+) -> EMAExitResult:
     """
-    Check if price has lost the specified EMA.
+    Check if price has lost the specified EMA, with optional reclaim window support.
+
+    When reclaim tracking is used (ema_reclaim_start and current_time provided):
+    - First time losing EMA: starts reclaim window (don't exit yet)
+    - In reclaim window: waits for price to reclaim or window to expire
+    - Window expired: triggers exit
+
+    Without reclaim tracking (or reclaim_minutes=0): exits immediately on EMA loss.
 
     Args:
         settings: EMAExitSettings with enabled flag and config
         direction: "long"/"bullish" or "short"/"bearish"
         current_price: Current price
         ema_price: Current EMA level (None if not available)
+        ema_reclaim_start: When EMA loss started (None if not currently in loss state)
+        current_time: Current timestamp for calculating elapsed time
 
     Returns:
-        "lost_ema" if triggered, None otherwise
+        EMAExitResult with price_below_ema, should_exit, and reclaimed flags
     """
+    # Not enabled or no EMA price - no action
     if settings is None or not settings.enabled:
-        return None
+        return EMAExitResult(price_below_ema=False, should_exit=False, reclaimed=False)
 
     if ema_price is None:
-        return None
+        return EMAExitResult(price_below_ema=False, should_exit=False, reclaimed=False)
 
-    # Long: exit if price < EMA (lost support)
-    # Short: exit if price > EMA (lost resistance)
-    if direction in ("long", "bullish") and current_price < ema_price:
-        log_debug(f"EMA exit: price {current_price} < EMA {ema_price}")
-        return "lost_ema"
-    elif direction in ("short", "bearish") and current_price > ema_price:
-        log_debug(f"EMA exit: price {current_price} > EMA {ema_price}")
-        return "lost_ema"
+    # Check if price is on wrong side of EMA
+    is_long = direction in ("long", "bullish")
+    price_below_ema = (is_long and current_price < ema_price) or (
+        not is_long and current_price > ema_price
+    )
 
-    return None
+    # Price is on the right side of EMA
+    if not price_below_ema:
+        # Was in reclaim period but price recovered
+        if ema_reclaim_start is not None:
+            log_debug(f"EMA reclaimed: price {current_price} back on right side of EMA {ema_price}")
+            return EMAExitResult(price_below_ema=False, should_exit=False, reclaimed=True)
+        # Normal state - price on right side of EMA
+        return EMAExitResult(price_below_ema=False, should_exit=False, reclaimed=False)
+
+    # Price is on wrong side of EMA - check reclaim window
+    reclaim_minutes = settings.reclaim_minutes or 0
+
+    # No reclaim window configured or no current_time for tracking - exit immediately
+    if reclaim_minutes <= 0 or current_time is None:
+        log_debug(f"EMA exit (no reclaim): price {current_price} lost EMA {ema_price}")
+        return EMAExitResult(price_below_ema=True, should_exit=True, reclaimed=False)
+
+    # First time losing EMA - start reclaim window (don't exit yet)
+    if ema_reclaim_start is None:
+        log_debug(
+            f"EMA loss detected: price {current_price} vs EMA {ema_price}, "
+            f"starting {reclaim_minutes}min reclaim window"
+        )
+        return EMAExitResult(price_below_ema=True, should_exit=False, reclaimed=False)
+
+    # In reclaim window - check if expired
+    elapsed = (current_time - ema_reclaim_start).total_seconds() / 60.0
+
+    if elapsed >= reclaim_minutes:
+        log_debug(f"EMA reclaim window expired: {elapsed:.1f}min >= {reclaim_minutes}min, exiting")
+        return EMAExitResult(price_below_ema=True, should_exit=True, reclaimed=False)
+
+    # Still in reclaim window
+    log_debug(f"EMA reclaim window: {elapsed:.1f}min / {reclaim_minutes}min, waiting for reclaim")
+    return EMAExitResult(price_below_ema=True, should_exit=False, reclaimed=False)
 
 
 def _resolve_condition_price(
@@ -540,36 +596,6 @@ def check_pnl_exit(
         effective_stop=effective_stop,
         trailing_stop=trailing_stop,
     )
-
-
-def check_ema_exit(
-    direction: str,
-    current_price: float,
-    ema_price: Optional[float],
-) -> Optional[str]:
-    """
-    Check if price has lost the specified EMA.
-
-    For bullish: Exit if price < EMA (lost support)
-    For bearish: Exit if price > EMA (lost resistance)
-
-    Args:
-        direction: "bullish" or "bearish"
-        current_price: Current price
-        ema_price: Current EMA level (None if not available)
-
-    Returns:
-        Exit reason string ("lost_ema") or None if no exit triggered
-    """
-    if ema_price is None:
-        return None
-
-    if direction in ("bullish", "long") and current_price < ema_price:
-        return "lost_ema"
-    elif direction in ("bearish", "short") and current_price > ema_price:
-        return "lost_ema"
-
-    return None
 
 
 # =============================================================================

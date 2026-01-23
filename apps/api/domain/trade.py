@@ -34,11 +34,7 @@ class Trade:
     # Quantity (number of contracts/shares)
     quantity: int = 1
 
-    # Risk management (percentage-based, legacy)
-    profit_target_pct: Optional[Decimal] = None
-    stop_loss_pct: Optional[Decimal] = None
-
-    # Price-based exits (primary)
+    # Price-based exits (extracted from exit_settings JSONB)
     price_profit_target: Optional[Decimal] = None
     price_stop_loss: Optional[Decimal] = None
     breakeven_mode: str = "price_pct"  # "price_pct" or "price_level"
@@ -177,18 +173,53 @@ class Trade:
     # =========================================================================
 
     @classmethod
+    def _extract_exit_setting(cls, exit_settings: dict, path: str) -> Optional[Decimal]:
+        """Extract a price from exit_settings JSONB.
+
+        Args:
+            exit_settings: Parsed exit_settings dict
+            path: Path like "stop_loss.static_price"
+
+        Returns:
+            The price as Decimal, or None if not found
+        """
+        if not exit_settings:
+            return None
+        parts = path.split(".")
+        value = exit_settings
+        for part in parts:
+            if isinstance(value, dict):
+                value = value.get(part)
+            else:
+                return None
+        if value is not None:
+            return Decimal(str(value))
+        return None
+
+    @classmethod
     def from_dict(cls, data: dict) -> "Trade":
         """
         Create a Trade from a database row dict.
 
         Handles type conversions and None values.
+        Exit prices are extracted from exit_settings JSONB.
         """
+        import json
+
         # Normalize direction (support both old and new values)
         direction = data["direction"]
         if direction == "bullish":
             direction = "long"
         elif direction == "bearish":
             direction = "short"
+
+        # Parse exit_settings JSONB
+        exit_settings = data.get("exit_settings")
+        if isinstance(exit_settings, str):
+            try:
+                exit_settings = json.loads(exit_settings)
+            except (json.JSONDecodeError, TypeError):
+                exit_settings = None
 
         return cls(
             id=data["id"],
@@ -198,24 +229,15 @@ class Trade:
             entry_price=Decimal(str(data["entry_price"])),
             trading_account=data["trading_account"],
             quantity=data.get("quantity", 1),
-            # Risk management (legacy percentage-based)
-            profit_target_pct=Decimal(str(data["profit_target_pct"]))
-            if data.get("profit_target_pct")
-            else None,
-            stop_loss_pct=Decimal(str(data["stop_loss_pct"]))
-            if data.get("stop_loss_pct")
-            else None,
-            # Price-based exits
-            price_profit_target=Decimal(str(data["price_profit_target"]))
-            if data.get("price_profit_target")
-            else None,
-            price_stop_loss=Decimal(str(data["price_stop_loss"]))
-            if data.get("price_stop_loss")
-            else None,
-            breakeven_mode=data.get("breakeven_mode", "price_pct"),
-            price_breakeven=Decimal(str(data["price_breakeven"]))
-            if data.get("price_breakeven")
-            else None,
+            # Price-based exits (from exit_settings JSONB)
+            price_profit_target=cls._extract_exit_setting(
+                exit_settings, "take_profit.static_price"
+            ),
+            price_stop_loss=cls._extract_exit_setting(exit_settings, "stop_loss.static_price"),
+            breakeven_mode=exit_settings.get("breakeven", {}).get("mode", "price_pct")
+            if exit_settings
+            else "price_pct",
+            price_breakeven=cls._extract_exit_setting(exit_settings, "breakeven.static_price"),
             # Trade state
             status=data.get("status", "open"),
             breakeven_triggered=data.get("breakeven_triggered", False),
@@ -258,9 +280,7 @@ class Trade:
             "instrument_type": get_instrument_type(self.ticker),
             "contract_multiplier": self.contract_multiplier,
             "quantity": self.quantity,
-            # Risk management
-            "profit_target_pct": float(self.profit_target_pct) if self.profit_target_pct else None,
-            "stop_loss_pct": float(self.stop_loss_pct) if self.stop_loss_pct else None,
+            # Price-based exits
             "price_profit_target": float(self.price_profit_target)
             if self.price_profit_target
             else None,

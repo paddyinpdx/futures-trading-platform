@@ -4,6 +4,7 @@ Trade Repository
 Handles all database operations for trades (positions).
 """
 
+import json
 from datetime import datetime
 from decimal import Decimal
 from typing import List, Optional
@@ -25,6 +26,7 @@ class TradeRepository(BaseRepository):
     """Repository for trade data access."""
 
     # Common columns for closed trade queries
+    # Note: stop/target prices are extracted from exit_settings JSONB by transformers
     _CLOSED_TRADE_SELECT = """
         SELECT
             t.id, t.opened_at, t.closed_at, t.ticker, t.trading_account, t.direction,
@@ -32,8 +34,6 @@ class TradeRepository(BaseRepository):
             t.pnl_pct, t.pnl_dollars, t.exit_reason,
             t.live, t.tags, t.manual, t.breakeven_triggered,
             t.peak_pnl_pct, t.max_drawdown_pct, t.price_source,
-            t.profit_target_pct, t.stop_loss_pct,
-            t.price_profit_target, t.price_stop_loss, t.breakeven_mode, t.price_breakeven,
             t.quantity, t.exit_settings,
             c.raw_score, c.qualified_score, c.qualification_details,
             ta.source as alert_source
@@ -328,19 +328,8 @@ class TradeRepository(BaseRepository):
         Returns:
             List of closed trade dicts
         """
-        query = """
-            SELECT
-                t.id, t.opened_at, t.closed_at, t.ticker, t.trading_account, t.direction,
-                t.entry_price, t.exit_price,
-                t.pnl_pct, t.pnl_dollars, t.exit_reason,
-                t.live, t.tags, t.manual, t.breakeven_triggered,
-                t.peak_pnl_pct, t.max_drawdown_pct, t.price_source,
-                t.quantity, t.exit_settings,
-                c.raw_score, c.qualified_score, c.qualification_details,
-                ta.source as alert_source
-            FROM trades t
-            LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
-            LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
+        query = f"""
+            {self._CLOSED_TRADE_SELECT}
             WHERE t.status = 'closed'
             AND t.opened_at >= $1
             AND t.opened_at <= $2
@@ -413,51 +402,11 @@ class TradeRepository(BaseRepository):
         """
         return await self.execute(query, trade_id)
 
-    async def update_trade_stop_loss(self, trade_id: UUID, stop_loss_pct: float) -> Optional[dict]:
-        """
-        Update a trade's stop loss percentage.
-
-        Args:
-            trade_id: The trade UUID
-            stop_loss_pct: New stop loss percentage
-
-        Returns:
-            Updated trade dict
-        """
-        query = """
-            UPDATE trades
-            SET stop_loss_pct = $1, breakeven_triggered = false
-            WHERE id = $2
-            RETURNING *
-        """
-        return await self.fetchrow(query, stop_loss_pct, trade_id)
-
-    async def update_trade_profit_target(
-        self, trade_id: UUID, profit_target_pct: float
-    ) -> Optional[dict]:
-        """
-        Update a trade's profit target percentage.
-
-        Args:
-            trade_id: The trade UUID
-            profit_target_pct: New profit target percentage
-
-        Returns:
-            Updated trade dict
-        """
-        query = """
-            UPDATE trades
-            SET profit_target_pct = $1
-            WHERE id = $2
-            RETURNING *
-        """
-        return await self.fetchrow(query, profit_target_pct, trade_id)
-
     async def update_trade_price_profit_target(
         self, trade_id: UUID, price_profit_target: Decimal
     ) -> Optional[dict]:
         """
-        Update a trade's price-based profit target.
+        Update a trade's price-based profit target in exit_settings JSONB.
 
         Args:
             trade_id: The trade UUID
@@ -466,9 +415,14 @@ class TradeRepository(BaseRepository):
         Returns:
             Updated trade dict
         """
+        # Update the take_profit.static_price in exit_settings JSONB
         query = """
             UPDATE trades
-            SET price_profit_target = $1
+            SET exit_settings = jsonb_set(
+                COALESCE(exit_settings, '{}'),
+                '{take_profit,static_price}',
+                to_jsonb($1::numeric)
+            )
             WHERE id = $2
             RETURNING *
         """
@@ -478,7 +432,7 @@ class TradeRepository(BaseRepository):
         self, trade_id: UUID, price_stop_loss: Decimal
     ) -> Optional[dict]:
         """
-        Update a trade's price-based stop loss.
+        Update a trade's price-based stop loss in exit_settings JSONB.
 
         Args:
             trade_id: The trade UUID
@@ -487,9 +441,15 @@ class TradeRepository(BaseRepository):
         Returns:
             Updated trade dict
         """
+        # Update the stop_loss.static_price in exit_settings JSONB
         query = """
             UPDATE trades
-            SET price_stop_loss = $1, breakeven_triggered = false
+            SET exit_settings = jsonb_set(
+                COALESCE(exit_settings, '{}'),
+                '{stop_loss,static_price}',
+                to_jsonb($1::numeric)
+            ),
+            breakeven_triggered = false
             WHERE id = $2
             RETURNING *
         """
@@ -622,6 +582,50 @@ class TradeRepository(BaseRepository):
         """
         await self.execute("UPDATE trades SET breakeven_triggered = TRUE WHERE id = $1", trade_id)
 
+    async def start_ema_reclaim_window(self, trade_id: UUID, start_time: datetime) -> None:
+        """
+        Start the EMA reclaim window when price loses EMA.
+
+        Args:
+            trade_id: The trade UUID
+            start_time: When the EMA loss was detected
+        """
+        await self.execute(
+            "UPDATE trades SET ema_reclaim_start = $1 WHERE id = $2",
+            start_time,
+            trade_id,
+        )
+
+    async def mark_ema_reclaimed(self, trade_id: UUID) -> None:
+        """
+        Mark that price has reclaimed the EMA after losing it.
+
+        Clears ema_reclaim_start and sets ema_reclaimed = true.
+
+        Args:
+            trade_id: The trade UUID
+        """
+        await self.execute(
+            """
+            UPDATE trades
+            SET ema_reclaimed = TRUE, ema_reclaim_start = NULL
+            WHERE id = $1
+            """,
+            trade_id,
+        )
+
+    async def clear_ema_reclaim_start(self, trade_id: UUID) -> None:
+        """
+        Clear the EMA reclaim start time (e.g., after exit or if tracking reset).
+
+        Args:
+            trade_id: The trade UUID
+        """
+        await self.execute(
+            "UPDATE trades SET ema_reclaim_start = NULL WHERE id = $1",
+            trade_id,
+        )
+
     async def delete_pending_trade(self, trade_id: UUID) -> None:
         """
         Delete a pending trade (when limit order is cancelled or expired).
@@ -649,39 +653,40 @@ class TradeRepository(BaseRepository):
         Args:
             trade_data: Dict with trade fields:
                 - ticker, trading_account, direction, entry_price, quantity
-                - profit_target_pct, stop_loss_pct
+                - exit_settings: JSONB with stop_loss, take_profit, breakeven config
                 - And optional: trade_alert_qualification_id, entry_order_id,
-                  live, tags, price_source, config_snapshot,
-                  price_profit_target, price_stop_loss, breakeven_mode,
-                  price_breakeven, manual
+                  live, tags, price_source, config_snapshot, manual
 
         Returns:
             Created trade as dict
         """
+        import json
+
         # For backtesting, use simulation_timestamp as opened_at; otherwise defaults to NOW()
         opened_at = trade_data.get("opened_at")
 
         # Normalize direction to long/short (from bullish/bearish)
         direction = _normalize_direction(trade_data.get("direction", "long"))
 
+        # Serialize exit_settings dict to JSON string for asyncpg
+        exit_settings = trade_data.get("exit_settings")
+        if isinstance(exit_settings, dict):
+            exit_settings = json.dumps(exit_settings)
+
         trade = await self.fetchrow(
             """
             INSERT INTO trades (
                 ticker, trading_account, direction, entry_price, quantity,
                 trade_alert_qualification_id, manual,
-                profit_target_pct, stop_loss_pct,
                 entry_order_id, live, tags, price_source,
-                config_snapshot, exit_settings, price_profit_target, price_stop_loss,
-                breakeven_mode, price_breakeven, status, opened_at,
+                config_snapshot, exit_settings, status, opened_at,
                 backtest_run_id
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7,
-                $8, $9,
-                $10, $11, $12, $13,
-                $14, $15, $16, $17,
-                $18, $19, 'open', COALESCE($20, NOW()),
-                $21
+                $8, $9, $10, $11,
+                $12, $13, 'open', COALESCE($14, NOW()),
+                $15
             ) RETURNING *
         """,
             trade_data.get("ticker"),
@@ -691,18 +696,12 @@ class TradeRepository(BaseRepository):
             trade_data.get("quantity", 1),
             trade_data.get("trade_alert_qualification_id"),
             trade_data.get("manual", False),
-            trade_data.get("profit_target_pct"),
-            trade_data.get("stop_loss_pct"),
             trade_data.get("entry_order_id"),
             trade_data.get("live", False),
             trade_data.get("tags", ""),
             trade_data.get("price_source", "live"),
             trade_data.get("config_snapshot"),
-            trade_data.get("exit_settings"),  # New: resolved exit settings JSON
-            trade_data.get("price_profit_target"),
-            trade_data.get("price_stop_loss"),
-            trade_data.get("breakeven_mode"),
-            trade_data.get("price_breakeven"),
+            exit_settings,  # JSONB (serialized to JSON string)
             opened_at,  # For backtesting, uses simulation_timestamp
             trade_data.get("backtest_run_id"),  # Link to backtest run
         )
@@ -718,8 +717,8 @@ class TradeRepository(BaseRepository):
             trade_data: Dict with trade fields:
                 - trade_alert_qualification_id, ticker, direction, quantity
                 - entry_price, limit_price
-                - trading_account, breakeven_mode
-                - And optional: price_profit_target, price_stop_loss, price_breakeven
+                - trading_account
+                - exit_settings: JSONB with stop_loss, take_profit, breakeven config
                 - And optional: opened_at (for backtesting with simulation timestamp)
 
         Returns:
@@ -728,22 +727,23 @@ class TradeRepository(BaseRepository):
         # Normalize direction to long/short (from bullish/bearish)
         direction = _normalize_direction(trade_data.get("direction", "long"))
 
+        # Serialize exit_settings dict to JSON string for asyncpg
+        exit_settings = trade_data.get("exit_settings")
+        if isinstance(exit_settings, dict):
+            exit_settings = json.dumps(exit_settings)
+
         trade_id = await self.fetchval(
             """
             INSERT INTO trades (
                 trade_alert_qualification_id, ticker, direction, quantity,
                 entry_price, status, limit_price,
-                trading_account, breakeven_mode,
-                price_profit_target, price_stop_loss, price_breakeven,
-                profit_target_pct, stop_loss_pct, approval_required,
+                trading_account, exit_settings, approval_required,
                 opened_at
             ) VALUES (
                 $1, $2, $3, $4,
                 $5, 'pending', $6,
-                $7, $8,
-                $9, $10, $11,
-                NULL, NULL, $12,
-                COALESCE($13, NOW())
+                $7, $8, $9,
+                COALESCE($10, NOW())
             ) RETURNING id
         """,
             trade_data.get("trade_alert_qualification_id"),
@@ -753,10 +753,7 @@ class TradeRepository(BaseRepository):
             trade_data.get("entry_price"),
             trade_data.get("limit_price"),
             trade_data.get("trading_account"),
-            trade_data.get("breakeven_mode"),
-            trade_data.get("price_profit_target"),
-            trade_data.get("price_stop_loss"),
-            trade_data.get("price_breakeven"),
+            exit_settings,  # JSONB serialized to JSON string
             trade_data.get("approval_required", False),
             trade_data.get("opened_at"),  # For backtesting with simulation timestamp
         )
@@ -856,17 +853,6 @@ class TradeRepository(BaseRepository):
         """
         await self.execute("UPDATE trades SET ema_reclaim_start = NULL WHERE id = $1", trade_id)
 
-    async def mark_ema_reclaimed(self, trade_id: UUID) -> None:
-        """
-        Mark the trade as having reclaimed the EMA.
-
-        Called after price has held on favorable side for the configured duration.
-
-        Args:
-            trade_id: The trade UUID
-        """
-        await self.execute("UPDATE trades SET ema_reclaimed = TRUE WHERE id = $1", trade_id)
-
     async def get_pending_limit_orders(self) -> List[dict]:
         """
         Get pending limit orders that should be cancelled at market close.
@@ -904,8 +890,8 @@ class TradeRepository(BaseRepository):
         Args:
             trade_id: The trade UUID
             updates: Dict of field -> value to update. Supported fields:
-                - direction, limit_price, entry_price
-                - price_stop_loss, price_profit_target, price_breakeven
+                - direction, limit_price, entry_price (direct columns)
+                - price_stop_loss, price_profit_target, price_breakeven (stored in exit_settings)
 
         Returns:
             Updated trade as dict, or None if not found
@@ -915,18 +901,31 @@ class TradeRepository(BaseRepository):
         params = []
         param_idx = 1
 
-        field_mapping = {
+        # Direct column mappings
+        direct_fields = {
             "direction": "direction",
             "limit_price": "limit_price",
             "entry_price": "entry_price",
-            "price_stop_loss": "price_stop_loss",
-            "price_profit_target": "price_profit_target",
-            "price_breakeven": "price_breakeven",
+        }
+
+        # exit_settings JSONB path mappings
+        exit_settings_paths = {
+            "price_stop_loss": "{stop_loss,static_price}",
+            "price_profit_target": "{take_profit,static_price}",
+            "price_breakeven": "{breakeven,static_price}",
         }
 
         for field, value in updates.items():
-            if field in field_mapping:
-                set_clauses.append(f"{field_mapping[field]} = ${param_idx}")
+            if field in direct_fields:
+                set_clauses.append(f"{direct_fields[field]} = ${param_idx}")
+                params.append(value)
+                param_idx += 1
+            elif field in exit_settings_paths:
+                # Update nested JSONB path
+                path = exit_settings_paths[field]
+                set_clauses.append(
+                    f"exit_settings = jsonb_set(COALESCE(exit_settings, '{{}}'), '{path}', to_jsonb(${param_idx}::numeric))"
+                )
                 params.append(value)
                 param_idx += 1
 

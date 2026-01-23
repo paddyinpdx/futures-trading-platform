@@ -190,44 +190,49 @@ def transform_exit_fields(trade: dict) -> dict:
 def transform_target_fields(trade: dict) -> dict:
     """Transform profit target and stop loss fields.
 
-    Extracts stop/target from exit_settings if legacy fields are not set.
+    Extracts stop/target from exit_settings JSONB column.
+    Legacy columns (price_stop_loss, price_profit_target, etc.) have been removed.
     """
-    # Try to extract stop/target from exit_settings (new system)
-    price_stop_loss = safe_float(trade.get("price_stop_loss"))
-    price_profit_target = safe_float(trade.get("price_profit_target"))
+    price_stop_loss = None
+    price_profit_target = None
+    breakeven_mode = None
+    price_breakeven = None
 
-    if price_stop_loss is None or price_profit_target is None:
-        exit_settings = trade.get("exit_settings")
+    exit_settings = trade.get("exit_settings")
+    if exit_settings:
+        # Handle JSON string from database
+        if isinstance(exit_settings, str):
+            import json
+
+            try:
+                exit_settings = json.loads(exit_settings)
+            except json.JSONDecodeError:
+                exit_settings = None
+
         if exit_settings:
-            # Handle JSON string from database
-            if isinstance(exit_settings, str):
-                import json
+            # Extract stop_loss.static_price
+            stop_loss = exit_settings.get("stop_loss")
+            if stop_loss:
+                price_stop_loss = safe_float(stop_loss.get("static_price"))
 
-                try:
-                    exit_settings = json.loads(exit_settings)
-                except json.JSONDecodeError:
-                    exit_settings = None
+            # Extract take_profit.static_price
+            take_profit = exit_settings.get("take_profit")
+            if take_profit:
+                price_profit_target = safe_float(take_profit.get("static_price"))
 
-            if exit_settings:
-                # Extract stop_loss.static_price
-                if price_stop_loss is None:
-                    stop_loss = exit_settings.get("stop_loss")
-                    if stop_loss:
-                        price_stop_loss = safe_float(stop_loss.get("static_price"))
-
-                # Extract take_profit.static_price
-                if price_profit_target is None:
-                    take_profit = exit_settings.get("take_profit")
-                    if take_profit:
-                        price_profit_target = safe_float(take_profit.get("static_price"))
+            # Extract breakeven settings
+            breakeven = exit_settings.get("breakeven")
+            if breakeven:
+                breakeven_mode = breakeven.get("mode", "price_pct")
+                price_breakeven = safe_float(breakeven.get("static_price"))
 
     return {
-        "profit_target": safe_float(trade.get("profit_target_pct")),
-        "stop_loss": safe_float(trade.get("stop_loss_pct")),
+        "profit_target": None,  # Legacy field removed
+        "stop_loss": None,  # Legacy field removed
         "price_profit_target": price_profit_target,
         "price_stop_loss": price_stop_loss,
-        "breakeven_mode": trade.get("breakeven_mode", "price_pct"),
-        "price_breakeven": safe_float(trade.get("price_breakeven")),
+        "breakeven_mode": breakeven_mode,
+        "price_breakeven": price_breakeven,
     }
 
 
@@ -322,11 +327,13 @@ def transform_open_trade(trade: dict) -> dict:
     Handles JSONB fields that asyncpg returns as strings:
     - config_snapshot
     - qualification_details
+    - exit_settings
     """
     result = dict(trade)
 
     # Convert JSONB string fields to dicts
     result["config_snapshot"] = safe_jsonb(trade.get("config_snapshot"))
     result["qualification_details"] = safe_jsonb(trade.get("qualification_details"))
+    result["exit_settings"] = safe_jsonb(trade.get("exit_settings"))
 
     return result

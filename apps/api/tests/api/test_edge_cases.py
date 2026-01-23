@@ -83,16 +83,16 @@ class TestDateEdgeCases:
 
     @pytest.mark.asyncio
     async def test_future_date_positions(self, client):
-        """GET positions/history with future date"""
-        response = await client.get("positions/history", params={"date": "2030-01-01"})
+        """GET positions/closed with future date"""
+        response = await client.get("positions/closed", params={"date": "2030-01-01"})
         assert response.status_code == 200
         data = response.json()
         assert data["count"] == 0
 
     @pytest.mark.asyncio
     async def test_very_old_date(self, client):
-        """GET positions/history with very old date"""
-        response = await client.get("positions/history", params={"date": "1990-01-01"})
+        """GET positions/closed with very old date"""
+        response = await client.get("positions/closed", params={"date": "1990-01-01"})
         assert response.status_code == 200
         data = response.json()
         assert data["count"] == 0
@@ -110,7 +110,7 @@ class TestDateEdgeCases:
         ]
 
         for date in invalid_dates:
-            response = await client.get("positions/history", params={"date": date})
+            response = await client.get("positions/closed", params={"date": date})
             # Should return error for invalid format - never 500
             assert response.status_code in [400, 422]
 
@@ -172,12 +172,12 @@ class TestEmptyStateHandling:
 
     @pytest.mark.asyncio
     async def test_no_open_trades(self, client):
-        """GET trades when no trades exist"""
-        response = await client.get("trades")
+        """GET positions/open when no trades exist"""
+        response = await client.get("positions/open")
         assert response.status_code == 200
         data = response.json()
-        assert "open_trades" in data
-        assert isinstance(data["open_trades"], list)
+        assert "positions" in data
+        assert isinstance(data["positions"], list)
 
     @pytest.mark.asyncio
     async def test_no_pending_trades(self, client):

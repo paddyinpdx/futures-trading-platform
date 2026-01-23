@@ -103,7 +103,7 @@ class KeryxAPI {
   }
 
   async getHistoricalPositions(date?: string): Promise<Position[]> {
-    const path = date ? `/positions/history?date=${date}` : '/positions/history'
+    const path = date ? `/positions/closed?date=${date}` : '/positions/closed'
     const response = await this.request<{ positions: Position[] }>(path)
     return response.positions
   }
@@ -224,10 +224,6 @@ class KeryxAPI {
     } else {
       toast.success(`Stop loss cleared`)
     }
-  }
-
-  async openTradeFromAlert(alertId: string): Promise<Trade> {
-    return this.request(`/trades/from-alert/${alertId}`, { method: 'POST' })
   }
 
   async openManualTrade(params: {
@@ -362,7 +358,8 @@ class KeryxAPI {
       start_date: startDate,
     })
     if (endDate) params.append('end_date', endDate)
-    return this.request(`/backtest/check-availability?${params}`)
+    // Use cache: no-store to prevent browser caching stale results
+    return this.request(`/backtest/check-availability?${params}`, { cache: 'no-store' })
   }
 
   /**

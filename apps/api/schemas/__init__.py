@@ -18,16 +18,12 @@ from schemas.trading import (
     PendingTradeUpdate,
     PriceProfitTargetUpdate,
     PriceStopLossUpdate,
-    ProfitTargetUpdate,
-    StopLossUpdate,
     TradeModeUpdate,
 )
 from schemas.webhook import TTSAnnounceRequest, WebhookPayload
 
 __all__ = [
     # Trading
-    "StopLossUpdate",
-    "ProfitTargetUpdate",
     "PriceProfitTargetUpdate",
     "PriceStopLossUpdate",
     "PendingTradeUpdate",
