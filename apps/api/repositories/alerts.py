@@ -5,7 +5,7 @@ Handles all database operations for trade alerts, level alerts, confidence recor
 price levels, zones, and gaps.
 """
 
-from datetime import date
+from datetime import date, time
 from decimal import Decimal
 from typing import List, Optional
 from uuid import UUID
@@ -1017,3 +1017,175 @@ class AlertRepository(BaseRepository):
             except (IndexError, ValueError):
                 return 0
         return 0
+
+    async def get_first_alert_time_per_day(
+        self,
+        start_date: date,
+        end_date: date,
+        ticker_source_pairs: list[tuple[str, str]],
+    ) -> dict[date, "time"]:
+        """
+        Get first alert timestamp for each day.
+
+        Used for price data optimization - we only need prices from the first
+        alert onward, not from market open.
+
+        Args:
+            start_date: Start of date range
+            end_date: End of date range
+            ticker_source_pairs: List of (source, ticker) pairs to check
+
+        Returns:
+            Dict mapping dates to the time (PT) of the first alert on that day.
+            Days with no alerts are not included.
+        """
+        from datetime import time
+
+        if not ticker_source_pairs:
+            return {}
+
+        # Build WHERE clause for pairs
+        pair_conditions = " OR ".join(
+            f"(source = '{source}' AND ticker = '{ticker}')"
+            for source, ticker in ticker_source_pairs
+        )
+
+        query = f"""
+            SELECT
+                DATE(created_at AT TIME ZONE 'America/Los_Angeles') as alert_date,
+                MIN(created_at AT TIME ZONE 'America/Los_Angeles') as first_alert_time
+            FROM trade_alerts
+            WHERE DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $1
+              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $2
+              AND ({pair_conditions})
+            GROUP BY DATE(created_at AT TIME ZONE 'America/Los_Angeles')
+        """
+
+        rows = await self.fetch(query, start_date, end_date)
+
+        result: dict[date, time] = {}
+        for row in rows:
+            alert_date = row["alert_date"]
+            first_alert_dt = row["first_alert_time"]
+            if first_alert_dt:
+                result[alert_date] = first_alert_dt.time()
+
+        return result
+
+    async def count_days_with_alerts(
+        self,
+        ticker: str,
+        source: Optional[str],
+        start_date: date,
+        end_date: date,
+    ) -> int:
+        """
+        Count distinct days with alerts for a ticker (optionally filtered by source).
+
+        Args:
+            ticker: Ticker symbol
+            source: Alert source code (if None or empty, counts all sources for ticker)
+            start_date: Start of date range
+            end_date: End of date range
+
+        Returns:
+            Number of distinct days with alerts
+        """
+        if source:
+            count = await self.fetchval(
+                """
+                SELECT COUNT(DISTINCT DATE(created_at AT TIME ZONE 'America/Los_Angeles'))
+                FROM trade_alerts
+                WHERE ticker = $1
+                  AND source = $2
+                  AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $3
+                  AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $4
+                  AND direction IS NOT NULL
+                """,
+                ticker,
+                source,
+                start_date,
+                end_date,
+            )
+        else:
+            count = await self.fetchval(
+                """
+                SELECT COUNT(DISTINCT DATE(created_at AT TIME ZONE 'America/Los_Angeles'))
+                FROM trade_alerts
+                WHERE ticker = $1
+                  AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $2
+                  AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $3
+                  AND direction IS NOT NULL
+                """,
+                ticker,
+                start_date,
+                end_date,
+            )
+        return count or 0
+
+    async def get_trade_alerts_grouped(
+        self,
+        start_date: date,
+        end_date: date,
+    ) -> list[dict]:
+        """
+        Get trade alerts grouped by ticker and source.
+
+        Args:
+            start_date: Start date (PT)
+            end_date: End date (PT)
+
+        Returns:
+            List of dicts with ticker, source, count
+        """
+        return await self.fetch(
+            """
+            SELECT ticker, source, COUNT(*) as count
+            FROM trade_alerts
+            WHERE DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $1
+              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $2
+              AND direction IS NOT NULL
+            GROUP BY ticker, source
+            ORDER BY ticker, source
+            """,
+            start_date,
+            end_date,
+        )
+
+    async def count_days_with_usable_alerts(
+        self,
+        start_date: date,
+        end_date: date,
+        usable_pairs: set[tuple[str, str]],
+    ) -> int:
+        """
+        Count distinct days with usable alerts.
+
+        Args:
+            start_date: Start date (PT)
+            end_date: End date (PT)
+            usable_pairs: Set of (source, ticker) pairs that are usable
+
+        Returns:
+            Number of distinct days with usable alerts
+        """
+        if not usable_pairs:
+            return 0
+
+        pair_conditions = " OR ".join(
+            f"(source = '{src}' AND ticker = '{tkr}')" for src, tkr in usable_pairs
+        )
+
+        count = await self.fetchval(
+            f"""
+            SELECT COUNT(DISTINCT DATE(created_at AT TIME ZONE 'America/Los_Angeles'))
+            FROM trade_alerts
+            WHERE DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $1
+              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $2
+              AND direction IS NOT NULL
+              AND ({pair_conditions})
+            """,
+            start_date,
+            end_date,
+        )
+        return count or 0

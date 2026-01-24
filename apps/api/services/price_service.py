@@ -27,6 +27,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import pytz
 
+from repositories.prices import PriceRepository
 from utils.instruments import is_market_hours_for_ticker
 from utils.logger import log_debug, log_error, log_info, log_warning
 
@@ -258,20 +259,10 @@ class PriceService:
             return None
 
         try:
-            # Get most recent price within last minute
-            row = await db_pool.fetchrow(
-                """
-                SELECT price, created_at
-                FROM prices
-                WHERE ticker = $1
-                  AND created_at > NOW() - INTERVAL '1 minute'
-                ORDER BY created_at DESC
-                LIMIT 1
-                """,
-                ticker,
-            )
-            if row:
-                return float(row["price"])
+            price_repo = PriceRepository(db_pool)
+            result = await price_repo.get_recent_price(ticker, max_age_seconds=60)
+            if result:
+                return result["price"]
         except Exception as e:
             log_error(f"DB price lookup failed for {ticker}: {e}")
 
@@ -337,20 +328,8 @@ class PriceService:
             return []
 
         try:
-            rows = await db_pool.fetch(
-                """
-                SELECT price, created_at as timestamp
-                FROM prices
-                WHERE ticker = $1
-                  AND DATE(created_at AT TIME ZONE $2) = $3
-                  AND source IN ('SCHWAB', 'THETADATA')
-                ORDER BY created_at
-                """,
-                ticker,
-                str(tz),
-                target_date,
-            )
-            return [{"timestamp": row["timestamp"], "price": float(row["price"])} for row in rows]
+            price_repo = PriceRepository(db_pool)
+            return await price_repo.get_prices_for_date(ticker, target_date, str(tz))
         except Exception as e:
             log_error(f"DB historical price lookup failed for {ticker}: {e}")
             return []
@@ -393,17 +372,8 @@ class PriceService:
         log_info(f"Storing {len(prices)} historical prices to DB for {ticker}...")
 
         try:
-            for price_data in prices:
-                await db_pool.execute(
-                    """
-                    INSERT INTO prices (ticker, price, created_at, source)
-                    VALUES ($1, $2, $3, 'THETADATA')
-                    ON CONFLICT (ticker, created_at, source) DO NOTHING
-                    """,
-                    ticker,
-                    price_data["price"],
-                    price_data["timestamp"],
-                )
+            price_repo = PriceRepository(db_pool)
+            await price_repo.insert_bulk_prices(ticker, prices, source="THETADATA")
         except Exception as e:
             log_error(f"Failed to store historical prices: {e}")
 

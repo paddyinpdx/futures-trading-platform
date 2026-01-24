@@ -227,3 +227,113 @@ class LevelRepository(BaseRepository):
             )
 
         return dict(row) if row else None
+
+    async def get_levels_at_time(self, ticker: str, as_of_time: datetime) -> list[dict]:
+        """
+        Get all levels as they existed at a specific timestamp.
+
+        Returns the most recent value for each level name before or at the timestamp.
+        Used for backtesting to see level state at a point in time.
+
+        Args:
+            ticker: Ticker symbol (e.g., "MES1", "SPX")
+            as_of_time: Get levels as of this time
+
+        Returns:
+            List of level dicts with name, price, display_name
+        """
+        ticker = self.normalize_ticker(ticker)
+
+        rows = await self.fetch(
+            """
+            SELECT DISTINCT ON (name) name, price, display_name
+            FROM levels
+            WHERE ticker = $1 AND created_at <= $2
+            ORDER BY name, created_at DESC
+            """,
+            ticker,
+            as_of_time,
+        )
+        return [dict(row) for row in rows]
+
+    async def get_levels_as_dict(
+        self, ticker: str, as_of_time: Optional[datetime] = None
+    ) -> dict[str, dict]:
+        """
+        Get levels as a dictionary keyed by level name.
+
+        Convenience method for callers that need dict-based lookup.
+
+        Args:
+            ticker: Ticker symbol
+            as_of_time: Optional timestamp for historical lookup
+
+        Returns:
+            Dict mapping level name to {price, display_name, created_at, ticker}
+        """
+        ticker = self.normalize_ticker(ticker)
+
+        if as_of_time:
+            rows = await self.fetch(
+                """
+                SELECT DISTINCT ON (name) name, price, display_name, created_at
+                FROM levels
+                WHERE ticker = $1 AND created_at <= $2
+                ORDER BY name, created_at DESC
+                """,
+                ticker,
+                as_of_time,
+            )
+        else:
+            rows = await self.fetch(
+                """
+                SELECT DISTINCT ON (name) name, price, display_name, created_at
+                FROM levels
+                WHERE ticker = $1
+                ORDER BY name, created_at DESC
+                """,
+                ticker,
+            )
+
+        return {
+            row["name"]: {
+                "price": float(row["price"]),
+                "display_name": row["display_name"] or row["name"],
+                "created_at": row["created_at"],
+                "ticker": ticker,
+            }
+            for row in rows
+        }
+
+    async def count_days_with_level(
+        self, ticker: str, level_name: str, start_date: date, end_date: date
+    ) -> int:
+        """
+        Count distinct days with level data.
+
+        Args:
+            ticker: Ticker symbol
+            level_name: Level name (e.g., "5m8EMA")
+            start_date: Start of date range
+            end_date: End of date range
+
+        Returns:
+            Number of distinct days with level data
+        """
+        ticker = self.normalize_ticker(ticker)
+
+        count = await self.fetchval(
+            """
+            SELECT COUNT(DISTINCT DATE(created_at AT TIME ZONE 'America/Los_Angeles'))
+            FROM levels
+            WHERE ticker = $1
+              AND name = $2
+              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $3
+              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $4
+            """,
+            ticker,
+            level_name,
+            start_date,
+            end_date,
+        )
+        return count or 0

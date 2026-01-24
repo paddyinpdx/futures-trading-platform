@@ -2,34 +2,26 @@
 TTS Formatting Utilities
 
 Formats trade information for text-to-speech announcements.
+This module is a pure formatter - no database access.
 """
 
-import asyncpg
 
-
-async def format_trade_open_for_tts(trade: dict, db_pool: asyncpg.Pool) -> str:
+def format_trade_open_for_tts(trade: dict) -> str:
     """
     Format trade open for TTS announcement.
 
     Args:
         trade: Trade dict with keys: ticker, direction, entry_price,
-               trade_alert_qualification_id
-        db_pool: Database connection pool for fetching confidence
+               and optionally qualified_score
 
     Returns:
         TTS-friendly string
     """
-    # Fetch confidence if this trade has a trade_alert_qualification_id
+    # Use qualified_score from trade dict if available
     confidence_text = ""
-    if trade.get("trade_alert_qualification_id"):
-        confidence_row = await db_pool.fetchrow(
-            """
-            SELECT qualified_score FROM trade_alert_qualifications WHERE id = $1
-        """,
-            trade["trade_alert_qualification_id"],
-        )
-        if confidence_row:
-            confidence_text = f"Confidence {confidence_row['qualified_score']}. "
+    qualified_score = trade.get("qualified_score")
+    if qualified_score is not None:
+        confidence_text = f"Confidence {qualified_score}. "
 
     ticker = trade.get("ticker", "futures")
     direction = trade.get("direction", "")

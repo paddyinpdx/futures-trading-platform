@@ -8,7 +8,7 @@ All price lookups are async since they hit the DB (updated every 5s by polling).
 from abc import ABC, abstractmethod
 from typing import Optional
 
-from utils.ticker import normalize_ticker
+from repositories.prices import PriceRepository
 
 
 class PriceProvider(ABC):
@@ -44,28 +44,11 @@ class DbPriceProvider(PriceProvider):
             db_pool: asyncpg connection pool
         """
         self._db_pool = db_pool
+        self._price_repo = PriceRepository(db_pool) if db_pool else None
 
     async def get_price(self, ticker: str) -> Optional[float]:
-        """Get current price from database."""
-        if not self._db_pool:
+        """Get current price from database via repository."""
+        if not self._price_repo:
             return None
 
-        # Normalize ticker (handle variations like MES1 vs MES1!)
-        ticker = normalize_ticker(ticker)
-
-        try:
-            row = await self._db_pool.fetchrow(
-                """
-                SELECT price FROM prices
-                WHERE ticker = $1
-                ORDER BY created_at DESC
-                LIMIT 1
-                """,
-                ticker,
-            )
-            if row and row["price"] is not None:
-                return float(row["price"])
-        except Exception:
-            pass
-
-        return None
+        return await self._price_repo.get_ticker_price(ticker)

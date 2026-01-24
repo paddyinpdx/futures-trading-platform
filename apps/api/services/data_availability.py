@@ -24,6 +24,8 @@ from typing import Callable
 import pytz
 
 from repositories.alerts import AlertRepository
+from repositories.levels import LevelRepository
+from repositories.zones import ZoneRepository
 from schemas.trading_profiles import ProfileSettings
 from services.historical_prices import get_historical_prices
 from utils.logger import log_debug, log_info, log_warning
@@ -433,37 +435,13 @@ async def _get_first_alert_times(
         Dict mapping dates to the time (PT) of the first alert on that day.
         Days with no alerts are not included in the dict.
     """
-
     if not usable_alert_pairs:
         return {}
 
-    # Build WHERE clause for usable pairs
-    pair_conditions = " OR ".join(
-        f"(source = '{source}' AND ticker = '{ticker}')" for source, ticker in usable_alert_pairs
+    alert_repo = AlertRepository(db_pool)
+    return await alert_repo.get_first_alert_time_per_day(
+        start_date, end_date, list(usable_alert_pairs)
     )
-
-    query = f"""
-        SELECT
-            DATE(created_at AT TIME ZONE 'America/Los_Angeles') as alert_date,
-            MIN(created_at AT TIME ZONE 'America/Los_Angeles') as first_alert_time
-        FROM trade_alerts
-        WHERE DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $1
-          AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $2
-          AND ({pair_conditions})
-        GROUP BY DATE(created_at AT TIME ZONE 'America/Los_Angeles')
-    """
-
-    rows = await db_pool.fetch(query, start_date, end_date)
-
-    result = {}
-    for row in rows:
-        alert_date = row["alert_date"]
-        first_alert_dt = row["first_alert_time"]
-        if first_alert_dt:
-            # Extract just the time component
-            result[alert_date] = first_alert_dt.time()
-
-    return result
 
 
 async def _fetch_and_backfill_prices_for_range(
@@ -557,31 +535,12 @@ async def _check_level_availability(
     end_date: date,
 ) -> AvailabilityResult:
     """Check if a specific level exists for the date range."""
-    # Query for level data in the date range
-    count = await db_pool.fetchval(
-        """
-        SELECT COUNT(DISTINCT DATE(created_at AT TIME ZONE 'America/Los_Angeles'))
-        FROM levels
-        WHERE ticker = $1
-          AND name = $2
-          AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $3
-          AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $4
-        """,
-        ticker,
-        level_name,
-        start_date,
-        end_date,
-    )
+    # Query for level data in the date range via repository
+    level_repo = LevelRepository(db_pool)
+    count = await level_repo.count_days_with_level(ticker, level_name, start_date, end_date)
 
     # Count expected trading days (simple - excludes weekends)
-    from datetime import timedelta
-
-    expected_days = 0
-    current = start_date
-    while current <= end_date:
-        if current.weekday() < 5:
-            expected_days += 1
-        current = current + timedelta(days=1)
+    expected_days = _count_trading_days(start_date, end_date)
 
     if count == 0:
         status = AvailabilityStatus.MISSING
@@ -613,19 +572,8 @@ async def _check_zone_availability(
     end_date: date,
 ) -> AvailabilityResult:
     """Check if zones exist for the date range."""
-    count = await db_pool.fetchval(
-        """
-        SELECT COUNT(*)
-        FROM zones
-        WHERE ticker = $1
-          AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $2
-          AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $3
-          AND invalidated_at IS NULL
-        """,
-        ticker,
-        start_date,
-        end_date,
-    )
+    zone_repo = ZoneRepository(db_pool)
+    count = await zone_repo.count_active_zones(ticker, start_date, end_date)
 
     # Zones don't have a strict "expected" count, so we just check if any exist
     if count == 0:
@@ -718,20 +666,10 @@ async def _check_trade_alerts_availability(
         usable_pairs: Set of (source, ticker) pairs that are usable. If None,
             falls back to simple ticker matching.
     """
+    alert_repo = AlertRepository(db_pool)
+
     # Get all trade alerts in the date range, grouped by ticker and source
-    all_alerts = await db_pool.fetch(
-        """
-        SELECT ticker, source, COUNT(*) as count
-        FROM trade_alerts
-        WHERE DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $1
-          AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $2
-          AND direction IS NOT NULL
-        GROUP BY ticker, source
-        ORDER BY ticker, source
-        """,
-        start_date,
-        end_date,
-    )
+    all_alerts = await alert_repo.get_trade_alerts_grouped(start_date, end_date)
 
     # Count usable alerts based on profile config
     if usable_pairs:
@@ -745,38 +683,12 @@ async def _check_trade_alerts_availability(
 
     # Count days with at least one usable alert (for coverage calculation)
     if usable_pairs:
-        # Build WHERE clause for usable pairs
-        pair_conditions = " OR ".join(
-            f"(source = '{src}' AND ticker = '{tkr}')" for src, tkr in usable_pairs
+        days_with_alerts = await alert_repo.count_days_with_usable_alerts(
+            start_date, end_date, usable_pairs
         )
-        if pair_conditions:
-            days_with_alerts = await db_pool.fetchval(
-                f"""
-                SELECT COUNT(DISTINCT DATE(created_at AT TIME ZONE 'America/Los_Angeles'))
-                FROM trade_alerts
-                WHERE DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $1
-                  AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $2
-                  AND direction IS NOT NULL
-                  AND ({pair_conditions})
-                """,
-                start_date,
-                end_date,
-            )
-        else:
-            days_with_alerts = 0
     else:
-        days_with_alerts = await db_pool.fetchval(
-            """
-            SELECT COUNT(DISTINCT DATE(created_at AT TIME ZONE 'America/Los_Angeles'))
-            FROM trade_alerts
-            WHERE ticker = $1
-              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $2
-              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $3
-              AND direction IS NOT NULL
-            """,
-            ticker,
-            start_date,
-            end_date,
+        days_with_alerts = await alert_repo.count_days_with_alerts(
+            ticker, None, start_date, end_date
         )
 
     # Build details breakdown: each ticker+source with usability indicator

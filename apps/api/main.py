@@ -40,7 +40,7 @@ from utils.config import load_config
 from utils.exceptions import KeryxError
 from utils.logger import log_debug, log_error, log_info, log_warning
 from utils.notify import notify
-from utils.price_cache import create_spx_price_cache, load_spx_price_from_db
+from utils.price_cache import create_spx_price_cache, update_spx_price_cache
 from utils.price_provider import DbPriceProvider
 from utils.speech import DEFAULT_VOICE, ICON_INFO, process_and_broadcast_alert
 
@@ -426,7 +426,13 @@ async def startup_event():
 
     # Load SPX reference price from database (must complete before accepting requests)
     await get_db_pool()
-    await load_spx_price_from_db(db_pool, spx_price_cache)
+    from datetime import datetime
+    from repositories.prices import PriceRepository
+
+    price_repo = PriceRepository(db_pool)
+    today = datetime.now().date()
+    spx_ref_price = await price_repo.get_reference_price_for_date("SPX", "TV-CAG", today)
+    update_spx_price_cache(spx_price_cache, spx_ref_price)
 
     # Initialize event bus and register subscribers
     from events import init_event_bus

@@ -322,15 +322,14 @@ class TradeTriggeredSubscriber:
         if event.time_context is not None:
             return
 
-        db_pool = self.get_db_pool() if self.get_db_pool else None
         kokoro_tts = self.get_kokoro_tts() if self.get_kokoro_tts else None
 
         try:
             if not should_suppress_broadcast():
                 await send_to_frontend("TradeTriggeredEvent", serialize_for_json(event.trade))
 
-            if kokoro_tts and db_pool:
-                msg = await format_trade_open_for_tts(event.trade, db_pool)
+            if kokoro_tts:
+                msg = format_trade_open_for_tts(event.trade)
                 voice = select_voice(msg)
                 asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, "⚡"))
                 log_info(f"TTS: Pending order triggered - {msg}", "⚡")
@@ -368,7 +367,6 @@ class TradeOpenedSubscriber:
         if event.time_context is not None:
             return
 
-        db_pool = self.get_db_pool() if self.get_db_pool else None
         kokoro_tts = self.get_kokoro_tts() if self.get_kokoro_tts else None
 
         try:
@@ -376,8 +374,8 @@ class TradeOpenedSubscriber:
                 await send_to_frontend("TradeOpenedEvent", serialize_for_json(event.trade))
                 await broadcast_positions_snapshot(self.get_db_pool, self.get_trading_engine)
 
-            if kokoro_tts and db_pool:
-                msg = await format_trade_open_for_tts(event.trade, db_pool)
+            if kokoro_tts:
+                msg = format_trade_open_for_tts(event.trade)
                 voice = select_voice(msg)
                 asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, "🎯"))
                 log_info(f"TTS: Trade opened - {msg}", "🎯")

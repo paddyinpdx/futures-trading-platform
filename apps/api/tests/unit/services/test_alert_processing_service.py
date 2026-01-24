@@ -126,7 +126,39 @@ def time_context():
 
 
 @pytest.fixture
-def service_with_mocks(mock_db_pool, mock_alert_repo, mock_trade_repo, mock_qualifier):
+def mock_level_repo():
+    """Mock LevelRepository."""
+    repo = MagicMock()
+    repo.get_levels_as_dict = AsyncMock(return_value={})
+    return repo
+
+
+@pytest.fixture
+def mock_zone_repo():
+    """Mock ZoneRepository."""
+    repo = MagicMock()
+    repo.get_current_zones = AsyncMock(return_value=[])
+    return repo
+
+
+@pytest.fixture
+def mock_conditions_repo():
+    """Mock ConditionsRepository."""
+    repo = MagicMock()
+    repo.get_latest = AsyncMock(return_value={})
+    return repo
+
+
+@pytest.fixture
+def service_with_mocks(
+    mock_db_pool,
+    mock_alert_repo,
+    mock_trade_repo,
+    mock_qualifier,
+    mock_level_repo,
+    mock_zone_repo,
+    mock_conditions_repo,
+):
     """Create service with mocked dependencies."""
 
     def _create(system_config, qualification_config=None):
@@ -140,6 +172,18 @@ def service_with_mocks(mock_db_pool, mock_alert_repo, mock_trade_repo, mock_qual
                 return_value=mock_trade_repo,
             ),
             patch(
+                "services.alert_processing.LevelRepository",
+                return_value=mock_level_repo,
+            ),
+            patch(
+                "services.alert_processing.ZoneRepository",
+                return_value=mock_zone_repo,
+            ),
+            patch(
+                "services.alert_processing.ConditionsRepository",
+                return_value=mock_conditions_repo,
+            ),
+            patch(
                 "services.alert_processing.TradeAlertQualifier",
                 return_value=mock_qualifier,
             ),
@@ -151,6 +195,9 @@ def service_with_mocks(mock_db_pool, mock_alert_repo, mock_trade_repo, mock_qual
         # Inject mocked repos and qualifier after construction
         service.alert_repo = mock_alert_repo
         service.trade_repo = mock_trade_repo
+        service.level_repo = mock_level_repo
+        service.zone_repo = mock_zone_repo
+        service.conditions_repo = mock_conditions_repo
         service.qualifier = mock_qualifier
         return service
 
@@ -165,21 +212,28 @@ def create_patches(market_hours=True, max_open_trades=3):
     mock_management.max_open_trades = max_open_trades
     mock_profile_service.get_management_settings = AsyncMock(return_value=mock_management)
 
+    # Mock repository classes - these are instantiated by the service
+    mock_level_repo = MagicMock()
+    mock_level_repo.get_levels_as_dict = AsyncMock(return_value={})
+
+    mock_zone_repo = MagicMock()
+    mock_zone_repo.get_current_zones = AsyncMock(return_value=[])
+
+    mock_conditions_repo = MagicMock()
+    mock_conditions_repo.get_latest = AsyncMock(return_value={})
+
     return [
         patch(
-            "services.alert_processing.get_latest_levels_async",
-            new_callable=AsyncMock,
-            return_value={},
+            "services.alert_processing.LevelRepository",
+            return_value=mock_level_repo,
         ),
         patch(
-            "services.alert_processing.get_active_fvg_zones",
-            new_callable=AsyncMock,
-            return_value=[],
+            "services.alert_processing.ZoneRepository",
+            return_value=mock_zone_repo,
         ),
         patch(
-            "services.alert_processing.get_latest_market_conditions",
-            new_callable=AsyncMock,
-            return_value={},
+            "services.alert_processing.ConditionsRepository",
+            return_value=mock_conditions_repo,
         ),
         patch(
             "services.alert_processing.is_market_hours_for_ticker",

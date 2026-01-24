@@ -93,11 +93,9 @@ class AlertQualifierSubscriber:
             (e.g., backtester). Event bus ignores return value.
         """
         from repositories.alerts import AlertRepository
-        from services.trading._qualification import (
-            get_active_fvg_zones,
-            get_latest_levels_async,
-            get_latest_market_conditions,
-        )
+        from repositories.conditions import ConditionsRepository
+        from repositories.levels import LevelRepository
+        from repositories.zones import ZoneRepository
 
         db_pool = self.get_db_pool()
         if not db_pool:
@@ -266,10 +264,14 @@ class AlertQualifierSubscriber:
                 fvg_zones = event.time_context.get_active_zones(ticker)
                 market_conditions = event.time_context.get_market_conditions(ticker)
             else:
-                # Live mode - query database
-                levels = await get_latest_levels_async(db_pool, ticker)
-                fvg_zones = await get_active_fvg_zones(db_pool, ticker)
-                market_conditions = await get_latest_market_conditions(db_pool, ticker)
+                # Live mode - query database via repositories
+                level_repo = LevelRepository(db_pool)
+                zone_repo = ZoneRepository(db_pool)
+                conditions_repo = ConditionsRepository(db_pool)
+                levels = await level_repo.get_levels_as_dict(ticker)
+                zones = await zone_repo.get_current_zones(ticker)
+                fvg_zones = [dict(z) for z in zones]
+                market_conditions = await conditions_repo.get_latest(ticker)
 
             # Create fresh qualifier with current settings (no caching)
             qualifier = self._create_qualifier(settings, profile_config_service.system_config)

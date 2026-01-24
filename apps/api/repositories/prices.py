@@ -4,8 +4,8 @@ Price Repository
 Handles all database operations for underlying prices.
 """
 
-from datetime import datetime
-from typing import Optional
+from datetime import date, datetime
+from typing import Any, Optional
 
 from .base import BaseRepository
 
@@ -153,3 +153,149 @@ class PriceRepository(BaseRepository):
 
             log_error(f"Failed to insert price into DB: {ticker} @ {price} - {e}")
             return False
+
+    async def get_recent_price(self, ticker: str, max_age_seconds: int = 60) -> Optional[dict]:
+        """
+        Get most recent price within time window.
+
+        Args:
+            ticker: Ticker symbol
+            max_age_seconds: Maximum age in seconds (default 60)
+
+        Returns:
+            Price dict with price and created_at, or None if none within window
+        """
+        ticker = self.normalize_ticker(ticker)
+
+        row = await self.fetchrow(
+            f"""
+            SELECT price, created_at
+            FROM prices
+            WHERE ticker = $1
+              AND created_at > NOW() - INTERVAL '{max_age_seconds} seconds'
+            ORDER BY created_at DESC
+            LIMIT 1
+            """,
+            ticker,
+        )
+
+        if row:
+            return {"price": float(row["price"]), "created_at": row["created_at"]}
+        return None
+
+    async def get_prices_for_date(
+        self, ticker: str, target_date: date, timezone: str = "America/Los_Angeles"
+    ) -> list[dict[str, Any]]:
+        """
+        Get all prices for a specific date.
+
+        Used for backtesting to load historical price data.
+
+        Args:
+            ticker: Ticker symbol
+            target_date: Date to fetch prices for
+            timezone: Timezone for date comparison
+
+        Returns:
+            List of price dicts with timestamp and price
+        """
+        ticker = self.normalize_ticker(ticker)
+
+        rows = await self.fetch(
+            """
+            SELECT price, created_at as timestamp
+            FROM prices
+            WHERE ticker = $1
+              AND DATE(created_at AT TIME ZONE $2) = $3
+              AND source IN ('SCHWAB', 'THETADATA')
+            ORDER BY created_at
+            """,
+            ticker,
+            timezone,
+            target_date,
+        )
+
+        return [{"timestamp": row["timestamp"], "price": float(row["price"])} for row in rows]
+
+    async def insert_bulk_prices(
+        self,
+        ticker: str,
+        prices: list[dict[str, Any]],
+        source: str = "THETADATA",
+    ) -> int:
+        """
+        Batch insert prices with ON CONFLICT handling.
+
+        Args:
+            ticker: Ticker symbol
+            prices: List of dicts with timestamp and price
+            source: Price source identifier
+
+        Returns:
+            Count of prices inserted (approximate)
+        """
+        ticker = self.normalize_ticker(ticker)
+
+        if not prices:
+            return 0
+
+        inserted = 0
+        for price_data in prices:
+            try:
+                result = await self.execute(
+                    """
+                    INSERT INTO prices (ticker, price, created_at, source)
+                    VALUES ($1, $2, $3, $4)
+                    ON CONFLICT (ticker, created_at, source) DO NOTHING
+                    """,
+                    ticker,
+                    price_data["price"],
+                    price_data["timestamp"],
+                    source,
+                )
+                if result == "INSERT 0 1":
+                    inserted += 1
+            except Exception:
+                pass
+
+        return inserted
+
+    async def get_reference_price_for_date(
+        self, ticker: str, source: str, target_date: date
+    ) -> Optional[dict]:
+        """
+        Get reference price (e.g., previous close) for a specific date.
+
+        Used for gap calculations and other reference-based logic.
+
+        Args:
+            ticker: Ticker symbol
+            source: Price source (e.g., "TV-CAG" for TradingView prev close)
+            target_date: Date to check for reference price
+
+        Returns:
+            Dict with price, created_at, source, or None if not found
+        """
+        ticker = self.normalize_ticker(ticker)
+
+        row = await self.fetchrow(
+            """
+            SELECT price, created_at, source
+            FROM prices
+            WHERE ticker = $1 AND source = $2
+                AND DATE(created_at) = $3
+            ORDER BY created_at DESC
+            LIMIT 1
+            """,
+            ticker,
+            source,
+            target_date,
+        )
+
+        if row:
+            return {
+                "price": float(row["price"]),
+                "created_at": row["created_at"],
+                "source": row["source"],
+            }
+        return None

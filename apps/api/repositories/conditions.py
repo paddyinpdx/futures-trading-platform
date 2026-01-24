@@ -114,3 +114,127 @@ class ConditionsRepository(BaseRepository):
             LIMIT $2
         """
         return await self.fetch(query, ticker, limit)
+
+    async def get_at_time(
+        self,
+        ticker: str,
+        as_of_time: datetime,
+        max_age_minutes: int = 10,
+    ) -> Optional[dict]:
+        """
+        Get market conditions at a specific timestamp with freshness check.
+
+        For SPX (which has no volume data), falls back to MES1 conditions
+        if SPX conditions are stale or missing.
+
+        Args:
+            ticker: Ticker symbol
+            as_of_time: Get conditions as of this time
+            max_age_minutes: Maximum age of conditions to consider fresh
+
+        Returns:
+            Condition dict with all fields, or None if no fresh conditions
+        """
+        from datetime import timedelta
+
+        staleness_cutoff = as_of_time - timedelta(minutes=max_age_minutes)
+
+        # SPX has no volume, so fall back to MES1 (ES futures proxy)
+        tickers_to_check = [ticker]
+        if ticker == "SPX":
+            tickers_to_check = ["SPX", "MES1"]
+
+        for check_ticker in tickers_to_check:
+            normalized = self.normalize_ticker(check_ticker)
+
+            row = await self.fetchrow(
+                """
+                SELECT
+                    opinion_score,
+                    overextension,
+                    momentum_state,
+                    volatility_percentile,
+                    price_deviation,
+                    volume_surge,
+                    price_structure,
+                    time_multiplier,
+                    session_progress,
+                    created_at
+                FROM conditions
+                WHERE ticker = $1 AND created_at <= $2 AND created_at >= $3
+                ORDER BY created_at DESC
+                LIMIT 1
+                """,
+                normalized,
+                as_of_time,
+                staleness_cutoff,
+            )
+
+            if row:
+                result = dict(row)
+                result["ticker"] = check_ticker
+                return result
+
+        return None
+
+    async def get_latest(
+        self,
+        ticker: str,
+        max_age_minutes: int = 10,
+    ) -> Optional[dict]:
+        """
+        Get the most recent market conditions for a ticker.
+
+        For SPX (which has no volume data), falls back to MES1 conditions
+        if SPX conditions are stale or missing.
+
+        Args:
+            ticker: Ticker symbol
+            max_age_minutes: Maximum age of conditions to consider fresh
+
+        Returns:
+            Condition dict with all fields, or None if no fresh conditions
+        """
+        from datetime import timedelta
+
+        import pytz
+
+        now = datetime.now(pytz.UTC)
+        staleness_cutoff = now - timedelta(minutes=max_age_minutes)
+
+        # SPX has no volume, so fall back to MES1 (ES futures proxy)
+        tickers_to_check = [ticker]
+        if ticker == "SPX":
+            tickers_to_check = ["SPX", "MES1"]
+
+        for check_ticker in tickers_to_check:
+            normalized = self.normalize_ticker(check_ticker)
+
+            row = await self.fetchrow(
+                """
+                SELECT
+                    opinion_score,
+                    overextension,
+                    momentum_state,
+                    volatility_percentile,
+                    price_deviation,
+                    volume_surge,
+                    price_structure,
+                    time_multiplier,
+                    session_progress,
+                    created_at
+                FROM conditions
+                WHERE ticker = $1 AND created_at >= $2
+                ORDER BY created_at DESC
+                LIMIT 1
+                """,
+                normalized,
+                staleness_cutoff,
+            )
+
+            if row:
+                result = dict(row)
+                result["ticker"] = check_ticker
+                return result
+
+        return None

@@ -32,12 +32,12 @@ TimeContext = TimeContext
 from services.trading._qualification import (
     TradeAlertQualifier,
     TradeAlertQualificationResult,
-    get_active_fvg_zones,
-    get_latest_levels_async,
-    get_latest_market_conditions,
 )
 from repositories.alerts import AlertRepository
+from repositories.conditions import ConditionsRepository
+from repositories.levels import LevelRepository
 from repositories.trades import TradeRepository
+from repositories.zones import ZoneRepository
 from services.profile_config import get_profile_config_service
 from utils.instruments import is_market_hours_for_ticker
 from utils.logger import log_debug, log_info
@@ -116,6 +116,9 @@ class TradeAlertProcessingService:
         # Initialize repositories
         self.alert_repo = AlertRepository(db_pool)
         self.trade_repo = TradeRepository(db_pool)
+        self.level_repo = LevelRepository(db_pool)
+        self.zone_repo = ZoneRepository(db_pool)
+        self.conditions_repo = ConditionsRepository(db_pool)
 
         # Price provider for alert qualification
         self.price_provider = price_provider
@@ -444,10 +447,11 @@ class TradeAlertProcessingService:
             fvg_zones = time_context.get_active_zones(ticker)
             market_conditions = time_context.get_market_conditions(ticker)
         else:
-            # Live mode - query database
-            levels = await get_latest_levels_async(self.db, ticker)
-            fvg_zones = await get_active_fvg_zones(self.db, ticker)
-            market_conditions = await get_latest_market_conditions(self.db, ticker)
+            # Live mode - query database via repositories
+            levels = await self.level_repo.get_levels_as_dict(ticker)
+            zones = await self.zone_repo.get_current_zones(ticker)
+            fvg_zones = [dict(z) for z in zones]
+            market_conditions = await self.conditions_repo.get_latest(ticker)
 
         # Create price lookup function
         get_price_func = None

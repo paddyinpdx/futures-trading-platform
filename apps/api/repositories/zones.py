@@ -169,3 +169,62 @@ class ZoneRepository(BaseRepository):
             "UPDATE zones SET invalidated_at = NOW() WHERE id = $1", zone_id
         )
         return result == "UPDATE 1"
+
+    async def get_zones_at_time(self, ticker: str, as_of_time: datetime) -> list[dict]:
+        """
+        Get active zones at a specific timestamp.
+
+        Returns zones that existed and were not yet invalidated at that time.
+        Used for backtesting to see zone state at a point in time.
+
+        Args:
+            ticker: Ticker symbol
+            as_of_time: Get zones as of this time
+
+        Returns:
+            List of zone dicts with name, top, bottom, created_at
+        """
+        ticker = self.normalize_ticker(ticker)
+
+        rows = await self.fetch(
+            """
+            SELECT name, top_price as top, bottom_price as bottom, created_at
+            FROM zones
+            WHERE ticker = $1
+              AND created_at <= $2
+              AND (invalidated_at IS NULL OR invalidated_at > $2)
+            ORDER BY created_at DESC
+            """,
+            ticker,
+            as_of_time,
+        )
+        return [dict(row) for row in rows]
+
+    async def count_active_zones(self, ticker: str, start_date: date, end_date: date) -> int:
+        """
+        Count active (unfilled) zones in date range.
+
+        Args:
+            ticker: Ticker symbol
+            start_date: Start of date range
+            end_date: End of date range
+
+        Returns:
+            Number of active zones
+        """
+        ticker = self.normalize_ticker(ticker)
+
+        count = await self.fetchval(
+            """
+            SELECT COUNT(*)
+            FROM zones
+            WHERE ticker = $1
+              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $2
+              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $3
+              AND invalidated_at IS NULL
+            """,
+            ticker,
+            start_date,
+            end_date,
+        )
+        return count or 0
