@@ -6,6 +6,7 @@ import { GlobalDatePicker } from '@/components/ui/GlobalDatePicker'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useAlertsStore } from '@/stores/useAlertsStore'
+import { useErrorStore } from '@/stores/useErrorStore'
 import { api } from '@/api/client'
 import { Dashboard } from './Dashboard'
 import { Alerts } from './Alerts'
@@ -15,6 +16,7 @@ import { Gaps } from './Gaps'
 import { Conditions } from './Conditions'
 import { Backtest } from './Backtest'
 import { TradingProfiles } from './TradingProfiles'
+import { Errors } from './Errors'
 import { ManualTradeDialog } from '@/components/trading/ManualTradeDialog'
 
 // Format date for tab titles
@@ -34,6 +36,7 @@ export function MainView() {
   const { activeTab, setActiveTab, activeProfileName, hasRestrictions, setActiveProfile, globalDate, isHistoricalMode, fetchMarketStatus, isMarketOpen } = useSystemStore()
   const { summary } = usePositionsStore()
   const { getTodayAlertsCount } = useAlertsStore()
+  const { unreadCount: errorUnreadCount } = useErrorStore()
   const [showManualTrade, setShowManualTrade] = useState(false)
   const [editingOrder, setEditingOrder] = useState<any>(null)
 
@@ -164,7 +167,7 @@ export function MainView() {
             </div>
           </div>
 
-          {/* Backtester tab - standalone */}
+          {/* Backtester and Errors tabs - standalone */}
           <Tabs className="w-auto mt-[9px]">
             <TabsList>
               <TabsTrigger
@@ -173,6 +176,18 @@ export function MainView() {
                 className="bg-black text-green-600 hover:bg-gray-900 hover:text-green-500"
               >
                 Backtester
+              </TabsTrigger>
+              <TabsTrigger
+                active={activeTab === 'errors'}
+                onClick={() => setActiveTab('errors')}
+                className="ml-[5px] bg-black text-red-600 hover:bg-gray-900 hover:text-red-500"
+              >
+                Errors
+                {errorUnreadCount > 0 && (
+                  <Badge className="ml-2 bg-red-600 text-white hover:bg-red-700">
+                    {errorUnreadCount}
+                  </Badge>
+                )}
               </TabsTrigger>
             </TabsList>
           </Tabs>
@@ -201,6 +216,7 @@ export function MainView() {
       {activeTab === 'conditions' && <Conditions />}
       {activeTab === 'backtest' && <Backtest />}
       {activeTab === 'profiles' && <TradingProfiles />}
+      {activeTab === 'errors' && <Errors />}
 
       <ManualTradeDialog
         open={showManualTrade}

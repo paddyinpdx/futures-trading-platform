@@ -283,10 +283,16 @@ export interface ProfileConfigChangedEventData {
 // Error Events
 // =============================================================================
 
+export type ErrorSeverity = 'critical' | 'error' | 'warning'
+
 export interface ErrorRaisedEventData {
   message: string
   timestamp: string
   context?: string
+  severity?: ErrorSeverity
+  error_code?: string
+  details?: Record<string, unknown>
+  traceback?: string
 }
 
 // =============================================================================

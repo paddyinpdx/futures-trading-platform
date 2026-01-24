@@ -4,7 +4,6 @@ import { ConnectionStatus } from '@/components/common/ConnectionStatus'
 import { AudioPlayer } from '@/components/common/AudioPlayer'
 import { AnnouncementDisplay } from '@/components/common/AnnouncementDisplay'
 import { SettingsModal } from '@/components/common/SettingsModal'
-import { ErrorIndicator } from '@/components/common/ErrorIndicator'
 import { PnLDisplay } from '@/components/trading/PnLDisplay'
 import { TickerDisplay } from '@/components/layout/TickerDisplay'
 import { usePositionsStore } from '@/stores/usePositionsStore'
@@ -91,7 +90,6 @@ export function Header() {
           <AnnouncementDisplay />
         </div>
         <div className="ml-auto flex items-center space-x-6">
-          <ErrorIndicator />
           <div className="flex items-center space-x-6">
             {(summary || displayPnL !== undefined) && (
               <div className="flex flex-col items-end">

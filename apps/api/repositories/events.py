@@ -120,3 +120,58 @@ class EventRepository:
                 )
 
             return [dict(row) for row in rows]
+
+    async def get_errors(
+        self,
+        limit: int = 50,
+        severity: Optional[str] = None,
+        context: Optional[str] = None,
+    ) -> list[dict]:
+        """
+        Get recent error events with filtering options.
+
+        Args:
+            limit: Maximum number of errors to return
+            severity: Filter by severity ("critical", "error", "warning")
+            context: Filter by context (e.g., "trade_monitoring")
+
+        Returns:
+            List of error event records with parsed payload
+        """
+        async with self.db_pool.acquire() as conn:
+            # Build query with optional filters
+            query = """
+                SELECT id, event_type, payload, created_at
+                FROM events
+                WHERE event_type = 'ErrorRaisedEvent'
+            """
+            params = []
+            param_count = 0
+
+            if severity:
+                param_count += 1
+                query += f" AND payload->>'severity' = ${param_count}"
+                params.append(severity)
+
+            if context:
+                param_count += 1
+                query += f" AND payload->>'context' = ${param_count}"
+                params.append(context)
+
+            param_count += 1
+            query += f" ORDER BY created_at DESC LIMIT ${param_count}"
+            params.append(limit)
+
+            rows = await conn.fetch(query, *params)
+
+            # Parse payload and flatten for easier consumption
+            results = []
+            for row in rows:
+                record = dict(row)
+                payload = record.pop("payload", {})
+                if isinstance(payload, str):
+                    payload = json.loads(payload)
+                record.update(payload)
+                results.append(record)
+
+            return results

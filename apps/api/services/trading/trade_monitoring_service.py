@@ -25,7 +25,12 @@ import pytz
 
 from context import TimeContext
 from repositories import Repositories
-from schemas.trading_profiles import ExitSettings
+from schemas.trading_profiles import (
+    BreakevenSettings,
+    EMAExitSettings,
+    ExitSettings,
+    TrailingSettings,
+)
 from services.trade_logger import TradeLogger
 from utils.logger import log_debug, log_error, log_info
 
@@ -37,12 +42,12 @@ from ._exit_rules import (
     check_take_profit,
     check_trailing_stop,
 )
-from schemas.trading_profiles import BreakevenSettings, EMAExitSettings, TrailingSettings
 
 # Type checking imports
 if TYPE_CHECKING:
     import asyncpg
     from schemas.system_config import SystemConfig
+    from services.error_service import ErrorService
 
 
 # =============================================================================
@@ -93,6 +98,7 @@ class TradeMonitoringService:
         self,
         db_pool: "asyncpg.Pool",
         system_config: "SystemConfig",
+        error_service: Optional["ErrorService"] = None,
     ):
         """
         Initialize trade monitoring service.
@@ -100,10 +106,12 @@ class TradeMonitoringService:
         Args:
             db_pool: Database connection pool
             system_config: Typed system configuration (timezone, market hours)
+            error_service: Optional ErrorService for centralized error reporting
         """
         self.db = db_pool
         self.system_config = system_config
         self.tz = pytz.timezone(system_config.timezone)
+        self.error_service = error_service
 
         # Initialize repositories
         self.repos = Repositories(db_pool)
@@ -225,7 +233,18 @@ class TradeMonitoringService:
                 try:
                     exit_settings = ExitSettings(**exit_settings_dict)
                 except Exception as e:
-                    log_error(f"Failed to parse exit_settings for trade {trade['id']}: {e}")
+                    if self.error_service:
+                        from services.error_service import ErrorSeverity
+
+                        await self.error_service.report_error(
+                            exception=e,
+                            context="trade_monitoring",
+                            severity=ErrorSeverity.ERROR,
+                            error_code="EXIT_SETTINGS_PARSE_FAILED",
+                            details={"trade_id": str(trade["id"]), "ticker": ticker},
+                        )
+                    else:
+                        log_error(f"Failed to parse exit_settings for trade {trade['id']}: {e}")
                     exit_settings = None
 
                 if exit_settings:
@@ -329,7 +348,35 @@ class TradeMonitoringService:
                                     trigger_value=trigger_value,
                                 )
                         except Exception as e:
-                            log_error(f"Failed to check breakeven: {e}")
+                            if self.error_service:
+                                from services.error_service import ErrorSeverity
+
+                                await self.error_service.report_error(
+                                    exception=e,
+                                    context="trade_monitoring",
+                                    severity=ErrorSeverity.CRITICAL,
+                                    error_code="BREAKEVEN_CHECK_FAILED",
+                                    details={"trade_id": str(trade["id"]), "ticker": ticker},
+                                )
+                            else:
+                                log_error(f"Failed to check breakeven: {e}")
+
+                            # PROTECTIVE EXIT: If breakeven was already triggered, exit protectively
+                            if breakeven_triggered:
+                                from utils.logger import log_warning
+
+                                log_warning(
+                                    f"Protective exit for trade {trade['id']} due to breakeven check failure"
+                                )
+                                result.exits.append(
+                                    TradeExitDecision(
+                                        trade_id=trade["id"],
+                                        trade=dict(trade),
+                                        reason="protection_degraded",
+                                        exit_underlying=Decimal(str(current_price)),
+                                    )
+                                )
+                                continue
 
                     # Check trailing stop (new)
                     if exit_settings.trailing:
@@ -380,7 +427,41 @@ class TradeMonitoringService:
                                 )
                                 continue
                         except Exception as e:
-                            log_error(f"Failed to check trailing: {e}")
+                            if self.error_service:
+                                from services.error_service import ErrorSeverity
+
+                                await self.error_service.report_error(
+                                    exception=e,
+                                    context="trade_monitoring",
+                                    severity=ErrorSeverity.CRITICAL,
+                                    error_code="TRAILING_STOP_CHECK_FAILED",
+                                    details={"trade_id": str(trade["id"]), "ticker": ticker},
+                                )
+                            else:
+                                log_error(f"Failed to check trailing: {e}")
+
+                            # PROTECTIVE EXIT: If trailing was already activated, exit protectively
+                            # Check if peak_pnl reached trigger (meaning trailing was activated)
+                            trailing_was_activated = (
+                                exit_settings.trailing
+                                and exit_settings.trailing.enabled
+                                and peak_pnl >= exit_settings.trailing.trigger_pct
+                            )
+                            if trailing_was_activated:
+                                from utils.logger import log_warning
+
+                                log_warning(
+                                    f"Protective exit for trade {trade['id']} due to trailing stop check failure"
+                                )
+                                result.exits.append(
+                                    TradeExitDecision(
+                                        trade_id=trade["id"],
+                                        trade=dict(trade),
+                                        reason="protection_degraded",
+                                        exit_underlying=Decimal(str(current_price)),
+                                    )
+                                )
+                                continue
 
                     # Check EMA exit with reclaim window support
                     if exit_settings.ema_exit:
@@ -493,7 +574,34 @@ class TradeMonitoringService:
                                 )
                                 continue
                         except Exception as e:
-                            log_error(f"Failed to check EMA exit: {e}")
+                            if self.error_service:
+                                from services.error_service import ErrorSeverity
+
+                                await self.error_service.report_error(
+                                    exception=e,
+                                    context="trade_monitoring",
+                                    severity=ErrorSeverity.CRITICAL,
+                                    error_code="EMA_CHECK_FAILED",
+                                    details={"trade_id": str(trade["id"]), "ticker": ticker},
+                                )
+                            else:
+                                log_error(f"Failed to check EMA exit: {e}")
+
+                            # PROTECTIVE EXIT: EMA is critical protection - exit if check fails
+                            from utils.logger import log_warning
+
+                            log_warning(
+                                f"Protective exit for trade {trade['id']} due to EMA check failure"
+                            )
+                            result.exits.append(
+                                TradeExitDecision(
+                                    trade_id=trade["id"],
+                                    trade=dict(trade),
+                                    reason="protection_degraded",
+                                    exit_underlying=Decimal(str(current_price)),
+                                )
+                            )
+                            continue
 
                     # Check breakeven EXIT (after EMA check, so EMA exit has priority)
                     # This only fires if:

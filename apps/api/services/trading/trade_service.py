@@ -102,6 +102,7 @@ class TradeService:
         schwab_clients: dict = None,
         price_provider: PriceProvider = None,
         qualification_config: dict = None,
+        error_service=None,
     ):
         """
         Initialize trade service.
@@ -112,7 +113,9 @@ class TradeService:
             schwab_clients: Dict of account_name -> SchwabClient (for live trading)
             price_provider: Provider for cached underlying prices
             qualification_config: Trade alert qualification rules (from profile)
+            error_service: Optional ErrorService for centralized error reporting
         """
+        self.error_service = error_service
         self.db = db_pool
         self.system_config = system_config
         self.tz = pytz.timezone(system_config.timezone)
@@ -150,7 +153,7 @@ class TradeService:
         )
 
         # Initialize trade monitoring service (exit checking)
-        self._monitoring = TradeMonitoringService(db_pool, system_config)
+        self._monitoring = TradeMonitoringService(db_pool, system_config, error_service)
 
         execution_mode = "LIVE" if self.live_trading else "PAPER"
         schwab_status = "connected" if self.schwab_clients else "not connected"

@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { toast } from 'sonner'
 import { wsService } from '@/services/websocket'
 import { audioService } from '@/services/audio'
 import { configService, log } from '@/services/config'
@@ -196,11 +197,24 @@ export function useWebSocket() {
 
       // Error Events
       ErrorRaisedEvent: (data) => {
-        console.error('[App] Server error:', data.message)
+        console.error('[App] Server error:', data.message, data.context ? `(${data.context})` : '')
         addError({
           message: data.message,
           timestamp: data.timestamp || new Date().toISOString(),
+          context: data.context,
+          severity: data.severity,
+          error_code: data.error_code,
+          details: data.details,
+          traceback: data.traceback,
         })
+
+        // Show toast notification for critical errors
+        if (data.severity === 'critical') {
+          toast.error(data.message, {
+            description: data.context ? `Context: ${data.context}` : undefined,
+            duration: 10000,
+          })
+        }
       },
 
       // Confirmation Events

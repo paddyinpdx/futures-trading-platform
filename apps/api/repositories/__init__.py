@@ -17,6 +17,7 @@ from .backtest_runs import BacktestRunRepository
 from .base import BaseRepository as BaseRepository  # Re-exported
 from .conditions import ConditionsRepository
 from .data import DataRepository
+from .events import EventRepository
 from .gaps import GapRepository
 from .levels import LevelRepository
 from .prices import PriceRepository
@@ -44,6 +45,7 @@ class Repositories:
         self._prices = None
         self._trade_logs = None
         self._system_settings = None
+        self._events = None
 
     @property
     def levels(self) -> LevelRepository:
@@ -116,6 +118,12 @@ class Repositories:
         if self._system_settings is None:
             self._system_settings = SystemSettingsRepository(self.db)
         return self._system_settings
+
+    @property
+    def events(self) -> EventRepository:
+        if self._events is None:
+            self._events = EventRepository(self.db)
+        return self._events
 
     async def get_closed_trades_for_dashboard(self, today_date, today_start) -> list[dict]:
         """

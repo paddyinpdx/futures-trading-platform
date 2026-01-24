@@ -576,6 +576,37 @@ class KeryxAPI {
 
     return response.json()
   }
+
+  // Errors
+  async getErrors(params?: {
+    limit?: number
+    severity?: string
+    context?: string
+  }): Promise<{
+    errors: Array<{
+      id: string
+      message: string
+      context: string | null
+      severity: string
+      error_code: string | null
+      details: Record<string, unknown> | null
+      traceback: string | null
+      timestamp: string
+    }>
+    count: number
+    filters: {
+      severity: string | null
+      context: string | null
+      limit: number
+    }
+  }> {
+    const searchParams = new URLSearchParams()
+    if (params?.limit) searchParams.append('limit', String(params.limit))
+    if (params?.severity) searchParams.append('severity', params.severity)
+    if (params?.context) searchParams.append('context', params.context)
+    const query = searchParams.toString()
+    return this.request(`/errors${query ? `?${query}` : ''}`)
+  }
 }
 
 export const api = new KeryxAPI()

@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import type { MarketStatus } from '@/api/types'
 import { api } from '@/api/client'
 
-type TabType = 'dashboard' | 'alerts' | 'levels' | 'zones' | 'gaps' | 'conditions' | 'backtest' | 'profiles'
+type TabType = 'dashboard' | 'alerts' | 'levels' | 'zones' | 'gaps' | 'conditions' | 'backtest' | 'profiles' | 'errors'
 
 // Get today's date in YYYY-MM-DD format (local timezone)
 const getTodayDate = (): string => {

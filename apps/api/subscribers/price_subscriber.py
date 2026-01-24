@@ -20,11 +20,12 @@ Usage:
         event_bus=get_event_bus(),
         get_trading_engine=get_trading_engine,
         get_kokoro_tts=get_kokoro_tts,
+        get_error_service=get_error_service,
     )
 """
 
 import asyncio
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
 from services.positions_service import PositionsService
 from utils.broadcaster import send_to_frontend, should_suppress_broadcast
@@ -50,6 +51,9 @@ from utils.logger import log_debug, log_error, log_info
 from utils.speech import process_and_broadcast_alert, select_icons, select_voice
 from utils.transformers import serialize_for_json
 from utils.tts_formatters import format_trade_close_for_tts, format_trade_open_for_tts
+
+if TYPE_CHECKING:
+    pass
 
 
 # =============================================================================
@@ -101,6 +105,9 @@ async def broadcast_positions_snapshot(
 class PriceUpdatedSubscriber:
     """Broadcasts price updates to WebSocket clients."""
 
+    def __init__(self, get_error_service: Callable = None):
+        self.get_error_service = get_error_service
+
     async def handle(self, event: PriceUpdatedEvent) -> None:
         """Broadcast to WebSocket clients (skip during backtest)."""
         if event.time_context is not None:
@@ -120,7 +127,16 @@ class PriceUpdatedSubscriber:
                 },
             )
         except Exception as e:
-            log_error(f"Failed to broadcast price update: {e}")
+            error_service = self.get_error_service() if self.get_error_service else None
+            if error_service:
+                await error_service.report_warning(
+                    exception=e,
+                    context="price_subscriber",
+                    error_code="PRICE_BROADCAST_FAILED",
+                    details={"ticker": event.ticker},
+                )
+            else:
+                log_error(f"Failed to broadcast price update: {e}")
 
 
 class TradeMonitoringSubscriber:
@@ -130,9 +146,11 @@ class TradeMonitoringSubscriber:
         self,
         get_trading_engine: Callable,
         get_kokoro_tts: Callable = None,
+        get_error_service: Callable = None,
     ):
         self.get_trading_engine = get_trading_engine
         self.get_kokoro_tts = get_kokoro_tts
+        self.get_error_service = get_error_service
 
     async def handle(self, event: PriceUpdatedEvent) -> None:
         """Check trades on price update (if market hours or backtesting)."""
@@ -186,7 +204,16 @@ class TradeMonitoringSubscriber:
                         )
 
         except Exception as e:
-            log_error(f"Error in trade monitoring: {e}")
+            error_service = self.get_error_service() if self.get_error_service else None
+            if error_service:
+                await error_service.report_critical(
+                    exception=e,
+                    context="trade_monitoring",
+                    error_code="TRADE_MONITORING_FAILED",
+                    details={"ticker": event.ticker, "price": event.price},
+                )
+            else:
+                log_error(f"Error in trade monitoring: {e}")
 
 
 class PositionsSnapshotSubscriber:
@@ -196,9 +223,11 @@ class PositionsSnapshotSubscriber:
         self,
         get_db_pool: Callable,
         get_trading_engine: Callable,
+        get_error_service: Callable = None,
     ):
         self.get_db_pool = get_db_pool
         self.get_trading_engine = get_trading_engine
+        self.get_error_service = get_error_service
 
     async def handle(self, event: PriceUpdatedEvent) -> None:
         """Broadcast positions snapshot on price update (skip during backtest)."""
@@ -208,7 +237,16 @@ class PositionsSnapshotSubscriber:
         try:
             await broadcast_positions_snapshot(self.get_db_pool, self.get_trading_engine)
         except Exception as e:
-            log_error(f"Failed to broadcast positions snapshot: {e}")
+            error_service = self.get_error_service() if self.get_error_service else None
+            if error_service:
+                await error_service.report_error(
+                    exception=e,
+                    context="positions_snapshot",
+                    error_code="POSITIONS_BROADCAST_FAILED",
+                    details={"ticker": event.ticker},
+                )
+            else:
+                log_error(f"Failed to broadcast positions snapshot: {e}")
 
 
 # =============================================================================
@@ -224,10 +262,12 @@ class TradePendingSubscriber:
         get_db_pool: Callable = None,
         get_trading_engine: Callable = None,
         get_kokoro_tts: Callable = None,
+        get_error_service: Callable = None,
     ):
         self.get_db_pool = get_db_pool
         self.get_trading_engine = get_trading_engine
         self.get_kokoro_tts = get_kokoro_tts
+        self.get_error_service = get_error_service
 
     async def handle(self, event: TradePendingEvent) -> None:
         """Handle pending trade: broadcast and announce."""
@@ -252,7 +292,16 @@ class TradePendingSubscriber:
                 log_info(f"TTS: {msg}", "⏳")
 
         except Exception as e:
-            log_error(f"Error in TradePendingSubscriber: {e}")
+            error_service = self.get_error_service() if self.get_error_service else None
+            if error_service:
+                await error_service.report_error(
+                    exception=e,
+                    context="trade_pending_subscriber",
+                    error_code="TRADE_PENDING_FAILED",
+                    details={"trade_id": str(event.trade.get("id", "unknown"))},
+                )
+            else:
+                log_error(f"Error in TradePendingSubscriber: {e}")
 
 
 class TradeTriggeredSubscriber:
@@ -262,9 +311,11 @@ class TradeTriggeredSubscriber:
         self,
         get_db_pool: Callable = None,
         get_kokoro_tts: Callable = None,
+        get_error_service: Callable = None,
     ):
         self.get_db_pool = get_db_pool
         self.get_kokoro_tts = get_kokoro_tts
+        self.get_error_service = get_error_service
 
     async def handle(self, event: TradeTriggeredEvent) -> None:
         """Handle triggered trade: broadcast and announce."""
@@ -285,7 +336,16 @@ class TradeTriggeredSubscriber:
                 log_info(f"TTS: Pending order triggered - {msg}", "⚡")
 
         except Exception as e:
-            log_error(f"Error in TradeTriggeredSubscriber: {e}")
+            error_service = self.get_error_service() if self.get_error_service else None
+            if error_service:
+                await error_service.report_error(
+                    exception=e,
+                    context="trade_triggered_subscriber",
+                    error_code="TRADE_TRIGGERED_FAILED",
+                    details={"trade_id": str(event.trade.get("id", "unknown"))},
+                )
+            else:
+                log_error(f"Error in TradeTriggeredSubscriber: {e}")
 
 
 class TradeOpenedSubscriber:
@@ -296,10 +356,12 @@ class TradeOpenedSubscriber:
         get_db_pool: Callable = None,
         get_trading_engine: Callable = None,
         get_kokoro_tts: Callable = None,
+        get_error_service: Callable = None,
     ):
         self.get_db_pool = get_db_pool
         self.get_trading_engine = get_trading_engine
         self.get_kokoro_tts = get_kokoro_tts
+        self.get_error_service = get_error_service
 
     async def handle(self, event: TradeOpenedEvent) -> None:
         """Handle opened trade: broadcast, snapshot, and announce."""
@@ -321,7 +383,16 @@ class TradeOpenedSubscriber:
                 log_info(f"TTS: Trade opened - {msg}", "🎯")
 
         except Exception as e:
-            log_error(f"Error in TradeOpenedSubscriber: {e}")
+            error_service = self.get_error_service() if self.get_error_service else None
+            if error_service:
+                await error_service.report_error(
+                    exception=e,
+                    context="trade_opened_subscriber",
+                    error_code="TRADE_OPENED_FAILED",
+                    details={"trade_id": str(event.trade.get("id", "unknown"))},
+                )
+            else:
+                log_error(f"Error in TradeOpenedSubscriber: {e}")
 
 
 class TradeClosedSubscriber:
@@ -332,10 +403,12 @@ class TradeClosedSubscriber:
         get_db_pool: Callable = None,
         get_trading_engine: Callable = None,
         get_kokoro_tts: Callable = None,
+        get_error_service: Callable = None,
     ):
         self.get_db_pool = get_db_pool
         self.get_trading_engine = get_trading_engine
         self.get_kokoro_tts = get_kokoro_tts
+        self.get_error_service = get_error_service
 
     async def handle(self, event: TradeClosedEvent) -> None:
         """Handle closed trade: broadcast, snapshot, and announce."""
@@ -357,11 +430,23 @@ class TradeClosedSubscriber:
                 log_info(f"TTS: Trade closed - {msg}", icons)
 
         except Exception as e:
-            log_error(f"Error in TradeClosedSubscriber: {e}")
+            error_service = self.get_error_service() if self.get_error_service else None
+            if error_service:
+                await error_service.report_error(
+                    exception=e,
+                    context="trade_closed_subscriber",
+                    error_code="TRADE_CLOSED_FAILED",
+                    details={"trade_id": str(event.trade.get("id", "unknown"))},
+                )
+            else:
+                log_error(f"Error in TradeClosedSubscriber: {e}")
 
 
 class TradeSettingsChangedSubscriber:
     """Handles TradeSettingsChangedEvent: WebSocket broadcast only (no TTS for settings changes)."""
+
+    def __init__(self, get_error_service: Callable = None):
+        self.get_error_service = get_error_service
 
     async def handle(self, event: TradeSettingsChangedEvent) -> None:
         """Handle trade update: broadcast only."""
@@ -369,7 +454,16 @@ class TradeSettingsChangedSubscriber:
             if not should_suppress_broadcast():
                 await send_to_frontend("TradeSettingsChangedEvent", serialize_for_json(event.trade))
         except Exception as e:
-            log_error(f"Error in TradeSettingsChangedSubscriber: {e}")
+            error_service = self.get_error_service() if self.get_error_service else None
+            if error_service:
+                await error_service.report_warning(
+                    exception=e,
+                    context="trade_settings_subscriber",
+                    error_code="TRADE_SETTINGS_BROADCAST_FAILED",
+                    details={"trade_id": str(event.trade.get("id", "unknown"))},
+                )
+            else:
+                log_error(f"Error in TradeSettingsChangedSubscriber: {e}")
 
 
 # =============================================================================
@@ -379,6 +473,9 @@ class TradeSettingsChangedSubscriber:
 
 class TradeAlertQualifiedSubscriber:
     """Forwards qualified trade alert events to frontend."""
+
+    def __init__(self, get_error_service: Callable = None):
+        self.get_error_service = get_error_service
 
     async def handle(self, event: TradeAlertQualifiedEvent) -> None:
         """Send qualified alert notification to frontend."""
@@ -406,11 +503,23 @@ class TradeAlertQualifiedSubscriber:
                 },
             )
         except Exception as e:
-            log_error(f"Error broadcasting qualified alert: {e}")
+            error_service = self.get_error_service() if self.get_error_service else None
+            if error_service:
+                await error_service.report_error(
+                    exception=e,
+                    context="alert_qualified_subscriber",
+                    error_code="ALERT_QUALIFIED_BROADCAST_FAILED",
+                    details={"alert_id": event.alert_id},
+                )
+            else:
+                log_error(f"Error broadcasting qualified alert: {e}")
 
 
 class TradeAlertDisqualifiedSubscriber:
     """Forwards disqualified trade alert events to frontend."""
+
+    def __init__(self, get_error_service: Callable = None):
+        self.get_error_service = get_error_service
 
     async def handle(self, event: TradeAlertDisqualifiedEvent) -> None:
         """Send disqualified alert notification to frontend."""
@@ -436,14 +545,24 @@ class TradeAlertDisqualifiedSubscriber:
                 },
             )
         except Exception as e:
-            log_error(f"Error broadcasting disqualified alert: {e}")
+            error_service = self.get_error_service() if self.get_error_service else None
+            if error_service:
+                await error_service.report_error(
+                    exception=e,
+                    context="alert_disqualified_subscriber",
+                    error_code="ALERT_DISQUALIFIED_BROADCAST_FAILED",
+                    details={"alert_id": event.alert_id},
+                )
+            else:
+                log_error(f"Error broadcasting disqualified alert: {e}")
 
 
 class TradeAlertTTSSubscriber:
     """Announces trade alerts via TTS when they are stored."""
 
-    def __init__(self, get_kokoro_tts: Callable = None):
+    def __init__(self, get_kokoro_tts: Callable = None, get_error_service: Callable = None):
         self.get_kokoro_tts = get_kokoro_tts
+        self.get_error_service = get_error_service
 
     async def handle(self, event: TradeAlertStoredEvent) -> None:
         """Announce trade alert via TTS (skip during backtest)."""
@@ -464,7 +583,16 @@ class TradeAlertTTSSubscriber:
             asyncio.create_task(process_and_broadcast_alert(kokoro_tts, message, voice, icons))
 
         except Exception as e:
-            log_error(f"Error in TradeAlertTTSSubscriber: {e}")
+            error_service = self.get_error_service() if self.get_error_service else None
+            if error_service:
+                await error_service.report_warning(
+                    exception=e,
+                    context="alert_tts_subscriber",
+                    error_code="ALERT_TTS_FAILED",
+                    details={"alert_id": event.alert_id},
+                )
+            else:
+                log_error(f"Error in TradeAlertTTSSubscriber: {e}")
 
 
 # =============================================================================
@@ -479,9 +607,11 @@ class ProfileConfigChangedSubscriber:
         self,
         get_profile_config_service: Callable = None,
         get_kokoro_tts: Callable = None,
+        get_error_service: Callable = None,
     ):
         self.get_profile_config_service = get_profile_config_service
         self.get_kokoro_tts = get_kokoro_tts
+        self.get_error_service = get_error_service
 
     async def handle(self, event: ProfileConfigChangedEvent) -> None:
         """Handle profile config changes: reload config and announce via TTS."""
@@ -503,7 +633,16 @@ class ProfileConfigChangedSubscriber:
                 log_info(f"TTS: {msg}", "⚙️")
 
         except Exception as e:
-            log_error(f"Error in ProfileConfigChangedSubscriber: {e}")
+            error_service = self.get_error_service() if self.get_error_service else None
+            if error_service:
+                await error_service.report_warning(
+                    exception=e,
+                    context="profile_config_subscriber",
+                    error_code="PROFILE_CONFIG_CHANGED_FAILED",
+                    details={"profile_name": event.profile_name},
+                )
+            else:
+                log_error(f"Error in ProfileConfigChangedSubscriber: {e}")
 
 
 # =============================================================================
@@ -513,6 +652,9 @@ class ProfileConfigChangedSubscriber:
 
 class MarketConditionsChangedSubscriber:
     """Broadcasts market conditions updates to WebSocket clients."""
+
+    def __init__(self, get_error_service: Callable = None):
+        self.get_error_service = get_error_service
 
     async def handle(self, event: MarketConditionsChangedEvent) -> None:
         """Broadcast market conditions to dashboard."""
@@ -526,11 +668,23 @@ class MarketConditionsChangedSubscriber:
             }
             await send_to_frontend("MarketConditionsChangedEvent", conditions_data)
         except Exception as e:
-            log_error(f"Error broadcasting market conditions: {e}")
+            error_service = self.get_error_service() if self.get_error_service else None
+            if error_service:
+                await error_service.report_warning(
+                    exception=e,
+                    context="market_conditions_subscriber",
+                    error_code="MARKET_CONDITIONS_BROADCAST_FAILED",
+                    details={"ticker": event.ticker},
+                )
+            else:
+                log_error(f"Error broadcasting market conditions: {e}")
 
 
 class GapDetectedSubscriber:
     """Forwards gap detection events to frontend."""
+
+    def __init__(self, get_error_service: Callable = None):
+        self.get_error_service = get_error_service
 
     async def handle(self, event: GapDetectedEvent) -> None:
         """Send gap detection to frontend."""
@@ -550,7 +704,16 @@ class GapDetectedSubscriber:
                 },
             )
         except Exception as e:
-            log_error(f"Error broadcasting gap detection: {e}")
+            error_service = self.get_error_service() if self.get_error_service else None
+            if error_service:
+                await error_service.report_warning(
+                    exception=e,
+                    context="gap_detected_subscriber",
+                    error_code="GAP_DETECTED_BROADCAST_FAILED",
+                    details={"ticker": event.ticker},
+                )
+            else:
+                log_error(f"Error broadcasting gap detection: {e}")
 
 
 # =============================================================================
@@ -573,6 +736,11 @@ class ErrorRaisedSubscriber:
                     "message": event.message,
                     "timestamp": event.timestamp.isoformat(),
                     "context": event.context,
+                    "severity": event.severity,
+                    "error_code": event.error_code,
+                    "details": event.details,
+                    # Only include traceback for critical errors (for debugging UI)
+                    "traceback": event.traceback if event.severity == "critical" else None,
                 },
             )
         except Exception as e:
@@ -619,6 +787,7 @@ def register_subscribers(
     get_db_pool: Callable = None,
     get_kokoro_tts: Callable = None,
     get_profile_config_service: Callable = None,
+    get_error_service: Callable = None,
 ) -> None:
     """
     Register all event subscribers.
@@ -629,15 +798,17 @@ def register_subscribers(
         get_db_pool: Function returning database connection pool
         get_kokoro_tts: Function returning TTS instance
         get_profile_config_service: Function returning ProfileConfigService
+        get_error_service: Function returning ErrorService for centralized error reporting
     """
     # Price event subscribers
-    price_updated = PriceUpdatedSubscriber()
+    price_updated = PriceUpdatedSubscriber(get_error_service=get_error_service)
     event_bus.subscribe("PriceUpdatedEvent", price_updated.handle)
 
     if get_trading_engine:
         monitoring = TradeMonitoringSubscriber(
             get_trading_engine=get_trading_engine,
             get_kokoro_tts=get_kokoro_tts,
+            get_error_service=get_error_service,
         )
         event_bus.subscribe("PriceUpdatedEvent", monitoring.handle)
 
@@ -645,6 +816,7 @@ def register_subscribers(
         positions_snapshot = PositionsSnapshotSubscriber(
             get_db_pool=get_db_pool,
             get_trading_engine=get_trading_engine,
+            get_error_service=get_error_service,
         )
         event_bus.subscribe("PriceUpdatedEvent", positions_snapshot.handle)
 
@@ -653,12 +825,14 @@ def register_subscribers(
         get_db_pool=get_db_pool,
         get_trading_engine=get_trading_engine,
         get_kokoro_tts=get_kokoro_tts,
+        get_error_service=get_error_service,
     )
     event_bus.subscribe("TradePendingEvent", trade_pending.handle)
 
     trade_triggered = TradeTriggeredSubscriber(
         get_db_pool=get_db_pool,
         get_kokoro_tts=get_kokoro_tts,
+        get_error_service=get_error_service,
     )
     event_bus.subscribe("TradeTriggeredEvent", trade_triggered.handle)
 
@@ -666,6 +840,7 @@ def register_subscribers(
         get_db_pool=get_db_pool,
         get_trading_engine=get_trading_engine,
         get_kokoro_tts=get_kokoro_tts,
+        get_error_service=get_error_service,
     )
     event_bus.subscribe("TradeOpenedEvent", trade_opened.handle)
 
@@ -673,36 +848,41 @@ def register_subscribers(
         get_db_pool=get_db_pool,
         get_trading_engine=get_trading_engine,
         get_kokoro_tts=get_kokoro_tts,
+        get_error_service=get_error_service,
     )
     event_bus.subscribe("TradeClosedEvent", trade_closed.handle)
 
-    trade_updated = TradeSettingsChangedSubscriber()
+    trade_updated = TradeSettingsChangedSubscriber(get_error_service=get_error_service)
     event_bus.subscribe("TradeSettingsChangedEvent", trade_updated.handle)
 
     # Alert event subscribers - TTS announcement
     if get_kokoro_tts:
-        alert_tts = TradeAlertTTSSubscriber(get_kokoro_tts=get_kokoro_tts)
+        alert_tts = TradeAlertTTSSubscriber(
+            get_kokoro_tts=get_kokoro_tts,
+            get_error_service=get_error_service,
+        )
         event_bus.subscribe("TradeAlertStoredEvent", alert_tts.handle)
 
     # Alert event subscribers - WebSocket broadcast
-    alert_qualified = TradeAlertQualifiedSubscriber()
+    alert_qualified = TradeAlertQualifiedSubscriber(get_error_service=get_error_service)
     event_bus.subscribe("TradeAlertQualifiedEvent", alert_qualified.handle)
 
-    alert_disqualified = TradeAlertDisqualifiedSubscriber()
+    alert_disqualified = TradeAlertDisqualifiedSubscriber(get_error_service=get_error_service)
     event_bus.subscribe("TradeAlertDisqualifiedEvent", alert_disqualified.handle)
 
     # Config event subscribers
     profile_config = ProfileConfigChangedSubscriber(
         get_profile_config_service=get_profile_config_service,
         get_kokoro_tts=get_kokoro_tts,
+        get_error_service=get_error_service,
     )
     event_bus.subscribe("ProfileConfigChangedEvent", profile_config.handle)
 
     # Market event subscribers
-    market_conditions = MarketConditionsChangedSubscriber()
+    market_conditions = MarketConditionsChangedSubscriber(get_error_service=get_error_service)
     event_bus.subscribe("MarketConditionsChangedEvent", market_conditions.handle)
 
-    gap_detected = GapDetectedSubscriber()
+    gap_detected = GapDetectedSubscriber(get_error_service=get_error_service)
     event_bus.subscribe("GapDetectedEvent", gap_detected.handle)
 
     # Error event subscribers
