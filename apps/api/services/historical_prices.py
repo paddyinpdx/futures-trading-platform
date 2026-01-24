@@ -61,16 +61,32 @@ class PriceDataResult:
         return self.gap_count == 0
 
 
-def _calculate_expected_timestamps(target_date: date) -> list[datetime]:
+def _calculate_expected_timestamps(
+    target_date: date,
+    start_time: time | None = None,
+) -> list[datetime]:
     """
     Calculate all expected price timestamps for a trading day.
 
     Returns timestamps at PRICE_GRANULARITY_SECONDS intervals
-    from market open to market close (inclusive of open, exclusive of close).
+    from start_time (or market open) to market close.
+
+    Args:
+        target_date: The trading day
+        start_time: Optional start time (PT). If provided, only expects prices
+                    from this time onward. Used when we know the first trade
+                    alert time - no need for prices before the first alert.
     """
     # Create market open/close datetimes in PT
     market_open = PT.localize(datetime.combine(target_date, MARKET_OPEN_PT))
     market_close = PT.localize(datetime.combine(target_date, MARKET_CLOSE_PT))
+
+    # Use provided start_time if it's after market open
+    if start_time:
+        custom_start = PT.localize(datetime.combine(target_date, start_time))
+        # Only use custom start if it's within market hours
+        if market_open < custom_start < market_close:
+            market_open = custom_start
 
     timestamps = []
     current = market_open
@@ -256,6 +272,7 @@ async def get_historical_prices(
     db_pool,
     ticker: str,
     target_date: date,
+    start_time: time | None = None,
 ) -> PriceDataResult:
     """
     Fetch historical prices for a ticker on a specific date.
@@ -263,18 +280,21 @@ async def get_historical_prices(
     Fallback chain: DB → ThetaData
 
     Returns prices at PRICE_GRANULARITY_SECONDS intervals from
-    market open to close, plus gap analysis.
+    start_time (or market open) to close, plus gap analysis.
 
     Args:
         db_pool: Database connection pool
         ticker: Ticker symbol (e.g., "SPX", "MES1")
         target_date: Date to fetch prices for
+        start_time: Optional start time (PT). If provided, only expects prices
+                    from this time onward. Useful when the first trade alert
+                    doesn't occur until later in the day.
 
     Returns:
         PriceDataResult with prices and gap analysis
     """
-    # Calculate expected timestamps
-    expected_timestamps = _calculate_expected_timestamps(target_date)
+    # Calculate expected timestamps (from start_time or market open)
+    expected_timestamps = _calculate_expected_timestamps(target_date, start_time)
     expected_count = len(expected_timestamps)
 
     log_debug(f"Expecting {expected_count} price points for {ticker} on {target_date}")

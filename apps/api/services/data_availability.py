@@ -17,7 +17,7 @@ Usage:
 """
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, time
 from enum import Enum
 from typing import Callable
 
@@ -411,18 +411,84 @@ def estimate_backfill_time(start_date: date, end_date: date) -> int:
     return trading_days * BACKFILL_SECONDS_PER_DAY
 
 
+async def _get_first_alert_times(
+    db_pool,
+    start_date: date,
+    end_date: date,
+    usable_alert_pairs: set[tuple[str, str]],
+) -> dict[date, time]:
+    """
+    Get the time of the first usable trade alert for each day in the range.
+
+    Used to optimize price data checking - we only need prices from the first
+    alert onward, not from market open.
+
+    Args:
+        db_pool: Database connection pool
+        start_date: Start of date range
+        end_date: End of date range
+        usable_alert_pairs: Set of (source, ticker) pairs that are usable
+
+    Returns:
+        Dict mapping dates to the time (PT) of the first alert on that day.
+        Days with no alerts are not included in the dict.
+    """
+
+    if not usable_alert_pairs:
+        return {}
+
+    # Build WHERE clause for usable pairs
+    pair_conditions = " OR ".join(
+        f"(source = '{source}' AND ticker = '{ticker}')" for source, ticker in usable_alert_pairs
+    )
+
+    query = f"""
+        SELECT
+            DATE(created_at AT TIME ZONE 'America/Los_Angeles') as alert_date,
+            MIN(created_at AT TIME ZONE 'America/Los_Angeles') as first_alert_time
+        FROM trade_alerts
+        WHERE DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $1
+          AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $2
+          AND ({pair_conditions})
+        GROUP BY DATE(created_at AT TIME ZONE 'America/Los_Angeles')
+    """
+
+    rows = await db_pool.fetch(query, start_date, end_date)
+
+    result = {}
+    for row in rows:
+        alert_date = row["alert_date"]
+        first_alert_dt = row["first_alert_time"]
+        if first_alert_dt:
+            # Extract just the time component
+            result[alert_date] = first_alert_dt.time()
+
+    return result
+
+
 async def _fetch_and_backfill_prices_for_range(
     db_pool,
     ticker: str,
     start_date: date,
     end_date: date,
     on_progress: ProgressCallback | None = None,
+    first_alert_times: dict[date, time] | None = None,
 ) -> AvailabilityResult:
     """
     Fetch prices for a date range, attempting to backfill gaps via ThetaData.
 
     Uses get_historical_prices() which tries DB first, then ThetaData,
     and persists any new data for future use.
+
+    Args:
+        db_pool: Database connection pool
+        ticker: Ticker to fetch prices for
+        start_date: Start of date range
+        end_date: End of date range
+        on_progress: Optional progress callback
+        first_alert_times: Optional dict mapping dates to the time of the first
+                          trade alert on that day. If provided, only expects
+                          prices from that time onward (not from market open).
     """
     from datetime import timedelta
 
@@ -448,8 +514,11 @@ async def _fetch_and_backfill_prices_for_range(
                     pct,
                 )
 
+            # Get the first alert time for this day (if known)
+            day_start_time = first_alert_times.get(current) if first_alert_times else None
+
             # This attempts DB -> ThetaData fallback and persists results
-            result = await get_historical_prices(db_pool, ticker, current)
+            result = await get_historical_prices(db_pool, ticker, current, day_start_time)
             total_expected += result.expected_count
             total_actual += result.actual_count
             total_gaps += result.gap_count
@@ -795,6 +864,13 @@ async def check_backtest_requirements(
     usable_alert_pairs = _build_usable_alert_pairs(profile_settings, position_ticker)
     log_debug(f"Usable alert pairs: {usable_alert_pairs}")
 
+    # Get first alert time for each day - we only need prices from then onward
+    first_alert_times = await _get_first_alert_times(
+        db_pool, start_date, end_date, usable_alert_pairs
+    )
+    if first_alert_times:
+        log_debug(f"First alert times: {first_alert_times}")
+
     # Count price requirements for time estimation
     price_reqs = [r for r in requirements if r.data_type == DataType.PRICES]
     trading_days = _count_trading_days(start_date, end_date)
@@ -835,6 +911,7 @@ async def check_backtest_requirements(
                 start_date,
                 end_date,
                 on_progress=make_price_progress(price_days_processed) if on_progress else None,
+                first_alert_times=first_alert_times,
             )
             result.requirement = req
             price_days_processed += trading_days
