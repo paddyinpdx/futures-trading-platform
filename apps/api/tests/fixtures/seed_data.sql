@@ -192,7 +192,9 @@ INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_a
 INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details, created_at) VALUES
   ('b1b2c3d4-1111-4444-bbbb-111111111111', 'a1b2c3d4-1111-4444-aaaa-111111111111', 80, 80, '{"tags": [], "action": "trade", "skip_reason": null}', '2025-01-15 14:40:00+00'),
   ('b1b2c3d4-2222-4444-bbbb-222222222222', 'a1b2c3d4-2222-4444-aaaa-222222222222', 75, 75, '{"tags": [], "action": "trade", "skip_reason": null}', '2025-01-15 15:45:00+00'),
-  ('b1b2c3d4-3333-4444-bbbb-333333333333', 'a1b2c3d4-3333-4444-aaaa-333333333333', 85, 85, '{"tags": [], "action": "trade", "skip_reason": null}', '2025-01-15 16:35:00+00');
+  ('b1b2c3d4-3333-4444-bbbb-333333333333', 'a1b2c3d4-3333-4444-aaaa-333333333333', 85, 85, '{"tags": [], "action": "trade", "skip_reason": null}', '2025-01-15 16:35:00+00'),
+  -- Cross-ticker SPX alert qualification (for test_cross_ticker_uses_position_ticker_price)
+  ('d1d2d3d4-1111-5555-dddd-111111111111', 'c1c2c3c4-1111-5555-cccc-111111111111', 80, 80, '{"tags": [], "action": "trade", "skip_reason": null}', '2025-01-15 14:40:00+00');
 
 -- Levels for backtest test date (2025-01-15)
 INSERT INTO levels (ticker, name, display_name, price, source, tv_alert_message, created_at) VALUES

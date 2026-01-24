@@ -656,9 +656,6 @@ class TestBacktestFuturesInstrumentType:
                 await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
 
     @pytest.mark.asyncio
-    @pytest.mark.skip(
-        reason="Seed data issue - no qualifying alerts for cross-ticker test. TODO: Fix seed data."
-    )
     async def test_cross_ticker_uses_position_ticker_price(self, client, db_pool):
         """
         POST backtest with cross-ticker config - entry price should use POSITION ticker's price.
