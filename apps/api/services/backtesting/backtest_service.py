@@ -433,7 +433,10 @@ async def run_date_range(
 
     tag_stats = {}
     for trade in all_trades:
-        for tag in trade.get("tags", []):
+        # Tags stored as comma-separated string in DB
+        tags_str = trade.get("tags") or ""
+        tags_list = [t for t in tags_str.split(",") if t]
+        for tag in tags_list:
             if tag not in tag_stats:
                 tag_stats[tag] = {"count": 0, "wins": 0, "total_pnl": 0}
             tag_stats[tag]["count"] += 1
