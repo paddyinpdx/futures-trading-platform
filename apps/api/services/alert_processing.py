@@ -15,9 +15,11 @@ External code should use:
 ===============================================================================
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass, field
-from datetime import datetime, time
-from typing import Optional
+from datetime import datetime, time, timedelta
+from typing import TYPE_CHECKING, Optional
 from uuid import UUID
 
 import asyncpg
@@ -36,9 +38,13 @@ from services.trading._qualification import (
 )
 from repositories.alerts import AlertRepository
 from repositories.trades import TradeRepository
+from services.profile_config import get_profile_config_service
 from utils.instruments import is_market_hours_for_ticker
 from utils.logger import log_debug, log_info
 from utils.price_provider import PriceProvider
+
+if TYPE_CHECKING:
+    from schemas.system_config import SystemConfig
 
 
 @dataclass
@@ -90,20 +96,22 @@ class TradeAlertProcessingService:
     def __init__(
         self,
         db_pool: asyncpg.Pool,
-        config: dict,
+        system_config: "SystemConfig",
         price_provider: PriceProvider = None,
+        qualification_config: dict = None,
     ):
         """
         Initialize alert processing service.
 
         Args:
             db_pool: asyncpg connection pool
-            config: Trading configuration dict
+            system_config: Typed system configuration (timezone, market hours, accounts)
             price_provider: Provider for cached underlying prices
+            qualification_config: Trade alert qualification rules (from profile)
         """
         self.db = db_pool
-        self.config = config
-        self.tz = pytz.timezone(config.get("timezone", "America/Los_Angeles"))
+        self.system_config = system_config
+        self.tz = pytz.timezone(system_config.timezone)
 
         # Initialize repositories
         self.alert_repo = AlertRepository(db_pool)
@@ -112,14 +120,16 @@ class TradeAlertProcessingService:
         # Price provider for alert qualification
         self.price_provider = price_provider
 
-        # Parse times
-        self.market_open = self._parse_time(config.get("market_open", "06:30"))
-        self.market_close = self._parse_time(config.get("market_close", "13:00"))
-        self.last_entry_time = self._parse_time(config.get("last_entry_time", "12:30"))
+        # Parse times from typed config
+        self.market_open = self._parse_time(system_config.market_open)
+        self.market_close = self._parse_time(system_config.market_close)
+        self.last_entry_time = self._parse_time(system_config.last_entry_time)
+
+        # Store qualification config for later access
+        self._qualification_config = qualification_config or {}
 
         # Initialize trade alert qualifier (always enabled)
-        qualifier_config = config.get("trade_alert_qualification", {})
-        self.qualifier = TradeAlertQualifier(qualifier_config, self.tz)
+        self.qualifier = TradeAlertQualifier(self._qualification_config, self.tz)
 
         log_info("TradeAlertProcessingService initialized")
 
@@ -131,10 +141,8 @@ class TradeAlertProcessingService:
     def _now(self) -> datetime:
         """Get current time in configured timezone."""
         # Check for mock RTH time (for testing outside RTH hours)
-        mock_time_value = self.config.get("mock_rth_start_time")
-        if mock_time_value:
-            from datetime import timedelta
-
+        mock_time_value = self.system_config.mock_rth_start_time
+        if mock_time_value is not None:
             mock_time_str = str(mock_time_value).zfill(4)
             mock_hour = int(mock_time_str[:2])
             mock_minute = int(mock_time_str[2:])
@@ -203,8 +211,9 @@ class TradeAlertProcessingService:
             )
             is_new_alert = True  # Backtesting with existing alert - treat as new for processing
         else:
-            timezone = self.config.get("timezone", "America/Los_Angeles")
-            alert_id, is_new_alert = await self.alert_repo.store_trade_alert(alert, timezone)
+            alert_id, is_new_alert = await self.alert_repo.store_trade_alert(
+                alert, self.system_config.timezone
+            )
 
         # Skip processing for duplicate alerts (same ticker/source/price/direction within 60s)
         if not is_new_alert:
@@ -255,9 +264,8 @@ class TradeAlertProcessingService:
         # Check market hours (ticker-aware: futures have extended hours)
         ticker = alert.get("ticker", "")
         check_datetime = self._get_check_datetime(alert, simulation_timestamp)
-        timezone = self.config.get("timezone", "America/Los_Angeles")
 
-        if not is_market_hours_for_ticker(ticker, check_datetime, timezone):
+        if not is_market_hours_for_ticker(ticker, check_datetime, self.system_config.timezone):
             skip_reason = "outside_market_hours"
             if trade_alert_qualification_id:
                 await self.alert_repo.set_trade_skip_reason(alert_id, skip_reason)
@@ -272,7 +280,7 @@ class TradeAlertProcessingService:
             )
 
         # Check allowed tickers
-        allowed = self.config.get("allowed_tickers", [])
+        allowed = self.system_config.allowed_tickers
         if allowed and ticker not in allowed:
             skip_reason = f"ticker_{ticker}_not_allowed"
             if trade_alert_qualification_id:
@@ -303,7 +311,7 @@ class TradeAlertProcessingService:
 
         # Check minimum confidence threshold
         if raw_confidence > 0:
-            min_confidence = self.config["trade_alert_qualification"]["min_confidence"]
+            min_confidence = self._qualification_config.get("min_confidence", 70)
             if qualified_confidence < min_confidence:
                 skip_reason = f"confidence_below_minimum_{min_confidence}"
                 log_debug(
@@ -326,7 +334,15 @@ class TradeAlertProcessingService:
         # Backtest mode: time_context.current_time is set, skip check
         if time_context.current_time is None:
             open_trades = await self.trade_repo.get_open_trades_by_ticker(None, True)
-            max_trades = self.config["max_open_trades"]
+            # Get max_open_trades from profile settings
+            profile_config_service = get_profile_config_service()
+            max_trades = 1  # Default
+            if profile_config_service:
+                try:
+                    management = await profile_config_service.get_management_settings()
+                    max_trades = management.max_open_trades
+                except Exception:
+                    pass  # Use default if profile lookup fails
             if len(open_trades) >= max_trades:
                 skip_reason = f"max_trades_{max_trades}_reached"
                 if trade_alert_qualification_id:
@@ -474,8 +490,9 @@ class TradeAlertProcessingService:
 
     async def store_trade_alert(self, alert: dict) -> UUID:
         """Store a trade alert (returns just the ID for backwards compatibility)."""
-        timezone = self.config.get("timezone", "America/Los_Angeles")
-        alert_id, _is_new = await self.alert_repo.store_trade_alert(alert, timezone)
+        alert_id, _is_new = await self.alert_repo.store_trade_alert(
+            alert, self.system_config.timezone
+        )
         return alert_id
 
     async def store_level_alert(

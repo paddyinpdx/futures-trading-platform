@@ -22,6 +22,7 @@ import pytz
 pydantic = pytest.importorskip("pydantic", reason="pydantic required for alert_processing tests")
 
 from context import TimeContext
+from schemas.system_config import SystemConfig
 from services.trading._qualification import TradeAlertQualificationResult
 from services.alert_processing import TradeAlertProcessingService
 
@@ -33,18 +34,22 @@ from services.alert_processing import TradeAlertProcessingService
 
 @pytest.fixture
 def base_config():
-    """Base trading configuration for tests."""
+    """Base trading configuration for tests (as SystemConfig)."""
+    return SystemConfig(
+        enabled=True,
+        timezone="America/Los_Angeles",
+        market_open="06:30",
+        market_close="13:00",
+        last_entry_time="12:30",
+        allowed_tickers=["SPX", "SPY"],
+    )
+
+
+@pytest.fixture
+def qualification_config():
+    """Qualification config dict (profile-level settings)."""
     return {
-        "enabled": True,
-        "timezone": "America/Los_Angeles",
-        "market_open": "06:30",
-        "market_close": "13:00",
-        "last_entry_time": "12:30",
-        "max_open_trades": 3,
-        "allowed_tickers": ["SPX", "SPY"],
-        "trade_alert_qualification": {
-            "min_confidence": 65,
-        },
+        "min_confidence": 65,
     }
 
 
@@ -124,7 +129,7 @@ def time_context():
 def service_with_mocks(mock_db_pool, mock_alert_repo, mock_trade_repo, mock_qualifier):
     """Create service with mocked dependencies."""
 
-    def _create(config):
+    def _create(system_config, qualification_config=None):
         with (
             patch(
                 "services.alert_processing.AlertRepository",
@@ -139,7 +144,9 @@ def service_with_mocks(mock_db_pool, mock_alert_repo, mock_trade_repo, mock_qual
                 return_value=mock_qualifier,
             ),
         ):
-            service = TradeAlertProcessingService(mock_db_pool, config)
+            service = TradeAlertProcessingService(
+                mock_db_pool, system_config, None, qualification_config
+            )
 
         # Inject mocked repos and qualifier after construction
         service.alert_repo = mock_alert_repo
@@ -150,8 +157,14 @@ def service_with_mocks(mock_db_pool, mock_alert_repo, mock_trade_repo, mock_qual
     return _create
 
 
-def create_patches(market_hours=True):
+def create_patches(market_hours=True, max_open_trades=3):
     """Create the common patches needed for each test."""
+    # Mock profile config service to return management settings
+    mock_profile_service = MagicMock()
+    mock_management = MagicMock()
+    mock_management.max_open_trades = max_open_trades
+    mock_profile_service.get_management_settings = AsyncMock(return_value=mock_management)
+
     return [
         patch(
             "services.alert_processing.get_latest_levels_async",
@@ -172,6 +185,10 @@ def create_patches(market_hours=True):
             "services.alert_processing.is_market_hours_for_ticker",
             return_value=market_hours,
         ),
+        patch(
+            "services.alert_processing.get_profile_config_service",
+            return_value=mock_profile_service,
+        ),
     ]
 
 
@@ -187,13 +204,14 @@ class TestAlertStorage:
     async def test_stores_new_alert(
         self,
         base_config,
+        qualification_config,
         service_with_mocks,
         mock_alert_repo,
         sample_alert,
         trading_time,
         time_context,
     ):
-        service = service_with_mocks(base_config)
+        service = service_with_mocks(base_config, qualification_config)
 
         with patch.object(service, "_now", return_value=trading_time):
             with patch.object(service, "_current_time", return_value=time(10, 0)):
@@ -211,13 +229,14 @@ class TestAlertStorage:
     async def test_uses_existing_alert_id_when_provided(
         self,
         base_config,
+        qualification_config,
         service_with_mocks,
         mock_alert_repo,
         sample_alert,
         trading_time,
         time_context,
     ):
-        service = service_with_mocks(base_config)
+        service = service_with_mocks(base_config, qualification_config)
         existing_id = uuid4()
 
         with patch.object(service, "_now", return_value=trading_time):
@@ -247,6 +266,7 @@ class TestQualificationPipeline:
     async def test_runs_qualification_when_confidence_positive(
         self,
         base_config,
+        qualification_config,
         service_with_mocks,
         mock_qualifier,
         mock_alert_repo,
@@ -254,7 +274,7 @@ class TestQualificationPipeline:
         trading_time,
         time_context,
     ):
-        service = service_with_mocks(base_config)
+        service = service_with_mocks(base_config, qualification_config)
 
         with patch.object(service, "_now", return_value=trading_time):
             with patch.object(service, "_current_time", return_value=time(10, 0)):
@@ -273,13 +293,14 @@ class TestQualificationPipeline:
     async def test_skips_qualification_when_confidence_zero(
         self,
         base_config,
+        qualification_config,
         service_with_mocks,
         mock_qualifier,
         mock_alert_repo,
         trading_time,
         time_context,
     ):
-        service = service_with_mocks(base_config)
+        service = service_with_mocks(base_config, qualification_config)
         alert = {
             "ticker": "SPX",
             "direction": "bullish",
@@ -312,11 +333,12 @@ class TestMarketHours:
     async def test_skips_outside_market_hours_before_open(
         self,
         base_config,
+        qualification_config,
         service_with_mocks,
         sample_alert,
         time_context,
     ):
-        service = service_with_mocks(base_config)
+        service = service_with_mocks(base_config, qualification_config)
 
         tz = pytz.timezone("America/Los_Angeles")
         before_open = tz.localize(datetime(2026, 1, 6, 5, 0, 0))  # 5 AM PT
@@ -337,11 +359,12 @@ class TestMarketHours:
     async def test_skips_after_market_close(
         self,
         base_config,
+        qualification_config,
         service_with_mocks,
         sample_alert,
         time_context,
     ):
-        service = service_with_mocks(base_config)
+        service = service_with_mocks(base_config, qualification_config)
 
         tz = pytz.timezone("America/Los_Angeles")
         after_close = tz.localize(datetime(2026, 1, 6, 14, 0, 0))  # 2 PM PT
@@ -362,12 +385,13 @@ class TestMarketHours:
     async def test_accepts_during_market_hours(
         self,
         base_config,
+        qualification_config,
         service_with_mocks,
         sample_alert,
         trading_time,
         time_context,
     ):
-        service = service_with_mocks(base_config)
+        service = service_with_mocks(base_config, qualification_config)
 
         with patch.object(service, "_now", return_value=trading_time):
             with patch.object(service, "_current_time", return_value=time(10, 0)):
@@ -393,11 +417,12 @@ class TestAllowedTickers:
     async def test_skips_when_ticker_not_allowed(
         self,
         base_config,
+        qualification_config,
         service_with_mocks,
         trading_time,
         time_context,
     ):
-        service = service_with_mocks(base_config)
+        service = service_with_mocks(base_config, qualification_config)
         alert = {
             "ticker": "AAPL",  # Not in allowed_tickers
             "direction": "bullish",
@@ -422,12 +447,13 @@ class TestAllowedTickers:
     async def test_allows_ticker_in_list(
         self,
         base_config,
+        qualification_config,
         service_with_mocks,
         sample_alert,
         trading_time,
         time_context,
     ):
-        service = service_with_mocks(base_config)
+        service = service_with_mocks(base_config, qualification_config)
 
         with patch.object(service, "_now", return_value=trading_time):
             with patch.object(service, "_current_time", return_value=time(10, 0)):
@@ -450,16 +476,16 @@ class TestAllowedTickers:
         trading_time,
         time_context,
     ):
-        config = {
-            "enabled": True,
-            "timezone": "America/Los_Angeles",
-            "market_open": "06:30",
-            "market_close": "13:00",
-            "last_entry_time": "12:30",
-            "max_open_trades": 3,
-            "allowed_tickers": [],  # Empty = allow all
-            "trade_alert_qualification": {"min_confidence": 0},
-        }
+        # Create SystemConfig with empty allowed_tickers (allow all)
+        system_config = SystemConfig(
+            enabled=True,
+            timezone="America/Los_Angeles",
+            market_open="06:30",
+            market_close="13:00",
+            last_entry_time="12:30",
+            allowed_tickers=[],  # Empty = allow all
+        )
+        qualification_config = {"min_confidence": 0}
 
         with (
             patch(
@@ -475,7 +501,9 @@ class TestAllowedTickers:
                 return_value=mock_qualifier,
             ),
         ):
-            service = TradeAlertProcessingService(mock_db_pool, config)
+            service = TradeAlertProcessingService(
+                mock_db_pool, system_config, None, qualification_config
+            )
         service.alert_repo = mock_alert_repo
         service.trade_repo = mock_trade_repo
         service.qualifier = mock_qualifier
@@ -591,16 +619,15 @@ class TestConfidenceThreshold:
             )
         )
 
-        config = {
-            "enabled": True,
-            "timezone": "America/Los_Angeles",
-            "market_open": "06:30",
-            "market_close": "13:00",
-            "last_entry_time": "12:30",
-            "max_open_trades": 3,
-            "allowed_tickers": ["SPX"],
-            "trade_alert_qualification": {"min_confidence": 65},
-        }
+        system_config = SystemConfig(
+            enabled=True,
+            timezone="America/Los_Angeles",
+            market_open="06:30",
+            market_close="13:00",
+            last_entry_time="12:30",
+            allowed_tickers=["SPX"],
+        )
+        qualification_config = {"min_confidence": 65}
 
         with (
             patch(
@@ -616,7 +643,9 @@ class TestConfidenceThreshold:
                 return_value=mock_qualifier,
             ),
         ):
-            service = TradeAlertProcessingService(mock_db_pool, config)
+            service = TradeAlertProcessingService(
+                mock_db_pool, system_config, None, qualification_config
+            )
         service.alert_repo = mock_alert_repo
         service.trade_repo = mock_trade_repo
         service.qualifier = mock_qualifier
@@ -654,16 +683,15 @@ class TestConfidenceThreshold:
             )
         )
 
-        config = {
-            "enabled": True,
-            "timezone": "America/Los_Angeles",
-            "market_open": "06:30",
-            "market_close": "13:00",
-            "last_entry_time": "12:30",
-            "max_open_trades": 3,
-            "allowed_tickers": ["SPX"],
-            "trade_alert_qualification": {"min_confidence": 65},
-        }
+        system_config = SystemConfig(
+            enabled=True,
+            timezone="America/Los_Angeles",
+            market_open="06:30",
+            market_close="13:00",
+            last_entry_time="12:30",
+            allowed_tickers=["SPX"],
+        )
+        qualification_config = {"min_confidence": 65}
 
         with (
             patch(
@@ -679,7 +707,9 @@ class TestConfidenceThreshold:
                 return_value=mock_qualifier,
             ),
         ):
-            service = TradeAlertProcessingService(mock_db_pool, config)
+            service = TradeAlertProcessingService(
+                mock_db_pool, system_config, None, qualification_config
+            )
         service.alert_repo = mock_alert_repo
         service.trade_repo = mock_trade_repo
         service.qualifier = mock_qualifier
@@ -759,6 +789,7 @@ class TestMaxOpenTrades:
     async def test_accepts_when_under_max_trades(
         self,
         base_config,
+        qualification_config,
         service_with_mocks,
         mock_trade_repo,
         sample_alert,
@@ -772,7 +803,7 @@ class TestMaxOpenTrades:
             ]
         )
 
-        service = service_with_mocks(base_config)
+        service = service_with_mocks(base_config, qualification_config)
 
         with patch.object(service, "_now", return_value=trading_time):
             with patch.object(service, "_current_time", return_value=time(10, 0)):
@@ -798,11 +829,12 @@ class TestLastEntryTime:
     async def test_requires_confirmation_past_last_entry(
         self,
         base_config,
+        qualification_config,
         service_with_mocks,
         sample_alert,
         time_context,
     ):
-        service = service_with_mocks(base_config)
+        service = service_with_mocks(base_config, qualification_config)
 
         tz = pytz.timezone("America/Los_Angeles")
         late_time = tz.localize(datetime(2026, 1, 6, 12, 45, 0))  # Past 12:30
@@ -823,12 +855,13 @@ class TestLastEntryTime:
     async def test_ready_to_trade_before_last_entry(
         self,
         base_config,
+        qualification_config,
         service_with_mocks,
         sample_alert,
         trading_time,
         time_context,
     ):
-        service = service_with_mocks(base_config)
+        service = service_with_mocks(base_config, qualification_config)
 
         with patch.object(service, "_now", return_value=trading_time):
             with patch.object(service, "_current_time", return_value=time(10, 0)):
@@ -854,12 +887,13 @@ class TestRequireApproval:
     async def test_requires_confirmation_when_approval_enabled(
         self,
         base_config,
+        qualification_config,
         service_with_mocks,
         sample_alert,
         trading_time,
         time_context,
     ):
-        service = service_with_mocks(base_config)
+        service = service_with_mocks(base_config, qualification_config)
 
         with patch.object(service, "_now", return_value=trading_time):
             with patch.object(service, "_current_time", return_value=time(10, 0)):
@@ -879,12 +913,13 @@ class TestRequireApproval:
     async def test_ready_to_trade_when_approval_not_required(
         self,
         base_config,
+        qualification_config,
         service_with_mocks,
         sample_alert,
         trading_time,
         time_context,
     ):
-        service = service_with_mocks(base_config)
+        service = service_with_mocks(base_config, qualification_config)
 
         with patch.object(service, "_now", return_value=trading_time):
             with patch.object(service, "_current_time", return_value=time(10, 0)):
@@ -912,12 +947,13 @@ class TestResultData:
     async def test_result_includes_qualified_confidence(
         self,
         base_config,
+        qualification_config,
         service_with_mocks,
         sample_alert,
         trading_time,
         time_context,
     ):
-        service = service_with_mocks(base_config)
+        service = service_with_mocks(base_config, qualification_config)
 
         with patch.object(service, "_now", return_value=trading_time):
             with patch.object(service, "_current_time", return_value=time(10, 0)):
@@ -934,12 +970,13 @@ class TestResultData:
     async def test_result_includes_qualification_tags(
         self,
         base_config,
+        qualification_config,
         service_with_mocks,
         sample_alert,
         trading_time,
         time_context,
     ):
-        service = service_with_mocks(base_config)
+        service = service_with_mocks(base_config, qualification_config)
 
         with patch.object(service, "_now", return_value=trading_time):
             with patch.object(service, "_current_time", return_value=time(10, 0)):
@@ -956,12 +993,13 @@ class TestResultData:
     async def test_result_includes_alert_for_confirmation(
         self,
         base_config,
+        qualification_config,
         service_with_mocks,
         sample_alert,
         trading_time,
         time_context,
     ):
-        service = service_with_mocks(base_config)
+        service = service_with_mocks(base_config, qualification_config)
 
         with patch.object(service, "_now", return_value=trading_time):
             with patch.object(service, "_current_time", return_value=time(10, 0)):
@@ -990,12 +1028,13 @@ class TestEdgeCases:
     async def test_handles_missing_confidence(
         self,
         base_config,
+        qualification_config,
         service_with_mocks,
         mock_qualifier,
         trading_time,
         time_context,
     ):
-        service = service_with_mocks(base_config)
+        service = service_with_mocks(base_config, qualification_config)
         alert = {
             "ticker": "SPX",
             "direction": "bullish",
@@ -1017,12 +1056,13 @@ class TestEdgeCases:
     async def test_handles_none_confidence(
         self,
         base_config,
+        qualification_config,
         service_with_mocks,
         mock_qualifier,
         trading_time,
         time_context,
     ):
-        service = service_with_mocks(base_config)
+        service = service_with_mocks(base_config, qualification_config)
         alert = {
             "ticker": "SPX",
             "direction": "bullish",
@@ -1045,12 +1085,13 @@ class TestEdgeCases:
     async def test_to_dict_method(
         self,
         base_config,
+        qualification_config,
         service_with_mocks,
         sample_alert,
         trading_time,
         time_context,
     ):
-        service = service_with_mocks(base_config)
+        service = service_with_mocks(base_config, qualification_config)
 
         with patch.object(service, "_now", return_value=trading_time):
             with patch.object(service, "_current_time", return_value=time(10, 0)):

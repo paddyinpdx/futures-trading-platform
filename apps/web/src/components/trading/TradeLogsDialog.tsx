@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/api/client'
+import { Copy, Check } from 'lucide-react'
 
 interface TradeLog {
   id: string
@@ -27,6 +28,7 @@ function formatLogTime(timestamp: string): string {
 }
 
 function getLogStyle(log: string): string {
+  if (log.startsWith('QUALIFIED:')) return 'text-green-400'
   if (log.startsWith('OPENED:')) return 'text-blue-400'
   if (log.startsWith('CLOSED:')) return 'text-purple-400'
   if (log.startsWith('EXIT TRIGGERED:')) return 'text-yellow-400'
@@ -39,8 +41,20 @@ function getLogStyle(log: string): string {
 
 export function TradeLogsDialog({ isOpen, onClose, tradeId, ticker }: TradeLogsDialogProps) {
   const [logs, setLogs] = useState<TradeLog[]>([])
+  const [backtestRunId, setBacktestRunId] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [copiedId, setCopiedId] = useState<'trade' | 'backtest' | null>(null)
+
+  const copyToClipboard = useCallback(async (text: string, type: 'trade' | 'backtest') => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedId(type)
+      setTimeout(() => setCopiedId(null), 2000)
+    } catch (err) {
+      console.error('Failed to copy:', err)
+    }
+  }, [])
 
   useEffect(() => {
     if (!isOpen || !tradeId) return
@@ -54,6 +68,7 @@ export function TradeLogsDialog({ isOpen, onClose, tradeId, ticker }: TradeLogsD
         const response = await api.getTradeLogs(tradeId)
         if (!cancelled) {
           setLogs(response.logs)
+          setBacktestRunId(response.backtest_run_id || null)
         }
       } catch (err) {
         if (!cancelled) {
@@ -107,8 +122,41 @@ export function TradeLogsDialog({ isOpen, onClose, tradeId, ticker }: TradeLogsD
           )}
         </div>
 
-        <div className="text-xs text-muted-foreground pt-2 border-t">
-          Trade ID: {tradeId}
+        <div className="text-xs text-muted-foreground pt-2 border-t space-y-1">
+          <div className="flex items-center gap-2">
+            <span>Trade ID:</span>
+            <button
+              onClick={() => copyToClipboard(tradeId, 'trade')}
+              className="font-mono text-foreground hover:text-primary flex items-center gap-1 cursor-pointer"
+              title="Click to copy"
+            >
+              {tradeId}
+              {copiedId === 'trade' ? (
+                <Check className="w-3 h-3 text-green-500" />
+              ) : (
+                <Copy className="w-3 h-3 opacity-50" />
+              )}
+            </button>
+          </div>
+          <div className="flex items-center gap-2">
+            <span>Backtest Run ID:</span>
+            {backtestRunId ? (
+              <button
+                onClick={() => copyToClipboard(backtestRunId, 'backtest')}
+                className="font-mono text-foreground hover:text-primary flex items-center gap-1 cursor-pointer"
+                title="Click to copy"
+              >
+                {backtestRunId}
+                {copiedId === 'backtest' ? (
+                  <Check className="w-3 h-3 text-green-500" />
+                ) : (
+                  <Copy className="w-3 h-3 opacity-50" />
+                )}
+              </button>
+            ) : (
+              <span className="text-muted-foreground/50">N/A</span>
+            )}
+          </div>
         </div>
       </DialogContent>
     </Dialog>

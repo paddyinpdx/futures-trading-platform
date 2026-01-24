@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict pikS0pHQpFDth8EaufbPpBtRXAA5Rj6PuaPrUEuhZHaMUFMKl0VQQ7r7CylyXWX
+\restrict saArt62ZmADQNphz3ulLJh1YBGSSBPqYETf9lnoU5LmgOLH7aULyax2a3lcG24T
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -37,27 +37,6 @@ ALTER FUNCTION public.update_updated_at_column() OWNER TO keryx;
 SET default_tablespace = '';
 
 SET default_table_access_method = heap;
-
---
--- Name: active_profiles; Type: TABLE; Schema: public; Owner: keryx
---
-
-CREATE TABLE public.active_profiles (
-    profile_type character varying(10) NOT NULL,
-    profile_name character varying(100) NOT NULL,
-    updated_at timestamp with time zone DEFAULT now(),
-    CONSTRAINT check_active_profile_type CHECK (((profile_type)::text = ANY ((ARRAY['base'::character varying, 'long'::character varying, 'short'::character varying])::text[])))
-);
-
-
-ALTER TABLE public.active_profiles OWNER TO keryx;
-
---
--- Name: TABLE active_profiles; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON TABLE public.active_profiles IS 'Tracks which profile is active for each type (base, long, short). System maintains 3 active profiles simultaneously.';
-
 
 --
 -- Name: backtest_runs; Type: TABLE; Schema: public; Owner: keryx
@@ -159,53 +138,6 @@ COMMENT ON COLUMN public.backtest_runs.results IS 'JSONB containing metrics, ana
 --
 
 COMMENT ON COLUMN public.backtest_runs.data_availability IS 'Data availability check results (DA) stored as JSONB for frontend rehydration';
-
-
---
--- Name: daily_reports; Type: TABLE; Schema: public; Owner: keryx
---
-
-CREATE TABLE public.daily_reports (
-    id integer NOT NULL,
-    report_date date NOT NULL,
-    total_trades integer,
-    wins integer,
-    losses integer,
-    win_rate numeric(5,2),
-    total_pnl_pct numeric(10,2),
-    total_pnl_dollars numeric(10,2),
-    avg_win_pct numeric(10,2),
-    avg_loss_pct numeric(10,2),
-    profit_factor numeric(10,2),
-    largest_win_pct numeric(10,2),
-    largest_loss_pct numeric(10,2),
-    generated_at timestamp with time zone DEFAULT now(),
-    breakevens integer DEFAULT 0
-);
-
-
-ALTER TABLE public.daily_reports OWNER TO keryx;
-
---
--- Name: daily_reports_id_seq; Type: SEQUENCE; Schema: public; Owner: keryx
---
-
-CREATE SEQUENCE public.daily_reports_id_seq
-    AS integer
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
-
-ALTER SEQUENCE public.daily_reports_id_seq OWNER TO keryx;
-
---
--- Name: daily_reports_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: keryx
---
-
-ALTER SEQUENCE public.daily_reports_id_seq OWNED BY public.daily_reports.id;
 
 
 --
@@ -441,6 +373,40 @@ ALTER SEQUENCE public.prices_id_seq OWNER TO keryx;
 --
 
 ALTER SEQUENCE public.prices_id_seq OWNED BY public.prices.id;
+
+
+--
+-- Name: system_settings; Type: TABLE; Schema: public; Owner: keryx
+--
+
+CREATE TABLE public.system_settings (
+    key character varying(100) NOT NULL,
+    value jsonb NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+ALTER TABLE public.system_settings OWNER TO keryx;
+
+--
+-- Name: TABLE system_settings; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON TABLE public.system_settings IS 'Runtime system settings that persist across restarts. Settings that need hot-reload capability.';
+
+
+--
+-- Name: COLUMN system_settings.key; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.system_settings.key IS 'Setting identifier (e.g., live_trading, require_approval_always)';
+
+
+--
+-- Name: COLUMN system_settings.value; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.system_settings.value IS 'Setting value as JSONB (supports bool, int, string, null)';
 
 
 --
@@ -829,9 +795,7 @@ CREATE TABLE public.trading_profiles (
     is_system boolean DEFAULT false,
     description text,
     created_at timestamp with time zone DEFAULT now(),
-    updated_at timestamp with time zone DEFAULT now(),
-    profile_type character varying(10) DEFAULT 'base'::character varying NOT NULL,
-    CONSTRAINT check_profile_type CHECK (((profile_type)::text = ANY ((ARRAY['base'::character varying, 'long'::character varying, 'short'::character varying])::text[])))
+    updated_at timestamp with time zone DEFAULT now()
 );
 
 
@@ -880,13 +844,6 @@ COMMENT ON COLUMN public.trading_profiles.description IS 'Optional description o
 
 
 --
--- Name: COLUMN trading_profiles.profile_type; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trading_profiles.profile_type IS '[DEPRECATED] No longer used. Kept for backward compatibility.';
-
-
---
 -- Name: zones; Type: TABLE; Schema: public; Owner: keryx
 --
 
@@ -927,13 +884,6 @@ ALTER SEQUENCE public.zones_id_seq OWNED BY public.zones.id;
 
 
 --
--- Name: daily_reports id; Type: DEFAULT; Schema: public; Owner: keryx
---
-
-ALTER TABLE ONLY public.daily_reports ALTER COLUMN id SET DEFAULT nextval('public.daily_reports_id_seq'::regclass);
-
-
---
 -- Name: levels id; Type: DEFAULT; Schema: public; Owner: keryx
 --
 
@@ -955,35 +905,11 @@ ALTER TABLE ONLY public.zones ALTER COLUMN id SET DEFAULT nextval('public.zones_
 
 
 --
--- Name: active_profiles active_profiles_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
---
-
-ALTER TABLE ONLY public.active_profiles
-    ADD CONSTRAINT active_profiles_pkey PRIMARY KEY (profile_type);
-
-
---
 -- Name: backtest_runs backtest_runs_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
 --
 
 ALTER TABLE ONLY public.backtest_runs
     ADD CONSTRAINT backtest_runs_pkey PRIMARY KEY (id);
-
-
---
--- Name: daily_reports daily_reports_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
---
-
-ALTER TABLE ONLY public.daily_reports
-    ADD CONSTRAINT daily_reports_pkey PRIMARY KEY (id);
-
-
---
--- Name: daily_reports daily_reports_report_date_key; Type: CONSTRAINT; Schema: public; Owner: keryx
---
-
-ALTER TABLE ONLY public.daily_reports
-    ADD CONSTRAINT daily_reports_report_date_key UNIQUE (report_date);
 
 
 --
@@ -1024,6 +950,14 @@ ALTER TABLE ONLY public.levels
 
 ALTER TABLE ONLY public.market_conditions
     ADD CONSTRAINT market_conditions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: system_settings system_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.system_settings
+    ADD CONSTRAINT system_settings_pkey PRIMARY KEY (key);
 
 
 --
@@ -1224,6 +1158,13 @@ CREATE INDEX idx_prices_ticker_time ON public.prices USING btree (ticker, create
 
 
 --
+-- Name: idx_system_settings_updated_at; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_system_settings_updated_at ON public.system_settings USING btree (updated_at);
+
+
+--
 -- Name: idx_trade_alert_qualifications_action; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1350,13 +1291,6 @@ CREATE UNIQUE INDEX idx_trading_profiles_active ON public.trading_profiles USING
 
 
 --
--- Name: idx_trading_profiles_type; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_trading_profiles_type ON public.trading_profiles USING btree (profile_type);
-
-
---
 -- Name: idx_zones_lookup; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1375,14 +1309,6 @@ CREATE UNIQUE INDEX trade_alert_qualifications_alert_run_unique ON public.trade_
 --
 
 CREATE TRIGGER update_trading_profiles_updated_at BEFORE UPDATE ON public.trading_profiles FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column();
-
-
---
--- Name: active_profiles active_profiles_profile_name_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
---
-
-ALTER TABLE ONLY public.active_profiles
-    ADD CONSTRAINT active_profiles_profile_name_fkey FOREIGN KEY (profile_name) REFERENCES public.trading_profiles(name) ON DELETE CASCADE;
 
 
 --
@@ -1437,5 +1363,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict pikS0pHQpFDth8EaufbPpBtRXAA5Rj6PuaPrUEuhZHaMUFMKl0VQQ7r7CylyXWX
+\unrestrict saArt62ZmADQNphz3ulLJh1YBGSSBPqYETf9lnoU5LmgOLH7aULyax2a3lcG24T
 

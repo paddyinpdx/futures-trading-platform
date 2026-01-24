@@ -13,12 +13,12 @@ Usage:
     from services.trading import TradeService, TradeMonitoringService
 
     # Lifecycle operations
-    trade_service = TradeService(db_pool, config)
+    trade_service = TradeService(db_pool, system_config)
     await trade_service.open_trade(alert)
     await trade_service.close_trade(trade_id, price, reason)
 
     # Exit monitoring
-    monitoring = TradeMonitoringService(db_pool, config)
+    monitoring = TradeMonitoringService(db_pool, system_config)
     result = await monitoring.check_exits(ticker, price)
 """
 

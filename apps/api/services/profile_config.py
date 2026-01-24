@@ -229,61 +229,6 @@ class ProfileConfigService:
         profile = await self._get_active_profile()
         return profile["name"] if profile else None
 
-    # === Legacy methods for backward compatibility ===
-    # TODO: Migrate callers to use typed methods above, then remove these
-
-    def validate_and_transform_snapshot(self, config_snapshot: dict) -> dict:
-        """
-        DEPRECATED: Use validate_snapshot() instead.
-
-        Validate config_snapshot and return legacy dict format.
-        This exists for backward compatibility during migration.
-        """
-        # Validate using Pydantic
-        settings = self.validate_snapshot(config_snapshot)
-
-        # Return legacy dict format for callers not yet migrated
-        return self._to_legacy_config(settings)
-
-    async def get_config(self) -> dict:
-        """
-        DEPRECATED: Use get_profile_settings() instead.
-
-        Get merged configuration in legacy dict format.
-        This exists for backward compatibility during migration.
-        """
-        settings = await self.get_profile_settings()
-        return self._to_legacy_config(settings)
-
-    def _to_legacy_config(self, settings: ProfileSettings) -> dict:
-        """Convert ProfileSettings to legacy config dict format."""
-        merged = dict(self.system_config)
-
-        # Qualification settings under "trade_alert_qualification" key
-        merged["trade_alert_qualification"] = {
-            "min_confidence": settings.qualification.min_confidence,
-            "alert_types": settings.qualification.alert_types.model_dump(),
-            "level_context": settings.qualification.level_context.model_dump(),
-            "fvg": settings.qualification.fvg.model_dump(),
-            "hard_rejections": settings.qualification.hard_rejections.model_dump(),
-            "conditions": settings.qualification.conditions.model_dump(),
-        }
-
-        # Management settings at top level
-        merged["max_open_trades"] = settings.management.max_open_trades
-        merged["exit_settings"] = settings.management.exit_settings.model_dump()
-        merged["eod_risk_close"] = settings.management.eod_risk_close.model_dump()
-
-        return merged
-
-    async def reload(self) -> dict:
-        """
-        DEPRECATED: Use get_profile_settings() instead.
-
-        Reload configuration from database in legacy format.
-        """
-        return await self.get_config()
-
 
 # Global instance (set during startup)
 _profile_config_service: Optional[ProfileConfigService] = None

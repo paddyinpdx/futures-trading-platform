@@ -3,10 +3,10 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Settings, PlayCircle, Database, ArrowRight, RefreshCw } from 'lucide-react'
+import { Settings, PlayCircle, Database, ArrowRight, RefreshCw, FileJson, BarChart3 } from 'lucide-react'
 import { api } from '@/api/client'
 import { useSystemStore } from '@/stores/useSystemStore'
-import type { TradingProfile, DataAvailabilityResponse } from '@/api/types'
+import type { TradingProfile, DataAvailabilityResponse, BacktestRun } from '@/api/types'
 
 // Date helpers
 const getTwoYearsAgo = () => {
@@ -87,10 +87,14 @@ export function Backtest() {
   const abortControllerRef = React.useRef<AbortController | null>(null)
   // Track if user has manually changed dates (for future use)
   const [, setDatesChangedByUser] = useState(false)
-  const [resultsTab, setResultsTab] = useState<'latest' | 'datacheck'>(() => {
-    // Show Results tab if we have a saved run
-    return localStorage.getItem(BACKTEST_RUN_ID_KEY) ? 'latest' : 'datacheck'
+  const [resultsTab, setResultsTab] = useState<'profile' | 'latest' | 'datacheck'>(() => {
+    // Show Profile tab if we have a saved run, otherwise data check
+    return localStorage.getItem(BACKTEST_RUN_ID_KEY) ? 'profile' : 'datacheck'
   })
+
+  // Profile snapshot state (fetched on-demand)
+  const [configSnapshot, setConfigSnapshot] = useState<Record<string, unknown> | null>(null)
+  const [configSnapshotLoading, setConfigSnapshotLoading] = useState(false)
 
   // Results state - will be rehydrated from saved run
   const [result, setResult] = useState<BacktestResult | null>(null)
@@ -209,7 +213,7 @@ export function Backtest() {
               setSelectedProfile(run.profile_name)
             }
 
-            setResultsTab('latest')
+            setResultsTab('profile')
             setIsRehydrating(false)
             return
           }
@@ -238,6 +242,33 @@ export function Backtest() {
       localStorage.setItem(BACKTEST_SELECTED_PROFILE_KEY, selectedProfile)
     }
   }, [selectedProfile])
+
+  // Fetch config snapshot when profile tab is active
+  // This ensures we always show the latest run's config from localStorage
+  useEffect(() => {
+    if (resultsTab !== 'profile') return
+
+    const runId = localStorage.getItem(BACKTEST_RUN_ID_KEY)
+    if (!runId) {
+      setConfigSnapshot(null)
+      return
+    }
+
+    const fetchConfigSnapshot = async () => {
+      setConfigSnapshotLoading(true)
+      try {
+        const run = await api.getBacktestRun(runId)
+        setConfigSnapshot(run.config_snapshot)
+      } catch (err) {
+        console.error('Failed to fetch config snapshot:', err)
+        setConfigSnapshot(null)
+      } finally {
+        setConfigSnapshotLoading(false)
+      }
+    }
+
+    fetchConfigSnapshot()
+  }, [resultsTab])
 
   // Track the last checked date range
   const [lastCheckedEndDate, setLastCheckedEndDate] = useState<string | null>(null)
@@ -528,15 +559,24 @@ export function Backtest() {
             <Tabs>
               <TabsList>
                 <TabsTrigger
+                  active={resultsTab === 'profile'}
+                  onClick={() => setResultsTab('profile')}
+                >
+                  <FileJson className="w-3.5 h-3.5 mr-1" />
+                  Profile Snapshot
+                </TabsTrigger>
+                <TabsTrigger
                   active={resultsTab === 'datacheck'}
                   onClick={() => setResultsTab('datacheck')}
                 >
+                  <Database className="w-3.5 h-3.5 mr-1" />
                   Available Data
                 </TabsTrigger>
                 <TabsTrigger
                   active={resultsTab === 'latest'}
                   onClick={() => setResultsTab('latest')}
                 >
+                  <BarChart3 className="w-3.5 h-3.5 mr-1" />
                   Backtest Results
                 </TabsTrigger>
               </TabsList>
@@ -553,6 +593,46 @@ export function Backtest() {
               </Button>
             )}
           </div>
+
+          {/* Profile Snapshot Tab */}
+          {resultsTab === 'profile' && (
+            <Card>
+              <CardContent className="pt-6">
+                {configSnapshotLoading && (
+                  <div className="flex items-center gap-2 text-muted-foreground">
+                    <div className="animate-spin w-4 h-4 border-2 border-blue-500 border-t-transparent rounded-full" />
+                    Loading...
+                  </div>
+                )}
+                {!configSnapshotLoading && !configSnapshot && (
+                  <div className="text-muted-foreground text-sm">
+                    No backtest run found. Run a backtest to see the profile snapshot.
+                  </div>
+                )}
+                {!configSnapshotLoading && configSnapshot && (
+                  <pre className="bg-zinc-900 p-4 rounded-lg overflow-auto max-h-[1200px] text-xs font-mono border border-zinc-700">
+                    {JSON.stringify(configSnapshot, null, 2).split('\n').map((line, i) => {
+                      // Syntax highlight JSON
+                      const highlighted = line
+                        // Keys (before colon)
+                        .replace(/^(\s*)("[\w_]+")(:\s*)/g, '$1<span class="text-purple-400">$2</span>$3')
+                        // String values
+                        .replace(/:\s*("(?:[^"\\]|\\.)*")([,\s]*$)/g, ': <span class="text-green-400">$1</span>$2')
+                        // Numbers
+                        .replace(/:\s*(-?\d+\.?\d*)([,\s]*$)/g, ': <span class="text-amber-400">$1</span>$2')
+                        // Booleans
+                        .replace(/:\s*(true|false)([,\s]*$)/g, ': <span class="text-blue-400">$1</span>$2')
+                        // null
+                        .replace(/:\s*(null)([,\s]*$)/g, ': <span class="text-red-400">$1</span>$2')
+                        // Brackets
+                        .replace(/([[{}\]])/g, '<span class="text-zinc-500">$1</span>')
+                      return <span key={i} dangerouslySetInnerHTML={{ __html: highlighted + '\n' }} />
+                    })}
+                  </pre>
+                )}
+              </CardContent>
+            </Card>
+          )}
 
           {/* Results Tab */}
           {resultsTab === 'latest' && (

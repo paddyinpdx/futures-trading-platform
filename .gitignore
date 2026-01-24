@@ -23,3 +23,6 @@ venv-client/
 
 .hypothesis/
 db/backups/
+
+# Test reports (ephemeral)
+**/tests/report-*.html

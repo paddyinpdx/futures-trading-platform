@@ -66,3 +66,36 @@ forbidden_modules = [
     "subscribers",
 ]
 # Note: utils is allowed everywhere as shared utilities
+
+# =============================================================================
+# Mypy Configuration
+# =============================================================================
+# Type checking for Python code
+# Run with: python3 -m mypy schemas services/trading services/alert_processing.py
+
+[tool.mypy]
+python_version = "3.12"
+warn_return_any = true
+warn_unused_ignores = true
+show_error_codes = true
+warn_redundant_casts = true
+
+# Ignore missing imports for third-party libraries without stubs
+ignore_missing_imports = true
+
+# Stricter checks for core modules (schemas and services)
+[[tool.mypy.overrides]]
+module = [
+    "schemas.*",
+    "services.trading.*",
+    "services.alert_processing",
+    "services.profile_config",
+]
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+check_untyped_defs = true
+
+# Relaxed checks for tests
+[[tool.mypy.overrides]]
+module = "tests.*"
+disallow_untyped_defs = false

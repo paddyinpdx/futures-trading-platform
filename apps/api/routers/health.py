@@ -74,7 +74,7 @@ async def health(
     }
 
     # Add mock time info if enabled
-    if engine and engine.config.get("mock_rth_start_time"):
+    if engine and engine.system_config.mock_rth_start_time is not None:
         mock_time = engine._now()
         result["mock_time_enabled"] = True
         # Format as "HH:MM PST" (America/Los_Angeles = PST/PDT)

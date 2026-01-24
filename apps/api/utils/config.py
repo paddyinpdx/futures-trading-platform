@@ -4,13 +4,18 @@ Configuration loader for multi-account trading.
 Parses system.yml and provides helpers for account management.
 """
 
+from __future__ import annotations
+
 import os
 import re
-from typing import Dict, List, Optional
+from typing import TYPE_CHECKING, Dict, List, Optional, Union
 
 import yaml
 
 from utils.logger import log_info, log_warning
+
+if TYPE_CHECKING:
+    from schemas.system_config import SystemConfig
 
 
 def load_config() -> dict:
@@ -65,14 +70,60 @@ class AccountConfig:
 class TradingConfig:
     """Multi-account trading configuration parser."""
 
-    def __init__(self, config_dict: dict):
+    def __init__(self, config: Union["SystemConfig", dict]):
         """
         Initialize trading configuration.
 
         Args:
-            config_dict: Trading configuration from system.yml
+            config: SystemConfig model or legacy dict from system.yml
         """
         self.accounts: Dict[str, AccountConfig] = {}
+
+        # Support both typed SystemConfig and legacy dict
+        if hasattr(config, "ticker_config"):
+            # SystemConfig - use typed attribute access
+            self._init_from_system_config(config)
+        else:
+            # Legacy dict - use .get() access
+            self._init_from_dict(config)
+
+    def _init_from_system_config(self, config: "SystemConfig") -> None:
+        """Initialize from typed SystemConfig model."""
+        # Convert ticker_config dict of TickerConfig models to plain dict
+        self.ticker_config: dict = {
+            ticker: tc.model_dump() for ticker, tc in config.ticker_config.items()
+        }
+        self.allowed_tickers: List[str] = config.allowed_tickers
+        self.active_account_name: str = config.active_account
+
+        # Parse accounts from typed AccountConfig models
+        if not config.accounts:
+            raise ValueError(
+                "No accounts configured in system.yml. "
+                "Add an 'accounts' section with at least one account."
+            )
+
+        for acc in config.accounts:
+            account = AccountConfig(
+                name=acc.name,
+                account_type=acc.type,
+                account_hash=self._resolve_env(acc.account_hash),
+                default_ticker=acc.default_ticker,
+                enabled=acc.enabled,
+            )
+            self.accounts[account.name] = account
+            log_info(f"Loaded account: {account}")
+
+        # Validate active account exists
+        if self.active_account_name not in self.accounts:
+            log_warning(
+                f"Active account '{self.active_account_name}' not found in accounts list. "
+                f"Using first available account."
+            )
+            self.active_account_name = list(self.accounts.keys())[0]
+
+    def _init_from_dict(self, config_dict: dict) -> None:
+        """Initialize from legacy dict (backward compatibility)."""
         self.ticker_config: dict = config_dict.get("ticker_config", {})
         self.allowed_tickers: List[str] = config_dict.get("allowed_tickers", ["SPX"])
 

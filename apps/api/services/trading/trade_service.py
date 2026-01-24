@@ -7,7 +7,7 @@ This is the ONLY public API for trade operations.
 Usage:
     from services.trading import TradeService
 
-    trade_service = TradeService(db_pool=db_pool, config=config)
+    trade_service = TradeService(db_pool=db_pool, system_config=system_config)
 
     # Open a trade
     trade = await trade_service.open_trade(alert, profile)
@@ -37,6 +37,7 @@ from domain import Trade, TradeAlert
 from repositories import Repositories
 from repositories.alerts import AlertRepository
 from repositories.trades import TradeRepository
+from schemas.system_config import SystemConfig
 from schemas.trading_profiles import ExitSettings, PositionSettings, ProfileSettings
 from services.profile_config import get_profile_config_service
 from utils.config import TradingConfig
@@ -97,54 +98,59 @@ class TradeService:
     def __init__(
         self,
         db_pool: asyncpg.Pool,
-        config: dict,
+        system_config: SystemConfig,
         schwab_clients: dict = None,
         price_provider: PriceProvider = None,
+        qualification_config: dict = None,
     ):
         """
         Initialize trade service.
 
         Args:
             db_pool: Database connection pool
-            config: Trading configuration dict
+            system_config: Typed system configuration (timezone, market hours, accounts)
             schwab_clients: Dict of account_name -> SchwabClient (for live trading)
             price_provider: Provider for cached underlying prices
+            qualification_config: Trade alert qualification rules (from profile)
         """
         self.db = db_pool
-        self.config = config
-        self.tz = pytz.timezone(config.get("timezone", "America/Los_Angeles"))
+        self.system_config = system_config
+        self.tz = pytz.timezone(system_config.timezone)
         self.schwab_clients = schwab_clients or {}
-        self.live_trading = config.get("live_trading", False)
+        self.live_trading = system_config.live_trading
 
         # Initialize repositories
         self.repos = Repositories(db_pool)
         self.trade_repo = TradeRepository(db_pool)
         self.alert_repo = AlertRepository(db_pool)
 
-        # Multi-account configuration
-        self.trading_config = TradingConfig(config)
+        # Multi-account configuration (TradingConfig accepts SystemConfig)
+        self.trading_config = TradingConfig(system_config)
 
         # Price provider for alert qualification and exit checks
         self.price_provider = price_provider
 
-        # Parse market times
-        self.market_open = self._parse_time(config.get("market_open", "06:30"))
-        self.market_close = self._parse_time(config.get("market_close", "13:00"))
-        self.last_entry_time = self._parse_time(config.get("last_entry_time", "12:30"))
+        # Parse market times from typed config
+        self.market_open = self._parse_time(system_config.market_open)
+        self.market_close = self._parse_time(system_config.market_close)
+        self.last_entry_time = self._parse_time(system_config.last_entry_time)
 
         # Initialize qualifier (for alert processing)
-        qualifier_config = config.get("trade_alert_qualification", {})
-        self.qualifier = TradeAlertQualifier(qualifier_config, self.tz)
+        # qualification_config comes from profile settings (passed at init)
+        self._qualification_config = qualification_config or {}
+        self.qualifier = TradeAlertQualifier(self._qualification_config, self.tz)
 
         # Initialize alert processing service (handles qualification pipeline)
         # Import here to avoid circular dependency: services/__init__ → alert_processing
         # → services.trading._qualification → services.trading → trade_service
         from services.alert_processing import TradeAlertProcessingService
 
-        self.alert_service = TradeAlertProcessingService(db_pool, config, price_provider)
+        self.alert_service = TradeAlertProcessingService(
+            db_pool, system_config, price_provider, qualification_config
+        )
 
         # Initialize trade monitoring service (exit checking)
-        self._monitoring = TradeMonitoringService(db_pool, config)
+        self._monitoring = TradeMonitoringService(db_pool, system_config)
 
         execution_mode = "LIVE" if self.live_trading else "PAPER"
         schwab_status = "connected" if self.schwab_clients else "not connected"
@@ -497,10 +503,10 @@ class TradeService:
         trade_quantity = position_config.quantity
         direction = alert.get("direction", "bullish")
 
-        # Determine breakeven_mode from config
+        # Determine breakeven_mode - default to "price_pct" if not provided
+        # (Breakeven mode is now specified in profile's exit_settings, not system config)
         if breakeven_mode is None:
-            be_config = self.config.get("breakeven", {})
-            breakeven_mode = be_config.get("mode", "price_pct")
+            breakeven_mode = "price_pct"
 
         # Extract timestamp from historical context if provided
         simulation_timestamp = time_context.current_time if time_context else None
@@ -1344,9 +1350,18 @@ class TradeService:
         exit_settings_json = json.dumps(exit_settings_resolved) if exit_settings_resolved else None
 
         # Capture config snapshot for audit trail (exit_settings is the source of truth)
+        # max_open_trades comes from profile settings, not system config
+        profile_config_service = get_profile_config_service()
+        max_open_trades = 1  # Default if no profile service
+        if profile_config_service:
+            try:
+                management = await profile_config_service.get_management_settings()
+                max_open_trades = management.max_open_trades
+            except Exception:
+                pass  # Use default if profile lookup fails
+
         config_snapshot = {
-            "max_open_trades": self.config["max_open_trades"],
-            "eod_risk_close": self.config.get("eod_risk_close"),  # Optional setting
+            "max_open_trades": max_open_trades,
             "exit_settings": exit_settings_resolved,
         }
 
@@ -1646,8 +1661,8 @@ class TradeService:
 
     def _now(self) -> datetime:
         """Get current time in configured timezone."""
-        mock_time_value = self.config.get("mock_rth_start_time")
-        if mock_time_value:
+        mock_time_value = self.system_config.mock_rth_start_time
+        if mock_time_value is not None:
             mock_time_str = str(mock_time_value).zfill(4)
             mock_hour = int(mock_time_str[:2])
             mock_minute = int(mock_time_str[2:])

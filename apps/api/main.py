@@ -167,25 +167,45 @@ async def get_db_pool():
                 ProfileValidationError,
                 set_profile_config_service,
             )
+            from utils.config_loader import load_system_config
 
-            system_config = {
-                **config.get("trading", {}),
+            # Load SystemConfig from env vars + database + constants + YAML
+            system_config = await load_system_config(db_pool)
+
+            # ProfileConfigService needs system config as dict (legacy interface)
+            # Convert typed SystemConfig back to dict for backward compatibility
+            profile_config_dict = {
+                **system_config.model_dump(),
                 "trade_alert_qualification": config.get("trade_alert_qualification", {}),
             }
-            profile_config_service = ProfileConfigService(db_pool, system_config)
+            profile_config_service = ProfileConfigService(db_pool, profile_config_dict)
             await profile_config_service.load_active_profile()
             set_profile_config_service(profile_config_service)
 
-            # Initialize trade service with profile-merged config
+            # Initialize trade service with typed SystemConfig + profile settings
             # If active profile is invalid, fail fast at startup
             try:
-                engine_config = await profile_config_service.get_config()
+                profile_settings = await profile_config_service.get_profile_settings()
+                # Build qualification config dict from profile settings
+                qualification_config = {
+                    "min_confidence": profile_settings.qualification.min_confidence,
+                    "level_context": profile_settings.qualification.level_context.model_dump(),
+                    "fvg": profile_settings.qualification.fvg.model_dump(),
+                    "hard_rejections": profile_settings.qualification.hard_rejections.model_dump(),
+                    "conditions": profile_settings.qualification.conditions.model_dump(),
+                }
             except ProfileValidationError as e:
                 log_error(f"STARTUP BLOCKED: Active profile is invalid - {e}")
                 log_error("Fix the active profile or activate a valid profile before starting")
                 raise SystemExit(1) from e
 
-            trading_engine = TradeService(db_pool, engine_config, schwab_clients, price_provider)
+            trading_engine = TradeService(
+                db_pool,
+                system_config,
+                schwab_clients,
+                price_provider,
+                qualification_config,
+            )
 
             # Initialize PriceService (singleton for unified price operations)
             from services.price_service import init_price_service

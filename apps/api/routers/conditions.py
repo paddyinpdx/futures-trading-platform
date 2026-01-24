@@ -33,15 +33,24 @@ async def get_conditions_criteria() -> ConditionsCriteriaResponse:
     """Trading criteria thresholds from active profile configuration."""
     profile_service = get_profile_config_service()
     if profile_service:
-        config = await profile_service.get_config()
-        qual_config = config.get("trade_alert_qualification", {})
+        try:
+            settings = await profile_service.get_profile_settings()
+            conditions_settings = settings.qualification.conditions
+        except Exception:
+            # Fall back to defaults if no active profile
+            conditions_settings = None
     else:
-        qual_config = {}
-    conditions_config = qual_config.get("conditions", {})
+        conditions_settings = None
+
+    # Use typed access with fallback to defaults
+    if conditions_settings:
+        min_vol_pct = conditions_settings.min_volatility_percentile
+    else:
+        min_vol_pct = 25  # Default
 
     return {
         "volatility": {
-            "min_percentile": conditions_config.get("min_volatility_percentile", 25),
+            "min_percentile": min_vol_pct,
             "excellent_threshold": 60,
         },
         "overextension": {

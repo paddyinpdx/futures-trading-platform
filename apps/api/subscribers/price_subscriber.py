@@ -492,8 +492,9 @@ class ProfileConfigChangedSubscriber:
 
         try:
             if profile_config:
-                await profile_config.reload()
-                log_info(f"Reloaded config for profile '{event.profile_name}'")
+                # Validate new profile settings (no caching, so no need to "reload")
+                await profile_config.get_profile_settings()
+                log_info(f"Profile '{event.profile_name}' validated and now active")
 
             if kokoro_tts and event.reason == "activated":
                 msg = f"Trading profile changed to {event.profile_name}"

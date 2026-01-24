@@ -18,6 +18,7 @@ import pytz
 # Skip if pydantic not installed (required by services via schemas)
 pydantic = pytest.importorskip("pydantic", reason="pydantic required for trade_monitoring tests")
 
+from schemas.system_config import SystemConfig
 from services.trading.trade_monitoring_service import TradeMonitoringService
 
 
@@ -28,13 +29,12 @@ from services.trading.trade_monitoring_service import TradeMonitoringService
 
 @pytest.fixture
 def base_config():
-    """Base trading configuration for tests."""
-    return {
-        "timezone": "America/Los_Angeles",
-        "market_open": "06:30",
-        "market_close": "13:00",
-        "eod_exit_time": "12:59",
-    }
+    """Base trading configuration for tests (as SystemConfig)."""
+    return SystemConfig(
+        timezone="America/Los_Angeles",
+        market_open="06:30",
+        market_close="13:00",
+    )
 
 
 @pytest.fixture

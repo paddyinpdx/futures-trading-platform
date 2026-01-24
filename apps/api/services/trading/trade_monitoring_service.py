@@ -7,10 +7,12 @@ This service ONLY checks conditions and returns decisions - it does NOT close tr
 Usage:
     from services.trading import TradeMonitoringService
 
-    monitoring = TradeMonitoringService(db_pool, config)
+    monitoring = TradeMonitoringService(db_pool, system_config)
     result = await monitoring.check_exits(ticker, price)
     # Result contains exit decisions - caller applies them via TradeManagementService
 """
+
+from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
@@ -40,6 +42,7 @@ from schemas.trading_profiles import BreakevenSettings, EMAExitSettings, Trailin
 # Type checking imports
 if TYPE_CHECKING:
     import asyncpg
+    from schemas.system_config import SystemConfig
 
 
 # =============================================================================
@@ -89,18 +92,18 @@ class TradeMonitoringService:
     def __init__(
         self,
         db_pool: "asyncpg.Pool",
-        config: dict,
+        system_config: "SystemConfig",
     ):
         """
         Initialize trade monitoring service.
 
         Args:
             db_pool: Database connection pool
-            config: Trading configuration dict
+            system_config: Typed system configuration (timezone, market hours)
         """
         self.db = db_pool
-        self.config = config
-        self.tz = pytz.timezone(config.get("timezone", "America/Los_Angeles"))
+        self.system_config = system_config
+        self.tz = pytz.timezone(system_config.timezone)
 
         # Initialize repositories
         self.repos = Repositories(db_pool)
@@ -108,10 +111,19 @@ class TradeMonitoringService:
         # Track trades that have had initial EMA state logged (to avoid re-logging)
         self._ema_initial_logged: set[UUID] = set()
 
-        # Parse market times
-        self.market_close = self._parse_time(config.get("market_close", "13:00"))
-        # EOD exit happens 1 minute before market close
-        self.eod_exit_time = self._parse_time(config.get("eod_exit_time", "12:59"))
+        # Parse market times from typed config
+        self.market_close = self._parse_time(system_config.market_close)
+        # EOD exit happens 1 minute before market close (calculate from market_close)
+        close_parts = system_config.market_close.split(":")
+        close_hour = int(close_parts[0])
+        close_minute = int(close_parts[1])
+        # Subtract 1 minute
+        eod_minute = close_minute - 1
+        eod_hour = close_hour
+        if eod_minute < 0:
+            eod_minute = 59
+            eod_hour -= 1
+        self.eod_exit_time = time(eod_hour, eod_minute)
 
     # =========================================================================
     # PUBLIC API

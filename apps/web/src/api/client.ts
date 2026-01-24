@@ -141,6 +141,7 @@ class KeryxAPI {
 
   async getTradeLogs(tradeId: string): Promise<{
     trade_id: string
+    backtest_run_id: string | null
     logs: Array<{
       id: string
       log: string

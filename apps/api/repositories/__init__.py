@@ -20,6 +20,7 @@ from .data import DataRepository
 from .gaps import GapRepository
 from .levels import LevelRepository
 from .prices import PriceRepository
+from .system_settings import SystemSettingsRepository
 from .trade_logs import TradeLogRepository
 from .trades import TradeRepository
 from .trading_profiles import TradingProfileRepository
@@ -42,6 +43,7 @@ class Repositories:
         self._backtest_runs = None
         self._prices = None
         self._trade_logs = None
+        self._system_settings = None
 
     @property
     def levels(self) -> LevelRepository:
@@ -108,6 +110,12 @@ class Repositories:
         if self._trade_logs is None:
             self._trade_logs = TradeLogRepository(self.db)
         return self._trade_logs
+
+    @property
+    def system_settings(self) -> SystemSettingsRepository:
+        if self._system_settings is None:
+            self._system_settings = SystemSettingsRepository(self.db)
+        return self._system_settings
 
     async def get_closed_trades_for_dashboard(self, today_date, today_start) -> list[dict]:
         """
