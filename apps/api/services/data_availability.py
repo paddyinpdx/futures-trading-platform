@@ -35,11 +35,12 @@ from utils.logger import log_debug, log_info, log_warning
 BACKFILL_SECONDS_PER_DAY = 3
 
 # Mapping from alert type field names to trade alert source codes
-ALERT_TYPE_TO_SOURCE = {
-    "reversals": "REV",
-    "death_cross": "MAC",
-    "golden_cross": "MAC",
-    "orb": "ORB",
+# Some alert types have multiple source codes (e.g., REV and REVM for reversals)
+ALERT_TYPE_TO_SOURCES = {
+    "reversals": ["REV", "REVM"],  # REVM = manually submitted REV
+    "death_cross": ["MAC"],
+    "golden_cross": ["MAC"],
+    "orb": ["ORB"],
 }
 
 # Progress callback type: (message: str, percent_complete: int) -> None
@@ -67,17 +68,15 @@ class Priority:
     """Priority levels for data requirements (lower = more critical)."""
 
     TRADE_ALERTS = 0  # Must have trade alerts to backtest
-    RESTRICTIONS = 1  # Gate whether trade can happen
-    POSITION = 2  # Core price data for the traded instrument
-    EXIT_CONDITIONS = 3  # Exit logic (includes EMA exit)
+    POSITION = 1  # Core price data for the traded instrument
+    EXIT_CONDITIONS = 2  # Exit logic (levels, zones, EMA exit)
 
     @staticmethod
     def label(priority: int) -> str:
         return {
             0: "Trade Alerts",
-            1: "Restrictions",
-            2: "Position",
-            3: "Exit Conditions",
+            1: "Position",
+            2: "Exit Conditions",
         }.get(priority, "Other")
 
 
@@ -167,7 +166,6 @@ class BacktestAvailabilityReport:
         # Group by priority, then by status within each priority
         for priority in [
             Priority.TRADE_ALERTS,
-            Priority.RESTRICTIONS,
             Priority.POSITION,
             Priority.EXIT_CONDITIONS,
         ]:
@@ -236,9 +234,11 @@ def extract_requirements_from_profile(
 
     Requirements are extracted in priority order:
     0. Trade alerts - must have alerts to backtest
-    1. Restrictions - gate whether a trade can execute
-    2. Position ticker - core price data
-    3. Exit conditions + EMA exit - trade management
+    1. Position ticker - core price data (ONLY position ticker - no cross-ticker price checks)
+    2. Exit conditions (levels/zones only) - trade management
+
+    Note: Price data is only checked for the position ticker because trade management
+    currently doesn't support cross-ticker exits (e.g., "exit MES1 when SPX hits VWAP").
 
     Args:
         profile_settings: ProfileSettings model or raw dict (for backward compatibility)
@@ -252,7 +252,6 @@ def extract_requirements_from_profile(
     # Handle both typed ProfileSettings and legacy dicts
     if isinstance(profile_settings, ProfileSettings):
         position_ticker = profile_settings.position.ticker
-        restrictions = profile_settings.management.restrictions
         exit_settings = profile_settings.management.exit_settings
         # Legacy fields don't exist in typed model
         legacy_ema_settings = None
@@ -260,7 +259,6 @@ def extract_requirements_from_profile(
         position = profile_settings.get("position", {})
         position_ticker = position.get("ticker", "MES1")
         management = profile_settings.get("management", {})
-        restrictions = management.get("restrictions", [])
         exit_settings = management.get("exit_settings", {})
         legacy_ema_settings = management.get("exit_on_loss_of_ema", {})
 
@@ -273,26 +271,8 @@ def extract_requirements_from_profile(
     )
     requirements[(req.data_type, req.ticker, req.name)] = req
 
-    # --- Priority 1: Restrictions (gates trade execution) ---
-    for i, restriction in enumerate(restrictions):
-        # Handle both typed RestrictionCriterion and legacy dicts
-        if isinstance(profile_settings, ProfileSettings):
-            restriction_type = restriction.type
-            ticker = restriction.ticker
-        else:
-            restriction_type = restriction.get("type")
-            ticker = restriction.get("ticker")
-
-        if restriction_type == "price" and ticker:
-            req = DataRequirement(
-                data_type=DataType.PRICES,
-                ticker=ticker,
-                source=f"restrictions[{i}]",
-                priority=Priority.RESTRICTIONS,
-            )
-            requirements[(req.data_type, req.ticker, req.name)] = req
-
     # --- Priority 2: Position ticker (core price data) ---
+    # Only check prices for position ticker - we don't support cross-ticker trade management
     req = DataRequirement(
         data_type=DataType.PRICES,
         ticker=position_ticker,
@@ -301,7 +281,7 @@ def extract_requirements_from_profile(
     )
     requirements[(req.data_type, req.ticker, req.name)] = req
 
-    # --- Priority 3: Exit conditions + EMA exit (trade management) ---
+    # --- Priority 3: Exit conditions (levels/zones only, not prices) ---
     if exit_settings:
         # Convert to dict for _extract_from_exit_settings (handles both typed and dict)
         if isinstance(profile_settings, ProfileSettings):
@@ -347,8 +327,11 @@ def _extract_from_exit_settings(
     """
     Extract requirements from an ExitSettings object.
 
+    Only extracts LEVELS and ZONES requirements - price data is handled separately
+    (only for position ticker). This is because trade management doesn't currently
+    support cross-ticker price-based exits.
+
     If watch_ticker is not specified in a condition, defaults to the position ticker.
-    This ensures all exit conditions are checked even without explicit ticker config.
     """
     for condition_key in ["take_profit", "stop_loss", "breakeven_trigger"]:
         condition = exit_settings.get(condition_key)
@@ -383,15 +366,8 @@ def _extract_from_exit_settings(
             )
             requirements[(req.data_type, req.ticker, req.name)] = req
 
-        # Static price or points-from-entry need price data
-        if condition.get("static_price") or condition.get("points_from_entry"):
-            req = DataRequirement(
-                data_type=DataType.PRICES,
-                ticker=watch_ticker,
-                source=source,
-                priority=Priority.EXIT_CONDITIONS,
-            )
-            requirements[(req.data_type, req.ticker, req.name)] = req
+        # Note: Static price and points-from-entry exits don't need separate price
+        # data checking - they use the position ticker's price which is always checked
 
 
 def _count_trading_days(start_date: date, end_date: date) -> int:
@@ -614,7 +590,7 @@ def _build_usable_alert_pairs(
     if isinstance(profile_settings, ProfileSettings):
         alert_types = profile_settings.qualification.alert_types
         # Access typed AlertTypeConfig objects
-        for alert_type_name, source_code in ALERT_TYPE_TO_SOURCE.items():
+        for alert_type_name, source_codes in ALERT_TYPE_TO_SOURCES.items():
             config = getattr(alert_types, alert_type_name, None)
             if config is None:
                 enabled = alert_type_name != "orb"
@@ -623,12 +599,13 @@ def _build_usable_alert_pairs(
                 enabled = config.enabled
                 ticker = config.trade_alert_ticker or position_ticker
             if enabled:
-                usable_pairs.add((source_code, ticker))
+                for source_code in source_codes:
+                    usable_pairs.add((source_code, ticker))
     else:
         # Legacy dict path (for callers not yet migrated)
         qualification = profile_settings.get("qualification", {})
         alert_types = qualification.get("alert_types", {})
-        for alert_type_name, source_code in ALERT_TYPE_TO_SOURCE.items():
+        for alert_type_name, source_codes in ALERT_TYPE_TO_SOURCES.items():
             config = alert_types.get(alert_type_name)
             if config is None:
                 enabled = alert_type_name != "orb"
@@ -640,7 +617,8 @@ def _build_usable_alert_pairs(
                 enabled = config.get("enabled", True)
                 ticker = config.get("trade_alert_ticker") or position_ticker
             if enabled:
-                usable_pairs.add((source_code, ticker))
+                for source_code in source_codes:
+                    usable_pairs.add((source_code, ticker))
 
     return usable_pairs
 

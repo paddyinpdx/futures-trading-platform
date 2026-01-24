@@ -3,7 +3,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Settings, PlayCircle, Database, ArrowRight, RefreshCw, FileJson, BarChart3 } from 'lucide-react'
+import { Settings, PlayCircle, Database, ArrowRight, RefreshCw, FileJson, BarChart3, AlertTriangle } from 'lucide-react'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { api } from '@/api/client'
 import { useSystemStore } from '@/stores/useSystemStore'
 import type { TradingProfile, DataAvailabilityResponse, BacktestRun } from '@/api/types'
@@ -876,6 +877,17 @@ export function Backtest() {
                             return { label: 'Minimal', color: 'text-orange-500' }
                           }
 
+                          // Check if ticker is a futures contract (MES, MNQ, ES, NQ, etc.)
+                          const isFuturesTicker = (ticker: string) => {
+                            const base = ticker.replace(/[0-9!]+$/, '').toUpperCase()
+                            return ['MES', 'MNQ', 'ES', 'NQ', 'RTY', 'YM'].includes(base)
+                          }
+
+                          // Show warning for futures tickers with low price coverage
+                          const showFuturesWarning = req.data_type === 'prices' &&
+                            req.coverage_pct < 95 &&
+                            isFuturesTicker(req.ticker)
+
                           return (
                             <tr key={idx} className="border-t">
                               <td className="p-2 font-medium">{reqName}</td>
@@ -886,11 +898,25 @@ export function Backtest() {
                                     {getAlertCoverage(req.available).label}
                                   </span>
                                 ) : (
-                                  <span className={
-                                    req.coverage_pct >= 90 ? 'text-green-500' :
-                                    req.coverage_pct >= 50 ? 'text-yellow-500' : 'text-red-500'
-                                  }>
-                                    {req.coverage_pct.toFixed(0)}%
+                                  <span className="inline-flex items-center gap-1">
+                                    <span className={
+                                      req.coverage_pct >= 90 ? 'text-green-500' :
+                                      req.coverage_pct >= 50 ? 'text-yellow-500' : 'text-red-500'
+                                    }>
+                                      {req.coverage_pct.toFixed(0)}%
+                                    </span>
+                                    {showFuturesWarning && (
+                                      <TooltipProvider>
+                                        <Tooltip>
+                                          <TooltipTrigger asChild>
+                                            <AlertTriangle className="w-4 h-4 text-yellow-500 cursor-help" />
+                                          </TooltipTrigger>
+                                          <TooltipContent className="bg-yellow-600 text-white border-yellow-600 max-w-xs">
+                                            <p>Suggest switching to SPX as the position ticker because ThetaData cannot retrieve historical futures prices.</p>
+                                          </TooltipContent>
+                                        </Tooltip>
+                                      </TooltipProvider>
+                                    )}
                                   </span>
                                 )}
                               </td>

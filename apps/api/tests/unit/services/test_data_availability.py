@@ -75,8 +75,8 @@ class TestExtractRequirementsFromProfile:
         ]
         assert len(price_reqs) >= 1
 
-    def test_extracts_restriction_tickers(self, base_profile_settings):
-        """Should extract price restrictions with highest priority."""
+    def test_restrictions_not_extracted_for_prices(self, base_profile_settings):
+        """Restrictions should NOT add price requirements - only position ticker matters."""
         base_profile_settings["management"]["restrictions"] = [
             {"type": "price", "ticker": "SPX", "operator": "above", "value": 6000},
             {"type": "time", "operator": "after", "value": "09:30"},  # No ticker
@@ -84,10 +84,11 @@ class TestExtractRequirementsFromProfile:
 
         requirements = extract_requirements_from_profile(base_profile_settings)
 
-        spx_req = next((r for r in requirements if r.ticker == "SPX"), None)
-        assert spx_req is not None
-        assert spx_req.data_type == DataType.PRICES
-        assert spx_req.priority == Priority.RESTRICTIONS
+        # SPX should NOT be added as a price requirement (we only check position ticker)
+        spx_price_req = next(
+            (r for r in requirements if r.ticker == "SPX" and r.data_type == DataType.PRICES), None
+        )
+        assert spx_price_req is None
 
     def test_extracts_ema_exit_as_level(self, base_profile_settings):
         """Should extract legacy EMA exit as a level requirement."""
@@ -134,8 +135,8 @@ class TestExtractRequirementsFromProfile:
         assert len(zone_reqs) == 1
         assert zone_reqs[0].ticker == "SPX"
 
-    def test_extracts_exit_condition_with_static_price(self, base_profile_settings):
-        """Should extract exit conditions with static price as price requirement."""
+    def test_exit_static_price_does_not_add_price_requirement(self, base_profile_settings):
+        """Static price exits should NOT add separate price requirements."""
         base_profile_settings["management"]["long_exit_settings"] = {
             "stop_loss": {
                 "watch_ticker": "MNQ1",
@@ -145,8 +146,11 @@ class TestExtractRequirementsFromProfile:
 
         requirements = extract_requirements_from_profile(base_profile_settings)
 
+        # Only MES1 (position ticker) should have a price requirement
         price_reqs = [r for r in requirements if r.data_type == DataType.PRICES]
-        assert any(r.ticker == "MNQ1" for r in price_reqs)
+        assert len(price_reqs) == 1
+        assert price_reqs[0].ticker == "MES1"
+        assert not any(r.ticker == "MNQ1" for r in price_reqs)
 
     def test_deduplicates_requirements(self, base_profile_settings):
         """Should not duplicate requirements for the same ticker/type/name."""
@@ -163,11 +167,7 @@ class TestExtractRequirementsFromProfile:
         assert len(mes1_price_reqs) == 1
 
     def test_priority_order_in_extraction(self, base_profile_settings):
-        """Requirements should be in priority order: trade_alerts, restrictions, exit conditions."""
-        # Use a different ticker for restriction to avoid deduplication issues
-        base_profile_settings["management"]["restrictions"] = [
-            {"type": "price", "ticker": "SPX", "operator": "above", "value": 6000},
-        ]
+        """Requirements should be in priority order: trade_alerts, position, exit conditions."""
         base_profile_settings["management"]["exit_on_loss_of_ema"] = {"ema": 8}
 
         requirements = extract_requirements_from_profile(base_profile_settings)
@@ -177,9 +177,10 @@ class TestExtractRequirementsFromProfile:
         assert requirements[0].data_type == DataType.TRADE_ALERTS
         assert requirements[0].priority == Priority.TRADE_ALERTS
 
-        # Second should be restriction (SPX)
-        assert requirements[1].ticker == "SPX"
-        assert requirements[1].priority == Priority.RESTRICTIONS
+        # Second should be position ticker prices
+        assert requirements[1].ticker == "MES1"
+        assert requirements[1].data_type == DataType.PRICES
+        assert requirements[1].priority == Priority.POSITION
 
         # EMA exit condition should be present
         ema_reqs = [r for r in requirements if "ema" in r.source.lower()]
@@ -320,14 +321,6 @@ class TestBacktestAvailabilityReport:
                 AvailabilityResult(
                     requirement=DataRequirement(
                         data_type=DataType.PRICES,
-                        ticker="SPX",
-                        priority=Priority.RESTRICTIONS,
-                    ),
-                    status=AvailabilityStatus.OK,
-                ),
-                AvailabilityResult(
-                    requirement=DataRequirement(
-                        data_type=DataType.PRICES,
                         ticker="MES1",
                         priority=Priority.POSITION,
                     ),
@@ -351,11 +344,10 @@ class TestBacktestAvailabilityReport:
 
         # Check priority sections appear in order
         trade_alerts_idx = summary.find("Trade Alerts")
-        restrictions_idx = summary.find("Restrictions")
         position_idx = summary.find("Position")
         exit_idx = summary.find("Exit Conditions")
 
-        assert trade_alerts_idx < restrictions_idx < position_idx < exit_idx
+        assert trade_alerts_idx < position_idx < exit_idx
 
         # Check statuses are shown
         assert "[OK]" in summary
@@ -369,8 +361,8 @@ class TestBacktestAvailabilityReport:
 class TestPriority:
     """Tests for priority labels."""
 
-    def test_label_restrictions(self):
-        assert Priority.label(Priority.RESTRICTIONS) == "Restrictions"
+    def test_label_trade_alerts(self):
+        assert Priority.label(Priority.TRADE_ALERTS) == "Trade Alerts"
 
     def test_label_position(self):
         assert Priority.label(Priority.POSITION) == "Position"
@@ -486,13 +478,14 @@ class TestBuildUsableAlertPairs:
     """Tests for _build_usable_alert_pairs helper function."""
 
     def test_default_config_returns_all_enabled_types(self, base_profile_settings):
-        """Default config should enable REV and MAC for position ticker."""
+        """Default config should enable REV, REVM, and MAC for position ticker."""
         from services.data_availability import _build_usable_alert_pairs
 
         pairs = _build_usable_alert_pairs(base_profile_settings, "MES1")
 
-        # Default: reversals, death_cross, golden_cross enabled; orb disabled
+        # Default: reversals (REV + REVM), death_cross, golden_cross enabled; orb disabled
         assert ("REV", "MES1") in pairs
+        assert ("REVM", "MES1") in pairs  # REVM is also enabled when reversals enabled
         assert ("MAC", "MES1") in pairs
         assert ("ORB", "MES1") not in pairs
 
@@ -509,6 +502,7 @@ class TestBuildUsableAlertPairs:
         pairs = _build_usable_alert_pairs(base_profile_settings, "SPX")
 
         assert ("REV", "SPX") in pairs
+        assert ("REVM", "SPX") in pairs  # REVM is also enabled when reversals enabled
         assert ("MAC", "SPX") not in pairs  # Both death_cross and golden_cross disabled
         assert ("ORB", "SPX") not in pairs
 
@@ -523,9 +517,11 @@ class TestBuildUsableAlertPairs:
         }
         pairs = _build_usable_alert_pairs(base_profile_settings, "MES1")
 
-        # Reversals configured for SPX
+        # Reversals (REV + REVM) configured for SPX
         assert ("REV", "SPX") in pairs
+        assert ("REVM", "SPX") in pairs
         assert ("REV", "MES1") not in pairs
+        assert ("REVM", "MES1") not in pairs
 
         # MAC configured for MES1
         assert ("MAC", "MES1") in pairs
@@ -541,6 +537,7 @@ class TestBuildUsableAlertPairs:
         pairs = _build_usable_alert_pairs(base_profile_settings, "MES1")
 
         assert ("REV", "MES1") in pairs
+        assert ("REVM", "MES1") in pairs
 
     def test_disabled_alert_type_not_in_pairs(self, base_profile_settings):
         """Disabled alert types should not appear in usable pairs."""
@@ -553,6 +550,8 @@ class TestBuildUsableAlertPairs:
 
         assert ("REV", "SPX") not in pairs
         assert ("REV", "MES1") not in pairs
+        assert ("REVM", "SPX") not in pairs
+        assert ("REVM", "MES1") not in pairs
 
     def test_mixed_tickers_for_different_alert_types(self, base_profile_settings):
         """Different alert types can have different tickers."""
@@ -567,6 +566,8 @@ class TestBuildUsableAlertPairs:
         pairs = _build_usable_alert_pairs(base_profile_settings, "MES1")
 
         assert ("REV", "SPX") in pairs
+        assert ("REVM", "SPX") in pairs  # REVM is also enabled when reversals enabled
         assert ("MAC", "MES1") in pairs
         assert ("ORB", "SPX") in pairs
-        assert len(pairs) == 3  # REV, MAC, ORB (MAC appears once for both death/golden)
+        # REV, REVM, MAC, ORB (MAC appears once for both death/golden)
+        assert len(pairs) == 4
