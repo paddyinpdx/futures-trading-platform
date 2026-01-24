@@ -28,6 +28,7 @@ from repositories.levels import LevelRepository
 from repositories.zones import ZoneRepository
 from schemas.trading_profiles import ProfileSettings
 from services.historical_prices import get_historical_prices
+from utils.instruments import get_trading_days
 from utils.logger import log_debug, log_info, log_warning
 
 # Time estimate for backfilling one day of price data (seconds)
@@ -370,17 +371,21 @@ def _extract_from_exit_settings(
         # data checking - they use the position ticker's price which is always checked
 
 
-def _count_trading_days(start_date: date, end_date: date) -> int:
-    """Count weekdays in a date range (simple, excludes holidays)."""
-    from datetime import timedelta
+def _count_trading_days(start_date: date, end_date: date, ticker: str = "SPX") -> int:
+    """
+    Count trading days (excluding weekends and holidays) in a date range.
 
-    count = 0
-    current = start_date
-    while current <= end_date:
-        if current.weekday() < 5:
-            count += 1
-        current = current + timedelta(days=1)
-    return count
+    Uses pandas_market_calendars for holiday-aware counting.
+
+    Args:
+        start_date: Start of range
+        end_date: End of range
+        ticker: Symbol to determine exchange calendar (NYSE for SPX, CME for MES1)
+
+    Returns:
+        Number of trading days
+    """
+    return len(get_trading_days(start_date, end_date, ticker))
 
 
 def estimate_backfill_time(start_date: date, end_date: date) -> int:
@@ -444,40 +449,34 @@ async def _fetch_and_backfill_prices_for_range(
                           trade alert on that day. If provided, only expects
                           prices from that time onward (not from market open).
     """
-    from datetime import timedelta
-
     total_expected = 0
     total_actual = 0
     total_gaps = 0
     days_checked = 0
 
-    # Count total trading days for progress
-    total_trading_days = _count_trading_days(start_date, end_date)
+    # Get actual trading days (excludes weekends and holidays)
+    trading_days_list = get_trading_days(start_date, end_date, ticker)
+    total_trading_days = len(trading_days_list)
 
-    current = start_date
-    while current <= end_date:
-        # Skip weekends
-        if current.weekday() < 5:
-            days_checked += 1
+    for current in trading_days_list:
+        days_checked += 1
 
-            # Report progress
-            if on_progress:
-                pct = int(100 * days_checked / total_trading_days) if total_trading_days > 0 else 0
-                on_progress(
-                    f"Fetching {ticker} prices for {current} ({days_checked}/{total_trading_days})",
-                    pct,
-                )
+        # Report progress
+        if on_progress:
+            pct = int(100 * days_checked / total_trading_days) if total_trading_days > 0 else 0
+            on_progress(
+                f"Fetching {ticker} prices for {current} ({days_checked}/{total_trading_days})",
+                pct,
+            )
 
-            # Get the first alert time for this day (if known)
-            day_start_time = first_alert_times.get(current) if first_alert_times else None
+        # Get the first alert time for this day (if known)
+        day_start_time = first_alert_times.get(current) if first_alert_times else None
 
-            # This attempts DB -> ThetaData fallback and persists results
-            result = await get_historical_prices(db_pool, ticker, current, day_start_time)
-            total_expected += result.expected_count
-            total_actual += result.actual_count
-            total_gaps += result.gap_count
-
-        current = current + timedelta(days=1)
+        # This attempts DB -> ThetaData fallback and persists results
+        result = await get_historical_prices(db_pool, ticker, current, day_start_time)
+        total_expected += result.expected_count
+        total_actual += result.actual_count
+        total_gaps += result.gap_count
 
     coverage_pct = (100 * total_actual / total_expected) if total_expected > 0 else 0.0
 
@@ -515,8 +514,8 @@ async def _check_level_availability(
     level_repo = LevelRepository(db_pool)
     count = await level_repo.count_days_with_level(ticker, level_name, start_date, end_date)
 
-    # Count expected trading days (simple - excludes weekends)
-    expected_days = _count_trading_days(start_date, end_date)
+    # Count expected trading days (excludes weekends and holidays)
+    expected_days = _count_trading_days(start_date, end_date, ticker)
 
     if count == 0:
         status = AvailabilityStatus.MISSING
@@ -681,8 +680,8 @@ async def _check_trade_alerts_availability(
         qty = row["count"]
         detail_lines.append(f"{indicator} {row['ticker']}: {qty} {row['source']}")
 
-    # Count expected trading days
-    expected_days = _count_trading_days(start_date, end_date)
+    # Count expected trading days (excludes weekends and holidays)
+    expected_days = _count_trading_days(start_date, end_date, ticker)
 
     if days_with_alerts == 0:
         status = AvailabilityStatus.MISSING
@@ -763,7 +762,7 @@ async def check_backtest_requirements(
 
     # Count price requirements for time estimation
     price_reqs = [r for r in requirements if r.data_type == DataType.PRICES]
-    trading_days = _count_trading_days(start_date, end_date)
+    trading_days = _count_trading_days(start_date, end_date, position_ticker)
     total_price_days = len(price_reqs) * trading_days
 
     if on_progress and total_price_days > 0:
