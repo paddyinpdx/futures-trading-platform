@@ -26,3 +26,6 @@ db/backups/
 
 # Test reports (ephemeral)
 **/tests/report-*.html
+
+# Vitest HTML report artifacts
+apps/web/html/
