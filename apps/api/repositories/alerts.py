@@ -45,10 +45,16 @@ class AlertRepository(BaseRepository):
         Returns:
             List of trade alert dicts with confidence info
         """
-        # Build date range conditions
-        date_conditions, params, param_idx = self.build_date_range_conditions(
-            "a.created_at", start_date, end_date, param_idx=1
+        # Build date range conditions - params will start at $1
+        # We need to reserve $1 and $2 for the backtest date range lookup
+        backtest_start = start_date or date.today()
+        backtest_end = end_date or date.today()
+
+        date_conditions, date_params, param_idx = self.build_date_range_conditions(
+            "a.created_at", start_date, end_date, param_idx=3
         )
+        # Prepend backtest date params
+        params = [backtest_start, backtest_end] + date_params
         where_clause = f"WHERE {' AND '.join(date_conditions)}" if date_conditions else ""
 
         # Complex query to get the "effective" qualification for each alert:
@@ -60,12 +66,13 @@ class AlertRepository(BaseRepository):
         # 4. Check traded status only for the SHOWN qualification
         query = f"""
             WITH latest_backtest AS (
-                -- Find the most recent completed backtest for the date range
+                -- Find the most recent completed backtest for the REQUESTED date range
+                -- Use the passed dates, not CURRENT_DATE (which is UTC and may differ from PT)
                 SELECT id, completed_at
                 FROM backtest_runs
                 WHERE status = 'completed'
-                  AND date_range_start <= CURRENT_DATE
-                  AND date_range_end >= CURRENT_DATE
+                  AND date_range_start <= $1
+                  AND date_range_end >= $2
                 ORDER BY completed_at DESC
                 LIMIT 1
             ),
@@ -527,6 +534,67 @@ class AlertRepository(BaseRepository):
         return await self.store_qualification(
             alert_id, raw_score, qualification_result, backtest_run_id
         )
+
+    async def store_early_disqualification(
+        self,
+        alert_id: UUID,
+        raw_score: int,
+        skip_reason: str,
+        backtest_run_id: Optional[UUID] = None,
+    ) -> UUID:
+        """
+        Store a disqualification record for alerts rejected before full qualification.
+
+        Used when an alert's (source, ticker) doesn't match the profile's configured
+        alert types. Creates a qualification record with qualified_score=raw_score
+        (since it was blocked before scoring, not scored to 0) and the skip reason,
+        so the UI can show why the alert was ignored.
+
+        Args:
+            alert_id: Alert UUID
+            raw_score: Original confidence from indicator
+            skip_reason: Why this alert was rejected (e.g., "alert_source_ticker_not_configured")
+            backtest_run_id: Optional backtest run ID (None for live trading)
+
+        Returns:
+            UUID of qualification record (created or updated)
+        """
+        import json
+
+        details = {
+            "action": "skip",
+            "skip_reason": skip_reason,
+            "tags": [],
+            "stop_loss_pct": None,
+            "profit_target_pct": None,
+            "nearest_support": None,
+            "nearest_resistance": None,
+            "confluence_count": 0,
+            "directional_bias": None,
+        }
+
+        # For early disqualification, qualified_score = raw_score (not 0)
+        # The alert was blocked before qualification, not scored down to 0
+        row = await self.fetchrow(
+            """
+            INSERT INTO trade_alert_qualifications (trade_alert_id, raw_score, qualified_score, qualification_details, trade_skip_reason, backtest_run_id)
+            VALUES ($1, $2, $2, $3, $4, $5)
+            ON CONFLICT (trade_alert_id, COALESCE(backtest_run_id, '00000000-0000-0000-0000-000000000000'::uuid)) DO UPDATE SET
+                raw_score = EXCLUDED.raw_score,
+                qualified_score = EXCLUDED.raw_score,
+                qualification_details = EXCLUDED.qualification_details,
+                trade_skip_reason = EXCLUDED.trade_skip_reason,
+                created_at = now()
+            RETURNING id
+            """,
+            alert_id,
+            raw_score,
+            json.dumps(details),
+            skip_reason,
+            backtest_run_id,
+        )
+
+        return row["id"]
 
     async def get_qualification_score(self, qualification_id: UUID) -> Optional[int]:
         """

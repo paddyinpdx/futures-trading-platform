@@ -258,8 +258,22 @@ export function AlertCard({ alert }: AlertCardProps) {
       )}
 
       {/* Trade Badge - shows trade status for qualified alerts */}
-      {/* Priority: 1. Traded (green check), 2. Pending approval (orange), 3. Blocked (red X) */}
-      {(alert.has_trade || alert.traded) ? (
+      {/* Priority: 1. Blocked/Ignored (skip reason), 2. Pending approval, 3. Traded */}
+      {/* trade_skip_reason takes priority - if blocked, show that even if a trade exists from previous run */}
+      {alert.trade_skip_reason ? (
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span className="px-2.5 py-1 rounded-full bg-zinc-500/20 text-zinc-400 border border-zinc-500/30 text-xs font-bold whitespace-nowrap cursor-pointer">
+                ⊘ Ignored
+              </span>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" className="bg-zinc-700 text-white border-zinc-600">
+              {alert.trade_skip_reason.replace(/_/g, ' ')}
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      ) : (alert.has_trade || alert.traded) ? (
         alert.trade_approval_required ? (
           <span className="px-2.5 py-1 rounded-full bg-orange-500/20 text-orange-600 dark:text-orange-400 border border-orange-500/30 text-xs font-bold whitespace-nowrap">
             ! Pending
@@ -269,19 +283,6 @@ export function AlertCard({ alert }: AlertCardProps) {
             ✓ Trade
           </span>
         )
-      ) : alert.trade_skip_reason ? (
-        <TooltipProvider>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span className="px-2.5 py-1 rounded-full bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30 text-xs font-bold whitespace-nowrap cursor-pointer">
-                🚫 Blocked
-              </span>
-            </TooltipTrigger>
-            <TooltipContent side="bottom" className="bg-blue-600 text-white border-blue-700">
-              {alert.trade_skip_reason}
-            </TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
       ) : null}
 
       {/* Price Badge */}

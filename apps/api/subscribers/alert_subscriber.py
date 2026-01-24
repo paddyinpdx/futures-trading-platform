@@ -195,6 +195,9 @@ class AlertQualifierSubscriber:
                 "trade_alert_qualification_id": None,
             }
 
+        # Create alert repository early - needed for both skip and qualification paths
+        alert_repo = AlertRepository(db_pool)
+
         # =======================================================================
         # (SOURCE, TICKER) VALIDATION
         # Check if this alert's (source, ticker) matches the profile's configured
@@ -216,6 +219,16 @@ class AlertQualifierSubscriber:
                 f"Skipping alert {event.alert_id}: {alert_pair} "
                 f"not in profile's configured pairs: {usable_pairs}"
             )
+            # Store disqualification record so it appears in the UI with skip reason
+            alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
+            backtest_run_uuid = (
+                UUID(effective_backtest_run_id)
+                if isinstance(effective_backtest_run_id, str)
+                else effective_backtest_run_id
+            )
+            qual_id = await alert_repo.store_early_disqualification(
+                alert_id, event.confidence, reason, backtest_run_uuid
+            )
             await self._publish_disqualified(
                 event,
                 qualified_confidence=0,
@@ -227,10 +240,8 @@ class AlertQualifierSubscriber:
                 "qualified_confidence": 0,
                 "reason": reason,
                 "qualification_tags": [],
-                "trade_alert_qualification_id": None,
+                "trade_alert_qualification_id": str(qual_id),
             }
-
-        alert_repo = AlertRepository(db_pool)
 
         try:
             ticker = event.ticker
