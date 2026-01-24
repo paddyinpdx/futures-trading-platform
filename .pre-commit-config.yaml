@@ -28,6 +28,16 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+      # Check that SQL is only in repositories
+      - id: sql-in-repos
+        name: sql-in-repos (architecture)
+        entry: scripts/pre-commit/check-sql-in-repos.sh
+        language: script
+        types: [python]
+        files: ^apps/api/
+        pass_filenames: false
+        stages: [pre-commit]
+
       # Run all tests (unit + API + webhook)
       - id: pytest
         name: pytest (unit + API + webhook tests)
