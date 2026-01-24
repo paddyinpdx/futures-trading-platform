@@ -413,7 +413,7 @@ async def run_date_range(
     time_analysis = defaultdict(lambda: {"count": 0, "wins": 0, "total_pnl": 0})
 
     for trade in all_trades:
-        entry_time = datetime.fromisoformat(trade["entry_time"])
+        entry_time = datetime.fromisoformat(trade["opened_at"])
         hour = entry_time.strftime("%H:00")
 
         time_analysis[hour]["count"] += 1
