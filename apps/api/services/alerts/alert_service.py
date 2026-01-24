@@ -137,6 +137,49 @@ class AlertService:
 
         return alert_id, True
 
+    async def publish_historical_alert(
+        self,
+        alert_id: UUID,
+        time_context,
+        backtest_run_id: str,
+    ) -> bool:
+        """
+        Publish TradeAlertStoredEvent for an existing historical alert.
+
+        Used by the backtester to replay alerts through the event system.
+        The alert already exists in the database - we just publish the event
+        with backtest context so subscribers process it identically to live alerts.
+
+        Args:
+            alert_id: UUID of the existing alert
+            time_context: TimeContext for historical data lookups
+            backtest_run_id: ID of the backtest run (used for profile lookup)
+
+        Returns:
+            True if event was published, False if alert not found
+        """
+        alert = await self.repos.alerts.get_alert_by_id(alert_id)
+        if not alert:
+            log_debug(f"Alert {alert_id} not found, cannot publish historical event")
+            return False
+
+        event = TradeAlertStoredEvent(
+            alert_id=str(alert_id),
+            ticker=alert.get("ticker", ""),
+            source=alert.get("source", ""),
+            message=alert.get("tv_alert_message", ""),
+            direction=alert.get("direction"),
+            confidence=alert.get("confidence", 0) or 0,
+            price=float(alert["price"]) if alert.get("price") else None,
+            icons=alert.get("icons", ""),
+            timestamp=alert.get("timestamp", datetime.now(pytz.UTC)),
+            time_context=time_context,
+            backtest_run_id=backtest_run_id,
+        )
+        await get_event_bus().publish("TradeAlertStoredEvent", event)
+        log_debug(f"Published historical TradeAlertStoredEvent for alert {alert_id}")
+        return True
+
     async def get_recent_alerts(
         self,
         ticker: str = None,

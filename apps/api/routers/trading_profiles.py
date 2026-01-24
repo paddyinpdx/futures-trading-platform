@@ -7,8 +7,11 @@ Handles CRUD operations for trading profiles.
 from asyncpg.exceptions import UniqueViolationError
 from fastapi import APIRouter, Depends, HTTPException
 
+from pydantic import BaseModel, ValidationError
+
 from repositories import Repositories
 from schemas.trading_profiles import (
+    ProfileSettings,
     TradingProfileCreate,
     TradingProfileDuplicate,
     TradingProfileListResponse,
@@ -17,6 +20,14 @@ from schemas.trading_profiles import (
 )
 from utils.dependencies import get_repositories
 from utils.logger import log_debug, log_info
+
+
+class ProfileValidationResult(BaseModel):
+    """Result of profile validation."""
+
+    valid: bool
+    errors: list[str] = []
+
 
 router = APIRouter(prefix="/trading-profiles", tags=["Trade Profiles"])
 
@@ -57,6 +68,29 @@ async def get_profile(name: str, repos: Repositories = Depends(get_repositories)
     if not profile:
         raise HTTPException(status_code=404, detail=f"Profile '{name}' not found")
     return profile
+
+
+@router.post("/validate", response_model=ProfileValidationResult)
+async def validate_profile_settings(settings: dict):
+    """
+    Validate profile settings without saving.
+
+    Use this before creating/updating a profile or running a backtest
+    to check if the settings are valid.
+
+    Returns 200 with valid=true if settings are valid.
+    Returns 200 with valid=false and error details if invalid.
+    """
+    try:
+        ProfileSettings.model_validate(settings)
+        return ProfileValidationResult(valid=True, errors=[])
+    except ValidationError as e:
+        errors = []
+        for err in e.errors():
+            field = ".".join(str(x) for x in err["loc"])
+            msg = err["msg"]
+            errors.append(f"{field}: {msg}")
+        return ProfileValidationResult(valid=False, errors=errors)
 
 
 @router.post("", response_model=TradingProfileResponse, status_code=201)

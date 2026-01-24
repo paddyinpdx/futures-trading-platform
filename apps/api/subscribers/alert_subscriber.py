@@ -28,6 +28,10 @@ from events import (
     TradeAlertDisqualifiedEvent,
     get_event_bus,
 )
+from repositories.backtest_runs import BacktestRunRepository
+from schemas.trading_profiles import PositionSettings, ProfileSettings
+from services.data_availability import _build_usable_alert_pairs
+from services.profile_config import ProfileValidationError
 from utils.logger import log_debug, log_info, log_error, log_warning
 
 
@@ -93,13 +97,126 @@ class AlertQualifierSubscriber:
                 "trade_alert_qualification_id": None,
             }
 
-        # Get fresh config from profile service (no caching - always current)
+        # Get config via ProfileConfigService - single source of truth
+        config = {}
+        profile = None
+        effective_backtest_run_id = None  # UUID of backtest run for qualification storage
+
         profile_config_service = self.get_profile_config_service()
-        if profile_config_service:
-            config = await profile_config_service.get_config()
+        if not profile_config_service:
+            log_warning("AlertQualifierSubscriber: No profile config service available")
+            return {
+                "action": "error",
+                "reason": "no_profile_config_service",
+                "qualified_confidence": event.confidence,
+                "qualification_tags": [],
+                "trade_alert_qualification_id": None,
+            }
+
+        if event.backtest_run_id:
+            # Backtest mode: use frozen config_snapshot, validate via ProfileConfigService
+            from uuid import UUID
+
+            backtest_repo = BacktestRunRepository(db_pool)
+            effective_backtest_run_id = (
+                UUID(event.backtest_run_id)
+                if isinstance(event.backtest_run_id, str)
+                else event.backtest_run_id
+            )
+            backtest_run = await backtest_repo.get_by_id(effective_backtest_run_id)
+            if not backtest_run:
+                log_warning(f"Backtest run {event.backtest_run_id} not found")
+                return {
+                    "action": "error",
+                    "reason": "backtest_run_not_found",
+                    "qualified_confidence": event.confidence,
+                    "qualification_tags": [],
+                    "trade_alert_qualification_id": None,
+                }
+
+            config_snapshot = backtest_run.get("config_snapshot")
+            if not config_snapshot:
+                log_warning(f"Backtest run {event.backtest_run_id} has no config_snapshot")
+                return {
+                    "action": "error",
+                    "reason": "no_config_snapshot",
+                    "qualified_confidence": event.confidence,
+                    "qualification_tags": [],
+                    "trade_alert_qualification_id": None,
+                }
+
+            try:
+                # Validate and transform the frozen snapshot
+                config = profile_config_service.validate_and_transform_snapshot(config_snapshot)
+                # Create profile-like structure for downstream code
+                profile = {
+                    "name": backtest_run.get("profile_name", "backtest"),
+                    "settings": config_snapshot,
+                }
+                log_debug(f"Using config_snapshot for backtest {event.backtest_run_id}")
+            except ProfileValidationError as e:
+                log_warning(f"Invalid config_snapshot for backtest: {e}")
+                return {
+                    "action": "error",
+                    "reason": str(e),
+                    "qualified_confidence": event.confidence,
+                    "qualification_tags": [],
+                    "trade_alert_qualification_id": None,
+                }
         else:
+            # Live mode: use active profile
+            try:
+                config = await profile_config_service.get_config()
+                profile = await profile_config_service.get_active_profile()
+            except ProfileValidationError as e:
+                log_warning(f"Failed to load active profile: {e}")
+                return {
+                    "action": "error",
+                    "reason": str(e),
+                    "qualified_confidence": event.confidence,
+                    "qualification_tags": [],
+                    "trade_alert_qualification_id": None,
+                }
+
+        if not profile:
             log_warning("AlertQualifierSubscriber: No profile config service, using empty config")
-            config = {}
+
+        # =======================================================================
+        # (SOURCE, TICKER) VALIDATION
+        # Check if this alert's (source, ticker) matches the profile's configured
+        # alert types. This is the SINGLE SOURCE OF TRUTH for alert eligibility -
+        # both live and backtest paths go through here.
+        # =======================================================================
+        if profile:
+            # Validate profile settings through Pydantic for type safety
+            validated_settings = ProfileSettings.model_validate(profile.get("settings", {}))
+            position_ticker = validated_settings.position.ticker
+            usable_pairs = _build_usable_alert_pairs(validated_settings, position_ticker)
+
+            alert_pair = (event.source, event.ticker)
+            log_debug(
+                f"Source/ticker validation: alert={alert_pair}, usable={usable_pairs}, "
+                f"alert_types={validated_settings.qualification.alert_types}"
+            )
+            if alert_pair not in usable_pairs:
+                reason = f"alert_source_ticker_not_configured: {event.source}/{event.ticker}"
+                log_info(
+                    f"Skipping alert {event.alert_id}: {alert_pair} "
+                    f"not in profile's configured pairs: {usable_pairs}"
+                )
+                await self._publish_disqualified(
+                    event,
+                    qualified_confidence=0,
+                    reason=reason,
+                    result=None,
+                )
+                return {
+                    "action": "disqualified",
+                    "qualified_confidence": 0,
+                    "reason": reason,
+                    "qualification_tags": [],
+                    "trade_alert_qualification_id": None,
+                }
 
         alert_repo = AlertRepository(db_pool)
 
@@ -149,7 +266,7 @@ class AlertQualifierSubscriber:
             # Store confidence record and capture the ID
             alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
             trade_alert_qualification_id = await alert_repo.store_confidence(
-                alert_id, raw_confidence, result
+                alert_id, raw_confidence, result, backtest_run_id=effective_backtest_run_id
             )
 
             qualified_confidence = result.confidence
@@ -236,6 +353,9 @@ class AlertQualifierSubscriber:
                 qualification_tags=tags,
                 trade_opened=False,  # Not yet - TradeOpeningSubscriber handles this
                 trade_id=None,
+                # Propagate backtest context
+                time_context=event.time_context,
+                backtest_run_id=event.backtest_run_id,
             ),
         )
 
@@ -262,6 +382,9 @@ class AlertQualifierSubscriber:
                 timestamp=datetime.now(pytz.UTC),
                 disqualification_reason=reason,
                 qualification_details=result.to_dict() if result else None,
+                # Propagate backtest context
+                time_context=event.time_context,
+                backtest_run_id=event.backtest_run_id,
             ),
         )
 
@@ -307,7 +430,7 @@ class TradeOpeningSubscriber:
         time_context=None,
         account_name: str = None,
         backtest_run_id: str = None,
-        position_config: dict = None,
+        position_config: PositionSettings = None,
     ) -> dict:
         """
         Decide whether to open a trade from a qualified alert.
@@ -322,7 +445,7 @@ class TradeOpeningSubscriber:
             time_context: For backtesting - provides time context
             account_name: Account to use (e.g., "Backtest")
             backtest_run_id: ID of backtest run if applicable
-            position_config: Position configuration override
+            position_config: Position settings (ticker, quantity) - validated Pydantic model
 
         Returns:
             Dict with trade result for callers that need synchronous processing
@@ -342,21 +465,80 @@ class TradeOpeningSubscriber:
                 "trade": None,
             }
 
-        # Get fresh config from profile service (no caching - always current)
-        profile_config_service = self.get_profile_config_service()
-        if profile_config_service:
-            config = await profile_config_service.get_config()
-        else:
-            log_warning("TradeOpeningSubscriber: No profile config service, using empty config")
-            config = {}
-
         db_pool = self.get_db_pool()
         alert_repo = AlertRepository(db_pool) if db_pool else None
         trade_repo = TradeRepository(db_pool) if db_pool else None
 
+        # Get config - from backtest_runs table if backtest_run_id present, otherwise active profile
+        # Prefer event's backtest_run_id, fall back to parameter (legacy support during transition)
+        effective_backtest_run_id = event.backtest_run_id or backtest_run_id
+        effective_time_context = event.time_context or time_context
+
+        profile_config_service = self.get_profile_config_service()
+
+        if effective_backtest_run_id:
+            # Backtest mode: look up and validate config from backtest_runs table
+            backtest_repo = BacktestRunRepository(db_pool)
+            run_id = (
+                UUID(effective_backtest_run_id)
+                if isinstance(effective_backtest_run_id, str)
+                else effective_backtest_run_id
+            )
+            backtest_run = await backtest_repo.get_by_id(run_id)
+            if backtest_run and backtest_run.get("config_snapshot"):
+                try:
+                    # Validate and transform to legacy config format
+                    config = profile_config_service.validate_and_transform_snapshot(
+                        backtest_run["config_snapshot"]
+                    )
+                    log_debug(
+                        f"Using validated config from backtest run {effective_backtest_run_id}"
+                    )
+                except ProfileValidationError as e:
+                    log_warning(
+                        f"Invalid config_snapshot for backtest {effective_backtest_run_id}: {e}"
+                    )
+                    return {
+                        "action": "error",
+                        "reason": f"invalid_config_snapshot: {e}",
+                        "trade": None,
+                    }
+            else:
+                log_warning(
+                    f"Backtest run {effective_backtest_run_id} not found or has no config_snapshot"
+                )
+                return {
+                    "action": "error",
+                    "reason": "backtest_run_not_found",
+                    "trade": None,
+                }
+        else:
+            # Live mode: use active profile (validates automatically)
+            if profile_config_service:
+                try:
+                    config = await profile_config_service.get_config()
+                except ProfileValidationError as e:
+                    log_warning(f"Invalid active profile: {e}")
+                    return {
+                        "action": "error",
+                        "reason": f"invalid_profile: {e}",
+                        "trade": None,
+                    }
+            else:
+                log_warning("TradeOpeningSubscriber: No profile config service")
+                return {
+                    "action": "error",
+                    "reason": "no_profile_config_service",
+                    "trade": None,
+                }
+
         ticker = event.ticker
         qualified_confidence = event.qualified_confidence
         alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
+
+        # Backtest mode: skip late entry check and use time_context for time-based checks
+        is_backtest = bool(effective_backtest_run_id)
+        effective_skip_late_entry = skip_late_entry_check or is_backtest
 
         async def set_skip_reason(reason: str):
             """Helper to set skip reason in DB."""
@@ -367,11 +549,15 @@ class TradeOpeningSubscriber:
                     log_warning(f"Failed to set skip reason: {e}")
 
         # Check market hours (ticker-aware: futures have extended hours)
+        # For backtesting, use time_context.current_time; for live, use now
         timezone = config.get("timezone", "America/Los_Angeles")
         tz = pytz.timezone(timezone)
-        now = datetime.now(tz)
+        if effective_time_context and effective_time_context.current_time:
+            check_time = effective_time_context.current_time
+        else:
+            check_time = datetime.now(tz)
 
-        if not is_market_hours_for_ticker(ticker, now, timezone):
+        if not is_market_hours_for_ticker(ticker, check_time, timezone):
             log_debug(f"Outside market hours for {ticker}, skipping alert {event.alert_id}")
             await set_skip_reason("outside_market_hours")
             return {
@@ -391,8 +577,8 @@ class TradeOpeningSubscriber:
                 "trade": None,
             }
 
-        # Check minimum confidence threshold
-        min_confidence = config.get("trade_alert_qualification", {}).get("min_confidence", 0)
+        # Check minimum confidence threshold (config is validated, key exists)
+        min_confidence = config["trade_alert_qualification"]["min_confidence"]
         if qualified_confidence < min_confidence:
             log_debug(
                 f"Confidence {qualified_confidence} below minimum {min_confidence}, "
@@ -405,10 +591,10 @@ class TradeOpeningSubscriber:
                 "trade": None,
             }
 
-        # Check max open trades
+        # Check max open trades (config is validated, key exists)
         if trade_repo:
             open_trades = await trade_repo.get_open_trades_by_ticker(None, True)
-            max_trades = config.get("max_open_trades", 1)
+            max_trades = config["max_open_trades"]
             if len(open_trades) >= max_trades:
                 log_debug(f"Max trades ({max_trades}) reached, skipping alert {event.alert_id}")
                 await set_skip_reason(f"max_trades_{max_trades}_reached")
@@ -419,11 +605,11 @@ class TradeOpeningSubscriber:
                 }
 
         # Check past last entry time (skip for backtesting)
-        if not skip_late_entry_check:
+        if not effective_skip_late_entry:
             last_entry_str = config.get("last_entry_time", "12:30")
             parts = last_entry_str.split(":")
             last_entry_time = time(int(parts[0]), int(parts[1]))
-            current_time = now.time()
+            current_time = check_time.time()
 
             if current_time >= last_entry_time:
                 log_info(f"Past last entry time, alert {event.alert_id} requires confirmation")
@@ -472,17 +658,53 @@ class TradeOpeningSubscriber:
                 else None
             )
 
+            # Reconstruct qualification_result from event.qualification_details
+            # This is needed for logging the qualification summary in trade logs
+            qualification_result = None
+            if event.qualification_details:
+                from services.trading._qualification import TradeAlertQualificationResult
+
+                qd = event.qualification_details
+                qualification_result = TradeAlertQualificationResult(
+                    action=qd.get("action", "trade"),
+                    confidence=qd.get("confidence", event.qualified_confidence),
+                    original_confidence=qd.get("original_confidence", event.raw_confidence),
+                    stop_loss_pct=qd.get("stop_loss_pct", 0),
+                    profit_target_pct=qd.get("profit_target_pct", 0),
+                    tags=qd.get("tags", []),
+                    skip_reason=qd.get("skip_reason"),
+                    nearest_support=qd.get("nearest_support"),
+                    nearest_resistance=qd.get("nearest_resistance"),
+                    confluence_count=qd.get("confluence_count", 0),
+                    directional_bias=qd.get("directional_bias"),
+                )
+
             # Call open_trade_from_qualified_alert - skips re-qualification
             # since AlertQualifierSubscriber already did it
+            # For backtesting, use "Backtest" account and derive configs from config_snapshot
+            effective_account = account_name or ("Backtest" if is_backtest else None)
+            effective_position_config = position_config
+            effective_exit_settings = None
+            if is_backtest and config:
+                # Extract configs from backtest run's config_snapshot
+                if effective_position_config is None:
+                    position_dict = config.get("position")
+                    if position_dict:
+                        effective_position_config = PositionSettings.model_validate(position_dict)
+                # Extract exit_settings from management.exit_settings in config_snapshot
+                # This ensures backtest uses the exact settings from the profile at run time
+                effective_exit_settings = config.get("management", {}).get("exit_settings")
             result = await trading_engine.open_trade_from_qualified_alert(
                 alert_id=alert_id,
                 alert=alert_data,
                 trade_alert_qualification_id=trade_alert_qualification_id,
                 qualification_tags=event.qualification_tags,
-                account_name=account_name,
-                time_context=time_context,
-                backtest_run_id=backtest_run_id,
-                position_config=position_config,
+                qualification_result=qualification_result,
+                account_name=effective_account,
+                time_context=effective_time_context,
+                backtest_run_id=effective_backtest_run_id,
+                position_config=effective_position_config,
+                exit_settings_config=effective_exit_settings,
             )
 
             if result.get("action") == "opened":

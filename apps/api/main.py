@@ -162,7 +162,11 @@ async def get_db_pool():
             price_provider = DbPriceProvider(db_pool)
 
             # Initialize ProfileConfigService and load active profile
-            from services.profile_config import ProfileConfigService, set_profile_config_service
+            from services.profile_config import (
+                ProfileConfigService,
+                ProfileValidationError,
+                set_profile_config_service,
+            )
 
             system_config = {
                 **config.get("trading", {}),
@@ -173,7 +177,14 @@ async def get_db_pool():
             set_profile_config_service(profile_config_service)
 
             # Initialize trade service with profile-merged config
-            engine_config = await profile_config_service.get_config()
+            # If active profile is invalid, fail fast at startup
+            try:
+                engine_config = await profile_config_service.get_config()
+            except ProfileValidationError as e:
+                log_error(f"STARTUP BLOCKED: Active profile is invalid - {e}")
+                log_error("Fix the active profile or activate a valid profile before starting")
+                raise SystemExit(1) from e
+
             trading_engine = TradeService(db_pool, engine_config, schwab_clients, price_provider)
 
             # Initialize PriceService (singleton for unified price operations)

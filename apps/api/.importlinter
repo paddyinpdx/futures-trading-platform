@@ -32,9 +32,11 @@ forbidden_modules =
     repositories.trades
     repositories.alerts
     repositories.levels
-# data_availability is a service that legitimately uses repositories for alert fetching
+# data_availability and AlertService are service facades that legitimately use repositories
+# Backtester uses these facades rather than repositories directly - correct pattern
 ignore_imports =
     services.backtesting.backtest_service -> services.data_availability
+    services.backtesting.backtest_service -> services.alerts
 
 # =============================================================================
 # Router/Handler Encapsulation
@@ -50,9 +52,6 @@ forbidden_modules =
     services.trading._exit_rules
     services.trading._qualification
     services.alert_processing
-# Backfill router needs TradeAlertQualifier for historical data import
-ignore_imports =
-    routers.alerts_backfill -> services.trading._qualification
 
 [importlinter:contract:handlers-use-facade]
 name = Handlers cannot import internal trading services

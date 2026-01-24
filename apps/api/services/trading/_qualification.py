@@ -824,7 +824,11 @@ class TradeAlertQualifier:
         )
 
         # === Stage 7: Min Confidence Threshold check ===
-        min_confidence = config.get("min_confidence", 65)
+        if "min_confidence" not in config:
+            raise ValueError(
+                "min_confidence not set in qualifier config - profile must specify min_confidence"
+            )
+        min_confidence = config["min_confidence"]
         if confidence < min_confidence:
             trace.add_step(
                 "Min Confidence Threshold",

@@ -8,6 +8,26 @@ Note: These tests run against the live API and create/modify test data.
 import pytest
 
 
+def make_valid_profile_settings(
+    min_confidence: int = 70,
+    max_open_trades: int = 3,
+    ticker: str = "MES1",
+    quantity: int = 1,
+) -> dict:
+    """Create valid profile settings with all required fields."""
+    return {
+        "position": {"ticker": ticker, "quantity": quantity},
+        "qualification": {"min_confidence": min_confidence},
+        "management": {
+            "max_open_trades": max_open_trades,
+            "exit_settings": {
+                "stop_loss": {"points_from_entry": -10},
+                "take_profit": {"points_from_entry": 20},
+            },
+        },
+    }
+
+
 class TestTradingProfilesAPI:
     """Tests for trading profiles endpoints."""
 
@@ -52,12 +72,7 @@ class TestTradingProfilesAPI:
         """PATCH /trading-profiles/{name} - returns 404 for unknown profile"""
         response = await client.patch(
             "/trading-profiles/NONEXISTENT_PROFILE_12345",
-            json={
-                "settings": {
-                    "qualification": {"min_confidence": 65},
-                    "management": {"stop_loss_pct": 30},
-                }
-            },
+            json={"settings": make_valid_profile_settings()},
         )
 
         assert response.status_code == 404
@@ -77,18 +92,12 @@ class TestTradingProfilesCRUD:
         # CREATE
         create_data = {
             "name": profile_name,
-            "settings": {
-                "qualification": {"min_confidence": 70},
-                "management": {
-                    "stop_loss_pct": 30,
-                    "max_open_trades": 3,
-                },
-            },
+            "settings": make_valid_profile_settings(min_confidence=70, max_open_trades=3),
             "description": "Test profile for API tests",
         }
 
         response = await client.post("/trading-profiles", json=create_data)
-        assert response.status_code == 201
+        assert response.status_code == 201, f"Failed: {response.json()}"
         data = response.json()
         assert data["name"] == profile_name
         assert data["is_active"] is False  # New profiles are not active by default
@@ -102,13 +111,7 @@ class TestTradingProfilesCRUD:
 
         # UPDATE
         update_data = {
-            "settings": {
-                "qualification": {"min_confidence": 80},
-                "management": {
-                    "stop_loss_pct": 25,
-                    "max_open_trades": 5,
-                },
-            }
+            "settings": make_valid_profile_settings(min_confidence=80, max_open_trades=5)
         }
 
         response = await client.patch(f"/trading-profiles/{profile_name}", json=update_data)
@@ -136,14 +139,11 @@ class TestTradingProfilesCRUD:
         # Create profile
         create_data = {
             "name": profile_name,
-            "settings": {
-                "qualification": {"min_confidence": 70},
-                "management": {"stop_loss_pct": 30},
-            },
+            "settings": make_valid_profile_settings(),
         }
 
         response = await client.post("/trading-profiles", json=create_data)
-        assert response.status_code == 201
+        assert response.status_code == 201, f"Failed: {response.json()}"
 
         # Try to create same profile again
         response = await client.post("/trading-profiles", json=create_data)
@@ -167,10 +167,13 @@ class TestTradingProfilesWithRestrictions:
         profile_data = {
             "name": profile_name,
             "settings": {
+                "position": {"ticker": "MES1", "quantity": 1},
                 "qualification": {"min_confidence": 70},
                 "management": {
-                    "stop_loss_pct": 30,
                     "max_open_trades": 3,
+                    "exit_settings": {
+                        "stop_loss": {"points_from_entry": -10},
+                    },
                     "restrictions": [
                         {
                             "id": "r1",
@@ -186,11 +189,11 @@ class TestTradingProfilesWithRestrictions:
         }
 
         response = await client.post("/trading-profiles", json=profile_data)
-        assert response.status_code == 201
+        assert response.status_code == 201, f"Failed: {response.json()}"
 
         data = response.json()
         assert data["name"] == profile_name
-        # Check if restrictions are stored (depends on schema support)
+        # Check if restrictions are stored
         if "restrictions" in data["settings"].get("management", {}):
             assert len(data["settings"]["management"]["restrictions"]) == 1
             assert data["settings"]["management"]["restrictions"][0]["type"] == "price"
@@ -225,13 +228,10 @@ class TestTradingProfilesActivation:
         # Create a test profile
         create_data = {
             "name": profile_name,
-            "settings": {
-                "qualification": {"min_confidence": 70},
-                "management": {"stop_loss_pct": 30},
-            },
+            "settings": make_valid_profile_settings(),
         }
         response = await client.post("/trading-profiles", json=create_data)
-        assert response.status_code == 201
+        assert response.status_code == 201, f"Failed: {response.json()}"
 
         # Activate it
         response = await client.post(f"/trading-profiles/{profile_name}/activate")
@@ -245,20 +245,8 @@ class TestTradingProfilesActivation:
         assert response.json()["name"] == profile_name
 
         # Clean up - need to activate another profile first since can't delete active
-        # Create temporary profile to activate
-        temp_profile = "TEST_TEMP_ACTIVE"
-        await client.delete(f"/trading-profiles/{temp_profile}")
-        await client.post(
-            "/trading-profiles",
-            json={
-                "name": temp_profile,
-                "settings": {
-                    "qualification": {"min_confidence": 70},
-                    "management": {"stop_loss_pct": 30},
-                },
-            },
-        )
-        await client.post(f"/trading-profiles/{temp_profile}/activate")
+        # Activate DEFAULT (which exists in seed data)
+        await client.post("/trading-profiles/DEFAULT/activate")
 
         # Now we can delete test profile
         await client.delete(f"/trading-profiles/{profile_name}")
@@ -287,13 +275,10 @@ class TestTradingProfilesDuplication:
         # Create source profile
         create_data = {
             "name": source_profile,
-            "settings": {
-                "qualification": {"min_confidence": 75},
-                "management": {"stop_loss_pct": 25},
-            },
+            "settings": make_valid_profile_settings(min_confidence=75),
         }
         response = await client.post("/trading-profiles", json=create_data)
-        assert response.status_code == 201
+        assert response.status_code == 201, f"Failed: {response.json()}"
 
         # Duplicate it
         response = await client.post(

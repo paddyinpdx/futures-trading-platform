@@ -2,7 +2,7 @@
 Profile Configuration Service
 
 Loads the active trading profile from the database and provides
-configuration to TradeManager and related services.
+typed configuration to TradeManager and related services.
 
 This service bridges the gap between database-stored profiles and
 the in-memory configuration used by the trading engine.
@@ -10,14 +10,34 @@ the in-memory configuration used by the trading engine.
 DESIGN NOTE: No caching! All methods fetch fresh data from the database.
 DB calls are cheap and caching creates stale data bugs (e.g., profile
 quantity changes not being reflected in new trades).
+
+TYPE SAFETY: All methods return typed Pydantic models, not dicts.
+Validation happens immediately on load - if required fields are missing,
+a clear error is raised rather than using silent defaults.
 """
 
 from typing import Optional
 
 import asyncpg
+from pydantic import ValidationError
 
 from repositories.trading_profiles import TradingProfileRepository
+from schemas.trading_profiles import (
+    ExitSettings,
+    ManagementSettings,
+    PositionSettings,
+    ProfileSettings,
+    QualificationSettings,
+)
 from utils.logger import log_info, log_warning
+
+
+class ProfileValidationError(Exception):
+    """Raised when profile settings fail validation."""
+
+    def __init__(self, message: str, errors: list[str] | None = None):
+        super().__init__(message)
+        self.errors = errors or []
 
 
 class ProfileConfigService:
@@ -25,13 +45,14 @@ class ProfileConfigService:
     Manages trading configuration from database profiles.
 
     A profile contains:
-    - Position: What to trade (ticker, quantity, instrument type)
-    - Entry: When to enter (qualification + restrictions)
-    - Exit: When to exit (exit_settings with stop_loss, take_profit, breakeven, trailing, ema_exit)
+    - Position: What to trade (ticker, quantity)
+    - Qualification: When to enter (min_confidence, alert_types, etc.)
+    - Management: Trade limits and exits (max_open_trades, exit_settings)
 
     Only one profile can be active at a time (is_active=true).
 
     IMPORTANT: All methods query fresh data from the database. No caching.
+    All methods return typed Pydantic models, not dicts.
     """
 
     def __init__(self, db_pool: asyncpg.Pool, system_config: dict):
@@ -47,6 +68,32 @@ class ProfileConfigService:
         self.system_config = system_config
         self._profile_repo = TradingProfileRepository(db_pool)
 
+    def _validate_settings(self, settings: dict, context: str = "profile") -> ProfileSettings:
+        """
+        Validate settings dict and return typed ProfileSettings.
+
+        Args:
+            settings: Raw settings dict from database
+            context: Description for error messages (e.g., "profile", "config_snapshot")
+
+        Returns:
+            Validated ProfileSettings model
+
+        Raises:
+            ProfileValidationError: If validation fails with details
+        """
+        try:
+            return ProfileSettings.model_validate(settings)
+        except ValidationError as e:
+            errors = []
+            for err in e.errors():
+                field = ".".join(str(x) for x in err["loc"])
+                msg = err["msg"]
+                errors.append(f"{field}: {msg}")
+            raise ProfileValidationError(
+                f"Invalid {context} settings: {', '.join(errors)}", errors=errors
+            ) from e
+
     async def load_active_profile(self) -> Optional[dict]:
         """
         Load the active profile from database (for startup logging only).
@@ -59,7 +106,7 @@ class ProfileConfigService:
         if profile:
             log_info(f"Loaded active profile: {profile['name']}")
         else:
-            log_warning("No active profile found, using hardcoded defaults")
+            log_warning("No active profile found")
 
         return profile
 
@@ -67,199 +114,175 @@ class ProfileConfigService:
         """Fetch fresh active profile from database."""
         return await self._profile_repo.get_active()
 
-    def _merge_config(self, profile: Optional[dict]) -> dict:
-        """
-        Merge system config with profile settings.
-
-        Args:
-            profile: Active profile dict or None
-
-        Returns:
-            Merged configuration dict for trading components
-        """
-        if not profile:
-            return self._build_default_config()
-
-        settings = profile["settings"]
-        qualification = settings.get("qualification", {})
-        management = settings.get("management", {})
-
-        # Start with system config (timezone, accounts, etc.)
-        merged = dict(self.system_config)
-
-        # Add qualification settings from profile
-        merged["trade_alert_qualification"] = self._build_qualification_config(qualification)
-
-        # Add management settings
-        merged["max_open_trades"] = management.get("max_open_trades", 3)
-        merged["exit_settings"] = management.get("exit_settings")
-
-        # EOD risk close settings
-        eod_config = management.get("eod_risk_close", {})
-        merged["eod_risk_close"] = {
-            "enabled": eod_config.get("enabled", True),
-            "minutes_before_close": eod_config.get("minutes_before_close", 1),
-            "min_itm_points": eod_config.get("min_itm_points", 5.0),
-        }
-
-        return merged
-
-    def _build_qualification_config(self, qualification: dict) -> dict:
-        """Convert profile qualification settings to trade_alert_qualification format."""
-        return {
-            "min_confidence": qualification.get("min_confidence", 65),
-            "level_context": qualification.get("level_context", {}),
-            "fvg": qualification.get("fvg", {}),
-            "hard_rejections": qualification.get("hard_rejections", {}),
-            "conditions": qualification.get("conditions", {}),
-        }
-
-    def _build_default_config(self) -> dict:
-        """Build config with hardcoded defaults when no profile is active."""
-        merged = dict(self.system_config)
-
-        # Hardcoded defaults (should rarely be used - always have a profile active)
-        merged["trade_alert_qualification"] = {"min_confidence": 65}
-        merged["max_open_trades"] = 3
-        merged["exit_settings"] = {
-            "breakeven": {"enabled": True, "trigger_type": "points", "trigger_value": 10},
-            "trailing": {"enabled": False, "trigger_pct": 30, "trail_pct": 15},
-            "ema_exit": {"enabled": True, "timeframe": "5m", "period": 8, "reclaim_minutes": 10},
-        }
-        merged["eod_risk_close"] = {
-            "enabled": True,
-            "minutes_before_close": 1,
-            "min_itm_points": 5.0,
-        }
-
-        return merged
-
-    async def get_config(self) -> dict:
-        """
-        Get the current merged configuration (fresh from database).
-
-        Returns:
-            Merged config dict for trading components
-        """
-        profile = await self._get_active_profile()
-        return self._merge_config(profile)
-
     async def get_active_profile(self) -> Optional[dict]:
-        """Get the currently active profile (fresh from database)."""
+        """
+        Get the active profile dict (raw, for callers needing name/settings).
+
+        Returns:
+            Profile dict with name, settings, is_active etc., or None
+        """
         return await self._get_active_profile()
 
-    async def get_active_profile_name(self) -> Optional[str]:
-        """Get the name of the active profile."""
-        profile = await self._get_active_profile()
-        return profile["name"] if profile else None
-
-    async def reload(self) -> dict:
+    async def get_profile_settings(self) -> ProfileSettings:
         """
-        Reload configuration from database.
-
-        Note: With no caching, this is equivalent to get_config().
-        Kept for API compatibility.
+        Get validated profile settings from active profile.
 
         Returns:
-            New merged configuration
+            Validated ProfileSettings model
+
+        Raises:
+            ProfileValidationError: If no active profile or validation fails
         """
-        return await self.get_config()
-
-    async def get_qualification_settings(self) -> dict:
-        """Get the qualification settings from active profile."""
         profile = await self._get_active_profile()
-        if profile:
-            return self._build_qualification_config(profile["settings"].get("qualification", {}))
-        return {"min_confidence": 65}
+        if not profile:
+            raise ProfileValidationError("No active trading profile found")
 
-    async def get_management_settings(self) -> dict:
-        """Get the management settings from active profile."""
-        profile = await self._get_active_profile()
-        if profile:
-            return profile["settings"].get("management", {})
-        # Hardcoded defaults
-        return {
-            "max_open_trades": 3,
-            "exit_settings": {
-                "breakeven": {"enabled": True, "trigger_type": "points", "trigger_value": 10},
-                "trailing": {"enabled": False, "trigger_pct": 30, "trail_pct": 15},
-                "ema_exit": {
-                    "enabled": True,
-                    "timeframe": "5m",
-                    "period": 8,
-                    "reclaim_minutes": 10,
-                },
-            },
-            "eod_risk_close": {
-                "enabled": True,
-                "minutes_before_close": 1,
-                "min_itm_points": 5.0,
-            },
-        }
+        return self._validate_settings(profile["settings"], f"profile '{profile['name']}'")
 
-    async def get_position_settings(self) -> dict:
+    def validate_snapshot(self, config_snapshot: dict) -> ProfileSettings:
         """
-        Get position configuration from active profile (fresh from database).
+        Validate a frozen config_snapshot from backtest_runs.
 
-        Position settings define WHAT to trade:
-        - ticker: Default instrument (MES1, MNQ1, SPY, QQQ)
-        - instrument_type: future or stock
-        - quantity: Number of contracts/shares per trade
+        Used by backtest to validate the stored profile settings (frozen at
+        backtest creation time).
+
+        Args:
+            config_snapshot: Profile settings frozen in backtest_runs.config_snapshot
 
         Returns:
-            Position settings dict with defaults if not configured
+            Validated ProfileSettings model
+
+        Raises:
+            ProfileValidationError: If validation fails
         """
-        defaults = {
-            "ticker": "MES1",
-            "instrument_type": "future",
-            "quantity": 1,
-        }
+        return self._validate_settings(config_snapshot, "config_snapshot")
 
-        profile = await self._get_active_profile()
-        if profile:
-            position = profile["settings"].get("position", {})
-            return {**defaults, **position}
+    async def get_qualification_settings(self) -> QualificationSettings:
+        """
+        Get qualification settings from active profile.
 
-        return defaults
+        Returns:
+            Validated QualificationSettings model
+
+        Raises:
+            ProfileValidationError: If no active profile or validation fails
+        """
+        settings = await self.get_profile_settings()
+        return settings.qualification
+
+    async def get_management_settings(self) -> ManagementSettings:
+        """
+        Get management settings from active profile.
+
+        Returns:
+            Validated ManagementSettings model
+
+        Raises:
+            ProfileValidationError: If no active profile or validation fails
+        """
+        settings = await self.get_profile_settings()
+        return settings.management
+
+    async def get_position_settings(self) -> PositionSettings:
+        """
+        Get position settings from active profile.
+
+        Returns:
+            Validated PositionSettings model
+
+        Raises:
+            ProfileValidationError: If no active profile or validation fails
+        """
+        settings = await self.get_profile_settings()
+        return settings.position
+
+    async def get_exit_settings(self) -> ExitSettings:
+        """
+        Get exit settings from active profile.
+
+        Returns:
+            Validated ExitSettings model
+
+        Raises:
+            ProfileValidationError: If no active profile or validation fails
+        """
+        settings = await self.get_profile_settings()
+        return settings.management.exit_settings
 
     async def get_restrictions(self) -> list:
         """
         Get the auto-trade restrictions from active profile.
 
         Returns:
-            List of restriction criterion dicts, or empty list if none
+            List of RestrictionCriterion, or empty list if none
         """
-        profile = await self._get_active_profile()
-        if profile:
-            management = profile["settings"].get("management", {})
-            return management.get("restrictions", [])
-        return []
+        settings = await self.get_profile_settings()
+        return settings.management.restrictions
 
     async def has_restrictions(self) -> bool:
         """Check if the active profile has any auto-trade restrictions."""
         restrictions = await self.get_restrictions()
         return len(restrictions) > 0
 
-    async def get_exit_settings(self) -> dict | None:
-        """
-        Get consolidated exit settings from active profile (fresh from database).
-
-        Returns the unified exit_settings containing:
-        - stop_loss: ExitCondition
-        - take_profit: ExitCondition
-        - breakeven: BreakevenSettings
-        - trailing: TrailingSettings
-        - ema_exit: EMAExitSettings
-
-        Returns:
-            ExitSettings dict or None if not configured
-        """
+    async def get_active_profile_name(self) -> Optional[str]:
+        """Get the name of the active profile."""
         profile = await self._get_active_profile()
-        if not profile:
-            return None
+        return profile["name"] if profile else None
 
-        management = profile["settings"].get("management", {})
-        return management.get("exit_settings")
+    # === Legacy methods for backward compatibility ===
+    # TODO: Migrate callers to use typed methods above, then remove these
+
+    def validate_and_transform_snapshot(self, config_snapshot: dict) -> dict:
+        """
+        DEPRECATED: Use validate_snapshot() instead.
+
+        Validate config_snapshot and return legacy dict format.
+        This exists for backward compatibility during migration.
+        """
+        # Validate using Pydantic
+        settings = self.validate_snapshot(config_snapshot)
+
+        # Return legacy dict format for callers not yet migrated
+        return self._to_legacy_config(settings)
+
+    async def get_config(self) -> dict:
+        """
+        DEPRECATED: Use get_profile_settings() instead.
+
+        Get merged configuration in legacy dict format.
+        This exists for backward compatibility during migration.
+        """
+        settings = await self.get_profile_settings()
+        return self._to_legacy_config(settings)
+
+    def _to_legacy_config(self, settings: ProfileSettings) -> dict:
+        """Convert ProfileSettings to legacy config dict format."""
+        merged = dict(self.system_config)
+
+        # Qualification settings under "trade_alert_qualification" key
+        merged["trade_alert_qualification"] = {
+            "min_confidence": settings.qualification.min_confidence,
+            "alert_types": settings.qualification.alert_types.model_dump(),
+            "level_context": settings.qualification.level_context.model_dump(),
+            "fvg": settings.qualification.fvg.model_dump(),
+            "hard_rejections": settings.qualification.hard_rejections.model_dump(),
+            "conditions": settings.qualification.conditions.model_dump(),
+        }
+
+        # Management settings at top level
+        merged["max_open_trades"] = settings.management.max_open_trades
+        merged["exit_settings"] = settings.management.exit_settings.model_dump()
+        merged["eod_risk_close"] = settings.management.eod_risk_close.model_dump()
+
+        return merged
+
+    async def reload(self) -> dict:
+        """
+        DEPRECATED: Use get_profile_settings() instead.
+
+        Reload configuration from database in legacy format.
+        """
+        return await self.get_config()
 
 
 # Global instance (set during startup)

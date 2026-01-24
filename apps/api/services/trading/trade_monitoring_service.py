@@ -135,17 +135,20 @@ class TradeMonitoringService:
         Args:
             ticker: Ticker symbol to check
             current_price: Current price
-            time_context: For backtesting/simulation (provides current_time)
+            time_context: TimeContext providing current_time. If None, creates one with current time.
             account_name: Filter by account (e.g., "Backtest")
 
         Returns:
             TradeMonitoringResult with exit decisions (not applied yet)
         """
-        simulation_timestamp = time_context.current_time if time_context else None
+        # Create TimeContext for live trading if not provided
+        if time_context is None:
+            time_context = TimeContext(current_time=datetime.now(self.tz))
+        current_timestamp = time_context.current_time
 
         log_debug(
             f"check_exits: ticker={ticker}, price={current_price}, "
-            f"time_context_time={simulation_timestamp}, account={account_name}"
+            f"time_context_time={current_timestamp}, account={account_name}"
         )
 
         result = TradeMonitoringResult()
@@ -159,12 +162,9 @@ class TradeMonitoringService:
         if not open_trades:
             return result
 
-        now = datetime.now(self.tz)
-        current_time = now.time()
-
-        # Use simulation timestamp for time-based decisions in backtesting
-        check_time = simulation_timestamp if simulation_timestamp else now
-        check_time_of_day = check_time.time() if hasattr(check_time, "time") else current_time
+        # Use time_context for all time-based decisions
+        check_time = current_timestamp
+        check_time_of_day = check_time.time()
 
         # Track if we're at EOD close time (1 min before market close)
         is_eod_close_time = check_time_of_day >= self.eod_exit_time
@@ -218,7 +218,7 @@ class TradeMonitoringService:
 
                 if exit_settings:
                     # Get context time for logging (only used when something noteworthy happens)
-                    context_time = simulation_timestamp or now
+                    context_time = current_timestamp
                     trade_logger = TradeLogger(self.repos)
 
                     # Check stop_loss with new focused function

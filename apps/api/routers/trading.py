@@ -607,8 +607,12 @@ async def get_trade_logs(
 
     logs = await repos.trade_logs.get_by_trade_id(trade_uuid)
 
+    # Get backtest_run_id from trade (if it's a backtest trade)
+    backtest_run_id = trade.get("backtest_run_id")
+
     return {
         "trade_id": trade_id,
+        "backtest_run_id": str(backtest_run_id) if backtest_run_id else None,
         "logs": [
             {
                 "id": str(log["id"]),

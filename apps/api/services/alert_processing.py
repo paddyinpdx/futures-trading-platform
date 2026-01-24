@@ -215,6 +215,10 @@ class TradeAlertProcessingService:
                 reason="duplicate_alert",
             )
 
+        # NOTE: (source, ticker) validation is handled by AlertQualifierSubscriber
+        # in the event-driven flow. This service is used by the legacy direct-call
+        # path which will be removed when the backtester is fully event-driven.
+
         # Determine check time for market hours (used by both qualification and execution)
         check_time = self._get_check_time(alert, simulation_timestamp)
 
@@ -299,9 +303,7 @@ class TradeAlertProcessingService:
 
         # Check minimum confidence threshold
         if raw_confidence > 0:
-            min_confidence = self.config.get("trade_alert_qualification", {}).get(
-                "min_confidence", 0
-            )
+            min_confidence = self.config["trade_alert_qualification"]["min_confidence"]
             if qualified_confidence < min_confidence:
                 skip_reason = f"confidence_below_minimum_{min_confidence}"
                 log_debug(
@@ -324,7 +326,7 @@ class TradeAlertProcessingService:
         # Backtest mode: time_context.current_time is set, skip check
         if time_context.current_time is None:
             open_trades = await self.trade_repo.get_open_trades_by_ticker(None, True)
-            max_trades = self.config.get("max_open_trades", 1)
+            max_trades = self.config["max_open_trades"]
             if len(open_trades) >= max_trades:
                 skip_reason = f"max_trades_{max_trades}_reached"
                 if trade_alert_qualification_id:

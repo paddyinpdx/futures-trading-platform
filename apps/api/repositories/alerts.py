@@ -31,6 +31,11 @@ class AlertRepository(BaseRepository):
         Get trade alerts with optional date filtering.
         Includes confidence/qualification data if available.
 
+        Shows the "effective" qualification state:
+        1. If a backtest was run for the date range, use qualifications from the LATEST backtest
+        2. Also include live qualifications created AFTER the latest backtest completed
+        3. The "traded" status reflects whether a trade was created from the SHOWN qualification
+
         Args:
             start_date: Optional start date filter (PT timezone)
             end_date: Optional end date filter (PT timezone)
@@ -46,11 +51,47 @@ class AlertRepository(BaseRepository):
         )
         where_clause = f"WHERE {' AND '.join(date_conditions)}" if date_conditions else ""
 
-        # Use DISTINCT ON to get only ONE confidence record per alert
-        # Ordered by c.created_at ASC to get the FIRST (live) confidence, not backtest re-qualifications
-        # Use a subquery to check if ANY pending trade with approval_required exists for this alert
+        # Complex query to get the "effective" qualification for each alert:
+        # 1. Find the latest completed backtest run for the date range
+        # 2. For each alert, prefer:
+        #    a) Qualification from the latest backtest run (if alert was part of backtest)
+        #    b) Most recent live qualification (for alerts not in backtest or new alerts)
+        # 3. Exclude qualifications from OLD backtests (not the latest)
+        # 4. Check traded status only for the SHOWN qualification
         query = f"""
-            SELECT DISTINCT ON (a.id)
+            WITH latest_backtest AS (
+                -- Find the most recent completed backtest for the date range
+                SELECT id, completed_at
+                FROM backtest_runs
+                WHERE status = 'completed'
+                  AND date_range_start <= CURRENT_DATE
+                  AND date_range_end >= CURRENT_DATE
+                ORDER BY completed_at DESC
+                LIMIT 1
+            ),
+            effective_quals AS (
+                -- For each alert, get the "effective" qualification
+                SELECT DISTINCT ON (c.trade_alert_id)
+                    c.id,
+                    c.trade_alert_id,
+                    c.raw_score,
+                    c.qualified_score,
+                    c.qualification_details,
+                    c.qualification_trace,
+                    c.trade_skip_reason,
+                    c.backtest_run_id
+                FROM trade_alert_qualifications c
+                CROSS JOIN (SELECT id, completed_at FROM latest_backtest UNION ALL SELECT NULL, NULL WHERE NOT EXISTS (SELECT 1 FROM latest_backtest)) lb
+                WHERE
+                    -- Exclude qualifications from OLD backtests (keep latest backtest + live)
+                    c.backtest_run_id IS NULL OR c.backtest_run_id = lb.id
+                ORDER BY
+                    c.trade_alert_id,
+                    -- Prefer latest backtest qual over live qual
+                    CASE WHEN c.backtest_run_id = lb.id THEN 0 ELSE 1 END,
+                    c.created_at DESC
+            )
+            SELECT
                 a.id,
                 a.created_at as timestamp,
                 a.ticker,
@@ -59,31 +100,46 @@ class AlertRepository(BaseRepository):
                 a.price,
                 a.tv_alert_message,
                 a.icons,
-                c.id as trade_alert_qualification_id,
-                c.raw_score,
-                c.qualified_score,
-                c.qualification_details,
-                c.qualification_trace,
-                c.trade_skip_reason,
+                eq.id as trade_alert_qualification_id,
+                eq.raw_score,
+                eq.qualified_score,
+                eq.qualification_details,
+                eq.qualification_trace,
+                eq.trade_skip_reason,
+                eq.backtest_run_id,
+                -- Check if trade exists for THIS specific qualification
+                -- IMPORTANT: Simulated (live) trades created BEFORE a backtest run should NOT be shown
+                -- A backtest "replaces" all simulated trading up to that point
                 EXISTS (
-                    SELECT 1 FROM trades t2
-                    JOIN trade_alert_qualifications c2 ON t2.trade_alert_qualification_id = c2.id
-                    WHERE c2.trade_alert_id = a.id AND t2.status = 'pending' AND t2.approval_required = true
+                    SELECT 1 FROM trades t
+                    CROSS JOIN (SELECT completed_at FROM latest_backtest UNION ALL SELECT NULL WHERE NOT EXISTS (SELECT 1 FROM latest_backtest)) bt
+                    WHERE t.trade_alert_qualification_id = eq.id
+                      AND t.status = 'pending' AND t.approval_required = true
+                      AND (
+                          -- Backtest qualification: always show its trades
+                          eq.backtest_run_id IS NOT NULL
+                          OR
+                          -- Live qualification: only show trades opened after backtest completed (or no backtest)
+                          bt.completed_at IS NULL OR t.opened_at > bt.completed_at
+                      )
                 ) as trade_approval_required,
                 EXISTS (
-                    SELECT 1 FROM trades t3
-                    JOIN trade_alert_qualifications c3 ON t3.trade_alert_qualification_id = c3.id
-                    WHERE c3.trade_alert_id = a.id AND t3.status != 'pending'
+                    SELECT 1 FROM trades t
+                    CROSS JOIN (SELECT completed_at FROM latest_backtest UNION ALL SELECT NULL WHERE NOT EXISTS (SELECT 1 FROM latest_backtest)) bt
+                    WHERE t.trade_alert_qualification_id = eq.id
+                      AND t.status <> 'pending'
+                      AND (
+                          -- Backtest qualification: always show its trades
+                          eq.backtest_run_id IS NOT NULL
+                          OR
+                          -- Live qualification: only show trades opened after backtest completed (or no backtest)
+                          bt.completed_at IS NULL OR t.opened_at > bt.completed_at
+                      )
                 ) as traded
             FROM trade_alerts a
-            LEFT JOIN trade_alert_qualifications c ON c.trade_alert_id = a.id AND c.backtest_run_id IS NULL
+            LEFT JOIN effective_quals eq ON eq.trade_alert_id = a.id
             {where_clause}
-            ORDER BY a.id, c.created_at ASC NULLS LAST
-        """
-        # Wrap in subquery to apply desired final ordering
-        query = f"""
-            SELECT * FROM ({query}) sub
-            ORDER BY timestamp DESC
+            ORDER BY a.created_at DESC
             LIMIT ${param_idx} OFFSET ${param_idx + 1}
         """
 
@@ -93,40 +149,30 @@ class AlertRepository(BaseRepository):
     async def get_trade_alerts_for_backtest(
         self,
         backtest_date: date,
-        usable_pairs: set[tuple[str, str]],
         tz: pytz.BaseTzInfo,
     ) -> List[dict]:
         """
-        Get trade alerts for backtesting, filtered by usable (source, ticker) pairs.
+        Get all trade alerts for backtesting on a given date.
 
-        This is used by the backtester to load alerts based on the profile's
-        per-alert-type trade_alert_ticker configuration.
+        Note: Filtering by (source, ticker) is now handled by TradeAlertProcessingService,
+        which is the single source of truth for alert eligibility. The backtester loads
+        all alerts and lets the trade manager decide which are tradeable.
 
         Args:
             backtest_date: The date to load alerts for
-            usable_pairs: Set of (source, ticker) tuples that are usable
             tz: Timezone for date comparison
 
         Returns:
             List of trade alert dicts with stored confidence if available
         """
-        if not usable_pairs:
-            return []
-
-        # Build WHERE clause for usable pairs
-        pair_conditions = " OR ".join(
-            f"(a.source = '{src}' AND a.ticker = '{tkr}')" for src, tkr in usable_pairs
-        )
-
-        query = f"""
+        query = """
             SELECT a.id, a.ticker, a.direction, a.price,
                    a.source, a.tv_alert_message, a.created_at as timestamp,
                    c.raw_score as stored_confidence
             FROM trade_alerts a
             LEFT JOIN trade_alert_qualifications c
                 ON c.trade_alert_id = a.id AND c.backtest_run_id IS NULL
-            WHERE ({pair_conditions})
-              AND DATE(a.created_at AT TIME ZONE $1) = $2
+            WHERE DATE(a.created_at AT TIME ZONE $1) = $2
               AND a.direction IS NOT NULL
             ORDER BY a.created_at
         """

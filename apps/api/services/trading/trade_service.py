@@ -37,6 +37,7 @@ from domain import Trade, TradeAlert
 from repositories import Repositories
 from repositories.alerts import AlertRepository
 from repositories.trades import TradeRepository
+from schemas.trading_profiles import ExitSettings, PositionSettings, ProfileSettings
 from services.profile_config import get_profile_config_service
 from utils.config import TradingConfig
 from utils.instruments import get_contract_multiplier, get_instrument_type
@@ -47,7 +48,7 @@ from events import (
     TradeTriggeredEvent,
     get_event_bus,
 )
-from utils.logger import log_error, log_info, log_warning
+from utils.logger import log_debug, log_error, log_info, log_warning
 from utils.price_provider import PriceProvider
 from services.trade_logger import TradeLogger
 
@@ -132,7 +133,8 @@ class TradeService:
         self.last_entry_time = self._parse_time(config.get("last_entry_time", "12:30"))
 
         # Initialize qualifier (for alert processing)
-        self.qualifier = TradeAlertQualifier(config, self.tz)
+        qualifier_config = config.get("trade_alert_qualification", {})
+        self.qualifier = TradeAlertQualifier(qualifier_config, self.tz)
 
         # Initialize alert processing service (handles qualification pipeline)
         # Import here to avoid circular dependency: services/__init__ → alert_processing
@@ -164,7 +166,7 @@ class TradeService:
         account_name: str = None,
         backtest_run_id: str = None,
         existing_alert_id: str = None,
-        position_config: dict = None,
+        position_config: PositionSettings = None,
         profile_name: str = None,
     ) -> dict:
         """
@@ -182,7 +184,7 @@ class TradeService:
             account_name: Account to use (e.g., "Backtest")
             backtest_run_id: ID of backtest run if applicable
             existing_alert_id: Existing alert ID to link to
-            position_config: Position configuration override
+            position_config: Position settings (ticker, quantity) - validated Pydantic model
             profile_name: Profile to use for exit settings. If None, uses system default.
 
         Returns:
@@ -318,8 +320,9 @@ class TradeService:
         account_name: str = None,
         time_context=None,
         backtest_run_id: str = None,
-        position_config: dict = None,
+        position_config: PositionSettings = None,
         profile_name: str = None,
+        exit_settings_config: dict = None,
     ) -> dict:
         """
         Open a trade from an already-qualified alert.
@@ -337,8 +340,9 @@ class TradeService:
             account_name: Account to use
             time_context: For backtesting
             backtest_run_id: ID of backtest run if applicable
-            position_config: Position configuration override
+            position_config: Position settings (ticker, quantity) - validated Pydantic model
             profile_name: Profile to use for exit settings. If None, uses system default.
+            exit_settings_config: Raw exit settings config (for backtests, from config_snapshot)
 
         Returns:
             Result dict with action, trade info, etc.
@@ -383,6 +387,7 @@ class TradeService:
             backtest_run_id=backtest_run_id,
             position_config=position_config,
             profile_name=profile_name,
+            exit_settings_config=exit_settings_config,
         )
         return {
             "action": "opened",
@@ -402,7 +407,7 @@ class TradeService:
         account_name: str = None,
         backtest_run_id: str = None,
         existing_alert_id: str = None,
-        position_config: dict = None,
+        position_config: PositionSettings = None,
         profile_name: str = None,
     ) -> dict:
         """
@@ -418,7 +423,7 @@ class TradeService:
             account_name: Account to use (e.g., "Backtest")
             backtest_run_id: ID of backtest run if applicable
             existing_alert_id: Existing alert ID to link to
-            position_config: Position configuration override
+            position_config: Position settings (ticker, quantity) - validated Pydantic model
             profile_name: Profile to use for exit settings. If None, uses system default.
 
         Returns:
@@ -449,7 +454,7 @@ class TradeService:
         price_breakeven: float = None,
         approval_required: bool = False,
         time_context: TimeContext = None,
-        position_config: dict = None,
+        position_config: PositionSettings = None,
         profile_name: str = None,
     ) -> dict:
         """
@@ -464,15 +469,16 @@ class TradeService:
             ticker: Ticker symbol
             price_profit_target, price_stop_loss, etc: Trade parameters
             time_context: For backtesting (uses context.current_time for opened_at)
-            position_config: Position settings override (ticker, quantity)
+            position_config: Position settings (ticker, quantity) - validated Pydantic model
             profile_name: Profile to use for exit settings. If None, uses system default.
         """
         # Get position config from profile or use provided override
         if position_config is None:
-            position_config = {"ticker": "SPX", "quantity": 1}
             config_service = get_profile_config_service()
             if config_service:
                 position_config = await config_service.get_position_settings()
+            else:
+                position_config = PositionSettings(ticker="SPX", quantity=1)
 
         # Determine account
         is_backtest = account_name == "Backtest"
@@ -488,7 +494,7 @@ class TradeService:
                 raise ValueError(f"Unknown account: {account_name}")
 
         ticker = self._resolve_ticker(ticker, position_config, account, alert)
-        trade_quantity = position_config.get("quantity", 1)
+        trade_quantity = position_config.quantity
         direction = alert.get("direction", "bullish")
 
         # Determine breakeven_mode from config
@@ -1215,8 +1221,9 @@ class TradeService:
         ticker: str = None,
         time_context: TimeContext = None,
         backtest_run_id: str = None,
-        position_config: dict = None,
+        position_config: PositionSettings = None,
         profile_name: str = None,
+        exit_settings_config: dict = None,
     ) -> dict:
         """
         Create and open a new trade (simulated or live).
@@ -1234,18 +1241,20 @@ class TradeService:
             ticker: Ticker to trade
             time_context: For backtesting
             backtest_run_id: UUID of the backtest run
-            position_config: Position settings override
+            position_config: Position settings (ticker, quantity) - validated Pydantic model
             profile_name: Profile to use for exit settings. If None, uses system default.
+            exit_settings_config: Raw exit settings config to resolve (bypasses profile lookup)
         """
         # Extract timestamp from historical context if provided
         simulation_timestamp = time_context.current_time if time_context else None
 
         # Get position config from profile or use provided override
         if position_config is None:
-            position_config = {"ticker": "MES1", "quantity": 1, "instrument_type": "future"}
             config_service = get_profile_config_service()
             if config_service:
                 position_config = await config_service.get_position_settings()
+            else:
+                position_config = PositionSettings(ticker="MES1", quantity=1)
 
         # Determine account
         is_backtest = account_name == "Backtest"
@@ -1263,10 +1272,30 @@ class TradeService:
                 raise ValueError(f"Account disabled: {account_name}")
 
         ticker = self._resolve_ticker(ticker, position_config, account, alert)
-        trade_quantity = position_config.get("quantity", 1)
+        trade_quantity = position_config.quantity
 
         direction = alert.get("direction", "bullish")
-        entry_price = Decimal(str(alert["price"]))
+
+        # Cross-ticker price resolution: when alert ticker differs from trade ticker,
+        # use the trade ticker's price instead of the alert's embedded price
+        alert_ticker = alert.get("ticker")
+        if alert_ticker and alert_ticker != ticker and time_context:
+            # Look up the trade ticker's price at the alert time
+            trade_ticker_price = time_context.get_price_at(time_context.current_time)
+            if trade_ticker_price:
+                entry_price = Decimal(str(trade_ticker_price))
+                log_debug(
+                    f"Cross-ticker: Using {ticker} price {trade_ticker_price} instead of "
+                    f"{alert_ticker} price {alert.get('price')}"
+                )
+            else:
+                # Fallback to alert price if lookup fails
+                entry_price = Decimal(str(alert["price"]))
+                log_warning(
+                    f"Cross-ticker: Could not find {ticker} price, using alert price {alert['price']}"
+                )
+        else:
+            entry_price = Decimal(str(alert["price"]))
         tags = ",".join(qualification_tags) if qualification_tags else ""
 
         # Close opposite direction trades before opening new one
@@ -1294,19 +1323,30 @@ class TradeService:
         else:
             price_source = "simulated"
 
-        # Get exit_settings from profile and resolve to static prices
-        exit_settings_resolved = await self._resolve_exit_settings(
-            float(entry_price), direction, profile_name
-        )
+        # Get exit_settings and resolve to static prices
+        # For backtests: use exit_settings_config from config_snapshot (bypasses profile lookup)
+        # For live trades: look up from profile
+        if exit_settings_config:
+            # Resolve raw exit_settings_config to static prices
+            exit_settings_resolved = self._resolve_exit_settings_from_config(
+                exit_settings_config, float(entry_price), direction
+            )
+            log_info(
+                f"DEBUG: _create_trade: Using exit_settings_config, resolved={exit_settings_resolved is not None}"
+            )
+        else:
+            exit_settings_resolved = await self._resolve_exit_settings(
+                float(entry_price), direction, profile_name
+            )
+            log_info(
+                f"DEBUG: _create_trade: profile={profile_name}, exit_settings_resolved={exit_settings_resolved is not None}"
+            )
         exit_settings_json = json.dumps(exit_settings_resolved) if exit_settings_resolved else None
-        log_info(
-            f"DEBUG: _create_trade: profile={profile_name}, exit_settings_resolved={exit_settings_resolved is not None}, json={exit_settings_json[:100] if exit_settings_json else 'None'}"
-        )
 
         # Capture config snapshot for audit trail (exit_settings is the source of truth)
         config_snapshot = {
-            "max_open_trades": self.config.get("max_open_trades", 3),
-            "eod_risk_close": self.config.get("eod_risk_close"),
+            "max_open_trades": self.config["max_open_trades"],
+            "eod_risk_close": self.config.get("eod_risk_close"),  # Optional setting
             "exit_settings": exit_settings_resolved,
         }
 
@@ -1429,39 +1469,97 @@ class TradeService:
             if not profile:
                 raise ValueError("No system default profile configured")
 
-        exit_settings = profile["settings"].get("management", {}).get("exit_settings")
+        # Validate through Pydantic for type safety
+        validated = ProfileSettings.model_validate(profile["settings"])
+        exit_settings = validated.management.exit_settings
+
+        resolved = {}
+
+        # Resolve stop_loss condition (required in ExitSettings)
+        resolved["stop_loss"] = self._resolve_exit_condition(
+            exit_settings.stop_loss.model_dump(), entry_price, direction, is_stop=True
+        )
+
+        # Resolve take_profit condition (optional)
+        if exit_settings.take_profit:
+            resolved["take_profit"] = self._resolve_exit_condition(
+                exit_settings.take_profit.model_dump(), entry_price, direction, is_stop=False
+            )
+
+        # Copy breakeven, trailing, ema_exit as-is (no resolution needed)
+        if exit_settings.breakeven:
+            resolved["breakeven"] = exit_settings.breakeven.model_dump()
+
+        if exit_settings.trailing:
+            resolved["trailing"] = exit_settings.trailing.model_dump()
+
+        if exit_settings.ema_exit:
+            resolved["ema_exit"] = exit_settings.ema_exit.model_dump()
+
+        return resolved if resolved else None
+
+    def _resolve_exit_settings_from_config(
+        self, exit_settings: ExitSettings | dict, entry_price: float, direction: str
+    ) -> dict | None:
+        """
+        Resolve exit settings config to static prices.
+
+        This is used for backtests where exit_settings come from config_snapshot.
+        Accepts both typed ExitSettings model and legacy dicts.
+
+        Args:
+            exit_settings: ExitSettings model or raw dict (from config_snapshot)
+            entry_price: Trade entry price
+            direction: Trade direction
+
+        Returns:
+            Resolved exit settings dict with static prices, or None if empty
+        """
         if not exit_settings:
             return None
 
         resolved = {}
 
-        # Resolve stop_loss condition
-        if exit_settings.get("stop_loss"):
+        # Handle both typed ExitSettings and legacy dicts
+        if isinstance(exit_settings, ExitSettings):
+            # Typed model - use attribute access
             resolved["stop_loss"] = self._resolve_exit_condition(
-                exit_settings["stop_loss"], entry_price, direction, is_stop=True
+                exit_settings.stop_loss.model_dump(), entry_price, direction, is_stop=True
             )
-
-        # Resolve take_profit condition
-        if exit_settings.get("take_profit"):
-            resolved["take_profit"] = self._resolve_exit_condition(
-                exit_settings["take_profit"], entry_price, direction, is_stop=False
-            )
-
-        # Copy breakeven, trailing, ema_exit as-is (no resolution needed)
-        if exit_settings.get("breakeven"):
-            resolved["breakeven"] = exit_settings["breakeven"]
-
-        if exit_settings.get("trailing"):
-            resolved["trailing"] = exit_settings["trailing"]
-
-        if exit_settings.get("ema_exit"):
-            resolved["ema_exit"] = exit_settings["ema_exit"]
-
-        # Also copy legacy breakeven_trigger if present
-        if exit_settings.get("breakeven_trigger"):
-            resolved["breakeven_trigger"] = self._resolve_exit_condition(
-                exit_settings["breakeven_trigger"], entry_price, direction, is_stop=False
-            )
+            if exit_settings.take_profit:
+                resolved["take_profit"] = self._resolve_exit_condition(
+                    exit_settings.take_profit.model_dump(),
+                    entry_price,
+                    direction,
+                    is_stop=False,
+                )
+            if exit_settings.breakeven:
+                resolved["breakeven"] = exit_settings.breakeven.model_dump()
+            if exit_settings.trailing:
+                resolved["trailing"] = exit_settings.trailing.model_dump()
+            if exit_settings.ema_exit:
+                resolved["ema_exit"] = exit_settings.ema_exit.model_dump()
+        else:
+            # Legacy dict - use .get() for backward compatibility
+            if exit_settings.get("stop_loss"):
+                resolved["stop_loss"] = self._resolve_exit_condition(
+                    exit_settings["stop_loss"], entry_price, direction, is_stop=True
+                )
+            if exit_settings.get("take_profit"):
+                resolved["take_profit"] = self._resolve_exit_condition(
+                    exit_settings["take_profit"], entry_price, direction, is_stop=False
+                )
+            if exit_settings.get("breakeven"):
+                resolved["breakeven"] = exit_settings["breakeven"]
+            if exit_settings.get("trailing"):
+                resolved["trailing"] = exit_settings["trailing"]
+            if exit_settings.get("ema_exit"):
+                resolved["ema_exit"] = exit_settings["ema_exit"]
+            # Legacy breakeven_trigger only in dict format
+            if exit_settings.get("breakeven_trigger"):
+                resolved["breakeven_trigger"] = self._resolve_exit_condition(
+                    exit_settings["breakeven_trigger"], entry_price, direction, is_stop=False
+                )
 
         return resolved if resolved else None
 
@@ -1519,7 +1617,7 @@ class TradeService:
     def _resolve_ticker(
         self,
         explicit_ticker: str | None,
-        position_config: dict,
+        position_config: PositionSettings,
         account,
         alert: dict,
     ) -> str:
@@ -1535,7 +1633,7 @@ class TradeService:
         """
         return (
             explicit_ticker
-            or position_config.get("ticker")
+            or position_config.ticker
             or (account.default_ticker if account else None)
             or alert.get("ticker")
             or "SPX"

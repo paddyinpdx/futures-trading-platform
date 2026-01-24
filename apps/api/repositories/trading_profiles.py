@@ -29,7 +29,7 @@ class TradingProfileRepository(BaseRepository):
     async def get_all(self) -> list[dict]:
         """Get all trading profiles ordered by name."""
         query = """
-            SELECT name, profile_type, settings, is_active, is_system, description,
+            SELECT name, settings, is_active, is_system, description,
                    created_at, updated_at
             FROM trading_profiles
             ORDER BY
@@ -42,7 +42,7 @@ class TradingProfileRepository(BaseRepository):
     async def get_by_name(self, name: str) -> Optional[dict]:
         """Get a profile by name (case-insensitive)."""
         query = """
-            SELECT name, profile_type, settings, is_active, is_system, description,
+            SELECT name, settings, is_active, is_system, description,
                    created_at, updated_at
             FROM trading_profiles
             WHERE LOWER(name) = LOWER($1)
@@ -58,7 +58,7 @@ class TradingProfileRepository(BaseRepository):
         Only one profile can be active at a time.
         """
         query = """
-            SELECT name, profile_type, settings, is_active, is_system, description,
+            SELECT name, settings, is_active, is_system, description,
                    created_at, updated_at
             FROM trading_profiles
             WHERE is_active = true
@@ -74,7 +74,7 @@ class TradingProfileRepository(BaseRepository):
         There should always be exactly one system profile.
         """
         query = """
-            SELECT name, profile_type, settings, is_active, is_system, description,
+            SELECT name, settings, is_active, is_system, description,
                    created_at, updated_at
             FROM trading_profiles
             WHERE is_system = true
@@ -88,7 +88,6 @@ class TradingProfileRepository(BaseRepository):
         settings: dict,
         description: Optional[str] = None,
         is_system: bool = False,
-        profile_type: str = "base",
     ) -> dict:
         """
         Create a new trading profile.
@@ -98,7 +97,6 @@ class TradingProfileRepository(BaseRepository):
             settings: JSONB settings (qualification + management)
             description: Optional description
             is_system: Whether this is a system profile (default False)
-            profile_type: Profile type (base, long, short)
 
         Returns:
             The created profile record
@@ -107,14 +105,12 @@ class TradingProfileRepository(BaseRepository):
             asyncpg.UniqueViolationError: If name already exists
         """
         query = """
-            INSERT INTO trading_profiles (name, profile_type, settings, description, is_system)
-            VALUES ($1, $2, $3, $4, $5)
-            RETURNING name, profile_type, settings, is_active, is_system, description,
+            INSERT INTO trading_profiles (name, settings, description, is_system)
+            VALUES ($1, $2, $3, $4)
+            RETURNING name, settings, is_active, is_system, description,
                       created_at, updated_at
         """
-        row = await self.fetchrow(
-            query, name, profile_type, json.dumps(settings), description, is_system
-        )
+        row = await self.fetchrow(query, name, json.dumps(settings), description, is_system)
         return self._parse_profile(row)
 
     async def update(
@@ -138,7 +134,7 @@ class TradingProfileRepository(BaseRepository):
                 UPDATE trading_profiles
                 SET settings = $2, description = $3
                 WHERE LOWER(name) = LOWER($1)
-                RETURNING name, profile_type, settings, is_active, is_system, description,
+                RETURNING name, settings, is_active, is_system, description,
                           created_at, updated_at
             """
             row = await self.fetchrow(query, name, json.dumps(settings), description)
@@ -147,7 +143,7 @@ class TradingProfileRepository(BaseRepository):
                 UPDATE trading_profiles
                 SET settings = $2
                 WHERE LOWER(name) = LOWER($1)
-                RETURNING name, profile_type, settings, is_active, is_system, description,
+                RETURNING name, settings, is_active, is_system, description,
                           created_at, updated_at
             """
             row = await self.fetchrow(query, name, json.dumps(settings))
@@ -195,7 +191,7 @@ class TradingProfileRepository(BaseRepository):
             UPDATE trading_profiles
             SET is_active = true
             WHERE LOWER(name) = LOWER($1)
-            RETURNING name, profile_type, settings, is_active, is_system, description,
+            RETURNING name, settings, is_active, is_system, description,
                       created_at, updated_at
         """
         row = await self.fetchrow(query, name)
@@ -228,7 +224,6 @@ class TradingProfileRepository(BaseRepository):
             source["settings"],
             desc,
             is_system=False,
-            profile_type=source.get("profile_type", "base"),
         )
 
     async def exists(self, name: str) -> bool:

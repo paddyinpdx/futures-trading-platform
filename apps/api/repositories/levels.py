@@ -172,3 +172,58 @@ class LevelRepository(BaseRepository):
             ORDER BY distance ASC
         """
         return await self.fetch(query, ticker, price, threshold)
+
+    async def get_at_time(
+        self,
+        ticker: str,
+        level_name: str,
+        as_of_time: datetime,
+        window_start: Optional[datetime] = None,
+    ) -> Optional[dict]:
+        """
+        Get level at a specific time with optional window constraint.
+
+        Args:
+            ticker: Ticker symbol
+            level_name: Level name (e.g., "5m8EMA")
+            as_of_time: Get level as of this time
+            window_start: Optional minimum timestamp (for freshness constraint)
+
+        Returns:
+            Level dict with name, price, created_at, or None if not found
+        """
+        ticker = self.normalize_ticker(ticker)
+
+        if window_start:
+            # Get level within time window
+            row = await self.fetchrow(
+                """
+                SELECT name, price, created_at
+                FROM levels
+                WHERE ticker = $1 AND name = $2
+                  AND created_at <= $3
+                  AND created_at >= $4
+                ORDER BY created_at DESC
+                LIMIT 1
+                """,
+                ticker,
+                level_name,
+                as_of_time,
+                window_start,
+            )
+        else:
+            # Get most recent level up to as_of_time
+            row = await self.fetchrow(
+                """
+                SELECT name, price, created_at
+                FROM levels
+                WHERE ticker = $1 AND name = $2 AND created_at <= $3
+                ORDER BY created_at DESC
+                LIMIT 1
+                """,
+                ticker,
+                level_name,
+                as_of_time,
+            )
+
+        return dict(row) if row else None

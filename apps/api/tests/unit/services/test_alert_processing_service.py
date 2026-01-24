@@ -456,6 +456,7 @@ class TestAllowedTickers:
             "market_open": "06:30",
             "market_close": "13:00",
             "last_entry_time": "12:30",
+            "max_open_trades": 3,
             "allowed_tickers": [],  # Empty = allow all
             "trade_alert_qualification": {"min_confidence": 0},
         }
@@ -596,6 +597,7 @@ class TestConfidenceThreshold:
             "market_open": "06:30",
             "market_close": "13:00",
             "last_entry_time": "12:30",
+            "max_open_trades": 3,
             "allowed_tickers": ["SPX"],
             "trade_alert_qualification": {"min_confidence": 65},
         }
@@ -658,6 +660,7 @@ class TestConfidenceThreshold:
             "market_open": "06:30",
             "market_close": "13:00",
             "last_entry_time": "12:30",
+            "max_open_trades": 3,
             "allowed_tickers": ["SPX"],
             "trade_alert_qualification": {"min_confidence": 65},
         }

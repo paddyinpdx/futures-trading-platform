@@ -38,6 +38,17 @@ from schemas.trading_profiles import (
 
 
 @pytest.fixture
+def required_stop_loss():
+    """Required stop loss for ExitSettings - always needed."""
+    return ExitCondition(
+        watch_ticker="SPX",
+        points_from_entry=-50,
+        zone_above=2.0,
+        zone_below=2.0,
+    )
+
+
+@pytest.fixture
 def mock_repos():
     """Create a mock Repositories container.
 
@@ -526,9 +537,10 @@ class TestCheckExitConditions:
         assert result.reason is None
 
     @pytest.mark.asyncio
-    async def test_no_trigger_when_no_conditions(self, mock_repos):
-        """Should not trigger when no exit conditions are configured."""
+    async def test_no_trigger_when_no_conditions(self, mock_repos, required_stop_loss):
+        """Should not trigger when price is not at any exit condition."""
         exit_settings = ExitSettings(
+            stop_loss=required_stop_loss,
             take_profit=ExitCondition(
                 watch_ticker="SPX",
                 static_price=6050.0,
@@ -536,7 +548,7 @@ class TestCheckExitConditions:
                 zone_below=5.0,
             ),
         )
-        prices = {"SPX": 6020.0}  # Not at take profit
+        prices = {"SPX": 6020.0}  # Not at take profit or stop loss
 
         result = await check_condition_based_exits(
             exit_settings=exit_settings,
@@ -549,10 +561,10 @@ class TestCheckExitConditions:
         assert result.triggered is False
 
     @pytest.mark.asyncio
-    async def test_empty_exit_settings(self, mock_repos):
-        """Empty exit settings should not trigger."""
-        exit_settings = ExitSettings()  # No conditions
-        prices = {"SPX": 6000.0}
+    async def test_only_stop_loss_no_trigger_when_safe(self, mock_repos, required_stop_loss):
+        """Stop loss only settings should not trigger when price is safe."""
+        exit_settings = ExitSettings(stop_loss=required_stop_loss)
+        prices = {"SPX": 6000.0}  # Safe, not at stop loss
 
         result = await check_condition_based_exits(
             exit_settings=exit_settings,
@@ -572,9 +584,20 @@ class TestCheckExitConditions:
 class TestResolveEntryRelativeConditions:
     """Test resolution of entry-relative conditions to static prices."""
 
-    def test_resolves_take_profit(self):
+    @pytest.fixture
+    def base_stop_loss(self):
+        """Base stop loss for tests that focus on take_profit."""
+        return ExitCondition(
+            watch_ticker="SPX",
+            points_from_entry=-50.0,
+            zone_above=2.0,
+            zone_below=2.0,
+        )
+
+    def test_resolves_take_profit(self, base_stop_loss):
         """Take profit points_from_entry should convert to static_price."""
         exit_settings = ExitSettings(
+            stop_loss=base_stop_loss,
             take_profit=ExitCondition(
                 watch_ticker="SPX",
                 points_from_entry=20.0,
@@ -638,9 +661,10 @@ class TestResolveEntryRelativeConditions:
         assert resolved.take_profit.static_price == 6020.0
         assert resolved.stop_loss.static_price == 5990.0
 
-    def test_leaves_non_relative_unchanged(self):
+    def test_leaves_non_relative_unchanged(self, base_stop_loss):
         """Static price conditions should not be modified."""
         exit_settings = ExitSettings(
+            stop_loss=base_stop_loss,
             take_profit=ExitCondition(
                 watch_ticker="SPX",
                 static_price=6030.0,
@@ -706,9 +730,10 @@ class TestResolveEntryRelativeConditions:
         assert resolved.stop_loss.static_price == 6010.0
         assert resolved.stop_loss.points_from_entry is None
 
-    def test_short_direction_take_profit(self):
+    def test_short_direction_take_profit(self, base_stop_loss):
         """For SHORT, take profit at +20 points means 20 BELOW entry (price going down is profit)."""
         exit_settings = ExitSettings(
+            stop_loss=base_stop_loss,
             take_profit=ExitCondition(
                 watch_ticker="SPX",
                 points_from_entry=20.0,  # 20 points of profit
@@ -1294,15 +1319,13 @@ class TestCheckBreakevenDisabled:
 class TestCheckBreakevenLegacyCompatibility:
     """Tests for backward compatibility with legacy trigger_pct field."""
 
-    def test_legacy_trigger_pct_works(self):
-        """Legacy trigger_pct should still work for backward compatibility."""
+    def test_percentage_trigger_type_works(self):
+        """Percentage trigger type should work correctly."""
         settings = BreakevenSettings(
             enabled=True,
-            trigger_pct=0.5,  # Legacy field: 0.5%
+            trigger_type="percentage",
+            trigger_value=0.5,  # 0.5% of entry price = 30 points at 6000
         )
-        # Need to clear the new fields to simulate legacy config
-        settings.trigger_type = None
-        settings.trigger_value = None
 
         result = check_breakeven(
             settings=settings,

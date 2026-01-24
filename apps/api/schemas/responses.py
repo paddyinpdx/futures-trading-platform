@@ -676,6 +676,9 @@ class TradeAlertItem(BaseModel):
     trade_skip_reason: Optional[str] = Field(
         default=None, description="If qualified but blocked from trading, stores the reason"
     )
+    backtest_run_id: Optional[Any] = Field(
+        default=None, description="Backtest run UUID if this qualification is from a backtest"
+    )
 
     class Config:
         extra = "forbid"

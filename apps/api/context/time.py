@@ -361,7 +361,7 @@ async def load_time_context(
         # Fallback: Direct DB + ThetaData loading (for when PriceService not initialized)
         prices = await _load_historical_prices_direct(db_pool, ticker, backtest_date, tz)
 
-    # Load levels
+    # Load levels from database
     levels_raw = await db_pool.fetch(
         """
         SELECT name, price, created_at as timestamp

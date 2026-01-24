@@ -4,8 +4,8 @@ Alerts Backfill Router
 Handles CSV file uploads for historical alert data ingestion.
 Supports trade_alerts, levels, zones, and conditions.
 
-Trade alerts are run through TradeAlertQualifier to get actual qualification
-scores based on historical levels/zones at the alert's timestamp.
+Trade alerts are stored as-is without qualification. Qualification happens
+when a backtest is run on the imported data.
 
 Endpoints:
 - POST /alerts/backfill/preview - Preview CSV before committing
@@ -14,22 +14,17 @@ Endpoints:
 
 import csv
 import io
-import json
 import re
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Literal, Optional
 
-import pytz
 from fastapi import APIRouter, Depends, File, UploadFile
 from pydantic import BaseModel
 
-from services.trading._qualification import TradeAlertQualifier
 from repositories import Repositories
-from utils.config import load_config
 from utils.dependencies import get_repositories
 from utils.exceptions import ValidationError
-from utils.logger import log_info, log_warning
 
 router = APIRouter(prefix="/alerts/backfill", tags=["Alerts"])
 
@@ -460,132 +455,13 @@ async def delete_existing_by_source(
     return 0
 
 
-async def _get_levels_at_time(db, ticker: str, alert_time: datetime) -> dict[str, dict]:
-    """
-    Get all levels as a dictionary at a specific timestamp.
-
-    Returns dict mapping level name to {price, display_name, created_at, ticker}.
-    For each level name, returns the most recent value before alert_time.
-    """
-    levels_raw = await db.fetch(
-        """
-        SELECT DISTINCT ON (name)
-            name, price, display_name, created_at
-        FROM levels
-        WHERE ticker = $1
-          AND created_at <= $2
-        ORDER BY name, created_at DESC
-        """,
-        ticker,
-        alert_time,
-    )
-
-    return {
-        row["name"]: {
-            "price": float(row["price"]),
-            "display_name": row.get("display_name") or row["name"],
-            "created_at": row["created_at"],
-            "ticker": ticker,
-        }
-        for row in levels_raw
-    }
-
-
-async def _get_zones_at_time(db, ticker: str, alert_time: datetime) -> list[dict]:
-    """
-    Get active FVG zones at a specific timestamp.
-
-    A zone is active if:
-    - It was created before alert_time
-    - It has not been invalidated, OR was invalidated after alert_time
-    """
-    zones_raw = await db.fetch(
-        """
-        SELECT
-            CASE
-                WHEN name = 'demand' THEN 'bullish'
-                WHEN name = 'supply' THEN 'bearish'
-                ELSE name
-            END as direction,
-            top_price as top,
-            bottom_price as bottom
-        FROM zones
-        WHERE ticker = $1
-          AND created_at <= $2
-          AND (invalidated_at IS NULL OR invalidated_at > $2)
-        ORDER BY created_at
-        """,
-        ticker,
-        alert_time,
-    )
-
-    return [
-        {
-            "direction": row["direction"],
-            "top": float(row["top"]),
-            "bottom": float(row["bottom"]),
-        }
-        for row in zones_raw
-    ]
-
-
-async def _get_conditions_at_time(db, ticker: str, alert_time: datetime) -> dict | None:
-    """
-    Get market conditions at a specific timestamp.
-
-    Returns the most recent market conditions before alert_time.
-    Tries ticker first, then falls back to MES1 for SPX (futures proxy).
-    """
-    # SPX has no volume data, conditions are reported under MES1 (ES futures proxy)
-    tickers_to_try = [ticker]
-    if ticker == "SPX":
-        tickers_to_try = ["SPX", "MES1"]
-
-    for try_ticker in tickers_to_try:
-        conditions_row = await db.fetchrow(
-            """
-            SELECT
-                volatility_percentile,
-                opinion_score,
-                overextension,
-                momentum_state
-            FROM market_conditions
-            WHERE ticker = $1
-              AND created_at <= $2
-            ORDER BY created_at DESC
-            LIMIT 1
-            """,
-            try_ticker,
-            alert_time,
-        )
-
-        if conditions_row:
-            return {
-                "ticker": try_ticker,
-                "volatility_percentile": conditions_row["volatility_percentile"],
-                "opinion_score": (
-                    float(conditions_row["opinion_score"])
-                    if conditions_row["opinion_score"]
-                    else None
-                ),
-                "overextension": (
-                    float(conditions_row["overextension"])
-                    if conditions_row["overextension"]
-                    else None
-                ),
-                "momentum_state": conditions_row["momentum_state"],
-            }
-
-    return None
-
-
 async def insert_rows_by_type(db, row_type: str, rows: list) -> tuple[int, int, int]:
     """
     Insert rows into the appropriate table based on type.
     Returns: (inserted, skipped_duplicates, skipped_zero_price)
 
-    For trade_alerts, also runs TradeAlertQualifier to get actual qualified scores
-    based on historical levels/zones at the alert's timestamp.
+    Trade alerts are stored as-is without qualification. Qualification happens
+    when a backtest is run on the imported data.
     """
     allowed_types = {"trade_alerts", "levels", "zones", "conditions", "level_alerts"}
     if row_type not in allowed_types:
@@ -596,24 +472,17 @@ async def insert_rows_by_type(db, row_type: str, rows: list) -> tuple[int, int, 
     skipped_zero_price = 0
 
     if row_type == "trade_alerts":
-        # Initialize qualifier for running actual qualification
-        config = load_config()
-        tz = pytz.timezone(config.get("timezone", "America/Los_Angeles"))
-        qualifier_config = config.get("trade_alert_qualification", {})
-        qualifier = TradeAlertQualifier(qualifier_config, tz)
-
+        # Just store the alert - qualification happens during backtest
         for row in rows:
             if row["price"] <= 0:
                 skipped_zero_price += 1
                 continue
 
-            # Insert trade_alert and get its ID
-            alert_row = await db.fetchrow(
+            result = await db.execute(
                 """
                 INSERT INTO trade_alerts (created_at, ticker, source, direction, price, tv_alert_message)
                 VALUES ($1, $2, $3, $4, $5, $6)
                 ON CONFLICT DO NOTHING
-                RETURNING id
                 """,
                 row["created_at"],
                 row["ticker"],
@@ -623,70 +492,7 @@ async def insert_rows_by_type(db, row_type: str, rows: list) -> tuple[int, int, 
                 row["tv_alert_message"],
             )
 
-            if alert_row:
-                alert_id = alert_row["id"]
-                raw_confidence = row.get("confidence", 0)
-                ticker = row["ticker"]
-                alert_time = row["created_at"]
-                price = float(row["price"])
-
-                # Run actual qualification with historical levels/zones
-                qualified_score = raw_confidence
-                qualification_details = {"action": "csv_import", "source": "backfill"}
-
-                if raw_confidence and raw_confidence > 0:
-                    try:
-                        # Load historical levels at the alert's timestamp
-                        levels = await _get_levels_at_time(db, ticker, alert_time)
-                        zones = await _get_zones_at_time(db, ticker, alert_time)
-                        conditions = await _get_conditions_at_time(db, ticker, alert_time)
-
-                        # Run qualification
-                        result = qualifier.process(
-                            alert={
-                                "direction": row["direction"],
-                                "confidence": raw_confidence,
-                                "price": price,
-                            },
-                            levels=levels,
-                            current_price=price,
-                            fvg_zones=zones,
-                            market_conditions=conditions,
-                            level_ticker=ticker,
-                            alert_time=alert_time,
-                        )
-
-                        qualified_score = result.confidence
-                        qualification_details = {
-                            "action": result.action,
-                            "source": "backfill",
-                            "qualification_trace": result.qualification_trace,
-                            "confluence_count": result.confluence_count,
-                        }
-                        log_info(
-                            f"Qualified {ticker} alert: {raw_confidence}% -> {qualified_score}% "
-                            f"(levels: {len(levels)}, zones: {len(zones)})"
-                        )
-                    except Exception as e:
-                        log_warning(f"Failed to qualify alert {alert_id}: {e}")
-                        # Fall back to raw confidence if qualification fails
-                        qualification_details["error"] = str(e)
-
-                    # Store qualification record
-                    await db.execute(
-                        """
-                        INSERT INTO trade_alert_qualifications
-                            (trade_alert_id, raw_score, qualified_score, qualification_details)
-                        VALUES ($1, $2, $3, $4)
-                        ON CONFLICT (trade_alert_id, COALESCE(backtest_run_id, '00000000-0000-0000-0000-000000000000'::uuid))
-                        DO UPDATE SET raw_score = EXCLUDED.raw_score, qualified_score = EXCLUDED.qualified_score,
-                                      qualification_details = EXCLUDED.qualification_details
-                        """,
-                        alert_id,
-                        raw_confidence,
-                        qualified_score,
-                        json.dumps(qualification_details),
-                    )
+            if "INSERT 0 1" in result:
                 inserted += 1
             else:
                 skipped_duplicates += 1

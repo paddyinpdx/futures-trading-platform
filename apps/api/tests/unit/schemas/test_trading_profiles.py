@@ -40,12 +40,12 @@ class TestAlertTypesSettings:
     """Tests for AlertTypesSettings schema with backward compatibility."""
 
     def test_default_values(self):
-        """Default settings should have expected values."""
+        """Default settings should have expected values - only reversals enabled."""
         settings = AlertTypesSettings()
 
         assert settings.reversals.enabled is True
-        assert settings.death_cross.enabled is True
-        assert settings.golden_cross.enabled is True
+        assert settings.death_cross.enabled is False  # Disabled by default
+        assert settings.golden_cross.enabled is False  # Disabled by default
         assert settings.orb.enabled is False  # ORB disabled by default
 
     def test_backward_compat_boolean_true(self):
@@ -119,8 +119,8 @@ class TestQualificationSettings:
     """Tests for QualificationSettings with alert_types."""
 
     def test_default_alert_types(self):
-        """Default qualification settings should have default alert types."""
-        settings = QualificationSettings()
+        """Qualification settings with min_confidence should have default alert types."""
+        settings = QualificationSettings(min_confidence=65)
 
         assert settings.alert_types.reversals.enabled is True
         assert settings.alert_types.orb.enabled is False
@@ -144,7 +144,7 @@ class TestProfileSettingsIntegration:
     def test_full_profile_with_cross_ticker_alerts(self):
         """Full profile should support cross-ticker alert configuration."""
         settings = ProfileSettings(
-            position={"ticker": "MES1", "instrument_type": "future", "quantity": 2},
+            position={"ticker": "MES1", "quantity": 2},
             qualification={
                 "min_confidence": 65,
                 "alert_types": {
@@ -154,7 +154,17 @@ class TestProfileSettingsIntegration:
                     "orb": {"enabled": False, "trade_alert_ticker": None},
                 },
             },
-            management={},
+            management={
+                "max_open_trades": 3,
+                "exit_settings": {
+                    "stop_loss": {
+                        "watch_ticker": "MES1",
+                        "points_from_entry": -10,
+                        "zone_above": 2.0,
+                        "zone_below": 2.0,
+                    },
+                },
+            },
         )
 
         assert settings.position.ticker == "MES1"
@@ -165,7 +175,7 @@ class TestProfileSettingsIntegration:
     def test_backward_compat_full_profile(self):
         """Profile with old boolean alert_types format should still work."""
         settings = ProfileSettings(
-            position={"ticker": "SPX", "instrument_type": "stock", "quantity": 1},
+            position={"ticker": "SPX", "quantity": 1},
             qualification={
                 "min_confidence": 70,
                 "alert_types": {
@@ -175,7 +185,17 @@ class TestProfileSettingsIntegration:
                     "orb": False,
                 },
             },
-            management={},
+            management={
+                "max_open_trades": 3,
+                "exit_settings": {
+                    "stop_loss": {
+                        "watch_ticker": "SPX",
+                        "points_from_entry": -10,
+                        "zone_above": 2.0,
+                        "zone_below": 2.0,
+                    },
+                },
+            },
         )
 
         assert settings.qualification.alert_types.reversals.enabled is True

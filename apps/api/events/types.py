@@ -31,6 +31,7 @@ class PriceUpdatedEvent:
 
     Publishers:
         - services/price_processor.py
+        - Backtester (historical price replay)
 
     Subscribers:
         - WebSocket broadcast (PriceUpdate to frontend)
@@ -46,6 +47,8 @@ class PriceUpdatedEvent:
     time_context: Optional["TimeContext"] = None
     # Account filter for trade monitoring (e.g., "Backtest" for backtesting)
     account_name: Optional[str] = None
+    # Backtest run ID: when present, use profile from backtest_runs table
+    backtest_run_id: Optional[str] = None
 
 
 # =============================================================================
@@ -69,6 +72,7 @@ class TradePendingEvent:
     trade: dict  # Full trade data
     timestamp: datetime
     time_context: Optional["TimeContext"] = None
+    backtest_run_id: Optional[str] = None
 
 
 @dataclass
@@ -87,6 +91,7 @@ class TradeTriggeredEvent:
     trade: dict  # Full trade data
     timestamp: datetime
     time_context: Optional["TimeContext"] = None
+    backtest_run_id: Optional[str] = None
 
 
 @dataclass
@@ -107,6 +112,7 @@ class TradeOpenedEvent:
     trade: dict  # Full trade data
     timestamp: datetime
     time_context: Optional["TimeContext"] = None
+    backtest_run_id: Optional[str] = None
 
 
 @dataclass
@@ -122,12 +128,14 @@ class TradeClosedEvent:
         - WebSocket broadcast
         - TTS announcement
         - Positions snapshot update
+        - Backtester (result collection)
     """
 
     trade: dict  # Full trade data including exit info
     exit_reason: str  # "stop_loss", "profit_target", "manual", "eod", etc.
     timestamp: datetime
     time_context: Optional["TimeContext"] = None
+    backtest_run_id: Optional[str] = None
 
 
 @dataclass
@@ -163,8 +171,11 @@ class TradeAlertStoredEvent:
     3. AlertQualifierSubscriber qualifies → publishes TradeAlertQualifiedEvent
     4. TradeSubscriber decides → calls TradeManagementService.open_trade()
 
+    For backtesting, the backtester publishes this event for historical alerts.
+
     Publishers:
         - services/alerts/alert_service.py (after storing)
+        - Backtester (historical alert replay)
 
     Subscribers:
         - subscribers/alert_qualifier_subscriber.py (qualification)
@@ -182,6 +193,8 @@ class TradeAlertStoredEvent:
     timestamp: datetime
     # For backtesting: provides historical data lookups
     time_context: Optional["TimeContext"] = None
+    # Backtest run ID: when present, use profile from backtest_runs table
+    backtest_run_id: Optional[str] = None
 
 
 @dataclass
@@ -213,6 +226,10 @@ class TradeAlertQualifiedEvent:
     # If a trade was opened as a result
     trade_opened: bool = False
     trade_id: Optional[str] = None
+    # For backtesting: provides historical data lookups
+    time_context: Optional["TimeContext"] = None
+    # Backtest run ID: when present, use profile from backtest_runs table
+    backtest_run_id: Optional[str] = None
 
 
 @dataclass
@@ -221,7 +238,7 @@ class TradeAlertDisqualifiedEvent:
     Trade alert disqualified - alert failed qualification, no trade.
 
     Publishers:
-        - handlers/alerts.py (after qualification)
+        - AlertQualifierSubscriber (after qualification)
 
     Subscribers:
         - WebSocket broadcast (alert list update)
@@ -239,6 +256,10 @@ class TradeAlertDisqualifiedEvent:
     timestamp: datetime
     disqualification_reason: str
     qualification_details: Optional[dict] = None
+    # For backtesting: provides historical data lookups
+    time_context: Optional["TimeContext"] = None
+    # Backtest run ID: when present, use profile from backtest_runs table
+    backtest_run_id: Optional[str] = None
 
 
 # =============================================================================

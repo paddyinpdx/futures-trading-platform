@@ -12,6 +12,26 @@ NOTE: This file uses the shared `client` fixture from conftest.py which:
 import pytest
 
 
+def make_profile_with_exits(
+    name: str,
+    min_confidence: int = 65,
+    max_open_trades: int = 3,
+    exit_settings: dict = None,
+) -> dict:
+    """Create valid profile data with exit_settings."""
+    return {
+        "name": name,
+        "settings": {
+            "position": {"ticker": "MES1", "quantity": 1},
+            "qualification": {"min_confidence": min_confidence},
+            "management": {
+                "max_open_trades": max_open_trades,
+                "exit_settings": exit_settings or {"stop_loss": {"points_from_entry": -10}},
+            },
+        },
+    }
+
+
 # =============================================================================
 # Profile Exit Settings Tests
 # =============================================================================
@@ -23,29 +43,23 @@ class TestProfileWithExitSettings:
     @pytest.mark.asyncio
     async def test_create_profile_with_static_price_exits(self, client):
         """Create a profile with static price exit conditions."""
-        profile_data = {
-            "name": "test_static_exits",
-            "settings": {
-                "qualification": {"min_confidence": 70},
-                "management": {
-                    "max_open_trades": 3,
-                    "exit_settings": {
-                        "take_profit": {
-                            "watch_ticker": "SPX",
-                            "static_price": 6100.0,
-                            "zone_above": 5.0,
-                            "zone_below": 5.0,
-                        },
-                        "stop_loss": {
-                            "watch_ticker": "SPX",
-                            "static_price": 5900.0,
-                            "zone_above": 3.0,
-                            "zone_below": 3.0,
-                        },
-                    },
+        profile_data = make_profile_with_exits(
+            "test_static_exits",
+            exit_settings={
+                "take_profit": {
+                    "watch_ticker": "SPX",
+                    "static_price": 6100.0,
+                    "zone_above": 5.0,
+                    "zone_below": 5.0,
+                },
+                "stop_loss": {
+                    "watch_ticker": "SPX",
+                    "static_price": 5900.0,
+                    "zone_above": 3.0,
+                    "zone_below": 3.0,
                 },
             },
-        }
+        )
 
         # Cleanup first in case profile exists from previous run
         await client.delete("/trading-profiles/test_static_exits")
@@ -68,33 +82,28 @@ class TestProfileWithExitSettings:
     @pytest.mark.asyncio
     async def test_create_profile_with_points_from_entry(self, client):
         """Create a profile with entry-relative exit conditions."""
-        profile_data = {
-            "name": "test_entry_relative",
-            "settings": {
-                "qualification": {"min_confidence": 65},
-                "management": {
-                    "exit_settings": {
-                        "take_profit": {
-                            "watch_ticker": "SPX",
-                            "points_from_entry": 20.0,
-                            "zone_above": 2.0,
-                            "zone_below": 2.0,
-                        },
-                        "stop_loss": {
-                            "watch_ticker": "SPX",
-                            "points_from_entry": -15.0,
-                            "zone_above": 2.0,
-                            "zone_below": 2.0,
-                        },
-                        "breakeven": {
-                            "enabled": True,
-                            "trigger_pct": 35.0,
-                            "lock_pct": 5.0,
-                        },
-                    },
+        profile_data = make_profile_with_exits(
+            "test_entry_relative",
+            exit_settings={
+                "take_profit": {
+                    "watch_ticker": "SPX",
+                    "points_from_entry": 20.0,
+                    "zone_above": 2.0,
+                    "zone_below": 2.0,
+                },
+                "stop_loss": {
+                    "watch_ticker": "SPX",
+                    "points_from_entry": -15.0,
+                    "zone_above": 2.0,
+                    "zone_below": 2.0,
+                },
+                "breakeven": {
+                    "enabled": True,
+                    "trigger_type": "points",
+                    "trigger_value": 10.0,
                 },
             },
-        }
+        )
 
         # Cleanup first in case profile exists from previous run
         await client.delete("/trading-profiles/test_entry_relative")
@@ -107,7 +116,7 @@ class TestProfileWithExitSettings:
 
         assert exit_settings["take_profit"]["points_from_entry"] == 20.0
         assert exit_settings["stop_loss"]["points_from_entry"] == -15.0
-        assert exit_settings["breakeven"]["trigger_pct"] == 35.0
+        assert exit_settings["breakeven"]["enabled"] is True
 
         # Cleanup
         await client.delete("/trading-profiles/test_entry_relative")
@@ -115,29 +124,24 @@ class TestProfileWithExitSettings:
     @pytest.mark.asyncio
     async def test_create_profile_with_level_based_exits(self, client):
         """Create a profile with dynamic level-based exit conditions."""
-        profile_data = {
-            "name": "test_level_exits",
-            "settings": {
-                "qualification": {"min_confidence": 65},
-                "management": {
-                    "exit_settings": {
-                        "take_profit": {
-                            "watch_ticker": "SPX",
-                            "level_name": "2d_vwap",
-                            "zone_above": 5.0,
-                            "zone_below": 5.0,
-                        },
-                        "stop_loss": {
-                            "watch_ticker": "SPX",
-                            "level_name": "5m8EMA",
-                            "zone_above": 2.0,
-                            "zone_below": 5.0,
-                            "trigger_on": "close",
-                        },
-                    },
+        profile_data = make_profile_with_exits(
+            "test_level_exits",
+            exit_settings={
+                "take_profit": {
+                    "watch_ticker": "SPX",
+                    "level_name": "2d_vwap",
+                    "zone_above": 5.0,
+                    "zone_below": 5.0,
+                },
+                "stop_loss": {
+                    "watch_ticker": "SPX",
+                    "level_name": "5m8EMA",
+                    "zone_above": 2.0,
+                    "zone_below": 5.0,
+                    "trigger_on": "close",
                 },
             },
-        }
+        )
 
         # Cleanup first in case profile exists from previous run
         await client.delete("/trading-profiles/test_level_exits")
@@ -158,26 +162,21 @@ class TestProfileWithExitSettings:
     @pytest.mark.asyncio
     async def test_create_profile_with_cross_ticker_exits(self, client):
         """Create a profile with cross-ticker exit conditions."""
-        profile_data = {
-            "name": "test_cross_ticker",
-            "settings": {
-                "qualification": {"min_confidence": 65},
-                "management": {
-                    "exit_settings": {
-                        "take_profit": {
-                            "watch_ticker": "MNQ1",  # Watch NQ while trading ES
-                            "level_name": "2d_vwap",
-                            "zone_above": 50.0,
-                            "zone_below": 50.0,
-                        },
-                        "stop_loss": {
-                            "watch_ticker": "MES1",  # Watch ES directly
-                            "static_price": 5900.0,
-                        },
-                    },
+        profile_data = make_profile_with_exits(
+            "test_cross_ticker",
+            exit_settings={
+                "take_profit": {
+                    "watch_ticker": "MNQ1",  # Watch NQ while trading ES
+                    "level_name": "2d_vwap",
+                    "zone_above": 50.0,
+                    "zone_below": 50.0,
+                },
+                "stop_loss": {
+                    "watch_ticker": "MES1",  # Watch ES directly
+                    "static_price": 5900.0,
                 },
             },
-        }
+        )
 
         # Cleanup first in case profile exists from previous run
         await client.delete("/trading-profiles/test_cross_ticker")
@@ -197,21 +196,16 @@ class TestProfileWithExitSettings:
     @pytest.mark.asyncio
     async def test_create_profile_with_market_condition_exit(self, client):
         """Create a profile with market condition-based exit."""
-        profile_data = {
-            "name": "test_condition_exit",
-            "settings": {
-                "qualification": {"min_confidence": 65},
-                "management": {
-                    "exit_settings": {
-                        "stop_loss": {
-                            "watch_ticker": "SPX",
-                            "condition_name": "momentum_state",
-                            "condition_value": "bearish",
-                        },
-                    },
+        profile_data = make_profile_with_exits(
+            "test_condition_exit",
+            exit_settings={
+                "stop_loss": {
+                    "watch_ticker": "SPX",
+                    "condition_name": "momentum_state",
+                    "condition_value": "bearish",
                 },
             },
-        }
+        )
 
         # Cleanup first in case profile exists from previous run
         await client.delete("/trading-profiles/test_condition_exit")
@@ -232,32 +226,30 @@ class TestProfileWithExitSettings:
     async def test_update_profile_exit_settings(self, client):
         """Update exit_settings on an existing profile."""
         # First create
-        create_data = {
-            "name": "test_update_exits",
-            "settings": {
-                "qualification": {"min_confidence": 65},
-                "management": {
-                    "exit_settings": {
-                        "take_profit": {
-                            "watch_ticker": "SPX",
-                            "static_price": 6100.0,
-                        },
-                    },
+        create_data = make_profile_with_exits(
+            "test_update_exits",
+            exit_settings={
+                "stop_loss": {"points_from_entry": -10},
+                "take_profit": {
+                    "watch_ticker": "SPX",
+                    "static_price": 6100.0,
                 },
             },
-        }
+        )
 
         # Cleanup first in case profile exists from previous run
         await client.delete("/trading-profiles/test_update_exits")
 
         response = await client.post("/trading-profiles", json=create_data)
-        assert response.status_code in [200, 201]
+        assert response.status_code in [200, 201], f"Failed: {response.text}"
 
         # Update with new exit_settings
         update_data = {
             "settings": {
+                "position": {"ticker": "MES1", "quantity": 1},
                 "qualification": {"min_confidence": 70},
                 "management": {
+                    "max_open_trades": 3,
                     "exit_settings": {
                         "take_profit": {
                             "watch_ticker": "SPX",
@@ -293,21 +285,17 @@ class TestProfileExitSettingsValidation:
     @pytest.mark.asyncio
     async def test_zone_values_must_be_non_negative(self, client):
         """Zone values cannot be negative."""
-        profile_data = {
-            "name": "test_invalid_zone",
-            "settings": {
-                "qualification": {"min_confidence": 65},
-                "management": {
-                    "exit_settings": {
-                        "take_profit": {
-                            "watch_ticker": "SPX",
-                            "static_price": 6100.0,
-                            "zone_above": -5.0,  # Invalid
-                        },
-                    },
+        profile_data = make_profile_with_exits(
+            "test_invalid_zone",
+            exit_settings={
+                "stop_loss": {"points_from_entry": -10},
+                "take_profit": {
+                    "watch_ticker": "SPX",
+                    "static_price": 6100.0,
+                    "zone_above": -5.0,  # Invalid
                 },
             },
-        }
+        )
 
         response = await client.post("/trading-profiles", json=profile_data)
         # Should fail validation
@@ -316,21 +304,17 @@ class TestProfileExitSettingsValidation:
     @pytest.mark.asyncio
     async def test_trigger_on_must_be_valid(self, client):
         """trigger_on must be 'tick' or 'close'."""
-        profile_data = {
-            "name": "test_invalid_trigger",
-            "settings": {
-                "qualification": {"min_confidence": 65},
-                "management": {
-                    "exit_settings": {
-                        "take_profit": {
-                            "watch_ticker": "SPX",
-                            "static_price": 6100.0,
-                            "trigger_on": "invalid",  # Invalid
-                        },
-                    },
+        profile_data = make_profile_with_exits(
+            "test_invalid_trigger",
+            exit_settings={
+                "stop_loss": {"points_from_entry": -10},
+                "take_profit": {
+                    "watch_ticker": "SPX",
+                    "static_price": 6100.0,
+                    "trigger_on": "invalid",  # Invalid
                 },
             },
-        }
+        )
 
         response = await client.post("/trading-profiles", json=profile_data)
         assert response.status_code == 422
@@ -414,41 +398,37 @@ class TestExitSettingsIntegration:
     @pytest.mark.asyncio
     async def test_full_workflow_create_activate_verify(self, client):
         """Create profile with exit_settings, activate, verify in active endpoint."""
-        profile_data = {
-            "name": "test_workflow_exits",
-            "settings": {
-                "qualification": {"min_confidence": 68},
-                "management": {
-                    "max_open_trades": 2,
-                    "exit_settings": {
-                        "take_profit": {
-                            "watch_ticker": "SPX",
-                            "points_from_entry": 15.0,
-                            "zone_above": 3.0,
-                            "zone_below": 3.0,
-                        },
-                        "stop_loss": {
-                            "watch_ticker": "SPX",
-                            "points_from_entry": -12.0,
-                            "zone_above": 2.0,
-                            "zone_below": 2.0,
-                        },
-                        "breakeven": {
-                            "enabled": True,
-                            "trigger_pct": 35.0,
-                            "lock_pct": 5.0,
-                        },
-                    },
+        profile_data = make_profile_with_exits(
+            "test_workflow_exits",
+            min_confidence=68,
+            max_open_trades=2,
+            exit_settings={
+                "take_profit": {
+                    "watch_ticker": "SPX",
+                    "points_from_entry": 15.0,
+                    "zone_above": 3.0,
+                    "zone_below": 3.0,
+                },
+                "stop_loss": {
+                    "watch_ticker": "SPX",
+                    "points_from_entry": -12.0,
+                    "zone_above": 2.0,
+                    "zone_below": 2.0,
+                },
+                "breakeven": {
+                    "enabled": True,
+                    "trigger_type": "points",
+                    "trigger_value": 10.0,
                 },
             },
-        }
+        )
 
         # Cleanup first in case profile exists from previous run
         await client.delete("/trading-profiles/test_workflow_exits")
 
         # Create
         response = await client.post("/trading-profiles", json=profile_data)
-        assert response.status_code in [200, 201]
+        assert response.status_code in [200, 201], f"Failed: {response.text}"
 
         # Activate
         response = await client.post("/trading-profiles/test_workflow_exits/activate")
@@ -473,22 +453,18 @@ class TestExitSettingsIntegration:
     @pytest.mark.asyncio
     async def test_duplicate_profile_preserves_exit_settings(self, client):
         """Duplicating a profile preserves its exit_settings."""
-        original_data = {
-            "name": "test_original_exits",
-            "settings": {
-                "qualification": {"min_confidence": 70},
-                "management": {
-                    "exit_settings": {
-                        "take_profit": {
-                            "watch_ticker": "MES1",
-                            "level_name": "prior_rth_high",
-                            "zone_above": 5.0,
-                            "zone_below": 5.0,
-                        },
-                    },
+        original_data = make_profile_with_exits(
+            "test_original_exits",
+            exit_settings={
+                "stop_loss": {"points_from_entry": -10},
+                "take_profit": {
+                    "watch_ticker": "MES1",
+                    "level_name": "prior_rth_high",
+                    "zone_above": 5.0,
+                    "zone_below": 5.0,
                 },
             },
-        }
+        )
 
         # Cleanup first in case profiles exist from previous run
         await client.delete("/trading-profiles/test_original_exits")
@@ -496,7 +472,7 @@ class TestExitSettingsIntegration:
 
         # Create original
         response = await client.post("/trading-profiles", json=original_data)
-        assert response.status_code in [200, 201]
+        assert response.status_code in [200, 201], f"Failed: {response.text}"
 
         # Duplicate
         duplicate_data = {"new_name": "test_duplicated_exits"}

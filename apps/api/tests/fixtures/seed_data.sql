@@ -170,7 +170,7 @@ INSERT INTO prices (ticker, price, source, created_at) VALUES
   ('SPX', 6155.00, 'SCHWAB', '2025-01-15 21:00:00+00');
 
 -- MES1 Trade Alerts for backtest tests (2025-01-15)
--- These alerts will be processed during backtests
+-- These alerts will be processed during backtests with same-ticker profiles
 INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message, icons) VALUES
   -- Bullish alert at 14:40 UTC (6:40 AM PT) - during morning rally
   ('a1b2c3d4-1111-4444-aaaa-111111111111', '2025-01-15 14:40:00+00', 'MES1', 'REV', 'bullish', 6010.00, 'REV|MES1|bullish|Test Pinbar (80%)|6010.00', '🟢'),
@@ -178,6 +178,15 @@ INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_a
   ('a1b2c3d4-2222-4444-aaaa-222222222222', '2025-01-15 15:45:00+00', 'MES1', 'REV', 'bearish', 6018.00, 'REV|MES1|bearish|Test Engulfing (75%)|6018.00', '🔴'),
   -- Bullish alert at 16:35 UTC (8:35 AM PT) - at support
   ('a1b2c3d4-3333-4444-aaaa-333333333333', '2025-01-15 16:35:00+00', 'MES1', 'REV', 'bullish', 5998.00, 'REV|MES1|bullish|Test Hammer (85%)|5998.00', '🟢');
+
+-- SPX Trade Alerts for cross-ticker backtest tests (2025-01-15)
+-- These alerts are used when profile has position_ticker=MES1 but trade_alert_ticker=SPX
+-- The SPX price in the alert (5982.00) should NOT be used as entry price for MES1 trades
+-- Instead, the MES1 price from TimeContext (6001.75 at 14:40) should be used
+INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message, icons) VALUES
+  -- SPX bullish alert at 14:40 UTC - same time as MES1 price 6001.75
+  -- Alert price is 5982 (SPX), but MES1 entry should use 6001.75 (from prices table)
+  ('c1c2c3c4-1111-5555-cccc-111111111111', '2025-01-15 14:40:00+00', 'SPX', 'REV', 'bullish', 5982.00, 'REV|SPX|bullish|Cross-Ticker Test (80%)|5982.00', '🟢');
 
 -- Trade Alert Qualifications for backtest test alerts
 INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details, created_at) VALUES
@@ -366,13 +375,27 @@ WHERE created_at < NOW() - INTERVAL '1 day';
 INSERT INTO trading_profiles (name, settings, is_active, is_system, description) VALUES
   ('DEFAULT', '{
     "position": {"ticker": "MES1", "quantity": 10},
-    "qualification": {"min_confidence": 65, "alert_types": {"reversals": true, "death_cross": true, "golden_cross": true, "orb": false}},
-    "management": {"profit_target_pct": null, "stop_loss_pct": 30, "max_open_trades": 3, "breakeven": {"enabled": true, "trigger_pct": 35, "lock_pct": 5}}
+    "qualification": {"min_confidence": 65, "alert_types": {"reversals": {"enabled": true}, "death_cross": {"enabled": true}, "golden_cross": {"enabled": true}, "orb": {"enabled": false}}},
+    "management": {
+      "max_open_trades": 3,
+      "exit_settings": {
+        "stop_loss": {"points_from_entry": -10},
+        "take_profit": {"points_from_entry": 20},
+        "breakeven": {"enabled": true, "trigger_type": "points", "trigger_value": 10}
+      }
+    }
   }'::jsonb, true, true, 'System default profile'),
   ('BACKTEST', '{
     "position": {"ticker": "MES1", "quantity": 10},
-    "qualification": {"min_confidence": 65, "alert_types": {"reversals": true, "death_cross": true, "golden_cross": true, "orb": false}},
-    "management": {"profit_target_pct": null, "stop_loss_pct": 30, "max_open_trades": 3, "breakeven": {"enabled": true, "trigger_pct": 35, "lock_pct": 5}}
+    "qualification": {"min_confidence": 65, "alert_types": {"reversals": {"enabled": true}, "death_cross": {"enabled": true}, "golden_cross": {"enabled": true}, "orb": {"enabled": false}}},
+    "management": {
+      "max_open_trades": 3,
+      "exit_settings": {
+        "stop_loss": {"points_from_entry": -10},
+        "take_profit": {"points_from_entry": 20},
+        "breakeven": {"enabled": true, "trigger_type": "points", "trigger_value": 10}
+      }
+    }
   }'::jsonb, false, false, 'Dedicated profile for backtesting experiments')
 ON CONFLICT (name) DO NOTHING;
 

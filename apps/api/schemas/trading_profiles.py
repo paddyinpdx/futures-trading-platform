@@ -8,19 +8,10 @@ single source of truth for all trading configuration.
 from datetime import datetime
 from typing import Any, Literal, Optional, Union
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
-# === Profile Type ===
-
-ProfileType = Literal["base", "long", "short"]
-
-# === Instrument Types ===
-
-InstrumentType = Literal["future", "stock"]
-
-
-# === Position Settings (NEW - what instrument to trade) ===
+# === Position Settings ===
 
 
 class PositionSettings(BaseModel):
@@ -30,13 +21,15 @@ class PositionSettings(BaseModel):
     This is the key configuration that determines:
     - Which ticker/instrument to trade
     - Position sizing (quantity)
+
+    Note: instrument_type is derived from ticker via get_instrument_type(),
+    not stored in profile.
     """
 
-    ticker: str = Field("MES1", description="Default ticker to trade (SPY, QQQ, MES1, MNQ1)")
-    instrument_type: InstrumentType = Field(
-        "future", description="Instrument type: future or stock"
+    ticker: str = Field(..., description="Ticker to trade (SPY, QQQ, MES1, MNQ1) - REQUIRED")
+    quantity: int = Field(
+        ..., ge=1, le=100, description="Number of contracts/shares per trade - REQUIRED"
     )
-    quantity: int = Field(1, ge=1, le=100, description="Number of contracts/shares per trade")
 
 
 # === Nested Settings Models ===
@@ -53,11 +46,14 @@ class AlertTypeConfig(BaseModel):
 
 
 class AlertTypesSettings(BaseModel):
-    """Which alert types are enabled for trading and their watch tickers."""
+    """Which alert types are enabled for trading and their watch tickers.
 
-    reversals: AlertTypeConfig = Field(default_factory=AlertTypeConfig)
-    death_cross: AlertTypeConfig = Field(default_factory=AlertTypeConfig)
-    golden_cross: AlertTypeConfig = Field(default_factory=AlertTypeConfig)
+    Default: Only reversals enabled. At least one alert type must be enabled.
+    """
+
+    reversals: AlertTypeConfig = Field(default_factory=AlertTypeConfig)  # enabled=True by default
+    death_cross: AlertTypeConfig = Field(default_factory=lambda: AlertTypeConfig(enabled=False))
+    golden_cross: AlertTypeConfig = Field(default_factory=lambda: AlertTypeConfig(enabled=False))
     orb: AlertTypeConfig = Field(default_factory=lambda: AlertTypeConfig(enabled=False))
 
     @field_validator("reversals", "death_cross", "golden_cross", "orb", mode="before")
@@ -67,6 +63,21 @@ class AlertTypesSettings(BaseModel):
         if isinstance(v, bool):
             return AlertTypeConfig(enabled=v, trade_alert_ticker=None)
         return v
+
+    @model_validator(mode="after")
+    def at_least_one_enabled(self) -> "AlertTypesSettings":
+        """Ensure at least one alert type is enabled."""
+        enabled_count = sum(
+            [
+                self.reversals.enabled,
+                self.death_cross.enabled,
+                self.golden_cross.enabled,
+                self.orb.enabled,
+            ]
+        )
+        if enabled_count == 0:
+            raise ValueError("At least one alert type must be enabled")
+        return self
 
 
 class LevelWeights(BaseModel):
@@ -162,7 +173,7 @@ class QualificationSettings(BaseModel):
     """Signal qualification configuration."""
 
     min_confidence: int = Field(
-        65, ge=0, le=100, description="Minimum qualified confidence to open trade"
+        ..., ge=0, le=100, description="Minimum qualified confidence to open trade - REQUIRED"
     )
     alert_types: AlertTypesSettings = Field(default_factory=AlertTypesSettings)
     level_context: LevelContextSettings = Field(default_factory=LevelContextSettings)
@@ -181,12 +192,6 @@ class BreakevenSettings(BaseModel):
     trigger_value: float = Field(
         10.0, description="Trigger value: points if type=points, percentage if type=percentage"
     )
-
-    # Legacy fields for backward compatibility (deprecated)
-    trigger_pct: Optional[float] = Field(
-        None, description="DEPRECATED: Use trigger_type='percentage' and trigger_value instead"
-    )
-    lock_pct: Optional[float] = Field(None, description="DEPRECATED: Lock is no longer supported")
 
 
 class TrailingSettings(BaseModel):
@@ -337,7 +342,7 @@ class ExitSettings(BaseModel):
     Exit configuration for a trade or profile.
 
     All exit conditions in one place with 1:1 mapping to UI controls and monitoring functions:
-    - stop_loss: ExitCondition → check_stop_loss()
+    - stop_loss: ExitCondition → check_stop_loss() - REQUIRED
     - take_profit: ExitCondition → check_take_profit()
     - breakeven: BreakevenSettings → check_breakeven()
     - trailing: TrailingSettings → check_trailing_stop()
@@ -345,8 +350,8 @@ class ExitSettings(BaseModel):
     """
 
     # Condition-based exits (price/level targets)
-    stop_loss: Optional[ExitCondition] = Field(
-        None, description="Condition that triggers stop-loss exit"
+    stop_loss: ExitCondition = Field(
+        ..., description="Condition that triggers stop-loss exit - REQUIRED"
     )
     take_profit: Optional[ExitCondition] = Field(
         None, description="Condition that triggers profit-taking exit"
@@ -370,13 +375,15 @@ class ManagementSettings(BaseModel):
     """Trade management configuration."""
 
     # All exit settings consolidated into single field
-    exit_settings: Optional[ExitSettings] = Field(
-        None,
-        description="Consolidated exit configuration (stop loss, take profit, breakeven, trailing, EMA)",
+    exit_settings: ExitSettings = Field(
+        ...,
+        description="Exit configuration (stop loss required, others optional) - REQUIRED",
     )
 
     # Other settings
-    max_open_trades: int = Field(3, ge=1, le=10, description="Maximum concurrent open trades")
+    max_open_trades: int = Field(
+        ..., ge=1, le=10, description="Maximum concurrent open trades - REQUIRED"
+    )
     eod_risk_close: EODRiskCloseSettings = Field(default_factory=EODRiskCloseSettings)
     restrictions: list[RestrictionCriterion] = Field(
         default_factory=list,
@@ -405,9 +412,11 @@ class ProfileSettings(BaseModel):
     in the data model, but presented together in the UI.
     """
 
-    position: PositionSettings = Field(default_factory=PositionSettings)
-    qualification: QualificationSettings = Field(default_factory=QualificationSettings)
-    management: ManagementSettings = Field(default_factory=ManagementSettings)
+    position: PositionSettings = Field(..., description="Position settings - REQUIRED")
+    qualification: QualificationSettings = Field(
+        ..., description="Qualification settings - REQUIRED"
+    )
+    management: ManagementSettings = Field(..., description="Management settings - REQUIRED")
 
 
 # === API Request/Response Models ===
@@ -418,9 +427,6 @@ class TradingProfileCreate(BaseModel):
 
     name: str = Field(
         ..., min_length=1, max_length=100, description="Profile name (must be unique)"
-    )
-    profile_type: ProfileType = Field(
-        "base", description="Profile type: base, long (bullish exits), or short (bearish exits)"
     )
     settings: ProfileSettings = Field(..., description="Profile settings")
     description: Optional[str] = Field(None, max_length=500, description="Optional description")
@@ -446,7 +452,6 @@ class TradingProfileResponse(BaseModel):
     """Trading profile response."""
 
     name: str
-    profile_type: ProfileType = "base"
     settings: dict[str, Any]  # Keep as dict for flexibility
     is_active: bool
     is_system: bool
@@ -460,11 +465,3 @@ class TradingProfileListResponse(BaseModel):
 
     profiles: list[TradingProfileResponse]
     total: int
-
-
-class ActiveProfilesResponse(BaseModel):
-    """Response for all active profiles."""
-
-    base: Optional[TradingProfileResponse] = None
-    long: Optional[TradingProfileResponse] = None
-    short: Optional[TradingProfileResponse] = None
