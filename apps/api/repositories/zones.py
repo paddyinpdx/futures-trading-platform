@@ -170,6 +170,47 @@ class ZoneRepository(BaseRepository):
         )
         return result == "UPDATE 1"
 
+    async def invalidate_zone_by_details(
+        self,
+        ticker: str,
+        zone_type: str,
+        top_price: float,
+        bottom_price: float,
+    ) -> bool:
+        """
+        Mark a zone as invalidated by matching its details.
+
+        Used when a zone fill alert is received and we need to find
+        the zone by its properties rather than ID.
+
+        Args:
+            ticker: Ticker symbol
+            zone_type: Zone type (e.g., "FVG_UP", "FVG_DOWN")
+            top_price: Top price of the zone
+            bottom_price: Bottom price of the zone
+
+        Returns:
+            True if zone was found and invalidated
+        """
+        ticker = self.normalize_ticker(ticker)
+
+        result = await self.execute(
+            """
+            UPDATE zones
+            SET invalidated_at = NOW()
+            WHERE ticker = $1
+              AND name = $2
+              AND top_price = $3
+              AND bottom_price = $4
+              AND invalidated_at IS NULL
+            """,
+            ticker,
+            zone_type,
+            top_price,
+            bottom_price,
+        )
+        return result.startswith("UPDATE") and not result.endswith("0")
+
     async def get_zones_at_time(self, ticker: str, as_of_time: datetime) -> list[dict]:
         """
         Get active zones at a specific timestamp.

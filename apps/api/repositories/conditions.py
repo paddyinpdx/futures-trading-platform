@@ -238,3 +238,64 @@ class ConditionsRepository(BaseRepository):
                 return result
 
         return None
+
+    async def insert(
+        self,
+        ticker: str,
+        opinion_score: int,
+        overextension: str,
+        momentum_state: str,
+        volatility_percentile: int,
+        price_deviation: float,
+        source: str,
+        tv_alert_message: str,
+        volume_surge: Optional[str] = None,
+        price_structure: Optional[str] = None,
+        time_multiplier: Optional[float] = None,
+        session_progress: Optional[str] = None,
+    ) -> int:
+        """
+        Insert a new market conditions record.
+
+        Args:
+            ticker: Ticker symbol
+            opinion_score: Market opinion score
+            overextension: Overextension state
+            momentum_state: Momentum state
+            volatility_percentile: Volatility percentile
+            price_deviation: Price deviation from mean
+            source: Data source
+            tv_alert_message: Original TradingView alert message
+            volume_surge: Optional volume surge indicator
+            price_structure: Optional price structure indicator
+            time_multiplier: Optional time-based multiplier
+            session_progress: Optional session progress indicator
+
+        Returns:
+            ID of inserted record
+        """
+        ticker = self.normalize_ticker(ticker)
+
+        row = await self.fetchrow(
+            """
+            INSERT INTO conditions
+            (ticker, opinion_score, overextension, momentum_state, volatility_percentile, price_deviation,
+             volume_surge, price_structure, time_multiplier, session_progress, source, tv_alert_message)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+            RETURNING id
+            """,
+            ticker,
+            opinion_score,
+            overextension,
+            momentum_state,
+            volatility_percentile,
+            price_deviation,
+            volume_surge,
+            price_structure,
+            time_multiplier,
+            session_progress,
+            source,
+            tv_alert_message,
+        )
+
+        return row["id"] if row else 0

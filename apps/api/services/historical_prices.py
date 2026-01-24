@@ -13,6 +13,7 @@ from datetime import date, datetime, time, timedelta
 
 import pytz
 
+from repositories.prices import PriceRepository
 from utils.logger import log_debug, log_info, log_warning
 
 # Price granularity: one price point expected every N seconds
@@ -181,19 +182,8 @@ async def _fetch_from_db(
 
     Returns list of (timestamp, price, source) tuples.
     """
-    rows = await db_pool.fetch(
-        """
-        SELECT price, created_at, source
-        FROM prices
-        WHERE ticker = $1
-          AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $2
-        ORDER BY created_at
-        """,
-        ticker,
-        target_date,
-    )
-
-    return [(row["created_at"], float(row["price"]), row["source"]) for row in rows]
+    price_repo = PriceRepository(db_pool)
+    return await price_repo.get_prices_for_date_with_source(ticker, target_date)
 
 
 async def _fetch_from_thetadata(
@@ -244,23 +234,11 @@ async def _persist_prices(
     if not prices:
         return 0
 
-    inserted = 0
-    for ts, price in prices:
-        try:
-            await db_pool.execute(
-                """
-                INSERT INTO prices (ticker, price, created_at, source)
-                VALUES ($1, $2, $3, $4)
-                ON CONFLICT (ticker, created_at, source) DO NOTHING
-                """,
-                ticker,
-                price,
-                ts,
-                source,
-            )
-            inserted += 1
-        except Exception as e:
-            log_debug(f"Failed to persist price: {e}")
+    # Convert tuples to dicts for repository method
+    price_dicts = [{"timestamp": ts, "price": price} for ts, price in prices]
+
+    price_repo = PriceRepository(db_pool)
+    inserted = await price_repo.insert_bulk_prices(ticker, price_dicts, source)
 
     if inserted > 0:
         log_info(f"Persisted {inserted} {ticker} prices from {source}")

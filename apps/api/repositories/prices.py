@@ -299,3 +299,100 @@ class PriceRepository(BaseRepository):
                 "source": row["source"],
             }
         return None
+
+    async def get_prices_for_date_with_source(
+        self, ticker: str, target_date: date
+    ) -> list[tuple[datetime, float, str]]:
+        """
+        Get all prices for a specific date including source.
+
+        Used by historical_prices service for gap analysis.
+
+        Args:
+            ticker: Ticker symbol
+            target_date: Date to fetch prices for
+
+        Returns:
+            List of (timestamp, price, source) tuples
+        """
+        ticker = self.normalize_ticker(ticker)
+
+        rows = await self.fetch(
+            """
+            SELECT price, created_at, source
+            FROM prices
+            WHERE ticker = $1
+              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $2
+            ORDER BY created_at
+            """,
+            ticker,
+            target_date,
+        )
+
+        return [(row["created_at"], float(row["price"]), row["source"]) for row in rows]
+
+    async def get_price_near_time(
+        self, ticker: str, at: datetime, window_seconds: int = 30
+    ) -> Optional[float]:
+        """
+        Get price nearest to a specific timestamp within a window.
+
+        Args:
+            ticker: Ticker symbol
+            at: Target timestamp
+            window_seconds: Window in seconds to search (default 30)
+
+        Returns:
+            Price or None if no price found within window
+        """
+        ticker = self.normalize_ticker(ticker)
+
+        row = await self.fetchrow(
+            f"""
+            SELECT price
+            FROM prices
+            WHERE ticker = $1
+              AND created_at BETWEEN $2 - INTERVAL '{window_seconds} seconds' AND $2 + INTERVAL '{window_seconds} seconds'
+            ORDER BY ABS(EXTRACT(EPOCH FROM (created_at - $2)))
+            LIMIT 1
+            """,
+            ticker,
+            at,
+        )
+
+        if row:
+            return float(row["price"])
+        return None
+
+    async def insert_price(
+        self, ticker: str, price: float, timestamp: datetime, source: str
+    ) -> bool:
+        """
+        Insert a single price record.
+
+        Args:
+            ticker: Ticker symbol
+            price: Price value
+            timestamp: Price timestamp
+            source: Price source (e.g., "THETADATA")
+
+        Returns:
+            True if insert succeeded
+        """
+        ticker = self.normalize_ticker(ticker)
+
+        try:
+            await self.execute(
+                """
+                INSERT INTO prices (ticker, price, created_at, source)
+                VALUES ($1, $2, $3, $4)
+                ON CONFLICT (ticker, created_at, source) DO NOTHING
+                """,
+                ticker,
+                price,
+                timestamp,
+                source,
+            )
+            return True
+        except Exception:
+            return False

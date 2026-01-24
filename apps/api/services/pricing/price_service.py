@@ -24,6 +24,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import pytz
 
+from repositories.prices import PriceRepository
 from utils.logger import log_debug, log_error, log_info, log_warning
 
 # Single source of truth for price polling interval (5 seconds)
@@ -203,21 +204,8 @@ class PriceService:
             return None
 
         try:
-            # Get nearest price within 30 seconds of requested time
-            row = await db_pool.fetchrow(
-                """
-                SELECT price
-                FROM prices
-                WHERE ticker = $1
-                  AND created_at BETWEEN $2 - INTERVAL '30 seconds' AND $2 + INTERVAL '30 seconds'
-                ORDER BY ABS(EXTRACT(EPOCH FROM (created_at - $2)))
-                LIMIT 1
-                """,
-                ticker,
-                at,
-            )
-            if row:
-                return float(row["price"])
+            price_repo = PriceRepository(db_pool)
+            return await price_repo.get_price_near_time(ticker, at)
         except Exception as e:
             log_error(f"DB price lookup failed for {ticker} at {at}: {e}")
 
@@ -265,17 +253,8 @@ class PriceService:
             return
 
         try:
-            await db_pool.execute(
-                """
-                INSERT INTO prices (ticker, price, created_at, source)
-                VALUES ($1, $2, $3, $4)
-                ON CONFLICT (ticker, created_at, source) DO NOTHING
-                """,
-                ticker,
-                price,
-                timestamp,
-                source,
-            )
+            price_repo = PriceRepository(db_pool)
+            await price_repo.insert_price(ticker, price, timestamp, source)
         except Exception as e:
             log_error(f"Failed to store price: {e}")
 
@@ -291,19 +270,8 @@ class PriceService:
             return []
 
         try:
-            rows = await db_pool.fetch(
-                """
-                SELECT price, created_at as timestamp
-                FROM prices
-                WHERE ticker = $1
-                  AND DATE(created_at AT TIME ZONE $2) = $3
-                ORDER BY created_at
-                """,
-                ticker,
-                str(tz),
-                target_date,
-            )
-            return [{"timestamp": row["timestamp"], "price": float(row["price"])} for row in rows]
+            price_repo = PriceRepository(db_pool)
+            return await price_repo.get_prices_for_date(ticker, target_date, str(tz))
         except Exception as e:
             log_error(f"DB historical price lookup failed for {ticker}: {e}")
             return []
@@ -346,17 +314,8 @@ class PriceService:
         log_info(f"Storing {len(prices)} historical prices to DB for {ticker}...")
 
         try:
-            for price_data in prices:
-                await db_pool.execute(
-                    """
-                    INSERT INTO prices (ticker, price, created_at, source)
-                    VALUES ($1, $2, $3, 'THETADATA')
-                    ON CONFLICT (ticker, created_at, source) DO NOTHING
-                    """,
-                    ticker,
-                    price_data["price"],
-                    price_data["timestamp"],
-                )
+            price_repo = PriceRepository(db_pool)
+            await price_repo.insert_bulk_prices(ticker, prices, "THETADATA")
         except Exception as e:
             log_error(f"Failed to store historical prices: {e}")
 

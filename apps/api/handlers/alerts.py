@@ -27,6 +27,8 @@ from events import (
     get_event_bus,
 )
 from repositories.alerts import AlertRepository
+from repositories.conditions import ConditionsRepository
+from repositories.zones import ZoneRepository
 from services.alerts import AlertService
 from utils.broadcaster import send_to_frontend
 from utils.logger import log_debug, log_error, log_info
@@ -110,21 +112,8 @@ async def handle_level_alert(
         bottom_price = parsed.get("bottom_price")
 
         # Invalidate the zone in the database
-        await db_pool.execute(
-            """
-            UPDATE zones
-            SET invalidated_at = NOW()
-            WHERE ticker = $1
-              AND name = $2
-              AND top_price = $3
-              AND bottom_price = $4
-              AND invalidated_at IS NULL
-        """,
-            ticker,
-            zone_type,
-            top_price,
-            bottom_price,
-        )
+        zone_repo = ZoneRepository(db_pool)
+        await zone_repo.invalidate_zone_by_details(ticker, zone_type, top_price, bottom_price)
 
         log_info(f"Zone Filled: {ticker} | {zone_type} {bottom_price} - {top_price}", "✓")
         return {"status": "ok", "type": "zone_fill", "zone_type": zone_type}
@@ -138,25 +127,20 @@ async def handle_level_alert(
     # Handle market conditions (from conditions-0dte indicator)
     if parsed["type"] == "market_conditions":
         try:
-            await db_pool.execute(
-                """
-                INSERT INTO conditions
-                (ticker, opinion_score, overextension, momentum_state, volatility_percentile, price_deviation,
-                 volume_surge, price_structure, time_multiplier, session_progress, source, tv_alert_message)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-            """,
-                ticker,
-                parsed["opinion_score"],
-                parsed["overextension"],
-                parsed["momentum_state"],
-                parsed["volatility_percentile"],
-                parsed["price_deviation"],
-                parsed.get("volume_surge"),
-                parsed.get("price_structure"),
-                parsed.get("time_multiplier"),
-                parsed.get("session_progress"),
-                parsed["source"],
-                message,
+            conditions_repo = ConditionsRepository(db_pool)
+            await conditions_repo.insert(
+                ticker=ticker,
+                opinion_score=parsed["opinion_score"],
+                overextension=parsed["overextension"],
+                momentum_state=parsed["momentum_state"],
+                volatility_percentile=parsed["volatility_percentile"],
+                price_deviation=parsed["price_deviation"],
+                source=parsed["source"],
+                tv_alert_message=message,
+                volume_surge=parsed.get("volume_surge"),
+                price_structure=parsed.get("price_structure"),
+                time_multiplier=parsed.get("time_multiplier"),
+                session_progress=parsed.get("session_progress"),
             )
 
             log_debug(
