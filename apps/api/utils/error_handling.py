@@ -40,7 +40,7 @@ if TYPE_CHECKING:
 
 @asynccontextmanager
 async def critical_section(
-    error_service: "ErrorService",
+    error_service: Optional["ErrorService"],
     context: str,
     error_code: str,
     details: Optional[dict] = None,
@@ -57,7 +57,7 @@ async def critical_section(
     or cause data inconsistencies.
 
     Args:
-        error_service: ErrorService instance for reporting
+        error_service: ErrorService instance for reporting (if None, falls back to logging)
         context: Error context (e.g., "ema_exit_check", "trade_execution")
         error_code: Error code for categorization (e.g., "EMA_CHECK_FAILED")
         details: Additional context (trade_id, ticker, etc.)
@@ -78,14 +78,19 @@ async def critical_section(
     try:
         yield
     except Exception as e:
-        await error_service.report_error(
-            exception=e,
-            context=context,
-            severity=ErrorSeverity.CRITICAL,
-            notify_user=notify_on_error,
-            error_code=error_code,
-            details=details,
-        )
+        if error_service:
+            await error_service.report_error(
+                exception=e,
+                context=context,
+                severity=ErrorSeverity.CRITICAL,
+                notify_user=notify_on_error,
+                error_code=error_code,
+                details=details,
+            )
+        else:
+            # Fallback: log with traceback when no error_service available
+            tb = traceback.format_exc()
+            log_error(f"[{error_code}] {context}: {e}\n{tb}")
         raise  # Re-raise so caller knows it failed
 
 

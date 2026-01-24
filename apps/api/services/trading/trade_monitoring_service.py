@@ -32,7 +32,8 @@ from schemas.trading_profiles import (
     TrailingSettings,
 )
 from services.trade_logger import TradeLogger
-from utils.logger import log_debug, log_error, log_info
+from utils.error_handling import critical_section
+from utils.logger import log_debug, log_error, log_info, log_warning
 
 # Import private modules
 from ._exit_rules import (
@@ -314,57 +315,51 @@ class TradeMonitoringService:
                     be_settings = None
                     if exit_settings.breakeven:
                         try:
-                            be_settings = (
-                                exit_settings.breakeven
-                                if isinstance(exit_settings.breakeven, BreakevenSettings)
-                                else BreakevenSettings(**exit_settings.breakeven)
-                            )
-                            be_result = check_breakeven(
-                                settings=be_settings,
-                                current_price=current_price,
-                                entry_price=entry_price,
-                                direction=direction,
-                                already_triggered=breakeven_triggered,
-                            )
-                            if be_result.triggered:
-                                result.breakeven_triggers.append(trade["id"])
-                                # Log with appropriate message based on trigger type
-                                trigger_type = getattr(be_settings, "trigger_type", "percentage")
-                                trigger_value = getattr(be_settings, "trigger_value", None)
-                                if trigger_type == "points" and trigger_value:
-                                    log_info(
-                                        f"Breakeven triggered: up {trigger_value} pts, stop moved to entry"
-                                    )
-                                else:
-                                    log_info(
-                                        f"Breakeven triggered at {pnl_pct:.1f}%, stop moved to entry"
-                                    )
-                                await trade_logger.log_breakeven_triggered(
-                                    trade_id=trade["id"],
-                                    pnl_pct=pnl_pct,
-                                    lock_pct=0.0,  # Simplified: no lock, just breakeven
-                                    context_time=context_time,
-                                    trigger_type=trigger_type,
-                                    trigger_value=trigger_value,
+                            async with critical_section(
+                                self.error_service,
+                                context="trade_monitoring",
+                                error_code="BREAKEVEN_CHECK_FAILED",
+                                details={"trade_id": str(trade["id"]), "ticker": ticker},
+                            ):
+                                be_settings = (
+                                    exit_settings.breakeven
+                                    if isinstance(exit_settings.breakeven, BreakevenSettings)
+                                    else BreakevenSettings(**exit_settings.breakeven)
                                 )
-                        except Exception as e:
-                            if self.error_service:
-                                from services.error_service import ErrorSeverity
-
-                                await self.error_service.report_error(
-                                    exception=e,
-                                    context="trade_monitoring",
-                                    severity=ErrorSeverity.CRITICAL,
-                                    error_code="BREAKEVEN_CHECK_FAILED",
-                                    details={"trade_id": str(trade["id"]), "ticker": ticker},
+                                be_result = check_breakeven(
+                                    settings=be_settings,
+                                    current_price=current_price,
+                                    entry_price=entry_price,
+                                    direction=direction,
+                                    already_triggered=breakeven_triggered,
                                 )
-                            else:
-                                log_error(f"Failed to check breakeven: {e}")
-
+                                if be_result.triggered:
+                                    result.breakeven_triggers.append(trade["id"])
+                                    # Log with appropriate message based on trigger type
+                                    trigger_type = getattr(
+                                        be_settings, "trigger_type", "percentage"
+                                    )
+                                    trigger_value = getattr(be_settings, "trigger_value", None)
+                                    if trigger_type == "points" and trigger_value:
+                                        log_info(
+                                            f"Breakeven triggered: up {trigger_value} pts, stop moved to entry"
+                                        )
+                                    else:
+                                        log_info(
+                                            f"Breakeven triggered at {pnl_pct:.1f}%, stop moved to entry"
+                                        )
+                                    await trade_logger.log_breakeven_triggered(
+                                        trade_id=trade["id"],
+                                        pnl_pct=pnl_pct,
+                                        lock_pct=0.0,  # Simplified: no lock, just breakeven
+                                        context_time=context_time,
+                                        trigger_type=trigger_type,
+                                        trigger_value=trigger_value,
+                                    )
+                        except Exception:
+                            # Error already reported by critical_section
                             # PROTECTIVE EXIT: If breakeven was already triggered, exit protectively
                             if breakeven_triggered:
-                                from utils.logger import log_warning
-
                                 log_warning(
                                     f"Protective exit for trade {trade['id']} due to breakeven check failure"
                                 )
@@ -381,65 +376,59 @@ class TradeMonitoringService:
                     # Check trailing stop (new)
                     if exit_settings.trailing:
                         try:
-                            trailing_settings = (
-                                exit_settings.trailing
-                                if isinstance(exit_settings.trailing, TrailingSettings)
-                                else TrailingSettings(**exit_settings.trailing)
-                            )
-                            # Log when trailing mode activates (peak reaches trigger)
-                            # Track in result to avoid repeat logging in same monitoring cycle
-                            if (
-                                trailing_settings.enabled
-                                and peak_pnl >= trailing_settings.trigger_pct
-                                and trade["id"] not in result.trailing_activations
+                            async with critical_section(
+                                self.error_service,
+                                context="trade_monitoring",
+                                error_code="TRAILING_STOP_CHECK_FAILED",
+                                details={"trade_id": str(trade["id"]), "ticker": ticker},
                             ):
-                                await trade_logger.log_trailing_activated(
-                                    trade_id=trade["id"],
-                                    pnl_pct=pnl_pct,
-                                    activation_pct=trailing_settings.trigger_pct,
-                                    trail_pct=trailing_settings.trail_pct,
-                                    context_time=context_time,
+                                trailing_settings = (
+                                    exit_settings.trailing
+                                    if isinstance(exit_settings.trailing, TrailingSettings)
+                                    else TrailingSettings(**exit_settings.trailing)
                                 )
-                                result.trailing_activations.append(trade["id"])
-
-                            trailing_result = check_trailing_stop(
-                                settings=trailing_settings,
-                                pnl_pct=pnl_pct,
-                                peak_pnl_pct=peak_pnl,
-                            )
-                            if trailing_result:
-                                log_info(
-                                    f"Trailing stop triggered: P&L {pnl_pct:.1f}%, peak {peak_pnl:.1f}%"
-                                )
-                                await trade_logger.log_exit_triggered(
-                                    trade_id=trade["id"],
-                                    reason=f"trailing_stop (P&L {pnl_pct:.1f}%, peak was {peak_pnl:.1f}%)",
-                                    exit_price=current_price,
-                                    context_time=context_time,
-                                )
-                                result.exits.append(
-                                    TradeExitDecision(
+                                # Log when trailing mode activates (peak reaches trigger)
+                                # Track in result to avoid repeat logging in same monitoring cycle
+                                if (
+                                    trailing_settings.enabled
+                                    and peak_pnl >= trailing_settings.trigger_pct
+                                    and trade["id"] not in result.trailing_activations
+                                ):
+                                    await trade_logger.log_trailing_activated(
                                         trade_id=trade["id"],
-                                        trade=dict(trade),
-                                        reason="trailing_stop",
-                                        exit_underlying=Decimal(str(current_price)),
+                                        pnl_pct=pnl_pct,
+                                        activation_pct=trailing_settings.trigger_pct,
+                                        trail_pct=trailing_settings.trail_pct,
+                                        context_time=context_time,
                                     )
-                                )
-                                continue
-                        except Exception as e:
-                            if self.error_service:
-                                from services.error_service import ErrorSeverity
+                                    result.trailing_activations.append(trade["id"])
 
-                                await self.error_service.report_error(
-                                    exception=e,
-                                    context="trade_monitoring",
-                                    severity=ErrorSeverity.CRITICAL,
-                                    error_code="TRAILING_STOP_CHECK_FAILED",
-                                    details={"trade_id": str(trade["id"]), "ticker": ticker},
+                                trailing_result = check_trailing_stop(
+                                    settings=trailing_settings,
+                                    pnl_pct=pnl_pct,
+                                    peak_pnl_pct=peak_pnl,
                                 )
-                            else:
-                                log_error(f"Failed to check trailing: {e}")
-
+                                if trailing_result:
+                                    log_info(
+                                        f"Trailing stop triggered: P&L {pnl_pct:.1f}%, peak {peak_pnl:.1f}%"
+                                    )
+                                    await trade_logger.log_exit_triggered(
+                                        trade_id=trade["id"],
+                                        reason=f"trailing_stop (P&L {pnl_pct:.1f}%, peak was {peak_pnl:.1f}%)",
+                                        exit_price=current_price,
+                                        context_time=context_time,
+                                    )
+                                    result.exits.append(
+                                        TradeExitDecision(
+                                            trade_id=trade["id"],
+                                            trade=dict(trade),
+                                            reason="trailing_stop",
+                                            exit_underlying=Decimal(str(current_price)),
+                                        )
+                                    )
+                                    continue
+                        except Exception:
+                            # Error already reported by critical_section
                             # PROTECTIVE EXIT: If trailing was already activated, exit protectively
                             # Check if peak_pnl reached trigger (meaning trailing was activated)
                             trailing_was_activated = (
@@ -448,8 +437,6 @@ class TradeMonitoringService:
                                 and peak_pnl >= exit_settings.trailing.trigger_pct
                             )
                             if trailing_was_activated:
-                                from utils.logger import log_warning
-
                                 log_warning(
                                     f"Protective exit for trade {trade['id']} due to trailing stop check failure"
                                 )
@@ -466,81 +453,66 @@ class TradeMonitoringService:
                     # Check EMA exit with reclaim window support
                     if exit_settings.ema_exit:
                         try:
-                            ema_settings = (
-                                exit_settings.ema_exit
-                                if isinstance(exit_settings.ema_exit, EMAExitSettings)
-                                else EMAExitSettings(**exit_settings.ema_exit)
-                            )
-                            # Get EMA level from database
-                            ema_level = await self._get_ema_level(
-                                ticker,
-                                ema_settings.timeframe,
-                                ema_settings.period,
-                                time_context,
-                            )
-
-                            # Use reclaim-aware EMA exit check
-                            ema_reclaim_start = trade.get("ema_reclaim_start")
-                            ema_result = check_ema_exit(
-                                settings=ema_settings,
-                                direction=direction,
-                                current_price=current_price,
-                                ema_price=ema_level,
-                                ema_reclaim_start=ema_reclaim_start,
-                                current_time=context_time,
-                            )
-
-                            # Log initial EMA state (once per trade)
-                            trade_uuid = trade["id"]
-                            if trade_uuid not in self._ema_initial_logged:
-                                self._ema_initial_logged.add(trade_uuid)
-                                ema_name = f"{ema_settings.timeframe} {ema_settings.period} EMA"
-                                if ema_level:
-                                    is_long = direction in ("long", "bullish")
-                                    side = (
-                                        "above"
-                                        if (is_long and not ema_result.price_below_ema)
-                                        or (not is_long and ema_result.price_below_ema)
-                                        else "below"
-                                    )
-                                    log_info(
-                                        f"EMA tracking started: trade {trade_uuid} price {current_price:.2f} "
-                                        f"{side} {ticker} {ema_name} ({ema_level:.2f})"
-                                    )
-                                else:
-                                    log_info(
-                                        f"EMA tracking started: trade {trade_uuid} - no {ticker} {ema_name} level available"
-                                    )
-
-                            # Handle EMA reclaim state transitions
-                            if ema_result.reclaimed:
-                                # Price reclaimed EMA - mark it and continue monitoring
-                                log_info(
-                                    f"EMA reclaimed: trade {trade['id']} price {current_price} "
-                                    f"back above EMA {ema_level}"
+                            async with critical_section(
+                                self.error_service,
+                                context="trade_monitoring",
+                                error_code="EMA_CHECK_FAILED",
+                                details={"trade_id": str(trade["id"]), "ticker": ticker},
+                            ):
+                                ema_settings = (
+                                    exit_settings.ema_exit
+                                    if isinstance(exit_settings.ema_exit, EMAExitSettings)
+                                    else EMAExitSettings(**exit_settings.ema_exit)
                                 )
-                                await self.repos.trades.mark_ema_reclaimed(trade["id"])
-                                await trade_logger.log_ema_tracking(
-                                    trade_id=trade["id"],
-                                    timeframe=ema_settings.timeframe,
-                                    period=ema_settings.period,
-                                    ema_price=ema_level,
-                                    current_price=current_price,
+                                # Get EMA level from database
+                                ema_level = await self._get_ema_level(
+                                    ticker,
+                                    ema_settings.timeframe,
+                                    ema_settings.period,
+                                    time_context,
+                                )
+
+                                # Use reclaim-aware EMA exit check
+                                ema_reclaim_start = trade.get("ema_reclaim_start")
+                                ema_result = check_ema_exit(
+                                    settings=ema_settings,
                                     direction=direction,
-                                    context_time=context_time,
-                                    note="EMA reclaimed - trade continues",
+                                    current_price=current_price,
+                                    ema_price=ema_level,
+                                    ema_reclaim_start=ema_reclaim_start,
+                                    current_time=context_time,
                                 )
 
-                            elif ema_result.price_below_ema and not ema_result.should_exit:
-                                # Price lost EMA but in reclaim window - start timer if needed
-                                if ema_reclaim_start is None:
+                                # Log initial EMA state (once per trade)
+                                trade_uuid = trade["id"]
+                                if trade_uuid not in self._ema_initial_logged:
+                                    self._ema_initial_logged.add(trade_uuid)
+                                    ema_name = f"{ema_settings.timeframe} {ema_settings.period} EMA"
+                                    if ema_level:
+                                        is_long = direction in ("long", "bullish")
+                                        side = (
+                                            "above"
+                                            if (is_long and not ema_result.price_below_ema)
+                                            or (not is_long and ema_result.price_below_ema)
+                                            else "below"
+                                        )
+                                        log_info(
+                                            f"EMA tracking started: trade {trade_uuid} price {current_price:.2f} "
+                                            f"{side} {ticker} {ema_name} ({ema_level:.2f})"
+                                        )
+                                    else:
+                                        log_info(
+                                            f"EMA tracking started: trade {trade_uuid} - no {ticker} {ema_name} level available"
+                                        )
+
+                                # Handle EMA reclaim state transitions
+                                if ema_result.reclaimed:
+                                    # Price reclaimed EMA - mark it and continue monitoring
                                     log_info(
-                                        f"EMA loss detected: trade {trade['id']} starting "
-                                        f"{ema_settings.reclaim_minutes}min reclaim window"
+                                        f"EMA reclaimed: trade {trade['id']} price {current_price} "
+                                        f"back above EMA {ema_level}"
                                     )
-                                    await self.repos.trades.start_ema_reclaim_window(
-                                        trade["id"], context_time
-                                    )
+                                    await self.repos.trades.mark_ema_reclaimed(trade["id"])
                                     await trade_logger.log_ema_tracking(
                                         trade_id=trade["id"],
                                         timeframe=ema_settings.timeframe,
@@ -549,47 +521,54 @@ class TradeMonitoringService:
                                         current_price=current_price,
                                         direction=direction,
                                         context_time=context_time,
-                                        note=f"EMA lost - {ema_settings.reclaim_minutes}min to reclaim",
+                                        note="EMA reclaimed - trade continues",
                                     )
 
-                            elif ema_result.should_exit:
-                                # Reclaim window expired - exit the trade
-                                log_info(
-                                    f"EMA exit triggered: trade {trade['id']} price {current_price} "
-                                    f"failed to reclaim EMA {ema_level}"
-                                )
-                                await trade_logger.log_exit_triggered(
-                                    trade_id=trade["id"],
-                                    reason=f"lost_ema (price {current_price:.2f} vs EMA {ema_level:.2f}, reclaim expired)",
-                                    exit_price=current_price,
-                                    context_time=context_time,
-                                )
-                                result.exits.append(
-                                    TradeExitDecision(
+                                elif ema_result.price_below_ema and not ema_result.should_exit:
+                                    # Price lost EMA but in reclaim window - start timer if needed
+                                    if ema_reclaim_start is None:
+                                        log_info(
+                                            f"EMA loss detected: trade {trade['id']} starting "
+                                            f"{ema_settings.reclaim_minutes}min reclaim window"
+                                        )
+                                        await self.repos.trades.start_ema_reclaim_window(
+                                            trade["id"], context_time
+                                        )
+                                        await trade_logger.log_ema_tracking(
+                                            trade_id=trade["id"],
+                                            timeframe=ema_settings.timeframe,
+                                            period=ema_settings.period,
+                                            ema_price=ema_level,
+                                            current_price=current_price,
+                                            direction=direction,
+                                            context_time=context_time,
+                                            note=f"EMA lost - {ema_settings.reclaim_minutes}min to reclaim",
+                                        )
+
+                                elif ema_result.should_exit:
+                                    # Reclaim window expired - exit the trade
+                                    log_info(
+                                        f"EMA exit triggered: trade {trade['id']} price {current_price} "
+                                        f"failed to reclaim EMA {ema_level}"
+                                    )
+                                    await trade_logger.log_exit_triggered(
                                         trade_id=trade["id"],
-                                        trade=dict(trade),
-                                        reason="lost_ema",
-                                        exit_underlying=Decimal(str(current_price)),
+                                        reason=f"lost_ema (price {current_price:.2f} vs EMA {ema_level:.2f}, reclaim expired)",
+                                        exit_price=current_price,
+                                        context_time=context_time,
                                     )
-                                )
-                                continue
-                        except Exception as e:
-                            if self.error_service:
-                                from services.error_service import ErrorSeverity
-
-                                await self.error_service.report_error(
-                                    exception=e,
-                                    context="trade_monitoring",
-                                    severity=ErrorSeverity.CRITICAL,
-                                    error_code="EMA_CHECK_FAILED",
-                                    details={"trade_id": str(trade["id"]), "ticker": ticker},
-                                )
-                            else:
-                                log_error(f"Failed to check EMA exit: {e}")
-
+                                    result.exits.append(
+                                        TradeExitDecision(
+                                            trade_id=trade["id"],
+                                            trade=dict(trade),
+                                            reason="lost_ema",
+                                            exit_underlying=Decimal(str(current_price)),
+                                        )
+                                    )
+                                    continue
+                        except Exception:
+                            # Error already reported by critical_section
                             # PROTECTIVE EXIT: EMA is critical protection - exit if check fails
-                            from utils.logger import log_warning
-
                             log_warning(
                                 f"Protective exit for trade {trade['id']} due to EMA check failure"
                             )
