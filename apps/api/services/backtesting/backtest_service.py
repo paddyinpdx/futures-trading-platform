@@ -738,6 +738,25 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
     processed_alert_ids = set()
 
     # =======================================================================
+    # BACKTEST OPTIMIZATION: Track state to skip unnecessary price events
+    # - Skip price events before first trade alert (nothing to monitor)
+    # - Skip price events when no trades are open (nothing to monitor)
+    # This dramatically reduces DB queries during backtests.
+    # =======================================================================
+    first_alert_ts = None
+    if trade_alerts:
+        # Find earliest alert timestamp
+        first_alert_ts = min(
+            tz.localize(a["timestamp"]) if a["timestamp"].tzinfo is None else a["timestamp"]
+            for a in trade_alerts
+        )
+        log_debug(f"First trade alert at {first_alert_ts}, skipping earlier price events")
+
+    # Track open trade count in memory (updated via DB query after alert processing)
+    open_trade_count = 0
+    last_alert_processed_at = None  # Timestamp of last processed alert
+
+    # =======================================================================
     # PROCESS EVENT STREAM
     # For each event (alert or price), process in chronological order.
     # Trading engine handles all logic - backtester just replays events.
@@ -764,6 +783,16 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
         # Subscribers handle all trade logic: exits, breakeven, trailing, EMA
         # ===================================================================
         if event_type == "price":
+            # OPTIMIZATION: Skip price events before first trade alert
+            # No trades can exist yet, so nothing to monitor
+            if first_alert_ts and ts_tz < first_alert_ts:
+                continue
+
+            # OPTIMIZATION: Skip price events when no trades are open
+            # After processing alerts, we know if trades exist
+            if last_alert_processed_at and open_trade_count == 0:
+                continue
+
             price = event_data
             time_context.current_time = ts_tz
 
@@ -780,8 +809,17 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
                 ),
             )
 
-            # Note: Closed trades will be collected from DB at end
-            # Intermediate logging simplified for event-driven flow
+            # After publishing, check if any trades closed (updates our count)
+            # Query DB to get current open trade count for this backtest run
+            if backtest_run_id:
+                open_trade_count = await db_pool.fetchval(
+                    """
+                    SELECT COUNT(*) FROM trades
+                    WHERE backtest_run_id = $1 AND status = 'open'
+                    """,
+                    UUID(backtest_run_id),
+                )
+
             continue  # Done with price event
 
         # ===================================================================
@@ -824,6 +862,18 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
             )
         else:
             log_warning(f"Failed to publish alert {trade_alert_id}")
+
+        # OPTIMIZATION: Update open trade count after alert processing
+        # A trade may have opened, so we need to start monitoring price events
+        last_alert_processed_at = ts_tz
+        if backtest_run_id:
+            open_trade_count = await db_pool.fetchval(
+                """
+                SELECT COUNT(*) FROM trades
+                WHERE backtest_run_id = $1 AND status = 'open'
+                """,
+                UUID(backtest_run_id),
+            )
 
         # Note: Qualification results and skipped alerts now collected from DB at end
         # This simplifies the backtester - it just publishes events and collects results
