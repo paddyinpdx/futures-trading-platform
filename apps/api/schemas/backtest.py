@@ -198,6 +198,12 @@ class BacktestDailyResult(BaseModel):
     wins: int = Field(description="Number of winning trades")
     losses: int = Field(description="Number of losing trades")
     pnl_dollars: float = Field(description="P&L in dollars")
+    points: float = Field(default=0, description="Total points")
+    alerts_processed: int = Field(default=0, description="Number of alerts processed")
+    win_rate: float = Field(default=0, description="Win rate percentage")
+    tag_analysis: dict = Field(default_factory=dict, description="Tag performance breakdown")
+    exit_breakdown: dict[str, int] = Field(default_factory=dict, description="Exit type breakdown")
+    breakeven_count: int = Field(default=0, description="Trades that triggered breakeven")
 
     class Config:
         extra = "allow"
@@ -228,6 +234,10 @@ class BacktestResultResponse(BaseModel):
     daily_results: list[BacktestDailyResult] = Field(
         default=[], description="Results broken down by day"
     )
+    exit_breakdown: dict[str, int] = Field(
+        default_factory=dict, description="Aggregate exit type breakdown"
+    )
+    breakeven_count: int = Field(default=0, description="Total trades that triggered breakeven")
     run_id: Optional[str] = Field(default=None, description="ID of saved run")
     error: Optional[str] = Field(default=None, description="Error message if backtest failed")
     data_availability: Optional[DataAvailabilityInfo] = Field(

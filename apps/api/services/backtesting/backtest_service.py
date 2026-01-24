@@ -217,6 +217,24 @@ def deep_merge(base: dict, override: dict) -> dict:
     return result
 
 
+def _compute_exit_breakdown(trades: list[dict]) -> dict[str, int]:
+    """Compute exit type breakdown from trades."""
+    breakdown: dict[str, int] = {}
+    for trade in trades:
+        reason = trade.get("exit_reason")
+        if reason:
+            # Normalize EMA variants to "ema_exit"
+            if reason.startswith("lost_") and "ema" in reason.lower():
+                reason = "ema_exit"
+            breakdown[reason] = breakdown.get(reason, 0) + 1
+    return breakdown
+
+
+def _count_breakeven_triggered(trades: list[dict]) -> int:
+    """Count trades that triggered breakeven."""
+    return sum(1 for t in trades if t.get("breakeven_triggered", False))
+
+
 def get_market_holidays(year: int) -> set:
     """
     Get US stock market holidays for a given year.
@@ -395,6 +413,12 @@ async def run_date_range(
                 "wins": result.get("wins", 0),
                 "losses": result.get("losses", 0),
                 "pnl_dollars": result["total_pnl_dollars"],
+                "points": result.get("total_points", 0),
+                "alerts_processed": result.get("alerts_processed", 0),
+                "win_rate": result.get("win_rate", 0),
+                "tag_analysis": result.get("tag_analysis", {}),
+                "exit_breakdown": result.get("exit_breakdown", {}),
+                "breakeven_count": result.get("breakeven_count", 0),
             }
         )
 
@@ -453,6 +477,10 @@ async def run_date_range(
 
     total_points = sum(calc_points(t) for t in all_trades)
 
+    # Exit breakdown (aggregate)
+    aggregate_exit_breakdown = _compute_exit_breakdown(all_trades)
+    aggregate_breakeven_count = _count_breakeven_triggered(all_trades)
+
     return {
         "date_range": {
             "start": dates_to_test[0].isoformat(),
@@ -478,6 +506,8 @@ async def run_date_range(
         "tag_analysis": tag_stats,
         "time_of_day_analysis": time_of_day_analysis,
         "daily_results": daily_results,
+        "exit_breakdown": aggregate_exit_breakdown,
+        "breakeven_count": aggregate_breakeven_count,
         "trades_detail": all_trades[:100],
         "skipped_alerts": all_skipped[:50],
     }
@@ -967,6 +997,10 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
 
     total_points = sum(calc_points(t) for t in closed_trades)
 
+    # Exit breakdown and breakeven count
+    exit_breakdown = _compute_exit_breakdown(closed_trades)
+    breakeven_count = _count_breakeven_triggered(closed_trades)
+
     return {
         "date": date_str,
         "params": {
@@ -995,6 +1029,8 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
         "profit_factor": profit_factor,
         "max_drawdown_pct": round(max_drawdown),
         "tag_analysis": tag_stats,
+        "exit_breakdown": exit_breakdown,
+        "breakeven_count": breakeven_count,
         "trade_log": trade_log,
         "trades_detail": closed_trades,
         "skipped_alerts": skipped_alerts[:20],

@@ -298,6 +298,8 @@ def _extract_results(result: dict) -> dict:
         "tag_analysis": result.get("tag_analysis", {}),
         "time_of_day_analysis": result.get("time_of_day_analysis", {}),
         "daily_results": result.get("daily_results", []),
+        "exit_breakdown": result.get("exit_breakdown", {}),
+        "breakeven_count": result.get("breakeven_count", 0),
     }
 
 

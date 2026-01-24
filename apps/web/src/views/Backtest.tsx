@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useMemo } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -27,6 +27,31 @@ const getToday = () => {
   return `${year}-${month}-${day}`
 }
 
+function formatExitReason(reason: string): string {
+  const labels: Record<string, string> = {
+    target: 'Take Profit',
+    stop_loss: 'Stop Loss',
+    breakeven: 'Breakeven Stop',
+    trailing_stop: 'Trailing Stop',
+    ema_exit: 'EMA Exit',
+    eod_close: 'EOD Close',
+    manual: 'Manual',
+  }
+  return labels[reason] || reason.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())
+}
+
+function getExitReasonColor(reason: string): string {
+  const colors: Record<string, string> = {
+    target: 'border-green-500 text-green-500',
+    stop_loss: 'border-red-500 text-red-500',
+    breakeven: 'border-blue-500 text-blue-500',
+    trailing_stop: 'border-yellow-500 text-yellow-500',
+    ema_exit: 'border-orange-500 text-orange-500',
+    eod_close: 'border-gray-500 text-gray-500',
+  }
+  return colors[reason] || 'border-muted-foreground text-muted-foreground'
+}
+
 interface BacktestResult {
   run_id?: string
   date?: string
@@ -47,10 +72,25 @@ interface BacktestResult {
   max_drawdown_pct: number
   tag_analysis?: Record<string, { count: number; wins: number; total_pnl: number }>
   time_of_day_analysis?: Record<string, { count: number; wins: number; win_rate: number; total_pnl: number; avg_pnl: number }>
-  daily_results?: Array<{ date: string; trades: number; wins: number; losses: number; pnl_dollars: number }>
+  daily_results?: Array<{
+    date: string
+    trades: number
+    wins: number
+    losses: number
+    pnl_dollars: number
+    points?: number
+    alerts_processed?: number
+    win_rate?: number
+    tag_analysis?: Record<string, { count: number; wins: number; total_pnl: number }>
+    exit_breakdown?: Record<string, number>
+    breakeven_count?: number
+  }>
   trade_log?: string[]
   trades_detail?: any[]
   skipped_alerts?: any[]
+  // Aggregate exit stats
+  exit_breakdown?: Record<string, number>
+  breakeven_count?: number
 }
 
 // localStorage keys
@@ -89,8 +129,8 @@ export function Backtest() {
   // Track if user has manually changed dates (for future use)
   const [, setDatesChangedByUser] = useState(false)
   const [resultsTab, setResultsTab] = useState<'profile' | 'latest' | 'datacheck'>(() => {
-    // Show Profile tab if we have a saved run, otherwise data check
-    return localStorage.getItem(BACKTEST_RUN_ID_KEY) ? 'profile' : 'datacheck'
+    // Show Results tab if we have a saved run, otherwise data check
+    return localStorage.getItem(BACKTEST_RUN_ID_KEY) ? 'latest' : 'datacheck'
   })
 
   // Profile snapshot state (fetched on-demand)
@@ -99,6 +139,45 @@ export function Backtest() {
 
   // Results state - will be rehydrated from saved run
   const [result, setResult] = useState<BacktestResult | null>(null)
+
+  // Day selection for multi-day results
+  const [selectedDay, setSelectedDay] = useState<string>('all')
+
+  // Computed stats based on day selection
+  const displayedStats = useMemo(() => {
+    if (!result) return null
+
+    if (selectedDay === 'all' || !result.daily_results) {
+      return {
+        alerts: result.alerts_processed,
+        trades: result.total_trades,
+        wins: result.wins,
+        losses: result.losses,
+        winRate: result.win_rate,
+        points: result.total_points,
+        pnl: result.total_pnl_dollars,
+        tagAnalysis: result.tag_analysis || {},
+        exitBreakdown: result.exit_breakdown || {},
+        breakevenCount: result.breakeven_count || 0,
+      }
+    }
+
+    const dayResult = result.daily_results.find(d => d.date === selectedDay)
+    if (!dayResult) return null
+
+    return {
+      alerts: dayResult.alerts_processed || 0,
+      trades: dayResult.trades,
+      wins: dayResult.wins,
+      losses: dayResult.losses,
+      winRate: dayResult.win_rate || (dayResult.trades > 0 ? Math.round(100 * dayResult.wins / dayResult.trades) : 0),
+      points: dayResult.points || 0,
+      pnl: dayResult.pnl_dollars,
+      tagAnalysis: dayResult.tag_analysis || {},
+      exitBreakdown: dayResult.exit_breakdown || {},
+      breakevenCount: dayResult.breakeven_count || 0,
+    }
+  }, [result, selectedDay])
 
   // Profile selection (single profile)
   const [profiles, setProfiles] = useState<TradingProfile[]>([])
@@ -214,6 +293,7 @@ export function Backtest() {
             if (da && hasNewFormat) {
               // New format - use it directly
               setAvailabilityResult(da)
+              setLastCheckedStartDate(run.date_range_start)
               setLastCheckedEndDate(run.date_range_end)
             }
             // If old format or no DA, leave availabilityResult null
@@ -223,7 +303,7 @@ export function Backtest() {
               setSelectedProfile(run.profile_name)
             }
 
-            setResultsTab('profile')
+            setResultsTab('latest')
             setIsRehydrating(false)
             return
           }
@@ -281,6 +361,7 @@ export function Backtest() {
   }, [resultsTab])
 
   // Track the last checked date range
+  const [lastCheckedStartDate, setLastCheckedStartDate] = useState<string | null>(null)
   const [lastCheckedEndDate, setLastCheckedEndDate] = useState<string | null>(null)
 
   const runAvailabilityCheck = async () => {
@@ -297,6 +378,7 @@ export function Backtest() {
       // Use the new profile-aware check-availability endpoint
       const result = await api.checkAvailability(selectedProfile, startDate, endDate)
       setAvailabilityResult(result)
+      setLastCheckedStartDate(startDate)
       setLastCheckedEndDate(endDate)
     } catch (err) {
       console.error('Availability check failed:', err)
@@ -306,7 +388,7 @@ export function Backtest() {
   }
 
   // Check if the Set button should be enabled (dates changed from last check)
-  const isSetButtonEnabled = endDate !== lastCheckedEndDate && !availabilityLoading
+  const isSetButtonEnabled = (startDate !== lastCheckedStartDate || endDate !== lastCheckedEndDate) && !availabilityLoading
 
   const runBacktest = async () => {
     if (!startDate || !endDate) {
@@ -473,13 +555,13 @@ export function Backtest() {
                         style={{ colorScheme: 'dark' }}
                       />
                     </div>
-                    {startDate && endDate && startDate !== endDate && (
-                      <div className="mt-2 text-xs text-muted-foreground">
-                        {Math.ceil((new Date(endDate).getTime() - new Date(startDate).getTime()) / (1000 * 60 * 60 * 24)) + 1} days selected
+                    {/* Days selected + Set button row */}
+                    <div className="flex items-center justify-between mt-3">
+                      <div className="text-xs text-muted-foreground">
+                        {startDate && endDate && startDate !== endDate
+                          ? `${Math.ceil((new Date(endDate).getTime() - new Date(startDate).getTime()) / (1000 * 60 * 60 * 24)) + 1} days selected`
+                          : '\u00A0'}
                       </div>
-                    )}
-                    {/* Set button - triggers DA check when dates change */}
-                    <div className="flex justify-end mt-3">
                       <Button
                         onClick={() => runAvailabilityCheck()}
                         disabled={!isSetButtonEnabled || loading || !startDate || !endDate}
@@ -679,57 +761,81 @@ export function Backtest() {
               )}
 
               {/* Results */}
-              {!loading && result && (
+              {!loading && result && displayedStats && (
                 <div className="space-y-4">
                   {/* Compact Summary Bar */}
                   <div className="p-4 rounded-lg border bg-card">
                     <div className="flex flex-wrap items-center gap-4 text-sm">
                       <div className="flex items-center gap-2">
                         <span className="text-muted-foreground">Alerts:</span>
-                        <span className="font-medium">{result.alerts_processed}</span>
+                        <span className="font-medium">{displayedStats.alerts}</span>
                       </div>
                       <div className="text-border">|</div>
                       <div className="flex items-center gap-2">
                         <span className="text-muted-foreground">Trades:</span>
-                        <span className="font-medium">{result.total_trades}</span>
+                        <span className="font-medium">{displayedStats.trades}</span>
                       </div>
                       <div className="text-border">|</div>
                       <div className="flex items-center gap-2">
                         <span className="text-muted-foreground">W-L:</span>
-                        <span className="font-medium">{result.wins}-{result.losses}</span>
+                        <span className="font-medium">{displayedStats.wins}-{displayedStats.losses}</span>
                       </div>
                       <div className="text-border">|</div>
                       <div className="flex items-center gap-2">
                         <span className="text-muted-foreground">Win Rate:</span>
-                        <span className={`font-medium ${result.win_rate >= 70 ? 'text-green-500' : result.win_rate >= 50 ? 'text-yellow-500' : 'text-red-500'}`}>
-                          {result.win_rate}%
+                        <span className={`font-medium ${displayedStats.winRate >= 70 ? 'text-green-500' : displayedStats.winRate >= 50 ? 'text-yellow-500' : 'text-red-500'}`}>
+                          {displayedStats.winRate}%
                         </span>
                       </div>
                       <div className="text-border">|</div>
                       <div className="flex items-center gap-2">
                         <span className="text-muted-foreground">Points:</span>
-                        <span className={`font-bold ${result.total_points >= 0 ? 'text-green-500' : 'text-red-500'}`}>
-                          {result.total_points >= 0 ? '+' : ''}{result.total_points?.toFixed(1) || '0'}
+                        <span className={`font-bold ${displayedStats.points >= 0 ? 'text-green-500' : 'text-red-500'}`}>
+                          {displayedStats.points >= 0 ? '+' : ''}{displayedStats.points?.toFixed(1) || '0'}
                         </span>
                       </div>
                       <div className="text-border">|</div>
                       <div className="flex items-center gap-2">
                         <span className="text-muted-foreground">P&L:</span>
-                        <span className={`font-bold ${result.total_pnl_dollars >= 0 ? 'text-green-500' : 'text-red-500'}`}>
-                          {result.total_pnl_dollars >= 0 ? '+' : ''}${result.total_pnl_dollars.toFixed(0)}
+                        <span className={`font-bold ${displayedStats.pnl >= 0 ? 'text-green-500' : 'text-red-500'}`}>
+                          {displayedStats.pnl >= 0 ? '+' : ''}${displayedStats.pnl.toFixed(0)}
                         </span>
                       </div>
                     </div>
                   </div>
 
+                  {/* Exit Breakdown */}
+                  {displayedStats.exitBreakdown && Object.keys(displayedStats.exitBreakdown).length > 0 && (
+                    <div className="p-4 rounded-lg border bg-card">
+                      <div className="flex items-center justify-between mb-2">
+                        <h4 className="text-sm font-semibold">Exit Breakdown</h4>
+                        {displayedStats.breakevenCount > 0 && (
+                          <Badge variant="secondary" className="text-xs">
+                            {displayedStats.breakevenCount} hit BE
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {Object.entries(displayedStats.exitBreakdown)
+                          .sort(([, a], [, b]) => b - a)
+                          .map(([reason, count]) => (
+                            <Badge key={reason} variant="outline" className={`text-xs ${getExitReasonColor(reason)}`}>
+                              {formatExitReason(reason)}: {count}
+                            </Badge>
+                          ))}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Go to Dashboard Button */}
                   {result.date_range && result.daily_results && result.daily_results.length > 0 ? (
                     <div className="flex gap-2">
                       <select
-                        id="dashboard-date-select"
+                        value={selectedDay}
+                        onChange={(e) => setSelectedDay(e.target.value)}
                         className="flex-1 bg-background border border-input rounded-md px-3 py-2 text-sm"
-                        defaultValue={result.daily_results[0].date}
                       >
+                        <option value="all">All Days ({result.daily_results.length} days)</option>
                         {result.daily_results.map((day) => (
                           <option key={day.date} value={day.date}>
                             {day.date} — {day.trades} trades, ${day.pnl_dollars >= 0 ? '+' : ''}{day.pnl_dollars}
@@ -738,10 +844,10 @@ export function Backtest() {
                       </select>
                       <Button
                         onClick={() => {
-                          const select = document.getElementById('dashboard-date-select') as HTMLSelectElement
-                          const selectedDate = select.value
-                          const dayResult = result.daily_results?.find(d => d.date === selectedDate)
-                          enterHistoricalMode(selectedDate, selectedProfile, dayResult?.pnl_dollars)
+                          // Use selectedDay if it's a specific day, otherwise use first day
+                          const dateToUse = selectedDay !== 'all' ? selectedDay : result.daily_results?.[0]?.date || startDate
+                          const dayResult = result.daily_results?.find(d => d.date === dateToUse)
+                          enterHistoricalMode(dateToUse, selectedProfile, dayResult?.pnl_dollars)
                           setActiveTab('dashboard')
                         }}
                         className="bg-green-600 hover:bg-green-700"
@@ -766,14 +872,14 @@ export function Backtest() {
                   )}
 
                   {/* Tag Analysis */}
-                  {result.tag_analysis && Object.keys(result.tag_analysis).length > 0 && (
+                  {displayedStats.tagAnalysis && Object.keys(displayedStats.tagAnalysis).length > 0 && (
                     <Card>
                       <CardHeader>
                         <CardTitle>Tag Performance Analysis</CardTitle>
                       </CardHeader>
                       <CardContent>
                         <div className="space-y-2">
-                          {Object.entries(result.tag_analysis)
+                          {Object.entries(displayedStats.tagAnalysis)
                             .sort(([, a], [, b]) => b.total_pnl - a.total_pnl)
                             .map(([tag, stats]) => {
                               const winRate = stats.count > 0 ? (stats.wins / stats.count) * 100 : 0
