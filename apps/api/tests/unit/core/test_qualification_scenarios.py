@@ -424,9 +424,9 @@ class TestEdgeCases:
         )
 
         # 100 - 15 (weak) = 85
-        assert (
-            result.confidence == 85
-        ), f"High confidence signal still gets adjusted, got {result.confidence}"
+        assert result.confidence == 85, (
+            f"High confidence signal still gets adjusted, got {result.confidence}"
+        )
 
     def test_low_confidence_unchanged(self, qualifier, prime_time):
         """
@@ -473,9 +473,9 @@ class TestCombinedScenarios:
         )
 
         # 70 + level_context_bonus + support_proximity + 20 (prime) = high confidence
-        assert (
-            result.confidence > 85
-        ), f"Ideal setup should produce high confidence, got {result.confidence}"
+        assert result.confidence > 85, (
+            f"Ideal setup should produce high confidence, got {result.confidence}"
+        )
 
     def test_poor_bullish_setup(self, qualifier, prime_time):
         """
@@ -501,9 +501,9 @@ class TestCombinedScenarios:
         )
 
         # 75 - level_penalty - 15 (weak) - freight_train_penalty = low confidence
-        assert (
-            result.confidence < 65
-        ), f"Poor setup should produce low confidence, got {result.confidence}"
+        assert result.confidence < 65, (
+            f"Poor setup should produce low confidence, got {result.confidence}"
+        )
 
     def test_mixed_signals(self, qualifier, prime_time):
         """
@@ -533,9 +533,9 @@ class TestCombinedScenarios:
 
         # The resistance bonus and support penalty should partially cancel out
         # With developing opinion (+10), expect moderate change from 75
-        assert (
-            60 <= result.confidence <= 95
-        ), f"Mixed signals should produce moderate confidence, got {result.confidence}"
+        assert 60 <= result.confidence <= 95, (
+            f"Mixed signals should produce moderate confidence, got {result.confidence}"
+        )
 
 
 class TestQualificationTrace:
