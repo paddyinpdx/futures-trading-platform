@@ -192,7 +192,16 @@ export function Backtest() {
             setEndDate(run.date_range_end)
 
             if (run.results) {
-              setResult(run.results as unknown as BacktestResult)
+              // Reconstruct date_range from run metadata if this is a multi-day run
+              const results = run.results as unknown as BacktestResult
+              if (run.date_range_start !== run.date_range_end && results.daily_results?.length) {
+                results.date_range = {
+                  start: run.date_range_start,
+                  end: run.date_range_end,
+                  days: results.daily_results.length
+                }
+              }
+              setResult(results)
             }
 
             // Check if stored DA is in new format (has ✓/✗ in trade_alerts details)
