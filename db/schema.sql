@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict saArt62ZmADQNphz3ulLJh1YBGSSBPqYETf9lnoU5LmgOLH7aULyax2a3lcG24T
+\restrict 8XYhli8J7W0Tf4Y7R0PlP5MXoRhWXsPotHYzmE44C9sXmac7D5S5wwFaySmTC6u
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -138,6 +138,40 @@ COMMENT ON COLUMN public.backtest_runs.results IS 'JSONB containing metrics, ana
 --
 
 COMMENT ON COLUMN public.backtest_runs.data_availability IS 'Data availability check results (DA) stored as JSONB for frontend rehydration';
+
+
+--
+-- Name: conditions; Type: TABLE; Schema: public; Owner: keryx
+--
+
+CREATE TABLE public.conditions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    ticker character varying(10) NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    opinion_score numeric(5,2) NOT NULL,
+    overextension numeric(5,2),
+    momentum_state character varying(20),
+    volatility_percentile integer,
+    price_deviation numeric(5,2),
+    volume_surge boolean DEFAULT false,
+    price_structure character varying(20),
+    time_multiplier numeric(3,2),
+    session_progress integer,
+    source character varying(50) DEFAULT 'conditions-0dte'::character varying,
+    tv_alert_message text,
+    CONSTRAINT check_momentum_state CHECK ((((momentum_state)::text = ANY ((ARRAY['BullAccel'::character varying, 'BullDecel'::character varying, 'BearAccel'::character varying, 'BearDecel'::character varying])::text[])) OR (momentum_state IS NULL))),
+    CONSTRAINT check_opinion_score CHECK (((opinion_score >= 1.0) AND (opinion_score <= 10.0))),
+    CONSTRAINT check_volatility_percentile CHECK (((volatility_percentile >= 0) AND (volatility_percentile <= 100)))
+);
+
+
+ALTER TABLE public.conditions OWNER TO keryx;
+
+--
+-- Name: COLUMN conditions.tv_alert_message; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.conditions.tv_alert_message IS 'Original TradingView alert message for debugging/traceability';
 
 
 --
@@ -281,40 +315,6 @@ ALTER SEQUENCE public.levels_id_seq OWNER TO keryx;
 --
 
 ALTER SEQUENCE public.levels_id_seq OWNED BY public.levels.id;
-
-
---
--- Name: market_conditions; Type: TABLE; Schema: public; Owner: keryx
---
-
-CREATE TABLE public.market_conditions (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    ticker character varying(10) NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    opinion_score numeric(5,2) NOT NULL,
-    overextension numeric(5,2),
-    momentum_state character varying(20),
-    volatility_percentile integer,
-    price_deviation numeric(5,2),
-    volume_surge boolean DEFAULT false,
-    price_structure character varying(20),
-    time_multiplier numeric(3,2),
-    session_progress integer,
-    source character varying(50) DEFAULT 'conditions-0dte'::character varying,
-    tv_alert_message text,
-    CONSTRAINT check_momentum_state CHECK ((((momentum_state)::text = ANY ((ARRAY['BullAccel'::character varying, 'BullDecel'::character varying, 'BearAccel'::character varying, 'BearDecel'::character varying])::text[])) OR (momentum_state IS NULL))),
-    CONSTRAINT check_opinion_score CHECK (((opinion_score >= 1.0) AND (opinion_score <= 10.0))),
-    CONSTRAINT check_volatility_percentile CHECK (((volatility_percentile >= 0) AND (volatility_percentile <= 100)))
-);
-
-
-ALTER TABLE public.market_conditions OWNER TO keryx;
-
---
--- Name: COLUMN market_conditions.tv_alert_message; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.market_conditions.tv_alert_message IS 'Original TradingView alert message for debugging/traceability';
 
 
 --
@@ -913,6 +913,14 @@ ALTER TABLE ONLY public.backtest_runs
 
 
 --
+-- Name: conditions conditions_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.conditions
+    ADD CONSTRAINT conditions_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: events events_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -942,14 +950,6 @@ ALTER TABLE ONLY public.level_alerts
 
 ALTER TABLE ONLY public.levels
     ADD CONSTRAINT levels_pkey PRIMARY KEY (id);
-
-
---
--- Name: market_conditions market_conditions_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
---
-
-ALTER TABLE ONLY public.market_conditions
-    ADD CONSTRAINT market_conditions_pkey PRIMARY KEY (id);
 
 
 --
@@ -1119,28 +1119,28 @@ CREATE INDEX idx_levels_raw_message ON public.levels USING gin (to_tsvector('eng
 -- Name: idx_market_conditions_momentum; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE INDEX idx_market_conditions_momentum ON public.market_conditions USING btree (momentum_state, created_at DESC) WHERE (momentum_state IS NOT NULL);
+CREATE INDEX idx_market_conditions_momentum ON public.conditions USING btree (momentum_state, created_at DESC) WHERE (momentum_state IS NOT NULL);
 
 
 --
 -- Name: idx_market_conditions_opinion; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE INDEX idx_market_conditions_opinion ON public.market_conditions USING btree (opinion_score DESC, created_at DESC);
+CREATE INDEX idx_market_conditions_opinion ON public.conditions USING btree (opinion_score DESC, created_at DESC);
 
 
 --
 -- Name: idx_market_conditions_ticker_latest; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE INDEX idx_market_conditions_ticker_latest ON public.market_conditions USING btree (ticker, id DESC);
+CREATE INDEX idx_market_conditions_ticker_latest ON public.conditions USING btree (ticker, id DESC);
 
 
 --
 -- Name: idx_market_conditions_ticker_time; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE INDEX idx_market_conditions_ticker_time ON public.market_conditions USING btree (ticker, created_at DESC);
+CREATE INDEX idx_market_conditions_ticker_time ON public.conditions USING btree (ticker, created_at DESC);
 
 
 --
@@ -1363,5 +1363,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict saArt62ZmADQNphz3ulLJh1YBGSSBPqYETf9lnoU5LmgOLH7aULyax2a3lcG24T
+\unrestrict 8XYhli8J7W0Tf4Y7R0PlP5MXoRhWXsPotHYzmE44C9sXmac7D5S5wwFaySmTC6u
 

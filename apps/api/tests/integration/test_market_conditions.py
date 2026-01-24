@@ -20,14 +20,14 @@ from services.trading._qualification import (
 async def db_with_conditions(db):
     """Seed database with market conditions for testing."""
     # Clear any existing conditions
-    await db.execute("DELETE FROM market_conditions")
+    await db.execute("DELETE FROM conditions")
 
     now = datetime.now(pytz.UTC)
 
     # Insert fresh MES1 conditions (2 minutes ago)
     await db.execute(
         """
-        INSERT INTO market_conditions (
+        INSERT INTO conditions (
             ticker, opinion_score, overextension, momentum_state,
             volatility_percentile, price_deviation, volume_surge,
             price_structure, time_multiplier, session_progress, created_at
@@ -51,7 +51,7 @@ async def db_with_conditions(db):
     # Insert stale SPX conditions (15 minutes ago - beyond 10 min threshold)
     await db.execute(
         """
-        INSERT INTO market_conditions (
+        INSERT INTO conditions (
             ticker, opinion_score, overextension, momentum_state,
             volatility_percentile, price_deviation, volume_surge,
             price_structure, time_multiplier, session_progress, created_at
@@ -78,14 +78,14 @@ async def db_with_conditions(db):
 @pytest.fixture
 async def db_with_fresh_spx(db):
     """Seed database with fresh SPX conditions."""
-    await db.execute("DELETE FROM market_conditions")
+    await db.execute("DELETE FROM conditions")
 
     now = datetime.now(pytz.UTC)
 
     # Insert fresh SPX conditions (3 minutes ago)
     await db.execute(
         """
-        INSERT INTO market_conditions (
+        INSERT INTO conditions (
             ticker, opinion_score, overextension, momentum_state,
             volatility_percentile, price_deviation, volume_surge,
             price_structure, time_multiplier, session_progress, created_at
@@ -109,7 +109,7 @@ async def db_with_fresh_spx(db):
     # Also insert fresh MES1 (should NOT be used when SPX is fresh)
     await db.execute(
         """
-        INSERT INTO market_conditions (
+        INSERT INTO conditions (
             ticker, opinion_score, overextension, momentum_state,
             volatility_percentile, price_deviation, volume_surge,
             price_structure, time_multiplier, session_progress, created_at
@@ -159,14 +159,14 @@ class TestGetLatestMarketConditions:
     @pytest.mark.asyncio
     async def test_spx_returns_none_when_both_stale(self, db):
         """When both SPX and MES1 are stale, return None."""
-        await db.execute("DELETE FROM market_conditions")
+        await db.execute("DELETE FROM conditions")
 
         now = datetime.now(pytz.UTC)
         # Insert very stale conditions for both
         for ticker in ["SPX", "MES1"]:
             await db.execute(
                 """
-                INSERT INTO market_conditions (
+                INSERT INTO conditions (
                     ticker, opinion_score, overextension, momentum_state,
                     volatility_percentile, created_at
                 ) VALUES ($1, 5.0, 1.0, 'BullDecel', 50, $2)
@@ -214,7 +214,7 @@ class TestGetMarketConditionsAtTimestamp:
     @pytest.fixture
     async def db_with_historical_conditions(self, db):
         """Seed database with historical conditions at specific times."""
-        await db.execute("DELETE FROM market_conditions")
+        await db.execute("DELETE FROM conditions")
 
         now = datetime.now(pytz.UTC)
         target_time = now - timedelta(hours=1)
@@ -222,7 +222,7 @@ class TestGetMarketConditionsAtTimestamp:
         # Insert SPX conditions 2 minutes before target (fresh relative to target)
         await db.execute(
             """
-            INSERT INTO market_conditions (
+            INSERT INTO conditions (
                 ticker, opinion_score, momentum_state,
                 volatility_percentile, created_at
             ) VALUES ($1, 7.0, 'BullDecel', 55, $2)
@@ -234,7 +234,7 @@ class TestGetMarketConditionsAtTimestamp:
         # Insert MES1 conditions 1 minute before target
         await db.execute(
             """
-            INSERT INTO market_conditions (
+            INSERT INTO conditions (
                 ticker, opinion_score, momentum_state,
                 volatility_percentile, created_at
             ) VALUES ($1, 6.0, 'BearDecel', 60, $2)
@@ -259,7 +259,7 @@ class TestGetMarketConditionsAtTimestamp:
     @pytest.mark.asyncio
     async def test_spx_falls_back_to_mes1_at_timestamp(self, db):
         """When SPX has no conditions near timestamp, fall back to MES1."""
-        await db.execute("DELETE FROM market_conditions")
+        await db.execute("DELETE FROM conditions")
 
         now = datetime.now(pytz.UTC)
         target_time = now - timedelta(hours=1)
@@ -267,7 +267,7 @@ class TestGetMarketConditionsAtTimestamp:
         # Only insert MES1 conditions near target time
         await db.execute(
             """
-            INSERT INTO market_conditions (
+            INSERT INTO conditions (
                 ticker, opinion_score, momentum_state,
                 volatility_percentile, created_at
             ) VALUES ($1, 6.5, 'BullAccel', 55, $2)
@@ -285,7 +285,7 @@ class TestGetMarketConditionsAtTimestamp:
     @pytest.mark.asyncio
     async def test_returns_none_when_no_conditions(self, db):
         """Should return None when no conditions exist for any fallback ticker."""
-        await db.execute("DELETE FROM market_conditions")
+        await db.execute("DELETE FROM conditions")
 
         now = datetime.now(pytz.UTC)
         result = await get_market_conditions_at_timestamp(db, "SPX", now)
@@ -314,12 +314,12 @@ class TestConditionsTickerTraceability:
     @pytest.mark.asyncio
     async def test_at_timestamp_includes_ticker_field(self, db):
         """get_market_conditions_at_timestamp should include ticker field."""
-        await db.execute("DELETE FROM market_conditions")
+        await db.execute("DELETE FROM conditions")
 
         now = datetime.now(pytz.UTC)
         await db.execute(
             """
-            INSERT INTO market_conditions (
+            INSERT INTO conditions (
                 ticker, opinion_score, momentum_state,
                 volatility_percentile, created_at
             ) VALUES ($1, 7.0, 'BullAccel', 50, $2)

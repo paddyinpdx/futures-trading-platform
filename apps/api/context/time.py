@@ -434,7 +434,7 @@ async def load_time_context(
                 opinion_score,
                 overextension,
                 momentum_state
-            FROM market_conditions
+            FROM conditions
             WHERE ticker = $1
               AND DATE(created_at AT TIME ZONE $2) = $3
             ORDER BY created_at

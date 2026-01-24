@@ -1295,7 +1295,7 @@ async def get_latest_market_conditions(
                 time_multiplier,
                 session_progress,
                 created_at
-            FROM market_conditions
+            FROM conditions
             WHERE ticker = $1 AND created_at >= $2
             ORDER BY created_at DESC
             LIMIT 1
@@ -1394,7 +1394,7 @@ async def get_market_conditions_at_timestamp(
                 time_multiplier,
                 session_progress,
                 created_at
-            FROM market_conditions
+            FROM conditions
             WHERE ticker = $1 AND created_at <= $2 AND created_at >= $3
             ORDER BY created_at DESC
             LIMIT 1

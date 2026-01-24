@@ -292,20 +292,38 @@ def parse_row_by_type(row: dict, data_type: DataType) -> Optional[dict]:
         }
 
     elif data_type == "conditions":
-        # New format: source,ticker,condition_name,value
-        if len(parts) < 4:
-            raise ValueError(f"Expected 4 fields, got {len(parts)}")
+        # Format: source,ticker,opinion,overext,mom,vol,price_dev,vol_surge,structure,time_mult,session_pct
+        if len(parts) < 11:
+            raise ValueError(f"Expected 11 fields, got {len(parts)}")
 
         source = parts[0]
         ticker = parts[1].replace("!", "")
-        condition_name = parts[2]
-        value = parts[3]
+
+        try:
+            opinion_score = float(parts[2]) if parts[2] else None
+            overextension = float(parts[3]) if parts[3] else None
+            momentum_state = parts[4] if parts[4] else None
+            volatility_percentile = int(float(parts[5])) if parts[5] else None
+            price_deviation = float(parts[6]) if parts[6] else None
+            volume_surge = parts[7] == "1"
+            price_structure = parts[8] if parts[8] else None
+            time_multiplier = float(parts[9]) if parts[9] else None
+            session_progress = int(float(parts[10])) if parts[10] else None
+        except (ValueError, IndexError) as e:
+            raise ValueError(f"Invalid condition value: {e}")
 
         return {
             "created_at": timestamp,
             "ticker": ticker,
-            "name": condition_name,
-            "value": value,
+            "opinion_score": opinion_score,
+            "overextension": overextension,
+            "momentum_state": momentum_state,
+            "volatility_percentile": volatility_percentile,
+            "price_deviation": price_deviation,
+            "volume_surge": volume_surge,
+            "price_structure": price_structure,
+            "time_multiplier": time_multiplier,
+            "session_progress": session_progress,
             "source": source,
             "tv_alert_message": message,
         }
@@ -544,19 +562,31 @@ async def insert_rows_by_type(db, row_type: str, rows: list) -> tuple[int, int, 
                 skipped_duplicates += 1
 
     elif row_type == "conditions":
+        # Each row is already a complete conditions record (no pivoting needed)
         for row in rows:
             result = await db.execute(
                 """
-                INSERT INTO conditions (created_at, ticker, name, value, source, tv_alert_message)
-                VALUES ($1, $2, $3, $4, $5, $6)
+                INSERT INTO conditions (
+                    created_at, ticker, opinion_score, overextension, momentum_state,
+                    volatility_percentile, price_deviation, volume_surge, price_structure,
+                    time_multiplier, session_progress, source, tv_alert_message
+                )
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
                 ON CONFLICT DO NOTHING
                 """,
                 row["created_at"],
                 row["ticker"],
-                row["name"],
-                row["value"],
+                row.get("opinion_score"),
+                row.get("overextension"),
+                row.get("momentum_state"),
+                row.get("volatility_percentile"),
+                row.get("price_deviation"),
+                row.get("volume_surge"),
+                row.get("price_structure"),
+                row.get("time_multiplier"),
+                row.get("session_progress"),
                 row.get("source", "COND"),
-                row["tv_alert_message"],
+                row.get("tv_alert_message", ""),
             )
             if "INSERT 0 1" in result:
                 inserted += 1

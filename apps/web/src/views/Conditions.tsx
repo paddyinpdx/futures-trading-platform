@@ -281,7 +281,7 @@ export function Conditions() {
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-2xl font-bold">Conditions for {formatDateForTitle(globalDate)}</h2>
-          <p className="text-sm text-muted-foreground mt-1">Conditions from the 5m MES1 chart for trading 0DTE SPX options</p>
+          <p className="text-sm text-muted-foreground mt-1">Market conditions from the 5m MES1 chart</p>
         </div>
         <Button
           variant="outline"

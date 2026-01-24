@@ -58,7 +58,7 @@ class ConditionsRepository(BaseRepository):
             # Note: Using f-string for column name is safe because we validated against whitelist
             row = await self.fetchrow(
                 f"""
-                SELECT {condition_name} FROM market_conditions
+                SELECT {condition_name} FROM conditions
                 WHERE ticker = $1 AND created_at <= $2
                 ORDER BY created_at DESC
                 LIMIT 1
@@ -70,7 +70,7 @@ class ConditionsRepository(BaseRepository):
             # Current condition
             row = await self.fetchrow(
                 f"""
-                SELECT {condition_name} FROM market_conditions
+                SELECT {condition_name} FROM conditions
                 WHERE ticker = $1
                 ORDER BY created_at DESC
                 LIMIT 1
@@ -108,7 +108,7 @@ class ConditionsRepository(BaseRepository):
                 time_multiplier,
                 session_progress,
                 source
-            FROM market_conditions
+            FROM conditions
             WHERE ticker = $1
             ORDER BY created_at DESC
             LIMIT $2

@@ -36,7 +36,7 @@ INSERT INTO trades (id, opened_at, ticker, direction, entry_price, closed_at, ex
   ('e8b643fd-310f-4633-a511-09a50c8169a8', '2026-01-09T01:50:53.582126+00:00', 'MES1', 'long', 6915.31, NULL, NULL, NULL, NULL, NULL, 'pending', FALSE, 0.00, '', 0.00, NULL, FALSE, 'live', 'TestAccount', NULL, '{"stop_loss": {"static_price": 6905.31}, "breakeven": {"mode": "price_level"}}', 'fdf57cb8-c0b0-47a6-b155-f5ffaaab86d8', FALSE, 6915.31, FALSE, NULL, NULL, TRUE, 1);
 
 -- Market Conditions
-INSERT INTO market_conditions (id, ticker, created_at, opinion_score, overextension, momentum_state, volatility_percentile, price_deviation, volume_surge, price_structure, time_multiplier, session_progress, source) VALUES
+INSERT INTO conditions (id, ticker, created_at, opinion_score, overextension, momentum_state, volatility_percentile, price_deviation, volume_surge, price_structure, time_multiplier, session_progress, source) VALUES
   ('059f053e-1c7b-4227-a1ed-f35f5c270897', 'MES1', '2026-01-12T15:55:02.066135+00:00', 7.00, 1.23, 'BullAccel', 85, 0.63, FALSE, 'TrendingUp', 1.00, 20, 'conditions-0dte'),
   ('01884073-b81a-49cf-97b7-c39d87ce83c6', 'MES1', '2026-01-12T15:50:00.419918+00:00', 10.00, 1.25, 'BearDecel', 85, 0.27, FALSE, 'Ranging', 1.00, 19, 'conditions-0dte'),
   ('6603a788-bdd9-4791-b1a0-fffd7f7ca250', 'MES1', '2026-01-12T15:45:02.676072+00:00', 10.00, 1.30, 'BearDecel', 86, 0.16, FALSE, 'TrendingDn', 1.00, 17, 'conditions-0dte');
@@ -370,7 +370,7 @@ INSERT INTO prices (ticker, price, source, created_at) VALUES
 -- Updates closed trades to appear as closed TODAY
 UPDATE trades SET closed_at = NOW() - INTERVAL '1 hour'
 WHERE status = 'closed' AND closed_at IS NOT NULL;
-UPDATE market_conditions SET created_at = NOW() - INTERVAL '30 minutes'
+UPDATE conditions SET created_at = NOW() - INTERVAL '30 minutes'
 WHERE created_at < NOW() - INTERVAL '1 day';
 
 -- Trading Profiles
