@@ -461,12 +461,99 @@ export function Backtest() {
           setCurrentRunId(data.run_id)
         }
 
-        // The backtest response already contains daily_results from the backend
-        // with accurate per-day stats (filtered by date in backtest_service.py)
-        setResult(data)
-        // Get first day's P&L from daily_results, or total if single day
-        const firstDayPnL = data.daily_results?.[0]?.pnl_dollars ?? data.total_pnl_dollars
-        // Enter historical mode with first day of range and first day's P&L
+        // Backtest response is minimal - fetch stats from /trades/stats (SINGLE SOURCE OF TRUTH)
+        const dateStart = data.date_range_start || startDate
+        const dateEnd = data.date_range_end || endDate
+
+        // Generate dates in the range
+        const dates: string[] = []
+        const start = new Date(dateStart)
+        const end = new Date(dateEnd)
+        for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
+          dates.push(d.toISOString().split('T')[0])
+        }
+
+        // Fetch stats for each date in parallel
+        const statsPromises = dates.map(date =>
+          api.getTradeStats(date).catch(() => null)
+        )
+        const statsResults = await Promise.all(statsPromises)
+
+        // Build daily results from stats responses
+        const dailyResults = statsResults
+          .filter((s): s is NonNullable<typeof s> => s !== null && s.total_trades > 0)
+          .map(stats => ({
+            date: stats.date,
+            trades: stats.total_trades,
+            wins: stats.wins,
+            losses: stats.losses,
+            pnl_dollars: stats.total_pnl_dollars,
+            points: stats.total_points,
+            win_rate: stats.win_rate,
+            exit_breakdown: stats.exit_breakdown,
+            tag_analysis: stats.tag_analysis,
+            breakeven_count: stats.breakeven_count,
+            alerts_processed: stats.alerts_total || 0,
+          }))
+
+        // Aggregate totals from daily stats
+        const totalTrades = dailyResults.reduce((sum, d) => sum + d.trades, 0)
+        const totalWins = dailyResults.reduce((sum, d) => sum + d.wins, 0)
+        const totalLosses = dailyResults.reduce((sum, d) => sum + d.losses, 0)
+        const totalPnl = dailyResults.reduce((sum, d) => sum + d.pnl_dollars, 0)
+        const totalPoints = dailyResults.reduce((sum, d) => sum + d.points, 0)
+        const totalBreakeven = dailyResults.reduce((sum, d) => sum + (d.breakeven_count || 0), 0)
+        const totalAlerts = dailyResults.reduce((sum, d) => sum + (d.alerts_processed || 0), 0)
+
+        // Aggregate exit breakdown
+        const exitBreakdown: Record<string, number> = {}
+        dailyResults.forEach(d => {
+          Object.entries(d.exit_breakdown || {}).forEach(([reason, count]) => {
+            exitBreakdown[reason] = (exitBreakdown[reason] || 0) + count
+          })
+        })
+
+        // Aggregate tag analysis
+        const tagAnalysis: Record<string, { count: number; wins: number; total_pnl: number }> = {}
+        dailyResults.forEach(d => {
+          Object.entries(d.tag_analysis || {}).forEach(([tag, stats]) => {
+            if (!tagAnalysis[tag]) {
+              tagAnalysis[tag] = { count: 0, wins: 0, total_pnl: 0 }
+            }
+            tagAnalysis[tag].count += stats.count
+            tagAnalysis[tag].wins += stats.wins
+            tagAnalysis[tag].total_pnl += stats.total_pnl
+          })
+        })
+
+        // Calculate win rate properly (exclude breakeven)
+        const decidedTrades = totalWins + totalLosses
+        const winRate = decidedTrades > 0 ? Math.round(100 * totalWins / decidedTrades) : 0
+
+        const results: BacktestResult = {
+          run_id: data.run_id,
+          total_trades: totalTrades,
+          wins: totalWins,
+          losses: totalLosses,
+          win_rate: winRate,
+          total_pnl_dollars: totalPnl,
+          total_points: totalPoints,
+          alerts_processed: totalAlerts,
+          exit_breakdown: exitBreakdown,
+          tag_analysis: tagAnalysis,
+          breakeven_count: totalBreakeven,
+          daily_results: dailyResults,
+          date_range: dateStart !== dateEnd ? {
+            start: dateStart,
+            end: dateEnd,
+            days: dailyResults.length
+          } : undefined,
+        }
+
+        setResult(results)
+
+        // Enter historical mode with first day's P&L
+        const firstDayPnL = dailyResults[0]?.pnl_dollars ?? 0
         enterHistoricalMode(startDate, selectedProfile, firstDayPnL)
       }
 

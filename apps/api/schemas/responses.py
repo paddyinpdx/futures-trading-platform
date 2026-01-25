@@ -581,12 +581,17 @@ class TradeStatsResponse(BaseModel):
 
     date: str = Field(description="Date these stats are for (YYYY-MM-DD)")
 
-    # Counts
+    # Trade counts
     total_trades: int = Field(description="Total number of closed trades")
     wins: int = Field(description="Number of winning trades (pnl > 0)")
-    losses: int = Field(description="Number of losing trades (pnl <= 0)")
+    losses: int = Field(description="Number of losing trades (pnl < 0)")
     open_count: int = Field(default=0, description="Number of currently open trades (today only)")
     breakeven_count: int = Field(default=0, description="Open trades at breakeven (today only)")
+
+    # Alert counts (trade alerts received and processed)
+    alerts_total: int = Field(default=0, description="Total trade alerts received")
+    alerts_traded: int = Field(default=0, description="Alerts that resulted in trades")
+    alerts_skipped: int = Field(default=0, description="Alerts skipped (blocked by rules)")
 
     # Performance
     win_rate: float = Field(description="Win rate percentage")

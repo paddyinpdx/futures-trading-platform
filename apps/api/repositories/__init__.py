@@ -198,6 +198,39 @@ class Repositories:
         else:
             return await self.trades.get_closed_trades_for_day(day_start)
 
+    async def get_alert_stats_for_date(self, target_date, day_start) -> dict:
+        """
+        Get alert statistics for a specific date using EFFECTIVE STATE.
+
+        Follows the same pattern as get_closed_trades_for_date:
+        - If a backtest run exists for the date, count qualifications from that run
+        - Otherwise, count live qualifications
+
+        Args:
+            target_date: The date to get stats for (date object)
+            day_start: Start of the day as datetime
+
+        Returns:
+            Dict with alerts_total, alerts_traded, alerts_skipped
+        """
+        from datetime import timedelta
+
+        day_end = day_start + timedelta(days=1)
+        latest_run = await self.backtest_runs.get_latest_for_date(target_date)
+
+        if latest_run:
+            # Get alert stats from backtest run qualifications
+            stats = await self.alerts.get_qualification_stats_for_run(
+                latest_run["id"], day_start=day_start, day_end=day_end
+            )
+        else:
+            # Get alert stats from live qualifications
+            stats = await self.alerts.get_qualification_stats_for_day(
+                day_start=day_start, day_end=day_end
+            )
+
+        return stats
+
     @classmethod
     def create(cls, db) -> "Repositories":
         """Factory method to create a Repositories container."""

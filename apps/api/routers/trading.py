@@ -212,6 +212,9 @@ async def get_trade_stats(
         open_count = len(open_trades)
         breakeven_count = sum(1 for t in open_trades if t.get("breakeven_triggered", False))
 
+    # Get alert stats for this date (follows Effective State)
+    alert_stats = await repos.get_alert_stats_for_date(target_date, day_start)
+
     return TradeStatsResponse(
         date=target_date.isoformat(),
         total_trades=stats["total_trades"],
@@ -219,6 +222,9 @@ async def get_trade_stats(
         losses=stats["losses"],
         open_count=open_count,
         breakeven_count=breakeven_count,
+        alerts_total=alert_stats["alerts_total"],
+        alerts_traded=alert_stats["alerts_traded"],
+        alerts_skipped=alert_stats["alerts_skipped"],
         win_rate=stats["win_rate"],
         total_pnl_dollars=stats["total_pnl_dollars"],
         total_points=stats["total_points"],

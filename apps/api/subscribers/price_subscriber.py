@@ -27,7 +27,6 @@ Usage:
 import asyncio
 from typing import TYPE_CHECKING, Callable
 
-from services.positions_service import PositionsService
 from utils.broadcaster import send_to_frontend, should_suppress_broadcast
 from events import (
     ErrorRaisedEvent,
@@ -69,31 +68,19 @@ async def broadcast_positions_snapshot(
     Shared helper to broadcast positions snapshot to frontend.
 
     Used by multiple subscribers to ensure consistent behavior.
-    Uses PositionsService.get_positions_snapshot() which automatically
+    Uses TradeService.get_positions_snapshot() which automatically
     applies backtest run filtering for open trades.
     """
     if should_suppress_broadcast():
         return
 
-    db_pool = get_db_pool() if get_db_pool else None
     trading_engine = get_trading_engine() if get_trading_engine else None
 
-    if not db_pool or not trading_engine:
+    if not trading_engine:
         return
 
-    async def price_provider(ticker: str):
-        if trading_engine and trading_engine.price_provider:
-            return await trading_engine.price_provider.get_price(ticker)
-        return None
-
-    positions_service = PositionsService(
-        db_pool=db_pool,
-        price_provider=price_provider,
-        tz=trading_engine.tz if trading_engine else None,
-    )
-
-    # get_positions_snapshot() fetches filtered open trades internally
-    snapshot = await positions_service.get_positions_snapshot()
+    # TradeService has get_positions_snapshot() method
+    snapshot = await trading_engine.get_positions_snapshot()
     await send_to_frontend("PositionsSnapshotEvent", snapshot)
 
 

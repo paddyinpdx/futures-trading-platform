@@ -4,15 +4,13 @@ Backtesting Service - Public API
 Runs backtests using historical data with the same logic as live trading.
 
 Usage:
-    from services.backtesting import run_backtest, run_date_range
+    from services.backtesting import run_backtest
 
-    result = await run_backtest(db_pool, trade_manager, config)
-    results = await run_date_range(db_pool, trade_manager, dates, profile_id)
+    result = await run_backtest(run_config, db_pool, trading_engine, config)
 """
 
 from .backtest_service import (
     run_backtest,
-    run_date_range,
     get_available_dates,
     is_backtest_running,
     cancel_backtest,
@@ -21,7 +19,6 @@ from .backtest_service import (
 
 __all__ = [
     "run_backtest",
-    "run_date_range",
     "get_available_dates",
     "is_backtest_running",
     "cancel_backtest",

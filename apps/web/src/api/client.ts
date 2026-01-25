@@ -139,7 +139,7 @@ class KeryxAPI {
     return this.request(`/trades/stats?date=${date}`)
   }
 
-  // Full trade stats (unified endpoint)
+  // Full trade stats (unified endpoint) - SINGLE SOURCE OF TRUTH for all stats
   async getTradeStats(date?: string): Promise<{
     date: string
     total_trades: number
@@ -156,6 +156,10 @@ class KeryxAPI {
     exit_breakdown: Record<string, number>
     tag_analysis: Record<string, { count: number; wins: number; total_pnl: number }>
     time_of_day_analysis: Record<string, { count: number; wins: number; win_rate: number; total_pnl: number; avg_pnl: number }>
+    // Alert stats (added for backtest view)
+    alerts_total: number
+    alerts_traded: number
+    alerts_skipped: number
   }> {
     const path = date ? `/trades/stats?date=${date}` : '/trades/stats'
     return this.request(path)

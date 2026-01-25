@@ -616,6 +616,76 @@ class AlertRepository(BaseRepository):
         """Alias for get_qualification_score for backward compatibility."""
         return await self.get_qualification_score(trade_alert_qualification_id)
 
+    async def get_qualification_stats_for_run(self, run_id: UUID, day_start, day_end) -> dict:
+        """
+        Get alert qualification statistics for a backtest run.
+
+        Args:
+            run_id: Backtest run UUID
+            day_start: Start of day datetime
+            day_end: End of day datetime
+
+        Returns:
+            Dict with alerts_total, alerts_traded, alerts_skipped
+        """
+        # Count qualifications for this run within the day
+        row = await self.fetchrow(
+            """
+            SELECT
+                COUNT(*) as total,
+                COUNT(CASE WHEN t.id IS NOT NULL THEN 1 END) as traded,
+                COUNT(CASE WHEN q.trade_skip_reason IS NOT NULL THEN 1 END) as skipped
+            FROM trade_alert_qualifications q
+            JOIN trade_alerts ta ON q.trade_alert_id = ta.id
+            LEFT JOIN trades t ON t.trade_alert_qualification_id = q.id
+            WHERE q.backtest_run_id = $1
+            AND ta.created_at >= $2
+            AND ta.created_at < $3
+            """,
+            run_id,
+            day_start,
+            day_end,
+        )
+        return {
+            "alerts_total": row["total"] if row else 0,
+            "alerts_traded": row["traded"] if row else 0,
+            "alerts_skipped": row["skipped"] if row else 0,
+        }
+
+    async def get_qualification_stats_for_day(self, day_start, day_end) -> dict:
+        """
+        Get alert qualification statistics for live/sim trading (no backtest).
+
+        Args:
+            day_start: Start of day datetime
+            day_end: End of day datetime
+
+        Returns:
+            Dict with alerts_total, alerts_traded, alerts_skipped
+        """
+        # Count qualifications without a backtest run
+        row = await self.fetchrow(
+            """
+            SELECT
+                COUNT(*) as total,
+                COUNT(CASE WHEN t.id IS NOT NULL THEN 1 END) as traded,
+                COUNT(CASE WHEN q.trade_skip_reason IS NOT NULL THEN 1 END) as skipped
+            FROM trade_alert_qualifications q
+            JOIN trade_alerts ta ON q.trade_alert_id = ta.id
+            LEFT JOIN trades t ON t.trade_alert_qualification_id = q.id
+            WHERE q.backtest_run_id IS NULL
+            AND ta.created_at >= $1
+            AND ta.created_at < $2
+            """,
+            day_start,
+            day_end,
+        )
+        return {
+            "alerts_total": row["total"] if row else 0,
+            "alerts_traded": row["traded"] if row else 0,
+            "alerts_skipped": row["skipped"] if row else 0,
+        }
+
     async def store_level(
         self,
         ticker: str,

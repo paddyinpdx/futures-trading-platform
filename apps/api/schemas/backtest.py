@@ -221,26 +221,20 @@ class DataAvailabilityInfo(BaseModel):
 
 
 class BacktestResultResponse(BaseModel):
-    """Response from POST /backtest."""
+    """Response from POST /backtest.
 
-    total_trades: int = Field(default=0, description="Total number of trades")
-    wins: int = Field(default=0, description="Number of winning trades")
-    losses: int = Field(default=0, description="Number of losing trades")
-    win_rate: float = Field(default=0, description="Win rate percentage")
-    total_pnl_dollars: float = Field(default=0, description="Total P&L in dollars")
-    profit_factor: float = Field(default=0, description="Profit factor (gross profit / gross loss)")
-    max_drawdown_pct: float = Field(default=0, description="Maximum drawdown percentage")
-    alerts_processed: int = Field(default=0, description="Number of alerts processed")
-    alerts_by_source: dict[str, int] = Field(default={}, description="Alert counts by source type")
-    alerts_skipped: int = Field(default=0, description="Number of alerts skipped")
-    daily_results: list[BacktestDailyResult] = Field(
-        default=[], description="Results broken down by day"
-    )
-    exit_breakdown: dict[str, int] = Field(
-        default_factory=dict, description="Aggregate exit type breakdown"
-    )
-    breakeven_count: int = Field(default=0, description="Total trades that triggered breakeven")
+    Returns minimal info - frontend fetches stats from /trades/stats.
+    The backtester merely orchestrates event replay; stats come from the
+    single source of truth (/trades/stats endpoint).
+    """
+
     run_id: Optional[str] = Field(default=None, description="ID of saved run")
+    date_range_start: Optional[str] = Field(default=None, description="Start date (YYYY-MM-DD)")
+    date_range_end: Optional[str] = Field(default=None, description="End date (YYYY-MM-DD)")
+    status: str = Field(default="completed", description="Run status: completed, failed, cancelled")
+    duration_ms: Optional[int] = Field(
+        default=None, description="Time taken to run in milliseconds"
+    )
     error: Optional[str] = Field(default=None, description="Error message if backtest failed")
     data_availability: Optional[DataAvailabilityInfo] = Field(
         default=None, description="Data availability check result (if check was run)"

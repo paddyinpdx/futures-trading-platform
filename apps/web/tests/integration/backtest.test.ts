@@ -91,13 +91,9 @@ describe('Backtester API', () => {
       expect(response.ok).toBe(true)
 
       const data = await response.json()
-      // Should have backtest result structure
-      expect(data).toHaveProperty('alerts_processed')
-      expect(data).toHaveProperty('total_trades')
-      expect(data).toHaveProperty('wins')
-      expect(data).toHaveProperty('losses')
-      expect(data).toHaveProperty('win_rate')
-      expect(data).toHaveProperty('total_pnl_dollars')
+      // Minimal response - stats come from /trades/stats endpoint
+      expect(data).toHaveProperty('status')
+      expect(['completed', 'failed', 'cancelled']).toContain(data.status)
     })
 
     it('should run date range backtest (start != end)', async () => {
@@ -117,9 +113,10 @@ describe('Backtester API', () => {
       expect(response.ok).toBe(true)
 
       const data = await response.json()
-      // Should have daily_results for multi-day backtests
-      expect(data).toHaveProperty('daily_results')
-      expect(Array.isArray(data.daily_results)).toBe(true)
+      // Minimal response with date range info - stats come from /trades/stats
+      expect(data).toHaveProperty('status')
+      expect(data).toHaveProperty('date_range_start')
+      expect(data).toHaveProperty('date_range_end')
     })
 
     it('should run backtest with BACKTEST profile', async () => {
@@ -136,11 +133,11 @@ describe('Backtester API', () => {
       expect(response.ok).toBe(true)
 
       const data = await response.json()
-      expect(data).toHaveProperty('alerts_processed')
-      expect(data).toHaveProperty('total_trades')
+      // Minimal response - stats come from /trades/stats endpoint
+      expect(data).toHaveProperty('status')
     })
 
-    it('should include core metrics in results', async () => {
+    it('should return minimal response with status', async () => {
       const requestBody = {
         date: '2026-01-09',
         profile_name: 'DEFAULT',
@@ -154,12 +151,12 @@ describe('Backtester API', () => {
       expect(response.ok).toBe(true)
 
       const data = await response.json()
-      // Check core metrics are present
-      expect(data).toHaveProperty('total_trades')
-      expect(data).toHaveProperty('wins')
-      expect(data).toHaveProperty('losses')
-      expect(data).toHaveProperty('total_pnl_dollars')
-      expect(data).toHaveProperty('alerts_processed')
+      // Minimal response - stats fetched via /trades/stats endpoint
+      expect(data).toHaveProperty('status')
+      // Should NOT have inline stats
+      expect(data).not.toHaveProperty('total_trades')
+      expect(data).not.toHaveProperty('wins')
+      expect(data).not.toHaveProperty('alerts_processed')
     })
 
     it('should use DEFAULT profile when profile_name not provided', async () => {

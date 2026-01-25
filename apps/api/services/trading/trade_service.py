@@ -1706,3 +1706,210 @@ class TradeService:
 
     # Callers use check_live_trades, TradeService uses check_live_orders
     check_live_trades = check_live_orders
+
+    # =========================================================================
+    # PUBLIC API - Positions Snapshot (merged from PositionsService)
+    # =========================================================================
+
+    async def get_open_trades_filtered(self) -> list[dict]:
+        """
+        Get open trades with backtest run filtering applied.
+
+        This is the SINGLE SOURCE OF TRUTH for which open trades to display:
+        - If a backtest run exists for today, show trades from that run
+          PLUS any non-backtest open trades opened AFTER the run completed
+          (allows live trading during the day after running a backtest)
+        - Otherwise, show only non-backtest open trades (live/sim)
+
+        Returns:
+            List of open trade dicts
+        """
+        today_start = datetime.now(self.tz).replace(hour=0, minute=0, second=0, microsecond=0)
+        today_date = today_start.date()
+
+        latest_run = await self.repos.backtest_runs.get_latest_for_date(today_date)
+
+        if latest_run:
+            # Get backtest trades
+            backtest_trades = await self.trade_repo.get_open_trades_by_run_id(
+                latest_run["id"], today_start=today_start
+            )
+            # Also get any non-backtest trades opened after the backtest completed
+            live_trades_after = await self.trade_repo.get_open_trades_non_backtest_after(
+                latest_run["completed_at"], today_start
+            )
+            return backtest_trades + live_trades_after
+        else:
+            return await self.trade_repo.get_open_trades_non_backtest(today_start=today_start)
+
+    async def get_positions_snapshot(
+        self,
+        open_trades: list[dict] = None,
+    ) -> dict:
+        """
+        Get complete positions snapshot for dashboard.
+
+        Args:
+            open_trades: Optional list of open trade dicts. If not provided,
+                         fetches using get_open_trades_filtered() which applies
+                         backtest run filtering.
+
+        Returns:
+            Dict with open_positions, closed_positions, pending_orders, summary
+        """
+        from utils.transformers import (
+            transform_closed_position,
+            transform_target_fields,
+        )
+
+        try:
+            today_start = datetime.now(self.tz).replace(hour=0, minute=0, second=0, microsecond=0)
+            today_date = today_start.date()
+
+            # Fetch open trades if not provided (uses backtest filtering)
+            if open_trades is None:
+                open_trades = await self.get_open_trades_filtered()
+
+            # Calculate open positions with live P&L
+            open_positions = await self._calculate_open_positions(open_trades)
+
+            # Fetch pending orders
+            pending_orders_raw = await self.trade_repo.get_pending_trades(today_start)
+            pending_orders = []
+            for order in pending_orders_raw:
+                pending_orders.append(
+                    {
+                        "id": str(order["id"]),
+                        "opened_at": order["opened_at"].isoformat(),
+                        "ticker": order.get("ticker", "MES1"),
+                        "direction": order.get("direction", "bullish"),
+                        "limit_price": float(order["limit_price"])
+                        if order.get("limit_price")
+                        else 0,
+                        "entry_price_mode": order.get("entry_price_mode", "limit_price"),
+                        "trading_account": order["trading_account"],
+                        "target_mode": order.get("target_mode"),
+                        **transform_target_fields(dict(order)),
+                        "raw_score": int(order.get("raw_score"))
+                        if order.get("raw_score") is not None
+                        else None,
+                        "qualified_score": int(order.get("qualified_score"))
+                        if order.get("qualified_score") is not None
+                        else None,
+                        "is_live": order.get("live", False),
+                        "approval_required": order.get("approval_required", False),
+                    }
+                )
+
+            # Fetch closed trades (respects backtest run filtering)
+            latest_run = await self.repos.backtest_runs.get_latest_for_date(today_date)
+            if latest_run:
+                day_end = today_start + timedelta(days=1)
+                closed_trades_raw = await self.trade_repo.get_closed_trades_by_run_id(
+                    latest_run["id"], day_start=today_start, day_end=day_end
+                )
+            else:
+                closed_trades_raw = await self.trade_repo.get_closed_trades_today(today_start)
+
+            closed_positions = [
+                transform_closed_position(dict(trade)) for trade in closed_trades_raw
+            ]
+            closed_pnl_total = sum(float(trade["pnl_dollars"] or 0) for trade in closed_trades_raw)
+
+            # Calculate summary
+            open_pnl_total = sum(pos["pnl_dollars"] for pos in open_positions)
+            breakeven_count = sum(1 for pos in open_positions if pos.get("breakeven_triggered"))
+            summary = {
+                "open_count": len(open_positions),
+                "closed_count": len(closed_positions),
+                "pending_count": len(pending_orders),
+                "breakeven_count": breakeven_count,
+                "total_pnl_dollars": round(open_pnl_total + closed_pnl_total, 2),
+            }
+
+            return {
+                "open_positions": open_positions,
+                "closed_positions": closed_positions,
+                "pending_orders": pending_orders,
+                "summary": summary,
+            }
+
+        except Exception as e:
+            log_error(f"Failed to get positions snapshot: {e}")
+            raise
+
+    async def _calculate_open_positions(self, trades: list[dict]) -> list[dict]:
+        """Calculate open positions with live P&L from current prices."""
+        from utils.transformers import format_tags, safe_jsonb, transform_target_fields
+
+        open_positions = []
+
+        for trade in trades:
+            instrument_type = trade.get("instrument_type", "future")
+            contract_multiplier = trade.get("contract_multiplier", 1)
+            quantity = trade.get("quantity", 1)
+
+            # Get prices
+            entry_price = float(trade["entry_price"])
+            ticker = trade.get("ticker", "MES1")
+
+            # Get current price from provider, fallback to entry price
+            current_price = entry_price
+            if self.price_provider:
+                current_price = await self.price_provider.get_price(ticker) or entry_price
+
+            # P&L calculation
+            price_diff = current_price - entry_price
+            if trade.get("direction") in ("bearish", "short"):
+                price_diff = -price_diff  # Reverse for shorts
+
+            pnl_pct = (price_diff / entry_price) * 100 if entry_price else 0
+            pnl_dollars = price_diff * contract_multiplier * quantity
+
+            # Peak/drawdown tracking
+            peak_pnl_pct = float(trade.get("peak_pnl_pct", 0) or 0)
+            max_drawdown_pct = float(trade.get("max_drawdown_pct", 0) or 0)
+
+            if pnl_pct > peak_pnl_pct:
+                peak_pnl_pct = pnl_pct
+
+            peak_pnl_dollars = (peak_pnl_pct / 100) * entry_price * contract_multiplier
+            max_drawdown_dollars = (max_drawdown_pct / 100) * entry_price * contract_multiplier
+
+            open_positions.append(
+                {
+                    "id": str(trade["id"]),
+                    "opened_at": trade["opened_at"].isoformat(),
+                    "ticker": ticker,
+                    "trading_account": trade["trading_account"],
+                    "direction": trade.get("direction", "bullish"),
+                    "entry_price": entry_price,
+                    "current_price": current_price,
+                    "pnl_pct": round(pnl_pct, 2),
+                    "pnl_dollars": round(pnl_dollars, 2),
+                    "peak_pnl_pct": round(peak_pnl_pct, 2),
+                    "peak_pnl_dollars": round(peak_pnl_dollars, 2),
+                    "max_drawdown_pct": round(max_drawdown_pct, 2),
+                    "max_drawdown_dollars": round(max_drawdown_dollars, 2),
+                    "breakeven_triggered": trade.get("breakeven_triggered", False),
+                    "management_mode": trade.get("management_mode"),
+                    "is_live": trade.get("live", False),
+                    "tags": format_tags(trade.get("tags")),
+                    "manual": trade.get("manual", False),
+                    "raw_confidence": int(trade.get("raw_score"))
+                    if trade.get("raw_score") is not None
+                    else None,
+                    "qualified_confidence": int(trade.get("qualified_score"))
+                    if trade.get("qualified_score") is not None
+                    else None,
+                    "qualification_details": safe_jsonb(trade.get("qualification_details")),
+                    "alert_source": trade.get("alert_source"),
+                    "price_source": trade.get("price_source", "live"),
+                    "instrument_type": instrument_type,
+                    "contract_multiplier": contract_multiplier,
+                    "quantity": quantity,
+                    **transform_target_fields(dict(trade)),
+                }
+            )
+
+        return open_positions

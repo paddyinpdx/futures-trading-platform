@@ -4,6 +4,7 @@ Backtest Router
 Handles backtesting operations for historical trading analysis.
 """
 
+import time
 from datetime import date as dt_date
 from uuid import UUID
 
@@ -166,21 +167,32 @@ async def run_backtest(
         backtest_run_id=run_id,
     )
 
+    start_time = time.time()
+
     try:
         result = await backtesting.run_backtest(backtest_config, db, engine, config)
+        duration_ms = int((time.time() - start_time) * 1000)
 
         # Update run record status
         if "error" not in result:
             await repos.backtest_runs.complete(run_id)
-            result["run_id"] = str(run_id)
+            status = result.get("status", "completed")
         else:
             await repos.backtest_runs.fail(run_id, result["error"])
+            status = "failed"
 
-        # Include data availability info in response
-        if data_availability_info:
-            result["data_availability"] = data_availability_info.model_dump()
+        # Build minimal response - frontend fetches stats from /trades/stats
+        response = BacktestResultResponse(
+            run_id=str(run_id),
+            date_range_start=str(date_start),
+            date_range_end=str(date_end),
+            status=status,
+            duration_ms=duration_ms,
+            error=result.get("error"),
+            data_availability=data_availability_info,
+        )
 
-        return result
+        return response
 
     except Exception as e:
         await repos.backtest_runs.fail(run_id, str(e))

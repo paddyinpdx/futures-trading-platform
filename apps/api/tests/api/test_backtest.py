@@ -269,12 +269,16 @@ class TestBacktestCheckAvailability:
         assert response.status_code == 400
 
 
-class TestBacktestAlertsBySource:
-    """Tests for backtest alerts_by_source field."""
+class TestBacktestMinimalResponse:
+    """Tests for backtest minimal response format.
+
+    POST /backtest returns minimal info (run_id, dates, status, duration_ms).
+    Stats should be fetched from /trades/stats endpoint.
+    """
 
     @pytest.mark.asyncio
-    async def test_backtest_returns_alerts_by_source(self, client):
-        """POST backtest - returns alerts_by_source breakdown"""
+    async def test_backtest_returns_minimal_response(self, client):
+        """POST backtest - returns minimal response (stats via /trades/stats)"""
         yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
         response = await client.post(
             "backtest",
@@ -284,24 +288,30 @@ class TestBacktestAlertsBySource:
         assert response.status_code == 200
         data = response.json()
 
-        # Should have alerts_by_source field (even if empty)
-        assert "alerts_by_source" in data, "Response missing 'alerts_by_source' field"
-        assert isinstance(data["alerts_by_source"], dict), "alerts_by_source should be a dict"
+        # Should have minimal fields
+        assert "status" in data, "Response missing 'status' field"
+        assert data["status"] in ("completed", "failed", "cancelled"), (
+            f"Invalid status: {data['status']}"
+        )
 
-        # If there are alerts, the values should be positive integers
-        for source, count in data["alerts_by_source"].items():
-            assert isinstance(source, str), f"Source key should be string, got {type(source)}"
-            assert isinstance(count, int), f"Count should be int, got {type(count)}"
-            assert count > 0, f"Count for {source} should be positive"
+        # Should NOT have inline stats (these come from /trades/stats now)
+        assert "alerts_by_source" not in data, (
+            "Response should not have inline 'alerts_by_source' - use /trades/stats"
+        )
+        assert "total_trades" not in data, (
+            "Response should not have inline 'total_trades' - use /trades/stats"
+        )
+        assert "daily_results" not in data, (
+            "Response should not have inline 'daily_results' - use /trades/stats"
+        )
 
 
-class TestBacktestDailyResultsSchema:
-    """Tests for backtest daily_results schema compliance."""
+class TestBacktestDateRangeResponse:
+    """Tests for backtest date range response format."""
 
     @pytest.mark.asyncio
-    async def test_date_range_daily_results_has_required_fields(self, client):
-        """POST backtest with date_range - daily_results has wins, losses, pnl_dollars"""
-        # Use a date range that likely has data in test DB
+    async def test_date_range_returns_minimal_response(self, client):
+        """POST backtest with date_range - returns minimal response"""
         end = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
         start = (datetime.now() - timedelta(days=3)).strftime("%Y-%m-%d")
 
@@ -313,17 +323,14 @@ class TestBacktestDailyResultsSchema:
         assert response.status_code == 200
         data = response.json()
 
-        # If we got daily_results, verify schema
-        if "daily_results" in data and len(data["daily_results"]) > 0:
-            for daily in data["daily_results"]:
-                assert "date" in daily, "daily_results missing 'date'"
-                assert "trades" in daily, "daily_results missing 'trades'"
-                assert "wins" in daily, "daily_results missing 'wins'"
-                assert "losses" in daily, "daily_results missing 'losses'"
-                assert "pnl_dollars" in daily, "daily_results missing 'pnl_dollars'"
-                # Should NOT have old field names
-                assert "pnl" not in daily, "daily_results has deprecated 'pnl' field"
-                assert "win_rate" not in daily, "daily_results has deprecated 'win_rate' field"
+        # Should have date range info
+        assert "date_range_start" in data, "Missing date_range_start"
+        assert "date_range_end" in data, "Missing date_range_end"
+
+        # Should NOT have inline daily stats (use /trades/stats per day)
+        assert "daily_results" not in data, (
+            "Response should not have inline 'daily_results' - use /trades/stats per day"
+        )
 
 
 class TestBacktestProfileTickerResolution:
@@ -824,19 +831,15 @@ class TestBacktestRunTradesLinkage:
 class TestBacktestFieldNameConsistency:
     """Tests for backtest field name consistency across API responses.
 
-    CRITICAL: These tests verify that field names are consistent between:
-    1. Fresh backtest response (POST /backtest)
-    2. Stored run retrieval (GET /backtest/runs/{id})
-    3. Run comparison (POST /backtest/compare)
+    Architecture: POST /backtest returns minimal info (run_id, dates, status).
+    Stats come from /trades/stats endpoint.
 
-    Field naming convention:
-    - total_trades: Number of trades (NOT 'trades')
-    - alerts_processed: Number of alerts processed (NOT 'alerts_found')
+    This class tests stored runs and comparisons which may have historical data.
     """
 
     @pytest.mark.asyncio
-    async def test_backtest_response_uses_canonical_field_names(self, client):
-        """POST /backtest - response uses total_trades and alerts_processed"""
+    async def test_backtest_response_is_minimal(self, client):
+        """POST /backtest - response is minimal, stats via /trades/stats"""
         yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
         response = await client.post(
             "backtest",
@@ -846,20 +849,15 @@ class TestBacktestFieldNameConsistency:
         assert response.status_code == 200
         data = response.json()
 
-        # CRITICAL: Must use canonical field names
-        assert "total_trades" in data, (
-            "Response missing 'total_trades' field - should NOT use 'trades'"
-        )
-        assert "alerts_processed" in data, (
-            "Response missing 'alerts_processed' field - should NOT use 'alerts_found'"
-        )
+        # Response should be minimal - no inline stats
+        assert "status" in data, "Response missing 'status'"
 
-        # Should NOT have old field names
-        assert "trades" not in data or isinstance(data.get("trades"), list), (
-            "Response has deprecated 'trades' as int - should use 'total_trades'"
+        # Stats should NOT be inline (use /trades/stats instead)
+        assert "total_trades" not in data, (
+            "Response should not have inline 'total_trades' - use /trades/stats"
         )
-        assert "alerts_found" not in data, (
-            "Response has deprecated 'alerts_found' - should use 'alerts_processed'"
+        assert "alerts_processed" not in data, (
+            "Response should not have inline 'alerts_processed' - use /trades/stats"
         )
 
     @pytest.mark.asyncio

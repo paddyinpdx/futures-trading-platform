@@ -84,7 +84,6 @@ See: plans/backtester-event-driven.md for the full design.
 """
 
 import re
-from collections import defaultdict
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING
 
@@ -100,8 +99,6 @@ from services.alerts import AlertService
 from services.data_availability import get_backtest_trade_alerts
 from utils.instruments import get_futures_multiplier, get_instrument_type
 from utils.logger import log_debug, log_info, log_warning
-from utils.stats import compute_exit_breakdown
-from utils.transformers import serialize_for_json
 
 # Constants for backtest
 BACKTEST_ACCOUNT = "Backtest"
@@ -218,14 +215,6 @@ def deep_merge(base: dict, override: dict) -> dict:
     return result
 
 
-# compute_exit_breakdown moved to utils.trade_stats.compute_exit_breakdown
-
-
-def _count_breakeven_triggered(trades: list[dict]) -> int:
-    """Count trades that triggered breakeven."""
-    return sum(1 for t in trades if t.get("breakeven_triggered", False))
-
-
 def get_market_holidays(year: int) -> set:
     """
     Get US stock market holidays for a given year.
@@ -338,7 +327,7 @@ async def get_available_dates(db_pool, tz, days: int = 730) -> dict:
     Returns all weekdays (excluding holidays) in the lookback period.
     Data availability is checked separately via preflight endpoint.
     """
-    from datetime import datetime, timedelta
+    from datetime import timedelta
     from zoneinfo import ZoneInfo
 
     # Generate all weekdays in the range (use provided timezone)
@@ -367,142 +356,6 @@ async def get_available_dates(db_pool, tz, days: int = 730) -> dict:
         current -= timedelta(days=1)
 
     return {"available_dates": available}
-
-
-async def run_date_range(
-    dates_to_test: list, params: dict, db_pool, trading_engine, config: dict
-) -> dict:
-    """Run backtests for multiple dates and aggregate results."""
-    all_trades = []
-    all_skipped = []
-    daily_results = []
-    aggregated_alerts_by_source: dict[str, int] = {}
-
-    for test_date in dates_to_test:
-        single_date_params = {**params, "date": test_date.isoformat()}
-        single_date_params.pop("date_range", None)
-
-        result = await run_single_day(single_date_params, db_pool, trading_engine, config)
-
-        if "error" in result:
-            continue
-
-        if "total_pnl_dollars" not in result or "total_trades" not in result:
-            continue
-
-        all_trades.extend(result.get("trades_detail", []))
-        all_skipped.extend(result.get("skipped_alerts", []))
-
-        # Aggregate alerts_by_source from each day
-        for source, count in result.get("alerts_by_source", {}).items():
-            aggregated_alerts_by_source[source] = aggregated_alerts_by_source.get(source, 0) + count
-
-        daily_results.append(
-            {
-                "date": test_date.isoformat(),
-                "trades": result["total_trades"],
-                "wins": result.get("wins", 0),
-                "losses": result.get("losses", 0),
-                "pnl_dollars": result["total_pnl_dollars"],
-                "points": result.get("total_points", 0),
-                "alerts_processed": result.get("alerts_processed", 0),
-                "win_rate": result.get("win_rate", 0),
-                "tag_analysis": result.get("tag_analysis", {}),
-                "exit_breakdown": result.get("exit_breakdown", {}),
-                "breakeven_count": result.get("breakeven_count", 0),
-            }
-        )
-
-    if not all_trades:
-        return {"error": "No trades found in date range"}
-
-    wins = [t for t in all_trades if t["pnl_pct"] > 0]
-    losses = [t for t in all_trades if t["pnl_pct"] < 0]
-    total_pnl = sum(t["pnl_dollars"] for t in all_trades)
-    profit_factor = (
-        (sum(t["pnl_dollars"] for t in wins) / abs(sum(t["pnl_dollars"] for t in losses)))
-        if losses
-        else 0
-    )
-
-    time_analysis = defaultdict(lambda: {"count": 0, "wins": 0, "total_pnl": 0})
-
-    for trade in all_trades:
-        entry_time = datetime.fromisoformat(trade["opened_at"])
-        hour = entry_time.strftime("%H:00")
-
-        time_analysis[hour]["count"] += 1
-        if trade["pnl_pct"] > 0:
-            time_analysis[hour]["wins"] += 1
-        time_analysis[hour]["total_pnl"] += trade["pnl_dollars"]
-
-    time_of_day_analysis = {}
-    for hour, stats in time_analysis.items():
-        time_of_day_analysis[hour] = {
-            "count": stats["count"],
-            "wins": stats["wins"],
-            "win_rate": round(100 * stats["wins"] / stats["count"]) if stats["count"] > 0 else 0,
-            "total_pnl": round(stats["total_pnl"]),
-            "avg_pnl": round(stats["total_pnl"] / stats["count"]) if stats["count"] > 0 else 0,
-        }
-
-    tag_stats = {}
-    for trade in all_trades:
-        # Tags stored as comma-separated string in DB
-        tags_str = trade.get("tags") or ""
-        tags_list = [t for t in tags_str.split(",") if t]
-        for tag in tags_list:
-            if tag not in tag_stats:
-                tag_stats[tag] = {"count": 0, "wins": 0, "total_pnl": 0}
-            tag_stats[tag]["count"] += 1
-            if trade["pnl_pct"] > 0:
-                tag_stats[tag]["wins"] += 1
-            tag_stats[tag]["total_pnl"] += trade["pnl_dollars"]
-
-    # Calculate total points (direction-aware)
-    def calc_points(t: dict) -> float:
-        entry = t.get("entry_price", 0) or 0
-        exit_price = t.get("exit_price", 0) or 0
-        diff = exit_price - entry
-        return -diff if t.get("direction") in ("short", "bearish") else diff
-
-    total_points = sum(calc_points(t) for t in all_trades)
-
-    # Exit breakdown (aggregate)
-    aggregate_exit_breakdown = compute_exit_breakdown(all_trades)
-    aggregate_breakeven_count = _count_breakeven_triggered(all_trades)
-
-    return {
-        "date_range": {
-            "start": dates_to_test[0].isoformat(),
-            "end": dates_to_test[-1].isoformat(),
-            "days": len(dates_to_test),
-        },
-        "params": params,
-        "alerts_processed": len(all_trades) + len(all_skipped),
-        "alerts_by_source": aggregated_alerts_by_source,
-        "alerts_skipped": len(all_skipped),
-        "total_trades": len(all_trades),
-        "wins": len(wins),
-        "losses": len(losses),
-        # Win rate excludes breakeven trades (only wins vs losses)
-        "win_rate": round(100 * len(wins) / (len(wins) + len(losses))) if (wins or losses) else 0,
-        "total_pnl_dollars": round(total_pnl),
-        "total_points": round(total_points, 1),
-        "avg_win_dollars": round(sum(t["pnl_dollars"] for t in wins) / len(wins)) if wins else 0,
-        "avg_loss_dollars": round(sum(t["pnl_dollars"] for t in losses) / len(losses))
-        if losses
-        else 0,
-        "profit_factor": round(profit_factor, 2),
-        "max_drawdown_pct": min((t.get("max_drawdown_pct", 0) for t in all_trades), default=0),
-        "tag_analysis": tag_stats,
-        "time_of_day_analysis": time_of_day_analysis,
-        "daily_results": daily_results,
-        "exit_breakdown": aggregate_exit_breakdown,
-        "breakeven_count": aggregate_breakeven_count,
-        "trades_detail": all_trades[:100],
-        "skipped_alerts": all_skipped[:50],
-    }
 
 
 async def run_backtest(
@@ -535,26 +388,38 @@ async def run_backtest(
 async def _run_backtest_impl(
     run_config: "BacktestRunConfig", db_pool, trading_engine, config: dict
 ) -> dict:
-    """Internal implementation of run_backtest."""
+    """Internal implementation of run_backtest.
 
-    # Handle date range vs single day
-    if run_config.date_start != run_config.date_end:
-        # Multi-day backtest
-        dates_to_test = []
-        current = run_config.date_start
-        while current <= run_config.date_end:
-            dates_to_test.append(current)
-            current += timedelta(days=1)
+    Handles both single-day and multi-day backtests uniformly.
+    A single-day backtest is just a date range where start == end.
+    """
+    # Build list of dates to test (works for both single and multi-day)
+    dates_to_test = []
+    current = run_config.date_start
+    while current <= run_config.date_end:
+        dates_to_test.append(current)
+        current += timedelta(days=1)
 
-        # Convert to legacy params format for run_date_range
-        # TODO: Refactor run_date_range to use BacktestRunConfig directly
-        params = _config_to_params(run_config)
-        return await run_date_range(dates_to_test, params, db_pool, trading_engine, config)
-
-    # Single day backtest - convert config to params for now
+    # Convert to legacy params format
     # TODO: Refactor _run_single_day_impl to use BacktestRunConfig directly
     params = _config_to_params(run_config)
-    return await _run_single_day_impl(params, db_pool, trading_engine, config)
+
+    # Run each date
+    dates_processed = []
+    for test_date in dates_to_test:
+        single_date_params = {**params, "date": test_date.isoformat()}
+        single_date_params.pop("date_range", None)
+
+        result = await _run_single_day_impl(single_date_params, db_pool, trading_engine, config)
+
+        if "error" not in result:
+            dates_processed.append(test_date.isoformat())
+
+    if not dates_processed:
+        return {"error": "No dates successfully processed"}
+
+    # Return minimal info - all stats come from /trades/stats endpoint
+    return {"status": "completed"}
 
 
 def _config_to_params(run_config: "BacktestRunConfig") -> dict:
@@ -585,52 +450,11 @@ def _config_to_params(run_config: "BacktestRunConfig") -> dict:
     if run_config.backtest_run_id:
         params["backtest_run_id"] = str(run_config.backtest_run_id)
 
-    # For multi-day, also include date_range
-    if run_config.date_start != run_config.date_end:
-        params["date_range"] = {
-            "start": run_config.date_start.isoformat(),
-            "end": run_config.date_end.isoformat(),
-        }
-
     return params
 
 
-async def run_single_day(params: dict, db_pool, trading_engine, config: dict) -> dict:
-    """
-    DEPRECATED: Use run_backtest() with BacktestRunConfig instead.
-
-    Backtest a single day with alternate trading/trade_alert_qualification parameters.
-    """
-    # Track active backtest to suppress TTS announcements
-    _increment_backtest_count()
-    try:
-        return await _run_single_day_impl(params, db_pool, trading_engine, config)
-    finally:
-        _decrement_backtest_count()
-
-
 async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: dict) -> dict:
-    """Internal implementation of run_single_day."""
-    # Check if date range or single date
-    date_range_param = params.get("date_range")
-    if date_range_param:
-        start_str = date_range_param.get("start")
-        end_str = date_range_param.get("end")
-
-        try:
-            start_date = date.fromisoformat(start_str)
-            end_date = date.fromisoformat(end_str)
-        except (ValueError, AttributeError):
-            return {"error": "Invalid date range format"}
-
-        dates_to_test = []
-        current = start_date
-        while current <= end_date:
-            dates_to_test.append(current)
-            current += timedelta(days=1)
-
-        return await run_date_range(dates_to_test, params, db_pool, trading_engine, config)
-
+    """Run backtest for a single day."""
     date_str = params.get("date", date.today().isoformat())
     try:
         backtest_date = date.fromisoformat(date_str)
@@ -645,7 +469,6 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
     # Build trading config from params or config (no more modes)
     profit_target = params.get("profit_target_pct", config.get("profit_target_pct", 50))
     stop_loss = params.get("stop_loss_pct", config.get("stop_loss_pct", 30))
-    max_open = params.get("max_open_trades", config.get("max_open_trades", 10))
 
     if "profit_target_pct" not in qualifier_override:
         qualifier_config["profit_target_pct"] = profit_target if profit_target is not None else 500
@@ -655,18 +478,6 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
     log_info(
         f"Backtest profit_target={qualifier_config.get('profit_target_pct')}%, stop_loss={qualifier_config.get('stop_loss_pct')}%"
     )
-
-    be_config_base = config.get("breakeven", {})
-    be_config = params.get("breakeven", be_config_base)
-    be_enabled = be_config.get("enabled", False)
-
-    trail_config_base = config.get("trailing", {})
-    trail_config = params.get("trailing", trail_config_base)
-
-    ema_exit_config = config.get("exit_on_loss_of_ema", {})
-
-    # EOD risk close config is now handled by TradeMonitoringService
-    # These variables are no longer needed in the backtester
 
     tz = trading_engine.tz
 
@@ -744,9 +555,7 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
     # are preserved for historical comparison.
     # =======================================================================
 
-    # Simulation state (trades are now in DB, not in-memory)
-    trade_log = []
-    skipped_alerts = []  # Will be populated from DB at end
+    # Simulation state
 
     # =======================================================================
     # CREATE INTERLEAVED TIMELINE
@@ -862,7 +671,6 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
             processed_alert_ids.add(trade_alert_id)
 
         alert_time = ts_tz
-        direction = trade_alert["direction"]
 
         if current_time >= trading_engine.market_close:
             continue
@@ -879,13 +687,7 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
             backtest_run_id=backtest_run_id,
         )
 
-        if published:
-            raw_confidence = trade_alert.get("confidence") or 50
-            trade_log.append(
-                f"{alert_time.strftime('%H:%M')} ALERT {direction.upper()} "
-                f"(conf: {raw_confidence}, source: {trade_alert.get('source', 'unknown')})"
-            )
-        else:
+        if not published:
             log_warning(f"Failed to publish alert {trade_alert_id}")
 
         # OPTIMIZATION: Update open trade count after alert processing
@@ -910,10 +712,8 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
     if cancelled:
         clear_cancelled(backtest_run_id)
         return {
+            "status": "cancelled",
             "date": date_str,
-            "cancelled": True,
-            "message": "Backtest cancelled by user",
-            "trade_log": trade_log,
         }
 
     # Clean up cancellation tracking
@@ -921,120 +721,13 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
         clear_cancelled(backtest_run_id)
 
     # =======================================================================
-    # CALCULATE STATS FROM DATABASE
-    # Trades are now created and closed via TradeManager, query DB for results
-    # Filter by day_start/day_end to get only trades for this specific date
-    # (prevents cumulative counting in multi-day backtests via run_date_range)
+    # RETURN MINIMAL INFO
+    # The backtester only orchestrates event replay.
+    # All stats come from /trades/stats endpoint (single source of truth).
     # =======================================================================
-    day_start = tz.localize(datetime.combine(backtest_date, datetime.min.time()))
-    day_end = day_start + timedelta(days=1)
-    closed_trades_raw = await trading_engine.get_closed_trades_for_run(
-        UUID(backtest_run_id), day_start=day_start, day_end=day_end
-    )
-    # Serialize for JSON (converts Decimal to float, UUID to str, datetime to isoformat)
-    closed_trades = serialize_for_json(closed_trades_raw)
-
-    if not closed_trades:
-        # Count alerts by source even when no trades
-        alerts_by_source: dict[str, int] = {}
-        for ta in trade_alerts:
-            source = ta.get("source", "unknown")
-            alerts_by_source[source] = alerts_by_source.get(source, 0) + 1
-
-        return {
-            "date": date_str,
-            "params": params,
-            "alerts_processed": len(trade_alerts),
-            "alerts_by_source": alerts_by_source,
-            "alerts_skipped": len(skipped_alerts),
-            "total_trades": 0,
-            "message": "No trades generated",
-            "skipped_alerts": skipped_alerts[:20],
-            "trade_log": trade_log,
-        }
-
-    # Categorize: wins (pnl > 0), losses (pnl < 0)
-    # Breakeven trades (pnl = 0) are excluded from win/loss calculation
-    wins = [t for t in closed_trades if t["pnl_pct"] > 0]
-    losses = [t for t in closed_trades if t["pnl_pct"] < 0]
-    total_pnl = sum(t["pnl_dollars"] for t in closed_trades)
-
-    gross_wins = sum(t["pnl_pct"] for t in wins) if wins else 0
-    gross_losses = abs(sum(t["pnl_pct"] for t in losses)) if losses else 0
-
-    if gross_losses > 0:
-        profit_factor = round(gross_wins / gross_losses, 2)
-    else:
-        profit_factor = 999.99
-
-    max_drawdown = min(t.get("max_drawdown_pct", 0) for t in closed_trades)
-
-    tag_stats = {}
-    for trade in closed_trades:
-        # Tags stored as comma-separated string in DB
-        tags_str = trade.get("tags") or ""
-        tags_list = [t for t in tags_str.split(",") if t]
-        for tag in tags_list:
-            if tag not in tag_stats:
-                tag_stats[tag] = {"count": 0, "wins": 0, "total_pnl": 0}
-            tag_stats[tag]["count"] += 1
-            if trade["pnl_pct"] > 0:
-                tag_stats[tag]["wins"] += 1
-            tag_stats[tag]["total_pnl"] += trade["pnl_dollars"]
-
-    # Count alerts by source
-    alerts_by_source: dict[str, int] = {}
-    for ta in trade_alerts:
-        source = ta.get("source", "unknown")
-        alerts_by_source[source] = alerts_by_source.get(source, 0) + 1
-
-    # Calculate total points (direction-aware)
-    def calc_points(t: dict) -> float:
-        entry = t.get("entry_price", 0) or 0
-        exit = t.get("exit_price", 0) or 0
-        diff = exit - entry
-        return -diff if t.get("direction") in ("short", "bearish") else diff
-
-    total_points = sum(calc_points(t) for t in closed_trades)
-
-    # Exit breakdown and breakeven count
-    exit_breakdown = compute_exit_breakdown(closed_trades)
-    breakeven_count = _count_breakeven_triggered(closed_trades)
-
     return {
+        "status": "completed",
         "date": date_str,
-        "params": {
-            "trade_alert_qualification": qualifier_config,
-            "profit_target_pct": profit_target,
-            "stop_loss_pct": stop_loss,
-            "max_open_trades": max_open,
-            "breakeven": be_config if be_enabled else None,
-            "trailing": trail_config if trail_config.get("enabled") else None,
-            "exit_on_loss_of_ema": ema_exit_config if ema_exit_config else None,
-            "eod_risk_close": params.get("eod_risk_close", config.get("eod_risk_close", {})),
-        },
-        "alerts_processed": len(trade_alerts),
-        "alerts_by_source": alerts_by_source,
-        "alerts_skipped": len(skipped_alerts),
-        "total_trades": len(closed_trades),
-        "wins": len(wins),
-        "losses": len(losses),
-        # Win rate excludes breakeven trades (only wins vs losses)
-        "win_rate": round(100 * len(wins) / (len(wins) + len(losses))) if (wins or losses) else 0,
-        "total_pnl_dollars": round(total_pnl),
-        "total_points": round(total_points, 1),
-        "avg_win_dollars": round(sum(t["pnl_dollars"] for t in wins) / len(wins)) if wins else 0,
-        "avg_loss_dollars": round(sum(t["pnl_dollars"] for t in losses) / len(losses))
-        if losses
-        else 0,
-        "profit_factor": profit_factor,
-        "max_drawdown_pct": round(max_drawdown),
-        "tag_analysis": tag_stats,
-        "exit_breakdown": exit_breakdown,
-        "breakeven_count": breakeven_count,
-        "trade_log": trade_log,
-        "trades_detail": closed_trades,
-        "skipped_alerts": skipped_alerts[:20],
     }
 
 
