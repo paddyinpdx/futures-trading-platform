@@ -9,15 +9,7 @@ import { api } from '@/api/client'
 import { X, Send, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { UploadModal } from '@/components/common/UploadModal'
-
-// Format date for view title
-function formatDateForTitle(dateStr: string): string {
-  const today = new Date()
-  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
-  if (dateStr === todayStr) return 'Today'
-  const date = new Date(dateStr + 'T12:00:00')
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-}
+import { formatDateForTitle } from '@/lib/utils'
 
 export function Alerts() {
   const { alerts, loading, fetchAlerts } = useAlertsStore()

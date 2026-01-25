@@ -3,20 +3,11 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { api } from '@/api/client'
 import type { Level } from '@/api/types'
-import { cn } from '@/lib/utils'
+import { cn, formatDateForTitle } from '@/lib/utils'
 import { useLevelsFiltersStore } from '@/stores/useLevelsFiltersStore'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { X, Upload } from 'lucide-react'
 import { UploadModal } from '@/components/common/UploadModal'
-
-// Format date for view title
-function formatDateForTitle(dateStr: string): string {
-  const today = new Date()
-  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
-  if (dateStr === todayStr) return 'Today'
-  const date = new Date(dateStr + 'T12:00:00')
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-}
 
 // Static vs Dynamic source classification
 const STATIC_SOURCES = ['KDL', 'MPL']

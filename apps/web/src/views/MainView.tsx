@@ -8,6 +8,7 @@ import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useAlertsStore } from '@/stores/useAlertsStore'
 import { useErrorStore } from '@/stores/useErrorStore'
 import { api } from '@/api/client'
+import { formatDateForTitle } from '@/lib/utils'
 import { Dashboard } from './Dashboard'
 import { Alerts } from './Alerts'
 import { Levels } from './Levels'
@@ -18,19 +19,6 @@ import { Backtest } from './Backtest'
 import { TradingProfiles } from './TradingProfiles'
 import { Errors } from './Errors'
 import { ManualTradeDialog } from '@/components/trading/ManualTradeDialog'
-
-// Format date for tab titles
-function formatDateForTitle(dateStr: string): string {
-  const today = new Date()
-  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
-
-  if (dateStr === todayStr) {
-    return 'Today'
-  }
-
-  const date = new Date(dateStr + 'T12:00:00') // Add time to avoid timezone issues
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-}
 
 export function MainView() {
   const { activeTab, setActiveTab, activeProfileName, hasRestrictions, setActiveProfile, globalDate, isHistoricalMode, fetchMarketStatus, isMarketOpen } = useSystemStore()
