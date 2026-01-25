@@ -1885,6 +1885,7 @@ class TradeService:
                     "direction": trade.get("direction", "bullish"),
                     "entry_price": entry_price,
                     "current_price": current_price,
+                    "points": round(price_diff, 2),
                     "pnl_pct": round(pnl_pct, 2),
                     "pnl_dollars": round(pnl_dollars, 2),
                     "peak_pnl_pct": round(peak_pnl_pct, 2),

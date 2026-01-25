@@ -236,13 +236,37 @@ def transform_target_fields(trade: dict) -> dict:
     }
 
 
+def calculate_points(entry_price: float, compare_price: float, direction: str) -> float:
+    """Calculate points change for a position.
+
+    Args:
+        entry_price: Entry price of the trade
+        compare_price: Current price (open) or exit price (closed)
+        direction: 'long', 'short', 'bullish', or 'bearish'
+
+    Returns:
+        Points change (positive = profit, negative = loss)
+    """
+    points = compare_price - entry_price
+    if direction in ("short", "bearish"):
+        points = -points
+    return round(points, 2)
+
+
 def transform_pnl_from_trade(trade: dict) -> dict:
     """Transform P&L fields from stored trade values (for closed trades).
 
     Uses 2 decimal places for pnl_pct to accurately represent small percentage
     changes for futures trades (e.g., 0.08% on a 5-point move).
     """
+    # Calculate points from entry/exit prices
+    entry_price = float(trade.get("entry_price") or 0)
+    exit_price = float(trade.get("exit_price") or entry_price)
+    direction = trade.get("direction", "long")
+    points = calculate_points(entry_price, exit_price, direction)
+
     return {
+        "points": points,
         "pnl_pct": safe_round(trade.get("pnl_pct"), 2) or 0,
         "pnl_dollars": safe_round(trade.get("pnl_dollars"), 2) or 0,
         "peak_pnl_pct": safe_round(trade.get("peak_pnl_pct"), 2) or 0,

@@ -678,6 +678,9 @@ class OpenPosition(BaseModel):
     price_updated_at: Optional[str] = Field(default=None, description="When price was last updated")
 
     # P&L
+    points: Optional[float] = Field(
+        default=None, description="Points change from entry (direction-aware: positive = profit)"
+    )
     pnl_pct: Optional[float] = Field(default=None, description="P&L percentage")
     pnl_dollars: Optional[float] = Field(default=None, description="P&L in dollars")
     peak_pnl_pct: Optional[float] = Field(default=None, description="Peak P&L percentage")
@@ -751,6 +754,9 @@ class ClosedPosition(BaseModel):
     exit_reason: Optional[str] = Field(default=None, description="Reason for exit")
 
     # P&L
+    points: Optional[float] = Field(
+        default=None, description="Points change from entry (direction-aware: positive = profit)"
+    )
     pnl_pct: Optional[float] = Field(default=None, description="P&L percentage")
     pnl_dollars: Optional[float] = Field(default=None, description="P&L in dollars")
     peak_pnl_pct: Optional[float] = Field(

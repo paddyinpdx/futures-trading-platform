@@ -12,6 +12,8 @@ export interface Position {
   entry_price: number
   exit_price?: number
   current_price?: number
+  // Points change from entry (direction-aware: positive = profit)
+  points: number
   pnl_pct: number
   pnl_dollars: number
   peak_pnl_pct: number

@@ -12,16 +12,7 @@ import type { Position } from '@/api/types'
 import { api } from '@/api/client'
 import { FileText } from 'lucide-react'
 
-// Calculate points change for futures (whole dollar change)
-function calculatePoints(entryPrice: number, currentPrice: number, direction: string): number {
-  const points = currentPrice - entryPrice
-  // For SHORT positions, invert the sign (gain when price drops)
-  // Backend may store 'short' or 'bearish' depending on the code path
-  const isShort = direction === 'short' || direction === 'bearish'
-  return isShort ? -points : points
-}
-
-// Format points with sign
+// Format points with sign (points calculated by API)
 function formatPoints(points: number): string {
   const sign = points >= 0 ? '+' : ''
   return `${sign}${points.toFixed(1)} pts`
@@ -174,13 +165,9 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
               )}
             </div>
             <span className="text-sm text-muted-foreground">
-              {/* Show points change for futures */}
+              {/* Show points change for futures (calculated by API) */}
               <span className={position.pnl_dollars >= 0 ? 'text-green-500' : 'text-red-500'}>
-                {formatPoints(calculatePoints(
-                  position.entry_price,
-                  isClosed ? (position.exit_price ?? position.entry_price) : (position.current_price ?? position.entry_price),
-                  direction
-                ))}
+                {formatPoints(position.points)}
               </span>
             </span>
           </div>

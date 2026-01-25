@@ -123,15 +123,8 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     )
   }
 
-  // Calculate points for a position (direction-aware) - used for today's view
-  const calculatePoints = (p: Position) => {
-    if (!p.exit_price || !p.entry_price) return 0
-    const diff = p.exit_price - p.entry_price
-    return p.direction === 'short' ? -diff : diff
-  }
-
-  // Calculate total points for today's closed positions
-  const todayTotalPoints = closedPositions.reduce((sum, p) => sum + calculatePoints(p), 0)
+  // Calculate total points for today's closed positions (points calculated by API)
+  const todayTotalPoints = closedPositions.reduce((sum, p) => sum + (p.points || 0), 0)
 
   // Positions to display
   const displayedClosedPositions = isToday ? closedPositions : historicalPositions
