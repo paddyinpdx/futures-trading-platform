@@ -54,30 +54,6 @@ export function Alerts() {
     return date.toISOString()
   }
 
-  // Validate SPX alerts are within regular trading hours (6:30 AM - 1:00 PM PT)
-  const validateSpxRth = (ticker: string, localDatetime: string): string | null => {
-    if (ticker !== 'SPX' || !localDatetime) {
-      return null // No validation needed
-    }
-
-    // Parse the local datetime (datetime-local gives us YYYY-MM-DDTHH:MM in local time)
-    const date = new Date(localDatetime)
-    const hours = date.getHours()
-    const minutes = date.getMinutes()
-    const totalMinutes = hours * 60 + minutes
-
-    // RTH for SPX: 6:30 AM - 1:00 PM PT (390 - 780 minutes from midnight)
-    const rthOpenMinutes = 6 * 60 + 30  // 6:30 AM = 390 minutes
-    const rthCloseMinutes = 13 * 60     // 1:00 PM = 780 minutes
-
-    if (totalMinutes < rthOpenMinutes || totalMinutes >= rthCloseMinutes) {
-      const timeStr = date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })
-      return `SPX alerts are only valid during regular trading hours (6:30 AM - 1:00 PM PT). Selected time: ${timeStr}`
-    }
-
-    return null
-  }
-
   // Fetch alerts when global date changes
   useEffect(() => {
     // Use globalDate for both start and end to get a single day's alerts
@@ -96,13 +72,6 @@ export function Alerts() {
       return
     }
 
-    // Validate SPX alerts are within regular trading hours
-    const rthError = validateSpxRth(manualTicker, manualTimestamp)
-    if (rthError) {
-      toast.error(rthError)
-      return
-    }
-
     setSubmittingManual(true)
     try {
       await api.submitManualAlert({
@@ -118,8 +87,11 @@ export function Alerts() {
       setManualPrice('')
       setManualTimestamp(getCurrentLocalDatetime())
       fetchAlerts()
-    } catch (error) {
+    } catch (error: any) {
       console.error('Failed to submit manual alert:', error)
+      // Show API error message (e.g., RTH validation failure)
+      const errorMessage = error?.response?.data?.detail || error?.message || 'Failed to submit alert'
+      toast.error(errorMessage)
     } finally {
       setSubmittingManual(false)
     }

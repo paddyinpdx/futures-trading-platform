@@ -8,6 +8,7 @@ import { PriceTargetEditor } from './PriceTargetEditor'
 import { TradeLogsDialog } from './TradeLogsDialog'
 import { PriceAge } from '@/components/common/PriceAge'
 import { formatPrice } from '@/lib/utils'
+import { formatExitReason } from '@/utils/exitReasons'
 import type { Position } from '@/api/types'
 import { api } from '@/api/client'
 import { FileText } from 'lucide-react'
@@ -49,22 +50,6 @@ function formatDuration(startTime: string, endTime?: string): string {
 function formatTime(timestamp: string): string {
   const date = new Date(timestamp)
   return date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })
-}
-
-function formatExitReason(reason: string): string {
-  if (!reason) return 'Manual'
-  // Handle special cases first
-  if (reason.toLowerCase() === 'lost_ema') return 'Lost 5m 8 EMA'
-
-  const acronyms = ['EOD', 'EMA', 'BE', 'PT', 'SL']
-  return reason
-    .split('_')
-    .map(word => {
-      const upper = word.toUpperCase()
-      if (acronyms.includes(upper)) return upper
-      return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()
-    })
-    .join(' ')
 }
 
 export function PositionCard({ position, onClose, isClosed = false }: PositionCardProps) {

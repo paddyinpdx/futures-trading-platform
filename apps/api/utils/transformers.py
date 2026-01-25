@@ -145,6 +145,24 @@ def get_direction(trade: dict) -> str:
     return direction
 
 
+def get_confidence_level(score: Optional[int]) -> Optional[str]:
+    """Get confidence level from a score.
+
+    Returns:
+        'excellent' if score >= 75
+        'good' if score >= 50
+        'poor' if score < 50
+        None if score is None
+    """
+    if score is None:
+        return None
+    if score >= 75:
+        return "excellent"
+    if score >= 50:
+        return "good"
+    return "poor"
+
+
 def transform_base_trade_fields(trade: dict) -> dict:
     """
     Transform common trade fields shared by all endpoints.

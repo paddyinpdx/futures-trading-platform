@@ -12,6 +12,7 @@ export interface Alert {
   // New confidence tracking fields
   raw_score?: number | null
   qualified_score?: number | null
+  confidence_level?: 'excellent' | 'good' | 'poor' | null  // Computed from qualified_score
   qualification_details?: any | null
   has_trade?: boolean  // True when trade exists (computed, not stored)
   traded?: boolean  // Alias for has_trade (backend field name)

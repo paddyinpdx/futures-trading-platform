@@ -4,12 +4,15 @@
  */
 
 export function formatExitReason(reason: string): string {
+  if (!reason) return 'Manual'
+
   const labels: Record<string, string> = {
     target: 'Take Profit',
     stop_loss: 'Stop Loss',
     breakeven: 'Breakeven Exit',
     trailing_stop: 'Trailing Stop',
     ema_exit: 'EMA Exit',
+    lost_ema: 'Lost 5m 8 EMA',
     eod_close: 'EOD Close',
     manual: 'Manual',
     direction_change: 'Direction Change',

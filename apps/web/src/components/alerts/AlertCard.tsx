@@ -20,6 +20,28 @@ interface AlertStyle {
   bgColor: string
 }
 
+// Map confidence level to badge colors
+function getConfidenceBadgeClass(level: 'excellent' | 'good' | 'poor' | null | undefined): string {
+  switch (level) {
+    case 'excellent':
+      return 'bg-green-500/20 text-green-700 dark:text-green-400 border-green-500/30'
+    case 'good':
+      return 'bg-yellow-500/20 text-yellow-700 dark:text-yellow-400 border-yellow-500/30'
+    case 'poor':
+      return 'bg-red-500/20 text-red-700 dark:text-red-400 border-red-500/30'
+    default:
+      return 'bg-gray-500/20 text-gray-700 dark:text-gray-400 border-gray-500/30'
+  }
+}
+
+// Get confidence level from raw score (for raw score badge only)
+function getRawScoreLevel(score: number | null | undefined): 'excellent' | 'good' | 'poor' | null {
+  if (score == null) return null
+  if (score >= 75) return 'excellent'
+  if (score >= 50) return 'good'
+  return 'poor'
+}
+
 export function AlertCard({ alert }: AlertCardProps) {
   const [showQualification, setShowQualification] = useState(false)
 
@@ -201,9 +223,7 @@ export function AlertCard({ alert }: AlertCardProps) {
             <span
               className={cn(
                 "px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border",
-                (alert.raw_score ?? 0) >= 75 && "bg-green-500/20 text-green-700 dark:text-green-400 border-green-500/30",
-                (alert.raw_score ?? 0) >= 50 && (alert.raw_score ?? 0) < 75 && "bg-yellow-500/20 text-yellow-700 dark:text-yellow-400 border-yellow-500/30",
-                (alert.raw_score ?? 0) < 50 && "bg-red-500/20 text-red-700 dark:text-red-400 border-red-500/30"
+                getConfidenceBadgeClass(getRawScoreLevel(alert.raw_score))
               )}
             >
               {alert.raw_score}
@@ -221,13 +241,11 @@ export function AlertCard({ alert }: AlertCardProps) {
               →
             </span>
 
-            {/* Qualified Confidence */}
+            {/* Qualified Confidence - uses API-provided confidence_level */}
             <span
               className={cn(
                 "px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border",
-                (alert.qualified_score ?? 0) >= 75 && "bg-green-500/20 text-green-700 dark:text-green-400 border-green-500/30",
-                (alert.qualified_score ?? 0) >= 50 && (alert.qualified_score ?? 0) < 75 && "bg-yellow-500/20 text-yellow-700 dark:text-yellow-400 border-yellow-500/30",
-                (alert.qualified_score ?? 0) < 50 && "bg-red-500/20 text-red-700 dark:text-red-400 border-red-500/30"
+                getConfidenceBadgeClass(alert.confidence_level)
               )}
             >
               {alert.qualified_score ?? 0}

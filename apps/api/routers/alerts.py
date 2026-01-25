@@ -4,17 +4,68 @@ Alerts Router
 Handles alert queries, skipped signals, and manual alert submission.
 """
 
+from datetime import datetime
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, Query
+import pytz
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from constants.market import MARKET_CLOSE, MARKET_OPEN
 from handlers.alerts import handle_trade_alert
 from repositories import Repositories
 from routers.settings import is_approval_required
 from schemas.responses import AlertsResponse, SkippedAlertsResponse
 from utils.dependencies import get_db, get_trading_engine_optional, get_tts, get_repositories
+from utils.transformers import get_confidence_level
 from utils.validation import parse_date_param
+
+
+def _validate_spx_rth(ticker: str, timestamp_str: Optional[str]) -> None:
+    """
+    Validate that SPX alerts are within regular trading hours.
+
+    RTH for SPX: 6:30 AM - 1:00 PM PT (from constants/market.py)
+
+    Args:
+        ticker: Alert ticker symbol
+        timestamp_str: Optional ISO timestamp (UTC)
+
+    Raises:
+        HTTPException: If SPX alert is outside RTH
+    """
+    if ticker != "SPX":
+        return  # Only validate SPX
+
+    # Parse timestamp - use provided or current time
+    if timestamp_str:
+        try:
+            ts = datetime.fromisoformat(timestamp_str.replace("Z", "+00:00"))
+        except ValueError:
+            return  # If we can't parse, let it through
+    else:
+        ts = datetime.now(pytz.UTC)
+
+    # Convert to PT
+    pt = pytz.timezone("America/Los_Angeles")
+    ts_pt = ts.astimezone(pt)
+
+    # Parse market hours from constants
+    open_parts = MARKET_OPEN.split(":")
+    close_parts = MARKET_CLOSE.split(":")
+    open_minutes = int(open_parts[0]) * 60 + int(open_parts[1])
+    close_minutes = int(close_parts[0]) * 60 + int(close_parts[1])
+
+    # Get current time in minutes
+    current_minutes = ts_pt.hour * 60 + ts_pt.minute
+
+    if current_minutes < open_minutes or current_minutes >= close_minutes:
+        time_str = ts_pt.strftime("%I:%M %p")
+        raise HTTPException(
+            status_code=400,
+            detail=f"SPX alerts are only valid during RTH ({MARKET_OPEN} - {MARKET_CLOSE} PT). "
+            f"Selected time: {time_str}",
+        )
 
 
 class ManualAlertRequest(BaseModel):
@@ -66,6 +117,9 @@ def _format_trade_alert(alert: dict) -> dict:
             else:
                 alert_dict["qualification_details"] = {"qualification_trace": qualification_trace}
 
+    # Compute confidence level from qualified_score
+    alert_dict["confidence_level"] = get_confidence_level(alert_dict.get("qualified_score"))
+
     alert_dict["alert_type"] = "trade"
     return alert_dict
 
@@ -111,6 +165,14 @@ async def get_alerts(
     return {"items": items, "count": len(items), "limit": limit, "offset": offset}
 
 
+def _format_skipped_alert(alert: dict) -> dict:
+    """Format a skipped alert for frontend compatibility."""
+    alert_dict = dict(alert)
+    # Compute confidence level from qualified_score
+    alert_dict["confidence_level"] = get_confidence_level(alert_dict.get("qualified_score"))
+    return alert_dict
+
+
 @router.get("/skipped", response_model=SkippedAlertsResponse, summary="Skipped Alerts")
 async def get_skipped_alerts(
     limit: int = Query(default=100, ge=0, description="Maximum alerts to return"),
@@ -119,7 +181,8 @@ async def get_skipped_alerts(
 ) -> SkippedAlertsResponse:
     """Trade alerts that were skipped by qualification."""
     skipped = await repos.alerts.get_skipped_alerts(limit, offset)
-    return {"skipped_alerts": skipped, "count": len(skipped)}
+    formatted = [_format_skipped_alert(a) for a in skipped]
+    return {"skipped_alerts": formatted, "count": len(formatted)}
 
 
 @router.post("/manual", summary="Submit Manual Alert")
@@ -139,7 +202,16 @@ async def submit_manual_alert(
     The message should be in TradingView format, e.g.:
     - "REVM|MES1|long|pin bar reversal (75%)|6050.25"
     - "REV|SPX|short|double top (80%)|5950.00"
+
+    SPX alerts are validated to be within regular trading hours (RTH).
     """
+    # Extract ticker from message (format: SOURCE|TICKER|...)
+    parts = request.message.split("|")
+    ticker = parts[1] if len(parts) > 1 else "SPX"
+
+    # Validate SPX alerts are within RTH
+    _validate_spx_rth(ticker, request.timestamp)
+
     # Build payload dict with optional timestamp
     payload = {"message": request.message}
     if request.timestamp:

@@ -941,6 +941,10 @@ class TradeAlertItem(BaseModel):
     qualified_score: Optional[int] = Field(
         default=None, description="Confidence score after qualification adjustments"
     )
+    confidence_level: Optional[str] = Field(
+        default=None,
+        description="Confidence level: 'excellent' (>=75), 'good' (>=50), 'poor' (<50)",
+    )
     qualification_details: Optional[dict[str, Any]] = Field(
         default=None, description="Qualification decision details"
     )
@@ -1000,6 +1004,10 @@ class SkippedAlertItem(BaseModel):
     trade_alert_qualification_id: Optional[Any] = Field(None, description="Confidence record UUID")
     raw_score: Optional[int] = Field(None, description="Original confidence score from indicator")
     qualified_score: Optional[int] = Field(None, description="Score after qualification")
+    confidence_level: Optional[str] = Field(
+        None,
+        description="Confidence level: 'excellent' (>=75), 'good' (>=50), 'poor' (<50)",
+    )
     qualification_details: Optional[Any] = Field(
         None, description="Full qualification trace and skip reason"
     )
