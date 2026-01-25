@@ -140,7 +140,7 @@ export function Backtest() {
       trades: dayResult.trades,
       wins: dayResult.wins,
       losses: dayResult.losses,
-      winRate: dayResult.win_rate || (dayResult.trades > 0 ? Math.round(100 * dayResult.wins / dayResult.trades) : 0),
+      winRate: dayResult.win_rate ?? 0,  // Use API value (excludes breakeven)
       points: dayResult.points || 0,
       pnl: dayResult.pnl_dollars,
       tagAnalysis: dayResult.tag_analysis || {},
@@ -267,12 +267,14 @@ export function Backtest() {
             })
           })
 
+          // Win rate excludes breakeven (only wins vs losses) - matches API formula
+          const decidedTrades = totalWins + totalLosses
           const results: BacktestResult = {
             run_id: latestRun.id,
             total_trades: totalTrades,
             wins: totalWins,
             losses: totalLosses,
-            win_rate: totalTrades > 0 ? Math.round(100 * totalWins / totalTrades) : 0,
+            win_rate: decidedTrades > 0 ? Math.round(100 * totalWins / decidedTrades) : 0,
             total_pnl_dollars: totalPnl,
             total_points: totalPoints,
             alerts_processed: 0, // Not tracked in /trades/stats
