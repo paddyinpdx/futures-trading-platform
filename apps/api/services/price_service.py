@@ -260,7 +260,7 @@ class PriceService:
 
         try:
             price_repo = PriceRepository(db_pool)
-            result = await price_repo.get_recent_price(ticker, max_age_seconds=60)
+            result = await price_repo.get_recent_price(ticker, max_age_seconds=10)
             if result:
                 return result["price"]
         except Exception as e:

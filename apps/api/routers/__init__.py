@@ -5,7 +5,7 @@ This package contains FastAPI routers extracted from main.py for better organiza
 
 Current routers:
 - settings: Runtime settings (require-approval toggle)
-- trading: Trade CRUD operations, manual trades, close operations
+- trading: Trade CRUD operations, open/closed trades, stats, manual trades
 - alerts: Alert queries, skipped alerts, indicator versions, and flowcharts
 - levels: Key levels (static and dynamic price levels)
 - zones: FVG zones
@@ -13,7 +13,6 @@ Current routers:
 - conditions: Market conditions
 - accounts: Trading accounts
 - health: Status and health checks
-- positions: Open/closed positions and P&L
 - backtest: Backtesting operations (includes data quality checks)
 """
 
@@ -24,7 +23,6 @@ from .conditions import router as conditions_router
 from .gaps import router as gaps_router
 from .health import router as health_router
 from .levels import router as levels_router
-from .positions import router as positions_router
 from .settings import router as settings_router
 from .trading import router as trading_router
 from .zones import router as zones_router
@@ -39,6 +37,5 @@ __all__ = [
     "conditions_router",
     "accounts_router",
     "health_router",
-    "positions_router",
     "backtest_router",
 ]

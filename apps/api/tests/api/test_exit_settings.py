@@ -329,15 +329,15 @@ class TestTradeWithExitSettings:
     """Test trades receiving exit_settings from profiles."""
 
     @pytest.mark.asyncio
-    async def test_positions_include_exit_settings(self, client):
-        """Positions endpoint includes exit_settings for open positions."""
-        response = await client.get("/positions/open")
+    async def test_trades_include_exit_settings(self, client):
+        """Trades endpoint includes exit_settings for open trades."""
+        response = await client.get("/trades/open")
         # May succeed (200) or return 503 if no SPX price available in test env
         assert response.status_code in [200, 503]
 
         data = response.json()
         if response.status_code == 200 and "error" not in data:
-            assert "positions" in data
+            assert "trades" in data
 
 
 # =============================================================================

@@ -7,6 +7,7 @@ import { Settings, PlayCircle, Database, ArrowRight, RefreshCw, FileJson, BarCha
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { api } from '@/api/client'
 import { useSystemStore } from '@/stores/useSystemStore'
+import { formatExitReason, getExitReasonBadgeColor } from '@/utils/exitReasons'
 import type { TradingProfile, DataAvailabilityResponse, BacktestRun } from '@/api/types'
 
 // Date helpers
@@ -25,31 +26,6 @@ const getToday = () => {
   const month = String(now.getMonth() + 1).padStart(2, '0')
   const day = String(now.getDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
-}
-
-function formatExitReason(reason: string): string {
-  const labels: Record<string, string> = {
-    target: 'Take Profit',
-    stop_loss: 'Stop Loss',
-    breakeven: 'Breakeven Stop',
-    trailing_stop: 'Trailing Stop',
-    ema_exit: 'EMA Exit',
-    eod_close: 'EOD Close',
-    manual: 'Manual',
-  }
-  return labels[reason] || reason.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())
-}
-
-function getExitReasonColor(reason: string): string {
-  const colors: Record<string, string> = {
-    target: 'border-green-500 text-green-500',
-    stop_loss: 'border-red-500 text-red-500',
-    breakeven: 'border-blue-500 text-blue-500',
-    trailing_stop: 'border-yellow-500 text-yellow-500',
-    ema_exit: 'border-orange-500 text-orange-500',
-    eod_close: 'border-gray-500 text-gray-500',
-  }
-  return colors[reason] || 'border-muted-foreground text-muted-foreground'
 }
 
 interface BacktestResult {
@@ -94,7 +70,6 @@ interface BacktestResult {
 }
 
 // localStorage keys
-const BACKTEST_RUN_ID_KEY = 'backtest-run-id'
 const BACKTEST_SELECTED_PROFILE_KEY = 'backtest-selected-profile'
 
 // Legacy keys to clean up
@@ -102,6 +77,7 @@ const LEGACY_KEYS = [
   'keryx_backtest_run_id',
   'keryx_backtest_selected_profile_tab',
   'keryx_backtest_state',
+  'backtest-run-id', // No longer storing run ID - always fetch latest
 ]
 
 export function Backtest() {
@@ -112,11 +88,8 @@ export function Backtest() {
     LEGACY_KEYS.forEach(key => localStorage.removeItem(key))
   }, [])
 
-  // Saved run ID for rehydration
-  const [, setSavedRunId] = useState<string | null>(() => {
-    return localStorage.getItem(BACKTEST_RUN_ID_KEY)
-  })
-  const [isRehydrating, setIsRehydrating] = useState(!!localStorage.getItem(BACKTEST_RUN_ID_KEY))
+  // Loading state for initial fetch of latest run
+  const [isRehydrating, setIsRehydrating] = useState(true)
 
   // Date selection state - will be rehydrated from saved run or set to most recent trading day
   const [startDate, setStartDate] = useState<string>(getToday())
@@ -128,10 +101,7 @@ export function Backtest() {
   const abortControllerRef = React.useRef<AbortController | null>(null)
   // Track if user has manually changed dates (for future use)
   const [, setDatesChangedByUser] = useState(false)
-  const [resultsTab, setResultsTab] = useState<'profile' | 'latest' | 'datacheck'>(() => {
-    // Show Results tab if we have a saved run, otherwise data check
-    return localStorage.getItem(BACKTEST_RUN_ID_KEY) ? 'latest' : 'datacheck'
-  })
+  const [resultsTab, setResultsTab] = useState<'profile' | 'latest' | 'datacheck'>('datacheck')
 
   // Profile snapshot state (fetched on-demand)
   const [configSnapshot, setConfigSnapshot] = useState<Record<string, unknown> | null>(null)
@@ -189,40 +159,6 @@ export function Backtest() {
   const [availabilityResult, setAvailabilityResult] = useState<DataAvailabilityResponse | null>(null)
   const [availabilityLoading, setAvailabilityLoading] = useState(false)
 
-  // Load profiles and return the selected profile's ticker
-  const loadProfiles = useCallback(async (): Promise<{ profiles: TradingProfile[]; selectedTicker: string }> => {
-    try {
-      const data = await api.getTradingProfiles()
-      setProfiles(data.profiles)
-
-      let selectedProfile: TradingProfile | undefined
-
-      // Auto-select BACKTEST profile if available, otherwise DEFAULT
-      let autoSelectedProfile: TradingProfile | undefined
-      if (data.profiles.length > 0) {
-        const backtestProfile = data.profiles.find(p => p.name === 'BACKTEST')
-        const defaultProfile = data.profiles.find(p => p.name === 'DEFAULT')
-        if (backtestProfile) {
-          autoSelectedProfile = backtestProfile
-          setSelectedProfile(backtestProfile.name)
-        } else if (defaultProfile) {
-          autoSelectedProfile = defaultProfile
-          setSelectedProfile(defaultProfile.name)
-        } else {
-          autoSelectedProfile = data.profiles[0]
-          setSelectedProfile(data.profiles[0].name)
-        }
-      }
-
-      // Get ticker from selected profile (default to SPY)
-      const ticker = autoSelectedProfile?.settings?.position?.ticker || 'SPY'
-      return { profiles: data.profiles, selectedTicker: ticker }
-    } catch (error) {
-      console.error('Failed to load profiles:', error)
-      return { profiles: [], selectedTicker: 'SPY' }
-    }
-  }, [])
-
   // Find the most recent trading day by checking market status
   const getMostRecentTradingDay = useCallback(async (ticker: string): Promise<string> => {
     const today = new Date()
@@ -247,76 +183,155 @@ export function Backtest() {
     return getToday()
   }, [])
 
-  // Initialize page on mount - rehydrate from saved run or set defaults
+  // State to hold the current run ID (for profile snapshot tab)
+  const [currentRunId, setCurrentRunId] = useState<string | null>(null)
+
+  // Initialize page on mount - always fetch latest completed run
   useEffect(() => {
     const initialize = async () => {
-      const runId = localStorage.getItem(BACKTEST_RUN_ID_KEY)
+      // Always fetch profiles first
+      const profilesData = await api.getTradingProfiles()
+      setProfiles(profilesData.profiles)
 
-      if (runId) {
-        // REHYDRATION PATH: Just fetch saved run + profiles for dropdown
-        // No auto-selection, no trading day checks - all state comes from saved run
-        try {
-          // Fetch profiles (for dropdown) and saved run in parallel
-          const [profilesData, run] = await Promise.all([
-            api.getTradingProfiles(),
-            api.getBacktestRun(runId)
-          ])
+      // Try to fetch the latest completed backtest run
+      try {
+        const runsResponse = await api.getBacktestRuns(1, 0, 'completed')
+        const latestRun = runsResponse.runs[0] as BacktestRun | undefined
 
-          // Populate profile dropdown (but don't auto-select)
-          setProfiles(profilesData.profiles)
+        if (latestRun) {
+          // Store the run ID for profile snapshot tab
+          setCurrentRunId(latestRun.id)
 
-          if (run) {
-            // Populate all UI state from saved run
-            setStartDate(run.date_range_start)
-            setEndDate(run.date_range_end)
+          // Populate UI state from the run
+          setStartDate(latestRun.date_range_start)
+          setEndDate(latestRun.date_range_end)
 
-            if (run.results) {
-              // Reconstruct date_range from run metadata if this is a multi-day run
-              const results = run.results as unknown as BacktestResult
-              if (run.date_range_start !== run.date_range_end && results.daily_results?.length) {
-                results.date_range = {
-                  start: run.date_range_start,
-                  end: run.date_range_end,
-                  days: results.daily_results.length
-                }
-              }
-              setResult(results)
-            }
-
-            // Check if stored DA is in new format (has ✓/✗ in trade_alerts details)
-            const da = run.data_availability as DataAvailabilityResponse | null
-            const hasNewFormat = da?.requirements?.some(r =>
-              r.data_type === 'trade_alerts' &&
-              (r.details?.includes('✓') || r.details?.includes('✗'))
-            )
-
-            if (da && hasNewFormat) {
-              // New format - use it directly
-              setAvailabilityResult(da)
-              setLastCheckedStartDate(run.date_range_start)
-              setLastCheckedEndDate(run.date_range_end)
-            }
-            // If old format or no DA, leave availabilityResult null
-            // The user can click refresh to get new format
-
-            if (run.profile_name) {
-              setSelectedProfile(run.profile_name)
-            }
-
-            setResultsTab('latest')
-            setIsRehydrating(false)
-            return
+          // Fetch daily stats via /trades/stats - SINGLE SOURCE OF TRUTH
+          // Generate dates in the range
+          const dates: string[] = []
+          const start = new Date(latestRun.date_range_start)
+          const end = new Date(latestRun.date_range_end)
+          for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
+            dates.push(d.toISOString().split('T')[0])
           }
-        } catch (err) {
-          console.error('Failed to rehydrate from saved run:', err)
-          localStorage.removeItem(BACKTEST_RUN_ID_KEY)
-          setSavedRunId(null)
+
+          // Fetch stats for each date in parallel
+          const statsPromises = dates.map(date =>
+            api.getTradeStats(date).catch(() => null)
+          )
+          const statsResults = await Promise.all(statsPromises)
+
+          // Build daily results from stats responses
+          const dailyResults = statsResults
+            .filter((s): s is NonNullable<typeof s> => s !== null && s.total_trades > 0)
+            .map(stats => ({
+              date: stats.date,
+              trades: stats.total_trades,
+              wins: stats.wins,
+              losses: stats.losses,
+              pnl_dollars: stats.total_pnl_dollars,
+              points: stats.total_points,
+              win_rate: stats.win_rate,
+              exit_breakdown: stats.exit_breakdown,
+              tag_analysis: stats.tag_analysis,
+              breakeven_count: stats.breakeven_count,
+              alerts_processed: 0, // Not tracked in /trades/stats
+            }))
+
+          // Aggregate totals from daily stats
+          const totalTrades = dailyResults.reduce((sum, d) => sum + d.trades, 0)
+          const totalWins = dailyResults.reduce((sum, d) => sum + d.wins, 0)
+          const totalLosses = dailyResults.reduce((sum, d) => sum + d.losses, 0)
+          const totalPnl = dailyResults.reduce((sum, d) => sum + d.pnl_dollars, 0)
+          const totalPoints = dailyResults.reduce((sum, d) => sum + d.points, 0)
+          const totalBreakeven = dailyResults.reduce((sum, d) => sum + (d.breakeven_count || 0), 0)
+
+          // Aggregate exit breakdown
+          const exitBreakdown: Record<string, number> = {}
+          dailyResults.forEach(d => {
+            Object.entries(d.exit_breakdown || {}).forEach(([reason, count]) => {
+              exitBreakdown[reason] = (exitBreakdown[reason] || 0) + count
+            })
+          })
+
+          // Aggregate tag analysis
+          const tagAnalysis: Record<string, { count: number; wins: number; total_pnl: number }> = {}
+          dailyResults.forEach(d => {
+            Object.entries(d.tag_analysis || {}).forEach(([tag, stats]) => {
+              if (!tagAnalysis[tag]) {
+                tagAnalysis[tag] = { count: 0, wins: 0, total_pnl: 0 }
+              }
+              tagAnalysis[tag].count += stats.count
+              tagAnalysis[tag].wins += stats.wins
+              tagAnalysis[tag].total_pnl += stats.total_pnl
+            })
+          })
+
+          const results: BacktestResult = {
+            run_id: latestRun.id,
+            total_trades: totalTrades,
+            wins: totalWins,
+            losses: totalLosses,
+            win_rate: totalTrades > 0 ? Math.round(100 * totalWins / totalTrades) : 0,
+            total_pnl_dollars: totalPnl,
+            total_points: totalPoints,
+            alerts_processed: 0, // Not tracked in /trades/stats
+            exit_breakdown: exitBreakdown,
+            tag_analysis: tagAnalysis,
+            breakeven_count: totalBreakeven,
+            daily_results: dailyResults,
+            date_range: latestRun.date_range_start !== latestRun.date_range_end ? {
+              start: latestRun.date_range_start,
+              end: latestRun.date_range_end,
+              days: dailyResults.length
+            } : undefined,
+          }
+
+          setResult(results)
+
+          // Check if stored DA is in new format (has ✓/✗ in trade_alerts details)
+          const da = latestRun.data_availability as DataAvailabilityResponse | null
+          const hasNewFormat = da?.requirements?.some(r =>
+            r.data_type === 'trade_alerts' &&
+            (r.details?.includes('✓') || r.details?.includes('✗'))
+          )
+
+          if (da && hasNewFormat) {
+            // New format - use it directly
+            setAvailabilityResult(da)
+            setLastCheckedStartDate(latestRun.date_range_start)
+            setLastCheckedEndDate(latestRun.date_range_end)
+          }
+
+          if (latestRun.profile_name) {
+            setSelectedProfile(latestRun.profile_name)
+          }
+
+          setResultsTab('latest')
+          setIsRehydrating(false)
+          return
+        }
+      } catch (err) {
+        console.error('Failed to fetch latest run:', err)
+      }
+
+      // No completed runs found - set defaults
+      // Auto-select BACKTEST or DEFAULT profile
+      if (profilesData.profiles.length > 0) {
+        const backtestProfile = profilesData.profiles.find(p => p.name === 'BACKTEST')
+        const defaultProfile = profilesData.profiles.find(p => p.name === 'DEFAULT')
+        if (backtestProfile) {
+          setSelectedProfile(backtestProfile.name)
+        } else if (defaultProfile) {
+          setSelectedProfile(defaultProfile.name)
+        } else {
+          setSelectedProfile(profilesData.profiles[0].name)
         }
       }
 
-      // FRESH START PATH: Load profiles with auto-selection, find most recent trading day
-      const { selectedTicker } = await loadProfiles()
-      const recentTradingDay = await getMostRecentTradingDay(selectedTicker)
+      // Find most recent trading day
+      const ticker = profilesData.profiles[0]?.settings?.position?.ticker || 'SPY'
+      const recentTradingDay = await getMostRecentTradingDay(ticker)
       setStartDate(recentTradingDay)
       setEndDate(recentTradingDay)
       setIsRehydrating(false)
@@ -334,12 +349,10 @@ export function Backtest() {
   }, [selectedProfile])
 
   // Fetch config snapshot when profile tab is active
-  // This ensures we always show the latest run's config from localStorage
   useEffect(() => {
     if (resultsTab !== 'profile') return
 
-    const runId = localStorage.getItem(BACKTEST_RUN_ID_KEY)
-    if (!runId) {
+    if (!currentRunId) {
       setConfigSnapshot(null)
       return
     }
@@ -347,7 +360,7 @@ export function Backtest() {
     const fetchConfigSnapshot = async () => {
       setConfigSnapshotLoading(true)
       try {
-        const run = await api.getBacktestRun(runId)
+        const run = await api.getBacktestRun(currentRunId)
         setConfigSnapshot(run.config_snapshot)
       } catch (err) {
         console.error('Failed to fetch config snapshot:', err)
@@ -358,7 +371,7 @@ export function Backtest() {
     }
 
     fetchConfigSnapshot()
-  }, [resultsTab])
+  }, [resultsTab, currentRunId])
 
   // Track the last checked date range
   const [lastCheckedStartDate, setLastCheckedStartDate] = useState<string | null>(null)
@@ -406,8 +419,7 @@ export function Backtest() {
     setResult(null)
     setResultsTab('latest')
     // Clear previous run ID - will be replaced when new run completes
-    localStorage.removeItem(BACKTEST_RUN_ID_KEY)
-    setSavedRunId(null)
+    setCurrentRunId(null)
 
     // Create AbortController for this run
     const controller = new AbortController()
@@ -444,12 +456,14 @@ export function Backtest() {
       if (data.error) {
         setError(data.error)
       } else {
-        setResult(data)
-        // Store run_id for rehydration
+        // Store run_id for profile snapshot tab
         if (data.run_id) {
-          localStorage.setItem(BACKTEST_RUN_ID_KEY, data.run_id)
-          setSavedRunId(data.run_id)
+          setCurrentRunId(data.run_id)
         }
+
+        // The backtest response already contains daily_results from the backend
+        // with accurate per-day stats (filtered by date in backtest_service.py)
+        setResult(data)
         // Get first day's P&L from daily_results, or total if single day
         const firstDayPnL = data.daily_results?.[0]?.pnl_dollars ?? data.total_pnl_dollars
         // Enter historical mode with first day of range and first day's P&L
@@ -777,8 +791,10 @@ export function Backtest() {
                       </div>
                       <div className="text-border">|</div>
                       <div className="flex items-center gap-2">
-                        <span className="text-muted-foreground">W-L:</span>
-                        <span className="font-medium">{displayedStats.wins}-{displayedStats.losses}</span>
+                        <span className="text-muted-foreground">W/L/BE:</span>
+                        <span className="font-medium">
+                          {displayedStats.wins}/{displayedStats.losses}/{displayedStats.trades - displayedStats.wins - displayedStats.losses}
+                        </span>
                       </div>
                       <div className="text-border">|</div>
                       <div className="flex items-center gap-2">
@@ -819,7 +835,7 @@ export function Backtest() {
                         {Object.entries(displayedStats.exitBreakdown)
                           .sort(([, a], [, b]) => b - a)
                           .map(([reason, count]) => (
-                            <Badge key={reason} variant="outline" className={`text-xs ${getExitReasonColor(reason)}`}>
+                            <Badge key={reason} variant="outline" className={`text-xs ${getExitReasonBadgeColor(reason)}`}>
                               {formatExitReason(reason)}: {count}
                             </Badge>
                           ))}

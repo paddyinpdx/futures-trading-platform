@@ -150,17 +150,19 @@ class Repositories:
 
     async def get_closed_trades_for_date(self, target_date, day_start) -> list[dict]:
         """
-        Get closed trades for a specific date.
+        Get closed trades for a specific date using EFFECTIVE STATE.
 
         This is the SINGLE SOURCE OF TRUTH for determining which closed trades
-        to show for any date. The rule is:
-        - If a completed backtest run includes this date, show ONLY trades from
-          the latest such run FOR THAT SPECIFIC DATE (not the entire run)
-        - Otherwise, show all closed trades from that date
+        to show for any date. The Effective State rule is:
+        - If a completed backtest run includes this date:
+          1. Show trades from the latest backtest run for that date
+          2. PLUS any live/sim trades created AFTER the backtest completed
+        - If no backtest run exists:
+          - Show all live/sim trades for that date
 
         This logic is used by:
-        - /positions/closed endpoint (via get_closed_trades_for_dashboard)
-        - /positions/history endpoint
+        - /trades/closed endpoint
+        - /trades/stats endpoint
         - PositionsSnapshotSubscriber (WebSocket broadcasts)
 
         Args:
@@ -172,14 +174,27 @@ class Repositories:
         """
         from datetime import timedelta
 
+        day_end = day_start + timedelta(days=1)
         latest_run = await self.backtest_runs.get_latest_for_date(target_date)
 
         if latest_run:
-            # Filter to only show trades from the target date, not the entire run
-            day_end = day_start + timedelta(days=1)
-            return await self.trades.get_closed_trades_by_run_id(
+            # Get backtest trades for this specific date
+            backtest_trades = await self.trades.get_closed_trades_by_run_id(
                 latest_run["id"], day_start=day_start, day_end=day_end
             )
+
+            # Get live/sim trades created AFTER the backtest completed
+            backtest_completed_at = latest_run.get("completed_at")
+            if backtest_completed_at:
+                live_trades_after = await self.trades.get_non_backtest_closed_trades_after(
+                    created_after=backtest_completed_at,
+                    day_start=day_start,
+                    day_end=day_end,
+                )
+                # Combine: backtest trades + post-backtest live/sim trades
+                return backtest_trades + live_trades_after
+
+            return backtest_trades
         else:
             return await self.trades.get_closed_trades_for_day(day_start)
 

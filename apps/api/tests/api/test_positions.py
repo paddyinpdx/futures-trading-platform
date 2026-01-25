@@ -25,8 +25,8 @@ class TestPositionsAPI:
 
     @pytest.mark.asyncio
     async def test_get_open_positions(self, client):
-        """GET positions/open - get open positions with P&L"""
-        response = await client.get("positions/open")
+        """GET trades/open - get open positions with P&L"""
+        response = await client.get("trades/open")
 
         # May succeed (200) or return 503 if no SPX price available in test env
         assert response.status_code in [200, 503]
@@ -34,12 +34,11 @@ class TestPositionsAPI:
 
         # May return error if no price available
         if response.status_code == 200 and "error" not in data:
-            assert "positions" in data
-            assert "current_price" in data
-            assert "open_positions" in data
+            assert "trades" in data
+            assert "count" in data
             assert "total_pnl_pct" in data
             assert "total_pnl_dollars" in data
-            assert isinstance(data["positions"], list)
+            assert isinstance(data["trades"], list)
         else:
             # Error response is still valid
             assert "error" in data
@@ -47,24 +46,24 @@ class TestPositionsAPI:
 
     @pytest.mark.asyncio
     async def test_get_closed_positions(self, client):
-        """GET positions/closed - get today's closed positions"""
-        response = await client.get("positions/closed")
+        """GET trades/closed - get today's closed positions"""
+        response = await client.get("trades/closed")
 
         assert response.status_code == 200
         data = response.json()
 
-        assert "positions" in data
+        assert "trades" in data
         assert "count" in data
-        assert isinstance(data["positions"], list)
+        assert isinstance(data["trades"], list)
 
         # MUST have closed positions from seed data
-        assert len(data["positions"]) > 0, (
+        assert len(data["trades"]) > 0, (
             "No closed positions found. Test database must be seeded with trades. "
             "See tests/fixtures/seed_data.sql"
         )
 
         # Validate structure against ClosedPositionItem schema
-        pos = data["positions"][0]
+        pos = data["trades"][0]
         assert "id" in pos, "ClosedPosition missing 'id'"
         assert "opened_at" in pos, "ClosedPosition missing 'opened_at'"
         assert "closed_at" in pos, "ClosedPosition missing 'closed_at'"
@@ -75,22 +74,22 @@ class TestPositionsAPI:
 
     @pytest.mark.asyncio
     async def test_get_closed_positions_with_date(self, client):
-        """GET positions/closed?date=YYYY-MM-DD - historical closed positions"""
+        """GET trades/closed?date=YYYY-MM-DD - historical closed positions"""
         yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
 
-        response = await client.get("positions/closed", params={"date": yesterday})
+        response = await client.get("trades/closed", params={"date": yesterday})
 
         assert response.status_code == 200
         data = response.json()
 
-        assert "positions" in data
+        assert "trades" in data
         assert "count" in data
-        assert isinstance(data["positions"], list)
+        assert isinstance(data["trades"], list)
 
     @pytest.mark.asyncio
     async def test_get_closed_positions_invalid_date(self, client):
-        """GET positions/closed?date=invalid - returns 400 with structured error"""
-        response = await client.get("positions/closed", params={"date": "not-a-date"})
+        """GET trades/closed?date=invalid - returns 400 with structured error"""
+        response = await client.get("trades/closed", params={"date": "not-a-date"})
 
         assert response.status_code == 400
         data = response.json()
@@ -99,9 +98,9 @@ class TestPositionsAPI:
         assert "date" in data["details"]["field"]
 
     @pytest.mark.asyncio
-    async def test_get_positions_summary(self, client):
-        """GET positions/summary - dashboard stats"""
-        response = await client.get("positions/summary")
+    async def test_get_trade_stats(self, client):
+        """GET trades/stats - dashboard stats"""
+        response = await client.get("trades/stats")
 
         # May succeed (200) or return 503 if no SPX price available in test env
         assert response.status_code in [200, 503]
@@ -109,10 +108,13 @@ class TestPositionsAPI:
 
         # May return error if no price available
         if response.status_code == 200 and "error" not in data:
-            assert "open_count" in data
-            assert "closed_count" in data
-            assert "breakeven_count" in data
+            assert "date" in data
+            assert "total_trades" in data
+            assert "wins" in data
+            assert "losses" in data
+            assert "win_rate" in data
             assert "total_pnl_dollars" in data
+            assert "exit_breakdown" in data
 
 
 class TestClosedPositionsSanityValidation:
@@ -134,14 +136,14 @@ class TestClosedPositionsSanityValidation:
         LONG: entry < exit = profit (positive pnl), entry > exit = loss (negative pnl)
         SHORT: entry > exit = profit (positive pnl), entry < exit = loss (negative pnl)
         """
-        response = await client.get("positions/closed")
+        response = await client.get("trades/closed")
         assert response.status_code == 200
         data = response.json()
 
-        if len(data["positions"]) == 0:
+        if len(data["trades"]) == 0:
             pytest.skip("No closed positions to validate")
 
-        for pos in data["positions"]:
+        for pos in data["trades"]:
             entry = pos["entry_price"]
             exit_price = pos.get("exit_price")
             if exit_price is None:
@@ -183,14 +185,14 @@ class TestClosedPositionsSanityValidation:
         If opened_at and closed_at are more than 1 minute apart,
         duration should reflect that time difference.
         """
-        response = await client.get("positions/closed")
+        response = await client.get("trades/closed")
         assert response.status_code == 200
         data = response.json()
 
-        if len(data["positions"]) == 0:
+        if len(data["trades"]) == 0:
             pytest.skip("No closed positions to validate")
 
-        for pos in data["positions"]:
+        for pos in data["trades"]:
             opened_at = date_parser.parse(pos["opened_at"])
             closed_at = date_parser.parse(pos["closed_at"]) if pos.get("closed_at") else None
 
@@ -204,14 +206,14 @@ class TestClosedPositionsSanityValidation:
     @pytest.mark.asyncio
     async def test_quantity_is_present(self, client):
         """Verify all positions have a quantity field with a positive value."""
-        response = await client.get("positions/closed")
+        response = await client.get("trades/closed")
         assert response.status_code == 200
         data = response.json()
 
-        if len(data["positions"]) == 0:
+        if len(data["trades"]) == 0:
             pytest.skip("No closed positions to validate")
 
-        for pos in data["positions"]:
+        for pos in data["trades"]:
             assert "quantity" in pos, "Position missing 'quantity' field"
             assert pos["quantity"] is not None, "Position quantity is None"
             assert pos["quantity"] > 0, f"Position quantity must be positive, got {pos['quantity']}"
@@ -223,14 +225,14 @@ class TestClosedPositionsSanityValidation:
         If a trade ended with profit, it must have been profitable at some point,
         so peak_pnl_pct should be positive.
         """
-        response = await client.get("positions/closed")
+        response = await client.get("trades/closed")
         assert response.status_code == 200
         data = response.json()
 
-        if len(data["positions"]) == 0:
+        if len(data["trades"]) == 0:
             pytest.skip("No closed positions to validate")
 
-        for pos in data["positions"]:
+        for pos in data["trades"]:
             pnl_pct = pos.get("pnl_pct", 0)
             peak_pnl_pct = pos.get("peak_pnl_pct", 0)
 
@@ -250,16 +252,16 @@ class TestClosedPositionsSanityValidation:
 
         MES1: $5/point, MNQ1: $2/point
         """
-        response = await client.get("positions/closed")
+        response = await client.get("trades/closed")
         assert response.status_code == 200
         data = response.json()
 
-        if len(data["positions"]) == 0:
+        if len(data["trades"]) == 0:
             pytest.skip("No closed positions to validate")
 
         multipliers = {"MES1": 5, "MNQ1": 2, "SPY": 1, "QQQ": 1, "SPX": 1}
 
-        for pos in data["positions"]:
+        for pos in data["trades"]:
             ticker = pos.get("ticker", "MES1")
             multiplier = multipliers.get(ticker, 1)
             quantity = pos.get("quantity", 1)
@@ -295,14 +297,14 @@ class TestClosedPositionsSanityValidation:
         A stop loss should only trigger when losing money, so exit_reason
         of 'price_stop' or 'stop_loss' should correlate with negative P&L.
         """
-        response = await client.get("positions/closed")
+        response = await client.get("trades/closed")
         assert response.status_code == 200
         data = response.json()
 
-        if len(data["positions"]) == 0:
+        if len(data["trades"]) == 0:
             pytest.skip("No closed positions to validate")
 
-        for pos in data["positions"]:
+        for pos in data["trades"]:
             exit_reason = pos.get("exit_reason", "").lower()
             pnl_dollars = pos["pnl_dollars"]
 
@@ -319,14 +321,14 @@ class TestClosedPositionsSanityValidation:
 
         The API should always return 'long' or 'short', never 'bullish' or 'bearish'.
         """
-        response = await client.get("positions/closed")
+        response = await client.get("trades/closed")
         assert response.status_code == 200
         data = response.json()
 
-        if len(data["positions"]) == 0:
+        if len(data["trades"]) == 0:
             pytest.skip("No closed positions to validate")
 
-        for pos in data["positions"]:
+        for pos in data["trades"]:
             direction = pos.get("direction")
             assert direction in ["long", "short"], (
                 f"Direction should be 'long' or 'short', got '{direction}'. "

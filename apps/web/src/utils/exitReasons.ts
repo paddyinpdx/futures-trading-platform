@@ -1,0 +1,52 @@
+/**
+ * Shared utilities for formatting and styling exit reasons.
+ * Used by both Backtest results and Dashboard views.
+ */
+
+export function formatExitReason(reason: string): string {
+  const labels: Record<string, string> = {
+    target: 'Take Profit',
+    stop_loss: 'Stop Loss',
+    breakeven: 'Breakeven Exit',
+    trailing_stop: 'Trailing Stop',
+    ema_exit: 'EMA Exit',
+    eod_close: 'EOD Close',
+    manual: 'Manual',
+    direction_change: 'Direction Change',
+  }
+  return labels[reason] || reason.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())
+}
+
+/**
+ * Get text color class for exit reason (used in Dashboard inline display)
+ */
+export function getExitReasonColor(reason: string): string {
+  const colors: Record<string, string> = {
+    target: 'text-green-500',
+    stop_loss: 'text-red-500',
+    breakeven: 'text-blue-500',
+    trailing_stop: 'text-yellow-500',
+    ema_exit: 'text-orange-500',
+    eod_close: 'text-muted-foreground',
+    direction_change: 'text-muted-foreground',
+    manual: 'text-muted-foreground',
+  }
+  return colors[reason] || 'text-muted-foreground'
+}
+
+/**
+ * Get badge color classes for exit reason (used in Backtest badges)
+ */
+export function getExitReasonBadgeColor(reason: string): string {
+  const colors: Record<string, string> = {
+    target: 'border-green-500 text-green-500',
+    stop_loss: 'border-red-500 text-red-500',
+    breakeven: 'border-blue-500 text-blue-500',
+    trailing_stop: 'border-yellow-500 text-yellow-500',
+    ema_exit: 'border-orange-500 text-orange-500',
+    eod_close: 'border-gray-500 text-gray-500',
+    direction_change: 'border-gray-500 text-gray-500',
+    manual: 'border-gray-500 text-gray-500',
+  }
+  return colors[reason] || 'border-muted-foreground text-muted-foreground'
+}

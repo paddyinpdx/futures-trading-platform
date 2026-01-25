@@ -13,12 +13,12 @@ class TestTradeLifecycle:
 
     @pytest.mark.asyncio
     async def test_trade_appears_in_open_positions(self, client, test_trade):
-        """Verify a created trade appears in GET /positions/open."""
-        response = await client.get("positions/open")
+        """Verify a created trade appears in GET /trades/open."""
+        response = await client.get("trades/open")
 
         assert response.status_code == 200
         data = response.json()
-        trade_ids = [t["id"] for t in data["positions"]]
+        trade_ids = [t["id"] for t in data["trades"]]
         assert test_trade in trade_ids
 
     @pytest.mark.asyncio
@@ -60,8 +60,8 @@ class TestTradeLifecycle:
 
     @pytest.mark.asyncio
     async def test_trade_appears_in_positions(self, client, test_trade):
-        """Verify trade appears in GET /positions/open."""
-        response = await client.get("positions/open")
+        """Verify trade appears in GET /trades/open."""
+        response = await client.get("trades/open")
 
         # May succeed (200) or return 503 if no SPX price available in test env
         assert response.status_code in [200, 503]
@@ -69,7 +69,7 @@ class TestTradeLifecycle:
 
         if response.status_code == 200 and "error" not in data:
             # Trade should be in positions
-            position_ids = [p["id"] for p in data.get("positions", [])]
+            position_ids = [p["id"] for p in data.get("trades", [])]
             assert test_trade in position_ids
 
 
@@ -114,10 +114,10 @@ class TestMultipleTradesLifecycle:
             trade_ids.append(trade_id)
 
         # Verify all trades appear
-        response = await client.get("positions/open")
+        response = await client.get("trades/open")
         assert response.status_code == 200
         data = response.json()
-        open_trade_ids = [t["id"] for t in data["positions"]]
+        open_trade_ids = [t["id"] for t in data["trades"]]
 
         for trade_id in trade_ids:
             assert trade_id in open_trade_ids

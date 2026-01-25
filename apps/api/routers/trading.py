@@ -17,11 +17,14 @@ from repositories import Repositories
 from schemas.responses import (
     CancelTradeResponse,
     CloseAllResponse,
+    ClosedTradesResponse,
     ConfirmTradeResponse,
     ManualTradeOpenedResponse,
+    OpenTradesResponse,
     PendingTradeResponse,
     PendingTradesResponse,
     TradeClosedResponse,
+    TradeStatsResponse,
     TradeUpdateResponse,
 )
 from schemas.trading import (
@@ -58,11 +61,11 @@ from utils.exceptions import (
 )
 from utils.logger import log_error, log_info
 from utils.prices import get_ticker_price
-from services.trade_logger import TradeLogger
+from services.trading.trade_logger import TradeLogger
 from utils.transformers import transform_pending_trade
 from utils.validation import parse_uuid, safe_float
 
-router = APIRouter(prefix="/trades", tags=["Trade Management"])
+router = APIRouter(prefix="/trades", tags=["Trades"])
 
 
 @router.get("/market-status")
@@ -142,6 +145,222 @@ async def get_trade_or_error(
 # --- Endpoints ---
 
 
+@router.get("/stats", response_model=TradeStatsResponse, summary="Trade Stats")
+async def get_trade_stats(
+    date: Optional[str] = Query(
+        default=None,
+        description="Date in YYYY-MM-DD format. Defaults to today.",
+    ),
+    repos: Repositories = Depends(get_repositories),
+    engine=Depends(get_trading_engine),
+) -> TradeStatsResponse:
+    """
+    Comprehensive trade statistics for a date.
+
+    This is the SINGLE SOURCE OF TRUTH for trade statistics.
+    Used by both Dashboard and Backtester for on-demand stats.
+
+    For today: includes open_count and breakeven_count for live positions.
+    For historical dates: only closed trade stats (no open positions).
+
+    Returns:
+        Full statistics including wins, losses, P&L, exit breakdown,
+        tag analysis, and time-of-day analysis.
+    """
+    from utils.stats import compute_full_trade_stats
+
+    # Parse date or default to today
+    if date:
+        try:
+            target_date = datetime.strptime(date, "%Y-%m-%d").date()
+        except ValueError:
+            from utils.exceptions import ValidationError
+
+            raise ValidationError(
+                "Invalid date format. Use YYYY-MM-DD",
+                code="INVALID_DATE_FORMAT",
+                details={"field": "date", "value": date},
+            )
+    else:
+        target_date = datetime.now(engine.tz).date()
+
+    is_today = target_date == datetime.now(engine.tz).date()
+    day_start = datetime(target_date.year, target_date.month, target_date.day, tzinfo=engine.tz)
+
+    # Get closed trades for this date
+    closed_trades = await repos.get_closed_trades_for_date(target_date, day_start)
+
+    # Compute full stats using shared function
+    stats = compute_full_trade_stats(closed_trades)
+
+    # For today, also get open trade info
+    open_count = 0
+    breakeven_count = 0
+    if is_today:
+        latest_run = await repos.backtest_runs.get_latest_for_date(target_date)
+        if latest_run:
+            backtest_trades = await repos.trades.get_open_trades_by_run_id(
+                latest_run["id"], today_start=day_start
+            )
+            live_trades_after = await repos.trades.get_open_trades_non_backtest_after(
+                latest_run["completed_at"], day_start
+            )
+            open_trades = backtest_trades + live_trades_after
+        else:
+            open_trades = await repos.trades.get_open_trades_non_backtest(today_start=day_start)
+
+        open_count = len(open_trades)
+        breakeven_count = sum(1 for t in open_trades if t.get("breakeven_triggered", False))
+
+    return TradeStatsResponse(
+        date=target_date.isoformat(),
+        total_trades=stats["total_trades"],
+        wins=stats["wins"],
+        losses=stats["losses"],
+        open_count=open_count,
+        breakeven_count=breakeven_count,
+        win_rate=stats["win_rate"],
+        total_pnl_dollars=stats["total_pnl_dollars"],
+        total_points=stats["total_points"],
+        avg_win_dollars=stats["avg_win_dollars"],
+        avg_loss_dollars=stats["avg_loss_dollars"],
+        profit_factor=stats["profit_factor"],
+        exit_breakdown=stats["exit_breakdown"],
+        tag_analysis=stats["tag_analysis"],
+        time_of_day_analysis=stats["time_of_day_analysis"],
+    )
+
+
+@router.get("/open", response_model=OpenTradesResponse, summary="Open Trades")
+async def get_open_trades(
+    db=Depends(get_db),
+    engine=Depends(get_trading_engine),
+    repos: Repositories = Depends(get_repositories),
+) -> OpenTradesResponse:
+    """
+    Open trades with current P&L.
+
+    Returns today's open trades with calculated P&L based on current prices.
+    Prices are delivered via WebSocket - not included in this response.
+    """
+    from utils.instruments import get_contract_multiplier
+    from utils.transformers import transform_base_trade_fields, transform_target_fields
+
+    today_start = datetime.now(engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
+    today_date = today_start.date()
+
+    # Apply backtest run filtering
+    latest_run = await repos.backtest_runs.get_latest_for_date(today_date)
+
+    if latest_run:
+        backtest_trades = await repos.trades.get_open_trades_by_run_id(
+            latest_run["id"], today_start=today_start
+        )
+        live_trades_after = await repos.trades.get_open_trades_non_backtest_after(
+            latest_run["completed_at"], today_start
+        )
+        trades = backtest_trades + live_trades_after
+    else:
+        trades = await repos.trades.get_open_trades_non_backtest(today_start=today_start)
+
+    result_trades = []
+    total_pnl_pct = 0.0
+    total_pnl_dollars = 0.0
+
+    for trade in trades:
+        entry_price = float(trade["entry_price"])
+        ticker = trade.get("ticker", "MES1")
+
+        # Get current price
+        ticker_current_price = (
+            (await engine.price_provider.get_price(ticker) if engine.price_provider else None)
+            or await get_ticker_price(db, ticker)
+            or entry_price
+        )
+
+        # P&L calculation
+        pnl_pct = ((ticker_current_price - entry_price) / entry_price) * 100 if entry_price else 0
+        if trade.get("direction") == "short":
+            pnl_pct = -pnl_pct
+
+        contract_multiplier = get_contract_multiplier(ticker)
+        pnl_dollars = (ticker_current_price - entry_price) * contract_multiplier
+        if trade.get("direction") == "short":
+            pnl_dollars = -pnl_dollars
+
+        total_pnl_pct += pnl_pct
+        total_pnl_dollars += pnl_dollars
+
+        # Peak/drawdown
+        peak_pnl_pct = float(trade.get("peak_pnl_pct", 0) or 0)
+        max_drawdown_pct = float(trade.get("max_drawdown_pct", 0) or 0)
+        if pnl_pct > peak_pnl_pct:
+            peak_pnl_pct = pnl_pct
+
+        peak_pnl_dollars = (peak_pnl_pct / 100) * entry_price * contract_multiplier
+        max_drawdown_dollars = (max_drawdown_pct / 100) * entry_price * contract_multiplier
+
+        # Build trade dict
+        position = transform_base_trade_fields(trade)
+        position["price_updated_at"] = datetime.now(pytz.UTC).isoformat()
+        position["current_price"] = round(ticker_current_price, 2)
+        position["pnl_pct"] = round(pnl_pct)
+        position["pnl_dollars"] = round(pnl_dollars, 2)
+        position["peak_pnl_pct"] = round(peak_pnl_pct)
+        position["peak_pnl_dollars"] = round(peak_pnl_dollars, 2)
+        position["max_drawdown_pct"] = round(max_drawdown_pct)
+        position["max_drawdown_dollars"] = round(max_drawdown_dollars, 2)
+        position.update(transform_target_fields(trade))
+
+        result_trades.append(position)
+
+    return OpenTradesResponse(
+        trades=result_trades,
+        count=len(result_trades),
+        total_pnl_pct=round(total_pnl_pct, 2),
+        total_pnl_dollars=round(total_pnl_dollars, 2),
+    )
+
+
+@router.get("/closed", response_model=ClosedTradesResponse, summary="Closed Trades")
+async def get_closed_trades(
+    date: Optional[str] = Query(
+        default=None,
+        description="Date in YYYY-MM-DD format. Defaults to today.",
+    ),
+    engine=Depends(get_trading_engine),
+    repos: Repositories = Depends(get_repositories),
+) -> ClosedTradesResponse:
+    """
+    Closed trades for a date.
+
+    Returns closed trades for the specified date (defaults to today).
+    Uses latest backtest run logic: if a backtest exists for the date,
+    shows only trades from that run.
+    """
+    from utils.transformers import transform_closed_position
+
+    if date:
+        try:
+            target_date = datetime.strptime(date, "%Y-%m-%d").replace(tzinfo=engine.tz)
+        except ValueError:
+            from utils.exceptions import ValidationError
+
+            raise ValidationError(
+                "Invalid date format. Use YYYY-MM-DD",
+                code="INVALID_DATE_FORMAT",
+                details={"field": "date", "value": date},
+            )
+    else:
+        target_date = datetime.now(engine.tz)
+
+    date_start = target_date.replace(hour=0, minute=0, second=0, microsecond=0)
+    closed_trades = await repos.get_closed_trades_for_date(target_date.date(), date_start)
+    trades = [transform_closed_position(trade) for trade in closed_trades]
+
+    return ClosedTradesResponse(trades=trades, count=len(trades))
+
+
 @router.get("/pending", response_model=PendingTradesResponse, summary="Pending Trades")
 async def get_pending_trades(
     repos: Repositories = Depends(get_repositories),
@@ -202,7 +421,11 @@ def _get_exit_setting_price(trade: dict, setting_path: str) -> Optional[float]:
     return safe_float(value)
 
 
-@router.patch("/{trade_id}/price-profit-target", response_model=TradeUpdateResponse)
+@router.patch(
+    "/{trade_id}/price-profit-target",
+    response_model=TradeUpdateResponse,
+    summary="Update Take Profit",
+)
 async def update_trade_price_profit_target(
     trade_id: str, body: PriceProfitTargetUpdate, repos: Repositories = Depends(get_repositories)
 ) -> TradeUpdateResponse:
@@ -240,7 +463,9 @@ async def update_trade_price_profit_target(
     }
 
 
-@router.patch("/{trade_id}/price-stop-loss", response_model=TradeUpdateResponse)
+@router.patch(
+    "/{trade_id}/price-stop-loss", response_model=TradeUpdateResponse, summary="Update Stop Loss"
+)
 async def update_trade_price_stop_loss(
     trade_id: str, body: PriceStopLossUpdate, repos: Repositories = Depends(get_repositories)
 ) -> TradeUpdateResponse:
@@ -582,7 +807,7 @@ async def close_all_trades_manually(db=Depends(get_db), engine=Depends(get_tradi
     }
 
 
-@router.get("/{trade_id}/logs")
+@router.get("/{trade_id}/logs", summary="Trade Logs")
 async def get_trade_logs(
     trade_id: str,
     repos: Repositories = Depends(get_repositories),

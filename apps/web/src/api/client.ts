@@ -87,39 +87,78 @@ class KeryxAPI {
           reference_type: string
         }
       }
-    }>('/positions/open')
+    }>('/trades/open')
     return {
-      positions: response.positions,
-      current_price: response.current_price,
-      open_price: response.open_price,
-      open_price_timestamp: response.open_price_timestamp,
-      ticker_prices: response.ticker_prices
+      positions: response.trades,
+      current_price: 0, // Prices now come via WebSocket
+      open_price: null,
+      open_price_timestamp: null,
+      ticker_prices: {} // Prices now come via WebSocket
     }
   }
 
   async getClosedPositions(): Promise<Position[]> {
-    const response = await this.request<{ positions: Position[] }>('/positions/closed')
-    return response.positions
+    const response = await this.request<{ trades: Position[] }>('/trades/closed')
+    return response.trades
   }
 
   async getHistoricalPositions(date?: string): Promise<Position[]> {
-    const path = date ? `/positions/closed?date=${date}` : '/positions/closed'
-    const response = await this.request<{ positions: Position[] }>(path)
-    return response.positions
+    const path = date ? `/trades/closed?date=${date}` : '/trades/closed'
+    const response = await this.request<{ trades: Position[] }>(path)
+    return response.trades
   }
 
   async getPositionsSummary(): Promise<PositionsPnL> {
-    return this.request('/positions/summary')
+    // Use new unified stats endpoint
+    const stats = await this.request<{
+      open_count: number
+      total_trades: number
+      breakeven_count: number
+      total_pnl_dollars: number
+      exit_breakdown: Record<string, number>
+    }>('/trades/stats')
+    return {
+      open_count: stats.open_count,
+      closed_count: stats.total_trades,
+      breakeven_count: stats.breakeven_count,
+      total_pnl_dollars: stats.total_pnl_dollars,
+      exit_breakdown: stats.exit_breakdown
+    }
   }
 
   async getHistoricalSummary(date: string): Promise<{
     date: string
-    closed_count: number
+    total_trades: number
     wins: number
     losses: number
+    win_rate: number
     total_pnl_dollars: number
+    total_points: number
+    exit_breakdown: Record<string, number>
   }> {
-    return this.request(`/positions/summary/historical?date=${date}`)
+    return this.request(`/trades/stats?date=${date}`)
+  }
+
+  // Full trade stats (unified endpoint)
+  async getTradeStats(date?: string): Promise<{
+    date: string
+    total_trades: number
+    wins: number
+    losses: number
+    open_count: number
+    breakeven_count: number
+    win_rate: number
+    total_pnl_dollars: number
+    total_points: number
+    avg_win_dollars: number
+    avg_loss_dollars: number
+    profit_factor: number
+    exit_breakdown: Record<string, number>
+    tag_analysis: Record<string, { count: number; wins: number; total_pnl: number }>
+    time_of_day_analysis: Record<string, { count: number; wins: number; win_rate: number; total_pnl: number; avg_pnl: number }>
+  }> {
+    const path = date ? `/trades/stats?date=${date}` : '/trades/stats'
+    return this.request(path)
   }
 
   // Trades

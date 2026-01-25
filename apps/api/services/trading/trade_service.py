@@ -51,7 +51,7 @@ from events import (
 )
 from utils.logger import log_debug, log_error, log_info, log_warning
 from utils.price_provider import PriceProvider
-from services.trade_logger import TradeLogger
+from services.trading.trade_logger import TradeLogger
 
 # Import private modules (internal use only)
 from ._qualification import TradeAlertQualificationResult, TradeAlertQualifier
@@ -1069,17 +1069,26 @@ class TradeService:
         """
         return await self.alert_repo.get_confidence_with_alert(alert_id)
 
-    async def get_closed_trades_for_run(self, run_id: UUID) -> list[dict]:
+    async def get_closed_trades_for_run(
+        self,
+        run_id: UUID,
+        day_start: "datetime | None" = None,
+        day_end: "datetime | None" = None,
+    ) -> list[dict]:
         """
         Get closed trades for a backtest run.
 
         Args:
             run_id: Backtest run UUID
+            day_start: Optional start of day filter (timezone-aware datetime)
+            day_end: Optional end of day filter (timezone-aware datetime)
 
         Returns:
             List of closed trade dicts with qualification details
         """
-        return await self.trade_repo.get_closed_trades_by_run_id(run_id)
+        return await self.trade_repo.get_closed_trades_by_run_id(
+            run_id, day_start=day_start, day_end=day_end
+        )
 
     # =========================================================================
     # PUBLIC API - Qualification
@@ -1285,26 +1294,24 @@ class TradeService:
 
         direction = alert.get("direction", "bullish")
 
-        # Cross-ticker price resolution: when alert ticker differs from trade ticker,
-        # use the trade ticker's price instead of the alert's embedded price
-        alert_ticker = alert.get("ticker")
-        if alert_ticker and alert_ticker != ticker and time_context:
-            # Look up the trade ticker's price at the alert time
-            trade_ticker_price = time_context.get_price_at(time_context.current_time)
-            if trade_ticker_price:
-                entry_price = Decimal(str(trade_ticker_price))
-                log_debug(
-                    f"Cross-ticker: Using {ticker} price {trade_ticker_price} instead of "
-                    f"{alert_ticker} price {alert.get('price')}"
-                )
-            else:
-                # Fallback to alert price if lookup fails
-                entry_price = Decimal(str(alert["price"]))
-                log_warning(
-                    f"Cross-ticker: Could not find {ticker} price, using alert price {alert['price']}"
-                )
+        # Always use authoritative price, never alert price
+        # Alert prices from TradingView don't match actual market data
+        if time_context:
+            # Backtesting: use pre-loaded historical price from time_context
+            entry_price_float = time_context.get_price_at(time_context.current_time)
+            if entry_price_float is None:
+                raise ValueError(f"No price available for {ticker} at {time_context.current_time}")
+            entry_price = Decimal(str(entry_price_float))
+            log_debug(f"Entry price from time_context: {entry_price}")
         else:
-            entry_price = Decimal(str(alert["price"]))
+            # Live trading: use price_provider (DB → Schwab fallback)
+            if not self.price_provider:
+                raise ValueError("No price_provider available for live trading")
+            entry_price_float = await self.price_provider.get_price(ticker)
+            if entry_price_float is None:
+                raise ValueError(f"No price available for {ticker} from any source")
+            entry_price = Decimal(str(entry_price_float))
+            log_debug(f"Entry price from price_provider: {entry_price}")
         tags = ",".join(qualification_tags) if qualification_tags else ""
 
         # Close opposite direction trades before opening new one

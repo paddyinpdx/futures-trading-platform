@@ -43,4 +43,5 @@ export interface PositionsPnL {
   closed_count: number
   breakeven_count: number
   total_pnl_dollars: number
+  exit_breakdown: Record<string, number>
 }

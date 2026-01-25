@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict 8XYhli8J7W0Tf4Y7R0PlP5MXoRhWXsPotHYzmE44C9sXmac7D5S5wwFaySmTC6u
+\restrict mnv7KB1OCHSZbYmelwKz5F78IByEfM0P97QI6N1VsMXoxTghqXbkbwpfCrEel0d
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -55,7 +55,6 @@ CREATE TABLE public.backtest_runs (
     started_at timestamp with time zone DEFAULT now(),
     completed_at timestamp with time zone,
     error_message text,
-    results jsonb,
     data_availability jsonb,
     CONSTRAINT check_backtest_status CHECK (((status)::text = ANY ((ARRAY['running'::character varying, 'completed'::character varying, 'failed'::character varying, 'cancelled'::character varying])::text[])))
 );
@@ -124,13 +123,6 @@ COMMENT ON COLUMN public.backtest_runs.quantity IS 'Number of contracts/shares p
 --
 
 COMMENT ON COLUMN public.backtest_runs.status IS 'Run status: running, completed, failed, cancelled';
-
-
---
--- Name: COLUMN backtest_runs.results; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.backtest_runs.results IS 'JSONB containing metrics, analysis, and statistics';
 
 
 --
@@ -1363,5 +1355,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict 8XYhli8J7W0Tf4Y7R0PlP5MXoRhWXsPotHYzmE44C9sXmac7D5S5wwFaySmTC6u
+\unrestrict mnv7KB1OCHSZbYmelwKz5F78IByEfM0P97QI6N1VsMXoxTghqXbkbwpfCrEel0d
 

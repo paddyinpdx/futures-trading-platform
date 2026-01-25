@@ -2,7 +2,7 @@
 Backtest Run Repository
 
 Provides CRUD operations for backtest_runs table.
-Stores run metadata, configuration snapshots, and results.
+Stores run metadata and configuration snapshots.
 """
 
 import json
@@ -20,7 +20,7 @@ class BacktestRunRepository(BaseRepository):
         """Parse JSONB fields from string to dict."""
         if row is None:
             return None
-        for field in ("config_snapshot", "results", "data_availability"):
+        for field in ("config_snapshot", "data_availability"):
             if row.get(field) and isinstance(row[field], str):
                 row[field] = json.loads(row[field])
         return row
@@ -59,7 +59,7 @@ class BacktestRunRepository(BaseRepository):
                    date_range_start, date_range_end,
                    ticker, quantity,
                    status, started_at, completed_at, error_message,
-                   results, data_availability
+                   data_availability
             FROM backtest_runs
             {where_clause}
             ORDER BY started_at DESC
@@ -76,7 +76,7 @@ class BacktestRunRepository(BaseRepository):
                    date_range_start, date_range_end,
                    ticker, quantity,
                    status, started_at, completed_at, error_message,
-                   results, data_availability
+                   data_availability
             FROM backtest_runs
             WHERE id = $1
         """
@@ -103,7 +103,7 @@ class BacktestRunRepository(BaseRepository):
                    date_range_start, date_range_end,
                    ticker, quantity,
                    status, started_at, completed_at, error_message,
-                   results, data_availability
+                   data_availability
             FROM backtest_runs
             WHERE date_range_start <= $1
               AND date_range_end >= $1
@@ -151,7 +151,7 @@ class BacktestRunRepository(BaseRepository):
                       date_range_start, date_range_end,
                       ticker, quantity,
                       status, started_at, completed_at, error_message,
-                      results, data_availability
+                      data_availability
         """
         row = await self.fetchrow(
             query,
@@ -165,13 +165,14 @@ class BacktestRunRepository(BaseRepository):
         )
         return self._parse_run(row)
 
-    async def complete(self, run_id: UUID, results: dict) -> Optional[dict]:
+    async def complete(self, run_id: UUID) -> Optional[dict]:
         """
-        Mark a run as completed with results.
+        Mark a run as completed.
+
+        Stats are computed on-the-fly from the trades table.
 
         Args:
             run_id: Run ID to update
-            results: Results JSONB containing metrics and analysis
 
         Returns:
             Updated run record or None if not found
@@ -179,16 +180,15 @@ class BacktestRunRepository(BaseRepository):
         query = """
             UPDATE backtest_runs
             SET status = 'completed',
-                completed_at = NOW(),
-                results = $2
+                completed_at = NOW()
             WHERE id = $1
             RETURNING id, profile_name, config_snapshot,
                       date_range_start, date_range_end,
                       ticker, quantity,
                       status, started_at, completed_at, error_message,
-                      results, data_availability
+                      data_availability
         """
-        row = await self.fetchrow(query, run_id, json.dumps(results))
+        row = await self.fetchrow(query, run_id)
         return self._parse_run(row)
 
     async def fail(self, run_id: UUID, error_message: str) -> Optional[dict]:
@@ -212,7 +212,7 @@ class BacktestRunRepository(BaseRepository):
                       date_range_start, date_range_end,
                       ticker, quantity,
                       status, started_at, completed_at, error_message,
-                      results, data_availability
+                      data_availability
         """
         row = await self.fetchrow(query, run_id, error_message)
         return self._parse_run(row)
@@ -236,7 +236,7 @@ class BacktestRunRepository(BaseRepository):
                       date_range_start, date_range_end,
                       ticker, quantity,
                       status, started_at, completed_at, error_message,
-                      results, data_availability
+                      data_availability
         """
         row = await self.fetchrow(query, run_id)
         return self._parse_run(row)
@@ -290,3 +290,24 @@ class BacktestRunRepository(BaseRepository):
         """
         rows = await self.fetch(query)
         return {row["status"]: row["count"] for row in rows}
+
+    async def count_alerts_by_date_for_run(self, run_id: UUID) -> dict[str, int]:
+        """
+        Count trade alert qualifications by date for a backtest run.
+
+        Args:
+            run_id: Backtest run ID
+
+        Returns:
+            Dict mapping date string to alert count
+        """
+        query = """
+            SELECT DATE(ta.created_at AT TIME ZONE 'America/Los_Angeles') as alert_date,
+                   COUNT(*) as count
+            FROM trade_alert_qualifications taq
+            JOIN trade_alerts ta ON taq.trade_alert_id = ta.id
+            WHERE taq.backtest_run_id = $1
+            GROUP BY DATE(ta.created_at AT TIME ZONE 'America/Los_Angeles')
+        """
+        rows = await self.fetch(query, run_id)
+        return {str(row["alert_date"]): row["count"] for row in rows}

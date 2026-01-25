@@ -112,6 +112,16 @@ class TradeUpdateResponse(BaseModel):
     previous: Optional[float] = None
     new_value: float
 
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "status": "updated",
+                "trade_id": "550e8400-e29b-41d4-a716-446655440000",
+                "previous": 6100.00,
+                "new_value": 6110.00,
+            }
+        }
+
 
 class TradeOpenedResponse(BaseModel):
     """Response when a trade is opened."""
@@ -138,6 +148,19 @@ class PendingTradeResponse(BaseModel):
     ticker: str
     message: Optional[str] = None
 
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "status": "pending",
+                "trade_id": "550e8400-e29b-41d4-a716-446655440000",
+                "direction": "long",
+                "limit_price": 6050.00,
+                "current_price": 6055.00,
+                "ticker": "MES1",
+                "message": "Limit order created, waiting for fill",
+            }
+        }
+
 
 class ManualTradeOpenedResponse(BaseModel):
     """Response when a manual trade is opened (market order)."""
@@ -152,6 +175,21 @@ class ManualTradeOpenedResponse(BaseModel):
     breakeven_mode: Optional[str] = None
     price_breakeven: Optional[float] = None
 
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "status": "opened",
+                "trade_id": "550e8400-e29b-41d4-a716-446655440000",
+                "direction": "long",
+                "entry_price": 6050.00,
+                "ticker": "MES1",
+                "price_profit_target": 6070.00,
+                "price_stop_loss": 6040.00,
+                "breakeven_mode": "after_target",
+                "price_breakeven": 6055.00,
+            }
+        }
+
 
 class TradeClosedResponse(BaseModel):
     """Response when a trade is closed."""
@@ -162,6 +200,18 @@ class TradeClosedResponse(BaseModel):
     exit_price: float
     pnl_pct: float
     pnl_dollars: float
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "status": "closed",
+                "trade_id": "550e8400-e29b-41d4-a716-446655440000",
+                "exit_reason": "target",
+                "exit_price": 6070.00,
+                "pnl_pct": 0.33,
+                "pnl_dollars": 100.00,
+            }
+        }
 
 
 class ClosedTradeInfo(BaseModel):
@@ -184,6 +234,29 @@ class CloseAllResponse(BaseModel):
     total_pnl_dollars: float
     trades: list[ClosedTradeInfo] = Field(description="Closed trades")
 
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "status": "closed",
+                "count": 2,
+                "total_pnl_dollars": 150.00,
+                "trades": [
+                    {
+                        "trade_id": "550e8400-e29b-41d4-a716-446655440001",
+                        "exit_reason": "manual",
+                        "pnl_pct": 0.25,
+                        "pnl_dollars": 75.00,
+                    },
+                    {
+                        "trade_id": "550e8400-e29b-41d4-a716-446655440002",
+                        "exit_reason": "manual",
+                        "pnl_pct": 0.25,
+                        "pnl_dollars": 75.00,
+                    },
+                ],
+            }
+        }
+
 
 class TradeModeResponse(BaseModel):
     """Response from mode update."""
@@ -200,6 +273,15 @@ class ConfirmTradeResponse(BaseModel):
     status: str
     trade_id: Optional[str] = None
     alert_id: str
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "status": "confirmed",
+                "trade_id": "550e8400-e29b-41d4-a716-446655440000",
+                "alert_id": "660e8400-e29b-41d4-a716-446655440000",
+            }
+        }
 
 
 # --- Trade List Responses ---
@@ -316,18 +398,31 @@ class PendingTradeItem(BaseModel):
         extra = "forbid"
 
 
-class OpenTradesResponse(BaseModel):
-    """Response from GET /trades."""
-
-    open_trades: list[TradeItem] = Field(description="List of open trades")
-    count: int
-
-
 class PendingTradesResponse(BaseModel):
     """Response from GET /trades/pending."""
 
     pending_trades: list[PendingTradeItem] = Field(description="List of pending trades")
     count: int
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "pending_trades": [
+                    {
+                        "id": "550e8400-e29b-41d4-a716-446655440000",
+                        "ticker": "MES1",
+                        "direction": "long",
+                        "status": "pending",
+                        "quantity": 1,
+                        "limit_price": 6050.00,
+                        "price_profit_target": 6070.00,
+                        "price_stop_loss": 6040.00,
+                        "created_at": "2026-01-24T09:30:00Z",
+                    }
+                ],
+                "count": 1,
+            }
+        }
 
 
 class CancelTradeResponse(BaseModel):
@@ -335,6 +430,14 @@ class CancelTradeResponse(BaseModel):
 
     status: str
     message: str
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "status": "cancelled",
+                "message": "Pending order cancelled",
+            }
+        }
 
 
 # --- Position Responses ---
@@ -349,7 +452,7 @@ class TickerPrice(BaseModel):
 
 
 class OpenPositionsResponse(BaseModel):
-    """Response from GET /positions/open."""
+    """Response from GET /positions/open. DEPRECATED - use OpenTradesResponse."""
 
     current_price: float = Field(description="Current SPX price")
     open_price: Optional[float] = Field(description="Today's opening price")
@@ -364,11 +467,70 @@ class OpenPositionsResponse(BaseModel):
     )
 
 
+class OpenTradesResponse(BaseModel):
+    """
+    Response from GET /trades/open.
+
+    Returns open trades with current P&L. Prices are delivered via WebSocket,
+    not bundled in this response.
+    """
+
+    trades: list["OpenPosition"] = Field(description="List of open trades")
+    count: int = Field(description="Number of open trades")
+    total_pnl_pct: float = Field(description="Total unrealized P&L percentage")
+    total_pnl_dollars: float = Field(description="Total unrealized P&L in dollars")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "trades": [
+                    {
+                        "id": "550e8400-e29b-41d4-a716-446655440000",
+                        "ticker": "MES1",
+                        "direction": "long",
+                        "entry_price": 6050.00,
+                        "current_price": 6055.00,
+                        "pnl_dollars": 25.00,
+                        "pnl_pct": 0.08,
+                    }
+                ],
+                "count": 1,
+                "total_pnl_pct": 0.08,
+                "total_pnl_dollars": 25.00,
+            }
+        }
+
+
 class ClosedPositionsResponse(BaseModel):
-    """Response from GET /positions/closed."""
+    """Response from GET /positions/closed. DEPRECATED - use ClosedTradesResponse."""
 
     positions: list["ClosedPosition"] = Field(description="List of closed positions")
     count: int = Field(description="Number of closed positions")
+
+
+class ClosedTradesResponse(BaseModel):
+    """Response from GET /trades/closed."""
+
+    trades: list["ClosedPosition"] = Field(description="List of closed trades")
+    count: int = Field(description="Number of closed trades")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "trades": [
+                    {
+                        "id": "550e8400-e29b-41d4-a716-446655440001",
+                        "ticker": "MES1",
+                        "direction": "long",
+                        "entry_price": 6050.00,
+                        "exit_price": 6055.00,
+                        "pnl_dollars": 25.00,
+                        "exit_reason": "target",
+                    }
+                ],
+                "count": 1,
+            }
+        }
 
 
 class PositionHistoryResponse(BaseModel):
@@ -379,12 +541,113 @@ class PositionHistoryResponse(BaseModel):
 
 
 class PositionsSummaryResponse(BaseModel):
-    """Response from GET /positions/summary."""
+    """Response from GET /positions/summary. DEPRECATED - use TradeStatsResponse."""
 
     open_count: int = Field(description="Number of open positions")
     closed_count: int = Field(description="Number of closed positions today")
     breakeven_count: int = Field(description="Number of positions at breakeven")
     total_pnl_dollars: float = Field(description="Total P&L in dollars")
+    exit_breakdown: dict[str, int] = Field(
+        default_factory=dict,
+        description="Count of trades by exit reason (e.g., {'target': 5, 'stop_loss': 2})",
+    )
+
+
+class TagAnalysisItem(BaseModel):
+    """Performance stats for a single tag."""
+
+    count: int = Field(description="Number of trades with this tag")
+    wins: int = Field(description="Number of winning trades")
+    total_pnl: float = Field(description="Total P&L in dollars")
+
+
+class TimeOfDayAnalysisItem(BaseModel):
+    """Performance stats for a single hour."""
+
+    count: int = Field(description="Number of trades opened this hour")
+    wins: int = Field(description="Number of winning trades")
+    win_rate: float = Field(description="Win rate percentage")
+    total_pnl: float = Field(description="Total P&L in dollars")
+    avg_pnl: float = Field(description="Average P&L per trade")
+
+
+class TradeStatsResponse(BaseModel):
+    """
+    Comprehensive trade statistics for a date.
+
+    Response from GET /trades/stats. This is the SINGLE SOURCE OF TRUTH
+    for trade statistics, used by both Dashboard and Backtester.
+    """
+
+    date: str = Field(description="Date these stats are for (YYYY-MM-DD)")
+
+    # Counts
+    total_trades: int = Field(description="Total number of closed trades")
+    wins: int = Field(description="Number of winning trades (pnl > 0)")
+    losses: int = Field(description="Number of losing trades (pnl <= 0)")
+    open_count: int = Field(default=0, description="Number of currently open trades (today only)")
+    breakeven_count: int = Field(default=0, description="Open trades at breakeven (today only)")
+
+    # Performance
+    win_rate: float = Field(description="Win rate percentage")
+    total_pnl_dollars: float = Field(description="Total realized P&L in dollars")
+    total_points: float = Field(description="Total points gained/lost")
+    avg_win_dollars: float = Field(default=0, description="Average winning trade P&L")
+    avg_loss_dollars: float = Field(default=0, description="Average losing trade P&L")
+    profit_factor: float = Field(default=0, description="Gross wins / gross losses")
+
+    # Breakdown analysis
+    exit_breakdown: dict[str, int] = Field(
+        default_factory=dict,
+        description="Count by exit reason (e.g., {'target': 5, 'stop_loss': 2})",
+    )
+    tag_analysis: dict[str, TagAnalysisItem] = Field(
+        default_factory=dict,
+        description="Performance breakdown by trade tag",
+    )
+    time_of_day_analysis: dict[str, TimeOfDayAnalysisItem] = Field(
+        default_factory=dict,
+        description="Performance breakdown by hour (e.g., {'09:00': {...}})",
+    )
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "date": "2026-01-22",
+                "total_trades": 8,
+                "wins": 5,
+                "losses": 3,
+                "open_count": 0,
+                "breakeven_count": 0,
+                "win_rate": 62.5,
+                "total_pnl_dollars": 533.60,
+                "total_points": 12.5,
+                "avg_win_dollars": 150.00,
+                "avg_loss_dollars": 75.50,
+                "profit_factor": 1.98,
+                "exit_breakdown": {"target": 5, "stop_loss": 2, "ema_exit": 1},
+                "tag_analysis": {
+                    "reversal": {"count": 4, "wins": 3, "total_pnl": 320.00},
+                    "breakout": {"count": 2, "wins": 1, "total_pnl": 100.00},
+                },
+                "time_of_day_analysis": {
+                    "09:00": {
+                        "count": 3,
+                        "wins": 2,
+                        "win_rate": 66.7,
+                        "total_pnl": 200.00,
+                        "avg_pnl": 66.67,
+                    },
+                    "10:00": {
+                        "count": 2,
+                        "wins": 1,
+                        "win_rate": 50.0,
+                        "total_pnl": 50.00,
+                        "avg_pnl": 25.00,
+                    },
+                },
+            }
+        }
 
 
 # --- Position Item Models (embedded objects) ---

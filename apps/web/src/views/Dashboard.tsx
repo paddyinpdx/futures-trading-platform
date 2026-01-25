@@ -7,6 +7,7 @@ import { PendingOrderCard } from '@/components/trading/PendingOrderCard'
 import { PnLDisplay } from '@/components/trading/PnLDisplay'
 import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
+import { formatExitReason, getExitReasonColor } from '@/utils/exitReasons'
 import { api } from '@/api/client'
 import type { Position } from '@/api/types'
 
@@ -16,12 +17,21 @@ interface DashboardProps {
 
 export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   const { openPositions, closedPositions, pendingOrders, summary, loading, fetchAll } = usePositionsStore()
-  const { globalDate, isGlobalDateToday } = useSystemStore()
+  const { globalDate, isGlobalDateToday, setHistoricalPnL } = useSystemStore()
   const [showCloseAllConfirm, setShowCloseAllConfirm] = useState(false)
   const [closingAll, setClosingAll] = useState(false)
 
   // Historical data state (used when viewing past dates)
   const [historicalPositions, setHistoricalPositions] = useState<Position[]>([])
+  const [historicalSummary, setHistoricalSummary] = useState<{
+    total_trades: number
+    wins: number
+    losses: number
+    win_rate: number
+    total_pnl_dollars: number
+    total_points: number
+    exit_breakdown: Record<string, number>
+  } | null>(null)
   const [historicalLoading, setHistoricalLoading] = useState(false)
 
   // Track the current request to prevent race conditions when switching dates quickly
@@ -29,7 +39,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
 
   const isToday = isGlobalDateToday()
 
-  // Fetch historical positions when date changes
+  // Fetch historical positions and summary when date changes
   const fetchHistorical = useCallback(async () => {
     if (isToday) return
 
@@ -44,7 +54,11 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
 
     setHistoricalLoading(true)
     try {
-      const positions = await api.getHistoricalPositions(globalDate)
+      // Fetch both positions and summary from API in parallel
+      const [positions, summaryData] = await Promise.all([
+        api.getHistoricalPositions(globalDate),
+        api.getHistoricalSummary(globalDate),
+      ])
 
       // Check if this request was aborted (newer request started)
       if (abortController.signal.aborted) return
@@ -52,18 +66,20 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
       // Sort by opened_at ascending for chronological display
       positions.sort((a, b) => new Date(a.opened_at).getTime() - new Date(b.opened_at).getTime())
       setHistoricalPositions(positions)
+      setHistoricalSummary(summaryData)
     } catch (error) {
       // Ignore abort errors
       if (abortController.signal.aborted) return
-      console.error('Failed to fetch historical positions:', error)
+      console.error('Failed to fetch historical data:', error)
       setHistoricalPositions([])
+      setHistoricalSummary(null)
     } finally {
       // Only clear loading if this is still the current request
       if (!abortController.signal.aborted) {
         setHistoricalLoading(false)
       }
     }
-  }, [globalDate, isToday])
+  }, [globalDate, isToday, setHistoricalPnL])
 
   useEffect(() => {
     if (isToday) {
@@ -107,21 +123,12 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     )
   }
 
-  // Calculate points for a position (direction-aware)
-  const calculatePoints = (p: ClosedPosition) => {
+  // Calculate points for a position (direction-aware) - used for today's view
+  const calculatePoints = (p: Position) => {
     if (!p.exit_price || !p.entry_price) return 0
     const diff = p.exit_price - p.entry_price
     return p.direction === 'short' ? -diff : diff
   }
-
-  // Calculate summary stats for historical view
-  const historicalSummary = !isToday ? {
-    total_trades: historicalPositions.length,
-    total_pnl_dollars: historicalPositions.reduce((sum, p) => sum + (p.pnl_dollars || 0), 0),
-    total_points: historicalPositions.reduce((sum, p) => sum + calculatePoints(p), 0),
-    wins: historicalPositions.filter(p => (p.pnl_dollars || 0) > 0).length,
-    losses: historicalPositions.filter(p => (p.pnl_dollars || 0) < 0).length,
-  } : null
 
   // Calculate total points for today's closed positions
   const todayTotalPoints = closedPositions.reduce((sum, p) => sum + calculatePoints(p), 0)
@@ -156,7 +163,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
             <div className="text-2xl font-bold">
               {isToday
                 ? (summary?.closed_count ?? 0)
-                : `${historicalSummary?.wins}W / ${historicalSummary?.losses}L`
+                : `${historicalSummary?.wins}W / ${historicalSummary?.losses}L / ${(historicalSummary?.total_trades ?? 0) - (historicalSummary?.wins ?? 0) - (historicalSummary?.losses ?? 0)}BE`
               }
             </div>
           </CardContent>
@@ -204,14 +211,36 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
             <div className="text-2xl font-bold">
               {isToday
                 ? (summary?.breakeven_count ?? 0)
-                : historicalSummary && historicalSummary.total_trades > 0
-                  ? `${((historicalSummary.wins / historicalSummary.total_trades) * 100).toFixed(0)}%`
+                : historicalSummary
+                  ? `${historicalSummary.win_rate.toFixed(0)}%`
                   : '0%'
               }
             </div>
           </CardContent>
         </Card>
       </div>
+
+      {/* Exit Breakdown - show for both today and historical when there are closed positions */}
+      {(() => {
+        const exitBreakdown = isToday ? summary?.exit_breakdown : historicalSummary?.exit_breakdown
+        if (!exitBreakdown || Object.keys(exitBreakdown).length === 0) return null
+        return (
+          <Card>
+            <CardContent className="py-4">
+              <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+                <span className="font-semibold">Exit Breakdown</span>
+                {Object.entries(exitBreakdown)
+                  .sort(([, a], [, b]) => b - a)
+                  .map(([reason, count]) => (
+                    <span key={reason} className={getExitReasonColor(reason)}>
+                      {formatExitReason(reason)}: {count}
+                    </span>
+                  ))}
+              </div>
+            </CardContent>
+          </Card>
+        )
+      })()}
 
       {/* Pending Orders Grid - only show for today */}
       {isToday && (

@@ -1,11 +1,11 @@
 /**
- * Integration tests for positions and trades
+ * Integration tests for trades (open/closed positions)
  * Tests hit the real test backend at localhost:8100
  */
 import { describe, it, expect, beforeAll } from 'vitest'
 import { TEST_API_BASE, checkTestBackend } from '../utils'
 
-describe('Positions API', () => {
+describe('Trades API - Open Trades', () => {
   beforeAll(async () => {
     const isAvailable = await checkTestBackend()
     if (!isAvailable) {
@@ -13,15 +13,16 @@ describe('Positions API', () => {
     }
   })
 
-  it('should return open positions response structure', async () => {
-    const response = await fetch(`${TEST_API_BASE}/positions/open`)
+  it('should return open trades response structure', async () => {
+    const response = await fetch(`${TEST_API_BASE}/trades/open`)
     // May return error if no SPX price in test DB - that's acceptable
     if (response.ok) {
       const data = await response.json()
-      expect(data).toHaveProperty('positions')
-      expect(data).toHaveProperty('current_price')
-      expect(data).toHaveProperty('open_positions')
-      expect(Array.isArray(data.positions)).toBe(true)
+      expect(data).toHaveProperty('trades')
+      expect(data).toHaveProperty('count')
+      expect(data).toHaveProperty('total_pnl_pct')
+      expect(data).toHaveProperty('total_pnl_dollars')
+      expect(Array.isArray(data.trades)).toBe(true)
     } else {
       // 500 with error body is acceptable for empty test DB
       const data = await response.json()
@@ -29,33 +30,18 @@ describe('Positions API', () => {
     }
   })
 
-  it('should return closed positions response structure', async () => {
-    const response = await fetch(`${TEST_API_BASE}/positions/closed`)
+  it('should return closed trades response structure', async () => {
+    const response = await fetch(`${TEST_API_BASE}/trades/closed`)
     expect(response.ok).toBe(true)
 
     const data = await response.json()
-    expect(data).toHaveProperty('positions')
+    expect(data).toHaveProperty('trades')
     expect(data).toHaveProperty('count')
-    expect(Array.isArray(data.positions)).toBe(true)
-  })
-
-  it('should return positions summary', async () => {
-    const response = await fetch(`${TEST_API_BASE}/positions/summary`)
-    // May return error if no SPX price in test DB
-    if (response.ok) {
-      const data = await response.json()
-      expect(data).toHaveProperty('open_count')
-      expect(data).toHaveProperty('closed_count')
-      expect(data).toHaveProperty('total_pnl_dollars')
-      expect(typeof data.open_count).toBe('number')
-    } else {
-      const data = await response.json()
-      expect(data).toHaveProperty('error')
-    }
+    expect(Array.isArray(data.trades)).toBe(true)
   })
 })
 
-describe('Trades API', () => {
+describe('Trades API - Pending', () => {
   beforeAll(async () => {
     const isAvailable = await checkTestBackend()
     if (!isAvailable) {

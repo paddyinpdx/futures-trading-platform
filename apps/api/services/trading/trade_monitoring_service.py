@@ -31,7 +31,7 @@ from schemas.trading_profiles import (
     ExitSettings,
     TrailingSettings,
 )
-from services.trade_logger import TradeLogger
+from services.trading.trade_logger import TradeLogger
 from utils.error_handling import critical_section
 from utils.logger import log_debug, log_error, log_info, log_warning
 

@@ -140,7 +140,10 @@ class BacktestRunConfig(BaseModel):
 
 
 class BacktestRunResponse(BaseModel):
-    """Response model for a backtest run."""
+    """Response model for a backtest run.
+
+    Stats are computed on-the-fly from trades table via /runs/{run_id}/daily-stats.
+    """
 
     id: UUID
     profile_name: Optional[str] = None
@@ -153,7 +156,6 @@ class BacktestRunResponse(BaseModel):
     started_at: datetime
     completed_at: Optional[datetime]
     error_message: Optional[str]
-    results: Optional[dict[str, Any]]
     data_availability: Optional[dict[str, Any]] = None
 
 

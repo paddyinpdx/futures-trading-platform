@@ -100,6 +100,7 @@ from services.alerts import AlertService
 from services.data_availability import get_backtest_trade_alerts
 from utils.instruments import get_futures_multiplier, get_instrument_type
 from utils.logger import log_debug, log_info, log_warning
+from utils.stats import compute_exit_breakdown
 from utils.transformers import serialize_for_json
 
 # Constants for backtest
@@ -217,17 +218,7 @@ def deep_merge(base: dict, override: dict) -> dict:
     return result
 
 
-def _compute_exit_breakdown(trades: list[dict]) -> dict[str, int]:
-    """Compute exit type breakdown from trades."""
-    breakdown: dict[str, int] = {}
-    for trade in trades:
-        reason = trade.get("exit_reason")
-        if reason:
-            # Normalize EMA variants to "ema_exit"
-            if reason.startswith("lost_") and "ema" in reason.lower():
-                reason = "ema_exit"
-            breakdown[reason] = breakdown.get(reason, 0) + 1
-    return breakdown
+# compute_exit_breakdown moved to utils.trade_stats.compute_exit_breakdown
 
 
 def _count_breakeven_triggered(trades: list[dict]) -> int:
@@ -478,7 +469,7 @@ async def run_date_range(
     total_points = sum(calc_points(t) for t in all_trades)
 
     # Exit breakdown (aggregate)
-    aggregate_exit_breakdown = _compute_exit_breakdown(all_trades)
+    aggregate_exit_breakdown = compute_exit_breakdown(all_trades)
     aggregate_breakeven_count = _count_breakeven_triggered(all_trades)
 
     return {
@@ -494,7 +485,8 @@ async def run_date_range(
         "total_trades": len(all_trades),
         "wins": len(wins),
         "losses": len(losses),
-        "win_rate": round(100 * len(wins) / len(all_trades)) if all_trades else 0,
+        # Win rate excludes breakeven trades (only wins vs losses)
+        "win_rate": round(100 * len(wins) / (len(wins) + len(losses))) if (wins or losses) else 0,
         "total_pnl_dollars": round(total_pnl),
         "total_points": round(total_points, 1),
         "avg_win_dollars": round(sum(t["pnl_dollars"] for t in wins) / len(wins)) if wins else 0,
@@ -931,8 +923,14 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
     # =======================================================================
     # CALCULATE STATS FROM DATABASE
     # Trades are now created and closed via TradeManager, query DB for results
+    # Filter by day_start/day_end to get only trades for this specific date
+    # (prevents cumulative counting in multi-day backtests via run_date_range)
     # =======================================================================
-    closed_trades_raw = await trading_engine.get_closed_trades_for_run(UUID(backtest_run_id))
+    day_start = tz.localize(datetime.combine(backtest_date, datetime.min.time()))
+    day_end = day_start + timedelta(days=1)
+    closed_trades_raw = await trading_engine.get_closed_trades_for_run(
+        UUID(backtest_run_id), day_start=day_start, day_end=day_end
+    )
     # Serialize for JSON (converts Decimal to float, UUID to str, datetime to isoformat)
     closed_trades = serialize_for_json(closed_trades_raw)
 
@@ -955,8 +953,10 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
             "trade_log": trade_log,
         }
 
+    # Categorize: wins (pnl > 0), losses (pnl < 0)
+    # Breakeven trades (pnl = 0) are excluded from win/loss calculation
     wins = [t for t in closed_trades if t["pnl_pct"] > 0]
-    losses = [t for t in closed_trades if t["pnl_pct"] <= 0]
+    losses = [t for t in closed_trades if t["pnl_pct"] < 0]
     total_pnl = sum(t["pnl_dollars"] for t in closed_trades)
 
     gross_wins = sum(t["pnl_pct"] for t in wins) if wins else 0
@@ -998,7 +998,7 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
     total_points = sum(calc_points(t) for t in closed_trades)
 
     # Exit breakdown and breakeven count
-    exit_breakdown = _compute_exit_breakdown(closed_trades)
+    exit_breakdown = compute_exit_breakdown(closed_trades)
     breakeven_count = _count_breakeven_triggered(closed_trades)
 
     return {
@@ -1019,7 +1019,8 @@ async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: di
         "total_trades": len(closed_trades),
         "wins": len(wins),
         "losses": len(losses),
-        "win_rate": round(100 * len(wins) / len(closed_trades)),
+        # Win rate excludes breakeven trades (only wins vs losses)
+        "win_rate": round(100 * len(wins) / (len(wins) + len(losses))) if (wins or losses) else 0,
         "total_pnl_dollars": round(total_pnl),
         "total_points": round(total_points, 1),
         "avg_win_dollars": round(sum(t["pnl_dollars"] for t in wins) / len(wins)) if wins else 0,

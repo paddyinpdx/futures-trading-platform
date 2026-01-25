@@ -393,31 +393,33 @@ class TradeRepository(BaseRepository):
         """
         return await self.fetch(query, today_start)
 
-    async def get_non_backtest_closed_pnl_after(
-        self, created_after: datetime, today_start: datetime
+    async def get_non_backtest_closed_trades_after(
+        self, created_after: datetime, day_start: datetime, day_end: datetime
     ) -> List[dict]:
         """
-        Get P&L for non-backtest closed trades created after a timestamp.
+        Get non-backtest closed trades created after a timestamp within a day.
 
         Used to get live/sim trades that were opened AFTER a backtest completed,
-        so they can be combined with backtest P&L without double-counting.
+        so they can be combined with backtest trades for Effective State.
 
         Args:
             created_after: Only include trades created after this timestamp
-            today_start: Start of today (for date filtering)
+            day_start: Start of day (for date filtering)
+            day_end: End of day (for date filtering)
 
         Returns:
-            List of dicts with pnl_dollars
+            List of closed trade dicts with confidence data
         """
-        query = """
-            SELECT pnl_dollars
-            FROM trades
-            WHERE status = 'closed'
-            AND closed_at >= $1
-            AND created_at > $2
-            AND backtest_run_id IS NULL
+        query = f"""
+            {self._CLOSED_TRADE_SELECT}
+            WHERE t.status = 'closed'
+            AND t.closed_at >= $1
+            AND t.closed_at < $2
+            AND t.opened_at > $3
+            AND t.backtest_run_id IS NULL
+            ORDER BY t.closed_at DESC
         """
-        return await self.fetch(query, today_start, created_after)
+        return await self.fetch(query, day_start, day_end, created_after)
 
     async def cancel_trade(self, trade_id: UUID) -> str:
         """

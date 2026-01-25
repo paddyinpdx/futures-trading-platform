@@ -25,7 +25,6 @@ from routers.conditions import router as conditions_router
 from routers.errors import router as errors_router
 from routers.gaps import router as gaps_router
 from routers.levels import router as levels_router
-from routers.positions import router as positions_router
 from routers.settings import is_approval_required
 from routers.settings import router as settings_router
 from routers.health import router as health_router
@@ -256,10 +255,11 @@ openapi_tags = [
     {"name": "Gaps"},
     {"name": "Health"},
     {"name": "Levels"},
+    {"name": "Schwab"},
     {"name": "Settings"},
-    {"name": "Trade Management"},
-    {"name": "Trade Positions"},
     {"name": "Trade Profiles"},
+    {"name": "Trades"},
+    {"name": "TTS"},
     {"name": "Zones"},
 ]
 
@@ -288,6 +288,20 @@ async def global_exception_handler(request: Request, exc: Exception):
     """Catch unhandled exceptions and notify."""
     error_msg = f"{type(exc).__name__}: {str(exc)[:100]}"
     log_error(f"Unhandled exception on {request.url.path}: {error_msg}")
+
+    # Report to ErrorService so it appears on the Errors page
+    error_service = _get_error_service()
+    if error_service:
+        try:
+            await error_service.report_error(
+                exception=exc,
+                context="api_endpoint",
+                error_code="UNHANDLED_EXCEPTION",
+                details={"path": request.url.path, "method": request.method},
+                notify_user=False,  # TTS handled separately below
+            )
+        except Exception:
+            pass  # Don't let error reporting cause more errors
 
     # Notify via TTS (but not for every little thing)
     critical_paths = ["/webhook/alert", "/eod", "/trades"]
@@ -349,7 +363,6 @@ app.include_router(gaps_router)
 app.include_router(conditions_router)
 app.include_router(accounts_router)
 app.include_router(health_router)
-app.include_router(positions_router)
 app.include_router(backtest_router)
 app.include_router(alerts_backfill_router)
 app.include_router(trading_profiles_router)

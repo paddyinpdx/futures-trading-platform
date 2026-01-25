@@ -169,10 +169,9 @@ async def run_backtest(
     try:
         result = await backtesting.run_backtest(backtest_config, db, engine, config)
 
-        # Update run record with results
+        # Update run record status
         if "error" not in result:
-            results_data = _extract_results(result)
-            await repos.backtest_runs.complete(run_id, results_data)
+            await repos.backtest_runs.complete(run_id)
             result["run_id"] = str(run_id)
         else:
             await repos.backtest_runs.fail(run_id, result["error"])
@@ -278,31 +277,6 @@ def _validate_backtest_request(
         )
 
 
-def _extract_results(result: dict) -> dict:
-    """Extract results data for storage in backtest_runs.
-
-    IMPORTANT: Field names must match BacktestResultResponse schema exactly.
-    The frontend expects these same names when rehydrating stored runs.
-    """
-    return {
-        "total_trades": result.get("total_trades", 0),
-        "wins": result.get("wins", 0),
-        "losses": result.get("losses", 0),
-        "win_rate": result.get("win_rate", 0),
-        "total_pnl_dollars": result.get("total_pnl_dollars", 0),
-        "total_points": result.get("total_points", 0),
-        "profit_factor": result.get("profit_factor", 0),
-        "max_drawdown_pct": result.get("max_drawdown_pct", 0),
-        "alerts_processed": result.get("alerts_processed", 0),
-        "alerts_skipped": result.get("alerts_skipped", 0),
-        "tag_analysis": result.get("tag_analysis", {}),
-        "time_of_day_analysis": result.get("time_of_day_analysis", {}),
-        "daily_results": result.get("daily_results", []),
-        "exit_breakdown": result.get("exit_breakdown", {}),
-        "breakeven_count": result.get("breakeven_count", 0),
-    }
-
-
 # === Run History Endpoints ===
 
 
@@ -355,34 +329,44 @@ async def cancel_backtest_run(run_id: UUID):
     return {"status": "cancellation_requested", "run_id": str(run_id)}
 
 
+async def _compute_run_stats(repos: Repositories, run_id: UUID) -> dict:
+    """
+    Compute aggregate stats for a backtest run from trades.
+
+    Single source of truth - computes from trades table, not stored results.
+    """
+    from utils.stats import compute_full_trade_stats
+
+    trades = await repos.backtest_runs.get_trades_for_run(run_id)
+    stats = compute_full_trade_stats(trades)
+
+    # Add max_drawdown_pct (would require price history for accurate calculation)
+    stats["max_drawdown_pct"] = 0.0
+
+    return stats
+
+
 @router.post("/compare", response_model=BacktestCompareResponse)
 async def compare_backtest_runs(
     body: BacktestCompareRequest,
     repos: Repositories = Depends(get_repositories),
 ) -> BacktestCompareResponse:
     """Compare metrics across multiple backtest runs."""
-    runs = []
+    comparison = []
+
     for run_id in body.run_ids:
         run = await repos.backtest_runs.get_by_id(run_id)
         if not run:
             raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
-        runs.append(run)
 
-    # Build comparison data
-    comparison = []
-    for run in runs:
-        results = run.get("results") or {}
+        # Compute stats from trades - single source of truth
+        stats = await _compute_run_stats(repos, run_id)
+
         comparison.append(
             {
                 "id": str(run["id"]),
                 "date_range": f"{run['date_range_start']} - {run['date_range_end']}",
-                "total_trades": results.get("total_trades", 0),
-                "wins": results.get("wins", 0),
-                "losses": results.get("losses", 0),
-                "win_rate": results.get("win_rate", 0),
-                "total_pnl_dollars": results.get("total_pnl_dollars", 0),
-                "profit_factor": results.get("profit_factor", 0),
-                "max_drawdown_pct": results.get("max_drawdown_pct", 0),
+                **stats,
             }
         )
 
