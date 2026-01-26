@@ -260,6 +260,41 @@ class PriceRepository(BaseRepository):
 
         return inserted
 
+    async def get_previous_close(self, ticker: str, as_of_date: date) -> Optional[float]:
+        """
+        Get the previous trading day's close price (last price before 1300 PST).
+
+        For displaying daily change percentages in the header.
+
+        Args:
+            ticker: Ticker symbol
+            as_of_date: The current date (will get close from day before)
+
+        Returns:
+            Previous close price or None if not found
+        """
+        ticker = self.normalize_ticker(ticker)
+
+        # Get the last price from the previous trading day (before as_of_date)
+        # Market closes at 1300 PST, so get the last price before 13:00:59
+        row = await self.fetchrow(
+            """
+            SELECT price
+            FROM prices
+            WHERE ticker = $1
+              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') < $2
+              AND source IN ('SCHWAB', 'THETADATA')
+            ORDER BY created_at DESC
+            LIMIT 1
+            """,
+            ticker,
+            as_of_date,
+        )
+
+        if row and row["price"] is not None:
+            return float(row["price"])
+        return None
+
     async def get_reference_price_for_date(
         self, ticker: str, source: str, target_date: date
     ) -> Optional[dict]:

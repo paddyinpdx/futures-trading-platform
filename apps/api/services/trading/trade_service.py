@@ -21,7 +21,7 @@ Usage:
 
 import json
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Dict, List, Optional
 from uuid import UUID
@@ -1909,16 +1909,50 @@ class TradeService:
                 "total_pnl_dollars": round(open_pnl_total + closed_pnl_total, 2),
             }
 
+            # Build ticker_prices with current and previous close
+            ticker_prices = await self._build_ticker_prices(today_date)
+
             return {
                 "open_positions": open_positions,
                 "closed_positions": closed_positions,
                 "pending_orders": pending_orders,
                 "summary": summary,
+                "ticker_prices": ticker_prices,
             }
 
         except Exception as e:
             log_error(f"Failed to get positions snapshot: {e}")
             raise
+
+    async def _build_ticker_prices(self, today_date: date) -> dict:
+        """
+        Build ticker_prices dict with current and previous close prices.
+
+        Returns dict like:
+        {
+            "SPX": {"current": 6957.37, "reference": 6940.25, "reference_type": "prev_close"},
+            "MES1": {"current": 6987.75, "reference": 6970.50, "reference_type": "prev_close"},
+        }
+        """
+        tickers = ["SPX", "MES1", "MNQ1"]
+        ticker_prices = {}
+
+        for ticker in tickers:
+            # Get current price
+            current = None
+            if self.price_provider:
+                current = await self.price_provider.get_price(ticker)
+
+            # Get previous close from historical prices
+            reference = await self.repos.prices.get_previous_close(ticker, today_date)
+
+            ticker_prices[ticker] = {
+                "current": current,
+                "reference": reference,
+                "reference_type": "prev_close",
+            }
+
+        return ticker_prices
 
     async def _calculate_open_positions(self, trades: list[dict]) -> list[dict]:
         """Calculate open positions with live P&L from current prices."""
