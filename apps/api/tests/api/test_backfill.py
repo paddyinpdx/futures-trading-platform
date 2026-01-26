@@ -159,8 +159,8 @@ class TestBackfillCSVRouting:
         assert record is not None, "MAC record not found in trade_alerts"
         assert record["source"] == "MAC"
         assert record["ticker"] == "TESTSPX2"
-        # Direction normalized from 'bullish' to 'long' for database storage
-        assert record["direction"] == "long"
+        # Trade alerts use bullish/bearish (NOT long/short)
+        assert record["direction"] == "bullish"
         assert float(record["price"]) == 6123.45
 
         # Cleanup - qualifications first due to FK constraint
@@ -244,23 +244,22 @@ class TestBackfillCSVRouting:
     # during backtest runs, not during CSV import.
 
     @pytest.mark.asyncio
-    async def test_rev_direction_normalized_to_long_short(self, client, db_pool):
+    async def test_rev_direction_stays_bullish_bearish(self, client, db_pool):
         """
-        CRITICAL TEST: Direction must be normalized from bullish/bearish to long/short.
+        CRITICAL TEST: Trade alert direction must be bullish/bearish (NOT long/short).
 
-        The CSV contains 'bullish' or 'bearish' but the database and frontend
-        expect 'long' or 'short'. The backfill must normalize this.
+        Trade alerts represent market sentiment (bullish/bearish).
+        Trades/positions represent position direction (long/short).
 
-        This test exists because on 2026-01-20 we discovered REV alerts were
-        stored with 'bullish'/'bearish' instead of 'long'/'short', causing
-        the AlertCard to show generic badges instead of direction-specific ones.
+        The CSV may contain 'bullish'/'bearish' or legacy 'long'/'short'.
+        The backfill must ensure trade alerts always use bullish/bearish.
         """
         base_time = datetime.now() - timedelta(days=151)
 
         csv_rows = [
-            # CSV has 'bullish' - should be stored as 'long'
+            # CSV has 'bullish' - should stay as 'bullish'
             self._create_csv_row(base_time, "REV,TESTDIR1,bullish,6000.00,75,Pin Bar"),
-            # CSV has 'bearish' - should be stored as 'short'
+            # CSV has 'bearish' - should stay as 'bearish'
             self._create_csv_row(
                 base_time + timedelta(minutes=30), "REV,TESTDIR1,bearish,6010.00,80,Engulfment"
             ),
@@ -272,7 +271,7 @@ class TestBackfillCSVRouting:
 
         assert response.status_code == 200, f"Upload failed: {response.text}"
 
-        # CRITICAL: Verify direction is normalized to long/short
+        # CRITICAL: Verify direction stays as bullish/bearish
         directions = await db_pool.fetch(
             """
             SELECT direction FROM trade_alerts
@@ -282,11 +281,11 @@ class TestBackfillCSVRouting:
         )
 
         assert len(directions) == 2, f"Expected 2 records, got {len(directions)}"
-        assert directions[0]["direction"] == "long", (
-            f"'bullish' should be normalized to 'long', got '{directions[0]['direction']}'"
+        assert directions[0]["direction"] == "bullish", (
+            f"Direction should stay as 'bullish', got '{directions[0]['direction']}'"
         )
-        assert directions[1]["direction"] == "short", (
-            f"'bearish' should be normalized to 'short', got '{directions[1]['direction']}'"
+        assert directions[1]["direction"] == "bearish", (
+            f"Direction should stay as 'bearish', got '{directions[1]['direction']}'"
         )
 
         # Cleanup

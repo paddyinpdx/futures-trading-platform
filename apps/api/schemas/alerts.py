@@ -3,7 +3,7 @@ Pydantic models for alert processing.
 """
 
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -14,11 +14,16 @@ class TradeAlertInput(BaseModel):
 
     Used by handlers and alert_service to ensure type safety
     when processing incoming trade alerts from webhooks or backfills.
+
+    Note: Trade alerts use bullish/bearish (market sentiment).
+    Trades/positions use long/short (position direction).
     """
 
     ticker: str = Field(description="Ticker symbol (e.g., SPX, MES1)")
     source: str = Field(description="Alert source indicator (e.g., REV, MAC)")
-    direction: str = Field(description="Trade direction: bullish or bearish")
+    direction: Literal["bullish", "bearish"] = Field(
+        description="Alert direction: bullish or bearish (NOT long/short)"
+    )
     raw_score: int = Field(description="Raw score from indicator (0-100)")
     price: float = Field(description="Price at alert time")
     message: str = Field(description="Original TradingView alert message")

@@ -249,11 +249,17 @@ def parse_row_by_type(row: dict, data_type: DataType) -> Optional[dict]:
         except (InvalidOperation, ValueError) as e:
             raise ValueError(f"Invalid number: {e}")
 
-        if raw_direction not in ["bullish", "bearish", "long", "short"]:
-            raise ValueError(f"Invalid direction: {raw_direction}")
+        # Trade alerts use bullish/bearish (market sentiment), not long/short (position direction)
+        if raw_direction not in ["bullish", "bearish"]:
+            # Convert legacy long/short to bullish/bearish if needed
+            if raw_direction == "long":
+                raw_direction = "bullish"
+            elif raw_direction == "short":
+                raw_direction = "bearish"
+            else:
+                raise ValueError(f"Invalid direction: {raw_direction}")
 
-        # Normalize direction: bullish -> long, bearish -> short
-        direction = "long" if raw_direction in ["bullish", "long"] else "short"
+        direction = raw_direction
 
         # Pattern/signal type is the remaining part after the 5 required fields
         pattern = parts[5] if len(parts) > 5 else ""
