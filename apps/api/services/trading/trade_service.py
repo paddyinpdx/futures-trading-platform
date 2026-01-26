@@ -1885,7 +1885,7 @@ class TradeService:
 
             # Fetch closed trades using effective state logic
             # (backtest trades + live trades after backtest completed)
-            closed_trades_raw = await self.repos.get_closed_trades_for_date(today_date)
+            closed_trades_raw = await self.repos.get_closed_trades_for_date(today_date, today_start)
 
             closed_positions = [
                 transform_closed_position(dict(trade)) for trade in closed_trades_raw
