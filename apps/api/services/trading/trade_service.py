@@ -1883,15 +1883,9 @@ class TradeService:
                     }
                 )
 
-            # Fetch closed trades (respects backtest run filtering)
-            latest_run = await self.repos.backtest_runs.get_latest_for_date(today_date)
-            if latest_run:
-                day_end = today_start + timedelta(days=1)
-                closed_trades_raw = await self.trade_repo.get_closed_trades_by_run_id(
-                    latest_run["id"], day_start=today_start, day_end=day_end
-                )
-            else:
-                closed_trades_raw = await self.trade_repo.get_closed_trades_today(today_start)
+            # Fetch closed trades using effective state logic
+            # (backtest trades + live trades after backtest completed)
+            closed_trades_raw = await self.repos.get_closed_trades_for_date(today_date)
 
             closed_positions = [
                 transform_closed_position(dict(trade)) for trade in closed_trades_raw
