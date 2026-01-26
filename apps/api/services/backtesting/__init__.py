@@ -11,7 +11,6 @@ Usage:
 
 from .backtest_service import (
     run_backtest,
-    get_available_dates,
     is_backtest_running,
     cancel_backtest,
     deep_merge,
@@ -19,7 +18,6 @@ from .backtest_service import (
 
 __all__ = [
     "run_backtest",
-    "get_available_dates",
     "is_backtest_running",
     "cancel_backtest",
     "deep_merge",

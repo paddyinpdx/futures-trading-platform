@@ -66,13 +66,3 @@ class TestBacktestAPI:
         assert "detail" in data
         # Should have error about missing date
         assert "errors" in data["detail"]
-
-    @pytest.mark.asyncio
-    async def test_backtest_available_dates(self, client):
-        """GET backtest/available-dates - list dates with data"""
-        response = await client.get("backtest/available-dates")
-
-        assert response.status_code == 200
-        data = response.json()
-        assert "available_dates" in data
-        assert isinstance(data["available_dates"], list)

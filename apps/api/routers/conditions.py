@@ -15,7 +15,7 @@ from utils.ticker import normalize_ticker
 router = APIRouter(prefix="/conditions", tags=["Conditions"])
 
 
-@router.get("/current", response_model=ConditionsResponse, summary="Market Conditions")
+@router.get("/current", response_model=ConditionsResponse, summary="List Conditions")
 async def get_conditions(
     ticker: str = Query(..., description="Ticker symbol (e.g., SPX, MES1, SPY)"),
     limit: int = Query(default=100, ge=1, le=1000, description="Maximum conditions to return"),
@@ -28,9 +28,22 @@ async def get_conditions(
     return {"items": items, "count": len(items), "limit": limit}
 
 
-@router.get("/criteria", response_model=ConditionsCriteriaResponse, summary="Conditions Criteria")
+@router.get(
+    "/thresholds", response_model=ConditionsCriteriaResponse, summary="Condition Thresholds"
+)
 async def get_conditions_criteria() -> ConditionsCriteriaResponse:
-    """Trading criteria thresholds from active profile configuration."""
+    """
+    Threshold values for classifying market conditions.
+
+    Used by the frontend to highlight favorable conditions on charts and display
+    contextual tooltips (e.g., "≥60% volatility is excellent for 0DTE").
+
+    Returns thresholds for:
+    - **volatility**: ATR percentile thresholds (min_percentile blocks trades, excellent_threshold highlights)
+    - **overextension**: EMA distance thresholds indicating rubber-band snapback potential
+    - **opinion_score**: Market structure quality thresholds (prime/developing/weak)
+    - **price_deviation**: Distance from mean thresholds for mean-reversion setups
+    """
     profile_service = get_profile_config_service()
     if profile_service:
         try:

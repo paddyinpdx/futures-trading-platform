@@ -93,8 +93,8 @@ class TestConditionsCriteriaAPI:
 
     @pytest.mark.asyncio
     async def test_get_criteria(self, client):
-        """GET conditions/criteria - get qualification criteria"""
-        response = await client.get("conditions/criteria")
+        """GET conditions/thresholds - get qualification criteria"""
+        response = await client.get("conditions/thresholds")
 
         assert response.status_code == 200
         data = response.json()
@@ -107,8 +107,8 @@ class TestConditionsCriteriaAPI:
 
     @pytest.mark.asyncio
     async def test_get_criteria_volatility_structure(self, client):
-        """GET conditions/criteria - volatility criteria structure"""
-        response = await client.get("conditions/criteria")
+        """GET conditions/thresholds - volatility criteria structure"""
+        response = await client.get("conditions/thresholds")
         data = response.json()
 
         volatility = data["volatility"]
@@ -118,8 +118,8 @@ class TestConditionsCriteriaAPI:
 
     @pytest.mark.asyncio
     async def test_get_criteria_overextension_structure(self, client):
-        """GET conditions/criteria - overextension criteria structure"""
-        response = await client.get("conditions/criteria")
+        """GET conditions/thresholds - overextension criteria structure"""
+        response = await client.get("conditions/thresholds")
         data = response.json()
 
         overextension = data["overextension"]
@@ -128,8 +128,8 @@ class TestConditionsCriteriaAPI:
 
     @pytest.mark.asyncio
     async def test_get_criteria_opinion_score_structure(self, client):
-        """GET conditions/criteria - opinion score criteria structure"""
-        response = await client.get("conditions/criteria")
+        """GET conditions/thresholds - opinion score criteria structure"""
+        response = await client.get("conditions/thresholds")
         data = response.json()
 
         opinion = data["opinion_score"]

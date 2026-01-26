@@ -39,7 +39,7 @@ class HealthResponse(BaseModel):
 
 
 class MarketStatusResponse(BaseModel):
-    """Market status for trading decisions and UI display.
+    """Current market status for trading decisions and UI display.
 
     This is the SINGLE SOURCE OF TRUTH for market open/closed status.
     Uses pandas_market_calendars for accurate holiday detection.
@@ -58,6 +58,40 @@ class MarketStatusResponse(BaseModel):
         description="Reason for closure if closed (e.g., 'Weekend (Saturday)', 'Martin Luther King Jr. Day')",
     )
 
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "is_open": True,
+                "is_trading_day": True,
+                "market_open": "2026-01-26T14:30:00+00:00",
+                "market_close": "2026-01-26T21:00:00+00:00",
+                "reason": None,
+            }
+        }
+
+
+class MarketDateCheckResponse(BaseModel):
+    """Market status for a specific date.
+
+    Used to check if a historical or future date is a trading day.
+    """
+
+    is_closed: bool = Field(description="Whether the market is closed on this date")
+    is_trading_day: bool = Field(description="Whether this date is a trading day")
+    reason: Optional[str] = Field(
+        default=None,
+        description="Reason for closure if closed (e.g., 'Weekend', 'Martin Luther King Jr. Day')",
+    )
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "is_closed": True,
+                "is_trading_day": False,
+                "reason": "Martin Luther King Jr. Day",
+            }
+        }
+
 
 # --- Common Responses ---
 
@@ -75,6 +109,51 @@ class ErrorResponse(BaseModel):
     error: str
     message: Optional[str] = None
     details: Optional[dict[str, Any]] = None
+
+
+class ErrorItem(BaseModel):
+    """A persisted error record."""
+
+    id: Any = Field(description="Error UUID")
+    error_code: str = Field(description="Error code (e.g., EMA_CHECK_FAILED)")
+    message: str = Field(description="Error message")
+    severity: str = Field(description="Severity: critical, error, or warning")
+    context: str = Field(description="Context where error occurred (e.g., trade_monitoring)")
+    details: Optional[dict[str, Any]] = Field(default=None, description="Additional error details")
+    timestamp: Any = Field(description="When error occurred")
+    count: Optional[int] = Field(default=1, description="Number of occurrences (when grouped)")
+
+
+class ErrorsListResponse(BaseModel):
+    """Response from GET /errors."""
+
+    errors: list[ErrorItem] = Field(description="List of errors")
+    count: int = Field(description="Number of error groups returned")
+    total_count: int = Field(description="Total error occurrences (sum of counts)")
+    grouped: bool = Field(description="Whether identical errors are grouped")
+    filters: dict[str, Any] = Field(description="Applied filters")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "errors": [
+                    {
+                        "id": "550e8400-e29b-41d4-a716-446655440000",
+                        "error_code": "EMA_CHECK_FAILED",
+                        "message": "Failed to fetch 5m 8 EMA level for MES1",
+                        "severity": "critical",
+                        "context": "trade_monitoring",
+                        "details": {"trade_id": "123", "ticker": "MES1"},
+                        "timestamp": "2026-01-26T10:30:00Z",
+                        "count": 3,
+                    }
+                ],
+                "count": 1,
+                "total_count": 3,
+                "grouped": True,
+                "filters": {"severity": "critical", "context": None, "limit": 50},
+            }
+        }
 
 
 # --- List/Collection Responses ---
@@ -425,6 +504,53 @@ class CancelTradeResponse(BaseModel):
             "example": {
                 "status": "cancelled",
                 "message": "Pending order cancelled",
+            }
+        }
+
+
+class TradeLogItem(BaseModel):
+    """A single trade log entry."""
+
+    id: str = Field(description="Log entry UUID")
+    log: str = Field(description="Log message describing the event")
+    context_time_at: str = Field(description="Time context for the log (ISO format)")
+    created_at: str = Field(description="When log was created (ISO format)")
+
+
+class TradeLogsResponse(BaseModel):
+    """Response from GET /trades/{trade_id}/logs."""
+
+    trade_id: str = Field(description="Trade UUID")
+    backtest_run_id: Optional[str] = Field(
+        default=None, description="Backtest run UUID if this is a backtest trade"
+    )
+    logs: list[TradeLogItem] = Field(description="Chronological log entries")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "trade_id": "550e8400-e29b-41d4-a716-446655440000",
+                "backtest_run_id": None,
+                "logs": [
+                    {
+                        "id": "660e8400-e29b-41d4-a716-446655440001",
+                        "log": "Trade OPENED: long MES1 @ 6050.00 | Target: 6070.00 | Stop: 6040.00",
+                        "context_time_at": "2026-01-26T09:35:00Z",
+                        "created_at": "2026-01-26T09:35:00Z",
+                    },
+                    {
+                        "id": "660e8400-e29b-41d4-a716-446655440002",
+                        "log": "Exit check: price=6055.00 | P&L: +0.08% | Peak: +0.12%",
+                        "context_time_at": "2026-01-26T09:40:00Z",
+                        "created_at": "2026-01-26T09:40:00Z",
+                    },
+                    {
+                        "id": "660e8400-e29b-41d4-a716-446655440003",
+                        "log": "Trade CLOSED: target hit @ 6070.00 | P&L: +$100.00 (+0.33%)",
+                        "context_time_at": "2026-01-26T10:15:00Z",
+                        "created_at": "2026-01-26T10:15:00Z",
+                    },
+                ],
             }
         }
 
@@ -1019,12 +1145,38 @@ class ConditionsResponse(BaseModel):
 
 
 class ConditionsCriteriaResponse(BaseModel):
-    """Response from GET /conditions/criteria."""
+    """Response from GET /conditions/thresholds.
+
+    Returns threshold values used to classify market conditions
+    as favorable or unfavorable for trading.
+    """
 
     volatility: dict[str, Any] = Field(description="Volatility thresholds")
     overextension: dict[str, Any] = Field(description="Overextension thresholds")
     opinion_score: dict[str, Any] = Field(description="Opinion score thresholds")
     price_deviation: dict[str, Any] = Field(description="Price deviation thresholds")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "volatility": {
+                    "min_percentile": 25,
+                    "excellent_threshold": 60,
+                },
+                "overextension": {
+                    "high_threshold": 1.5,
+                    "extreme_threshold": 2.0,
+                },
+                "opinion_score": {
+                    "prime_threshold": 8.0,
+                    "developing_threshold": 6.0,
+                    "weak_threshold": 4.0,
+                },
+                "price_deviation": {
+                    "significant_threshold": 1.5,
+                },
+            }
+        }
 
 
 # --- Simulation Responses ---

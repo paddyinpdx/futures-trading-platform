@@ -27,7 +27,7 @@ interface DashboardProps {
 }
 
 export function Dashboard({ onEditPendingOrder }: DashboardProps) {
-  const { openPositions, closedPositions, pendingOrders, loading, fetchAll } = usePositionsStore()
+  const { openPositions, closedPositions, pendingOrders, summary, loading, fetchAll } = usePositionsStore()
   const { globalDate, isGlobalDateToday } = useSystemStore()
   const [showCloseAllConfirm, setShowCloseAllConfirm] = useState(false)
   const [closingAll, setClosingAll] = useState(false)
@@ -73,8 +73,6 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
 
         if (abortController.signal.aborted) return
 
-        // Sort by opened_at ascending for chronological display
-        positions.sort((a, b) => new Date(a.opened_at).getTime() - new Date(b.opened_at).getTime())
         setHistoricalPositions(positions)
         setStats(statsData)
       }
@@ -100,6 +98,28 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
       }
     }
   }, [fetchData])
+
+  // Re-fetch stats when positions change (for today only)
+  // This ensures stats update when trades open/close via WebSocket
+  const openCount = openPositions.length
+  const closedCount = closedPositions.length
+  useEffect(() => {
+    if (!isToday) return
+    // Skip initial render (fetchData already handles that)
+    if (stats === null) return
+
+    // Re-fetch stats when position counts change
+    const refetchStats = async () => {
+      try {
+        const statsData = await api.getTradeStats()
+        setStats(statsData)
+      } catch (error) {
+        console.error('Failed to refresh stats:', error)
+      }
+    }
+    refetchStats()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- stats is intentionally excluded to prevent infinite loop
+  }, [isToday, openCount, closedCount])
 
   const handleCloseAll = async () => {
     setClosingAll(true)
@@ -179,7 +199,9 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">
-              {stats && <PnLDisplay value={stats.total_pnl_dollars} type="currency" />}
+              {/* Use positions store summary for today (real-time via WebSocket), stats for historical */}
+              {isToday && summary && <PnLDisplay value={summary.total_pnl_dollars} type="currency" />}
+              {!isToday && stats && <PnLDisplay value={stats.total_pnl_dollars} type="currency" />}
             </div>
           </CardContent>
         </Card>

@@ -29,7 +29,7 @@ def _add_icons(level: dict) -> dict:
     return level
 
 
-@router.get("/current", response_model=LevelsResponse, summary="Current Levels")
+@router.get("/current", response_model=LevelsResponse, summary="List Latest Levels")
 async def get_current_levels(
     ticker: str = Query(..., description="Ticker symbol (e.g., SPX, MES1, SPY)"),
     target_date: Optional[date] = Query(

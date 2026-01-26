@@ -397,7 +397,7 @@ class KeryxAPI {
     opinion_score: { prime_threshold: number; developing_threshold: number; weak_threshold: number }
     price_deviation: { significant_threshold: number }
   }> {
-    return this.request('/conditions/criteria')
+    return this.request('/conditions/thresholds')
   }
 
   // Backtest
@@ -536,33 +536,6 @@ class KeryxAPI {
   async getBacktestRun(runId: string): Promise<BacktestRun> {
     return this.request(`/backtest/runs/${runId}`)
   }
-
-  async deleteBacktestRun(runId: string): Promise<void> {
-    await this.request(`/backtest/runs/${runId}`, {
-      method: 'DELETE',
-    }, true)
-    toast.success('Backtest run deleted')
-  }
-
-  async compareBacktestRuns(runIds: string[]): Promise<{ runs: Array<{
-    id: string
-    name: string
-    profile_name: string | null
-    date_range: string
-    total_trades: number
-    wins: number
-    losses: number
-    win_rate: number
-    total_pnl_dollars: number
-    profit_factor: number
-    max_drawdown_pct: number
-  }> }> {
-    return this.request('/backtest/compare', {
-      method: 'POST',
-      body: JSON.stringify({ run_ids: runIds }),
-    })
-  }
-
 
   // Backfill - CSV Upload
   async previewBackfillUpload(file: File, dataType?: string): Promise<{

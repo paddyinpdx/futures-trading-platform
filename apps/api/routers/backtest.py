@@ -13,9 +13,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from services import backtesting
 from repositories import Repositories
 from schemas.backtest import (
-    BacktestAvailableDatesResponse,
-    BacktestCompareRequest,
-    BacktestCompareResponse,
     BacktestRequest,
     BacktestResultResponse,
     BacktestRunConfig,
@@ -32,22 +29,6 @@ from utils.exceptions import ValidationError
 from utils.logger import log_info, log_warning
 
 router = APIRouter(prefix="/backtest", tags=["Backtest"])
-
-
-@router.get(
-    "/available-dates",
-    response_model=BacktestAvailableDatesResponse,
-    summary="Backtest Available Dates",
-)
-async def get_backtest_available_dates(
-    days: int = Query(
-        default=730, ge=1, le=730, description="Number of days to look back (max 2 years)"
-    ),
-    db=Depends(get_db),
-    engine=Depends(get_trading_engine),
-) -> BacktestAvailableDatesResponse:
-    """All weekdays available for backtesting (excludes weekends and holidays)."""
-    return await backtesting.get_available_dates(db, engine.tz, days)
 
 
 @router.post("", response_model=BacktestResultResponse)
@@ -316,62 +297,11 @@ async def get_backtest_run(
     return run
 
 
-@router.delete("/runs/{run_id}", status_code=204, summary="Backtest Run")
-async def delete_backtest_run(
-    run_id: UUID,
-    repos: Repositories = Depends(get_repositories),
-):
-    """Remove a backtest run and its associated trades."""
-    deleted = await repos.backtest_runs.delete(run_id)
-    if not deleted:
-        raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
-
-
-async def _compute_run_stats(repos: Repositories, run_id: UUID) -> dict:
-    """
-    Compute aggregate stats for a backtest run from trades.
-
-    Single source of truth - computes from trades table, not stored results.
-    """
-    from utils.stats import compute_full_trade_stats
-
-    trades = await repos.backtest_runs.get_trades_for_run(run_id)
-    stats = compute_full_trade_stats(trades)
-
-    # Add max_drawdown_pct (would require price history for accurate calculation)
-    stats["max_drawdown_pct"] = 0.0
-
-    return stats
-
-
-@router.post("/compare", response_model=BacktestCompareResponse)
-async def compare_backtest_runs(
-    body: BacktestCompareRequest,
-    repos: Repositories = Depends(get_repositories),
-) -> BacktestCompareResponse:
-    """Compare metrics across multiple backtest runs."""
-    comparison = []
-
-    for run_id in body.run_ids:
-        run = await repos.backtest_runs.get_by_id(run_id)
-        if not run:
-            raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
-
-        # Compute stats from trades - single source of truth
-        stats = await _compute_run_stats(repos, run_id)
-
-        comparison.append(
-            {
-                "id": str(run["id"]),
-                "date_range": f"{run['date_range_start']} - {run['date_range_end']}",
-                **stats,
-            }
-        )
-
-    return {"runs": comparison}
-
-
-@router.get("/check-availability", response_model=DataAvailabilityResponse)
+@router.get(
+    "/check-availability",
+    response_model=DataAvailabilityResponse,
+    summary="Check Data Availability",
+)
 async def check_availability(
     profile_name: str = Query(..., description="Profile to check requirements for"),
     start_date: str = Query(..., alias="start_date", description="Start date (YYYY-MM-DD)"),

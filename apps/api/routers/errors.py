@@ -10,12 +10,13 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query
 
 from repositories import Repositories
+from schemas.responses import ErrorsListResponse
 from utils.dependencies import get_repositories
 
 router = APIRouter(prefix="/errors", tags=["Errors"])
 
 
-@router.get("")
+@router.get("", summary="List Errors", response_model=ErrorsListResponse)
 async def get_errors(
     limit: int = Query(default=50, ge=1, le=500, description="Maximum number of errors to return"),
     severity: Optional[str] = Query(
@@ -31,7 +32,7 @@ async def get_errors(
         description="Group identical errors and return count (default True)",
     ),
     repos: Repositories = Depends(get_repositories),
-) -> dict:
+) -> ErrorsListResponse:
     """
     Get recent errors from the system.
 
@@ -65,7 +66,7 @@ async def get_errors(
     }
 
 
-@router.delete("/{error_id}")
+@router.delete("/{error_id}", summary="Dismiss Error")
 async def dismiss_error(
     error_id: UUID,
     repos: Repositories = Depends(get_repositories),
@@ -79,7 +80,7 @@ async def dismiss_error(
     return {"dismissed": dismissed, "error_id": str(error_id)}
 
 
-@router.delete("")
+@router.delete("", summary="Dismiss All Errors")
 async def dismiss_all_errors(
     repos: Repositories = Depends(get_repositories),
 ) -> dict:

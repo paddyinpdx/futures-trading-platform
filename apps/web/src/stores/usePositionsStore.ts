@@ -74,8 +74,6 @@ export const usePositionsStore = create<PositionsStore>((set) => ({
   fetchClosedPositions: async () => {
     try {
       const closedPositions = await api.getClosedPositions()
-      // Sort by opened_at ascending (earliest first) for chronological display
-      closedPositions.sort((a, b) => new Date(a.opened_at).getTime() - new Date(b.opened_at).getTime())
       set({ closedPositions })
     } catch (error) {
       set({ error: (error as Error).message })
@@ -109,8 +107,6 @@ export const usePositionsStore = create<PositionsStore>((set) => ({
         api.getPendingOrders(),
         api.getPositionsSummary(),
       ])
-      // Sort closed positions by opened_at ascending (earliest first) for chronological display
-      closedPositionsData.sort((a, b) => new Date(a.opened_at).getTime() - new Date(b.opened_at).getTime())
       set({
         openPositions: openPositionsData.positions,
         closedPositions: closedPositionsData,

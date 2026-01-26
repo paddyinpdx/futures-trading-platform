@@ -166,32 +166,6 @@ class BacktestRunListResponse(BaseModel):
     total: int
 
 
-class BacktestCompareRequest(BaseModel):
-    """Request to compare multiple runs."""
-
-    run_ids: list[UUID] = Field(..., min_length=2, max_length=10, description="Run IDs to compare.")
-
-
-class BacktestAvailableDateItem(BaseModel):
-    """A date available for backtesting."""
-
-    date: str = Field(description="Date (YYYY-MM-DD)")
-    price_snapshots: int | None = Field(
-        default=None, description="Number of price snapshots (None if not checked)"
-    )
-
-    class Config:
-        extra = "allow"
-
-
-class BacktestAvailableDatesResponse(BaseModel):
-    """Response from GET /backtest/available-dates."""
-
-    available_dates: list[BacktestAvailableDateItem] = Field(
-        description="Dates available for backtesting"
-    )
-
-
 class BacktestDailyResult(BaseModel):
     """Results for a single day in a backtest."""
 
@@ -268,26 +242,6 @@ class BacktestTradeItem(BaseModel):
 
     class Config:
         extra = "allow"
-
-
-class BacktestCompareItem(BaseModel):
-    """Comparison data for a single backtest run."""
-
-    id: str = Field(description="Run UUID")
-    date_range: str = Field(description="Date range string")
-    total_trades: int = Field(description="Total trades")
-    wins: int = Field(description="Winning trades")
-    losses: int = Field(description="Losing trades")
-    win_rate: float = Field(description="Win rate percentage")
-    total_pnl_dollars: float = Field(description="Total P&L in dollars")
-    profit_factor: float = Field(description="Profit factor")
-    max_drawdown_pct: float = Field(description="Maximum drawdown percentage")
-
-
-class BacktestCompareResponse(BaseModel):
-    """Response from POST /backtest/compare."""
-
-    runs: list[BacktestCompareItem] = Field(description="Comparison data for each run")
 
 
 class DataGapItem(BaseModel):

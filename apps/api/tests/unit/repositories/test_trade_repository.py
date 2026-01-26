@@ -161,14 +161,14 @@ class TestGetOpenTrades:
             assert trade["status"] == "open"
 
     @pytest.mark.asyncio
-    async def test_orders_by_opened_at_desc(self, db_with_trades):
-        """Should return trades ordered by opened_at descending."""
+    async def test_orders_by_opened_at_asc(self, db_with_trades):
+        """Should return trades ordered by opened_at ascending (chronological)."""
         repo = TradeRepository(db_with_trades)
 
         trades = await repo.get_open_trades()
 
         for i in range(len(trades) - 1):
-            assert trades[i]["opened_at"] >= trades[i + 1]["opened_at"]
+            assert trades[i]["opened_at"] <= trades[i + 1]["opened_at"]
 
 
 class TestGetPendingTrades:

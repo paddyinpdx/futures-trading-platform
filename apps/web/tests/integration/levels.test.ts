@@ -87,8 +87,8 @@ describe('Conditions API', () => {
     expect(Array.isArray(data.items)).toBe(true)
   })
 
-  it('should return conditions criteria', async () => {
-    const response = await fetch(`${TEST_API_BASE}/conditions/criteria`)
+  it('should return condition thresholds', async () => {
+    const response = await fetch(`${TEST_API_BASE}/conditions/thresholds`)
     expect(response.ok).toBe(true)
 
     const data = await response.json()

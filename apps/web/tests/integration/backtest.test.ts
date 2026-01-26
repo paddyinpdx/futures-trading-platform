@@ -208,30 +208,6 @@ describe('Backtester API', () => {
     })
   })
 
-  describe('Available Dates', () => {
-    it('should return available dates', async () => {
-      const response = await fetch(`${TEST_API_BASE}/backtest/available-dates?days=30`)
-      expect(response.ok).toBe(true)
-
-      const data = await response.json()
-      // API returns available_dates, not dates
-      expect(data).toHaveProperty('available_dates')
-      expect(Array.isArray(data.available_dates)).toBe(true)
-    })
-
-    it('should return available dates with correct structure', async () => {
-      const response = await fetch(`${TEST_API_BASE}/backtest/available-dates?days=30`)
-      const data = await response.json()
-
-      // Check structure if any dates exist
-      if (data.available_dates && data.available_dates.length > 0) {
-        const dateInfo = data.available_dates[0]
-        expect(dateInfo).toHaveProperty('date')
-        expect(dateInfo).toHaveProperty('price_snapshots')
-      }
-    })
-  })
-
   describe('Backtest Runs (History)', () => {
     it('should return backtest runs list', async () => {
       const response = await fetch(`${TEST_API_BASE}/backtest/runs?limit=10`)

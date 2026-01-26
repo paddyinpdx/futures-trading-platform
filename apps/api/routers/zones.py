@@ -14,7 +14,7 @@ from utils.validation import parse_date_param
 router = APIRouter(prefix="/zones", tags=["Zones"])
 
 
-@router.get("/current", response_model=ZonesResponse, summary="Current Zones")
+@router.get("/current", response_model=ZonesResponse, summary="List Current Zones")
 async def get_current_zones(
     ticker: str = Query(..., description="Ticker symbol (e.g., SPX, MES1, SPY)"),
     start_date: str = Query(default=None, description="Start date (YYYY-MM-DD) in PT"),

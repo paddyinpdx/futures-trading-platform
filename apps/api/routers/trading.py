@@ -11,7 +11,7 @@ from uuid import UUID
 
 import pytz
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from repositories import Repositories
 from schemas.responses import (
@@ -20,10 +20,13 @@ from schemas.responses import (
     ClosedTradesResponse,
     ConfirmTradeResponse,
     ManualTradeOpenedResponse,
+    MarketDateCheckResponse,
+    MarketStatusResponse,
     OpenTradesResponse,
     PendingTradeResponse,
     PendingTradesResponse,
     TradeClosedResponse,
+    TradeLogsResponse,
     TradeStatsResponse,
     TradeUpdateResponse,
 )
@@ -68,53 +71,35 @@ from utils.validation import parse_uuid, safe_float
 router = APIRouter(prefix="/trades", tags=["Trades"])
 
 
-@router.get("/market-status")
+@router.get(
+    "/market-status",
+    response_model=MarketStatusResponse | MarketDateCheckResponse,
+    summary="Check Market Status",
+)
 async def check_market_status(
     ticker: str = Query(..., description="Ticker symbol (e.g., SPX, MES1, SPY)"),
     date: Optional[str] = Query(default=None, description="Date in YYYY-MM-DD format"),
-):
+) -> MarketStatusResponse | MarketDateCheckResponse:
     """
     Get market status - either current status or for a specific date.
 
     This is the SINGLE SOURCE OF TRUTH for market open/closed status.
     Frontend should use this instead of local isMarketOpen() functions.
-
-    Args:
-        ticker: Symbol to check. Affects holiday calendar (NYSE vs CME).
-        date: Optional date string in YYYY-MM-DD format. If not provided, returns current status.
-
-    Returns:
-        Without date param (current status):
-            is_open: True if market is open RIGHT NOW
-            is_trading_day: True if today is a trading day
-            market_open: ISO datetime when market opens/opened today
-            market_close: ISO datetime when market closes/closed today
-            reason: Reason for closure if closed (e.g., "Weekend", "Martin Luther King Jr. Day")
-
-        With date param (date check):
-            is_closed: True if market is closed on that date
-            is_trading_day: True if that date is a trading day
-            reason: Reason for closure if closed
     """
     if date is None:
         # Return current market status
         return get_market_status(ticker)
 
-    # Check specific date (legacy behavior)
+    # Check specific date
     from datetime import datetime as dt
 
     try:
         check_date = dt.strptime(date, "%Y-%m-%d").date()
     except ValueError:
-        return {
-            "is_closed": False,
-            "is_trading_day": True,
-            "reason": None,
-            "error": "Invalid date format",
-        }
+        raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD.")
 
     is_closed, reason = is_market_closed(check_date, ticker)
-    return {"is_closed": is_closed, "is_trading_day": not is_closed, "reason": reason}
+    return MarketDateCheckResponse(is_closed=is_closed, is_trading_day=not is_closed, reason=reason)
 
 
 # --- Trade-specific helpers ---
@@ -237,7 +222,7 @@ async def get_trade_stats(
     )
 
 
-@router.get("/open", response_model=OpenTradesResponse, summary="Open Trades")
+@router.get("/open", response_model=OpenTradesResponse, summary="List Open Trades")
 async def get_open_trades(
     db=Depends(get_db),
     engine=Depends(get_trading_engine),
@@ -328,7 +313,7 @@ async def get_open_trades(
     )
 
 
-@router.get("/closed", response_model=ClosedTradesResponse, summary="Closed Trades")
+@router.get("/closed", response_model=ClosedTradesResponse, summary="List Closed Trades")
 async def get_closed_trades(
     date: Optional[str] = Query(
         default=None,
@@ -367,7 +352,7 @@ async def get_closed_trades(
     return ClosedTradesResponse(trades=trades, count=len(trades))
 
 
-@router.get("/pending", response_model=PendingTradesResponse, summary="Pending Trades")
+@router.get("/pending", response_model=PendingTradesResponse, summary="List Pending Trades")
 async def get_pending_trades(
     repos: Repositories = Depends(get_repositories),
     engine=Depends(get_trading_engine),
@@ -808,11 +793,11 @@ async def close_all_trades_manually(db=Depends(get_db), engine=Depends(get_tradi
     }
 
 
-@router.get("/{trade_id}/logs", summary="Trade Logs")
+@router.get("/{trade_id}/logs", summary="Trade Logs", response_model=TradeLogsResponse)
 async def get_trade_logs(
     trade_id: str,
     repos: Repositories = Depends(get_repositories),
-):
+) -> TradeLogsResponse:
     """
     Get all logs for a trade.
 

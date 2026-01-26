@@ -78,7 +78,7 @@ class TradeRepository(BaseRepository):
                 LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
                 LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
                 WHERE t.status = 'open' AND t.opened_at >= $1
-                ORDER BY t.opened_at DESC
+                ORDER BY t.opened_at ASC
             """
             return await self.fetch(query, today_start)
         else:
@@ -93,7 +93,7 @@ class TradeRepository(BaseRepository):
                 LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
                 LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
                 WHERE t.status = 'open'
-                ORDER BY t.opened_at DESC
+                ORDER BY t.opened_at ASC
             """
             return await self.fetch(query)
 
@@ -124,7 +124,7 @@ class TradeRepository(BaseRepository):
                 WHERE t.status = 'open'
                 AND t.backtest_run_id = $1
                 AND t.opened_at >= $2
-                ORDER BY t.opened_at DESC
+                ORDER BY t.opened_at ASC
             """
             return await self.fetch(query, run_id, today_start)
         else:
@@ -140,7 +140,7 @@ class TradeRepository(BaseRepository):
                 LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
                 WHERE t.status = 'open'
                 AND t.backtest_run_id = $1
-                ORDER BY t.opened_at DESC
+                ORDER BY t.opened_at ASC
             """
             return await self.fetch(query, run_id)
 
@@ -168,7 +168,7 @@ class TradeRepository(BaseRepository):
                 WHERE t.status = 'open'
                 AND t.backtest_run_id IS NULL
                 AND t.opened_at >= $1
-                ORDER BY t.opened_at DESC
+                ORDER BY t.opened_at ASC
             """
             return await self.fetch(query, today_start)
         else:
@@ -184,7 +184,7 @@ class TradeRepository(BaseRepository):
                 LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
                 WHERE t.status = 'open'
                 AND t.backtest_run_id IS NULL
-                ORDER BY t.opened_at DESC
+                ORDER BY t.opened_at ASC
             """
             return await self.fetch(query)
 
@@ -218,7 +218,7 @@ class TradeRepository(BaseRepository):
             AND t.backtest_run_id IS NULL
             AND t.opened_at >= $1
             AND t.opened_at > $2
-            ORDER BY t.opened_at DESC
+            ORDER BY t.opened_at ASC
         """
         return await self.fetch(query, today_start, opened_after)
 
@@ -245,7 +245,7 @@ class TradeRepository(BaseRepository):
                 LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
                 LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
                 WHERE t.status = 'pending' AND t.opened_at >= $1
-                ORDER BY t.opened_at DESC
+                ORDER BY t.opened_at ASC
             """
             return await self.fetch(query, today_start)
         else:
@@ -260,7 +260,7 @@ class TradeRepository(BaseRepository):
                 LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
                 LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
                 WHERE t.status = 'pending'
-                ORDER BY t.opened_at DESC
+                ORDER BY t.opened_at ASC
             """
             return await self.fetch(query)
 
@@ -283,7 +283,7 @@ class TradeRepository(BaseRepository):
             WHERE t.status = 'closed'
             AND t.closed_at >= $1
             AND t.backtest_run_id IS NULL
-            ORDER BY t.closed_at DESC
+            ORDER BY t.opened_at ASC
         """
         return await self.fetch(query, today_start)
 
@@ -310,7 +310,7 @@ class TradeRepository(BaseRepository):
             AND t.closed_at >= $1
             AND t.closed_at < $2
             AND t.backtest_run_id IS NULL
-            ORDER BY t.closed_at DESC
+            ORDER BY t.opened_at ASC
         """
         return await self.fetch(query, day_start, day_end)
 
@@ -336,7 +336,7 @@ class TradeRepository(BaseRepository):
                 AND t.status = 'closed'
                 AND t.closed_at >= $2
                 AND t.closed_at < $3
-                ORDER BY t.closed_at DESC
+                ORDER BY t.opened_at ASC
             """
             return await self.fetch(query, run_id, day_start, day_end)
         else:
@@ -345,7 +345,7 @@ class TradeRepository(BaseRepository):
                 {self._CLOSED_TRADE_SELECT}
                 WHERE t.backtest_run_id = $1
                 AND t.status = 'closed'
-                ORDER BY t.closed_at DESC
+                ORDER BY t.opened_at ASC
             """
             return await self.fetch(query, run_id)
 
@@ -367,7 +367,7 @@ class TradeRepository(BaseRepository):
             WHERE t.status = 'closed'
             AND t.opened_at >= $1
             AND t.opened_at <= $2
-            ORDER BY t.opened_at DESC
+            ORDER BY t.opened_at ASC
         """
         return await self.fetch(query, start_date, end_date)
 
@@ -417,7 +417,7 @@ class TradeRepository(BaseRepository):
             AND t.closed_at < $2
             AND t.opened_at > $3
             AND t.backtest_run_id IS NULL
-            ORDER BY t.closed_at DESC
+            ORDER BY t.opened_at ASC
         """
         return await self.fetch(query, day_start, day_end, created_after)
 
@@ -548,7 +548,7 @@ class TradeRepository(BaseRepository):
             base_query += f" AND t.opened_at >= ${param_idx}"
             params.append(today_start)
 
-        base_query += " ORDER BY t.opened_at DESC"
+        base_query += " ORDER BY t.opened_at ASC"
         return await self.fetch(base_query, *params)
 
     async def get_pending_trades_by_ticker(self, ticker: str) -> List[dict]:
@@ -564,7 +564,7 @@ class TradeRepository(BaseRepository):
         query = """
             SELECT * FROM trades
             WHERE status = 'pending' AND ticker = $1
-            ORDER BY opened_at DESC
+            ORDER BY opened_at ASC
         """
         return await self.fetch(query, ticker)
 
@@ -581,7 +581,7 @@ class TradeRepository(BaseRepository):
         query = """
             SELECT * FROM trades
             WHERE live = TRUE AND status = 'open' AND ticker = $1
-            ORDER BY opened_at DESC
+            ORDER BY opened_at ASC
         """
         return await self.fetch(query, ticker)
 

@@ -9,36 +9,6 @@ from datetime import datetime, timedelta
 import pytest
 
 
-class TestBacktestAvailableDatesAPI:
-    """Tests for backtest available dates endpoint."""
-
-    @pytest.mark.asyncio
-    async def test_get_available_dates_default(self, client):
-        """GET backtest/available-dates - default 60 days"""
-        response = await client.get("backtest/available-dates")
-
-        assert response.status_code == 200
-        data = response.json()
-        assert "available_dates" in data
-        assert isinstance(data["available_dates"], list)
-
-    @pytest.mark.asyncio
-    async def test_get_available_dates_custom_days(self, client):
-        """GET backtest/available-dates?days=30"""
-        response = await client.get("backtest/available-dates", params={"days": 30})
-
-        assert response.status_code == 200
-        data = response.json()
-        assert "available_dates" in data
-
-    @pytest.mark.asyncio
-    async def test_get_available_dates_small_window(self, client):
-        """GET backtest/available-dates?days=7"""
-        response = await client.get("backtest/available-dates", params={"days": 7})
-
-        assert response.status_code == 200
-
-
 class TestBacktestRunAPI:
     """Tests for backtest execution endpoint."""
 
@@ -499,7 +469,7 @@ class TestBacktestFuturesInstrumentType:
         finally:
             await client.delete(f"trading-profiles/{profile_name}")
             if run_id:
-                await client.delete(f"backtest/runs/{run_id}")
+                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
                 # Also delete trades created by this backtest
                 await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
 
@@ -573,7 +543,7 @@ class TestBacktestFuturesInstrumentType:
         finally:
             await client.delete(f"trading-profiles/{profile_name}")
             if run_id:
-                await client.delete(f"backtest/runs/{run_id}")
+                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
                 await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
 
     @pytest.mark.asyncio
@@ -659,7 +629,7 @@ class TestBacktestFuturesInstrumentType:
         finally:
             await client.delete(f"trading-profiles/{profile_name}")
             if run_id:
-                await client.delete(f"backtest/runs/{run_id}")
+                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
                 await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
 
     @pytest.mark.asyncio
@@ -762,7 +732,7 @@ class TestBacktestFuturesInstrumentType:
         finally:
             await client.delete(f"trading-profiles/{profile_name}")
             if run_id:
-                await client.delete(f"backtest/runs/{run_id}")
+                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
                 await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
 
 
@@ -824,7 +794,7 @@ class TestBacktestRunTradesLinkage:
 
         finally:
             if run_id:
-                await client.delete(f"backtest/runs/{run_id}")
+                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
                 await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
 
 
@@ -904,52 +874,7 @@ class TestBacktestFieldNameConsistency:
 
         finally:
             if run_id:
-                await client.delete(f"backtest/runs/{run_id}")
-                await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
-
-    @pytest.mark.asyncio
-    async def test_compare_endpoint_uses_canonical_field_names(self, client, db_pool):
-        """POST /backtest/compare - comparison uses total_trades field"""
-        # Create two runs to compare
-        yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
-        day_before = (datetime.now() - timedelta(days=2)).strftime("%Y-%m-%d")
-        run_ids = []
-
-        try:
-            for date in [yesterday, day_before]:
-                response = await client.post(
-                    "backtest",
-                    json={"date": date},
-                )
-                if response.status_code == 200:
-                    data = response.json()
-                    if data.get("run_id"):
-                        run_ids.append(data["run_id"])
-
-            if len(run_ids) < 2:
-                pytest.skip("Need at least 2 saved runs to test comparison")
-
-            # Compare the runs
-            compare_response = await client.post(
-                "backtest/compare",
-                json={"run_ids": run_ids},
-            )
-
-            assert compare_response.status_code == 200
-            compare_data = compare_response.json()
-
-            # Check each compared run uses canonical field names
-            for run in compare_data["runs"]:
-                assert "total_trades" in run, (
-                    "Compare response missing 'total_trades' - should NOT use 'trades'"
-                )
-                assert "trades" not in run, (
-                    "Compare response has deprecated 'trades' - should use 'total_trades'"
-                )
-
-        finally:
-            for run_id in run_ids:
-                await client.delete(f"backtest/runs/{run_id}")
+                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
                 await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
 
 
@@ -1066,7 +991,7 @@ class TestBacktestRunIsolation:
         finally:
             await client.delete(f"trading-profiles/{profile_name}")
             for run_id in run_ids:
-                await client.delete(f"backtest/runs/{run_id}")
+                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
                 await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
 
     @pytest.mark.asyncio
@@ -1130,14 +1055,13 @@ class TestBacktestRunIsolation:
                 run_id_to_keep,
             )
 
-            # Delete first run (this should cascade to its trades)
-            delete_response = await client.delete(f"backtest/runs/{run_id_to_delete}")
-            # Note: might be 200 or 204 depending on implementation
-            assert delete_response.status_code in (200, 204, 404)
-
-            # Manually delete trades if cascade didn't happen
+            # Delete first run and its trades via direct DB queries
             await db_pool.execute(
                 "DELETE FROM trades WHERE backtest_run_id = $1::uuid",
+                run_id_to_delete,
+            )
+            await db_pool.execute(
+                "DELETE FROM backtest_runs WHERE id = $1::uuid",
                 run_id_to_delete,
             )
 
@@ -1159,5 +1083,5 @@ class TestBacktestRunIsolation:
         finally:
             await client.delete(f"trading-profiles/{profile_name}")
             for run_id in run_ids:
-                await client.delete(f"backtest/runs/{run_id}")
+                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
                 await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
