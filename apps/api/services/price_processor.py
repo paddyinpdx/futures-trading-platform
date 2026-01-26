@@ -25,6 +25,7 @@ async def process_price_update(
     db_pool,
     trading_engine=None,
     kokoro_tts=None,
+    error_service=None,
 ) -> dict:
     """
     Process a price update from any source.
@@ -41,6 +42,7 @@ async def process_price_update(
         db_pool: Database connection pool
         trading_engine: Trading engine instance for trade monitoring (optional)
         kokoro_tts: TTS instance for announcements (optional)
+        error_service: ErrorService instance for error reporting (optional)
 
     Returns:
         Dict with processing results
@@ -77,17 +79,29 @@ async def process_price_update(
                 log_error(f"Failed to store price to DB: {e}")
         else:
             # This is a critical error - db_pool should never be None
-            log_error("CRITICAL: db_pool is None - cannot store prices to database!")
-            # Broadcast error event so frontend can show red banner
-            try:
-                error_event = ErrorRaisedEvent(
-                    error_type="DB_POOL_NULL",
-                    message="Database connection pool is not available. Prices are not being stored.",
-                    severity="critical",
+            if error_service:
+                from services.error_service import ErrorSeverity
+
+                await error_service.report_error(
+                    exception=RuntimeError("db_pool is None - cannot store prices to database"),
+                    context="price_storage",
+                    severity=ErrorSeverity.CRITICAL,
+                    notify_user=True,
+                    error_code="DB_POOL_NULL",
+                    details={"ticker": ticker, "price": price, "source": source},
                 )
-                await get_event_bus().publish("ErrorRaisedEvent", error_event)
-            except Exception:
-                pass  # Don't fail price processing if error broadcast fails
+            else:
+                log_error("CRITICAL: db_pool is None - cannot store prices to database!")
+                # Fallback: Broadcast error event directly
+                try:
+                    error_event = ErrorRaisedEvent(
+                        error_type="DB_POOL_NULL",
+                        message="Database connection pool is not available. Prices are not being stored.",
+                        severity="critical",
+                    )
+                    await get_event_bus().publish("ErrorRaisedEvent", error_event)
+                except Exception:
+                    pass
 
     # 2. Publish price event (subscriber handles WebSocket broadcast)
     try:
@@ -153,7 +167,20 @@ async def process_price_update(
                         )
 
         except Exception as e:
-            log_error(f"Error in trade monitoring: {e}")
+            # Trade monitoring errors are CRITICAL - trades may be unprotected
+            if error_service:
+                from services.error_service import ErrorSeverity
+
+                await error_service.report_error(
+                    exception=e,
+                    context="trade_monitoring",
+                    severity=ErrorSeverity.CRITICAL,
+                    notify_user=True,
+                    error_code="TRADE_MONITORING_FAILED",
+                    details={"ticker": ticker, "price": price},
+                )
+            else:
+                log_error(f"Error in trade monitoring: {e}")
 
     # Log the update
     log_debug(f"Price update: {ticker} ${price:.2f} {source}")

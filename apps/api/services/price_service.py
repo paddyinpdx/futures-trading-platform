@@ -57,6 +57,7 @@ class PriceService:
         get_schwab_client: Callable = None,
         get_trading_engine: Callable = None,
         get_kokoro_tts: Callable = None,
+        get_error_service: Callable = None,
     ):
         """
         Initialize price service.
@@ -66,11 +67,13 @@ class PriceService:
             get_schwab_client: Function that returns Schwab client (optional)
             get_trading_engine: Function that returns trading engine (optional)
             get_kokoro_tts: Function that returns TTS instance (optional)
+            get_error_service: Function that returns ErrorService instance (optional)
         """
         self.get_db_pool = get_db_pool
         self.get_schwab_client = get_schwab_client
         self.get_trading_engine = get_trading_engine
         self.get_kokoro_tts = get_kokoro_tts
+        self.get_error_service = get_error_service
         self._polling_task: Optional[asyncio.Task] = None
 
     async def start_polling(self) -> None:
@@ -195,6 +198,7 @@ class PriceService:
             else None
         )
         kokoro_tts = self.get_kokoro_tts() if self.get_kokoro_tts else None
+        error_service = self.get_error_service() if self.get_error_service else None
 
         return await process_price_update(
             ticker=ticker,
@@ -203,6 +207,7 @@ class PriceService:
             db_pool=db_pool,
             trading_engine=trading_engine,
             kokoro_tts=kokoro_tts,
+            error_service=error_service,
         )
 
     async def get_historical_prices(
@@ -392,6 +397,7 @@ def init_price_service(
     get_schwab_client: Callable = None,
     get_trading_engine: Callable = None,
     get_kokoro_tts: Callable = None,
+    get_error_service: Callable = None,
 ) -> PriceService:
     """
     Initialize global PriceService instance.
@@ -401,6 +407,7 @@ def init_price_service(
         get_schwab_client: Function that returns Schwab client
         get_trading_engine: Function that returns trading engine
         get_kokoro_tts: Function that returns TTS instance
+        get_error_service: Function that returns ErrorService instance
 
     Returns:
         Initialized PriceService instance
@@ -411,6 +418,7 @@ def init_price_service(
         get_schwab_client=get_schwab_client,
         get_trading_engine=get_trading_engine,
         get_kokoro_tts=get_kokoro_tts,
+        get_error_service=get_error_service,
     )
     log_info(f"PriceService initialized (interval={PRICE_INTERVAL_SECONDS}s)")
     return _price_service

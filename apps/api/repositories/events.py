@@ -2,8 +2,9 @@
 Event Repository - Persists events to the database for audit/debugging.
 """
 
+import hashlib
 import json
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Optional
 from uuid import UUID
 
@@ -84,6 +85,62 @@ class EventRepository:
         else:
             return obj
 
+    def _compute_error_hash(self, payload: dict) -> str:
+        """
+        Compute a hash for error deduplication.
+
+        Hash is based on message + context + severity + error_code + date bucket.
+        Same error on the same day = same hash = deduplicated.
+        """
+        hash_input = "|".join(
+            [
+                payload.get("message", ""),
+                payload.get("context", ""),
+                payload.get("severity", ""),
+                payload.get("error_code") or "",
+                date.today().isoformat(),
+            ]
+        )
+        return hashlib.sha256(hash_input.encode()).hexdigest()[:32]
+
+    async def insert_error(self, payload: dict) -> Optional[UUID]:
+        """
+        Insert or update an error event with deduplication.
+
+        Same error (message + context + severity + error_code) on the same day
+        will increment the occurrence_count instead of creating a new row.
+
+        Args:
+            payload: Error event data (message, context, severity, error_code, etc.)
+
+        Returns:
+            UUID of the inserted/updated event, or None on failure
+        """
+        try:
+            serializable_payload = self._make_serializable(payload)
+            error_hash = self._compute_error_hash(payload)
+
+            async with self.db_pool.acquire() as conn:
+                row = await conn.fetchrow(
+                    """
+                    INSERT INTO events (event_type, payload, error_hash, occurrence_count, first_seen_at, created_at)
+                    VALUES ('ErrorRaisedEvent', $1, $2, 1, NOW(), NOW())
+                    ON CONFLICT (error_hash) DO UPDATE SET
+                        occurrence_count = events.occurrence_count + 1,
+                        created_at = NOW(),
+                        payload = EXCLUDED.payload
+                    RETURNING id
+                    """,
+                    json.dumps(serializable_payload),
+                    error_hash,
+                )
+                return row["id"] if row else None
+        except Exception as e:
+            from utils.logger import log_error
+
+            log_error(f"Failed to persist error event: {e}")
+            return None
+
     async def get_recent(self, event_type: Optional[str] = None, limit: int = 100) -> list[dict]:
         """
         Get recent events, optionally filtered by type.
@@ -126,6 +183,7 @@ class EventRepository:
         limit: int = 50,
         severity: Optional[str] = None,
         context: Optional[str] = None,
+        grouped: bool = True,
     ) -> list[dict]:
         """
         Get recent error events with filtering options.
@@ -134,19 +192,29 @@ class EventRepository:
             limit: Maximum number of errors to return
             severity: Filter by severity ("critical", "error", "warning")
             context: Filter by context (e.g., "trade_monitoring")
+            grouped: Ignored (kept for API compatibility). Errors are now deduplicated at insert time.
 
         Returns:
-            List of error event records with parsed payload
+            List of error event records with parsed payload.
+            Includes 'count' (occurrence_count) and 'first_seen_at' fields.
         """
         async with self.db_pool.acquire() as conn:
-            # Build query with optional filters
+            params = []
+            param_count = 0
+
+            # Errors are now deduplicated at insert time via error_hash.
+            # Each row represents a unique error with occurrence_count.
             query = """
-                SELECT id, event_type, payload, created_at
+                SELECT
+                    id,
+                    event_type,
+                    payload,
+                    created_at,
+                    COALESCE(occurrence_count, 1) as count,
+                    COALESCE(first_seen_at, created_at) as first_seen_at
                 FROM events
                 WHERE event_type = 'ErrorRaisedEvent'
             """
-            params = []
-            param_count = 0
 
             if severity:
                 param_count += 1

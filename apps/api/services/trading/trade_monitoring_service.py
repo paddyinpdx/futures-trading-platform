@@ -164,7 +164,7 @@ class TradeMonitoringService:
         """
         # Create TimeContext for live trading if not provided
         if time_context is None:
-            time_context = TimeContext(current_time=datetime.now(self.tz))
+            time_context = TimeContext(ticker=ticker, current_time=datetime.now(self.tz))
         current_timestamp = time_context.current_time
 
         log_debug(

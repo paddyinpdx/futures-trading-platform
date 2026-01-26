@@ -8,27 +8,27 @@ import type { ErrorSeverity } from '@/types/events'
 
 // Severity badge component
 function SeverityBadge({ severity }: { severity?: ErrorSeverity }) {
-  const baseClasses = 'px-2 py-0.5 rounded text-xs font-medium uppercase'
+  const baseClasses = 'inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium uppercase'
 
   switch (severity) {
     case 'critical':
       return (
         <span className={`${baseClasses} bg-red-600 text-white`}>
-          <AlertOctagon className="w-3 h-3 inline mr-1" />
+          <AlertOctagon className="w-3 h-3" />
           Critical
         </span>
       )
     case 'error':
       return (
         <span className={`${baseClasses} bg-orange-600 text-white`}>
-          <AlertCircle className="w-3 h-3 inline mr-1" />
+          <AlertCircle className="w-3 h-3" />
           Error
         </span>
       )
     case 'warning':
       return (
         <span className={`${baseClasses} bg-yellow-600 text-white`}>
-          <AlertTriangle className="w-3 h-3 inline mr-1" />
+          <AlertTriangle className="w-3 h-3" />
           Warning
         </span>
       )
@@ -46,6 +46,7 @@ function ErrorRow({ error, onDelete }: { error: ServerError; onDelete: (timestam
   const [expanded, setExpanded] = useState(false)
 
   const hasDetails = error.traceback || error.details || error.error_code
+  const count = error.count || 1
 
   return (
     <div className="border-b border-border last:border-b-0">
@@ -65,8 +66,19 @@ function ErrorRow({ error, onDelete }: { error: ServerError; onDelete: (timestam
           ) : null}
         </div>
 
-        {/* Timestamp */}
-        <div className="w-32 flex-shrink-0 text-xs text-muted-foreground font-mono">
+        {/* Count */}
+        <div className="w-12 flex-shrink-0 text-center">
+          {count > 1 ? (
+            <span className="inline-flex items-center justify-center min-w-[24px] px-1.5 py-0.5 bg-muted rounded-full text-xs font-medium">
+              {count}×
+            </span>
+          ) : (
+            <span className="text-xs text-muted-foreground">1</span>
+          )}
+        </div>
+
+        {/* Timestamp (most recent) */}
+        <div className="w-44 flex-shrink-0 text-xs text-muted-foreground font-mono whitespace-nowrap">
           {new Date(error.timestamp).toLocaleString('en-US', {
             month: 'short',
             day: 'numeric',
@@ -161,10 +173,25 @@ export function Errors() {
         limit: 100,
         severity: severityFilter || undefined,
         context: contextFilter || undefined,
+        grouped: true,
       })
-      // Note: We don't overwrite the store - API errors are historical,
-      // store errors are from current session. Both are valuable.
-      console.log(`Fetched ${response.count} errors from API`)
+      // Replace store with API errors (they include recent session errors that were persisted)
+      clearErrors()
+      if (response.errors && response.errors.length > 0) {
+        // Add errors in reverse order so newest are first
+        for (const apiError of response.errors.reverse()) {
+          useErrorStore.getState().addError({
+            message: apiError.message,
+            timestamp: apiError.created_at,
+            context: apiError.context ?? undefined,
+            severity: apiError.severity as ErrorSeverity,
+            error_code: apiError.error_code ?? undefined,
+            details: apiError.details ?? undefined,
+            traceback: apiError.traceback ?? undefined,
+            count: apiError.count,
+          })
+        }
+      }
     } catch (error) {
       console.error('Failed to fetch errors:', error)
     } finally {
@@ -177,7 +204,7 @@ export function Errors() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [severityFilter, contextFilter])
 
-  // Filter errors
+  // Errors are already grouped by the API, just filter locally if needed
   const filteredErrors = errors.filter((error) => {
     if (severityFilter && error.severity !== severityFilter) return false
     if (contextFilter && error.context !== contextFilter) return false
@@ -186,6 +213,9 @@ export function Errors() {
 
   // Get unique contexts for filter dropdown
   const contexts = [...new Set(errors.map((e) => e.context).filter(Boolean))] as string[]
+
+  // Total error count (sum of all counts)
+  const totalErrorCount = filteredErrors.reduce((sum, e) => sum + (e.count || 1), 0)
 
   return (
     <div className="space-y-6">
@@ -251,7 +281,10 @@ export function Errors() {
 
         {/* Count */}
         <span className="text-sm text-muted-foreground ml-auto">
-          {filteredErrors.length} error{filteredErrors.length !== 1 ? 's' : ''}
+          {filteredErrors.length} unique error{filteredErrors.length !== 1 ? 's' : ''}
+          {totalErrorCount !== filteredErrors.length && (
+            <span className="text-muted-foreground/60"> ({totalErrorCount} total)</span>
+          )}
         </span>
       </div>
 
@@ -271,18 +304,19 @@ export function Errors() {
           {/* Table header */}
           <div className="flex items-center gap-4 p-3 bg-muted/50 border-b border-border text-xs font-medium text-muted-foreground uppercase">
             <div className="w-5 flex-shrink-0"></div>
-            <div className="w-32 flex-shrink-0">Timestamp</div>
+            <div className="w-12 flex-shrink-0 text-center">Count</div>
+            <div className="w-44 flex-shrink-0">Last Seen</div>
             <div className="w-24 flex-shrink-0">Severity</div>
             <div className="w-32 flex-shrink-0">Context</div>
             <div className="flex-1">Message</div>
             <div className="w-10 flex-shrink-0"></div>
           </div>
 
-          {/* Error rows */}
-          <div className="max-h-[600px] overflow-y-auto">
-            {filteredErrors.map((error) => (
+          {/* Error rows - use calc to fill available viewport height */}
+          <div className="max-h-[calc(100vh-320px)] overflow-y-auto">
+            {filteredErrors.map((error, index) => (
               <ErrorRow
-                key={error.timestamp}
+                key={`${error.message}-${error.context}-${error.severity}-${index}`}
                 error={error}
                 onDelete={deleteError}
               />

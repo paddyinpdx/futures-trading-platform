@@ -222,6 +222,7 @@ async def get_db_pool():
                 get_schwab_client=_get_schwab_client,
                 get_trading_engine=_get_trading_engine,
                 get_kokoro_tts=_get_kokoro_tts,
+                get_error_service=_get_error_service,
             )
 
             # Store in app.state for dependency injection in routers
@@ -474,6 +475,7 @@ async def startup_event():
         if hasattr(app.state, "profile_config_service")
         else None,
         get_trading_engine=_get_trading_engine,
+        get_error_service=_get_error_service,
     )
 
     # Start price polling (always enabled during market hours)

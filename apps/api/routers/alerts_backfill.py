@@ -79,19 +79,31 @@ class UploadResult(BaseModel):
 
 def detect_type_from_source_prefix(message: str) -> Optional[DataType]:
     """
-    Detect data type from the source prefix in the first CSV field.
+    Detect data type from the source prefix in the CSV fields.
 
-    New format: source,ticker,... where source indicates the data type.
+    New format: timestamp,source,ticker,... where source indicates the data type.
+    The timestamp is ISO format (YYYY-MM-DDTHH:MM:SS) from Pine Script time_close.
+
     Returns None if source prefix not recognized.
     """
     if not message or "," not in message:
         return None
 
     parts = message.split(",")
-    if not parts:
+    if len(parts) < 2:
         return None
 
-    source = parts[0].strip().upper()
+    # First field might be timestamp (ISO format) or source prefix
+    first_field = parts[0].strip()
+
+    # Check if first field looks like an ISO timestamp (contains 'T' and colons)
+    if "T" in first_field and ":" in first_field:
+        # New format: timestamp is first, source is second
+        source = parts[1].strip().upper()
+    else:
+        # Legacy format: source is first
+        source = first_field.upper()
+
     return SOURCE_TO_TYPE.get(source)
 
 
@@ -191,24 +203,32 @@ def parse_row_by_type(row: dict, data_type: DataType) -> Optional[dict]:
     """
     Parse a single row based on data type.
 
-    New format (source prefix first):
-    - trade_alerts: source,ticker,direction,price,confidence,signal_type
-    - levels: source,ticker,level_name,price,display_name
-    - zones: source,ticker,zone_name,top_price,bottom_price
-    - conditions: source,ticker,condition_name,value
-    - level_alerts: source,ticker,level_name,level_price,current_price,distance,proximity_type
-    """
-    # Get timestamp from Date column
-    try:
-        timestamp = datetime.fromisoformat(row["Date"])
-    except (KeyError, ValueError) as e:
-        raise ValueError(f"Invalid Date: {e}")
+    New format (timestamp first, then source prefix):
+    - trade_alerts: timestamp,source,ticker,direction,price,confidence,signal_type
+    - levels: timestamp,source,ticker,level_name,price,display_name
+    - zones: timestamp,source,ticker,zone_name,top_price,bottom_price
+    - conditions: timestamp,source,ticker,condition_name,value
+    - level_alerts: timestamp,source,ticker,level_name,level_price,current_price,distance,proximity_type
 
+    The timestamp is the bar CLOSE time (when the signal was confirmed), embedded by Pine Script.
+    """
     message = row.get("Message", "").strip()
     if not message:
         raise ValueError("Empty Message field")
 
     parts = [p.strip() for p in message.split(",")]
+
+    # Extract timestamp from first field (ISO format from Pine Script's time_close)
+    # Format: YYYY-MM-DDTHH:MM:SS (e.g., 2026-01-22T06:35:00)
+    try:
+        timestamp = datetime.fromisoformat(parts[0])
+        # Shift parts to skip the timestamp field
+        parts = parts[1:]
+    except (ValueError, IndexError):
+        raise ValueError(
+            f"Missing or invalid timestamp in first field. Expected ISO format (e.g., 2026-01-22T06:35:00). "
+            f"Got: '{parts[0] if parts else 'empty'}'. Update your TradingView indicator to include timestamp."
+        )
 
     if data_type == "trade_alerts":
         # New format: source,ticker,direction,price,confidence,signal_type

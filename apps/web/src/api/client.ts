@@ -625,6 +625,7 @@ class KeryxAPI {
     limit?: number
     severity?: string
     context?: string
+    grouped?: boolean
   }): Promise<{
     errors: Array<{
       id: string
@@ -634,9 +635,12 @@ class KeryxAPI {
       error_code: string | null
       details: Record<string, unknown> | null
       traceback: string | null
-      timestamp: string
+      created_at: string
+      count?: number // Present when grouped=true
     }>
-    count: number
+    count: number // Number of unique errors returned
+    total_count: number // Total occurrences (sum of counts)
+    grouped: boolean
     filters: {
       severity: string | null
       context: string | null
@@ -647,6 +651,7 @@ class KeryxAPI {
     if (params?.limit) searchParams.append('limit', String(params.limit))
     if (params?.severity) searchParams.append('severity', params.severity)
     if (params?.context) searchParams.append('context', params.context)
+    if (params?.grouped !== undefined) searchParams.append('grouped', String(params.grouped))
     const query = searchParams.toString()
     return this.request(`/errors${query ? `?${query}` : ''}`)
   }

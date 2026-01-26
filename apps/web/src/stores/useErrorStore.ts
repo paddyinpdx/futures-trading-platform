@@ -9,6 +9,7 @@ export interface ServerError {
   error_code?: string
   details?: Record<string, unknown>
   traceback?: string
+  count?: number // Number of occurrences when grouped
 }
 
 interface ErrorStore {
@@ -26,10 +27,33 @@ export const useErrorStore = create<ErrorStore>((set, get) => ({
   unreadCount: 0,
 
   addError: (error) => {
-    set((state) => ({
-      errors: [error, ...state.errors],
-      unreadCount: state.unreadCount + 1,
-    }))
+    set((state) => {
+      // Deduplicate: find existing error with same message+context+severity
+      const existingIndex = state.errors.findIndex(
+        (e) =>
+          e.message === error.message &&
+          e.context === error.context &&
+          e.severity === error.severity
+      )
+
+      if (existingIndex >= 0) {
+        // Update existing error: increment count and update timestamp
+        const updated = [...state.errors]
+        const existing = updated[existingIndex]
+        updated[existingIndex] = {
+          ...existing,
+          count: (existing.count || 1) + (error.count || 1),
+          timestamp: error.timestamp, // Use most recent timestamp
+        }
+        return { errors: updated, unreadCount: state.unreadCount + 1 }
+      }
+
+      // New error: add to beginning
+      return {
+        errors: [error, ...state.errors],
+        unreadCount: state.unreadCount + 1,
+      }
+    })
   },
 
   clearErrors: () => {

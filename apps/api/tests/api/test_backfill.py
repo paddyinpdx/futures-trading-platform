@@ -39,8 +39,14 @@ class TestBackfillCSVRouting:
         return "\n".join(lines)
 
     def _create_csv_row(self, timestamp: datetime, message: str) -> str:
-        """Create a single CSV row with timestamp. Message is quoted since it contains commas."""
-        return f'{timestamp.isoformat()},"{message}"'
+        """Create a single CSV row with timestamp. Message is quoted since it contains commas.
+
+        New format: timestamp is embedded as first field in Message (Pine Script time_close).
+        Date column is ignored - timestamp comes from Message.
+        """
+        # Include timestamp as first field in the message (new format)
+        ts_iso = timestamp.strftime("%Y-%m-%dT%H:%M:%S")
+        return f'{ts_iso},"{ts_iso},{message}"'
 
     @pytest.mark.asyncio
     async def test_mixed_mac_and_ma_routing(self, client, db_pool):
@@ -327,14 +333,21 @@ class TestBackfillPreview:
         lines = [header] + rows
         return "\n".join(lines)
 
+    def _create_csv_row(self, timestamp: datetime, message: str) -> str:
+        """Create a single CSV row with timestamp in message (new format)."""
+        ts_iso = timestamp.strftime("%Y-%m-%dT%H:%M:%S")
+        return f'{ts_iso},"{ts_iso},{message}"'
+
     @pytest.mark.asyncio
     async def test_preview_shows_detected_types(self, client):
         """Preview should show which data types were detected in auto mode."""
         base_time = datetime.now() - timedelta(days=110)
 
         csv_rows = [
-            f'{base_time.isoformat()},"MAC,SPX,bullish,6050.00,0,Golden Cross"',
-            f'{(base_time + timedelta(minutes=1)).isoformat()},"MA,SPX,5m8EMA,6048.50,5m 8 EMA"',
+            self._create_csv_row(base_time, "MAC,SPX,bullish,6050.00,0,Golden Cross"),
+            self._create_csv_row(
+                base_time + timedelta(minutes=1), "MA,SPX,5m8EMA,6048.50,5m 8 EMA"
+            ),
         ]
         csv_content = self._create_csv_content(csv_rows)
 
@@ -354,7 +367,7 @@ class TestBackfillPreview:
         base_time = datetime.now() - timedelta(days=111)
 
         csv_rows = [
-            f'{base_time.isoformat()},"MA,SPX,5m8EMA,6048.50,5m 8 EMA"',
+            self._create_csv_row(base_time, "MA,SPX,5m8EMA,6048.50,5m 8 EMA"),
         ]
         csv_content = self._create_csv_content(csv_rows)
 
@@ -377,14 +390,21 @@ class TestBackfillEdgeCases:
         lines = [header] + rows
         return "\n".join(lines)
 
+    def _create_csv_row(self, timestamp: datetime, message: str) -> str:
+        """Create a single CSV row with timestamp in message (new format)."""
+        ts_iso = timestamp.strftime("%Y-%m-%dT%H:%M:%S")
+        return f'{ts_iso},"{ts_iso},{message}"'
+
     @pytest.mark.asyncio
     async def test_unknown_source_prefix_skipped(self, client):
         """Rows with unknown source prefixes should be skipped with error."""
         base_time = datetime.now() - timedelta(days=112)
 
         csv_rows = [
-            f'{base_time.isoformat()},"UNKNOWN,SPX,foo,bar,baz"',
-            f'{(base_time + timedelta(minutes=1)).isoformat()},"MA,SPX,5m8EMA,6048.50,5m 8 EMA"',
+            self._create_csv_row(base_time, "UNKNOWN,SPX,foo,bar,baz"),
+            self._create_csv_row(
+                base_time + timedelta(minutes=1), "MA,SPX,5m8EMA,6048.50,5m 8 EMA"
+            ),
         ]
         csv_content = self._create_csv_content(csv_rows)
 
@@ -420,6 +440,11 @@ class TestBackfillAllSourcePrefixes:
         lines = [header] + rows
         return "\n".join(lines)
 
+    def _create_csv_row(self, timestamp: datetime, message: str) -> str:
+        """Create a single CSV row with timestamp in message (new format)."""
+        ts_iso = timestamp.strftime("%Y-%m-%dT%H:%M:%S")
+        return f'{ts_iso},"{ts_iso},{message}"'
+
     @pytest.mark.asyncio
     async def test_all_trade_alert_sources(self, client, db_pool):
         """Test all sources that should route to trade_alerts: REV, REVM, MAC."""
@@ -433,7 +458,8 @@ class TestBackfillAllSourcePrefixes:
         ]
 
         for i, (source, message) in enumerate(sources):
-            csv_rows = [f'{(base_time + timedelta(minutes=i)).isoformat()},"{message}"']
+            ts = base_time + timedelta(minutes=i)
+            csv_rows = [self._create_csv_row(ts, message)]
             csv_content = self._create_csv_content(csv_rows)
 
             files = {"file": (f"test_{source}.csv", io.BytesIO(csv_content.encode()), "text/csv")}
@@ -472,7 +498,8 @@ class TestBackfillAllSourcePrefixes:
         ]
 
         for i, (source, message) in enumerate(sources):
-            csv_rows = [f'{(base_time + timedelta(minutes=i)).isoformat()},"{message}"']
+            ts = base_time + timedelta(minutes=i)
+            csv_rows = [self._create_csv_row(ts, message)]
             csv_content = self._create_csv_content(csv_rows)
 
             files = {"file": (f"test_{source}.csv", io.BytesIO(csv_content.encode()), "text/csv")}

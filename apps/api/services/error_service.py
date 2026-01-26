@@ -133,10 +133,9 @@ class ErrorService:
         else:
             log_error(f"{context}: {message}\n{tb}")
 
-        # 3. Persist to events table
-        await self.event_repo.insert(
-            event_type="ErrorRaisedEvent",
-            payload={
+        # 3. Persist to events table (deduplicated - same error on same day increments count)
+        await self.event_repo.insert_error(
+            {
                 "message": message,
                 "context": context,
                 "severity": severity.value,
@@ -144,7 +143,7 @@ class ErrorService:
                 "details": details,
                 # Only store traceback for non-warning severity
                 "traceback": tb if severity != ErrorSeverity.WARNING else None,
-            },
+            }
         )
 
         # 4. Publish to event bus (triggers WebSocket broadcast)

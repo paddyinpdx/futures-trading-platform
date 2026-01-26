@@ -47,6 +47,7 @@ class AlertQualifierSubscriber:
         self,
         get_db_pool: Callable,
         get_profile_config_service: Callable,
+        get_error_service: Callable = None,
     ):
         """
         Initialize alert qualifier.
@@ -54,9 +55,11 @@ class AlertQualifierSubscriber:
         Args:
             get_db_pool: Function returning database connection pool
             get_profile_config_service: Function returning ProfileConfigService instance
+            get_error_service: Function returning ErrorService instance for error reporting
         """
         self.get_db_pool = get_db_pool
         self.get_profile_config_service = get_profile_config_service
+        self.get_error_service = get_error_service
 
     def _create_qualifier(self, settings: ProfileSettings, system_config: dict):
         """
@@ -126,8 +129,6 @@ class AlertQualifierSubscriber:
 
         if event.backtest_run_id:
             # Backtest mode: use frozen config_snapshot, validate via ProfileConfigService
-            from uuid import UUID
-
             backtest_repo = BacktestRunRepository(db_pool)
             effective_backtest_run_id = (
                 UUID(event.backtest_run_id)
@@ -336,7 +337,22 @@ class AlertQualifierSubscriber:
                 }
 
         except Exception as e:
-            log_error(f"Error qualifying alert {event.alert_id}: {e}")
+            # Report error via centralized ErrorService (logs, persists, notifies)
+            error_service = self.get_error_service() if self.get_error_service else None
+            if error_service:
+                from services.error_service import ErrorSeverity
+
+                await error_service.report_error(
+                    exception=e,
+                    context="alert_qualification",
+                    severity=ErrorSeverity.ERROR,
+                    notify_user=True,
+                    error_code="ALERT_QUALIFICATION_FAILED",
+                    details={"alert_id": str(event.alert_id), "ticker": event.ticker},
+                )
+            else:
+                log_error(f"Error qualifying alert {event.alert_id}: {e}")
+
             # Publish disqualified on error
             await self._publish_disqualified(
                 event, event.confidence, f"qualification_error: {e}", None
@@ -435,6 +451,7 @@ class TradeOpeningSubscriber:
         get_trading_engine: Callable,
         get_profile_config_service: Callable,
         get_db_pool: Callable,
+        get_error_service: Callable = None,
     ):
         """
         Initialize trade opening subscriber.
@@ -443,10 +460,12 @@ class TradeOpeningSubscriber:
             get_trading_engine: Function returning trading engine (TradeService/TradeManagementService)
             get_profile_config_service: Function returning ProfileConfigService instance
             get_db_pool: Function returning database connection pool
+            get_error_service: Function returning ErrorService instance for error reporting
         """
         self.get_trading_engine = get_trading_engine
         self.get_profile_config_service = get_profile_config_service
         self.get_db_pool = get_db_pool
+        self.get_error_service = get_error_service
 
     async def handle(
         self,
@@ -574,7 +593,9 @@ class TradeOpeningSubscriber:
             """Helper to set skip reason in DB."""
             if alert_repo:
                 try:
-                    await alert_repo.set_trade_skip_reason(alert_id, reason)
+                    await alert_repo.set_trade_skip_reason(
+                        alert_id, reason, backtest_run_id=effective_backtest_run_id
+                    )
                 except Exception as e:
                     log_warning(f"Failed to set skip reason: {e}")
 
@@ -787,7 +808,22 @@ class TradeOpeningSubscriber:
             }
 
         except Exception as e:
-            log_error(f"Error opening trade from alert {event.alert_id}: {e}")
+            # Report error via centralized ErrorService (logs, persists, notifies)
+            error_service = self.get_error_service() if self.get_error_service else None
+            if error_service:
+                from services.error_service import ErrorSeverity
+
+                await error_service.report_error(
+                    exception=e,
+                    context="trade_opening",
+                    severity=ErrorSeverity.ERROR,
+                    notify_user=True,
+                    error_code="TRADE_OPEN_FAILED",
+                    details={"alert_id": str(event.alert_id), "ticker": event.ticker},
+                )
+            else:
+                log_error(f"Error opening trade from alert {event.alert_id}: {e}")
+
             await set_skip_reason(f"trade_open_error: {e}")
             return {
                 "action": "error",
@@ -801,6 +837,7 @@ def register_alert_subscribers(
     get_db_pool: Callable,
     get_profile_config_service: Callable,
     get_trading_engine: Callable = None,
+    get_error_service: Callable = None,
 ) -> None:
     """
     Register alert-related subscribers.
@@ -810,11 +847,13 @@ def register_alert_subscribers(
         get_db_pool: Function returning database connection pool
         get_profile_config_service: Function returning ProfileConfigService instance
         get_trading_engine: Function returning trading engine
+        get_error_service: Function returning ErrorService instance for error reporting
     """
     # Alert qualifier - qualifies stored alerts
     qualifier = AlertQualifierSubscriber(
         get_db_pool=get_db_pool,
         get_profile_config_service=get_profile_config_service,
+        get_error_service=get_error_service,
     )
     event_bus.subscribe("TradeAlertStoredEvent", qualifier.handle)
 
@@ -824,6 +863,7 @@ def register_alert_subscribers(
             get_trading_engine=get_trading_engine,
             get_profile_config_service=get_profile_config_service,
             get_db_pool=get_db_pool,
+            get_error_service=get_error_service,
         )
         event_bus.subscribe("TradeAlertQualifiedEvent", opener.handle)
 

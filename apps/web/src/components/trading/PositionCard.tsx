@@ -13,6 +13,11 @@ import type { Position } from '@/api/types'
 import { api } from '@/api/client'
 import { FileText } from 'lucide-react'
 
+// Calculate points difference based on direction
+function calculatePoints(entryPrice: number, exitPrice: number, direction: string): number {
+  return direction === 'long' ? exitPrice - entryPrice : entryPrice - exitPrice
+}
+
 // Format points with sign (points calculated by API)
 function formatPoints(points: number): string {
   const sign = points >= 0 ? '+' : ''

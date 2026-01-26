@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict mnv7KB1OCHSZbYmelwKz5F78IByEfM0P97QI6N1VsMXoxTghqXbkbwpfCrEel0d
+\restrict G3OrgTxOV8hxGKlJt0KBA3jtEAwxoZS4aUgNT7ovUGDlxfvspJewSHLCVQikFwC
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -174,7 +174,10 @@ CREATE TABLE public.events (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     event_type character varying(50) NOT NULL,
     payload jsonb DEFAULT '{}'::jsonb NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    error_hash text,
+    occurrence_count integer DEFAULT 1,
+    first_seen_at timestamp with time zone
 );
 
 
@@ -1045,6 +1048,13 @@ CREATE INDEX idx_events_created_at ON public.events USING btree (created_at DESC
 
 
 --
+-- Name: idx_events_error_hash; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE UNIQUE INDEX idx_events_error_hash ON public.events USING btree (error_hash) WHERE (error_hash IS NOT NULL);
+
+
+--
 -- Name: idx_events_event_type; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1355,5 +1365,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict mnv7KB1OCHSZbYmelwKz5F78IByEfM0P97QI6N1VsMXoxTghqXbkbwpfCrEel0d
+\unrestrict G3OrgTxOV8hxGKlJt0KBA3jtEAwxoZS4aUgNT7ovUGDlxfvspJewSHLCVQikFwC
 
