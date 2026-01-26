@@ -182,7 +182,7 @@ class AlertService:
             if source.upper() == "MAC":
                 raw_score = 75
             else:
-                raw_score = 50  # Fallback for unparseable messages
+                raw_score = 0  # Fallback for unparseable messages (0 makes issue obvious)
 
         event = TradeAlertStoredEvent(
             alert_id=str(alert_id),

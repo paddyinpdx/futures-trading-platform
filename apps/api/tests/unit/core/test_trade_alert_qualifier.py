@@ -860,25 +860,25 @@ class TestEdgeCases:
         assert result.nearest_support is None
         assert result.nearest_resistance is None
 
-    def test_missing_raw_score_defaults_to_50(self, qualifier, sample_levels):
-        """Missing confidence should default to 50."""
-        alert = {"direction": "bullish"}  # No confidence
+    def test_missing_raw_score_defaults_to_zero(self, qualifier, sample_levels):
+        """Missing raw_score should default to 0 (makes parsing issues obvious)."""
+        alert = {"direction": "bullish"}  # No raw_score
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
         result = qualifier.process(alert, sample_levels, 6000.0, alert_time=alert_time)
 
-        assert result.raw_score == 50
+        assert result.raw_score == 0
 
-    def test_none_raw_score_defaults_to_50(self, qualifier, sample_levels):
-        """None confidence should default to 50."""
+    def test_none_raw_score_defaults_to_zero(self, qualifier, sample_levels):
+        """None raw_score should default to 0 (makes parsing issues obvious)."""
         alert = {"direction": "bullish", "raw_score": None}
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
         result = qualifier.process(alert, sample_levels, 6000.0, alert_time=alert_time)
 
-        assert result.raw_score == 50
+        assert result.raw_score == 0
 
     def test_missing_direction_handled(self, qualifier, sample_levels):
         """Missing direction should be handled gracefully."""

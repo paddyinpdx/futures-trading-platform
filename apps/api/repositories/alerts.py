@@ -331,19 +331,24 @@ class AlertRepository(BaseRepository):
         price = Decimal(str(alert["price"])) if alert.get("price") else None
         direction = alert.get("direction")
 
-        # Parse custom timestamp if provided (ISO format string)
+        # Parse custom timestamp if provided (datetime object or ISO format string)
         custom_timestamp = None
         if alert.get("timestamp"):
             from datetime import datetime as dt
 
+            ts = alert["timestamp"]
             try:
-                # Try standard fromisoformat first (handles ISO format)
-                ts = alert["timestamp"]
-                # Handle some common variations
-                if ts.endswith("Z"):
-                    ts = ts[:-1] + "+00:00"
-                custom_timestamp = dt.fromisoformat(ts)
-                if custom_timestamp.tzinfo is None:
+                if isinstance(ts, dt):
+                    # Already a datetime object
+                    custom_timestamp = ts
+                else:
+                    # Parse ISO format string
+                    if ts.endswith("Z"):
+                        ts = ts[:-1] + "+00:00"
+                    custom_timestamp = dt.fromisoformat(ts)
+
+                # Localize if naive
+                if custom_timestamp and custom_timestamp.tzinfo is None:
                     custom_timestamp = tz.localize(custom_timestamp)
             except Exception as e:
                 log_debug(f"Failed to parse custom timestamp: {e}")

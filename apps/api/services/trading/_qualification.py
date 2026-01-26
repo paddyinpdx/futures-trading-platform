@@ -271,7 +271,9 @@ class TradeAlertQualifier:
         config = {**self.config, **(override_config or {})}
 
         direction = alert.get("direction", "").lower()
-        raw_score = alert.get("raw_score") or 50
+        raw_score = alert.get("raw_score")
+        if raw_score is None:
+            raw_score = 0  # Fallback (0 makes parsing issues obvious)
         score = raw_score
         tags = []
 

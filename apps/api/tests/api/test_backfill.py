@@ -515,3 +515,100 @@ class TestBackfillAllSourcePrefixes:
 
         # Cleanup
         await db_pool.execute("DELETE FROM levels WHERE ticker = 'TESTALL2'")
+
+
+class TestBackfillTimestampPreservation:
+    """
+    Tests for timestamp preservation during CSV backfill.
+
+    CRITICAL: Backfilled alerts must retain their original timestamps from the CSV,
+    NOT be assigned the current time when imported.
+
+    Bug fixed: On 2026-01-26, all backfilled alerts were getting the same timestamp
+    (the import time) because the repository was trying to parse a datetime object
+    as a string, failing silently, and defaulting to NOW().
+    """
+
+    def _create_csv_content(self, rows: list[str]) -> str:
+        """Create CSV content with proper TradingView Pine Logs format."""
+        header = "Date,Message"
+        lines = [header] + rows
+        return "\n".join(lines)
+
+    def _create_csv_row(self, timestamp: datetime, message: str) -> str:
+        """Create a single CSV row with timestamp in message (new format)."""
+        ts_iso = timestamp.strftime("%Y-%m-%dT%H:%M:%S")
+        return f'{ts_iso},"{ts_iso},{message}"'
+
+    @pytest.mark.asyncio
+    async def test_timestamps_preserved_across_multiple_days(self, client, db_pool):
+        """
+        CRITICAL TEST: Verify timestamps are preserved correctly across multiple days.
+
+        This test uploads alerts from 5 different days and verifies each alert
+        has its correct original timestamp, NOT the import time.
+        """
+        # Create alerts across 5 different days
+        days_ago = [1, 3, 5, 7, 10]
+        test_timestamps = []
+
+        csv_rows = []
+        for i, _d in enumerate(days_ago):
+            ts = datetime(2025, 12, 20 + i, 9, 30 + i * 5, 0)  # Unique time each day
+            test_timestamps.append(ts)
+            csv_rows.append(
+                self._create_csv_row(ts, f"REV,TESTTS,bullish,{6000 + i * 10}.00,{70 + i},Pin Bar")
+            )
+
+        csv_content = self._create_csv_content(csv_rows)
+
+        files = {"file": ("test_timestamps.csv", io.BytesIO(csv_content.encode()), "text/csv")}
+        response = await client.post("/alerts/backfill/upload", files=files)
+
+        assert response.status_code == 200, f"Upload failed: {response.text}"
+        result = response.json()
+        assert result.get("total_rows", 0) == 5, f"Expected 5 rows, got {result}"
+
+        # CRITICAL: Verify each alert has its correct timestamp
+        records = await db_pool.fetch(
+            """
+            SELECT created_at, price FROM trade_alerts
+            WHERE ticker = 'TESTTS' AND source = 'REV'
+            ORDER BY created_at
+            """
+        )
+
+        assert len(records) == 5, f"Expected 5 records, found {len(records)}"
+
+        import pytz
+
+        la_tz = pytz.timezone("America/Los_Angeles")
+
+        for i, record in enumerate(records):
+            # Expected timestamp was naive - repository localizes to LA then stores as UTC
+            expected_ts = la_tz.localize(test_timestamps[i])
+            actual_ts = record["created_at"]
+
+            # Both should now be timezone-aware, compare directly
+            time_diff = abs((actual_ts - expected_ts).total_seconds())
+            assert time_diff < 1, (
+                f"Timestamp mismatch for record {i}: expected {expected_ts}, got {actual_ts} "
+                f"(diff: {time_diff}s). This indicates timestamps are being set to NOW() "
+                "instead of the original CSV timestamp."
+            )
+
+            # Also verify price to ensure we're matching the right records
+            expected_price = 6000 + i * 10
+            assert float(record["price"]) == expected_price, (
+                f"Price mismatch: expected {expected_price}, got {record['price']}"
+            )
+
+        # Cleanup
+        await db_pool.execute(
+            """
+            DELETE FROM trade_alert_qualifications WHERE trade_alert_id IN (
+                SELECT id FROM trade_alerts WHERE ticker = 'TESTTS'
+            )
+            """
+        )
+        await db_pool.execute("DELETE FROM trade_alerts WHERE ticker = 'TESTTS'")

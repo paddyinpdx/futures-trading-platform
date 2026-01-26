@@ -23,6 +23,8 @@ from fastapi import APIRouter, Depends, File, UploadFile
 from pydantic import BaseModel
 
 from repositories import Repositories
+from schemas.alerts import TradeAlertInput
+from services.alerts import AlertService
 from utils.dependencies import get_repositories
 from utils.exceptions import ValidationError
 
@@ -204,7 +206,7 @@ def parse_row_by_type(row: dict, data_type: DataType) -> Optional[dict]:
     Parse a single row based on data type.
 
     New format (timestamp first, then source prefix):
-    - trade_alerts: timestamp,source,ticker,direction,price,confidence,signal_type
+    - trade_alerts: timestamp,source,ticker,direction,price,raw_score,signal_type
     - levels: timestamp,source,ticker,level_name,price,display_name
     - zones: timestamp,source,ticker,zone_name,top_price,bottom_price
     - conditions: timestamp,source,ticker,condition_name,value
@@ -231,10 +233,10 @@ def parse_row_by_type(row: dict, data_type: DataType) -> Optional[dict]:
         )
 
     if data_type == "trade_alerts":
-        # New format: source,ticker,direction,price,confidence,signal_type
+        # New format: source,ticker,direction,price,raw_score,signal_type
         if len(parts) < 6:
             raise ValueError(
-                f"Missing source prefix. Expected format: SOURCE,ticker,direction,price,confidence,signal_type. "
+                f"Missing source prefix. Expected format: SOURCE,ticker,direction,price,raw_score,signal_type. "
                 f"Got {len(parts)} fields instead of 6. Update your TradingView indicator to include the source prefix (e.g., REV,SPX,bullish,...)"
             )
 
@@ -243,7 +245,7 @@ def parse_row_by_type(row: dict, data_type: DataType) -> Optional[dict]:
         raw_direction = parts[2]
         try:
             price = Decimal(parts[3])
-            confidence = int(parts[4])
+            raw_score = int(parts[4])
         except (InvalidOperation, ValueError) as e:
             raise ValueError(f"Invalid number: {e}")
 
@@ -253,14 +255,27 @@ def parse_row_by_type(row: dict, data_type: DataType) -> Optional[dict]:
         # Normalize direction: bullish -> long, bearish -> short
         direction = "long" if raw_direction in ["bullish", "long"] else "short"
 
+        # Pattern/signal type is the remaining part after the 5 required fields
+        pattern = parts[5] if len(parts) > 5 else ""
+
+        # Construct pipe-delimited tv_alert_message matching live webhook format
+        # Format: SOURCE|TICKER|DIRECTION|PATTERN|RAW_SCORE|PRICE
+        # This ensures _extract_confidence_from_message() works the same for backfill and live
+        if source.upper() == "MAC":
+            # MAC format: MAC|TICKER|DIRECTION|PATTERN|PRICE (no raw_score)
+            tv_alert_message = f"{source}|{ticker}|{raw_direction}|{pattern}|{price}"
+        else:
+            # REV format: REV|TICKER|DIRECTION|PATTERN|RAW_SCORE|PRICE
+            tv_alert_message = f"{source}|{ticker}|{raw_direction}|{pattern}|{raw_score}|{price}"
+
         return {
             "created_at": timestamp,
             "ticker": ticker,
             "direction": direction,
             "price": price,
-            "confidence": confidence,
+            "raw_score": raw_score,
             "source": source,
-            "tv_alert_message": message,
+            "tv_alert_message": tv_alert_message,
         }
 
     elif data_type == "levels":
@@ -493,13 +508,15 @@ async def delete_existing_by_source(
     return 0
 
 
-async def insert_rows_by_type(db, row_type: str, rows: list) -> tuple[int, int, int]:
+async def insert_rows_by_type(
+    repos: Repositories, row_type: str, rows: list
+) -> tuple[int, int, int]:
     """
     Insert rows into the appropriate table based on type.
     Returns: (inserted, skipped_duplicates, skipped_zero_price)
 
-    Trade alerts are stored as-is without qualification. Qualification happens
-    when a backtest is run on the imported data.
+    Trade alerts are stored via AlertService (same code path as live alerts).
+    Qualification happens when a backtest is run on the imported data.
     """
     allowed_types = {"trade_alerts", "levels", "zones", "conditions", "level_alerts"}
     if row_type not in allowed_types:
@@ -510,27 +527,27 @@ async def insert_rows_by_type(db, row_type: str, rows: list) -> tuple[int, int, 
     skipped_zero_price = 0
 
     if row_type == "trade_alerts":
-        # Just store the alert - qualification happens during backtest
+        # Use AlertService - same code path as live alerts (DRY)
+        alert_service = AlertService(db_pool=repos.db)
         for row in rows:
             if row["price"] <= 0:
                 skipped_zero_price += 1
                 continue
 
-            result = await db.execute(
-                """
-                INSERT INTO trade_alerts (created_at, ticker, source, direction, price, tv_alert_message)
-                VALUES ($1, $2, $3, $4, $5, $6)
-                ON CONFLICT DO NOTHING
-                """,
-                row["created_at"],
-                row["ticker"],
-                row["source"],
-                row["direction"],
-                row["price"],
-                row["tv_alert_message"],
+            alert_input = TradeAlertInput(
+                ticker=row["ticker"],
+                source=row["source"],
+                direction=row["direction"],
+                raw_score=row["raw_score"],
+                price=float(row["price"]),
+                message=row["tv_alert_message"],
+                timestamp=row["created_at"],
+            )
+            _alert_id, is_new = await alert_service.store_trade_alert(
+                alert_input, publish_event=False
             )
 
-            if "INSERT 0 1" in result:
+            if is_new:
                 inserted += 1
             else:
                 skipped_duplicates += 1
@@ -541,7 +558,7 @@ async def insert_rows_by_type(db, row_type: str, rows: list) -> tuple[int, int, 
                 skipped_zero_price += 1
                 continue
 
-            result = await db.execute(
+            result = await repos.db.execute(
                 """
                 INSERT INTO levels (created_at, ticker, name, price, source, display_name, tv_alert_message)
                 VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -562,7 +579,7 @@ async def insert_rows_by_type(db, row_type: str, rows: list) -> tuple[int, int, 
 
     elif row_type == "zones":
         for row in rows:
-            result = await db.execute(
+            result = await repos.db.execute(
                 """
                 INSERT INTO zones (created_at, ticker, name, top_price, bottom_price, source, tv_alert_message)
                 VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -584,7 +601,7 @@ async def insert_rows_by_type(db, row_type: str, rows: list) -> tuple[int, int, 
     elif row_type == "conditions":
         # Each row is already a complete conditions record (no pivoting needed)
         for row in rows:
-            result = await db.execute(
+            result = await repos.db.execute(
                 """
                 INSERT INTO conditions (
                     created_at, ticker, opinion_score, overextension, momentum_state,
@@ -615,7 +632,7 @@ async def insert_rows_by_type(db, row_type: str, rows: list) -> tuple[int, int, 
 
     elif row_type == "level_alerts":
         for row in rows:
-            result = await db.execute(
+            result = await repos.db.execute(
                 """
                 INSERT INTO level_alerts (created_at, ticker, source, level_name, level_price,
                                           current_price, distance, proximity_type, tv_alert_message)
@@ -704,7 +721,7 @@ async def commit_csv_upload(
     total_skipped_zero_price = 0
 
     for row_type, rows in parsed_rows_by_type.items():
-        ins, dup, zero = await insert_rows_by_type(repos.db, row_type, rows)
+        ins, dup, zero = await insert_rows_by_type(repos, row_type, rows)
         total_inserted += ins
         total_skipped_duplicates += dup
         total_skipped_zero_price += zero

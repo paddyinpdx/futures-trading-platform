@@ -83,7 +83,6 @@ See: plans/backtester-event-driven.md for the full design.
 ===============================================================================
 """
 
-import re
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING
 
@@ -160,20 +159,24 @@ def clear_cancelled(run_id: str) -> None:
 
 
 def _extract_confidence_from_message(message: str) -> int | None:
-    """Extract confidence from alert message if present."""
-    if not message:
+    """Extract raw_score from alert message (pipe-delimited format only)."""
+    if not message or "|" not in message:
         return None
-    # Try "(XX%)" format first (e.g., "Pinbar (78%)")
-    pct_match = re.search(r"\((\d+)%\)", message)
-    if pct_match:
-        return int(pct_match.group(1))
-    # Try "confidence: XX" format
-    conf_match = re.search(r"confidence[:\s]+(\d+)", message.lower())
-    if conf_match:
-        return int(conf_match.group(1))
-    # MAC (MA Cross) alerts have no confidence - they always trade when enabled
-    if message.startswith("MAC|"):
-        return 100
+
+    parts = message.split("|")
+    source = parts[0].upper() if parts else ""
+
+    # REV format: REV|TICKER|DIRECTION|PATTERN|RAW_SCORE|PRICE
+    if source in ("REV", "REVM") and len(parts) >= 6:
+        try:
+            return int(parts[4])
+        except (ValueError, TypeError):
+            return None
+
+    # MAC format: MAC|TICKER|DIRECTION|PATTERN|PRICE (no raw_score)
+    if source == "MAC":
+        return 100  # MAC alerts always use 100
+
     return None
 
 
