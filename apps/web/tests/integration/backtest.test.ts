@@ -24,12 +24,12 @@ describe('Backtester API', () => {
       expect(data.profiles.length).toBeGreaterThan(0)
 
       // Should have DEFAULT profile
-      const defaultProfile = data.profiles.find((p: any) => p.name === 'DEFAULT')
+      const defaultProfile = data.profiles.find((p: { name: string }) => p.name === 'DEFAULT')
       expect(defaultProfile).toBeDefined()
       expect(defaultProfile.is_system).toBe(true)
 
       // Should have BACKTEST profile
-      const backtestProfile = data.profiles.find((p: any) => p.name === 'BACKTEST')
+      const backtestProfile = data.profiles.find((p: { name: string }) => p.name === 'BACKTEST')
       expect(backtestProfile).toBeDefined()
       expect(backtestProfile.is_system).toBe(false) // BACKTEST is user-modifiable
     })

@@ -2,9 +2,16 @@ import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { api } from '@/api/client'
 
+interface SchwabStatus {
+  authenticated: boolean
+  credentials_configured?: boolean
+  expired?: boolean
+  message?: string
+}
+
 export function SchwabAuthBanner() {
   const [showBanner, setShowBanner] = useState(false)
-  const [status, setStatus] = useState<any>(null)
+  const [status, setStatus] = useState<SchwabStatus | null>(null)
 
   useEffect(() => {
     const checkStatus = async () => {

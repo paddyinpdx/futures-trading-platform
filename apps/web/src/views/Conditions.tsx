@@ -185,8 +185,8 @@ export function Conditions() {
 
   // Custom dot renderer for chart lines - shows star when condition is "good for trading"
   const renderCustomDot = (checkFn: (value: number) => boolean, color: string) => {
-    return (props: any) => {
-      const { cx, cy, payload } = props
+    return (props: { cx: number; cy: number; value: number; payload?: Record<string, unknown> }) => {
+      const { cx, cy } = props
       const value = props.value
       const isGood = checkFn(value)
 
@@ -371,7 +371,7 @@ export function Conditions() {
                       handleLegendClick(e.dataKey)
                     }
                   }}
-                  formatter={(value, entry: any) => {
+                  formatter={(value, entry: { dataKey?: string }) => {
                     const dataKey = entry.dataKey
                     const isVisible = visibleLines[dataKey as keyof typeof visibleLines]
                     return (

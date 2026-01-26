@@ -29,12 +29,5 @@ export interface SystemStatus {
   connected_clients: number
   mock_time_enabled: boolean
   mock_time?: string
-  gaps: Array<{
-    ticker: string
-    distance: number
-    direction: string
-    fill_price: number
-    created_at: string
-  }>
   tunnel?: TunnelStatus
 }

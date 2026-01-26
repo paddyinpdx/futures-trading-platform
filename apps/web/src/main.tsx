@@ -5,6 +5,7 @@ import './index.css'
 import App from './App.tsx'
 
 // Enable dark mode by default
+// eslint-disable-next-line react-refresh/only-export-components
 function Root() {
   useEffect(() => {
     document.documentElement.classList.add('dark')

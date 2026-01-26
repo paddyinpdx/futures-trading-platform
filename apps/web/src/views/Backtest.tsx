@@ -8,7 +8,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { api } from '@/api/client'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { formatExitReason, getExitReasonBadgeColor } from '@/utils/exitReasons'
-import type { TradingProfile, DataAvailabilityResponse, BacktestRun } from '@/api/types'
+import type { TradingProfile, DataAvailabilityResponse, BacktestRun, BacktestRequest } from '@/api/types'
 
 // Date helpers
 const getTwoYearsAgo = () => {
@@ -32,7 +32,7 @@ interface BacktestResult {
   run_id?: string
   date?: string
   date_range?: { start: string; end: string; days: number }
-  params: any
+  params: Record<string, unknown>
   alerts_processed: number
   alerts_by_source?: Record<string, number>
   alerts_skipped: number
@@ -62,8 +62,8 @@ interface BacktestResult {
     breakeven_count?: number
   }>
   trade_log?: string[]
-  trades_detail?: any[]
-  skipped_alerts?: any[]
+  trades_detail?: Record<string, unknown>[]
+  skipped_alerts?: Record<string, unknown>[]
   // Aggregate exit stats
   exit_breakdown?: Record<string, number>
   breakeven_count?: number
@@ -431,29 +431,11 @@ export function Backtest() {
     const isSingleDay = startDate === endDate
 
     try {
-      const requestBody: any = {
-        profile_name: selectedProfile,
-      }
+      const requestBody: BacktestRequest = isSingleDay
+        ? { profile_name: selectedProfile, date: startDate }
+        : { profile_name: selectedProfile, date_range: { start: startDate, end: endDate } }
 
-      // Add date or date_range based on whether start == end
-      if (isSingleDay) {
-        requestBody.date = startDate
-      } else {
-        requestBody.date_range = { start: startDate, end: endDate }
-      }
-
-      const response = await fetch('/api/backtest', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(requestBody),
-        signal: controller.signal
-      })
-
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`)
-      }
-
-      const data = await response.json()
+      const data = await api.runBacktest(requestBody, controller.signal)
 
       if (data.error) {
         setError(data.error)
@@ -559,14 +541,14 @@ export function Backtest() {
         enterHistoricalMode(startDate, selectedProfile, firstDayPnL)
       }
 
-    } catch (err: any) {
+    } catch (err) {
       // Don't show error for user-initiated abort
-      if (err.name === 'AbortError') {
+      if (err instanceof Error && err.name === 'AbortError') {
         console.log('Backtest stopped by user')
         return
       }
       console.error('Backtest failed:', err)
-      setError(err.message || 'Backtest failed')
+      setError(err instanceof Error ? err.message : 'Backtest failed')
     } finally {
       setLoading(false)
       abortControllerRef.current = null

@@ -21,7 +21,7 @@ export function TunnelStatusBanner() {
           setShowBanner(false)
           setError(null)
         }
-      } catch (err) {
+      } catch {
         // API itself is down - don't show tunnel banner
         // (other indicators will show API is down)
         setShowBanner(false)

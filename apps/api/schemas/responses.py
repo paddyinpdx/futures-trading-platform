@@ -14,16 +14,6 @@ T = TypeVar("T")
 # --- Health/System Responses ---
 
 
-class GapInfo(BaseModel):
-    """Active price gap information."""
-
-    ticker: str
-    distance: float
-    direction: str
-    fill_price: float
-    created_at: str
-
-
 class TunnelHealth(BaseModel):
     """Cloudflare tunnel health status."""
 
@@ -42,7 +32,6 @@ class HealthResponse(BaseModel):
     connected_clients: int = Field(description="WebSocket clients connected")
     mock_time_enabled: bool = Field(description="Mock time mode active")
     mock_time: Optional[str] = Field(default=None, description="Current mock time (HH:MM PST)")
-    gaps: list[GapInfo] = Field(description="Active price gaps")
     tunnel: Optional[TunnelHealth] = Field(default=None, description="Cloudflare tunnel status")
 
 

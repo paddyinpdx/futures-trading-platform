@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { api } from '@/api/client'
-import type { TradingProfile, TradingProfileSettings, RestrictionCriterion, ExitSettings, ExitCondition, InstrumentType } from '@/api/types'
+import type { TradingProfile, TradingProfileSettings, RestrictionCriterion, ExitCondition, InstrumentType } from '@/api/types'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -51,6 +51,7 @@ export function TradingProfiles() {
 
   useEffect(() => {
     fetchProfiles()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const selectProfile = (profile: TradingProfile) => {
@@ -919,6 +920,8 @@ function UnifiedExitConditionEditor({ label, labelColor, condition, onChange, de
   const [enabled, setEnabled] = useState(!!condition)
 
   useEffect(() => {
+    // Sync local state with prop changes
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setEnabled(!!condition)
   }, [condition])
 
@@ -1007,205 +1010,6 @@ function UnifiedExitConditionEditor({ label, labelColor, condition, onChange, de
             {targetType === 'pct_from_entry' ? '%' : targetType === 'points_from_entry' ? 'pts' : ''}
           </span>
         </>
-      )}
-    </div>
-  )
-}
-
-// Exit Condition Editor Component (legacy - kept for reference)
-interface ExitConditionEditorProps {
-  label: string
-  labelColor: string
-  condition?: ExitCondition
-  onChange: (condition: ExitCondition | undefined) => void
-  isBreakeven?: boolean
-}
-
-function ExitConditionEditor({ label, labelColor, condition, onChange, isBreakeven }: ExitConditionEditorProps) {
-  const [enabled, setEnabled] = useState(!!condition)
-
-  useEffect(() => {
-    setEnabled(!!condition)
-  }, [condition])
-
-  const handleToggle = (checked: boolean) => {
-    setEnabled(checked)
-    if (checked && !condition) {
-      onChange({
-        watch_ticker: 'SPX',
-        points_from_entry: isBreakeven ? 10 : label === 'Take Profit' ? 20 : -15,
-      })
-    } else if (!checked) {
-      onChange(undefined)
-    }
-  }
-
-  const updateField = <K extends keyof ExitCondition>(field: K, value: ExitCondition[K] | undefined) => {
-    if (!condition) return
-    const newCondition = { ...condition }
-    if (value === undefined || value === '') {
-      delete newCondition[field]
-    } else {
-      newCondition[field] = value
-    }
-    onChange(newCondition)
-  }
-
-  // Use != null to check for both null and undefined (API returns null for unused fields)
-  const targetType = condition?.zone_type != null
-    ? 'zone'
-    : condition?.static_price != null
-    ? 'static_price'
-    : condition?.points_from_entry != null
-    ? 'points_from_entry'
-    : condition?.level_name != null
-    ? 'level_name'
-    : 'points_from_entry'
-
-  const handleTargetTypeChange = (newType: string) => {
-    if (!condition) return
-    const newCondition: ExitCondition = { watch_ticker: condition.watch_ticker }
-    if (condition.zone_above !== undefined) newCondition.zone_above = condition.zone_above
-    if (condition.zone_below !== undefined) newCondition.zone_below = condition.zone_below
-    if (condition.trigger_on) newCondition.trigger_on = condition.trigger_on
-
-    switch (newType) {
-      case 'static_price':
-        newCondition.static_price = 6000
-        break
-      case 'points_from_entry':
-        newCondition.points_from_entry = isBreakeven ? 10 : label === 'Take Profit' ? 20 : -15
-        break
-      case 'level_name':
-        newCondition.level_name = 'prior_rth_low'
-        break
-      case 'zone':
-        newCondition.zone_type = 'demand'
-        newCondition.zone_entry_points = 5
-        break
-    }
-    onChange(newCondition)
-  }
-
-  return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2">
-        <input
-          type="checkbox"
-          checked={enabled}
-          onChange={(e) => handleToggle(e.target.checked)}
-          className="h-3.5 w-3.5"
-        />
-        <span className={`text-sm ${labelColor}`}>{label}</span>
-      </div>
-
-      {enabled && condition && (
-        <div className="ml-6 space-y-2 p-2 border rounded-md bg-card/50 text-sm">
-          <div className="flex items-center gap-2">
-            <span className="text-muted-foreground w-16">Ticker</span>
-            <select
-              value={condition.watch_ticker}
-              onChange={(e) => updateField('watch_ticker', e.target.value)}
-              className="px-2 py-1 border rounded bg-background text-sm"
-            >
-              {ALLOWED_TICKERS.map(t => <option key={t} value={t}>{t}</option>)}
-            </select>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <span className="text-muted-foreground w-16">Type</span>
-            <select
-              value={targetType}
-              onChange={(e) => handleTargetTypeChange(e.target.value)}
-              className="px-2 py-1 border rounded bg-background text-sm"
-            >
-              <option value="points_from_entry">Points from Entry</option>
-              <option value="static_price">Static Price</option>
-              <option value="level_name">Level</option>
-              <option value="zone">Zone</option>
-            </select>
-          </div>
-
-          {targetType === 'static_price' && (
-            <div className="flex items-center gap-2">
-              <span className="text-muted-foreground w-16">Price</span>
-              <input
-                type="number"
-                value={condition.static_price || 6000}
-                onChange={(e) => updateField('static_price', parseFloat(e.target.value) || 6000)}
-                className="w-24 px-2 py-1 border rounded bg-background text-sm"
-                step="0.5"
-              />
-            </div>
-          )}
-
-          {targetType === 'points_from_entry' && (
-            <div className="flex items-center gap-2">
-              <span className="text-muted-foreground w-16">Points</span>
-              <input
-                type="number"
-                value={condition.points_from_entry || 0}
-                onChange={(e) => updateField('points_from_entry', parseFloat(e.target.value) || 0)}
-                className="w-20 px-2 py-1 border rounded bg-background text-sm"
-                step="0.5"
-              />
-            </div>
-          )}
-
-          {targetType === 'level_name' && (
-            <div className="flex items-center gap-2">
-              <span className="text-muted-foreground w-16">Level</span>
-              <select
-                value={condition.level_name || 'prior_rth_low'}
-                onChange={(e) => updateField('level_name', e.target.value)}
-                className="px-2 py-1 border rounded bg-background text-sm"
-              >
-                <optgroup label="Session">
-                  <option value="prior_rth_high">Prior RTH High</option>
-                  <option value="prior_rth_low">Prior RTH Low</option>
-                  <option value="prior_close">Prior Close</option>
-                </optgroup>
-                <optgroup label="EMAs">
-                  <option value="5m8EMA">5m 8 EMA</option>
-                  <option value="5m21EMA">5m 21 EMA</option>
-                  <option value="D8EMA">Daily 8 EMA</option>
-                  <option value="D21EMA">Daily 21 EMA</option>
-                </optgroup>
-                <optgroup label="VWAPs">
-                  <option value="dvw_2d">2-Day VWAP</option>
-                  <option value="rvw_d">Rolling Daily VWAP</option>
-                  <option value="rvw_w">Rolling Weekly VWAP</option>
-                </optgroup>
-              </select>
-            </div>
-          )}
-
-          {targetType === 'zone' && (
-            <>
-              <div className="flex items-center gap-2">
-                <span className="text-muted-foreground w-16">Zone</span>
-                <select
-                  value={condition.zone_type || 'demand'}
-                  onChange={(e) => updateField('zone_type', e.target.value as 'demand' | 'supply')}
-                  className="px-2 py-1 border rounded bg-background text-sm"
-                >
-                  <option value="demand">Demand</option>
-                  <option value="supply">Supply</option>
-                </select>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="text-muted-foreground w-16">Entry</span>
-                <input
-                  type="number"
-                  value={condition.zone_entry_points ?? 5}
-                  onChange={(e) => updateField('zone_entry_points', parseFloat(e.target.value) || 0)}
-                  className="w-16 px-2 py-1 border rounded bg-background text-sm"
-                />
-                <span className="text-muted-foreground">pts into zone</span>
-              </div>
-            </>
-          )}
-        </div>
       )}
     </div>
   )

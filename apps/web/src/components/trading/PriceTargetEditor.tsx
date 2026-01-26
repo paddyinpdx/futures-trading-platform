@@ -25,6 +25,7 @@ export function PriceTargetEditor({
   currentPrice,
   direction,
   currentTarget,
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   currentStop,
   initialMode = 'target',
   onUpdate,
@@ -54,7 +55,7 @@ export function PriceTargetEditor({
       setSelectedValue(null)
       setCustomPrice('')
     }
-  }, [mode])
+  }, [mode, isOpen])
 
   // Poll for live price updates
   useEffect(() => {

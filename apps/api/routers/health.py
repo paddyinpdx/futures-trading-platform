@@ -82,28 +82,6 @@ async def health(
     else:
         result["mock_time_enabled"] = False
 
-    # Add active gap info if available
-    if repos:
-        active_gaps = await repos.gaps.get_active_gaps()
-
-        if active_gaps:
-            gaps_list = []
-            for gap in active_gaps:
-                gaps_list.append(
-                    {
-                        "ticker": gap["ticker"],
-                        "distance": float(gap["distance"]),
-                        "direction": gap["direction"],
-                        "fill_price": float(gap["fill_price"]),
-                        "created_at": gap["created_at"].isoformat(),
-                    }
-                )
-            result["gaps"] = gaps_list
-        else:
-            result["gaps"] = []
-    else:
-        result["gaps"] = []
-
     # Check tunnel health (skip if this is an internal call to avoid infinite loop)
     if not internal:
         result["tunnel"] = await _check_tunnel_health()

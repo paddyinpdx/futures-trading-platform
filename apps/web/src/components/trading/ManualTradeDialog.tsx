@@ -25,6 +25,15 @@ interface ManualTradeDialogProps {
 const SUPPORTED_TICKERS = ['MES1', 'MNQ1', 'SPY', 'QQQ'] as const
 type SupportedTicker = typeof SUPPORTED_TICKERS[number]
 
+interface Account {
+  name: string
+  type: string
+  default_ticker: string
+  enabled: boolean
+  is_demo: boolean
+  can_place_orders: boolean
+}
+
 export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTradeDialogProps) {
   const { tickerPrices } = useSystemStore()
   const [direction, setDirection] = useState<'long' | 'short'>('long')
@@ -35,7 +44,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
   // Ticker and account
   const [ticker, setTicker] = useState<SupportedTicker>('MES1')
   const [account, setAccount] = useState<string>('')
-  const [accounts, setAccounts] = useState<any[]>([])
+  const [accounts, setAccounts] = useState<Account[]>([])
   const [loadingAccounts, setLoadingAccounts] = useState(false)
 
   // Price management

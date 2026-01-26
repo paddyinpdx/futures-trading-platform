@@ -4,7 +4,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { GlobalDatePicker } from '@/components/ui/GlobalDatePicker'
 import { useSystemStore } from '@/stores/useSystemStore'
-import { usePositionsStore } from '@/stores/usePositionsStore'
+import { usePositionsStore, type PendingOrder } from '@/stores/usePositionsStore'
 import { useAlertsStore } from '@/stores/useAlertsStore'
 import { useErrorStore } from '@/stores/useErrorStore'
 import { api } from '@/api/client'
@@ -19,6 +19,7 @@ import { Backtest } from './Backtest'
 import { TradingProfiles } from './TradingProfiles'
 import { Errors } from './Errors'
 import { ManualTradeDialog } from '@/components/trading/ManualTradeDialog'
+import type { ErrorSeverity } from '@/types/events'
 
 export function MainView() {
   const { activeTab, setActiveTab, activeProfileName, hasRestrictions, setActiveProfile, globalDate, isHistoricalMode, fetchMarketStatus, isMarketOpen } = useSystemStore()
@@ -26,7 +27,16 @@ export function MainView() {
   const { getTodayAlertsCount } = useAlertsStore()
   const errorCount = useErrorStore((state) => state.errors.length)
   const [showManualTrade, setShowManualTrade] = useState(false)
-  const [editingOrder, setEditingOrder] = useState<any>(null)
+  const [editingOrder, setEditingOrder] = useState<{
+    id: string
+    ticker: string
+    direction: string
+    limit_price: number
+    price_stop_loss?: number | null
+    price_profit_target?: number | null
+    price_breakeven?: number | null
+    trading_account?: string
+  } | null>(null)
 
   const todayAlertsCount = getTodayAlertsCount()
   const dateTitle = formatDateForTitle(globalDate)
@@ -60,7 +70,7 @@ export function MainView() {
             message: apiError.message,
             timestamp: apiError.created_at,
             context: apiError.context ?? undefined,
-            severity: apiError.severity as any,
+            severity: apiError.severity as ErrorSeverity,
             error_code: apiError.error_code ?? undefined,
             details: apiError.details ?? undefined,
             traceback: apiError.traceback ?? undefined,
@@ -81,7 +91,7 @@ export function MainView() {
     return () => clearInterval(interval)
   }, [fetchMarketStatus])
 
-  const handleEditPendingOrder = (order: any) => {
+  const handleEditPendingOrder = (order: PendingOrder) => {
     setEditingOrder({
       id: order.id,
       ticker: order.ticker,

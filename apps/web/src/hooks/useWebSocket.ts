@@ -4,6 +4,7 @@ import { wsService } from '@/services/websocket'
 import { audioService } from '@/services/audio'
 import { configService, log } from '@/services/config'
 import { schedulerService } from '@/services/scheduler'
+import { api } from '@/api/client'
 import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useAlertsStore } from '@/stores/useAlertsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
@@ -24,22 +25,25 @@ export function useWebSocket() {
     })
 
     // Check for mock time mode on startup
-    const apiUrl = import.meta.env.DEV
-      ? 'http://localhost:8000'
-      : `http://${window.location.host}`
-
-    fetch(`${apiUrl}/health`)
-      .then((res) => res.json())
+    api.getStatus()
       .then((data) => {
         if (data.mock_time_enabled) {
           setMockTime(true, data.mock_time)
         }
-        if (data.gaps) {
-          useSystemStore.getState().setGaps(data.gaps)
-        }
       })
       .catch((error) => {
         console.error('Failed to fetch status:', error)
+      })
+
+    // Fetch current SPX gap on startup
+    api.getCurrentGap('SPX')
+      .then((gap) => {
+        if (gap) {
+          useSystemStore.getState().setGaps([gap])
+        }
+      })
+      .catch((error) => {
+        console.error('Failed to fetch current gap:', error)
       })
 
     // Load config first, then start scheduler
@@ -189,10 +193,10 @@ export function useWebSocket() {
 
       GapDetectedEvent: (data) => {
         console.log('[App] Gap detected:', data)
-        // Add new gap to store
-        const currentGaps = useSystemStore.getState().gaps
-        const newGaps = [data, ...currentGaps.filter(g => g.ticker !== data.ticker)]
-        useSystemStore.getState().setGaps(newGaps)
+        // Only track SPX gaps
+        if (data.ticker === 'SPX') {
+          useSystemStore.getState().setGaps([data])
+        }
       },
 
       // Error Events

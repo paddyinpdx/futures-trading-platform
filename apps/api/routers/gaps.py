@@ -23,15 +23,6 @@ async def get_current_gap(
     return await repos.gaps.get_current_gap(ticker)
 
 
-@router.get("/today", summary="Today's Gap")
-async def get_today_gap(
-    ticker: str = Query(..., description="Ticker symbol (e.g., SPX, MES1, SPY)"),
-    repos: Repositories = Depends(get_repositories),
-):
-    """Today's gap for a given ticker (filled or unfilled), or null if none."""
-    return await repos.gaps.get_today_gap(ticker)
-
-
 @router.get("/history", response_model=GapHistoryResponse, summary="Gap History")
 async def get_gap_history(
     ticker: str = Query(..., description="Ticker symbol (e.g., SPX, MES1, SPY)"),

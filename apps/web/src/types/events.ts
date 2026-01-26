@@ -175,6 +175,7 @@ export interface TradeTriggeredEventData extends TradeEventData {
   trigger_price?: number
 }
 
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
 export interface TradeOpenedEventData extends TradeEventData {}
 
 export interface TradeClosedEventData extends TradeEventData {

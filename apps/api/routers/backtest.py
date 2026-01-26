@@ -327,20 +327,6 @@ async def delete_backtest_run(
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
 
 
-@router.post("/runs/{run_id}/cancel")
-async def cancel_backtest_run(run_id: UUID):
-    """Cancel a running backtest.
-
-    Marks the backtest for cancellation. The backtest will stop at the next
-    event in its timeline and return partial results.
-    """
-    from services.backtesting import cancel_backtest
-
-    cancel_backtest(str(run_id))
-    log_info(f"Backtest run {run_id} cancellation requested")
-    return {"status": "cancellation_requested", "run_id": str(run_id)}
-
-
 async def _compute_run_stats(repos: Repositories, run_id: UUID) -> dict:
     """
     Compute aggregate stats for a backtest run from trades.

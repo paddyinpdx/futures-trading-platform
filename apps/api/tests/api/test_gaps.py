@@ -37,29 +37,6 @@ class TestGapsAPI:
         # Returns null or gap object
 
     @pytest.mark.asyncio
-    async def test_get_today_gap(self, client):
-        """GET gaps/today?ticker=SPX - today's gap"""
-        response = await client.get("gaps/today", params={"ticker": "SPX"})
-
-        assert response.status_code == 200
-        data = response.json()
-
-        # Should return either null or a gap object
-        if data is not None:
-            assert "id" in data
-            assert "ticker" in data
-            assert "distance" in data
-            assert "direction" in data
-
-    @pytest.mark.asyncio
-    async def test_get_today_gap_with_ticker(self, client):
-        """GET gaps/today?ticker=SPX"""
-        response = await client.get("gaps/today", params={"ticker": "SPX"})
-
-        assert response.status_code == 200
-        # Returns null or gap object
-
-    @pytest.mark.asyncio
     async def test_get_gap_history_with_required_ticker(self, client):
         """GET gaps/history?ticker=SPX - ticker is required"""
         response = await client.get("gaps/history", params={"ticker": "SPX"})

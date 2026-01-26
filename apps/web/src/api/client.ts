@@ -176,8 +176,8 @@ class KeryxAPI {
     toast.success('Trade closed successfully')
   }
 
-  async closeAllTrades(): Promise<any> {
-    const result = await this.request<any>('/trades/close-all', { method: 'POST' }, true)
+  async closeAllTrades(): Promise<{ count: number }> {
+    const result = await this.request<{ count: number }>('/trades/close-all', { method: 'POST' }, true)
     toast.success(`Closed ${result.count || 0} trade(s)`)
     return result
   }
@@ -195,7 +195,20 @@ class KeryxAPI {
     return this.request(`/trades/${tradeId}/logs`)
   }
 
-  async getPendingOrders(): Promise<{ pending_trades: any[]; count: number }> {
+  async getPendingOrders(): Promise<{
+    pending_trades: Array<{
+      id: string
+      ticker: string
+      direction: string
+      status: string
+      quantity: number
+      limit_price: number | null
+      price_profit_target: number | null
+      price_stop_loss: number | null
+      created_at: string
+    }>
+    count: number
+  }> {
     return this.request('/trades/pending')
   }
 
@@ -215,35 +228,6 @@ class KeryxAPI {
       method: 'PATCH',
       body: JSON.stringify(updates)
     }, true)
-  }
-
-  async updateTradeMode(tradeId: string, mode: string): Promise<void> {
-    await this.request(`/trades/${tradeId}/mode`, {
-      method: 'PATCH',
-      body: JSON.stringify({ mode }),
-    }, true)
-    toast.success(`Mode changed to ${mode}`)
-  }
-
-  async updateStopLoss(tradeId: string, stopLossPct: number, action?: string): Promise<void> {
-    await this.request(`/trades/${tradeId}/stop-loss`, {
-      method: 'PATCH',
-      body: JSON.stringify({ stop_loss_pct: stopLossPct }),
-    }, true)
-    const actionText = action || 'updated'
-    toast.success(`Stop loss ${actionText} to -${stopLossPct}%`)
-  }
-
-  async updateProfitTarget(tradeId: string, profitTargetPct: number | null): Promise<void> {
-    await this.request(`/trades/${tradeId}/profit-target`, {
-      method: 'PATCH',
-      body: JSON.stringify({ profit_target_pct: profitTargetPct }),
-    }, true)
-    if (profitTargetPct === null) {
-      toast.success('Profit target removed')
-    } else {
-      toast.success(`Profit target set to +${profitTargetPct}%`)
-    }
   }
 
   async updatePriceProfitTarget(tradeId: string, priceProfitTarget: number | null): Promise<void> {
@@ -291,7 +275,12 @@ class KeryxAPI {
   async confirmTrade(params: {
     alert_id: string
     action: 'confirm' | 'decline'
-    alert: any
+    alert: {
+      ticker: string
+      direction: string
+      price: number
+      confidence: number
+    }
     qualified_confidence: number
     qualification_tags: string[]
   }): Promise<{ status: string; trade_id?: string; alert_id: string }> {
@@ -322,6 +311,37 @@ class KeryxAPI {
 
   async getSchwabHealth(): Promise<{ status: string; authenticated: boolean; api_connected: boolean; spx_price?: number; message: string }> {
     return this.request('/schwab/health')
+  }
+
+  async getWebhookHealth(): Promise<{ status: string }> {
+    return this.request('/webhook-health')
+  }
+
+  // Gaps
+  async getCurrentGap(ticker: string): Promise<{
+    ticker: string
+    distance: number
+    direction: string
+    fill_price: number
+    created_at: string
+  } | null> {
+    return this.request(`/gaps/current?ticker=${ticker}`)
+  }
+
+  async getGapHistory(ticker: string, limit?: number): Promise<{
+    items: Array<{
+      ticker: string
+      distance: number
+      direction: string
+      fill_price: number
+      created_at: string
+    }>
+    count: number
+    limit: number
+  }> {
+    const params = new URLSearchParams({ ticker })
+    if (limit) params.append('limit', String(limit))
+    return this.request(`/gaps/history?${params}`)
   }
 
   getSchwabLoginUrl(): string {
@@ -381,15 +401,17 @@ class KeryxAPI {
   }
 
   // Backtest
-  async runBacktest(config: any): Promise<any> {
+  async runBacktest(config: BacktestRequest, signal?: AbortSignal): Promise<{
+    run_id: string
+    date_range_start: string
+    date_range_end: string
+    error?: string
+  }> {
     return this.request('/backtest', {
       method: 'POST',
       body: JSON.stringify(config),
+      signal,
     })
-  }
-
-  async checkMissingData(startDate: string, endDate: string, ticker: string): Promise<any> {
-    return this.request(`/backtest/check-missing-data?start_date=${startDate}&end_date=${endDate}&ticker=${ticker}`)
   }
 
   /**
@@ -404,18 +426,6 @@ class KeryxAPI {
     if (endDate) params.append('end_date', endDate)
     // Use cache: no-store to prevent browser caching stale results
     return this.request(`/backtest/check-availability?${params}`, { cache: 'no-store' })
-  }
-
-  /**
-   * Get the most recent trading day (excludes weekends and market holidays).
-   * Use this to set smart defaults in date pickers.
-   */
-  async getMostRecentTradingDay(ticker: string): Promise<{
-    date: string
-    today_is_trading_day: boolean
-    today_closed_reason: string | null
-  }> {
-    return this.request(`/backtest/most-recent-trading-day?ticker=${ticker}`)
   }
 
   /**
@@ -435,10 +445,10 @@ class KeryxAPI {
     confidence: number
     price: number
     timestamp?: string  // ISO format timestamp for historical alerts
-  }): Promise<any> {
+  }): Promise<{ status: string }> {
     const { ticker, direction, pattern, confidence, price, timestamp } = params
     const message = `REVM|${ticker}|${direction}|${pattern} (${confidence}%)|${price}`
-    const payload: Record<string, any> = { message }
+    const payload: Record<string, string> = { message }
     if (timestamp) {
       payload.timestamp = timestamp
     }
@@ -553,13 +563,6 @@ class KeryxAPI {
     })
   }
 
-  // Updated runBacktest to use new types
-  async runBacktestWithProfile(config: BacktestRequest): Promise<any> {
-    return this.request('/backtest', {
-      method: 'POST',
-      body: JSON.stringify(config),
-    })
-  }
 
   // Backfill - CSV Upload
   async previewBackfillUpload(file: File, dataType?: string): Promise<{

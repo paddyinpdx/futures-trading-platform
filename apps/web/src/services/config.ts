@@ -39,6 +39,32 @@ const DAY_MAP: Record<string, number> = {
   sun: 6,
 }
 
+// Shape of raw YAML config
+interface RawVoiceConfig {
+  voices?: {
+    scheduled?: string
+    bullish?: string
+    bearish?: string
+    default?: string
+  }
+  alerts_start_time?: string
+  quiet_periods?: Array<{
+    start: string
+    end: string
+    days?: string[]
+  }>
+  announcements?: Array<{
+    time: string
+    message: string
+    days?: string[]
+    skip_holidays?: boolean
+    skip_early_close?: boolean
+    early_close_only?: boolean
+  }>
+  holidays?: string[]
+  early_close?: string[]
+}
+
 function log(message: string) {
   const timestamp = new Date().toLocaleString('en-US', {
     year: 'numeric',
@@ -60,7 +86,7 @@ class ConfigService {
       log('Loading config/voice.yml...')
       const response = await fetch('/config/voice.yml')
       const text = await response.text()
-      const raw = yaml.load(text) as any
+      const raw = yaml.load(text) as RawVoiceConfig
 
       const config: VoiceConfig = {
         voices: {

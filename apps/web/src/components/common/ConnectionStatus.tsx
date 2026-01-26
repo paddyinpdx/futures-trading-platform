@@ -20,13 +20,8 @@ export function ConnectionStatus() {
 
       // Check Webhook health
       try {
-        const response = await fetch('/webhook-health')
-        if (response.ok) {
-          const health = await response.json()
-          setWebhookConnected(health.status === 'healthy')
-        } else {
-          setWebhookConnected(false)
-        }
+        const health = await api.getWebhookHealth()
+        setWebhookConnected(health.status === 'healthy')
       } catch {
         setWebhookConnected(false)
       }

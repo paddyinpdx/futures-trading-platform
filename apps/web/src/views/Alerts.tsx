@@ -87,10 +87,10 @@ export function Alerts() {
       setManualPrice('')
       setManualTimestamp(getCurrentLocalDatetime())
       fetchAlerts()
-    } catch (error: any) {
+    } catch (error) {
       console.error('Failed to submit manual alert:', error)
       // Show API error message (e.g., RTH validation failure)
-      const errorMessage = error?.response?.data?.detail || error?.message || 'Failed to submit alert'
+      const errorMessage = error instanceof Error ? error.message : 'Failed to submit alert'
       toast.error(errorMessage)
     } finally {
       setSubmittingManual(false)

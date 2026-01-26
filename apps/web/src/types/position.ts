@@ -29,7 +29,7 @@ export interface Position {
   manual: boolean
   raw_confidence: number | null
   qualified_confidence: number | null
-  qualification_details: any | null
+  qualification_details: Record<string, unknown> | null
   alert_source: string | null
   price_source: string
   price_updated_at?: string

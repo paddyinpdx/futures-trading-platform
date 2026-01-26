@@ -189,7 +189,7 @@ export class AudioService {
     if (this.currentSource) {
       try {
         this.currentSource.stop()
-      } catch (e) {
+      } catch {
         // Ignore if already stopped
       }
       this.currentSource = null

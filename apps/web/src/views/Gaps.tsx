@@ -2,11 +2,22 @@ import { useEffect, useState } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { useSystemStore } from '@/stores/useSystemStore'
-import { cn, formatDateForTitle } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 import { Upload } from 'lucide-react'
 import { UploadModal } from '@/components/common/UploadModal'
+import { api } from '@/api/client'
 
 const GAP_DAYS_OPTIONS = [30, 60, 90, 180, 365]
+
+interface Gap {
+  id: string
+  ticker: string
+  distance: number
+  direction: string
+  fill_price: number
+  filled_at: string | null
+  created_at: string
+}
 
 const getStoredValue = (key: string, defaultValue: number): number => {
   const stored = localStorage.getItem(key)
@@ -14,10 +25,41 @@ const getStoredValue = (key: string, defaultValue: number): number => {
 }
 
 export function Gaps() {
-  const { gaps, globalDate, setGlobalDate } = useSystemStore()
+  const { setGlobalDate } = useSystemStore()
 
+  const [gaps, setGaps] = useState<Gap[]>([])
+  const [loading, setLoading] = useState(true)
   const [gapDaysBack, setGapDaysBack] = useState(() => getStoredValue('gaps-days-back', 90))
   const [showUpload, setShowUpload] = useState(false)
+
+  // Fetch gaps from API when lookback changes
+  useEffect(() => {
+    let cancelled = false
+
+    const fetchGaps = async () => {
+      try {
+        const response = await api.getGapHistory('SPX', gapDaysBack)
+        if (!cancelled) {
+          setGaps(response.items)
+          setLoading(false)
+        }
+      } catch (error) {
+        console.error('Failed to fetch gap history:', error)
+        if (!cancelled) {
+          setGaps([])
+          setLoading(false)
+        }
+      }
+    }
+
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setLoading(true)
+    fetchGaps()
+
+    return () => {
+      cancelled = true
+    }
+  }, [gapDaysBack])
 
   // Persist settings to localStorage
   useEffect(() => {
@@ -37,19 +79,14 @@ export function Gaps() {
     }
   }
 
-  // Filter gaps by age (client-side)
-  const cutoffDate = new Date()
-  cutoffDate.setDate(cutoffDate.getDate() - gapDaysBack)
-  const filteredGaps = gaps.filter((gap) => {
-    const gapDate = new Date(gap.created_at)
-    return gapDate >= cutoffDate
-  })
+  // Filter to only unfilled gaps
+  const unfilledGaps = gaps.filter((gap) => !gap.filled_at)
 
   return (
     <div className="space-y-4">
       {/* Header */}
       <div className="flex items-center justify-between">
-        <h2 className="text-2xl font-bold">Gaps for {formatDateForTitle(globalDate)}</h2>
+        <h2 className="text-2xl font-bold">Unfilled Gaps</h2>
 
         {/* Controls */}
         <div className="flex items-center gap-4">
@@ -83,18 +120,22 @@ export function Gaps() {
       <Card>
         <CardContent className="pt-6">
           <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
-            <span>Active Gaps</span>
+            <span>SPX Gaps</span>
             <span className="text-sm font-normal text-muted-foreground">
-              ({filteredGaps.length} unfilled)
+              ({unfilledGaps.length} unfilled)
             </span>
           </h3>
-          {filteredGaps.length === 0 ? (
+          {loading ? (
+            <div className="flex items-center justify-center h-24">
+              <p className="text-muted-foreground">Loading...</p>
+            </div>
+          ) : unfilledGaps.length === 0 ? (
             <div className="flex items-center justify-center h-24">
               <p className="text-muted-foreground">No unfilled gaps in the last {gapDaysBack} days</p>
             </div>
           ) : (
             <div className="space-y-2">
-              {filteredGaps.map((gap) => {
+              {unfilledGaps.map((gap) => {
                 const isGapUp = gap.direction === 'up'
                 const borderColor = isGapUp ? 'border-l-green-500' : 'border-l-red-500'
                 const bgColor = isGapUp ? 'bg-green-500/5' : 'bg-red-500/5'
@@ -104,7 +145,7 @@ export function Gaps() {
 
                 return (
                   <div
-                    key={gap.created_at}
+                    key={gap.id}
                     className={cn(
                       "flex items-center gap-3 px-3 py-2.5 bg-card border-l-4 border-y border-r rounded-md text-sm hover:bg-accent transition-all",
                       borderColor,
