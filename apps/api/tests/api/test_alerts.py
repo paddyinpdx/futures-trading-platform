@@ -1,8 +1,7 @@
 """
-API tests for alerts and signals endpoints.
+API tests for alerts endpoints.
 
-Tests the alerts router which handles alert queries,
-indicator versions, and skipped signals.
+Tests the alerts router which handles alert queries.
 
 IMPORTANT: These tests require seed data in the test database.
 See tests/fixtures/seed_data.sql for the test data.
@@ -101,30 +100,3 @@ class TestAlertsAPI:
         data = response.json()
         assert "items" in data
         assert isinstance(data["items"], list)
-
-
-class TestSkippedAlertsAPI:
-    """Tests for skipped alerts endpoint."""
-
-    @pytest.mark.asyncio
-    async def test_get_skipped_alerts(self, client):
-        """GET alerts/skipped - alerts that didn't qualify"""
-        response = await client.get("alerts/skipped")
-
-        assert response.status_code == 200
-        data = response.json()
-
-        # Should have skipped_alerts and count
-        assert "skipped_alerts" in data
-        assert "count" in data
-        assert isinstance(data["skipped_alerts"], list)
-
-    @pytest.mark.asyncio
-    async def test_get_skipped_alerts_with_pagination(self, client):
-        """GET alerts/skipped with limit and offset"""
-        response = await client.get("alerts/skipped", params={"limit": 5, "offset": 0})
-
-        assert response.status_code == 200
-        data = response.json()
-        assert "skipped_alerts" in data
-        assert len(data["skipped_alerts"]) <= 5

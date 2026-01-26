@@ -63,7 +63,6 @@ interface BacktestResult {
   }>
   trade_log?: string[]
   trades_detail?: Record<string, unknown>[]
-  skipped_alerts?: Record<string, unknown>[]
   // Aggregate exit stats
   exit_breakdown?: Record<string, number>
   breakeven_count?: number

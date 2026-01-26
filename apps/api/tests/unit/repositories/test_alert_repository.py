@@ -112,69 +112,6 @@ class TestGetLevelAlerts:
         assert len(alerts) == 1
 
 
-class TestGetSkippedAlerts:
-    """Tests for get_skipped_alerts method."""
-
-    @pytest.mark.asyncio
-    async def test_returns_skipped_alerts(self, db):
-        """Should return alerts with action='skip' in qualification."""
-        repo = AlertRepository(db)
-
-        # Insert alert with skip qualification
-        alert_id = uuid4()
-        conf_id = uuid4()
-        await db.execute(
-            """
-            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message, created_at)
-            VALUES ($1, 'SPX', 'REV', 'bullish', 6000.00, 'Low confidence alert', NOW())
-        """,
-            alert_id,
-        )
-
-        await db.execute(
-            """
-            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details, created_at)
-            VALUES ($1, $2, 50, 40, '{"action": "skip", "reason": "Low confidence"}'::jsonb, NOW())
-        """,
-            conf_id,
-            alert_id,
-        )
-
-        skipped = await repo.get_skipped_alerts()
-
-        assert len(skipped) == 1
-        assert skipped[0]["id"] == alert_id
-
-    @pytest.mark.asyncio
-    async def test_excludes_non_skipped(self, db):
-        """Should not return alerts that weren't skipped."""
-        repo = AlertRepository(db)
-
-        # Insert alert with trade qualification (not skip)
-        alert_id = uuid4()
-        conf_id = uuid4()
-        await db.execute(
-            """
-            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message, created_at)
-            VALUES ($1, 'SPX', 'REV', 'bullish', 6000.00, 'High confidence', NOW())
-        """,
-            alert_id,
-        )
-
-        await db.execute(
-            """
-            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details, created_at)
-            VALUES ($1, $2, 80, 85, '{"action": "trade"}'::jsonb, NOW())
-        """,
-            conf_id,
-            alert_id,
-        )
-
-        skipped = await repo.get_skipped_alerts()
-
-        assert len(skipped) == 0
-
-
 class TestGetAlertById:
     """Tests for get_alert_by_id method."""
 

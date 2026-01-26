@@ -36,14 +36,4 @@ describe('Alerts API', () => {
       expect(item.alert_type).toBe('trade')
     }
   })
-
-  it('should return skipped alerts', async () => {
-    const response = await fetch(`${TEST_API_BASE}/alerts/skipped?limit=10`)
-    expect(response.ok).toBe(true)
-
-    const data = await response.json()
-    expect(data).toHaveProperty('skipped_alerts')
-    expect(data).toHaveProperty('count')
-    expect(Array.isArray(data.skipped_alerts)).toBe(true)
-  })
 })

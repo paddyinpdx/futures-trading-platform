@@ -233,43 +233,6 @@ class AlertRepository(BaseRepository):
         params.extend([limit, offset])
         return await self.fetch(query, *params)
 
-    async def get_skipped_alerts(self, limit: int = 100, offset: int = 0) -> List[dict]:
-        """
-        Get trade alerts that were skipped by qualification.
-
-        Returns alerts with confidence records where action = 'skip',
-        including the full qualification details showing why they were skipped.
-
-        Args:
-            limit: Maximum number of results
-            offset: Number of results to skip
-
-        Returns:
-            List of skipped alerts with qualification details
-        """
-        query = """
-            SELECT
-                a.id,
-                a.created_at as timestamp,
-                a.ticker,
-                a.source,
-                a.tv_alert_message,
-                a.direction,
-                a.price,
-                c.id as trade_alert_qualification_id,
-                c.raw_score,
-                c.qualified_score,
-                c.qualification_details,
-                c.created_at as qualification_timestamp
-            FROM trade_alerts a
-            INNER JOIN trade_alert_qualifications c ON c.trade_alert_id = a.id
-            WHERE c.qualification_details->>'action' = 'skip'
-              AND c.backtest_run_id IS NULL
-            ORDER BY a.created_at DESC
-            LIMIT $1 OFFSET $2
-        """
-        return await self.fetch(query, limit, offset)
-
     async def get_alert_by_id(self, alert_id: UUID) -> Optional[dict]:
         """
         Get a single trade alert by ID with confidence data.

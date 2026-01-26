@@ -1,7 +1,7 @@
 """
 Alerts Router
 
-Handles alert queries, skipped signals, and manual alert submission.
+Handles alert queries and manual alert submission.
 """
 
 from datetime import datetime
@@ -15,7 +15,7 @@ from constants.market import MARKET_CLOSE, MARKET_OPEN
 from handlers.alerts import handle_trade_alert
 from repositories import Repositories
 from routers.settings import is_approval_required
-from schemas.responses import AlertsResponse, SkippedAlertsResponse
+from schemas.responses import AlertsResponse
 from utils.dependencies import get_db, get_trading_engine_optional, get_tts, get_repositories
 from utils.transformers import get_confidence_level
 from utils.validation import parse_date_param
@@ -163,26 +163,6 @@ async def get_alerts(
         items = [_format_trade_alert(a) for a in alerts]
 
     return {"items": items, "count": len(items), "limit": limit, "offset": offset}
-
-
-def _format_skipped_alert(alert: dict) -> dict:
-    """Format a skipped alert for frontend compatibility."""
-    alert_dict = dict(alert)
-    # Compute confidence level from qualified_score
-    alert_dict["confidence_level"] = get_confidence_level(alert_dict.get("qualified_score"))
-    return alert_dict
-
-
-@router.get("/skipped", response_model=SkippedAlertsResponse, summary="Skipped Alerts")
-async def get_skipped_alerts(
-    limit: int = Query(default=100, ge=0, description="Maximum alerts to return"),
-    offset: int = Query(default=0, ge=0, description="Number of alerts to skip"),
-    repos: Repositories = Depends(get_repositories),
-) -> SkippedAlertsResponse:
-    """Trade alerts that were skipped by qualification."""
-    skipped = await repos.alerts.get_skipped_alerts(limit, offset)
-    formatted = [_format_skipped_alert(a) for a in skipped]
-    return {"skipped_alerts": formatted, "count": len(formatted)}
 
 
 @router.post("/manual", summary="Submit Manual Alert")

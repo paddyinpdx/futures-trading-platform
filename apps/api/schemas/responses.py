@@ -980,39 +980,6 @@ class AlertsResponse(BaseModel):
     offset: int = Field(description="Offset used for query")
 
 
-class SkippedAlertItem(BaseModel):
-    """A skipped trade alert with qualification details."""
-
-    id: Any = Field(description="Alert UUID")
-    timestamp: Any = Field(description="When the alert was received")
-    ticker: str = Field(description="Ticker symbol (e.g., SPX, MES1!)")
-    source: str = Field(description="Alert source identifier")
-    tv_alert_message: Optional[str] = Field(None, description="Original TradingView alert message")
-    direction: Optional[str] = Field(None, description="Trade direction (bullish/bearish)")
-    price: Optional[float] = Field(None, description="Price at alert time")
-    trade_alert_qualification_id: Optional[Any] = Field(None, description="Confidence record UUID")
-    raw_score: Optional[int] = Field(None, description="Original confidence score from indicator")
-    qualified_score: Optional[int] = Field(None, description="Score after qualification")
-    confidence_level: Optional[str] = Field(
-        None,
-        description="Confidence level: 'excellent' (>=75), 'good' (>=50), 'poor' (<50)",
-    )
-    qualification_details: Optional[Any] = Field(
-        None, description="Full qualification trace and skip reason"
-    )
-    qualification_timestamp: Optional[Any] = Field(None, description="When qualification occurred")
-
-    class Config:
-        extra = "forbid"
-
-
-class SkippedAlertsResponse(BaseModel):
-    """Response from GET /alerts/skipped."""
-
-    skipped_alerts: list[SkippedAlertItem] = Field(description="List of skipped alerts")
-    count: int = Field(description="Number of skipped alerts")
-
-
 # --- Condition Responses ---
 
 
