@@ -42,7 +42,7 @@ function SeverityBadge({ severity }: { severity?: ErrorSeverity }) {
 }
 
 // Error row component with expandable details
-function ErrorRow({ error, onDelete }: { error: ServerError; onDelete: (timestamp: string) => void }) {
+function ErrorRow({ error, onDelete }: { error: ServerError; onDelete: (id: string) => void }) {
   const [expanded, setExpanded] = useState(false)
 
   const hasDetails = error.traceback || error.details || error.error_code
@@ -110,8 +110,9 @@ function ErrorRow({ error, onDelete }: { error: ServerError; onDelete: (timestam
           size="sm"
           onClick={(e) => {
             e.stopPropagation()
-            onDelete(error.timestamp)
+            if (error.id) onDelete(error.id)
           }}
+          disabled={!error.id}
           className="flex-shrink-0 text-muted-foreground hover:text-destructive"
         >
           <Trash2 className="w-4 h-4" />
@@ -155,7 +156,7 @@ function ErrorRow({ error, onDelete }: { error: ServerError; onDelete: (timestam
 }
 
 export function Errors() {
-  const { errors, clearErrors, deleteError, markAllRead } = useErrorStore()
+  const { errors, clearErrors, markAllRead } = useErrorStore()
   const [loading, setLoading] = useState(false)
   const [severityFilter, setSeverityFilter] = useState<string>('')
   const [contextFilter, setContextFilter] = useState<string>('')
@@ -164,6 +165,27 @@ export function Errors() {
   useEffect(() => {
     markAllRead()
   }, [markAllRead])
+
+  // Dismiss a single error via API
+  const handleDeleteError = async (errorId: string) => {
+    try {
+      await api.dismissError(errorId)
+      fetchErrors() // Refresh from API
+    } catch (error) {
+      console.error('Failed to dismiss error:', error)
+    }
+  }
+
+  // Dismiss all errors via API
+  const handleClearAll = async () => {
+    try {
+      await api.dismissAllErrors()
+      clearErrors() // Clear local store immediately
+      fetchErrors() // Then refresh from API to confirm
+    } catch (error) {
+      console.error('Failed to dismiss all errors:', error)
+    }
+  }
 
   // Fetch errors from API on mount (to get persisted errors)
   const fetchErrors = async () => {
@@ -181,6 +203,7 @@ export function Errors() {
         // Add errors in reverse order so newest are first
         for (const apiError of response.errors.reverse()) {
           useErrorStore.getState().addError({
+            id: apiError.id,
             message: apiError.message,
             timestamp: apiError.created_at,
             context: apiError.context ?? undefined,
@@ -235,7 +258,7 @@ export function Errors() {
           <Button
             variant="outline"
             size="sm"
-            onClick={clearErrors}
+            onClick={handleClearAll}
             disabled={errors.length === 0}
             className="text-destructive hover:text-destructive"
           >
@@ -318,7 +341,7 @@ export function Errors() {
               <ErrorRow
                 key={`${error.message}-${error.context}-${error.severity}-${index}`}
                 error={error}
-                onDelete={deleteError}
+                onDelete={handleDeleteError}
               />
             ))}
           </div>

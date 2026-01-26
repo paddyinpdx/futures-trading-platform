@@ -5,6 +5,7 @@ Provides access to persisted errors for debugging and monitoring.
 """
 
 from typing import Optional
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
 
@@ -62,3 +63,30 @@ async def get_errors(
             "limit": limit,
         },
     }
+
+
+@router.delete("/{error_id}")
+async def dismiss_error(
+    error_id: UUID,
+    repos: Repositories = Depends(get_repositories),
+) -> dict:
+    """
+    Dismiss (soft delete) a specific error.
+
+    The error won't appear in future queries but remains in the database.
+    """
+    dismissed = await repos.events.dismiss_error(error_id)
+    return {"dismissed": dismissed, "error_id": str(error_id)}
+
+
+@router.delete("")
+async def dismiss_all_errors(
+    repos: Repositories = Depends(get_repositories),
+) -> dict:
+    """
+    Dismiss (soft delete) all errors.
+
+    Errors won't appear in future queries but remain in the database.
+    """
+    count = await repos.events.dismiss_all_errors()
+    return {"dismissed_count": count}

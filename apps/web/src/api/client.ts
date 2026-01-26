@@ -655,6 +655,14 @@ class KeryxAPI {
     const query = searchParams.toString()
     return this.request(`/errors${query ? `?${query}` : ''}`)
   }
+
+  async dismissError(errorId: string): Promise<{ dismissed: boolean; error_id: string }> {
+    return this.request(`/errors/${errorId}`, { method: 'DELETE' })
+  }
+
+  async dismissAllErrors(): Promise<{ dismissed_count: number }> {
+    return this.request('/errors', { method: 'DELETE' })
+  }
 }
 
 export const api = new KeryxAPI()

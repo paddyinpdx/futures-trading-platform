@@ -204,6 +204,7 @@ class EventRepository:
 
             # Errors are now deduplicated at insert time via error_hash.
             # Each row represents a unique error with occurrence_count.
+            # Filter out dismissed errors (soft delete).
             query = """
                 SELECT
                     id,
@@ -214,6 +215,7 @@ class EventRepository:
                     COALESCE(first_seen_at, created_at) as first_seen_at
                 FROM events
                 WHERE event_type = 'ErrorRaisedEvent'
+                  AND dismissed_at IS NULL
             """
 
             if severity:
@@ -243,3 +245,44 @@ class EventRepository:
                 results.append(record)
 
             return results
+
+    async def dismiss_error(self, error_id: UUID) -> bool:
+        """
+        Soft delete an error by setting dismissed_at timestamp.
+
+        Args:
+            error_id: UUID of the error event to dismiss
+
+        Returns:
+            True if dismissed, False if not found
+        """
+        async with self.db_pool.acquire() as conn:
+            result = await conn.execute(
+                """
+                UPDATE events
+                SET dismissed_at = NOW()
+                WHERE id = $1 AND event_type = 'ErrorRaisedEvent' AND dismissed_at IS NULL
+                """,
+                error_id,
+            )
+            return result == "UPDATE 1"
+
+    async def dismiss_all_errors(self) -> int:
+        """
+        Soft delete all error events by setting dismissed_at timestamp.
+
+        Returns:
+            Number of errors dismissed
+        """
+        async with self.db_pool.acquire() as conn:
+            result = await conn.execute(
+                """
+                UPDATE events
+                SET dismissed_at = NOW()
+                WHERE event_type = 'ErrorRaisedEvent' AND dismissed_at IS NULL
+                """
+            )
+            # Parse "UPDATE N" to get count
+            if result.startswith("UPDATE "):
+                return int(result.split()[1])
+            return 0

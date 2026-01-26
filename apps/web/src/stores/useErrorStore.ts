@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import type { ErrorSeverity } from '@/types/events'
 
 export interface ServerError {
+  id?: string // Database ID for API-persisted errors
   message: string
   timestamp: string
   context?: string
