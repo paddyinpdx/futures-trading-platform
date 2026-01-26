@@ -81,8 +81,8 @@ def default_qualification_result():
     """Default qualification result for mocking."""
     return TradeAlertQualificationResult(
         action="trade",
-        confidence=75,
-        original_confidence=70,
+        qualified_score=75,
+        raw_score=70,
         stop_loss_pct=30,
         profit_target_pct=50,
         tags=["test_tag"],
@@ -103,7 +103,7 @@ def sample_alert():
     return {
         "ticker": "SPX",
         "direction": "bullish",
-        "confidence": 70,
+        "raw_score": 70,
         "price": 6000.0,
         "source": "test",
     }
@@ -358,7 +358,7 @@ class TestQualificationPipeline:
         alert = {
             "ticker": "SPX",
             "direction": "bullish",
-            "confidence": 0,
+            "raw_score": 0,
             "price": 6000.0,
         }
 
@@ -480,7 +480,7 @@ class TestAllowedTickers:
         alert = {
             "ticker": "AAPL",  # Not in allowed_tickers
             "direction": "bullish",
-            "confidence": 70,
+            "raw_score": 70,
             "price": 150.0,
         }
 
@@ -565,7 +565,7 @@ class TestAllowedTickers:
         alert = {
             "ticker": "AAPL",
             "direction": "bullish",
-            "confidence": 70,
+            "raw_score": 70,
             "price": 150.0,
         }
 
@@ -604,8 +604,8 @@ class TestHardRejections:
         mock_qualifier.process = MagicMock(
             return_value=TradeAlertQualificationResult(
                 action="skip",
-                confidence=40,
-                original_confidence=70,
+                qualified_score=40,
+                raw_score=70,
                 stop_loss_pct=30,
                 profit_target_pct=50,
                 skip_reason="bullish_at_resistance",
@@ -666,8 +666,8 @@ class TestConfidenceThreshold:
         mock_qualifier.process = MagicMock(
             return_value=TradeAlertQualificationResult(
                 action="trade",
-                confidence=55,  # Below 65 minimum
-                original_confidence=70,
+                qualified_score=55,  # Below 65 minimum
+                raw_score=70,
                 stop_loss_pct=30,
                 profit_target_pct=50,
             )
@@ -730,8 +730,8 @@ class TestConfidenceThreshold:
         mock_qualifier.process = MagicMock(
             return_value=TradeAlertQualificationResult(
                 action="trade",
-                confidence=65,  # Exactly at minimum
-                original_confidence=70,
+                qualified_score=65,  # Exactly at minimum
+                raw_score=70,
                 stop_loss_pct=30,
                 profit_target_pct=50,
             )
@@ -1018,7 +1018,7 @@ class TestResultData:
                 finally:
                     patch.stopall()
 
-        assert result.qualified_confidence == 75  # From mock_qualifier
+        assert result.qualified_score == 75  # From mock_qualifier
 
     @pytest.mark.asyncio
     async def test_result_includes_qualification_tags(
@@ -1120,7 +1120,7 @@ class TestEdgeCases:
         alert = {
             "ticker": "SPX",
             "direction": "bullish",
-            "confidence": None,
+            "raw_score": None,
             "price": 6000.0,
         }
 
@@ -1160,7 +1160,7 @@ class TestEdgeCases:
 
         assert "action" in result_dict
         assert "alert_id" in result_dict
-        assert "qualified_confidence" in result_dict
+        assert "qualified_score" in result_dict
 
 
 # =============================================================================

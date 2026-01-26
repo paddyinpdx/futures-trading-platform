@@ -131,9 +131,9 @@ def sample_alert():
         "ticker": "SPX",
         "source": "REV",
         "direction": "bullish",
-        "confidence": 75,
+        "raw_score": 75,
         "price": Decimal("5995.50"),
-        "message": "REV|SPX|bullish|Pin Bar (75%)|5995.50",
+        "message": "REV|SPX|bullish|Pin Bar|75|5995.50",
         "created_at": datetime.now(),
     }
 
@@ -317,7 +317,7 @@ class TestDataHelper:
         self,
         direction: str = "bullish",
         ticker: str = "SPX",
-        confidence: int = 75,
+        raw_score: int = 75,
         price: float = 6000.0,
     ) -> str:
         """Create a test alert and return its ID."""
@@ -332,22 +332,22 @@ class TestDataHelper:
             "TEST",
             direction,
             Decimal(str(price)),
-            f"TEST|{ticker}|{direction}|Test Signal ({confidence}%)|{price}",
+            f"TEST|{ticker}|{direction}|Test Signal|{raw_score}|{price}",
         )
         self._created_alerts.append(alert_id)
 
-        # Also create a confidence record if confidence is provided
-        if confidence > 0:
-            confidence_id = uuid4()
+        # Also create a qualification record if raw_score is provided
+        if raw_score > 0:
+            qualification_id = uuid4()
             await self.pool.execute(
                 """
                 INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details)
                 VALUES ($1, $2, $3, $4, $5)
                 """,
-                confidence_id,
+                qualification_id,
                 alert_id,
-                confidence,
-                confidence,
+                raw_score,
+                raw_score,
                 '{"tags": [], "action": "trade"}',
             )
 

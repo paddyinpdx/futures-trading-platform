@@ -102,8 +102,8 @@ class TestTradeAlertQualificationResult:
         """to_dict should return all fields."""
         result = TradeAlertQualificationResult(
             action="trade",
-            confidence=80,
-            original_confidence=70,
+            qualified_score=80,
+            raw_score=70,
             stop_loss_pct=30,
             profit_target_pct=50,
             tags=["tag1", "tag2"],
@@ -114,8 +114,8 @@ class TestTradeAlertQualificationResult:
         d = result.to_dict()
 
         assert d["action"] == "trade"
-        assert d["confidence"] == 80
-        assert d["original_confidence"] == 70
+        assert d["qualified_score"] == 80
+        assert d["raw_score"] == 70
         assert d["tags"] == ["tag1", "tag2"]
         assert d["nearest_support"] == {"name": "vwap", "price": 6000}
         assert d["confluence_count"] == 3
@@ -124,8 +124,8 @@ class TestTradeAlertQualificationResult:
         """Skip result should include skip_reason."""
         result = TradeAlertQualificationResult(
             action="skip",
-            confidence=40,
-            original_confidence=50,
+            qualified_score=40,
+            raw_score=50,
             stop_loss_pct=30,
             profit_target_pct=50,
             skip_reason="low_volatility",
@@ -137,22 +137,22 @@ class TestTradeAlertQualificationResult:
 
 
 class TestMinConfidenceThreshold:
-    """Tests for min confidence threshold check."""
+    """Tests for min score threshold check."""
 
-    def test_below_min_confidence_disqualifies(self, qualifier, sample_levels):
-        """Confidence below min_confidence should disqualify."""
-        alert = {"direction": "bullish", "confidence": 50}  # Below 65 threshold
+    def test_below_min_score_disqualifies(self, qualifier, sample_levels):
+        """Score below min threshold should disqualify."""
+        alert = {"direction": "bullish", "raw_score": 50}  # Below 65 threshold
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
         result = qualifier.process(alert, sample_levels, 6000.0, alert_time=alert_time)
 
         assert result.action == "skip"
-        assert "below_min_confidence" in str(result.tags)
+        assert "below_min_score" in str(result.tags)
 
-    def test_at_min_confidence_qualifies(self, qualifier, sample_levels):
+    def test_at_min_score_qualifies(self, qualifier, sample_levels):
         """Confidence exactly at min_confidence should qualify."""
-        alert = {"direction": "bullish", "confidence": 65}  # Exactly at threshold
+        alert = {"direction": "bullish", "raw_score": 65}  # Exactly at threshold
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
@@ -160,9 +160,9 @@ class TestMinConfidenceThreshold:
 
         assert result.action == "trade"
 
-    def test_above_min_confidence_qualifies(self, qualifier, sample_levels):
+    def test_above_min_score_qualifies(self, qualifier, sample_levels):
         """Confidence above min_confidence should qualify."""
-        alert = {"direction": "bullish", "confidence": 80}
+        alert = {"direction": "bullish", "raw_score": 80}
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
@@ -170,9 +170,9 @@ class TestMinConfidenceThreshold:
 
         assert result.action == "trade"
 
-    def test_min_confidence_step_in_trace(self, qualifier, sample_levels):
+    def test_min_score_step_in_trace(self, qualifier, sample_levels):
         """Min confidence check should appear in qualification trace."""
-        alert = {"direction": "bullish", "confidence": 80}
+        alert = {"direction": "bullish", "raw_score": 80}
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
@@ -180,7 +180,7 @@ class TestMinConfidenceThreshold:
 
         assert result.qualification_trace is not None
         step_checks = [s["check"] for s in result.qualification_trace["steps"]]
-        assert "Min Confidence Threshold" in step_checks
+        assert "Min Score Threshold" in step_checks
 
 
 class TestLevelContext:
@@ -538,7 +538,7 @@ class TestMarketConditions:
 
     def test_low_volatility_blocks_trade(self, qualifier, sample_levels):
         """Trade should be blocked if volatility too low."""
-        alert = {"direction": "bullish", "confidence": 75}
+        alert = {"direction": "bullish", "raw_score": 75}
         market_conditions = {"volatility_percentile": 10}  # Below 25 threshold
 
         result = qualifier.process(
@@ -550,7 +550,7 @@ class TestMarketConditions:
 
     def test_freight_train_penalizes_bullish(self, qualifier, sample_levels):
         """Bullish into bear acceleration should apply penalty."""
-        alert = {"direction": "bullish", "confidence": 75}
+        alert = {"direction": "bullish", "raw_score": 75}
         market_conditions = {"momentum_state": "BearAccel", "volatility_percentile": 50}
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
@@ -566,7 +566,7 @@ class TestMarketConditions:
 
     def test_freight_train_penalizes_bearish(self, qualifier, sample_levels):
         """Bearish into bull acceleration should apply penalty."""
-        alert = {"direction": "bearish", "confidence": 75}
+        alert = {"direction": "bearish", "raw_score": 75}
         market_conditions = {"momentum_state": "BullAccel", "volatility_percentile": 50}
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
@@ -593,7 +593,7 @@ class TestMarketConditions:
         tz = pytz.timezone("America/Los_Angeles")
         qualifier = TradeAlertQualifier(config, tz)
 
-        alert = {"direction": "bullish", "confidence": 75}
+        alert = {"direction": "bullish", "raw_score": 75}
         market_conditions = {"momentum_state": "BearAccel", "volatility_percentile": 50}
         alert_time = tz.localize(datetime(2026, 1, 6, 8, 0))
 
@@ -606,7 +606,7 @@ class TestMarketConditions:
 
     def test_freight_train_pass_no_penalty(self, qualifier, sample_levels):
         """Aligned momentum state should pass without penalty."""
-        alert = {"direction": "bullish", "confidence": 75}
+        alert = {"direction": "bullish", "raw_score": 75}
         # BullAccel aligns with bullish direction
         market_conditions = {"momentum_state": "BullAccel", "volatility_percentile": 50}
         pt_tz = pytz.timezone("America/Los_Angeles")
@@ -619,9 +619,9 @@ class TestMarketConditions:
         # Should not have freight_train penalty
         assert "freight_train" not in str(result.tags).lower()
 
-    def test_prime_conditions_boost_confidence(self, qualifier, sample_levels):
+    def test_prime_conditions_boost_score(self, qualifier, sample_levels):
         """Prime opinion score should boost confidence."""
-        alert = {"direction": "bullish", "confidence": 70}
+        alert = {"direction": "bullish", "raw_score": 70}
         market_conditions = {
             "opinion_score": 8.5,  # Prime >= 8.0
             "volatility_percentile": 50,
@@ -636,9 +636,9 @@ class TestMarketConditions:
         # Should include +20 from prime conditions
         assert "prime" in str(result.tags).lower()
 
-    def test_weak_conditions_penalize_confidence(self, qualifier, sample_levels):
+    def test_weak_conditions_penalize_score(self, qualifier, sample_levels):
         """Weak opinion score should penalize confidence."""
-        alert = {"direction": "bullish", "confidence": 70}
+        alert = {"direction": "bullish", "raw_score": 70}
         market_conditions = {
             "opinion_score": 3.0,  # Weak < 4.0
             "volatility_percentile": 50,
@@ -652,9 +652,9 @@ class TestMarketConditions:
 
         assert "weak" in str(result.tags).lower()
 
-    def test_overextension_boosts_confidence(self, qualifier, sample_levels):
+    def test_overextension_boosts_score(self, qualifier, sample_levels):
         """High overextension should boost confidence (rubber band)."""
-        alert = {"direction": "bullish", "confidence": 70}
+        alert = {"direction": "bullish", "raw_score": 70}
         market_conditions = {
             "overextension": 2.5,  # Extreme >= 2.0
             "volatility_percentile": 50,
@@ -668,9 +668,9 @@ class TestMarketConditions:
 
         assert "overext" in str(result.tags).lower()
 
-    def test_deceleration_boosts_confidence(self, qualifier, sample_levels):
+    def test_deceleration_boosts_score(self, qualifier, sample_levels):
         """Trend deceleration aligned with signal should boost confidence."""
-        alert = {"direction": "bullish", "confidence": 70}
+        alert = {"direction": "bullish", "raw_score": 70}
         market_conditions = {
             "momentum_state": "BearDecel",  # Bears weakening = good for bullish
             "volatility_percentile": 50,
@@ -690,31 +690,31 @@ class TestFullProcessPipeline:
 
     def test_basic_bullish_qualification(self, qualifier, sample_levels):
         """Basic bullish trade should be qualified."""
-        alert = {"direction": "bullish", "confidence": 70}
+        alert = {"direction": "bullish", "raw_score": 70}
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))  # 11 AM ET
 
         result = qualifier.process(alert, sample_levels, 6000.0, alert_time=alert_time)
 
         assert result.action == "trade"
-        assert result.original_confidence == 70
+        assert result.raw_score == 70
         assert result.stop_loss_pct > 0
         assert result.profit_target_pct > 0
 
     def test_basic_bearish_qualification(self, qualifier, sample_levels):
         """Basic bearish trade should be qualified."""
-        alert = {"direction": "bearish", "confidence": 70}
+        alert = {"direction": "bearish", "raw_score": 70}
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
         result = qualifier.process(alert, sample_levels, 6000.0, alert_time=alert_time)
 
         assert result.action == "trade"
-        assert result.original_confidence == 70
+        assert result.raw_score == 70
 
     def test_qualification_trace_built(self, qualifier, sample_levels):
         """Qualification trace should be built for visualization."""
-        alert = {"direction": "bullish", "confidence": 70}
+        alert = {"direction": "bullish", "raw_score": 70}
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
@@ -725,11 +725,11 @@ class TestFullProcessPipeline:
         assert "steps" in result.qualification_trace
         assert "result" in result.qualification_trace
 
-    def test_confidence_clamped_to_zero_for_trades(self, qualifier):
+    def test_score_clamped_to_zero_for_trades(self, qualifier):
         """Final confidence should be clamped to 0 minimum for accepted trades."""
         # Use high enough confidence that it passes min_confidence check
         # even after level context penalties
-        alert = {"direction": "bullish", "confidence": 70}
+        alert = {"direction": "bullish", "raw_score": 70}
         # Use empty levels so trade passes but confidence stays the same
         levels = {}
         pt_tz = pytz.timezone("America/Los_Angeles")
@@ -740,11 +740,11 @@ class TestFullProcessPipeline:
         # Trade should pass (no levels = no rejections)
         assert result.action == "trade"
         # Confidence should be clamped to 0 minimum
-        assert result.confidence >= 0
+        assert result.qualified_score >= 0
 
     def test_skipped_trade_due_to_hard_rejection(self, qualifier):
         """Hard rejections should skip the trade regardless of confidence."""
-        alert = {"direction": "bullish", "confidence": 90}  # High confidence
+        alert = {"direction": "bullish", "raw_score": 90}  # High confidence
         # Place level very close to trigger hard rejection (bullish at resistance)
         levels = {
             "prior_rth_high": {"price": 6001.0, "display_name": "Prior High"},
@@ -760,7 +760,7 @@ class TestFullProcessPipeline:
 
     def test_stop_loss_clamped_to_range(self, qualifier, sample_levels):
         """Stop loss should be clamped to min/max range."""
-        alert = {"direction": "bullish", "confidence": 70}
+        alert = {"direction": "bullish", "raw_score": 70}
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
@@ -770,7 +770,7 @@ class TestFullProcessPipeline:
 
     def test_profit_target_clamped_to_range(self, qualifier, sample_levels):
         """Profit target should be clamped to min/max range."""
-        alert = {"direction": "bullish", "confidence": 70}
+        alert = {"direction": "bullish", "raw_score": 70}
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
@@ -780,7 +780,7 @@ class TestFullProcessPipeline:
 
     def test_fvg_bonus_applied(self, qualifier, sample_levels):
         """FVG zone bonus should be applied when price is in aligned zone."""
-        alert = {"direction": "bullish", "confidence": 70}
+        alert = {"direction": "bullish", "raw_score": 70}
         fvg_zones = [{"direction": "bullish", "top": 6010, "bottom": 5990, "filled": False}]
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
@@ -798,7 +798,7 @@ class TestFullProcessPipeline:
         could cause incorrect level context calculations. The qualifier now
         always uses the current_price parameter for level evaluation.
         """
-        alert = {"direction": "bullish", "confidence": 70}
+        alert = {"direction": "bullish", "raw_score": 70}
 
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
@@ -814,11 +814,11 @@ class TestFullProcessPipeline:
         # With price at 6000, levels at 5950 (support) and 5990 (resistance) are evaluated
         # No level_price tag is generated - we use current_price directly
         assert result.action == "trade"
-        assert result.confidence == 70  # No adjustments (levels too far away)
+        assert result.qualified_score == 70  # No adjustments (levels too far away)
 
     def test_override_config_applies(self, qualifier, sample_levels):
         """Override config should be applied for backtesting."""
-        alert = {"direction": "bullish", "confidence": 70}
+        alert = {"direction": "bullish", "raw_score": 70}
         override_config = {"stop_loss_pct": 40, "profit_target_pct": 80}
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
@@ -833,7 +833,7 @@ class TestFullProcessPipeline:
 
     def test_hard_rejection_skips_trade(self, qualifier, sample_levels):
         """Hard rejection should skip the trade."""
-        alert = {"direction": "bullish", "confidence": 90}
+        alert = {"direction": "bullish", "raw_score": 90}
         # Price very close to resistance (prior_rth_high at 6050)
         price = 6049.0
         pt_tz = pytz.timezone("America/Los_Angeles")
@@ -850,7 +850,7 @@ class TestEdgeCases:
 
     def test_empty_levels_handled(self, qualifier):
         """Should handle empty levels dict."""
-        alert = {"direction": "bullish", "confidence": 70}
+        alert = {"direction": "bullish", "raw_score": 70}
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
@@ -860,7 +860,7 @@ class TestEdgeCases:
         assert result.nearest_support is None
         assert result.nearest_resistance is None
 
-    def test_missing_confidence_defaults_to_50(self, qualifier, sample_levels):
+    def test_missing_raw_score_defaults_to_50(self, qualifier, sample_levels):
         """Missing confidence should default to 50."""
         alert = {"direction": "bullish"}  # No confidence
         pt_tz = pytz.timezone("America/Los_Angeles")
@@ -868,21 +868,21 @@ class TestEdgeCases:
 
         result = qualifier.process(alert, sample_levels, 6000.0, alert_time=alert_time)
 
-        assert result.original_confidence == 50
+        assert result.raw_score == 50
 
-    def test_none_confidence_defaults_to_50(self, qualifier, sample_levels):
+    def test_none_raw_score_defaults_to_50(self, qualifier, sample_levels):
         """None confidence should default to 50."""
-        alert = {"direction": "bullish", "confidence": None}
+        alert = {"direction": "bullish", "raw_score": None}
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
         result = qualifier.process(alert, sample_levels, 6000.0, alert_time=alert_time)
 
-        assert result.original_confidence == 50
+        assert result.raw_score == 50
 
     def test_missing_direction_handled(self, qualifier, sample_levels):
         """Missing direction should be handled gracefully."""
-        alert = {"confidence": 70}  # No direction
+        alert = {"raw_score": 70}  # No direction
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
@@ -920,7 +920,7 @@ class TestEdgeCases:
 
     def test_no_alert_time_uses_now(self, qualifier, sample_levels):
         """Should use current time if alert_time not provided."""
-        alert = {"direction": "bullish", "confidence": 70}
+        alert = {"direction": "bullish", "raw_score": 70}
 
         # This should not raise - will use datetime.now()
         result = qualifier.process(alert, sample_levels, 6000.0)

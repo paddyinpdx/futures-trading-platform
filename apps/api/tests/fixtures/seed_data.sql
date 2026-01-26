@@ -12,9 +12,9 @@ BEGIN;
 
 -- Trade Alerts
 INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message, icons) VALUES
-  ('6efc264f-ab1a-438f-b409-f5fef17b28d6', '2026-01-09T18:35:01.616034+00:00', 'SPX', 'REV', 'bullish', 6967.98, 'REV|SPX|bullish|Pinbar (95%)|6967.98', '🟢'),
-  ('0207b78f-3531-401e-bae4-bd868885d751', '2026-01-09T15:50:01.418252+00:00', 'SPX', 'REV', 'bearish', 6940.84, 'REV|SPX|bearish|Multi-Candle Reversal (100%)|6940.84', '🔴'),
-  ('bc8b7d78-37e6-4a8a-b3f4-fc3941e90c80', '2026-01-08T19:25:00.849647+00:00', 'SPX', 'REV', 'bullish', 6915.31, 'REV|SPX|bullish|Pinbar (87%)|6915.31', '🟢');
+  ('6efc264f-ab1a-438f-b409-f5fef17b28d6', '2026-01-09T18:35:01.616034+00:00', 'SPX', 'REV', 'bullish', 6967.98, 'REV|SPX|bullish|Pinbar|95|6967.98', '🟢'),
+  ('0207b78f-3531-401e-bae4-bd868885d751', '2026-01-09T15:50:01.418252+00:00', 'SPX', 'REV', 'bearish', 6940.84, 'REV|SPX|bearish|Multi-Candle Reversal|100|6940.84', '🔴'),
+  ('bc8b7d78-37e6-4a8a-b3f4-fc3941e90c80', '2026-01-08T19:25:00.849647+00:00', 'SPX', 'REV', 'bullish', 6915.31, 'REV|SPX|bullish|Pinbar|87|6915.31', '🟢');
 
 -- Trade Alert Confidences
 INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details, qualification_trace, created_at) VALUES
@@ -173,11 +173,11 @@ INSERT INTO prices (ticker, price, source, created_at) VALUES
 -- These alerts will be processed during backtests with same-ticker profiles
 INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message, icons) VALUES
   -- Bullish alert at 14:40 UTC (6:40 AM PT) - during morning rally
-  ('a1b2c3d4-1111-4444-aaaa-111111111111', '2025-01-15 14:40:00+00', 'MES1', 'REV', 'bullish', 6010.00, 'REV|MES1|bullish|Test Pinbar (80%)|6010.00', '🟢'),
+  ('a1b2c3d4-1111-4444-aaaa-111111111111', '2025-01-15 14:40:00+00', 'MES1', 'REV', 'bullish', 6010.00, 'REV|MES1|bullish|Test Pinbar|80|6010.00', '🟢'),
   -- Bearish alert at 15:45 UTC (7:45 AM PT) - during pullback
-  ('a1b2c3d4-2222-4444-aaaa-222222222222', '2025-01-15 15:45:00+00', 'MES1', 'REV', 'bearish', 6018.00, 'REV|MES1|bearish|Test Engulfing (75%)|6018.00', '🔴'),
+  ('a1b2c3d4-2222-4444-aaaa-222222222222', '2025-01-15 15:45:00+00', 'MES1', 'REV', 'bearish', 6018.00, 'REV|MES1|bearish|Test Engulfing|75|6018.00', '🔴'),
   -- Bullish alert at 16:35 UTC (8:35 AM PT) - at support
-  ('a1b2c3d4-3333-4444-aaaa-333333333333', '2025-01-15 16:35:00+00', 'MES1', 'REV', 'bullish', 5998.00, 'REV|MES1|bullish|Test Hammer (85%)|5998.00', '🟢');
+  ('a1b2c3d4-3333-4444-aaaa-333333333333', '2025-01-15 16:35:00+00', 'MES1', 'REV', 'bullish', 5998.00, 'REV|MES1|bullish|Test Hammer|85|5998.00', '🟢');
 
 -- SPX Trade Alerts for cross-ticker backtest tests (2025-01-15)
 -- These alerts are used when profile has position_ticker=MES1 but trade_alert_ticker=SPX
@@ -186,7 +186,7 @@ INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_a
 INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message, icons) VALUES
   -- SPX bullish alert at 14:40 UTC - same time as MES1 price 6001.75
   -- Alert price is 5982 (SPX), but MES1 entry should use 6001.75 (from prices table)
-  ('c1c2c3c4-1111-5555-cccc-111111111111', '2025-01-15 14:40:00+00', 'SPX', 'REV', 'bullish', 5982.00, 'REV|SPX|bullish|Cross-Ticker Test (80%)|5982.00', '🟢');
+  ('c1c2c3c4-1111-5555-cccc-111111111111', '2025-01-15 14:40:00+00', 'SPX', 'REV', 'bullish', 5982.00, 'REV|SPX|bullish|Cross-Ticker Test|80|5982.00', '🟢');
 
 -- Trade Alert Qualifications for backtest test alerts
 INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details, created_at) VALUES

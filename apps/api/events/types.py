@@ -187,7 +187,7 @@ class TradeAlertStoredEvent:
     source: str
     message: str
     direction: Optional[str]
-    confidence: int  # Raw confidence from indicator
+    raw_score: int  # Raw score from indicator (pre-qualification)
     price: Optional[float]
     icons: str
     timestamp: datetime
@@ -215,8 +215,8 @@ class TradeAlertQualifiedEvent:
     source: str
     message: str
     direction: Optional[str]
-    raw_confidence: int
-    qualified_confidence: int
+    raw_score: int
+    qualified_score: int
     price: Optional[float]
     icons: str
     timestamp: datetime
@@ -249,8 +249,8 @@ class TradeAlertDisqualifiedEvent:
     source: str
     message: str
     direction: Optional[str]
-    raw_confidence: int
-    qualified_confidence: int
+    raw_score: int
+    qualified_score: int
     price: Optional[float]
     icons: str
     timestamp: datetime
@@ -414,7 +414,7 @@ class TradeConfirmationRequiredEvent:
 
     alert_id: str
     alert: dict
-    qualified_confidence: int
+    qualified_score: int
     qualification_tags: List[str]
     reason: str
     timestamp: datetime

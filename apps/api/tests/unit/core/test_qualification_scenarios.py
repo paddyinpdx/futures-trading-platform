@@ -95,13 +95,13 @@ class TestLevelContextBullish:
         Scenario: Bullish reversal signal with POC support 3 points below.
         Expected: Positive level context adjustment (POC weight=4).
         """
-        alert = {"direction": "bullish", "confidence": 75, "price": 6000.0}
+        alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
         levels = {"poc": {"price": 5997.0, "ticker": "SPX"}}  # 3 pts below
 
         result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
 
         # POC below price for bullish = supportive = +weight
-        assert result.confidence >= 75, "Bullish with support below should get bonus"
+        assert result.qualified_score >= 75, "Bullish with support below should get bonus"
         assert "level_context" in str(result.tags) or result.confluence_count >= 1
 
     def test_bullish_with_resistance_above_gets_penalty(self, qualifier, trading_time):
@@ -109,20 +109,20 @@ class TestLevelContextBullish:
         Scenario: Bullish signal but prior day high is 2 points above.
         Expected: Negative adjustment (price might fail at resistance).
         """
-        alert = {"direction": "bullish", "confidence": 75, "price": 6000.0}
+        alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
         levels = {"prior_rth_high": {"price": 6002.0, "ticker": "SPX"}}  # 2 pts above
 
         result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
 
         # Resistance above for bullish = opposing = -weight * 0.5
-        assert result.confidence <= 75, "Bullish into resistance should get penalty"
+        assert result.qualified_score <= 75, "Bullish into resistance should get penalty"
 
     def test_bullish_with_multiple_support_levels(self, qualifier, trading_time):
         """
         Scenario: Bullish signal with VWAP and POC both below price.
         Expected: Cumulative bonus from both levels.
         """
-        alert = {"direction": "bullish", "confidence": 70, "price": 6000.0}
+        alert = {"direction": "bullish", "raw_score": 70, "price": 6000.0}
         levels = {
             "vwap": {"price": 5998.0, "ticker": "SPX"},  # 2 pts below
             "poc": {"price": 5996.0, "ticker": "SPX"},  # 4 pts below
@@ -131,7 +131,7 @@ class TestLevelContextBullish:
         result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
 
         # Both VWAP (weight=3) and POC (weight=4) below = +7 total
-        assert result.confidence > 70, "Multiple support levels should compound bonus"
+        assert result.qualified_score > 70, "Multiple support levels should compound bonus"
         assert result.confluence_count == 2
 
     def test_bullish_with_conflicting_levels(self, qualifier, trading_time):
@@ -139,7 +139,7 @@ class TestLevelContextBullish:
         Scenario: Bullish signal with support below BUT resistance above.
         Expected: Net effect depends on weights (could be positive, negative, or neutral).
         """
-        alert = {"direction": "bullish", "confidence": 75, "price": 6000.0}
+        alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
         levels = {
             "poc": {"price": 5998.0, "ticker": "SPX"},  # 2 pts below (supportive)
             "prior_rth_high": {"price": 6002.0, "ticker": "SPX"},  # 2 pts above (opposing)
@@ -166,26 +166,26 @@ class TestLevelContextBearish:
         Scenario: Bearish reversal signal with prior day high 3 points above.
         Expected: Positive adjustment (price rejecting from resistance).
         """
-        alert = {"direction": "bearish", "confidence": 75, "price": 6000.0}
+        alert = {"direction": "bearish", "raw_score": 75, "price": 6000.0}
         levels = {"prior_rth_high": {"price": 6003.0, "ticker": "SPX"}}  # 3 pts above
 
         result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
 
         # prior_rth_high above for bearish = supportive = +weight
-        assert result.confidence >= 75, "Bearish with resistance above should get bonus"
+        assert result.qualified_score >= 75, "Bearish with resistance above should get bonus"
 
     def test_bearish_with_support_below_gets_penalty(self, qualifier, trading_time):
         """
         Scenario: Bearish signal but POC support is 2 points below.
         Expected: Negative adjustment (price might bounce off support).
         """
-        alert = {"direction": "bearish", "confidence": 75, "price": 6000.0}
+        alert = {"direction": "bearish", "raw_score": 75, "price": 6000.0}
         levels = {"poc": {"price": 5998.0, "ticker": "SPX"}}  # 2 pts below
 
         result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
 
         # Support below for bearish = opposing = -weight * 0.5
-        assert result.confidence <= 75, "Bearish into support should get penalty"
+        assert result.qualified_score <= 75, "Bearish into support should get penalty"
 
     def test_bearish_near_200sma_below_price(self, qualifier, trading_time):
         """
@@ -193,7 +193,7 @@ class TestLevelContextBearish:
         This is the exact bug scenario that was fixed - SMA below should be
         treated as support (bad for bears), not resistance.
         """
-        alert = {"direction": "bearish", "confidence": 75, "price": 6921.50}
+        alert = {"direction": "bearish", "raw_score": 75, "price": 6921.50}
         levels = {"1m200SMA": {"price": 6921.34, "ticker": "SPX"}}  # 0.16 pts below
 
         result = qualifier.process(alert, levels, 6921.50, alert_time=trading_time)
@@ -201,7 +201,7 @@ class TestLevelContextBearish:
         # 1m200SMA BELOW price for bearish = support = opposing = -weight * 0.5
         # With weight=2, penalty = -2 * 0.5 = -1
         # But this rounds to 0 or -1, should NOT be positive
-        assert result.confidence <= 75, "Bearish with support below should NOT get bonus"
+        assert result.qualified_score <= 75, "Bearish with support below should NOT get bonus"
 
 
 class TestMarketConditions:
@@ -219,7 +219,7 @@ class TestMarketConditions:
         Scenario: Signal during weak market conditions (opinion < 4.0).
         Expected: -15 penalty per config.
         """
-        alert = {"direction": "bullish", "confidence": 75, "price": 6000.0}
+        alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
         market_conditions = {
             "opinion_score": 3.0,  # Weak (< 4.0 threshold)
             "momentum_state": "BullAccel",
@@ -235,7 +235,7 @@ class TestMarketConditions:
         )
 
         # Weak conditions = -15 penalty
-        assert result.confidence == 60, f"Expected 75-15=60, got {result.confidence}"
+        assert result.qualified_score == 60, f"Expected 75-15=60, got {result.qualified_score}"
         assert "weak" in str(result.tags).lower()
 
     def test_prime_conditions_bonus(self, qualifier, prime_time):
@@ -243,7 +243,7 @@ class TestMarketConditions:
         Scenario: Signal during prime market conditions (opinion >= 8.0).
         Expected: +20 bonus per config.
         """
-        alert = {"direction": "bullish", "confidence": 70, "price": 6000.0}
+        alert = {"direction": "bullish", "raw_score": 70, "price": 6000.0}
         market_conditions = {
             "opinion_score": 8.5,  # Prime (>= 8.0 threshold)
             "momentum_state": "BullAccel",
@@ -259,7 +259,7 @@ class TestMarketConditions:
         )
 
         # Prime conditions = +20 bonus
-        assert result.confidence == 90, f"Expected 70+20=90, got {result.confidence}"
+        assert result.qualified_score == 90, f"Expected 70+20=90, got {result.qualified_score}"
         assert "prime" in str(result.tags).lower()
 
     def test_low_volatility_skips_signal(self, qualifier, trading_time):
@@ -267,7 +267,7 @@ class TestMarketConditions:
         Scenario: Signal during very low volatility (below minimum percentile).
         Expected: Skip the signal entirely.
         """
-        alert = {"direction": "bullish", "confidence": 80, "price": 6000.0}
+        alert = {"direction": "bullish", "raw_score": 80, "price": 6000.0}
         market_conditions = {
             "opinion": 5.0,
             "volatility_percentile": 20,  # Below 25% minimum
@@ -285,7 +285,7 @@ class TestMarketConditions:
         Scenario: Bullish reversal during strong bearish acceleration.
         Expected: Penalty for fighting the momentum.
         """
-        alert = {"direction": "bullish", "confidence": 75, "price": 6000.0}
+        alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
         market_conditions = {
             "opinion": 5.0,
             "momentum_state": "BearAccel",  # Strong bearish momentum
@@ -297,7 +297,7 @@ class TestMarketConditions:
         )
 
         # Bullish into BearAccel = freight train penalty
-        assert result.confidence < 75, "Bullish into BearAccel should get penalty"
+        assert result.qualified_score < 75, "Bullish into BearAccel should get penalty"
 
 
 class TestHardRejections:
@@ -314,7 +314,7 @@ class TestHardRejections:
         Scenario: Bullish signal with prior day high only 1 point above.
         Expected: Skip - too close to resistance.
         """
-        alert = {"direction": "bullish", "confidence": 85, "price": 6000.0}
+        alert = {"direction": "bullish", "raw_score": 85, "price": 6000.0}
         levels = {"prior_rth_high": {"price": 6001.0, "ticker": "SPX"}}  # Only 1 pt above
 
         result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
@@ -328,7 +328,7 @@ class TestHardRejections:
         Scenario: Bearish signal with prior day low only 1.5 points below.
         Expected: Skip - too close to support.
         """
-        alert = {"direction": "bearish", "confidence": 85, "price": 6000.0}
+        alert = {"direction": "bearish", "raw_score": 85, "price": 6000.0}
         levels = {"prior_rth_low": {"price": 5998.5, "ticker": "SPX"}}  # Only 1.5 pts below
 
         result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
@@ -356,11 +356,11 @@ class TestTimeAdjustments:
         tz = pytz.timezone("America/Los_Angeles")
         lunch_time = tz.localize(datetime(2026, 1, 9, 11, 30, 0))
 
-        alert = {"direction": "bullish", "confidence": 80, "price": 6000.0}
+        alert = {"direction": "bullish", "raw_score": 80, "price": 6000.0}
         result = qualifier.process(alert, {}, 6000.0, alert_time=lunch_time)
 
         # Lunch session multiplier or penalty
-        assert result.confidence <= 80, "Lunch doldrums should adjust confidence"
+        assert result.qualified_score <= 80, "Lunch doldrums should adjust confidence"
 
 
 class TestEdgeCases:
@@ -373,19 +373,19 @@ class TestEdgeCases:
         Scenario: Signal with no levels data available.
         Expected: No level-based adjustments, rely on other factors.
         """
-        alert = {"direction": "bullish", "confidence": 75, "price": 6000.0}
+        alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=prime_time)
 
         # No levels = no level context adjustment (use prime_time to avoid time adjustments)
-        assert result.confidence == 75, "No levels should mean no level adjustment"
+        assert result.qualified_score == 75, "No levels should mean no level adjustment"
 
     def test_level_at_exact_threshold_distance(self, qualifier, trading_time):
         """
         Scenario: Level exactly 5 points away (at threshold boundary).
         Expected: Level should be included (threshold is inclusive).
         """
-        alert = {"direction": "bullish", "confidence": 75, "price": 6000.0}
+        alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
         levels = {"poc": {"price": 5995.0, "ticker": "SPX"}}  # Exactly 5 pts below
 
         result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
@@ -397,7 +397,7 @@ class TestEdgeCases:
         Scenario: Level 5.1 points away (just outside threshold).
         Expected: Level should NOT be included.
         """
-        alert = {"direction": "bullish", "confidence": 75, "price": 6000.0}
+        alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
         levels = {"poc": {"price": 5994.9, "ticker": "SPX"}}  # 5.1 pts below
 
         result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
@@ -409,7 +409,7 @@ class TestEdgeCases:
         Scenario: Very high confidence signal (100).
         Expected: Can still be adjusted but has high base.
         """
-        alert = {"direction": "bullish", "confidence": 100, "price": 6000.0}
+        alert = {"direction": "bullish", "raw_score": 100, "price": 6000.0}
         market_conditions = {
             "opinion_score": 3.0,  # Weak = -15
             "volatility_percentile": 50,
@@ -424,8 +424,8 @@ class TestEdgeCases:
         )
 
         # 100 - 15 (weak) = 85
-        assert result.confidence == 85, (
-            f"High confidence signal still gets adjusted, got {result.confidence}"
+        assert result.qualified_score == 85, (
+            f"High confidence signal still gets adjusted, got {result.qualified_score}"
         )
 
     def test_low_confidence_unchanged(self, qualifier, prime_time):
@@ -433,14 +433,16 @@ class TestEdgeCases:
         Scenario: Low confidence signal with no adjustments.
         Expected: Confidence stays at original value when no factors apply.
         """
-        alert = {"direction": "bullish", "confidence": 40, "price": 6000.0}
+        alert = {"direction": "bullish", "raw_score": 40, "price": 6000.0}
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=prime_time)
 
         # No levels, no market conditions, prime_time = no adjustments
         # Confidence should remain at 40
-        assert result.confidence == 40, f"Low confidence should stay at 40, got {result.confidence}"
-        assert result.original_confidence == 40
+        assert result.qualified_score == 40, (
+            f"Low confidence should stay at 40, got {result.qualified_score}"
+        )
+        assert result.raw_score == 40
 
 
 class TestCombinedScenarios:
@@ -453,7 +455,7 @@ class TestCombinedScenarios:
         Scenario: Perfect bullish setup - support below, prime conditions.
         Expected: Maximum possible boost.
         """
-        alert = {"direction": "bullish", "confidence": 70, "price": 6000.0}
+        alert = {"direction": "bullish", "raw_score": 70, "price": 6000.0}
         levels = {
             "vwap": {"price": 5998.0, "ticker": "SPX"},
             "poc": {"price": 5997.0, "ticker": "SPX"},
@@ -473,8 +475,8 @@ class TestCombinedScenarios:
         )
 
         # 70 + level_context_bonus + support_proximity + 20 (prime) = high confidence
-        assert result.confidence > 85, (
-            f"Ideal setup should produce high confidence, got {result.confidence}"
+        assert result.qualified_score > 85, (
+            f"Ideal setup should produce high confidence, got {result.qualified_score}"
         )
 
     def test_poor_bullish_setup(self, qualifier, prime_time):
@@ -482,7 +484,7 @@ class TestCombinedScenarios:
         Scenario: Poor bullish setup - resistance above, weak conditions, bearish momentum.
         Expected: Significant penalty.
         """
-        alert = {"direction": "bullish", "confidence": 75, "price": 6000.0}
+        alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
         levels = {
             "prior_rth_high": {"price": 6003.0, "ticker": "SPX"},  # Resistance above
         }
@@ -501,8 +503,8 @@ class TestCombinedScenarios:
         )
 
         # 75 - level_penalty - 15 (weak) - freight_train_penalty = low confidence
-        assert result.confidence < 65, (
-            f"Poor setup should produce low confidence, got {result.confidence}"
+        assert result.qualified_score < 65, (
+            f"Poor setup should produce low confidence, got {result.qualified_score}"
         )
 
     def test_mixed_signals(self, qualifier, prime_time):
@@ -510,7 +512,7 @@ class TestCombinedScenarios:
         Scenario: Mixed signals - some good, some bad factors.
         Expected: Net effect reflects the balance.
         """
-        alert = {"direction": "bearish", "confidence": 75, "price": 6000.0}
+        alert = {"direction": "bearish", "raw_score": 75, "price": 6000.0}
         levels = {
             "prior_rth_high": {
                 "price": 6002.0,
@@ -533,8 +535,8 @@ class TestCombinedScenarios:
 
         # The resistance bonus and support penalty should partially cancel out
         # With developing opinion (+10), expect moderate change from 75
-        assert 60 <= result.confidence <= 95, (
-            f"Mixed signals should produce moderate confidence, got {result.confidence}"
+        assert 60 <= result.qualified_score <= 95, (
+            f"Mixed signals should produce moderate confidence, got {result.qualified_score}"
         )
 
 
@@ -547,7 +549,7 @@ class TestQualificationTrace:
         """
         Verify trace includes Level Context step with details.
         """
-        alert = {"direction": "bullish", "confidence": 75, "price": 6000.0}
+        alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
         levels = {"poc": {"price": 5997.0, "ticker": "SPX"}}
 
         result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
@@ -564,7 +566,7 @@ class TestQualificationTrace:
         """
         Verify trace includes market condition checks.
         """
-        alert = {"direction": "bullish", "confidence": 75, "price": 6000.0}
+        alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
         market_conditions = {
             "opinion": 3.0,
             "volatility_percentile": 50,

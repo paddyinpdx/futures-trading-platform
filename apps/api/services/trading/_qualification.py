@@ -75,8 +75,8 @@ class TradeAlertQualificationResult:
     """Result of trade alert qualification pipeline."""
 
     action: str  # "trade", "skip"
-    confidence: int
-    original_confidence: int
+    qualified_score: int
+    raw_score: int
     stop_loss_pct: float
     profit_target_pct: float
     tags: list = field(default_factory=list)
@@ -95,8 +95,8 @@ class TradeAlertQualificationResult:
     def to_dict(self) -> dict:
         return {
             "action": self.action,
-            "confidence": self.confidence,
-            "original_confidence": self.original_confidence,
+            "qualified_score": self.qualified_score,
+            "raw_score": self.raw_score,
             "stop_loss_pct": self.stop_loss_pct,
             "profit_target_pct": self.profit_target_pct,
             "tags": self.tags,
@@ -271,12 +271,12 @@ class TradeAlertQualifier:
         config = {**self.config, **(override_config or {})}
 
         direction = alert.get("direction", "").lower()
-        original_confidence = alert.get("confidence") or 50
-        confidence = original_confidence
+        raw_score = alert.get("raw_score") or 50
+        score = raw_score
         tags = []
 
         # Initialize trace builder (simple table format)
-        trace = QualificationTrace(direction, original_confidence)
+        trace = QualificationTrace(direction, raw_score)
 
         # Base parameters (can be modified by rules)
         stop_loss_pct = config.get("stop_loss_pct", C.DEFAULT_STOP_LOSS_PCT)
@@ -312,7 +312,7 @@ class TradeAlertQualifier:
                     context_reported_at = level_data.get("created_at")
 
         if level_context_score != 0:
-            confidence += level_context_score
+            score += level_context_score
             tags.append(f"level_context:{level_context_score:+d}:{confluence_count}_levels")
 
             # Build effect description for trace
@@ -368,7 +368,7 @@ class TradeAlertQualifier:
                 if nearest_support["side"] == "above":
                     weight = self.level_weights.get(nearest_support["name"], 1.0)
                     adj = int(proximity_config.get("near_support", 15) * weight)
-                    confidence += adj
+                    score += adj
                     tags.append(
                         f"near_support:{nearest_support['name']}:{nearest_support['distance']:.1f}:+{adj}"
                     )
@@ -392,7 +392,7 @@ class TradeAlertQualifier:
                 if nearest_resistance["side"] == "below":
                     weight = self.level_weights.get(nearest_resistance["name"], 1.0)
                     adj = int(proximity_config.get("into_resistance", -20) * weight)
-                    confidence += adj
+                    score += adj
                     tags.append(
                         f"into_resistance:{nearest_resistance['name']}:{nearest_resistance['distance']:.1f}:{adj}"
                     )
@@ -415,7 +415,7 @@ class TradeAlertQualifier:
                 if nearest_resistance["side"] == "below":
                     weight = self.level_weights.get(nearest_resistance["name"], 1.0)
                     adj = int(proximity_config.get("near_resistance", 15) * weight)
-                    confidence += adj
+                    score += adj
                     tags.append(
                         f"near_resistance:{nearest_resistance['name']}:{nearest_resistance['distance']:.1f}:+{adj}"
                     )
@@ -440,7 +440,7 @@ class TradeAlertQualifier:
                 if nearest_support["side"] == "above":
                     weight = self.level_weights.get(nearest_support["name"], 1.0)
                     adj = int(proximity_config.get("into_support", -20) * weight)
-                    confidence += adj
+                    score += adj
                     tags.append(
                         f"into_support:{nearest_support['name']}:{nearest_support['distance']:.1f}:{adj}"
                     )
@@ -510,8 +510,8 @@ class TradeAlertQualifier:
                     )
                     return TradeAlertQualificationResult(
                         action="skip",
-                        confidence=confidence,
-                        original_confidence=original_confidence,
+                        qualified_score=score,
+                        raw_score=raw_score,
                         stop_loss_pct=stop_loss_pct,
                         profit_target_pct=profit_target_pct,
                         tags=tags
@@ -548,7 +548,7 @@ class TradeAlertQualifier:
             if mom_state:
                 # Bullish reversal into strong bear acceleration = penalty
                 if direction == "bullish" and mom_state == "BearAccel":
-                    confidence += freight_train_penalty
+                    score += freight_train_penalty
                     tags.append(f"freight_train:{mom_state}:{freight_train_penalty}")
                     trace.add_step(
                         "Freight Train Penalty",
@@ -559,7 +559,7 @@ class TradeAlertQualifier:
                     )
                 # Bearish reversal into strong bull acceleration = penalty
                 elif direction == "bearish" and mom_state == "BullAccel":
-                    confidence += freight_train_penalty
+                    score += freight_train_penalty
                     tags.append(f"freight_train:{mom_state}:{freight_train_penalty}")
                     trace.add_step(
                         "Freight Train Penalty",
@@ -591,7 +591,7 @@ class TradeAlertQualifier:
 
                 if opinion >= C.OPINION_PRIME_THRESHOLD:
                     adj = opinion_config.get("prime", 20)
-                    confidence += adj
+                    score += adj
                     tags.append(f"conditions:prime:{opinion}:+{adj}")
                     trace.add_step(
                         "Prime Conditions",
@@ -602,7 +602,7 @@ class TradeAlertQualifier:
                     )
                 elif opinion >= C.OPINION_DEVELOPING_THRESHOLD:
                     adj = opinion_config.get("developing", 10)
-                    confidence += adj
+                    score += adj
                     tags.append(f"conditions:developing:{opinion}:+{adj}")
                     trace.add_step(
                         "Developing Conditions",
@@ -613,7 +613,7 @@ class TradeAlertQualifier:
                     )
                 elif opinion < C.OPINION_WEAK_THRESHOLD:
                     adj = opinion_config.get("weak", -15)
-                    confidence += adj
+                    score += adj
                     tags.append(f"conditions:weak:{opinion}:{adj}")
                     trace.add_step(
                         "Weak Conditions",
@@ -645,7 +645,7 @@ class TradeAlertQualifier:
 
                 if overext >= C.OVEREXTENSION_EXTREME:
                     adj = overext_config.get("extreme", 15)
-                    confidence += adj
+                    score += adj
                     tags.append(f"overext:extreme:{overext:.1f}:+{adj}")
                     trace.add_step(
                         "Extreme Overextension",
@@ -656,7 +656,7 @@ class TradeAlertQualifier:
                     )
                 elif overext >= C.OVEREXTENSION_HIGH:
                     adj = overext_config.get("high", 10)
-                    confidence += adj
+                    score += adj
                     tags.append(f"overext:high:{overext:.1f}:+{adj}")
                     trace.add_step(
                         "High Overextension",
@@ -687,7 +687,7 @@ class TradeAlertQualifier:
                 if (direction == "bullish" and mom_state == "BearDecel") or (
                     direction == "bearish" and mom_state == "BullDecel"
                 ):
-                    confidence += decel_boost
+                    score += decel_boost
                     tags.append(f"momentum:decel:{mom_state}:+{decel_boost}")
                     trace.add_step(
                         "Trend Deceleration",
@@ -719,7 +719,7 @@ class TradeAlertQualifier:
             if fvg_result:
                 fvg_config = config.get("fvg", {})
                 adj = fvg_config.get("in_zone_bonus", 10)
-                confidence += adj
+                score += adj
                 tags.append(f"in_fvg:{fvg_result['direction']}:{adj}")
                 # FVG zones include created_at from database
                 fvg_ticker = level_ticker or "Unknown"
@@ -765,7 +765,7 @@ class TradeAlertQualifier:
             )
             if rule_result:
                 adj = rule_result.get("adjustment", 0)
-                confidence += adj
+                score += adj
                 if rule_result.get("stop_modifier"):
                     stop_loss_pct += rule_result["stop_modifier"]
                 if rule_result.get("target_modifier"):
@@ -802,8 +802,8 @@ class TradeAlertQualifier:
             )
             return TradeAlertQualificationResult(
                 action="skip",
-                confidence=confidence,
-                original_confidence=original_confidence,
+                qualified_score=score,
+                raw_score=raw_score,
                 stop_loss_pct=stop_loss_pct,
                 profit_target_pct=profit_target_pct,
                 tags=tags,
@@ -817,32 +817,32 @@ class TradeAlertQualifier:
             )
 
         # Clamp values (no upper cap on confidence)
-        confidence = max(0, confidence)
+        score = max(0, score)
         stop_loss_pct = max(C.MIN_STOP_LOSS_PCT, min(C.MAX_STOP_LOSS_PCT, stop_loss_pct))
         profit_target_pct = max(
             C.MIN_PROFIT_TARGET_PCT, min(C.MAX_PROFIT_TARGET_PCT, profit_target_pct)
         )
 
-        # === Stage 7: Min Confidence Threshold check ===
+        # === Stage 7: Min Score Threshold check ===
         if "min_confidence" not in config:
             raise ValueError(
                 "min_confidence not set in qualifier config - profile must specify min_confidence"
             )
-        min_confidence = config["min_confidence"]
-        if confidence < min_confidence:
+        min_score = config["min_confidence"]
+        if score < min_score:
             trace.add_step(
-                "Min Confidence Threshold",
-                f"DISQUALIFIED ({confidence} < {min_confidence})",
+                "Min Score Threshold",
+                f"DISQUALIFIED ({score} < {min_score})",
                 against="profile:min_confidence",
             )
             return TradeAlertQualificationResult(
                 action="skip",
-                confidence=confidence,
-                original_confidence=original_confidence,
+                qualified_score=score,
+                raw_score=raw_score,
                 stop_loss_pct=stop_loss_pct,
                 profit_target_pct=profit_target_pct,
-                tags=tags + [f"below_min_confidence:{confidence}<{min_confidence}"],
-                skip_reason=f"confidence {confidence} < min {min_confidence}",
+                tags=tags + [f"below_min_score:{score}<{min_score}"],
+                skip_reason=f"score {score} < min {min_score}",
                 nearest_support=nearest_support,
                 nearest_resistance=nearest_resistance,
                 confluence_count=confluence_count,
@@ -851,17 +851,17 @@ class TradeAlertQualifier:
                 qualification_trace=trace.build("disqualified"),
             )
 
-        # Passed min confidence check
+        # Passed min score check
         trace.add_step(
-            "Min Confidence Threshold",
-            f"QUALIFIED ({confidence} >= {min_confidence})",
+            "Min Score Threshold",
+            f"QUALIFIED ({score} >= {min_score})",
             against="profile:min_confidence",
         )
 
         return TradeAlertQualificationResult(
             action="trade",
-            confidence=confidence,
-            original_confidence=original_confidence,
+            qualified_score=score,
+            raw_score=raw_score,
             stop_loss_pct=stop_loss_pct,
             profit_target_pct=profit_target_pct,
             tags=tags,

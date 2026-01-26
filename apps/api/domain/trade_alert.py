@@ -64,20 +64,20 @@ class TradeAlert:
         return self.traded
 
     @property
-    def has_confidence(self) -> bool:
-        """Alert has confidence qualification data."""
+    def has_raw_score(self) -> bool:
+        """Alert has qualification data (raw_score is set)."""
         return self.raw_score is not None
 
     # =========================================================================
-    # Confidence Properties
+    # Score Properties
     # =========================================================================
 
     @property
-    def confidence_adjustment(self) -> Optional[int]:
+    def score_adjustment(self) -> Optional[int]:
         """
-        Difference between qualified and raw confidence.
+        Difference between qualified and raw score.
 
-        Positive means confidence was increased, negative means decreased.
+        Positive means score was increased, negative means decreased.
         """
         if self.raw_score is None or self.qualified_score is None:
             return None
@@ -85,14 +85,14 @@ class TradeAlert:
 
     @property
     def was_upgraded(self) -> bool:
-        """Signal was upgraded (qualified > raw)."""
-        adj = self.confidence_adjustment
+        """Alert was upgraded (qualified_score > raw_score)."""
+        adj = self.score_adjustment
         return adj is not None and adj > 0
 
     @property
     def was_downgraded(self) -> bool:
-        """Signal was downgraded (qualified < raw)."""
-        adj = self.confidence_adjustment
+        """Alert was downgraded (qualified_score < raw_score)."""
+        adj = self.score_adjustment
         return adj is not None and adj < 0
 
     @property
@@ -148,10 +148,10 @@ class TradeAlert:
         }
 
         # Include qualification data if available
-        if self.has_confidence:
+        if self.has_raw_score:
             result["raw_score"] = self.raw_score
             result["qualified_score"] = self.qualified_score
             result["qualification_tags"] = self.tags_list
-            result["confidence_adjustment"] = self.confidence_adjustment
+            result["score_adjustment"] = self.score_adjustment
 
         return result

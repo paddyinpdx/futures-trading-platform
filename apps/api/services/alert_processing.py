@@ -55,7 +55,7 @@ class TradeAlertProcessingResult:
     alert_id: Optional[UUID] = None
     trade_alert_qualification_id: Optional[UUID] = None
     reason: Optional[str] = None
-    qualified_confidence: Optional[int] = None
+    qualified_score: Optional[int] = None
     qualification_tags: list = field(default_factory=list)
     qualification_result: Optional[TradeAlertQualificationResult] = None
     alert: Optional[dict] = None  # Original alert data (for confirmation flow)
@@ -69,8 +69,8 @@ class TradeAlertProcessingResult:
             result["trade_alert_qualification_id"] = str(self.trade_alert_qualification_id)
         if self.reason:
             result["reason"] = self.reason
-        if self.qualified_confidence is not None:
-            result["qualified_confidence"] = self.qualified_confidence
+        if self.qualified_score is not None:
+            result["qualified_score"] = self.qualified_score
         if self.qualification_tags:
             result["qualification_tags"] = self.qualification_tags
         if self.qualification_result:
@@ -238,25 +238,24 @@ class TradeAlertProcessingService:
         # QUALIFICATION: Always qualify trade alerts with confidence > 0
         # This creates a confidence record regardless of execution decisions
         # =======================================================================
-        raw_confidence = alert.get("confidence", 0) or 0
+        raw_score = alert.get("raw_score", 0) or 0
         trade_alert_qualification_id = None
-        qualified_confidence = raw_confidence
+        qualified_score = raw_score
         qualification_tags = []
         qualification_result = None
 
-        if raw_confidence > 0:
-            qualification_result = await self._qualify_alert(alert, raw_confidence, time_context)
+        if raw_score > 0:
+            qualification_result = await self._qualify_alert(alert, raw_score, time_context)
 
-            # Store confidence record (ALWAYS, regardless of execution decisions)
+            # Store qualification record (ALWAYS, regardless of execution decisions)
             trade_alert_qualification_id = await self.alert_repo.store_confidence(
-                alert_id, raw_confidence, qualification_result
+                alert_id, raw_score, qualification_result
             )
 
-            qualified_confidence = qualification_result.confidence
+            qualified_score = qualification_result.qualified_score
             qualification_tags = qualification_result.tags
             log_info(
-                f"Signal qualification: {raw_confidence} → {qualified_confidence}, "
-                f"tags: {qualification_tags}"
+                f"Alert qualification: {raw_score} → {qualified_score}, tags: {qualification_tags}"
             )
 
         # =======================================================================
@@ -277,7 +276,7 @@ class TradeAlertProcessingService:
                 alert_id=alert_id,
                 trade_alert_qualification_id=trade_alert_qualification_id,
                 reason=skip_reason,
-                qualified_confidence=qualified_confidence,
+                qualified_score=qualified_score,
                 qualification_tags=qualification_tags,
                 qualification_result=qualification_result,
             )
@@ -293,7 +292,7 @@ class TradeAlertProcessingService:
                 alert_id=alert_id,
                 trade_alert_qualification_id=trade_alert_qualification_id,
                 reason=skip_reason,
-                qualified_confidence=qualified_confidence,
+                qualified_score=qualified_score,
                 qualification_tags=qualification_tags,
                 qualification_result=qualification_result,
             )
@@ -301,7 +300,7 @@ class TradeAlertProcessingService:
         # Check if qualifier says skip (e.g., hard rejections)
         if qualification_result and qualification_result.action == "skip":
             log_debug(
-                f"Signal skipped: {raw_confidence} → {qualification_result.confidence}, "
+                f"Alert skipped: {raw_score} → {qualification_result.qualified_score}, "
                 f"reason: {qualification_result.skip_reason}"
             )
             return TradeAlertProcessingResult(
@@ -312,14 +311,12 @@ class TradeAlertProcessingService:
                 qualification_result=qualification_result,
             )
 
-        # Check minimum confidence threshold
-        if raw_confidence > 0:
+        # Check minimum score threshold
+        if raw_score > 0:
             min_confidence = self._qualification_config.get("min_confidence", 70)
-            if qualified_confidence < min_confidence:
+            if qualified_score < min_confidence:
                 skip_reason = f"confidence_below_minimum_{min_confidence}"
-                log_debug(
-                    f"Alert below minimum confidence: {qualified_confidence} < {min_confidence}"
-                )
+                log_debug(f"Alert below minimum score: {qualified_score} < {min_confidence}")
                 if trade_alert_qualification_id:
                     await self.alert_repo.set_trade_skip_reason(alert_id, skip_reason)
                 return TradeAlertProcessingResult(
@@ -327,7 +324,7 @@ class TradeAlertProcessingService:
                     alert_id=alert_id,
                     trade_alert_qualification_id=trade_alert_qualification_id,
                     reason=skip_reason,
-                    qualified_confidence=qualified_confidence,
+                    qualified_score=qualified_score,
                     qualification_tags=qualification_tags,
                     qualification_result=qualification_result,
                 )
@@ -355,7 +352,7 @@ class TradeAlertProcessingService:
                     alert_id=alert_id,
                     trade_alert_qualification_id=trade_alert_qualification_id,
                     reason=skip_reason,
-                    qualified_confidence=qualified_confidence,
+                    qualified_score=qualified_score,
                     qualification_tags=qualification_tags,
                     qualification_result=qualification_result,
                 )
@@ -367,7 +364,7 @@ class TradeAlertProcessingService:
                 alert_id=alert_id,
                 trade_alert_qualification_id=trade_alert_qualification_id,
                 reason="past_last_entry_time",
-                qualified_confidence=qualified_confidence,
+                qualified_score=qualified_score,
                 qualification_tags=qualification_tags,
                 qualification_result=qualification_result,
                 alert=alert,
@@ -380,7 +377,7 @@ class TradeAlertProcessingService:
                 alert_id=alert_id,
                 trade_alert_qualification_id=trade_alert_qualification_id,
                 reason="require_approval_enabled",
-                qualified_confidence=qualified_confidence,
+                qualified_score=qualified_score,
                 qualification_tags=qualification_tags,
                 qualification_result=qualification_result,
                 alert=alert,
@@ -391,7 +388,7 @@ class TradeAlertProcessingService:
             action="ready_to_trade",
             alert_id=alert_id,
             trade_alert_qualification_id=trade_alert_qualification_id,
-            qualified_confidence=qualified_confidence,
+            qualified_score=qualified_score,
             qualification_tags=qualification_tags,
             qualification_result=qualification_result,
             alert=alert,
@@ -434,7 +431,7 @@ class TradeAlertProcessingService:
     async def _qualify_alert(
         self,
         alert: dict,
-        raw_confidence: int,
+        raw_score: int,
         time_context: TimeContext = None,
     ) -> TradeAlertQualificationResult:
         """Run alert through qualification pipeline."""
@@ -476,7 +473,7 @@ class TradeAlertProcessingService:
         return self.qualifier.process(
             alert={
                 "direction": alert.get("direction"),
-                "confidence": raw_confidence,
+                "raw_score": raw_score,
                 "price": current_price,
             },
             levels=levels,

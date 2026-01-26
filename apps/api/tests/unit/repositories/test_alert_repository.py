@@ -321,7 +321,8 @@ class TestStoreConfidence:
 
         # Create a mock qualification result
         class MockQualificationResult:
-            confidence = 80
+            qualified_score = 80
+            raw_score = 75
             action = "trade"
             skip_reason = None
             tags = ["level_support"]

@@ -87,7 +87,19 @@ def _calculate_expected_timestamps(
         custom_start = PT.localize(datetime.combine(target_date, start_time))
         # Only use custom start if it's within market hours
         if market_open < custom_start < market_close:
-            market_open = custom_start
+            # Round down to nearest bucket boundary (strip microseconds, align to granularity)
+            seconds_since_midnight = (
+                custom_start.hour * 3600 + custom_start.minute * 60 + custom_start.second
+            )
+            bucket_seconds = (
+                seconds_since_midnight // PRICE_GRANULARITY_SECONDS
+            ) * PRICE_GRANULARITY_SECONDS
+            bucket_time = time(
+                bucket_seconds // 3600,
+                (bucket_seconds % 3600) // 60,
+                bucket_seconds % 60,
+            )
+            market_open = PT.localize(datetime.combine(target_date, bucket_time))
 
     timestamps = []
     current = market_open

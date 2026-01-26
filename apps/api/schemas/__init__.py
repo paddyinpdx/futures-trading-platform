@@ -1,5 +1,6 @@
 # Pydantic models for API request/response validation
 
+from schemas.alerts import TradeAlertInput
 from schemas.responses import (
     CloseAllResponse,
     ConfirmTradeResponse,
@@ -23,6 +24,8 @@ from schemas.trading import (
 from schemas.webhook import TTSAnnounceRequest, WebhookPayload
 
 __all__ = [
+    # Alerts
+    "TradeAlertInput",
     # Trading
     "PriceProfitTargetUpdate",
     "PriceStopLossUpdate",

@@ -637,16 +637,17 @@ def parse_trade_alert(message: str) -> dict:
     Parse trade alert from plain text message.
 
     Supports two formats:
-    1. Pipe-delimited: "REV|MES1!|Bullish|Engulfment (75%)|6045"
-       - First segment is the source indicator acronym (REV, MA, RVW, etc.)
-    2. Natural language: "MES1! 5m Bullish pin bar at 6045, confidence 75"
-       - Source inferred from content
+    1. Pipe-delimited REV format: "REV|TICKER|DIRECTION|PATTERN|RAW_SCORE|PRICE"
+       - Example: "REV|SPX|bullish|Consolidation Breakout|65|6935.88"
+    2. Pipe-delimited MAC format: "MAC|TICKER|DIRECTION|PATTERN|PRICE"
+       - Example: "MAC|SPX|bullish|Golden Cross|6935.88"
+       - MAC alerts have no raw_score (assigned default in handler)
 
     Args:
         message: Raw alert message
 
     Returns:
-        Parsed trade alert dict
+        Parsed trade alert dict with raw_score (not confidence)
     """
     result = {
         "type": "trade_alert",
@@ -654,7 +655,7 @@ def parse_trade_alert(message: str) -> dict:
         "ticker": None,
         "direction": None,
         "pattern_type": None,
-        "confidence": None,
+        "raw_score": None,
         "price": None,
         "timeframe": None,
         "source": None,
@@ -667,15 +668,40 @@ def parse_trade_alert(message: str) -> dict:
             # First segment is the source indicator acronym
             result["source"] = parts[0].upper()
 
-            # Second segment is typically the ticker
+            # Second segment is the ticker
             ticker_part = parts[1].replace("!", "")
             if ticker_part:
                 result["ticker"] = ticker_part
 
-            # If we have more parts, try to extract direction/confidence/price from remaining segments
+            # Parse based on source type
+            if result["source"] == "REV" and len(parts) >= 6:
+                # REV format: REV|TICKER|DIRECTION|PATTERN|RAW_SCORE|PRICE
+                result["direction"] = parts[2].lower()
+                result["pattern_type"] = parts[3]
+                try:
+                    result["raw_score"] = int(parts[4])
+                except (ValueError, TypeError):
+                    pass
+                try:
+                    result["price"] = float(parts[5])
+                except (ValueError, TypeError):
+                    pass
+                return result  # Fully parsed, no need for fallback parsing
+
+            elif result["source"] == "MAC" and len(parts) >= 5:
+                # MAC format: MAC|TICKER|DIRECTION|PATTERN|PRICE
+                # MAC alerts have no raw_score - assigned default in handler
+                result["direction"] = parts[2].lower()
+                result["pattern_type"] = parts[3]
+                try:
+                    result["price"] = float(parts[4])
+                except (ValueError, TypeError):
+                    pass
+                return result  # Fully parsed, no need for fallback parsing
+
+            # Fallback for other pipe-delimited formats
             if len(parts) > 2:
                 remaining_message = " ".join(parts[2:])
-                # Continue parsing the remaining parts below
                 message = remaining_message
 
     # Extract ticker (e.g., MES1!, NQ1!, SPX, ES) if not already extracted
@@ -720,20 +746,11 @@ def parse_trade_alert(message: str) -> dict:
             result["pattern_type"] = pattern_type
             break
 
-    # Extract confidence
-    conf_match = re.search(r"confidence[:\s]+(\d+)", msg_lower)
+    # Extract raw_score (only for fallback natural language parsing)
+    # Pipe-delimited formats are fully parsed above
+    conf_match = re.search(r"raw_score[:\s]+(\d+)", msg_lower)
     if conf_match:
-        result["confidence"] = int(conf_match.group(1))
-    else:
-        # Also try "(XX%)" format
-        pct_match = re.search(r"\((\d+)%\)", message)
-        if pct_match:
-            result["confidence"] = int(pct_match.group(1))
-
-    # Default confidence for "always trade" sources (no confidence in their alerts)
-    # MAC (MA Cross) alerts should always result in trades when enabled
-    if result["confidence"] is None and result["source"] in ("MAC",):
-        result["confidence"] = 100
+        result["raw_score"] = int(conf_match.group(1))
 
     # Extract price
     price_patterns = [
@@ -895,10 +912,9 @@ if __name__ == "__main__":
     log_info("\n=== Trade Alert Tests ===")
 
     test_trades = [
-        "MES1! 5m Bullish pin bar at 6045, confidence 75",
-        "MES1! approaching Settlement",
-        "MES1! broke above Prior RTH High by 5 points",
-        "NQ1! 15m Bearish engulfing at 21500, confidence 82",
+        "REV|MES1|bullish|Pin Bar|75|6045.00",
+        "REV|SPX|bearish|Engulfing|82|6935.88",
+        "REV|NQ1|bullish|Consolidation Breakout|65|21500.00",
     ]
 
     for trade in test_trades:

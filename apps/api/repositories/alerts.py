@@ -478,7 +478,7 @@ class AlertRepository(BaseRepository):
         """
         import json
 
-        qualified_score = qualification_result.confidence
+        qualified_score = qualification_result.qualified_score
 
         # Build qualification_details JSONB
         details = {

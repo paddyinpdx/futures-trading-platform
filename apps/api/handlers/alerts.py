@@ -29,10 +29,14 @@ from events import (
 from repositories.alerts import AlertRepository
 from repositories.conditions import ConditionsRepository
 from repositories.zones import ZoneRepository
+from schemas.alerts import TradeAlertInput
 from services.alerts import AlertService
 from utils.broadcaster import send_to_frontend
 from utils.logger import log_debug, log_error, log_info
 from utils.speech import select_icons
+
+# Default raw_score for MAC alerts (MA Cross alerts have no score in message)
+MAC_DEFAULT_RAW_SCORE = 75
 
 
 async def handle_level_alert(
@@ -282,8 +286,8 @@ async def handle_trade_alert(
                 parsed["ticker"] = payload["ticker"]
             if payload.get("direction"):
                 parsed["direction"] = payload["direction"]
-            if payload.get("confidence"):
-                parsed["confidence"] = int(payload["confidence"])
+            if payload.get("raw_score"):
+                parsed["raw_score"] = int(payload["raw_score"])
             if payload.get("price"):
                 parsed["price"] = float(payload["price"])
             if payload.get("timestamp"):
@@ -300,18 +304,7 @@ async def handle_trade_alert(
     parsed_ticker = parsed.get("ticker")
     ticker = (parsed_ticker or "SPX").replace("!", "")
     icons = select_icons(message)
-
-    # Build alert dict for storage
-    alert = {
-        "ticker": ticker,
-        "source": parsed.get("source"),
-        "message": message,
-        "direction": parsed.get("direction"),
-        "confidence": parsed.get("confidence") or 0,
-        "price": parsed.get("price"),
-        "icons": icons,
-        "timestamp": parsed.get("timestamp"),
-    }
+    source = parsed.get("source")
 
     # Initialize result
     result = {"action": "skipped", "reason": "no database pool"}
@@ -320,8 +313,6 @@ async def handle_trade_alert(
         return {"status": "ok", "parsed": parsed, "trade": result}
 
     try:
-        source = parsed.get("source")
-
         # Route based on alert type
         if not source:
             # No source - skip storage (likely manual TV alert)
@@ -331,6 +322,16 @@ async def handle_trade_alert(
         elif source.upper() in ("REV", "REVM"):
             # Reversal alerts - store as trade alerts (event-driven flow)
             if parsed.get("direction") and parsed.get("price"):
+                alert = TradeAlertInput(
+                    ticker=ticker,
+                    source=source,
+                    message=message,
+                    direction=parsed.get("direction"),
+                    raw_score=parsed.get("raw_score") or 0,
+                    price=parsed.get("price"),
+                    icons=icons,
+                    timestamp=parsed.get("timestamp"),
+                )
                 alert_service = AlertService(db_pool)
                 alert_id, is_new = await alert_service.store_trade_alert(alert)
                 result = {
@@ -345,9 +346,17 @@ async def handle_trade_alert(
 
         elif source.upper() == "MAC":
             # MAC alerts (Golden Cross, Death Cross) - store as trade alerts
-            # MAC alerts do not include a confidence score so we assign an arbitrary score
-            # to ensure it will get qualified as a trade alert.
-            alert["confidence"] = 75
+            # MAC alerts have no raw_score in message - use default constant
+            alert = TradeAlertInput(
+                ticker=ticker,
+                source=source,
+                message=message,
+                direction=parsed.get("direction"),
+                raw_score=MAC_DEFAULT_RAW_SCORE,
+                price=parsed.get("price"),
+                icons=icons,
+                timestamp=parsed.get("timestamp"),
+            )
             alert_service = AlertService(db_pool)
             alert_id, is_new = await alert_service.store_trade_alert(alert)
             result = {

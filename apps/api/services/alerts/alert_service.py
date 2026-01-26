@@ -30,6 +30,8 @@ import pytz
 
 from events import TradeAlertStoredEvent, get_event_bus
 from repositories import Repositories
+from schemas.alerts import TradeAlertInput
+from services.alerts._parser import parse_trade_alert
 from utils.logger import log_debug, log_info
 
 # Note: AlertService uses repositories directly for storage
@@ -82,7 +84,7 @@ class AlertService:
 
     async def store_trade_alert(
         self,
-        alert: dict,
+        alert: TradeAlertInput,
         publish_event: bool = True,
         time_context=None,
     ) -> tuple[UUID, bool]:
@@ -96,22 +98,26 @@ class AlertService:
         4. TradeOpeningSubscriber handles trade decision
 
         Args:
-            alert: Alert data dict with keys:
-                - ticker: str
-                - source: str
-                - direction: str (bullish/bearish)
-                - confidence: int
-                - price: float
-                - message: str
-                - icons: str (optional)
+            alert: TradeAlertInput with ticker, source, direction, raw_score, price, message, icons
             publish_event: Whether to publish TradeAlertStoredEvent (default True)
             time_context: Optional TimeContext for backtesting
 
         Returns:
             Tuple of (alert_id, is_new_alert)
         """
+        # Convert to dict for repository (which stores to DB without raw_score)
+        alert_dict = {
+            "ticker": alert.ticker,
+            "source": alert.source,
+            "direction": alert.direction,
+            "price": alert.price,
+            "message": alert.message,
+            "icons": alert.icons,
+            "timestamp": alert.timestamp,
+        }
+
         # Store to database
-        alert_id, is_new = await self.repos.alerts.store_trade_alert(alert, self.timezone)
+        alert_id, is_new = await self.repos.alerts.store_trade_alert(alert_dict, self.timezone)
 
         # Skip event publishing for duplicate alerts
         if not is_new:
@@ -122,13 +128,13 @@ class AlertService:
         if publish_event:
             event = TradeAlertStoredEvent(
                 alert_id=str(alert_id),
-                ticker=alert.get("ticker", ""),
-                source=alert.get("source", ""),
-                message=alert.get("message", ""),
-                direction=alert.get("direction"),
-                confidence=alert.get("confidence", 0) or 0,
-                price=alert.get("price"),
-                icons=alert.get("icons", ""),
+                ticker=alert.ticker,
+                source=alert.source,
+                message=alert.message,
+                direction=alert.direction,
+                raw_score=alert.raw_score,
+                price=alert.price,
+                icons=alert.icons,
                 timestamp=datetime.now(pytz.UTC),
                 time_context=time_context,
             )
@@ -147,7 +153,8 @@ class AlertService:
         Publish TradeAlertStoredEvent for an existing historical alert.
 
         Used by the backtester to replay alerts through the event system.
-        The alert already exists in the database - we just publish the event
+        The alert already exists in the database - we parse the tv_alert_message
+        to extract raw_score (same as live alerts), then publish the event
         with backtest context so subscribers process it identically to live alerts.
 
         Args:
@@ -163,16 +170,30 @@ class AlertService:
             log_debug(f"Alert {alert_id} not found, cannot publish historical event")
             return False
 
+        # Parse tv_alert_message to extract raw_score - same as live alert flow
+        message = alert.get("tv_alert_message", "")
+        parsed = parse_trade_alert(message)
+
+        # Get raw_score from parsed message, with fallback for MAC alerts
+        raw_score = parsed.get("raw_score")
+        source = alert.get("source", "")
+        if raw_score is None:
+            # MAC alerts have no raw_score in message - use default constant
+            if source.upper() == "MAC":
+                raw_score = 75
+            else:
+                raw_score = 50  # Fallback for unparseable messages
+
         event = TradeAlertStoredEvent(
             alert_id=str(alert_id),
             ticker=alert.get("ticker", ""),
-            source=alert.get("source", ""),
-            message=alert.get("tv_alert_message", ""),
+            source=source,
+            message=message,
             direction=alert.get("direction"),
-            confidence=alert.get("confidence", 0) or 0,
+            raw_score=raw_score,
             price=float(alert["price"]) if alert.get("price") else None,
             icons=alert.get("icons", ""),
-            timestamp=alert.get("timestamp", datetime.now(pytz.UTC)),
+            timestamp=alert.get("created_at", datetime.now(pytz.UTC)),
             time_context=time_context,
             backtest_run_id=backtest_run_id,
         )
