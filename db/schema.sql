@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict G3OrgTxOV8hxGKlJt0KBA3jtEAwxoZS4aUgNT7ovUGDlxfvspJewSHLCVQikFwC
+\restrict BtbC0RRsi5sXmNL2aMvJMvNRTFa5s5qqdBIEDd23Thb0Sg5kZR8uIcEYV24f0Rb
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -177,7 +177,8 @@ CREATE TABLE public.events (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     error_hash text,
     occurrence_count integer DEFAULT 1,
-    first_seen_at timestamp with time zone
+    first_seen_at timestamp with time zone,
+    dismissed_at timestamp with time zone
 );
 
 
@@ -1048,6 +1049,13 @@ CREATE INDEX idx_events_created_at ON public.events USING btree (created_at DESC
 
 
 --
+-- Name: idx_events_dismissed_at; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_events_dismissed_at ON public.events USING btree (dismissed_at) WHERE (dismissed_at IS NULL);
+
+
+--
 -- Name: idx_events_error_hash; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1365,5 +1373,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict G3OrgTxOV8hxGKlJt0KBA3jtEAwxoZS4aUgNT7ovUGDlxfvspJewSHLCVQikFwC
+\unrestrict BtbC0RRsi5sXmNL2aMvJMvNRTFa5s5qqdBIEDd23Thb0Sg5kZR8uIcEYV24f0Rb
 

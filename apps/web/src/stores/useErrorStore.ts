@@ -45,6 +45,8 @@ export const useErrorStore = create<ErrorStore>((set, get) => ({
           ...existing,
           count: (existing.count || 1) + (error.count || 1),
           timestamp: error.timestamp, // Use most recent timestamp
+          // Update ID if provided (in case existing entry didn't have one)
+          id: error.id || existing.id,
         }
         return { errors: updated, unreadCount: state.unreadCount + 1 }
       }

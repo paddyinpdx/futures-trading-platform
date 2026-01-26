@@ -134,7 +134,7 @@ class ErrorService:
             log_error(f"{context}: {message}\n{tb}")
 
         # 3. Persist to events table (deduplicated - same error on same day increments count)
-        await self.event_repo.insert_error(
+        error_id = await self.event_repo.insert_error(
             {
                 "message": message,
                 "context": context,
@@ -159,6 +159,8 @@ class ErrorService:
                     details=details,
                     # Only include traceback in event for CRITICAL errors
                     traceback=tb if severity == ErrorSeverity.CRITICAL else None,
+                    # Include database ID for dismiss functionality
+                    id=str(error_id) if error_id else None,
                 ),
             )
 

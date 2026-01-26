@@ -393,6 +393,7 @@ class ErrorRaisedEvent:
     error_code: Optional[str] = None  # e.g., "EMA_CHECK_FAILED"
     details: Optional[dict] = None  # Additional context (trade_id, ticker, etc.)
     traceback: Optional[str] = None  # Full stack trace (for critical errors)
+    id: Optional[str] = None  # Database ID for unique error (for dismiss functionality)
 
 
 # =============================================================================

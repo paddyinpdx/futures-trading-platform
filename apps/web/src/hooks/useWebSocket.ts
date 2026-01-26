@@ -199,6 +199,7 @@ export function useWebSocket() {
       ErrorRaisedEvent: (data) => {
         console.error('[App] Server error:', data.message, data.context ? `(${data.context})` : '')
         addError({
+          id: data.id,
           message: data.message,
           timestamp: data.timestamp || new Date().toISOString(),
           context: data.context,
