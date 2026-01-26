@@ -12,11 +12,10 @@ interface TickerDisplayProps {
 export function TickerDisplay({ ticker, current, reference, referenceType, timestamp }: TickerDisplayProps) {
   if (!current) return null
 
-  // Use 1 as fallback if reference is missing to make it obvious data is missing
-  const effectiveReference = reference ?? 1
-  const change = current - effectiveReference
-  const changePercent = ((current - effectiveReference) / effectiveReference) * 100
-  const isPositive = change >= 0
+  const hasReference = reference != null && reference > 0
+  const change = hasReference ? current - reference : null
+  const changePercent = hasReference ? ((current - reference) / reference) * 100 : null
+  const isPositive = change != null && change >= 0
 
   const formatTimestamp = (date: Date) => {
     return new Date(date).toLocaleString('en-US', {
@@ -41,21 +40,25 @@ export function TickerDisplay({ ticker, current, reference, referenceType, times
               <span className="text-lg font-bold font-mono">
                 ${current.toFixed(2)}
               </span>
-              <span className={`text-xs font-medium ${
-                isPositive ? 'text-green-500' : 'text-red-500'
-              }`}>
-                {isPositive ? '+' : ''}
-                {change.toFixed(2)}
-                {' '}
-                ({isPositive ? '+' : ''}
-                {changePercent.toFixed(2)}%)
-              </span>
+              {change != null && changePercent != null ? (
+                <span className={`text-xs font-medium ${
+                  isPositive ? 'text-green-500' : 'text-red-500'
+                }`}>
+                  {isPositive ? '+' : ''}
+                  {change.toFixed(2)}
+                  {' '}
+                  ({isPositive ? '+' : ''}
+                  {changePercent.toFixed(2)}%)
+                </span>
+              ) : (
+                <span className="text-xs text-muted-foreground">—</span>
+              )}
             </div>
           </div>
         </TooltipTrigger>
         <TooltipContent className="bg-blue-600 text-white border-blue-700">
           <div className="text-xs">
-            <div>Previous {referenceType}: ${reference?.toFixed(2) || '1 (missing data!)'}</div>
+            <div>Previous {referenceType}: {hasReference ? `$${reference.toFixed(2)}` : 'N/A'}</div>
             {timestamp && <div className="text-blue-100">{formatTimestamp(timestamp)}</div>}
           </div>
         </TooltipContent>
