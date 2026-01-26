@@ -24,7 +24,7 @@ export function MainView() {
   const { activeTab, setActiveTab, activeProfileName, hasRestrictions, setActiveProfile, globalDate, isHistoricalMode, fetchMarketStatus, isMarketOpen } = useSystemStore()
   const { summary } = usePositionsStore()
   const { getTodayAlertsCount } = useAlertsStore()
-  const { unreadCount: errorUnreadCount } = useErrorStore()
+  const errorCount = useErrorStore((state) => state.errors.length)
   const [showManualTrade, setShowManualTrade] = useState(false)
   const [editingOrder, setEditingOrder] = useState<any>(null)
 
@@ -46,6 +46,33 @@ export function MainView() {
       setActiveProfile(null, false)
     })
   }, [setActiveProfile])
+
+  // Fetch errors from API on mount to populate badge
+  useEffect(() => {
+    const fetchErrors = async () => {
+      try {
+        const response = await api.getErrors({ limit: 100, grouped: true })
+        const store = useErrorStore.getState()
+        store.clearErrors()
+        for (const apiError of response.errors.reverse()) {
+          store.addError({
+            id: apiError.id,
+            message: apiError.message,
+            timestamp: apiError.created_at,
+            context: apiError.context ?? undefined,
+            severity: apiError.severity as any,
+            error_code: apiError.error_code ?? undefined,
+            details: apiError.details ?? undefined,
+            traceback: apiError.traceback ?? undefined,
+            count: apiError.count,
+          })
+        }
+      } catch (error) {
+        console.error('Failed to fetch errors:', error)
+      }
+    }
+    fetchErrors()
+  }, [])
 
   // Fetch market status on mount and poll every minute
   useEffect(() => {
@@ -171,9 +198,9 @@ export function MainView() {
                 className="ml-[5px] bg-black text-red-600 hover:bg-gray-900 hover:text-red-500"
               >
                 Errors
-                {errorUnreadCount > 0 && (
+                {errorCount > 0 && (
                   <Badge className="ml-2 bg-red-600 text-white hover:bg-red-700">
-                    {errorUnreadCount}
+                    {errorCount}
                   </Badge>
                 )}
               </TabsTrigger>
