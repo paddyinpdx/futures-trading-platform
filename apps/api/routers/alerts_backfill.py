@@ -394,7 +394,7 @@ def parse_row_by_type(row: dict, data_type: DataType) -> Optional[dict]:
     return None
 
 
-@router.post("/preview", response_model=UploadPreview, name="Preview CSV Upload")
+@router.post("/preview", response_model=UploadPreview, summary="Preview CSV Upload")
 async def preview_csv_upload(
     file: UploadFile = File(...),
     data_type: Optional[DataType] = None,
@@ -657,7 +657,7 @@ async def insert_rows_by_type(
     return inserted, skipped_duplicates, skipped_zero_price
 
 
-@router.post("/upload", response_model=UploadResult, name="Commit CSV Upload")
+@router.post("/upload", response_model=UploadResult, summary="Commit CSV Upload")
 async def commit_csv_upload(
     file: UploadFile = File(...),
     data_type: Optional[DataType] = None,

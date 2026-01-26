@@ -674,8 +674,8 @@ def parse_trade_alert(message: str) -> dict:
                 result["ticker"] = ticker_part
 
             # Parse based on source type
-            if result["source"] == "REV" and len(parts) >= 6:
-                # REV format: REV|TICKER|DIRECTION|PATTERN|RAW_SCORE|PRICE
+            if result["source"] in ("REV", "REVM") and len(parts) >= 6:
+                # REV/REVM format: REV|TICKER|DIRECTION|PATTERN|RAW_SCORE|PRICE
                 result["direction"] = parts[2].lower()
                 result["pattern_type"] = parts[3]
                 try:

@@ -134,7 +134,7 @@ def _format_level_alert(alert: dict) -> dict:
     return alert_dict
 
 
-@router.get("", response_model=AlertsResponse, summary="Alerts")
+@router.get("", response_model=AlertsResponse, summary="List Alerts")
 async def get_alerts(
     limit: int = Query(
         default=100, ge=1, le=1000, description="Maximum number of alerts to return"
@@ -180,8 +180,10 @@ async def submit_manual_alert(
     qualification and trade opening flow as real TradingView alerts.
 
     The message should be in TradingView format, e.g.:
-    - "REVM|MES1|long|pin bar reversal (75%)|6050.25"
-    - "REV|SPX|short|double top (80%)|5950.00"
+    - "REV|SPX|bullish|Pin Bar|75|6050.25"
+    - "REVM|MES1|bearish|Engulfing|80|5950.00"
+
+    Format: SOURCE|TICKER|DIRECTION|PATTERN|RAW_SCORE|PRICE
 
     SPX alerts are validated to be within regular trading hours (RTH).
     """
