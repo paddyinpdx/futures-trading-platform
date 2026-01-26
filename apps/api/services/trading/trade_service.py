@@ -566,6 +566,88 @@ class TradeService:
 
         return trade
 
+    async def open_manual_trade(
+        self,
+        ticker: str,
+        direction: str,
+        price: float,
+        account_name: str = None,
+        price_profit_target: float = None,
+        price_stop_loss: float = None,
+        breakeven_mode: str = None,
+        price_breakeven: float = None,
+    ) -> dict:
+        """
+        Open a manual trade without an alert.
+
+        This is a simplified entry point for manually-opened trades that bypasses
+        the alert qualification pipeline. Exit settings are built from explicit
+        price parameters rather than profile configuration.
+
+        Args:
+            ticker: Ticker symbol (e.g., "MES1", "SPX")
+            direction: Trade direction ("long"/"bullish" or "short"/"bearish")
+            price: Entry price (for reference, actual entry uses current market price)
+            account_name: Account to use (default: active account)
+            price_profit_target: Explicit profit target price
+            price_stop_loss: Explicit stop loss price
+            breakeven_mode: Breakeven mode ("price_pct", "points", etc.)
+            price_breakeven: Price at which to move stop to breakeven
+
+        Returns:
+            Trade dict with trade details
+        """
+        # Normalize direction
+        if direction == "long":
+            direction = "bullish"
+        elif direction == "short":
+            direction = "bearish"
+
+        # Build alert-like dict for _create_trade
+        alert = {
+            "ticker": ticker,
+            "direction": direction,
+            "price": price,
+        }
+
+        # Build resolved exit_settings from explicit prices
+        exit_settings_resolved = {}
+
+        if price_stop_loss is not None:
+            exit_settings_resolved["stop_loss"] = {
+                "mode": "price",
+                "static_price": price_stop_loss,
+            }
+
+        if price_profit_target is not None:
+            exit_settings_resolved["take_profit"] = {
+                "mode": "price",
+                "static_price": price_profit_target,
+            }
+
+        if breakeven_mode and price_breakeven is not None:
+            exit_settings_resolved["breakeven"] = {
+                "mode": breakeven_mode,
+                "trigger_price": price_breakeven,
+            }
+
+        # If no exit settings specified, use None to trigger profile-based lookup
+        if not exit_settings_resolved:
+            exit_settings_resolved = None
+
+        # Create the trade (no alert_id, no qualification)
+        trade = await self._create_trade(
+            alert_id=None,
+            alert=alert,
+            trade_alert_qualification_id=None,
+            qualification_tags=["manual"],
+            account_name=account_name,
+            ticker=ticker,
+            exit_settings_config=exit_settings_resolved,
+        )
+
+        return trade
+
     async def close_trade(
         self,
         trade_id: UUID,

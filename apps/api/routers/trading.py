@@ -591,7 +591,7 @@ async def open_manual_trade(
             )
 
     # Validate ticker (normalize to handle MES1 vs MES1! variants)
-    allowed_tickers = engine.config.get("allowed_tickers", [])
+    allowed_tickers = engine.system_config.allowed_tickers
     normalized_allowed = [normalize_ticker(t) for t in allowed_tickers]
     normalized_ticker = normalize_ticker(body.ticker)
     if normalized_ticker not in normalized_allowed:
@@ -649,16 +649,11 @@ async def open_manual_trade(
 
     # Open the trade immediately (market order)
     try:
-        trade = await engine.open_trade(
-            alert_id,
-            {
-                "ticker": body.ticker,
-                "direction": body.direction,
-                "price": body.price,
-            },
-            trade_alert_qualification_id=trade_alert_qualification_id,
-            account_name=body.account,
+        trade = await engine.open_manual_trade(
             ticker=body.ticker,
+            direction=body.direction,
+            price=body.price,
+            account_name=body.account,
             price_profit_target=body.price_profit_target,
             price_stop_loss=body.price_stop_loss,
             breakeven_mode=body.breakeven_mode,
