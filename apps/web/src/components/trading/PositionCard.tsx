@@ -19,7 +19,8 @@ function calculatePoints(entryPrice: number, exitPrice: number, direction: strin
 }
 
 // Format points with sign (points calculated by API)
-function formatPoints(points: number): string {
+function formatPoints(points: number | null | undefined): string {
+  if (points == null) return '+0.0 pts'
   const sign = points >= 0 ? '+' : ''
   return `${sign}${points.toFixed(1)} pts`
 }
