@@ -33,6 +33,7 @@ select = [
     "F",      # pyflakes (unused imports, undefined names)
     "W",      # pycodestyle warnings
     "B",      # flake8-bugbear (common bugs)
+    "T201",   # flake8-print (no print statements)
 ]
 
 # Ignore specific rules that are too strict or conflict with project style
@@ -49,6 +50,10 @@ ignore = [
 # Allow autofix for all enabled rules
 fixable = ["ALL"]
 unfixable = []
+
+# Per-file rule ignores
+[tool.ruff.lint.per-file-ignores]
+"**/scripts/**" = ["T201"]  # Scripts can use print()
 
 [tool.ruff.format]
 # Use double quotes for strings (matches Black default)
