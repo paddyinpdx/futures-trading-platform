@@ -716,13 +716,13 @@ class TradeRepository(BaseRepository):
                 trade_alert_qualification_id, manual,
                 entry_order_id, live, tags, price_source,
                 config_snapshot, exit_settings, status, opened_at,
-                backtest_run_id
+                backtest_run_id, ema_at_open
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7,
                 $8, $9, $10, $11,
                 $12, $13, 'open', COALESCE($14, NOW()),
-                $15
+                $15, $16
             ) RETURNING *
         """,
             trade_data.get("ticker"),
@@ -740,6 +740,7 @@ class TradeRepository(BaseRepository):
             exit_settings,  # JSONB (serialized to JSON string)
             opened_at,  # For backtesting, uses simulation_timestamp
             trade_data.get("backtest_run_id"),  # Link to backtest run
+            trade_data.get("ema_at_open"),  # EMA price at trade entry for exit tracking
         )
         return dict(trade) if trade else None
 

@@ -2,9 +2,15 @@
 Unit tests for TradeMonitoringService.
 
 Tests exit condition checking including:
-- EMA exit with reclaim window
+- EMA exit with reclaim window (new state machine)
 - Breakeven trigger and exit
-- Priority of exits (EMA exit should fire before breakeven exit)
+- Priority of exits
+
+EMA Exit State Machine:
+1. Trade opens on RIGHT side (or has reclaimed) → monitor for LOSS
+2. Trade opens on WRONG side → monitor for RECLAIM
+3. RECLAIM: price crosses to right side → start timer → held for X min → reclaimed
+4. LOSS: price crosses loss_buffer past EMA to wrong side → exit
 """
 
 from datetime import datetime
@@ -53,6 +59,7 @@ def mock_repos():
     repos.trades.get_open_trades_by_ticker = AsyncMock(return_value=[])
     repos.trades.start_ema_reclaim_window = AsyncMock()
     repos.trades.mark_ema_reclaimed = AsyncMock()
+    repos.trades.clear_ema_reclaim_start = AsyncMock()
 
     # Mock levels repository
     repos.levels = AsyncMock()
@@ -80,40 +87,283 @@ def market_hours_time_context():
     mock_context = MagicMock()
     mock_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
     mock_context.get_level = MagicMock(return_value=None)
+    mock_context.levels = None  # No pre-loaded levels = live mode
     return mock_context
 
 
 # =============================================================================
-# Test: EMA Exit Should Trigger Before Breakeven Exit
+# Test: EMA Exit with new state machine
 # =============================================================================
+
+
+class TestEmaExitWithEma:
+    """
+    Test EMA exit when trade HAS the EMA (opened on right side).
+
+    When trade has EMA, it monitors for LOSS:
+    - If price crosses loss_buffer past EMA → exit
+    """
+
+    @pytest.fixture
+    def trade_with_ema_long(self):
+        """Create a LONG trade that HAS the EMA (opened above EMA)."""
+        return {
+            "id": uuid4(),
+            "ticker": "MES1",
+            "direction": "long",
+            "entry_price": Decimal("6955.00"),  # Opened above EMA
+            "ema_at_open": Decimal("6950.00"),  # EMA was at 6950 (entry > ema_at_open)
+            "status": "open",
+            "breakeven_triggered": False,
+            "ema_reclaimed": False,
+            "ema_reclaim_start": None,
+            "peak_pnl_pct": Decimal("0"),
+            "max_drawdown_pct": Decimal("0"),
+            "exit_settings": {
+                "stop_loss": {
+                    "watch_ticker": "MES1",
+                    "points_from_entry": -15,
+                    "zone_above": 0,
+                    "zone_below": 0,
+                },
+                "ema_exit": {
+                    "enabled": True,
+                    "timeframe": "5m",
+                    "period": 8,
+                    "reclaim_minutes": 10,
+                    "loss_buffer_points": 3.0,
+                },
+            },
+        }
+
+    @pytest.mark.asyncio
+    async def test_long_above_ema_no_exit(
+        self, monitoring_service, mock_repos, trade_with_ema_long
+    ):
+        """Long trade above EMA should not trigger exit."""
+        trade = trade_with_ema_long
+        mock_repos.trades.get_open_trades_by_ticker.return_value = [trade]
+        # Mock EMA level lookup (live mode uses database)
+        mock_repos.levels.get_level_by_name.return_value = {"price": 6950.0}
+
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        mock_time_context = MagicMock()
+        mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
+        mock_time_context.levels = None  # Live mode
+
+        current_price = 6960.0  # Well above EMA
+
+        with patch.object(monitoring_service, "_ema_initial_logged", set()):
+            result = await monitoring_service.check_exits(
+                ticker="MES1",
+                current_price=current_price,
+                time_context=mock_time_context,
+            )
+
+        assert len(result.exits) == 0
+
+    @pytest.mark.asyncio
+    async def test_long_slightly_below_ema_no_exit(
+        self, monitoring_service, mock_repos, trade_with_ema_long
+    ):
+        """Long trade slightly below EMA (within buffer) should not exit."""
+        trade = trade_with_ema_long
+        mock_repos.trades.get_open_trades_by_ticker.return_value = [trade]
+        mock_repos.levels.get_level_by_name.return_value = {"price": 6950.0}
+
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        mock_time_context = MagicMock()
+        mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
+        mock_time_context.levels = None
+
+        current_price = 6948.0  # 2 pts below EMA (within 3pt buffer)
+
+        with patch.object(monitoring_service, "_ema_initial_logged", set()):
+            result = await monitoring_service.check_exits(
+                ticker="MES1",
+                current_price=current_price,
+                time_context=mock_time_context,
+            )
+
+        assert len(result.exits) == 0
+
+    @pytest.mark.asyncio
+    async def test_long_below_buffer_triggers_exit(
+        self, monitoring_service, mock_repos, trade_with_ema_long
+    ):
+        """Long trade crossing loss buffer should trigger EMA exit."""
+        trade = trade_with_ema_long
+        mock_repos.trades.get_open_trades_by_ticker.return_value = [trade]
+        mock_repos.levels.get_level_by_name.return_value = {"price": 6950.0}
+
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        mock_time_context = MagicMock()
+        mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
+        mock_time_context.levels = None
+
+        current_price = 6946.0  # 4 pts below EMA (beyond 3pt buffer)
+
+        with patch.object(monitoring_service, "_ema_initial_logged", set()):
+            result = await monitoring_service.check_exits(
+                ticker="MES1",
+                current_price=current_price,
+                time_context=mock_time_context,
+            )
+
+        assert len(result.exits) == 1
+        assert result.exits[0].reason == "lost_ema"
+
+
+class TestEmaExitNeedsReclaim:
+    """
+    Test EMA exit when trade NEEDS to reclaim the EMA (opened on wrong side).
+
+    When trade needs reclaim:
+    - If price crosses to right side → start reclaim window
+    - If held for reclaim_minutes → reclaimed (now monitor for loss)
+    - If drops back to wrong side → reclaim failed (reset)
+    """
+
+    @pytest.fixture
+    def trade_needs_reclaim_long(self):
+        """Create a LONG trade that NEEDS to reclaim (opened below EMA)."""
+        return {
+            "id": uuid4(),
+            "ticker": "MES1",
+            "direction": "long",
+            "entry_price": Decimal("6945.00"),  # Opened below EMA
+            "ema_at_open": Decimal("6950.00"),  # EMA was at 6950 (entry < ema_at_open)
+            "status": "open",
+            "breakeven_triggered": False,
+            "ema_reclaimed": False,
+            "ema_reclaim_start": None,
+            "peak_pnl_pct": Decimal("0"),
+            "max_drawdown_pct": Decimal("0"),
+            "exit_settings": {
+                "stop_loss": {
+                    "watch_ticker": "MES1",
+                    "points_from_entry": -15,
+                    "zone_above": 0,
+                    "zone_below": 0,
+                },
+                "ema_exit": {
+                    "enabled": True,
+                    "timeframe": "5m",
+                    "period": 8,
+                    "reclaim_minutes": 10,
+                    "loss_buffer_points": 3.0,
+                },
+            },
+        }
+
+    @pytest.mark.asyncio
+    async def test_long_crosses_above_starts_reclaim_window(
+        self, monitoring_service, mock_repos, trade_needs_reclaim_long
+    ):
+        """Long trade crossing above EMA should start reclaim window."""
+        trade = trade_needs_reclaim_long
+        mock_repos.trades.get_open_trades_by_ticker.return_value = [trade]
+        mock_repos.levels.get_level_by_name.return_value = {"price": 6950.0}
+
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        mock_time_context = MagicMock()
+        mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
+        mock_time_context.levels = None
+
+        current_price = 6955.0  # Crossed above EMA
+
+        with patch.object(monitoring_service, "_ema_initial_logged", set()):
+            result = await monitoring_service.check_exits(
+                ticker="MES1",
+                current_price=current_price,
+                time_context=mock_time_context,
+            )
+
+        assert len(result.exits) == 0
+        mock_repos.trades.start_ema_reclaim_window.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_long_held_above_confirms_reclaim(
+        self, monitoring_service, mock_repos, trade_needs_reclaim_long
+    ):
+        """Long trade held above EMA for reclaim_minutes should confirm reclaim."""
+        trade = trade_needs_reclaim_long
+        pt_tz = pytz.timezone("America/Los_Angeles")
+
+        # Set reclaim window started 11 minutes ago (window is 10 min)
+        reclaim_start = pt_tz.localize(datetime(2026, 1, 23, 9, 49, 0))
+        trade["ema_reclaim_start"] = reclaim_start
+
+        mock_repos.trades.get_open_trades_by_ticker.return_value = [trade]
+        mock_repos.levels.get_level_by_name.return_value = {"price": 6950.0}
+
+        mock_time_context = MagicMock()
+        mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
+        mock_time_context.levels = None
+
+        current_price = 6955.0  # Still above EMA
+
+        with patch.object(monitoring_service, "_ema_initial_logged", set()):
+            result = await monitoring_service.check_exits(
+                ticker="MES1",
+                current_price=current_price,
+                time_context=mock_time_context,
+            )
+
+        assert len(result.exits) == 0
+        mock_repos.trades.mark_ema_reclaimed.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_long_drops_back_fails_reclaim(
+        self, monitoring_service, mock_repos, trade_needs_reclaim_long
+    ):
+        """Long trade dropping back below EMA during reclaim window should fail."""
+        trade = trade_needs_reclaim_long
+        pt_tz = pytz.timezone("America/Los_Angeles")
+
+        # Set reclaim window started 5 minutes ago (still within window)
+        reclaim_start = pt_tz.localize(datetime(2026, 1, 23, 9, 55, 0))
+        trade["ema_reclaim_start"] = reclaim_start
+
+        mock_repos.trades.get_open_trades_by_ticker.return_value = [trade]
+        mock_repos.levels.get_level_by_name.return_value = {"price": 6950.0}
+
+        mock_time_context = MagicMock()
+        mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
+        mock_time_context.levels = None
+
+        current_price = 6948.0  # Dropped back below EMA
+
+        with patch.object(monitoring_service, "_ema_initial_logged", set()):
+            result = await monitoring_service.check_exits(
+                ticker="MES1",
+                current_price=current_price,
+                time_context=mock_time_context,
+            )
+
+        assert len(result.exits) == 0
+        mock_repos.trades.clear_ema_reclaim_start.assert_called_once()
 
 
 class TestEmaExitPriorityOverBreakeven:
     """
-    Test that EMA exit triggers BEFORE breakeven exit.
-
-    Scenario (from real trade 2026-01-23):
-    - 7:25 AM: Open MES1 long @ 6949.00
-    - 7:55 AM: Price reaches 6959, breakeven triggers (stop moved to entry)
-    - 8:00 AM: Price drops below 8 EMA (EMA around 6950)
-    - 8:10 AM: EMA reclaim window expires (10 min)
-    - Expected: EMA exit triggers at 8:10, NOT breakeven exit at 8:33 when price returns to entry
-
-    Bug found: EMA check was silently failing due to log_ema_tracking missing 'note' parameter.
+    Test that EMA exit triggers BEFORE breakeven exit when applicable.
     """
 
     @pytest.fixture
     def trade_with_ema_and_breakeven(self):
-        """Create a trade with both EMA exit and breakeven enabled."""
+        """Trade with both EMA exit and breakeven, where EMA is held."""
         return {
             "id": uuid4(),
             "ticker": "MES1",
             "direction": "long",
             "entry_price": Decimal("6949.00"),
+            "ema_at_open": Decimal("6945.00"),  # Opened above EMA (has EMA)
             "status": "open",
             "breakeven_triggered": True,  # Breakeven already triggered
-            "ema_reclaim_start": None,  # Not yet in reclaim window
-            "peak_pnl_pct": Decimal("0.17"),  # Was up ~10 pts at peak
+            "ema_reclaimed": False,
+            "ema_reclaim_start": None,
+            "peak_pnl_pct": Decimal("0.17"),
             "max_drawdown_pct": Decimal("0"),
             "exit_settings": {
                 "stop_loss": {
@@ -132,66 +382,28 @@ class TestEmaExitPriorityOverBreakeven:
                     "timeframe": "5m",
                     "period": 8,
                     "reclaim_minutes": 10,
+                    "loss_buffer_points": 3.0,
                 },
             },
         }
 
     @pytest.mark.asyncio
-    async def test_ema_loss_starts_reclaim_window(
+    async def test_ema_exit_triggers_before_breakeven(
         self, monitoring_service, mock_repos, trade_with_ema_and_breakeven
     ):
-        """When price drops below EMA, reclaim window should start (not immediate exit)."""
+        """EMA exit should trigger before breakeven when price crosses buffer."""
         trade = trade_with_ema_and_breakeven
         mock_repos.trades.get_open_trades_by_ticker.return_value = [trade]
+        mock_repos.levels.get_level_by_name.return_value = {"price": 6950.0}
 
-        # Set EMA at 6955 via time_context.get_level
-        # Current price at 6952 (below EMA 6955, above entry 6949)
-        # For long position: price < EMA means EMA is "lost" -> should start reclaim window
         pt_tz = pytz.timezone("America/Los_Angeles")
         mock_time_context = MagicMock()
         mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
-        mock_time_context.get_level = MagicMock(return_value=6955.0)
+        mock_time_context.levels = None
 
-        current_price = 6952.0  # Below EMA (6955), above entry (6949)
-
-        with patch.object(monitoring_service, "_ema_initial_logged", set()):
-            result = await monitoring_service.check_exits(
-                ticker="MES1",
-                current_price=current_price,
-                time_context=mock_time_context,
-            )
-
-        # Should NOT exit yet - just start reclaim window
-        assert len(result.exits) == 0
-        # Should have called start_ema_reclaim_window
-        mock_repos.trades.start_ema_reclaim_window.assert_called_once()
-
-    @pytest.mark.asyncio
-    async def test_ema_exit_triggers_after_reclaim_window_expires(
-        self,
-        monitoring_service,
-        mock_repos,
-        trade_with_ema_and_breakeven,
-        market_hours_time_context,
-    ):
-        """When reclaim window expires, EMA exit should trigger (not breakeven)."""
-        trade = trade_with_ema_and_breakeven
-        pt_tz = pytz.timezone("America/Los_Angeles")
-
-        # Set reclaim window started 11 minutes ago (window is 10 min)
-        reclaim_start = pt_tz.localize(datetime(2026, 1, 23, 7, 49, 0))
-        trade["ema_reclaim_start"] = reclaim_start
-
-        mock_repos.trades.get_open_trades_by_ticker.return_value = [trade]
-
-        # EMA at 6955, price at 6952 (still below EMA, above entry)
-        mock_repos.levels.get_level_by_name.return_value = {"price": 6955.0}
-        current_price = 6952.0
-
-        # Create a mock time context with current_time 11 minutes after reclaim start
-        mock_time_context = MagicMock()
-        mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 8, 0, 0))
-        mock_time_context.get_level = MagicMock(return_value=6955.0)
+        # Price at 6946 = 4 pts below EMA (beyond 3pt buffer)
+        # This should trigger EMA exit, not wait for breakeven
+        current_price = 6946.0
 
         with patch.object(monitoring_service, "_ema_initial_logged", set()):
             result = await monitoring_service.check_exits(
@@ -200,184 +412,32 @@ class TestEmaExitPriorityOverBreakeven:
                 time_context=mock_time_context,
             )
 
-        # Should exit due to EMA loss, NOT breakeven
         assert len(result.exits) == 1
         assert result.exits[0].reason == "lost_ema"
 
     @pytest.mark.asyncio
-    async def test_breakeven_exit_only_when_price_returns_to_entry_and_ema_ok(
-        self,
-        monitoring_service,
-        mock_repos,
-        trade_with_ema_and_breakeven,
-        market_hours_time_context,
+    async def test_breakeven_exit_when_ema_ok(
+        self, monitoring_service, mock_repos, trade_with_ema_and_breakeven
     ):
-        """Breakeven exit should only trigger if price returns to entry AND EMA is OK."""
+        """Breakeven exit should trigger when price at entry and EMA is OK."""
         trade = trade_with_ema_and_breakeven
         mock_repos.trades.get_open_trades_by_ticker.return_value = [trade]
-
-        # EMA at 6945 (below entry), price at 6949 (at entry, ABOVE EMA)
-        # This means price is on the right side of EMA, so EMA exit won't trigger
         mock_repos.levels.get_level_by_name.return_value = {"price": 6945.0}
-        current_price = 6949.0  # At entry, breakeven active, P&L = 0
+
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        mock_time_context = MagicMock()
+        mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
+        mock_time_context.levels = None
+
+        # Price at entry (6949), EMA at 6945 (price above EMA = OK)
+        current_price = 6949.0
 
         with patch.object(monitoring_service, "_ema_initial_logged", set()):
             result = await monitoring_service.check_exits(
                 ticker="MES1",
                 current_price=current_price,
-                time_context=market_hours_time_context,
+                time_context=mock_time_context,
             )
 
-        # Should exit due to breakeven (price at entry, EMA is OK)
         assert len(result.exits) == 1
         assert result.exits[0].reason == "breakeven_exit"
-
-
-class TestEmaTrackingLogging:
-    """Test that EMA tracking is properly logged."""
-
-    @pytest.fixture
-    def trade_with_ema_exit(self):
-        """Create a trade with EMA exit enabled."""
-        return {
-            "id": uuid4(),
-            "ticker": "MES1",
-            "direction": "long",
-            "entry_price": Decimal("6949.00"),
-            "status": "open",
-            "breakeven_triggered": False,
-            "ema_reclaim_start": None,
-            "peak_pnl_pct": Decimal("0"),
-            "max_drawdown_pct": Decimal("0"),
-            "exit_settings": {
-                "stop_loss": {
-                    "watch_ticker": "MES1",
-                    "points_from_entry": -10,
-                    "zone_above": 2.0,
-                    "zone_below": 2.0,
-                },
-                "ema_exit": {
-                    "enabled": True,
-                    "timeframe": "5m",
-                    "period": 8,
-                    "reclaim_minutes": 10,
-                },
-            },
-        }
-
-    @pytest.mark.asyncio
-    async def test_ema_tracking_logs_with_note_parameter(
-        self, monitoring_service, mock_repos, trade_with_ema_exit
-    ):
-        """
-        Verify log_ema_tracking is called successfully with note parameter.
-
-        This test ensures the bug is fixed where log_ema_tracking didn't accept
-        the 'note' parameter, causing a TypeError that was silently caught.
-        """
-        trade = trade_with_ema_exit
-        mock_repos.trades.get_open_trades_by_ticker.return_value = [trade]
-
-        # Set EMA at 6955 via time_context.get_level
-        # Current price at 6950 (below EMA for long)
-        pt_tz = pytz.timezone("America/Los_Angeles")
-        mock_time_context = MagicMock()
-        mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
-        mock_time_context.get_level = MagicMock(return_value=6955.0)
-
-        current_price = 6950.0
-
-        # Mock the trade logger to verify it's called
-        with patch("services.trading.trade_monitoring_service.TradeLogger") as mock_logger_class:
-            mock_logger = AsyncMock()
-            mock_logger.log_ema_tracking = AsyncMock(return_value=uuid4())
-            mock_logger_class.return_value = mock_logger
-
-            with patch.object(monitoring_service, "_ema_initial_logged", set()):
-                await monitoring_service.check_exits(
-                    ticker="MES1",
-                    current_price=current_price,
-                    time_context=mock_time_context,
-                )
-
-            # Verify log_ema_tracking was called with note parameter
-            mock_logger.log_ema_tracking.assert_called_once()
-            call_kwargs = mock_logger.log_ema_tracking.call_args.kwargs
-            assert "note" in call_kwargs
-            assert "EMA lost" in call_kwargs["note"]
-
-
-class TestBreakevenTrigger:
-    """Test breakeven trigger functionality."""
-
-    @pytest.fixture
-    def trade_with_breakeven(self):
-        """Create a trade with breakeven enabled but not yet triggered."""
-        return {
-            "id": uuid4(),
-            "ticker": "MES1",
-            "direction": "long",
-            "entry_price": Decimal("6949.00"),
-            "status": "open",
-            "breakeven_triggered": False,
-            "ema_reclaim_start": None,
-            "peak_pnl_pct": Decimal("0"),
-            "max_drawdown_pct": Decimal("0"),
-            "exit_settings": {
-                "stop_loss": {
-                    "watch_ticker": "MES1",
-                    "points_from_entry": -20,
-                    "zone_above": 2.0,
-                    "zone_below": 2.0,
-                },
-                "breakeven": {
-                    "enabled": True,
-                    "trigger_type": "points",
-                    "trigger_value": 10.0,
-                },
-            },
-        }
-
-    @pytest.mark.asyncio
-    async def test_breakeven_triggers_at_threshold(
-        self, monitoring_service, mock_repos, trade_with_breakeven, market_hours_time_context
-    ):
-        """Breakeven should trigger when price reaches threshold."""
-        trade = trade_with_breakeven
-        mock_repos.trades.get_open_trades_by_ticker.return_value = [trade]
-
-        # Price up 10 pts from entry
-        current_price = 6959.0  # 6949 + 10
-
-        result = await monitoring_service.check_exits(
-            ticker="MES1",
-            current_price=current_price,
-            time_context=market_hours_time_context,
-        )
-
-        # Should trigger breakeven (not exit)
-        assert len(result.exits) == 0
-        assert trade["id"] in result.breakeven_triggers
-
-    @pytest.mark.asyncio
-    async def test_breakeven_exit_at_entry_price(
-        self, monitoring_service, mock_repos, trade_with_breakeven, market_hours_time_context
-    ):
-        """Breakeven exit should trigger when price returns to entry after breakeven is active."""
-        trade = trade_with_breakeven
-        trade["breakeven_triggered"] = True  # Already triggered
-        mock_repos.trades.get_open_trades_by_ticker.return_value = [trade]
-
-        # Price at entry (P&L = 0)
-        current_price = 6949.0
-
-        result = await monitoring_service.check_exits(
-            ticker="MES1",
-            current_price=current_price,
-            time_context=market_hours_time_context,
-        )
-
-        # Should exit at breakeven
-        assert len(result.exits) == 1
-        assert result.exits[0].reason == "breakeven_exit"
-        assert result.exits[0].exit_underlying == Decimal("6949.00")

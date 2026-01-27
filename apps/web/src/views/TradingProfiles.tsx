@@ -737,7 +737,7 @@ export function TradingProfiles() {
                   />
                   <span className="text-sm font-medium text-cyan-600 w-24">EMA Exit</span>
                   <span className="text-sm text-muted-foreground">
-                    Exit on loss of 5m 8 EMA
+                    Exit when price crosses 5m 8 EMA against position
                   </span>
                 </div>
               </div>

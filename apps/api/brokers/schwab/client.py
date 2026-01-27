@@ -172,8 +172,15 @@ class SchwabClient:
             return None
 
         except Exception as e:
-            log_error(f"Error fetching {symbol} price: {e}", exc_info=True)
-            return self._underlying_price_cache.get(symbol)  # Returns None if no cache
+            # Log error but let it propagate for proper handling by caller
+            log_error(f"Schwab price fetch failed for {symbol}: {e}")
+            # Try cache fallback before raising
+            cached = self._underlying_price_cache.get(symbol)
+            if cached:
+                log_warning(f"Using cached price for {symbol}: {cached}")
+                return cached
+            # No cache, re-raise so caller can report to ErrorService
+            raise
 
     def get_underlying_open_price(self, symbol: str) -> float:
         """

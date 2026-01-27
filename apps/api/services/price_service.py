@@ -114,7 +114,10 @@ class PriceService:
                         log_debug(f"No Schwab price available for {ticker}")
 
                 except Exception as e:
-                    log_error(f"Error polling price for {ticker}: {e}")
+                    error_msg = f"Schwab price fetch failed for {ticker}: {e}"
+                    log_error(error_msg)
+                    # Report to ErrorService for UI visibility
+                    await self._report_schwab_error(ticker, error_msg, e)
 
     async def _fetch_price_with_source(self, ticker: str) -> Tuple[Optional[float], str]:
         """
@@ -287,11 +290,8 @@ class PriceService:
         if not schwab_symbol:
             return None
 
-        try:
-            return schwab_client.get_underlying_price(schwab_symbol)
-        except Exception as e:
-            log_error(f"Schwab price fetch failed for {ticker}: {e}")
-            return None
+        # Let exceptions propagate to caller for proper async error handling
+        return schwab_client.get_underlying_price(schwab_symbol)
 
     async def _get_thetadata_price(self, ticker: str) -> Optional[float]:
         """
@@ -320,6 +320,31 @@ class PriceService:
             "NQ1": "/NQ",
         }
         return mappings.get(ticker)
+
+    async def _report_schwab_error(self, ticker: str, message: str, exception: Exception) -> None:
+        """Report Schwab API error to ErrorService."""
+        if not self.get_error_service:
+            return
+
+        try:
+            error_service = self.get_error_service()
+            if not error_service:
+                return
+
+            from services.error_service import ErrorSeverity
+
+            await error_service.report_error(
+                exception=exception,
+                context="schwab_price",
+                severity=ErrorSeverity.ERROR,
+                error_code="SCHWAB_PRICE_FETCH_FAILED",
+                details={
+                    "ticker": ticker,
+                    "schwab_symbol": self._get_schwab_symbol(ticker),
+                },
+            )
+        except Exception as report_err:
+            log_warning(f"Failed to report Schwab error to ErrorService: {report_err}")
 
     async def _get_db_historical_prices(
         self,

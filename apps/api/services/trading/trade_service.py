@@ -1462,6 +1462,20 @@ class TradeService:
         # Determine if this is a manual trade
         is_manual = trade_alert_qualification_id is None
 
+        # Get EMA at open if EMA exit is enabled
+        ema_at_open = None
+        ema_exit_settings = None
+        if exit_settings_resolved and exit_settings_resolved.get("ema_exit"):
+            ema_exit_settings = exit_settings_resolved["ema_exit"]
+            if ema_exit_settings.get("enabled", True):
+                timeframe = ema_exit_settings.get("timeframe", "5m")
+                period = ema_exit_settings.get("period", 8)
+                ema_at_open = await self._monitoring._get_ema_level(
+                    ticker, timeframe, period, time_context
+                )
+                if ema_at_open is not None:
+                    log_debug(f"EMA at open: {ticker} {timeframe}{period}EMA = ${ema_at_open:.2f}")
+
         # Build trade data dict
         trade_data = {
             "ticker": ticker,
@@ -1478,6 +1492,7 @@ class TradeService:
             "exit_settings": exit_settings_json,
             "opened_at": simulation_timestamp,
             "backtest_run_id": backtest_run_id,
+            "ema_at_open": ema_at_open,
         }
 
         # Create trade via repository
@@ -1530,6 +1545,20 @@ class TradeService:
             target_price=target_price,
             context_time=context_time,
         )
+
+        # Log initial EMA state if EMA exit is enabled
+        if ema_at_open is not None and ema_exit_settings:
+            timeframe = ema_exit_settings.get("timeframe", "5m")
+            period = ema_exit_settings.get("period", 8)
+            await logger.log_ema_initial_state(
+                trade_id=trade["id"],
+                timeframe=timeframe,
+                period=period,
+                ema_price=ema_at_open,
+                entry_price=float(entry_price),
+                direction=direction,
+                context_time=context_time,
+            )
 
         # Publish TradeOpenedEvent (subscribers handle WebSocket broadcast, TTS, positions snapshot)
         # Skip during backtesting to avoid noise

@@ -54,17 +54,20 @@ def format_trade_close_for_tts(trade: dict) -> str:
         "price_target": "price target hit",
         "price_stop": "price stop loss",
         "price_breakeven": "price break even stop",
-        # EMA exit reasons (dynamically generated as lost_5m{period}ema)
-        "lost_5m8ema": "lost the 5 minute 8 E M A",
-        "lost_5m21ema": "lost the 5 minute 21 E M A",
-        "lost_ema": "lost the E M A",
     }
     reason_text = reason_map.get(trade["exit_reason"], trade["exit_reason"])
 
-    # Fallback for any EMA exit reason not in map (e.g., lost_5m13ema)
-    if reason_text == trade["exit_reason"] and trade["exit_reason"].startswith("lost_"):
+    # Handle EMA exit reasons with direction-aware messaging
+    # "lost_ema" is the exit reason code, but the message should reflect
+    # what actually happened: longs lose EMA when price drops below,
+    # shorts lose when price rises above
+    if trade["exit_reason"] == "lost_ema" or trade["exit_reason"].startswith("lost_"):
         if "ema" in trade["exit_reason"].lower():
-            reason_text = "lost the 5 minute E M A"
+            is_long = trade.get("direction") in ("long", "bullish")
+            if is_long:
+                reason_text = "price closed below the 5 minute 8 E M A"
+            else:
+                reason_text = "price closed above the 5 minute 8 E M A"
 
     ticker = trade.get("ticker", "futures")
     direction = trade.get("direction", "")

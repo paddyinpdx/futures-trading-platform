@@ -180,6 +180,102 @@ class TradeLogger:
             msg = f"{msg} - {note}"
         return await self.log(trade_id, msg, context_time)
 
+    async def log_ema_initial_state(
+        self,
+        trade_id: UUID,
+        timeframe: str,
+        period: int,
+        ema_price: float,
+        entry_price: float,
+        direction: str,
+        context_time: datetime,
+    ) -> Optional[UUID]:
+        """Log the initial EMA state at trade open (whether trade has or needs to reclaim EMA)."""
+        is_long = direction in ("long", "bullish")
+
+        # Determine if opened on right side (has EMA) or wrong side (needs reclaim)
+        if is_long:
+            on_right_side = entry_price >= ema_price
+            side_label = "above" if entry_price > ema_price else "at"
+        else:
+            on_right_side = entry_price <= ema_price
+            side_label = "below" if entry_price < ema_price else "at"
+
+        delta = abs(entry_price - ema_price)
+        status = "HAS EMA" if on_right_side else "NEEDS RECLAIM"
+
+        msg = (
+            f"EMA INITIAL STATE: {timeframe} {period}EMA @ ${ema_price:.2f}, "
+            f"entry ${entry_price:.2f} ({side_label}, {delta:.1f}pts) - {status}"
+        )
+        return await self.log(trade_id, msg, context_time)
+
+    async def log_ema_reclaim_started(
+        self,
+        trade_id: UUID,
+        ema_price: float,
+        current_price: float,
+        direction: str,
+        context_time: datetime,
+    ) -> Optional[UUID]:
+        """Log when price crosses to right side and reclaim window starts."""
+        is_long = direction in ("long", "bullish")
+        side = "above" if is_long else "below"
+        return await self.log(
+            trade_id,
+            f"EMA RECLAIM STARTED: price ${current_price:.2f} crossed {side} EMA ${ema_price:.2f}",
+            context_time,
+        )
+
+    async def log_ema_reclaimed(
+        self,
+        trade_id: UUID,
+        elapsed_minutes: float,
+        reclaim_minutes: int,
+        context_time: datetime,
+    ) -> Optional[UUID]:
+        """Log when EMA is successfully reclaimed after holding right side."""
+        return await self.log(
+            trade_id,
+            f"EMA RECLAIMED: held right side for {elapsed_minutes:.1f} min (required: {reclaim_minutes} min)",
+            context_time,
+        )
+
+    async def log_ema_reclaim_failed(
+        self,
+        trade_id: UUID,
+        ema_price: float,
+        current_price: float,
+        direction: str,
+        context_time: datetime,
+    ) -> Optional[UUID]:
+        """Log when reclaim attempt failed (crossed back to wrong side)."""
+        is_long = direction in ("long", "bullish")
+        side = "below" if is_long else "above"
+        return await self.log(
+            trade_id,
+            f"EMA RECLAIM FAILED: price ${current_price:.2f} crossed back {side} EMA ${ema_price:.2f}",
+            context_time,
+        )
+
+    async def log_ema_lost(
+        self,
+        trade_id: UUID,
+        ema_price: float,
+        current_price: float,
+        loss_buffer: float,
+        direction: str,
+        context_time: datetime,
+    ) -> Optional[UUID]:
+        """Log when EMA is lost (price crosses buffer past EMA)."""
+        is_long = direction in ("long", "bullish")
+        loss_threshold = ema_price - loss_buffer if is_long else ema_price + loss_buffer
+        return await self.log(
+            trade_id,
+            f"EMA LOST: price ${current_price:.2f} crossed {loss_buffer:.1f}pts past EMA ${ema_price:.2f} (threshold: ${loss_threshold:.2f})",
+            context_time,
+        )
+
     async def log_trailing_activated(
         self,
         trade_id: UUID,

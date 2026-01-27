@@ -472,13 +472,22 @@ class TradeMonitoringService:
                                     time_context,
                                 )
 
-                                # Use reclaim-aware EMA exit check
+                                # Get trade's EMA state
+                                ema_at_open = trade.get("ema_at_open")
+                                if ema_at_open is not None:
+                                    ema_at_open = float(ema_at_open)
+                                ema_reclaimed = trade.get("ema_reclaimed", False)
                                 ema_reclaim_start = trade.get("ema_reclaim_start")
+
+                                # Check EMA exit state
                                 ema_result = check_ema_exit(
                                     settings=ema_settings,
                                     direction=direction,
                                     current_price=current_price,
                                     ema_price=ema_level,
+                                    entry_price=entry_price,
+                                    ema_at_open=ema_at_open,
+                                    ema_reclaimed=ema_reclaimed,
                                     ema_reclaim_start=ema_reclaim_start,
                                     current_time=context_time,
                                 )
@@ -490,71 +499,47 @@ class TradeMonitoringService:
                                     ema_name = f"{ema_settings.timeframe} {ema_settings.period} EMA"
                                     if ema_level:
                                         is_long = direction in ("long", "bullish")
-                                        side = (
-                                            "above"
-                                            if (is_long and not ema_result.price_below_ema)
-                                            or (not is_long and ema_result.price_below_ema)
-                                            else "below"
-                                        )
-                                        log_info(
-                                            f"EMA tracking started: trade {trade_uuid} price {current_price:.2f} "
-                                            f"{side} {ticker} {ema_name} ({ema_level:.2f})"
-                                        )
+                                        # Determine initial state from ema_at_open
+                                        # ema_at_open is now the actual EMA price at trade entry
+                                        if ema_at_open is not None:
+                                            # Compare entry price with EMA at open to determine state
+                                            if is_long:
+                                                has_ema = entry_price >= ema_at_open
+                                            else:
+                                                has_ema = entry_price <= ema_at_open
+                                            state = "has EMA" if has_ema else "needs reclaim"
+                                            delta = entry_price - ema_at_open
+                                            log_info(
+                                                f"EMA tracking: trade {trade_uuid} entry ${entry_price:.2f} "
+                                                f"vs {ema_name} ${ema_at_open:.2f} ({delta:+.2f} pts) - {state}"
+                                            )
+                                        else:
+                                            side = (
+                                                "above" if ema_result.price_vs_ema > 0 else "below"
+                                            )
+                                            log_info(
+                                                f"EMA tracking: trade {trade_uuid} price {current_price:.2f} "
+                                                f"{side} {ticker} {ema_name} ({ema_level:.2f}) - no ema_at_open"
+                                            )
                                     else:
                                         log_info(
-                                            f"EMA tracking started: trade {trade_uuid} - no {ticker} {ema_name} level available"
+                                            f"EMA tracking: trade {trade_uuid} - no {ticker} {ema_name} level"
                                         )
 
-                                # Handle EMA reclaim state transitions
-                                if ema_result.reclaimed:
-                                    # Price reclaimed EMA - mark it and continue monitoring
+                                # Handle EMA state transitions
+                                if ema_result.should_exit:
+                                    # LOST EMA - exit the trade
+                                    loss_buffer = getattr(ema_settings, "loss_buffer_points", 3.0)
                                     log_info(
-                                        f"EMA reclaimed: trade {trade['id']} price {current_price} "
-                                        f"back above EMA {ema_level}"
+                                        f"EMA LOST: trade {trade['id']} price {current_price:.2f} "
+                                        f"crossed {loss_buffer} pts past EMA {ema_level:.2f}"
                                     )
-                                    await self.repos.trades.mark_ema_reclaimed(trade["id"])
-                                    await trade_logger.log_ema_tracking(
+                                    await trade_logger.log_ema_lost(
                                         trade_id=trade["id"],
-                                        timeframe=ema_settings.timeframe,
-                                        period=ema_settings.period,
                                         ema_price=ema_level,
                                         current_price=current_price,
+                                        loss_buffer=loss_buffer,
                                         direction=direction,
-                                        context_time=context_time,
-                                        note="EMA reclaimed - trade continues",
-                                    )
-
-                                elif ema_result.price_below_ema and not ema_result.should_exit:
-                                    # Price lost EMA but in reclaim window - start timer if needed
-                                    if ema_reclaim_start is None:
-                                        log_info(
-                                            f"EMA loss detected: trade {trade['id']} starting "
-                                            f"{ema_settings.reclaim_minutes}min reclaim window"
-                                        )
-                                        await self.repos.trades.start_ema_reclaim_window(
-                                            trade["id"], context_time
-                                        )
-                                        await trade_logger.log_ema_tracking(
-                                            trade_id=trade["id"],
-                                            timeframe=ema_settings.timeframe,
-                                            period=ema_settings.period,
-                                            ema_price=ema_level,
-                                            current_price=current_price,
-                                            direction=direction,
-                                            context_time=context_time,
-                                            note=f"EMA lost - {ema_settings.reclaim_minutes}min to reclaim",
-                                        )
-
-                                elif ema_result.should_exit:
-                                    # Reclaim window expired - exit the trade
-                                    log_info(
-                                        f"EMA exit triggered: trade {trade['id']} price {current_price} "
-                                        f"failed to reclaim EMA {ema_level}"
-                                    )
-                                    await trade_logger.log_exit_triggered(
-                                        trade_id=trade["id"],
-                                        reason=f"lost_ema (price {current_price:.2f} vs EMA {ema_level:.2f}, reclaim expired)",
-                                        exit_price=current_price,
                                         context_time=context_time,
                                     )
                                     result.exits.append(
@@ -566,6 +551,58 @@ class TradeMonitoringService:
                                         )
                                     )
                                     continue
+
+                                elif ema_result.start_reclaim_window:
+                                    # Price crossed to right side - start reclaim timer
+                                    log_info(
+                                        f"EMA reclaim started: trade {trade['id']} price {current_price:.2f} "
+                                        f"crossed to right side of EMA {ema_level:.2f}"
+                                    )
+                                    await self.repos.trades.start_ema_reclaim_window(
+                                        trade["id"], context_time
+                                    )
+                                    await trade_logger.log_ema_reclaim_started(
+                                        trade_id=trade["id"],
+                                        ema_price=ema_level,
+                                        current_price=current_price,
+                                        direction=direction,
+                                        context_time=context_time,
+                                    )
+
+                                elif ema_result.reclaim_confirmed:
+                                    # Successfully held right side for reclaim_minutes
+                                    elapsed = 0.0
+                                    if ema_reclaim_start:
+                                        elapsed = (
+                                            context_time - ema_reclaim_start
+                                        ).total_seconds() / 60.0
+                                    log_info(
+                                        f"EMA RECLAIMED: trade {trade['id']} held right side "
+                                        f"for {elapsed:.1f}min (required: {ema_settings.reclaim_minutes}min)"
+                                    )
+                                    await self.repos.trades.mark_ema_reclaimed(trade["id"])
+                                    await trade_logger.log_ema_reclaimed(
+                                        trade_id=trade["id"],
+                                        elapsed_minutes=elapsed,
+                                        reclaim_minutes=ema_settings.reclaim_minutes,
+                                        context_time=context_time,
+                                    )
+
+                                elif ema_result.reclaim_failed:
+                                    # Crossed back to wrong side during reclaim window
+                                    log_info(
+                                        f"EMA reclaim failed: trade {trade['id']} price {current_price:.2f} "
+                                        f"crossed back to wrong side"
+                                    )
+                                    await self.repos.trades.clear_ema_reclaim_start(trade["id"])
+                                    await trade_logger.log_ema_reclaim_failed(
+                                        trade_id=trade["id"],
+                                        ema_price=ema_level,
+                                        current_price=current_price,
+                                        direction=direction,
+                                        context_time=context_time,
+                                    )
+
                         except Exception:
                             # Error already reported by critical_section
                             # PROTECTIVE EXIT: EMA is critical protection - exit if check fails
@@ -658,8 +695,9 @@ class TradeMonitoringService:
         level_name = f"{timeframe}{period}EMA"
         fallback_ticker = "SPX"
 
-        # Use time context for backtesting
-        if time_context:
+        # Use time context for backtesting (only if it has levels pre-loaded)
+        # A TimeContext with levels means backtesting; without levels means live trading
+        if time_context and time_context.levels:
             ema_level = time_context.get_level(ticker, level_name)
             if ema_level is not None:
                 log_debug(f"EMA check using {ticker} {level_name}: {ema_level}")

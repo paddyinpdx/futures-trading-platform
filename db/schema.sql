@@ -2,15 +2,14 @@
 -- PostgreSQL database dump
 --
 
-\restrict agZGp6cjTtYWebIP0o2HoJYIju1TicFbo28abBeTVdHQLwfLmc7YwTAA2Er4DbI
+\restrict 8LBDas8jlJpQ5AXT0PCCPyKzN6XFOd8W22kZmFdeJyGKzkkJyOFSm4HcEgPvm0I
 
 -- Dumped from database version 16.11
--- Dumped by pg_dump version 17.6 (Homebrew)
+-- Dumped by pg_dump version 16.11
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
 SET idle_in_transaction_session_timeout = 0;
-SET transaction_timeout = 0;
 SET client_encoding = 'UTF8';
 SET standard_conforming_strings = on;
 SELECT pg_catalog.set_config('search_path', '', false);
@@ -571,6 +570,7 @@ CREATE TABLE public.trades (
     approval_required boolean DEFAULT false NOT NULL,
     quantity integer DEFAULT 1 NOT NULL,
     exit_settings jsonb,
+    ema_at_open numeric(10,2),
     CONSTRAINT check_direction CHECK (((direction)::text = ANY ((ARRAY['long'::character varying, 'short'::character varying])::text[]))),
     CONSTRAINT trades_status_check CHECK (((status)::text = ANY ((ARRAY['open'::character varying, 'closed'::character varying, 'pending'::character varying])::text[])))
 );
@@ -779,6 +779,13 @@ COMMENT ON COLUMN public.trades.quantity IS '[Setup] Number of contracts/shares 
 --
 
 COMMENT ON COLUMN public.trades.exit_settings IS 'Resolved exit configuration stored at trade entry. Contains stop_loss, take_profit, breakeven, trailing, and ema_exit settings.';
+
+
+--
+-- Name: COLUMN trades.ema_at_open; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.ema_at_open IS 'The 5m 8 EMA price at trade entry time';
 
 
 --
@@ -1374,5 +1381,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict agZGp6cjTtYWebIP0o2HoJYIju1TicFbo28abBeTVdHQLwfLmc7YwTAA2Er4DbI
+\unrestrict 8LBDas8jlJpQ5AXT0PCCPyKzN6XFOd8W22kZmFdeJyGKzkkJyOFSm4HcEgPvm0I
 

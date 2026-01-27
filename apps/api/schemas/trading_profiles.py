@@ -203,12 +203,27 @@ class TrailingSettings(BaseModel):
 
 
 class EMAExitSettings(BaseModel):
-    """EMA exit configuration - exit on loss of specified EMA."""
+    """EMA exit configuration - exit when price crosses EMA against position.
+
+    State machine:
+    1. Trade opens on RIGHT side of EMA → ema_held=true → monitor for LOSS
+    2. Trade opens on WRONG side of EMA → ema_held=false → monitor for RECLAIM
+    3. RECLAIM: price crosses to right side → start timer → if held for reclaim_minutes → reclaimed
+    4. LOSS: if ema_held and price crosses loss_buffer_points past EMA → exit
+
+    For longs: right side = above EMA, wrong side = below EMA
+    For shorts: right side = below EMA, wrong side = above EMA
+    """
 
     enabled: bool = Field(True, description="Whether EMA exit is enabled")
     timeframe: str = Field("5m", description="EMA timeframe (e.g., '5m', '1h')")
     period: int = Field(8, description="EMA period (e.g., 8, 21)")
-    reclaim_minutes: int = Field(10, description="Minutes price must hold above EMA")
+    reclaim_minutes: int = Field(
+        10, description="Minutes price must hold on right side to confirm reclaim"
+    )
+    loss_buffer_points: float = Field(
+        3.0, description="Points past EMA before triggering loss exit (wiggle room)"
+    )
 
 
 class EODRiskCloseSettings(BaseModel):
@@ -367,7 +382,7 @@ class ExitSettings(BaseModel):
 
     # EMA-based exit
     ema_exit: Optional[EMAExitSettings] = Field(
-        None, description="Exit on loss of specified EMA level"
+        None, description="Exit when price crosses EMA against position direction"
     )
 
 
