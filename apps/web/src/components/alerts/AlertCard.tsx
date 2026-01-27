@@ -81,6 +81,18 @@ export function AlertCard({ alert }: AlertCardProps) {
       }
     }
 
+    // Opening Range Breakout
+    if (msg.includes('orb|')) {
+      const orbColor = isBullish
+        ? 'bg-green-500/20 text-green-700 dark:text-green-400 border-green-500/30'
+        : 'bg-red-500/20 text-red-700 dark:text-red-400 border-red-500/30'
+      return {
+        badge: { icon: '🎆', label: 'ORB', color: orbColor },
+        borderColor: isBullish ? 'border-l-green-500' : 'border-l-red-500',
+        bgColor: isBullish ? 'bg-green-500/5' : 'bg-red-500/5'
+      }
+    }
+
     // VWAP proximity
     if (msg.includes('vwap')) {
       return {

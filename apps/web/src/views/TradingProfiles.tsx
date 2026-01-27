@@ -453,7 +453,7 @@ export function TradingProfiles() {
 
                   {/* Reversals */}
                   <div className="flex items-center gap-3 ml-4">
-                    <label className="flex items-center gap-2 text-sm w-52">
+                    <label className="flex items-center gap-2 text-sm w-64">
                       <input
                         type="checkbox"
                         checked={getAlertTypeEnabled('reversals', true)}
@@ -475,7 +475,7 @@ export function TradingProfiles() {
 
                   {/* 5m 8 EMA Cross (death_cross + golden_cross) */}
                   <div className="flex items-center gap-3 ml-4">
-                    <label className="flex items-center gap-2 text-sm w-52">
+                    <label className="flex items-center gap-2 text-sm w-64">
                       <input
                         type="checkbox"
                         checked={getAlertTypeEnabled('death_cross', true) && getAlertTypeEnabled('golden_cross', true)}
@@ -495,28 +495,26 @@ export function TradingProfiles() {
                     </select>
                   </div>
 
-                  {/* ORB (not implemented yet) */}
+                  {/* ORB */}
                   <div className="flex items-center gap-3 ml-4">
-                    <label className="flex items-center gap-2 text-sm w-52">
+                    <label className="flex items-center gap-2 text-sm w-64">
                       <input
                         type="checkbox"
                         checked={getAlertTypeEnabled('orb', false)}
                         onChange={(e) => updateAlertType('orb', e.target.checked, getAlertTypeTicker('orb'))}
                         className="h-3.5 w-3.5"
-                        disabled
                       />
-                      <span className="text-muted-foreground">Opening Range Breakout (ORB)</span>
+                      Opening Range Breakout (ORB)
                     </label>
                     <span className="text-sm text-muted-foreground">for</span>
                     <select
                       value={getAlertTypeTicker('orb')}
                       onChange={(e) => updateAlertType('orb', getAlertTypeEnabled('orb'), e.target.value)}
-                      disabled
+                      disabled={!getAlertTypeEnabled('orb', false)}
                       className="px-2 py-1 border rounded bg-background text-sm disabled:opacity-50"
                     >
                       {ALLOWED_TICKERS.map(t => <option key={t} value={t}>{t}</option>)}
                     </select>
-                    <span className="text-xs text-muted-foreground italic">(coming soon)</span>
                   </div>
                 </div>
 
@@ -714,7 +712,7 @@ export function TradingProfiles() {
                 />
 
                 {/* Loss of 5m 8 EMA */}
-                <div className="flex items-center gap-3 py-2 border-t border-border/50 mt-2 pt-4">
+                <div className="flex items-center gap-3 py-2">
                   <input
                     type="checkbox"
                     checked={editedSettings.management.exit_settings?.ema_exit?.enabled ?? false}

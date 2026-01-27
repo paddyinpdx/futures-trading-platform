@@ -39,6 +39,7 @@ SOURCE_TO_TYPE: dict[str, DataType] = {
     "REV": "trade_alerts",
     "REVM": "trade_alerts",
     "MAC": "trade_alerts",
+    "ORB": "trade_alerts",
     # Levels
     "MA": "levels",
     "KDL": "levels",
@@ -248,6 +249,7 @@ def parse_row_by_type(row: dict, data_type: DataType) -> Optional[dict]:
             raw_direction = alert_parts[2]
 
             # MAC format: MAC|TICKER|DIRECTION|PATTERN|PRICE (5 parts)
+            # ORB format: ORB|TICKER|DIRECTION|RAW_SCORE|PRICE (5 parts, no pattern)
             # REV format: REV|TICKER|DIRECTION|PATTERN|RAW_SCORE|PRICE (6 parts)
             if source == "MAC":
                 if len(alert_parts) < 5:
@@ -258,6 +260,15 @@ def parse_row_by_type(row: dict, data_type: DataType) -> Optional[dict]:
                 except InvalidOperation as e:
                     raise ValueError(f"Invalid price: {e}")
                 raw_score = 75  # Default for MAC alerts
+            elif source == "ORB":
+                if len(alert_parts) < 5:
+                    raise ValueError(f"ORB alert needs at least 5 fields: {tv_alert_message}")
+                pattern = "ORB"  # ORB doesn't have a pattern field
+                try:
+                    raw_score = int(alert_parts[3])
+                    price = Decimal(alert_parts[4])
+                except (InvalidOperation, ValueError) as e:
+                    raise ValueError(f"Invalid number: {e}")
             else:
                 if len(alert_parts) < 6:
                     raise ValueError(f"REV alert needs at least 6 fields: {tv_alert_message}")

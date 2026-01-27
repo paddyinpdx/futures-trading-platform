@@ -142,6 +142,7 @@ def is_level_alert(message: str) -> bool:
         "REV",  # Reversal signals from indicator
         "REVM",  # Manual reversal signals from UI
         "MAC",  # MA Cross signals (golden/death crosses)
+        "ORB",  # Opening Range Breakout signals
     }
 
     # If from a trade alert source, route to trade handler
@@ -693,6 +694,20 @@ def parse_trade_alert(message: str) -> dict:
                 # MAC alerts have no raw_score - assigned default in handler
                 result["direction"] = parts[2].lower()
                 result["pattern_type"] = parts[3]
+                try:
+                    result["price"] = float(parts[4])
+                except (ValueError, TypeError):
+                    pass
+                return result  # Fully parsed, no need for fallback parsing
+
+            elif result["source"] == "ORB" and len(parts) >= 5:
+                # ORB format: ORB|TICKER|DIRECTION|RAW_SCORE|PRICE
+                result["direction"] = parts[2].lower()
+                result["pattern_type"] = "ORB"
+                try:
+                    result["raw_score"] = int(parts[3])
+                except (ValueError, TypeError):
+                    pass
                 try:
                     result["price"] = float(parts[4])
                 except (ValueError, TypeError):
