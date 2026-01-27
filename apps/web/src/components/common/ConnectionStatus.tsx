@@ -18,10 +18,10 @@ export function ConnectionStatus() {
         setSchwabConnected(false)
       }
 
-      // Check Webhook health
+      // Check Webhook health (via tunnel - webhook comes through Cloudflare tunnel)
       try {
-        const health = await api.getWebhookHealth()
-        setWebhookConnected(health.status === 'healthy')
+        const status = await api.getStatus()
+        setWebhookConnected(status.tunnel?.healthy === true)
       } catch {
         setWebhookConnected(false)
       }

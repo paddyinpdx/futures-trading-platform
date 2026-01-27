@@ -171,11 +171,12 @@ crossover_yval = (ema_5m_8 + ema_5m_21) / 2
 // --- Plot Crossover Circles ---
 // Qualified crosses: bright green/red circles at cross point
 // Filtered crosses: small faded circles
-plotshape(show_5m_mas and golden_cross ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.green, 0), size=size.normal, title="Golden Cross")
+plotshape(show_5m_mas and golden_cross ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.green, 40), size=size.normal, title="Golden Cross")
 plotshape(show_5m_mas and golden_cross_raw and not golden_cross ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.green, 70), size=size.tiny, title="Golden Cross (Filtered)")
-plotshape(show_5m_mas and death_cross ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.red, 0), size=size.normal, title="Death Cross")
+// plotshape(show_5m_mas and golden_cross ? crossover_yval - 4 : na, style=shape.diamond, location=location.absolute, color=color.new(color.black, 100), size=size.small, text = "❎")
+plotshape(show_5m_mas and death_cross ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.red, 40), size=size.normal, title="Death Cross")
 plotshape(show_5m_mas and death_cross_raw and not death_cross ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.red, 70), size=size.tiny, title="Death Cross (Filtered)")
-// plotshape(show_5m_mas and death_cross ? crossover_yval + 4 : na, style=shape.diamond, location=location.absolute, color=color.new(color.black, 100), size=size.small, text = "💀")
+plotshape(show_5m_mas and death_cross ? crossover_yval + 4 : na, style=shape.diamond, location=location.absolute, color=color.new(color.black, 100), size=size.small, text = "💀")
 
 // Calculate the 800 EMA on the 15-minute timeframe
 // This doesn't work:

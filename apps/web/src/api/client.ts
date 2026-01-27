@@ -313,10 +313,6 @@ class KeryxAPI {
     return this.request('/schwab/health')
   }
 
-  async getWebhookHealth(): Promise<{ status: string }> {
-    return this.request('/webhook-health')
-  }
-
   // Gaps
   async getCurrentGap(ticker: string): Promise<{
     ticker: string
