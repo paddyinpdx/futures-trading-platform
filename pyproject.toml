@@ -40,11 +40,11 @@ select = [
 ignore = [
     "E501",   # Line too long (handled by formatter)
     "E402",   # Module level import not at top (sometimes needed)
-    "E722",   # Bare except (intentional try/pass patterns)
     "E741",   # Ambiguous variable name (l, O, I)
     "B008",   # Function call in default argument (common in FastAPI Depends)
     "B904",   # raise from (can be noisy)
     "B006",   # Mutable default argument (sometimes intentional)
+    # E722 (bare except) now enforced - violations fixed 2026-01-27
 ]
 
 # Allow autofix for all enabled rules

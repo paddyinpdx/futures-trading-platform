@@ -40,7 +40,7 @@ async def announcement_scheduler(voice_config: dict[str, Any], get_kokoro_tts):
         else:
             try:
                 holidays.add(date.fromisoformat(str(d)))
-            except:
+            except ValueError:
                 pass
 
     # Parse early close days
@@ -50,7 +50,7 @@ async def announcement_scheduler(voice_config: dict[str, Any], get_kokoro_tts):
         else:
             try:
                 early_close.add(date.fromisoformat(str(d)))
-            except:
+            except ValueError:
                 pass
 
     day_map = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}

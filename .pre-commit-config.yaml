@@ -69,6 +69,35 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+  # Custom pygrep hooks for code quality
+  - repo: local
+    hooks:
+      # No **kwargs in function signatures (except allowed files)
+      - id: no-kwargs
+        name: no-kwargs
+        entry: 'def .+\*\*kwargs'
+        language: pygrep
+        types: [python]
+        files: ^apps/api/
+        exclude: '(utils/exceptions\.py|utils/error_handling\.py|tests/)'
+
+      # No bare dict params in function signatures - use dict[str, Any] or TypedDict
+      - id: no-dict-params
+        name: no-dict-params
+        entry: 'def [^)]+:\s*dict[,\)=]'
+        language: pygrep
+        types: [python]
+        files: ^apps/api/
+        exclude: '(^apps/api/tests/|schemas/|events/types\.py)'
+
+      # No pytest.mark.skip without issue link
+      - id: no-skip-without-issue
+        name: no-skip-without-issue
+        entry: '@pytest\.mark\.skip(?!\(reason=.*#)'
+        language: pygrep
+        types: [python]
+        files: ^apps/api/tests/
+
       # Frontend linting - disabled until pre-existing lint errors are fixed
       # - id: frontend-lint
       #   name: frontend lint (ESLint)
