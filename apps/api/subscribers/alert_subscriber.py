@@ -16,7 +16,7 @@ TradeOpeningSubscriber:
 """
 
 from datetime import datetime, time
-from typing import Callable
+from typing import Any, Callable
 from uuid import UUID
 
 import pytz
@@ -61,7 +61,7 @@ class AlertQualifierSubscriber:
         self.get_profile_config_service = get_profile_config_service
         self.get_error_service = get_error_service
 
-    def _create_qualifier(self, settings: ProfileSettings, system_config: dict):
+    def _create_qualifier(self, settings: ProfileSettings, system_config: dict[str, Any]):
         """
         Create a fresh qualifier instance with current config.
 

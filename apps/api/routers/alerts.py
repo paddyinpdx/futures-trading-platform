@@ -5,7 +5,7 @@ Handles alert queries and manual alert submission.
 """
 
 from datetime import datetime
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 import pytz
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -80,7 +80,7 @@ class ManualAlertRequest(BaseModel):
 router = APIRouter(prefix="/alerts", tags=["Alerts"])
 
 
-def _format_trade_alert(alert: dict) -> dict:
+def _format_trade_alert(alert: dict[str, Any]) -> dict[str, Any]:
     """Format a trade alert for frontend compatibility."""
     import json
 
@@ -124,7 +124,7 @@ def _format_trade_alert(alert: dict) -> dict:
     return alert_dict
 
 
-def _format_level_alert(alert: dict) -> dict:
+def _format_level_alert(alert: dict[str, Any]) -> dict[str, Any]:
     """Format a level alert for frontend compatibility."""
     alert_dict = dict(alert)
     alert_dict["alert_type"] = "level"

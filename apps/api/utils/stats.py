@@ -6,9 +6,10 @@ Used by both TradeStatsService and the backtester.
 """
 
 from datetime import datetime
+from typing import Any
 
 
-def compute_exit_breakdown(trades: list[dict]) -> dict[str, int]:
+def compute_exit_breakdown(trades: list[dict[str, Any]]) -> dict[str, int]:
     """
     Compute exit type breakdown from a list of trades.
 
@@ -29,7 +30,7 @@ def compute_exit_breakdown(trades: list[dict]) -> dict[str, int]:
     return breakdown
 
 
-def compute_tag_analysis(trades: list[dict]) -> dict[str, dict]:
+def compute_tag_analysis(trades: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """
     Compute performance breakdown by trade tags.
 
@@ -39,7 +40,7 @@ def compute_tag_analysis(trades: list[dict]) -> dict[str, dict]:
     Returns:
         Dict mapping tag to {count, wins, total_pnl}
     """
-    tag_stats: dict[str, dict] = {}
+    tag_stats: dict[str, dict[str, Any]] = {}
     for trade in trades:
         tags_str = trade.get("tags") or ""
         tags_list = [t.strip() for t in tags_str.split(",") if t.strip()]
@@ -58,7 +59,7 @@ def compute_tag_analysis(trades: list[dict]) -> dict[str, dict]:
     return tag_stats
 
 
-def compute_time_of_day_analysis(trades: list[dict]) -> dict[str, dict]:
+def compute_time_of_day_analysis(trades: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """
     Compute performance breakdown by hour of day.
 
@@ -68,7 +69,7 @@ def compute_time_of_day_analysis(trades: list[dict]) -> dict[str, dict]:
     Returns:
         Dict mapping hour (e.g. "09:00") to {count, wins, win_rate, total_pnl, avg_pnl}
     """
-    time_analysis: dict[str, dict] = {}
+    time_analysis: dict[str, dict[str, Any]] = {}
 
     for trade in trades:
         opened_at = trade.get("opened_at")
@@ -92,7 +93,7 @@ def compute_time_of_day_analysis(trades: list[dict]) -> dict[str, dict]:
         time_analysis[hour]["total_pnl"] += float(trade.get("pnl_dollars") or 0)
 
     # Compute derived stats
-    result: dict[str, dict] = {}
+    result: dict[str, dict[str, Any]] = {}
     for hour, stats in time_analysis.items():
         count = stats["count"]
         result[hour] = {
@@ -106,7 +107,7 @@ def compute_time_of_day_analysis(trades: list[dict]) -> dict[str, dict]:
     return result
 
 
-def compute_full_trade_stats(trades: list[dict]) -> dict:
+def compute_full_trade_stats(trades: list[dict[str, Any]]) -> dict[str, Any]:
     """
     Compute comprehensive statistics from a list of trades.
 
@@ -149,7 +150,7 @@ def compute_full_trade_stats(trades: list[dict]) -> dict:
     gross_losses = abs(sum(float(t.get("pnl_dollars") or 0) for t in losses))
 
     # Calculate points (direction-aware)
-    def calc_points(t: dict) -> float:
+    def calc_points(t: dict[str, Any]) -> float:
         entry = float(t.get("entry_price") or 0)
         exit_price = float(t.get("exit_price") or 0)
         if not entry or not exit_price:

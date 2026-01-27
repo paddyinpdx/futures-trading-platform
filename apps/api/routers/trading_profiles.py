@@ -7,6 +7,8 @@ Handles CRUD operations for trading profiles.
 from asyncpg.exceptions import UniqueViolationError
 from fastapi import APIRouter, Depends, HTTPException
 
+from typing import Any
+
 from pydantic import BaseModel, ValidationError
 
 from repositories import Repositories
@@ -71,7 +73,7 @@ async def get_profile(name: str, repos: Repositories = Depends(get_repositories)
 
 
 @router.post("/validate", response_model=ProfileValidationResult)
-async def validate_profile_settings(settings: dict):
+async def validate_profile_settings(settings: dict[str, Any]):
     """
     Validate profile settings without saving.
 

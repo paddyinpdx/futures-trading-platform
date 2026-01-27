@@ -15,7 +15,7 @@ and the actual redis connection only happens when start_alert_consumers() is cal
 
 import asyncio
 import os
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 from handlers.alerts import handle_level_alert, handle_trade_alert
 from utils.logger import log_debug, log_error, log_info, log_warning
@@ -34,7 +34,7 @@ class AlertConsumer:
         get_db_pool: Callable,
         get_trading_engine: Callable,
         get_kokoro_tts: Callable,
-        spx_price_cache: dict,
+        spx_price_cache: dict[str, Any],
         is_approval_required_func: Callable,
     ):
         """
@@ -113,7 +113,7 @@ class AlertConsumer:
         self._tasks.clear()
         log_info("Alert consumers stopped")
 
-    async def _handle_trade_alert_message(self, message_id: str, data: dict):
+    async def _handle_trade_alert_message(self, message_id: str, data: dict[str, Any]):
         """
         Process a trade alert from Redis Stream.
 
@@ -155,7 +155,7 @@ class AlertConsumer:
             log_error(f"Error processing trade alert {message_id}: {e}")
             # Don't re-raise - message was acked by the consumer loop
 
-    async def _handle_level_alert_message(self, message_id: str, data: dict):
+    async def _handle_level_alert_message(self, message_id: str, data: dict[str, Any]):
         """
         Process a level alert from Redis Stream.
 
@@ -203,7 +203,7 @@ async def start_alert_consumers(
     get_db_pool: Callable,
     get_trading_engine: Callable,
     get_kokoro_tts: Callable,
-    spx_price_cache: dict,
+    spx_price_cache: dict[str, Any],
     is_approval_required_func: Callable,
 ) -> Optional[AlertConsumer]:
     """

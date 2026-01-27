@@ -5,8 +5,10 @@ Formats trade information for text-to-speech announcements.
 This module is a pure formatter - no database access.
 """
 
+from typing import Any
 
-def format_trade_open_for_tts(trade: dict) -> str:
+
+def format_trade_open_for_tts(trade: dict[str, Any]) -> str:
     """
     Format trade open for TTS announcement.
 
@@ -29,7 +31,7 @@ def format_trade_open_for_tts(trade: dict) -> str:
     return f"Opened {ticker} {direction} at {entry_price:.2f}. {confidence_text}"
 
 
-def format_trade_close_for_tts(trade: dict) -> str:
+def format_trade_close_for_tts(trade: dict[str, Any]) -> str:
     """
     Format trade close for TTS announcement.
 

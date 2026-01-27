@@ -15,7 +15,7 @@ import json
 import os
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 import pytz
 import requests
@@ -47,7 +47,7 @@ TOKEN_URL = "https://api.schwabapi.com/v1/oauth/token"
 # =============================================================================
 
 
-def load_tokens() -> Optional[dict]:
+def load_tokens() -> Optional[dict[str, Any]]:
     """Load tokens from file."""
     try:
         path = Path(TOKEN_FILE)
@@ -59,7 +59,7 @@ def load_tokens() -> Optional[dict]:
     return None
 
 
-def save_tokens(tokens: dict):
+def save_tokens(tokens: dict[str, Any]) -> None:
     """Save tokens to file with metadata in schwab-py format."""
     try:
         path = Path(TOKEN_FILE)
@@ -118,7 +118,7 @@ def get_access_token() -> Optional[str]:
     return tokens.get("access_token")
 
 
-def refresh_tokens(refresh_token: str) -> Optional[dict]:
+def refresh_tokens(refresh_token: str) -> Optional[dict[str, Any]]:
     """Use refresh token to get new access token."""
     if not SCHWAB_CLIENT_ID or not SCHWAB_CLIENT_SECRET:
         log_error("Schwab credentials not configured")
@@ -511,7 +511,7 @@ async def schwab_health():
 # =============================================================================
 
 
-def get_schwab_headers() -> dict:
+def get_schwab_headers() -> dict[str, str]:
     """
     Get headers for Schwab API requests.
     Use this in your SPX options streamer.

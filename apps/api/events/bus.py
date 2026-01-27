@@ -185,7 +185,7 @@ class EventBus:
                     handler_name = handlers[i].__name__ if i < len(handlers) else "unknown"
                     log_error(f"Handler {handler_name} failed: {result}")
 
-    async def _publish_to_redis(self, event_type: str, data: Any, payload: dict):
+    async def _publish_to_redis(self, event_type: str, data: Any, payload: dict[str, Any]):
         """
         Publish event to Redis Pub/Sub for cross-process communication.
 
@@ -234,7 +234,7 @@ class EventBus:
             if not redis_bus.is_connected:
                 return
 
-            async def redis_handler(channel_name: str, data: dict):
+            async def redis_handler(channel_name: str, data: dict[str, Any]):
                 """Route Redis message to local event handlers."""
                 handlers = self._subscribers.get(event_type, [])
                 for handler in handlers:

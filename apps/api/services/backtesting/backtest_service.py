@@ -84,7 +84,7 @@ See: plans/backtester-event-driven.md for the full design.
 """
 
 from datetime import date, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from schemas.backtest import BacktestRunConfig
@@ -207,7 +207,7 @@ def _create_event_stream(prices: list[tuple], alerts: list[dict], tz) -> list[tu
     return all_events
 
 
-def deep_merge(base: dict, override: dict) -> dict:
+def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
     """Deep merge two dicts, override takes precedence."""
     result = base.copy()
     for key, value in override.items():
@@ -219,8 +219,8 @@ def deep_merge(base: dict, override: dict) -> dict:
 
 
 async def run_backtest(
-    run_config: "BacktestRunConfig", db_pool, trading_engine, config: dict
-) -> dict:
+    run_config: "BacktestRunConfig", db_pool, trading_engine, config: dict[str, Any]
+) -> dict[str, Any]:
     """
     Run a backtest with validated configuration.
 
@@ -246,8 +246,8 @@ async def run_backtest(
 
 
 async def _run_backtest_impl(
-    run_config: "BacktestRunConfig", db_pool, trading_engine, config: dict
-) -> dict:
+    run_config: "BacktestRunConfig", db_pool, trading_engine, config: dict[str, Any]
+) -> dict[str, Any]:
     """Internal implementation of run_backtest.
 
     Handles both single-day and multi-day backtests uniformly.
@@ -313,7 +313,9 @@ def _config_to_params(run_config: "BacktestRunConfig") -> dict:
     return params
 
 
-async def _run_single_day_impl(params: dict, db_pool, trading_engine, config: dict) -> dict:
+async def _run_single_day_impl(
+    params: dict[str, Any], db_pool, trading_engine, config: dict[str, Any]
+) -> dict[str, Any]:
     """Run backtest for a single day."""
     date_str = params.get("date", date.today().isoformat())
     try:

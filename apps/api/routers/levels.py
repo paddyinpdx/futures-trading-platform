@@ -5,7 +5,7 @@ Handles key levels queries (static and dynamic price levels).
 """
 
 from datetime import date
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, Query
 
@@ -16,7 +16,7 @@ from utils.dependencies import get_repositories
 router = APIRouter(prefix="/levels", tags=["Levels"])
 
 
-def _add_icons(level: dict) -> dict:
+def _add_icons(level: dict[str, Any]) -> dict[str, Any]:
     """Add icons based on level name/source."""
     if level["source"] == "MA":
         level["icons"] = "📈"

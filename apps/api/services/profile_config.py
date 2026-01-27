@@ -16,10 +16,12 @@ Validation happens immediately on load - if required fields are missing,
 a clear error is raised rather than using silent defaults.
 """
 
-from typing import Optional
+from typing import Any, Optional
 
 import asyncpg
 from pydantic import ValidationError
+
+from domain.types import SystemConfigDict
 
 from repositories.trading_profiles import TradingProfileRepository
 from schemas.trading_profiles import (
@@ -55,7 +57,7 @@ class ProfileConfigService:
     All methods return typed Pydantic models, not dicts.
     """
 
-    def __init__(self, db_pool: asyncpg.Pool, system_config: dict):
+    def __init__(self, db_pool: asyncpg.Pool, system_config: SystemConfigDict):
         """
         Initialize with database pool and system configuration.
 
@@ -68,7 +70,9 @@ class ProfileConfigService:
         self.system_config = system_config
         self._profile_repo = TradingProfileRepository(db_pool)
 
-    def _validate_settings(self, settings: dict, context: str = "profile") -> ProfileSettings:
+    def _validate_settings(
+        self, settings: dict[str, Any], context: str = "profile"
+    ) -> ProfileSettings:
         """
         Validate settings dict and return typed ProfileSettings.
 
@@ -139,7 +143,7 @@ class ProfileConfigService:
 
         return self._validate_settings(profile["settings"], f"profile '{profile['name']}'")
 
-    def validate_snapshot(self, config_snapshot: dict) -> ProfileSettings:
+    def validate_snapshot(self, config_snapshot: dict[str, Any]) -> ProfileSettings:
         """
         Validate a frozen config_snapshot from backtest_runs.
 

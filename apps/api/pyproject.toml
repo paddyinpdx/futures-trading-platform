@@ -71,7 +71,7 @@ forbidden_modules = [
 # Mypy Configuration
 # =============================================================================
 # Type checking for Python code
-# Run with: python3 -m mypy schemas services/trading services/alert_processing.py
+# Run with: python3 -m mypy domain/ schemas/ utils/transformers.py utils/stats.py
 
 [tool.mypy]
 python_version = "3.12"
@@ -83,19 +83,33 @@ warn_redundant_casts = true
 # Ignore missing imports for third-party libraries without stubs
 ignore_missing_imports = true
 
-# Stricter checks for core modules (schemas and services)
+# Explicit Optional required (no implicit None defaults)
+no_implicit_optional = true
+
+# Stricter checks for core modules
 [[tool.mypy.overrides]]
 module = [
     "schemas.*",
+    "domain.*",
     "services.trading.*",
     "services.alert_processing",
     "services.profile_config",
+    "utils.transformers",
+    "utils.stats",
+    "utils.tts_formatters",
 ]
 disallow_untyped_defs = true
 disallow_incomplete_defs = true
 check_untyped_defs = true
+disallow_any_generics = true  # No bare dict, list, etc.
 
 # Relaxed checks for tests
 [[tool.mypy.overrides]]
 module = "tests.*"
 disallow_untyped_defs = false
+disallow_any_generics = false
+
+# Ignore pre-existing issues in utils (to be fixed incrementally)
+[[tool.mypy.overrides]]
+module = "utils.instruments"
+ignore_errors = true

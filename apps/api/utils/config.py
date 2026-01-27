@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 import re
-from typing import TYPE_CHECKING, Dict, List, Optional, Union
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
 
 import yaml
 
@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from schemas.system_config import SystemConfig
 
 
-def load_config() -> dict:
+def load_config() -> dict[str, Any]:
     """Load system configuration from YAML file."""
     config_paths = [
         "/config/system.yml",
@@ -70,7 +70,7 @@ class AccountConfig:
 class TradingConfig:
     """Multi-account trading configuration parser."""
 
-    def __init__(self, config: Union["SystemConfig", dict]):
+    def __init__(self, config: Union["SystemConfig", dict[str, Any]]):
         """
         Initialize trading configuration.
 
@@ -122,7 +122,7 @@ class TradingConfig:
             )
             self.active_account_name = list(self.accounts.keys())[0]
 
-    def _init_from_dict(self, config_dict: dict) -> None:
+    def _init_from_dict(self, config_dict: dict[str, Any]) -> None:
         """Initialize from legacy dict (backward compatibility)."""
         self.ticker_config: dict = config_dict.get("ticker_config", {})
         self.allowed_tickers: List[str] = config_dict.get("allowed_tickers", ["SPX"])
@@ -236,7 +236,7 @@ class TradingConfig:
         # Return value as-is if not a placeholder
         return value
 
-    def list_accounts(self) -> List[dict]:
+    def list_accounts(self) -> List[dict[str, Any]]:
         """
         Get list of all accounts for API responses.
 

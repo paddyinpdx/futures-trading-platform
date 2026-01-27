@@ -6,7 +6,7 @@ Handles trade CRUD operations, pending orders, and trade parameter updates.
 
 from datetime import datetime
 from decimal import Decimal
-from typing import Optional
+from typing import Any, Optional
 from uuid import UUID
 
 import pytz
@@ -107,7 +107,7 @@ async def check_market_status(
 
 async def get_trade_or_error(
     repos: Repositories, trade_uuid: UUID, required_status: Optional[str] = None
-) -> dict:
+) -> dict[str, Any]:
     """
     Fetch a trade by UUID with optional status validation.
     Raises TradeNotFoundError if not found.
@@ -379,7 +379,7 @@ async def cancel_pending_trade(
     return {"status": "ok", "message": "Pending order cancelled"}
 
 
-def _get_exit_setting_price(trade: dict, setting_path: str) -> Optional[float]:
+def _get_exit_setting_price(trade: dict[str, Any], setting_path: str) -> Optional[float]:
     """Extract a price from exit_settings JSONB.
 
     Args:

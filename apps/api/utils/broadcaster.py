@@ -21,7 +21,7 @@ Usage:
 import asyncio
 import json
 import os
-from typing import Set
+from typing import Any, Set
 
 from websockets import WebSocketServerProtocol
 
@@ -75,7 +75,7 @@ def websocket_count() -> int:
     return len(_active_websockets)
 
 
-async def send_to_frontend(event_type: str, data: dict) -> None:
+async def send_to_frontend(event_type: str, data: dict[str, Any]) -> None:
     """
     Send a message to all connected WebSocket clients.
 

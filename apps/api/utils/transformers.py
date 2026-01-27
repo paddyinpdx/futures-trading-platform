@@ -11,6 +11,8 @@ from decimal import Decimal
 from typing import Any, Optional
 from uuid import UUID
 
+from domain.types import TradeRow
+
 
 def serialize_for_json(obj: Any) -> Any:
     """
@@ -59,7 +61,7 @@ def serialize_for_json(obj: Any) -> Any:
     return str(obj)
 
 
-def safe_jsonb(value: Any) -> Optional[dict]:
+def safe_jsonb(value: Any) -> Optional[dict[str, Any]]:
     """
     Safely parse JSONB value from database.
 
@@ -72,7 +74,8 @@ def safe_jsonb(value: Any) -> Optional[dict]:
         return value
     if isinstance(value, str):
         try:
-            return json.loads(value)
+            result = json.loads(value)
+            return result if isinstance(result, dict) else None
         except (json.JSONDecodeError, TypeError):
             return None
     return None
@@ -134,7 +137,7 @@ def format_tags(tags: Any) -> str:
     return str(tags)
 
 
-def get_direction(trade: dict) -> str:
+def get_direction(trade: TradeRow) -> str:
     """Get trade direction from trade record (long/short)."""
     direction = trade.get("direction", "long")
     # Normalize legacy values
@@ -163,7 +166,7 @@ def get_confidence_level(score: Optional[int]) -> Optional[str]:
     return "poor"
 
 
-def transform_base_trade_fields(trade: dict) -> dict:
+def transform_base_trade_fields(trade: TradeRow) -> dict[str, Any]:
     """
     Transform common trade fields shared by all endpoints.
 
@@ -196,16 +199,17 @@ def transform_base_trade_fields(trade: dict) -> dict:
     }
 
 
-def transform_exit_fields(trade: dict) -> dict:
+def transform_exit_fields(trade: TradeRow) -> dict[str, Any]:
     """Transform exit-related fields for closed trades."""
+    closed_at = trade.get("closed_at")
     return {
-        "closed_at": trade["closed_at"].isoformat() if trade.get("closed_at") else None,
+        "closed_at": closed_at.isoformat() if closed_at else None,
         "exit_price": safe_float(trade.get("exit_price")),
         "exit_reason": trade.get("exit_reason", ""),
     }
 
 
-def transform_target_fields(trade: dict) -> dict:
+def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
     """Transform profit target and stop loss fields.
 
     Extracts stop/target from exit_settings JSONB column.
@@ -271,7 +275,7 @@ def calculate_points(entry_price: float, compare_price: float, direction: str) -
     return round(points, 2)
 
 
-def transform_pnl_from_trade(trade: dict) -> dict:
+def transform_pnl_from_trade(trade: TradeRow) -> dict[str, Any]:
     """Transform P&L fields from stored trade values (for closed trades).
 
     Uses 2 decimal places for pnl_pct to accurately represent small percentage
@@ -292,7 +296,7 @@ def transform_pnl_from_trade(trade: dict) -> dict:
     }
 
 
-def transform_closed_position(trade: dict) -> dict:
+def transform_closed_position(trade: TradeRow) -> dict[str, Any]:
     """
     Transform a closed trade record to API response format.
 
@@ -306,12 +310,12 @@ def transform_closed_position(trade: dict) -> dict:
 
 
 def transform_history_position(
-    trade: dict,
+    trade: TradeRow,
     peak_pnl_pct: float,
     peak_pnl_dollars: float,
     max_drawdown_pct: float,
     max_drawdown_dollars: float,
-) -> dict:
+) -> dict[str, Any]:
     """
     Transform a historical trade record to API response format.
 
@@ -338,7 +342,7 @@ def transform_history_position(
     return result
 
 
-def transform_pending_trade(trade: dict) -> dict:
+def transform_pending_trade(trade: TradeRow) -> dict[str, Any]:
     """
     Transform a pending trade record to API response format.
 
@@ -362,7 +366,7 @@ def transform_pending_trade(trade: dict) -> dict:
     }
 
 
-def transform_open_trade(trade: dict) -> dict:
+def transform_open_trade(trade: TradeRow) -> dict[str, Any]:
     """
     Transform an open trade record for API response.
 

@@ -7,7 +7,7 @@ Represents a trade alert from TradingView indicators.
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
-from typing import Optional
+from typing import Any, Optional
 from uuid import UUID
 
 
@@ -107,7 +107,7 @@ class TradeAlert:
     # =========================================================================
 
     @classmethod
-    def from_dict(cls, data: dict) -> "TradeAlert":
+    def from_dict(cls, data: dict[str, Any]) -> "TradeAlert":
         """
         Create a TradeAlert from a database row dict.
 
@@ -132,7 +132,7 @@ class TradeAlert:
             traded=data.get("traded", False),
         )
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary for API responses."""
         result = {
             "id": str(self.id),

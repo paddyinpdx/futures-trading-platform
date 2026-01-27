@@ -8,7 +8,7 @@ Supports futures (MES1, MNQ1) and stocks/ETFs (SPY, QQQ).
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
-from typing import Optional
+from typing import Any, Optional
 from uuid import UUID
 
 
@@ -66,7 +66,7 @@ class Trade:
 
     # Metadata
     tags: str = ""
-    config_snapshot: Optional[dict] = None
+    config_snapshot: Optional[dict[str, Any]] = None
     trade_alert_qualification_id: Optional[UUID] = None
 
     # =========================================================================
@@ -173,7 +173,9 @@ class Trade:
     # =========================================================================
 
     @classmethod
-    def _extract_exit_setting(cls, exit_settings: dict, path: str) -> Optional[Decimal]:
+    def _extract_exit_setting(
+        cls, exit_settings: Optional[dict[str, Any]], path: str
+    ) -> Optional[Decimal]:
         """Extract a price from exit_settings JSONB.
 
         Args:
@@ -186,18 +188,18 @@ class Trade:
         if not exit_settings:
             return None
         parts = path.split(".")
-        value = exit_settings
+        current: Any = exit_settings
         for part in parts:
-            if isinstance(value, dict):
-                value = value.get(part)
+            if isinstance(current, dict):
+                current = current.get(part)
             else:
                 return None
-        if value is not None:
-            return Decimal(str(value))
+        if current is not None:
+            return Decimal(str(current))
         return None
 
     @classmethod
-    def from_dict(cls, data: dict) -> "Trade":
+    def from_dict(cls, data: dict[str, Any]) -> "Trade":
         """
         Create a Trade from a database row dict.
 
@@ -265,7 +267,7 @@ class Trade:
             or data.get("trade_alert_confidence_id"),
         )
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary for API responses."""
         from utils.instruments import get_instrument_type
 

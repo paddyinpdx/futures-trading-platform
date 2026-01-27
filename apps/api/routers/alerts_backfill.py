@@ -17,7 +17,7 @@ import io
 import re
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, File, UploadFile
 from pydantic import BaseModel
@@ -61,9 +61,9 @@ class UploadPreview(BaseModel):
     filename: str
     data_type: str
     total_rows: int
-    date_range: dict  # {"start": "2024-01-01", "end": "2024-01-31"}
-    sample_rows: list  # First 10 parsed rows
-    settings: Optional[dict] = None  # Parsed SETTINGS row if present
+    date_range: dict[str, str]  # {"start": "2024-01-01", "end": "2024-01-31"}
+    sample_rows: list[dict[str, Any]]  # First 10 parsed rows
+    settings: Optional[dict[str, Any]] = None  # Parsed SETTINGS row if present
 
 
 class UploadResult(BaseModel):
@@ -77,7 +77,7 @@ class UploadResult(BaseModel):
     skipped_duplicates: int
     skipped_zero_price: int
     errors: int
-    date_range: dict
+    date_range: dict[str, str]
 
 
 def detect_type_from_source_prefix(message: str) -> Optional[DataType]:
@@ -140,7 +140,9 @@ def detect_data_type_from_filename(filename: str) -> Optional[DataType]:
     return None
 
 
-def parse_csv_rows(content: str, data_type: DataType) -> tuple[dict[str, list], dict, list]:
+def parse_csv_rows(
+    content: str, data_type: DataType
+) -> tuple[dict[str, list[dict[str, Any]]], dict[str, str], list[str]]:
     """
     Parse CSV content based on data type.
 
@@ -156,9 +158,9 @@ def parse_csv_rows(content: str, data_type: DataType) -> tuple[dict[str, list], 
     if not rows:
         raise ValidationError("CSV file is empty", code="EMPTY_CSV")
 
-    settings = {}
-    data_rows: dict[str, list] = {}
-    errors = []
+    settings: dict[str, str] = {}
+    data_rows: dict[str, list[dict[str, Any]]] = {}
+    errors: list[str] = []
     start_idx = 0
 
     # Check for SETTINGS row (first row)
@@ -202,7 +204,7 @@ def parse_csv_rows(content: str, data_type: DataType) -> tuple[dict[str, list], 
     return data_rows, settings, errors
 
 
-def parse_row_by_type(row: dict, data_type: DataType) -> Optional[dict]:
+def parse_row_by_type(row: dict[str, Any], data_type: DataType) -> Optional[dict[str, Any]]:
     """
     Parse a single row based on data type.
 
@@ -558,7 +560,7 @@ async def delete_existing_by_source(
 
 
 async def insert_rows_by_type(
-    repos: Repositories, row_type: str, rows: list
+    repos: Repositories, row_type: str, rows: list[dict[str, Any]]
 ) -> tuple[int, int, int]:
     """
     Insert rows into the appropriate table based on type.

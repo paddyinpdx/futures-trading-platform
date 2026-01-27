@@ -9,7 +9,7 @@ to adjust confidence, modify trade parameters, and filter trades.
 
 from dataclasses import dataclass, field
 from datetime import datetime, time
-from typing import Optional
+from typing import Any, Optional
 
 import pytz
 
@@ -211,7 +211,7 @@ class TradeAlertQualifier:
         "1m200SMA": 0.5,
     }
 
-    def __init__(self, config: dict, tz: pytz.timezone):
+    def __init__(self, config: dict[str, Any], tz: pytz.timezone):
         """
         Initialize qualification engine.
 
@@ -875,7 +875,7 @@ class TradeAlertQualifier:
             qualification_trace=trace.build("qualified"),
         )
 
-    def _calculate_directional_bias(self, price: float, levels: dict) -> Optional[str]:
+    def _calculate_directional_bias(self, price: float, levels: dict[str, float]) -> Optional[str]:
         """
         Calculate directional bias based on price vs key levels.
 
@@ -907,7 +907,9 @@ class TradeAlertQualifier:
 
         return None
 
-    def _calculate_level_context(self, price: float, levels: dict, direction: str) -> dict:
+    def _calculate_level_context(
+        self, price: float, levels: dict[str, float], direction: str
+    ) -> dict[str, Any]:
         """
         Calculate level context score with direction-aware weighted scoring.
 
@@ -1058,7 +1060,7 @@ class TradeAlertQualifier:
 
         return nearest
 
-    def _count_nearby_levels(self, price: float, levels: dict, threshold: float) -> int:
+    def _count_nearby_levels(self, price: float, levels: dict[str, float], threshold: float) -> int:
         """Count how many levels are within threshold distance."""
         count = 0
         for _name, level_price in levels.items():

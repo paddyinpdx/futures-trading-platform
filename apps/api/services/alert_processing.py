@@ -19,11 +19,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, Optional
 from uuid import UUID
 
 import asyncpg
 import pytz
+
+# Note: Alert dicts here are parsed alerts with variable structure (not DB rows)
 
 from context import TimeContext
 
@@ -182,7 +184,7 @@ class TradeAlertProcessingService:
 
     async def process_trade_alert(
         self,
-        alert: dict,
+        alert: dict[str, Any],
         time_context: TimeContext,
         require_approval: bool = False,
         existing_alert_id: str = None,
@@ -394,7 +396,9 @@ class TradeAlertProcessingService:
             alert=alert,
         )
 
-    def _get_check_time(self, alert: dict, simulation_timestamp: datetime = None) -> Optional[time]:
+    def _get_check_time(
+        self, alert: dict[str, Any], simulation_timestamp: datetime = None
+    ) -> Optional[time]:
         """Extract time to use for market hours check."""
         if alert.get("timestamp"):
             from dateutil import parser as dt_parser
@@ -411,7 +415,7 @@ class TradeAlertProcessingService:
         return None
 
     def _get_check_datetime(
-        self, alert: dict, simulation_timestamp: datetime = None
+        self, alert: dict[str, Any], simulation_timestamp: datetime = None
     ) -> Optional[datetime]:
         """Extract full datetime for market hours check (includes weekday info)."""
         if alert.get("timestamp"):
@@ -430,7 +434,7 @@ class TradeAlertProcessingService:
 
     async def _qualify_alert(
         self,
-        alert: dict,
+        alert: dict[str, Any],
         raw_score: int,
         time_context: TimeContext = None,
     ) -> TradeAlertQualificationResult:
@@ -489,7 +493,7 @@ class TradeAlertProcessingService:
     # Alert Storage Methods (delegated to repository)
     # =========================================================================
 
-    async def store_trade_alert(self, alert: dict) -> UUID:
+    async def store_trade_alert(self, alert: dict[str, Any]) -> UUID:
         """Store a trade alert (returns just the ID for backwards compatibility)."""
         alert_id, _is_new = await self.alert_repo.store_trade_alert(
             alert, self.system_config.timezone

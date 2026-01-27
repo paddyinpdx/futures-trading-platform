@@ -15,6 +15,18 @@ repos:
         name: ruff format
         files: ^apps/(api|webhook|shared)/
 
+  # Mypy - static type checking
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: v1.14.1
+    hooks:
+      - id: mypy
+        name: mypy (type checking)
+        args: [--config-file=apps/api/pyproject.toml]
+        files: ^apps/api/(domain|schemas|utils/(transformers|stats|tts_formatters)\.py)
+        additional_dependencies:
+          - pydantic>=2.0
+          - types-pytz
+
   # Local hooks for project-specific checks
   - repo: local
     hooks:
