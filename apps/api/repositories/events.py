@@ -10,6 +10,8 @@ from uuid import UUID
 
 import asyncpg
 
+from domain.types import ErrorPayload
+
 
 class EventRepository:
     """Repository for persisting events to the events table."""
@@ -18,7 +20,7 @@ class EventRepository:
         self.db_pool = db_pool
 
     async def insert(
-        self, event_type: str, payload: dict, created_at: Optional[datetime] = None
+        self, event_type: str, payload: dict[str, Any], created_at: Optional[datetime] = None
     ) -> Optional[UUID]:
         """
         Insert an event into the events table.
@@ -85,7 +87,7 @@ class EventRepository:
         else:
             return obj
 
-    def _compute_error_hash(self, payload: dict) -> str:
+    def _compute_error_hash(self, payload: ErrorPayload) -> str:
         """
         Compute a hash for error deduplication.
 
@@ -103,7 +105,7 @@ class EventRepository:
         )
         return hashlib.sha256(hash_input.encode()).hexdigest()[:32]
 
-    async def insert_error(self, payload: dict) -> Optional[UUID]:
+    async def insert_error(self, payload: ErrorPayload) -> Optional[UUID]:
         """
         Insert or update an error event with deduplication.
 

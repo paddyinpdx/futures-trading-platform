@@ -1,0 +1,350 @@
+"""
+TypedDict definitions for internal data structures.
+
+These provide static type checking without runtime validation overhead.
+Use Pydantic (in schemas/) for data crossing system boundaries.
+
+TypedDicts are used for:
+- Database rows returned from repositories
+- Internal data transformations
+- Function parameters that accept structured dicts
+
+Naming conventions:
+- *Row: Raw database row (matches DB column names)
+- *Dict: Transformed data for internal use
+- *Input: Data for creating/updating records
+"""
+
+from datetime import datetime, date
+from decimal import Decimal
+from typing import Any, Optional, TypedDict
+from uuid import UUID
+
+
+# =============================================================================
+# Trade-related TypedDicts
+# =============================================================================
+
+
+class TradeRow(TypedDict, total=False):
+    """Raw database row from trades table."""
+
+    # Required fields
+    id: UUID
+    opened_at: datetime
+    ticker: str
+    direction: str  # "long" or "short"
+    entry_price: Decimal
+    trading_account: str
+
+    # Optional/nullable fields
+    closed_at: Optional[datetime]
+    exit_price: Optional[Decimal]
+    exit_reason: Optional[str]
+    pnl_pct: Optional[Decimal]
+    pnl_dollars: Optional[Decimal]
+    status: str  # "open", "closed", "pending"
+    breakeven_triggered: bool
+    max_drawdown_pct: Decimal
+    tags: str
+    peak_pnl_pct: Decimal
+    entry_order_id: Optional[str]
+    live: bool
+    price_source: str
+    config_snapshot: Optional[dict[str, Any]]
+    trade_alert_qualification_id: Optional[UUID]
+    manual: bool
+    limit_price: Optional[Decimal]
+    ema_reclaimed: bool
+    ema_reclaim_start: Optional[datetime]
+    backtest_run_id: Optional[UUID]
+    approval_required: bool
+    quantity: int
+    exit_settings: Optional[dict[str, Any]]
+    ema_at_open: Optional[Decimal]
+
+
+class TradeCreateInput(TypedDict, total=False):
+    """Input data for creating a new trade."""
+
+    ticker: str
+    direction: str
+    entry_price: Decimal
+    trading_account: str
+    quantity: int
+    live: bool
+    price_source: str
+    manual: bool
+    limit_price: Optional[Decimal]
+    exit_settings: Optional[dict[str, Any]]
+    trade_alert_qualification_id: Optional[UUID]
+    backtest_run_id: Optional[UUID]
+    approval_required: bool
+    config_snapshot: Optional[dict[str, Any]]
+    opened_at: Optional[datetime]  # For backtests
+
+
+class TradeCloseInput(TypedDict):
+    """Input data for closing a trade."""
+
+    exit_price: Decimal
+    exit_reason: str
+    pnl_pct: Decimal
+    pnl_dollars: Decimal
+    closed_at: Optional[datetime]  # For backtests
+
+
+class TradeUpdateInput(TypedDict, total=False):
+    """Input data for updating trade fields."""
+
+    breakeven_triggered: bool
+    max_drawdown_pct: Decimal
+    peak_pnl_pct: Decimal
+    ema_reclaimed: bool
+    ema_reclaim_start: Optional[datetime]
+    approval_required: bool
+    status: str
+
+
+class PendingTradeUpdateInput(TypedDict, total=False):
+    """Input data for updating pending trade fields."""
+
+    direction: str
+    limit_price: Decimal
+    entry_price: Decimal
+    price_stop_loss: Decimal
+    price_profit_target: Decimal
+    price_breakeven: Decimal
+
+
+# =============================================================================
+# Trade Alert TypedDicts
+# =============================================================================
+
+
+class TradeAlertRow(TypedDict):
+    """Raw database row from trade_alerts table."""
+
+    id: UUID
+    created_at: datetime
+    ticker: str
+    source: str  # "REV", "MAC", "ORB", etc.
+    direction: str  # "bullish" or "bearish"
+    price: Decimal
+    tv_alert_message: str
+    icons: Optional[str]
+
+
+class TradeAlertQualificationRow(TypedDict, total=False):
+    """Raw database row from trade_alert_qualifications table."""
+
+    id: UUID
+    trade_alert_id: UUID
+    raw_score: int
+    qualified_score: int
+    qualification_details: Optional[dict[str, Any]]
+    created_at: datetime
+    qualification_trace: Optional[dict[str, Any]]
+    backtest_run_id: Optional[UUID]
+    trade_skip_reason: Optional[str]
+
+
+class TradeAlertWithQualification(TypedDict, total=False):
+    """Trade alert joined with its qualification data."""
+
+    # From trade_alerts
+    id: UUID
+    created_at: datetime
+    ticker: str
+    source: str
+    direction: str
+    price: Decimal
+    tv_alert_message: str
+    icons: Optional[str]
+
+    # From trade_alert_qualifications (joined)
+    raw_score: Optional[int]
+    qualified_score: Optional[int]
+    confidence_level: Optional[str]  # "excellent", "good", "poor"
+    qualification_details: Optional[dict[str, Any]]
+    trade_skip_reason: Optional[str]
+    has_trade: bool
+    traded: bool  # Alias for has_trade
+    trade_approval_required: bool
+
+
+# =============================================================================
+# Level TypedDicts
+# =============================================================================
+
+
+class LevelRow(TypedDict):
+    """Raw database row from levels table."""
+
+    id: int
+    created_at: datetime
+    ticker: str
+    name: str
+    price: Decimal
+    source: Optional[str]
+    display_name: Optional[str]
+    tv_alert_message: Optional[str]
+
+
+class LevelDict(TypedDict, total=False):
+    """Level data for API responses (may include computed fields)."""
+
+    id: int
+    ticker: str
+    name: str
+    price: float  # Converted from Decimal
+    source: Optional[str]
+    display_name: Optional[str]
+    icons: Optional[str]  # Computed based on level type
+
+
+# =============================================================================
+# Zone TypedDicts
+# =============================================================================
+
+
+class ZoneRow(TypedDict):
+    """Raw database row from zones table."""
+
+    id: UUID
+    created_at: datetime
+    ticker: str
+    zone_type: str
+    high_price: Decimal
+    low_price: Decimal
+    source: Optional[str]
+    name: Optional[str]
+
+
+# =============================================================================
+# Price TypedDicts
+# =============================================================================
+
+
+class PriceRow(TypedDict):
+    """Raw database row from prices table."""
+
+    id: int
+    created_at: datetime
+    ticker: str
+    price: Decimal
+    source: str  # "TV" or "Schwab"
+
+
+class PriceDict(TypedDict):
+    """Price data for internal use."""
+
+    ticker: str
+    price: float
+    timestamp: datetime
+    source: str
+
+
+# =============================================================================
+# Backtest TypedDicts
+# =============================================================================
+
+
+class BacktestRunRow(TypedDict, total=False):
+    """Raw database row from backtest_runs table."""
+
+    id: UUID
+    name: Optional[str]
+    profile_name: Optional[str]
+    config_snapshot: dict[str, Any]
+    date_range_start: date
+    date_range_end: date
+    ticker: str
+    quantity: int
+    status: str  # "running", "completed", "failed", "cancelled"
+    started_at: datetime
+    completed_at: Optional[datetime]
+    error_message: Optional[str]
+    data_availability: Optional[dict[str, Any]]
+
+
+# =============================================================================
+# Event/Error TypedDicts
+# =============================================================================
+
+
+class ErrorPayload(TypedDict, total=False):
+    """Payload for error events stored in events table."""
+
+    error_code: str
+    message: str
+    context: str
+    severity: str  # "critical", "error", "warning"
+    details: Optional[dict[str, Any]]
+    stack_trace: Optional[str]
+
+
+class EventRow(TypedDict, total=False):
+    """Raw database row from events table."""
+
+    id: UUID
+    event_type: str
+    payload: dict[str, Any]
+    created_at: datetime
+    error_hash: Optional[str]
+    occurrence_count: int
+    first_seen_at: Optional[datetime]
+    dismissed_at: Optional[datetime]
+
+
+# =============================================================================
+# Configuration TypedDicts
+# =============================================================================
+
+
+class SystemConfigDict(TypedDict, total=False):
+    """System configuration from config/system.yml."""
+
+    tts: dict[str, Any]
+    qualification: dict[str, Any]
+    management: dict[str, Any]
+    trading: dict[str, Any]
+
+
+class ExitSettingsDict(TypedDict, total=False):
+    """Exit settings from profile or trade config."""
+
+    stop_loss: Optional[dict[str, Any]]
+    take_profit: Optional[dict[str, Any]]
+    breakeven: Optional[dict[str, Any]]
+    trailing: Optional[dict[str, Any]]
+    ema_exit: Optional[dict[str, Any]]
+
+
+# =============================================================================
+# Schwab/Broker TypedDicts
+# =============================================================================
+
+
+class TokensDict(TypedDict):
+    """OAuth tokens for Schwab API."""
+
+    access_token: str
+    refresh_token: str
+    token_type: str
+    expires_in: int
+    scope: str
+    expires_at: float
+
+
+class QuoteDict(TypedDict, total=False):
+    """Quote data from broker API."""
+
+    symbol: str
+    lastPrice: float
+    bidPrice: float
+    askPrice: float
+    bidSize: int
+    askSize: int
+    totalVolume: int
+    quoteTime: int
