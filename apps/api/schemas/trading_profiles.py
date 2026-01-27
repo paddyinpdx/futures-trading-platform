@@ -172,8 +172,8 @@ class ConditionsSettings(BaseModel):
 class QualificationSettings(BaseModel):
     """Signal qualification configuration."""
 
-    min_confidence: int = Field(
-        ..., ge=0, le=100, description="Minimum qualified confidence to open trade - REQUIRED"
+    min_qualified_trade_alert_score: int = Field(
+        ..., ge=0, le=100, description="Minimum qualified score to open trade - REQUIRED"
     )
     alert_types: AlertTypesSettings = Field(default_factory=AlertTypesSettings)
     level_context: LevelContextSettings = Field(default_factory=LevelContextSettings)

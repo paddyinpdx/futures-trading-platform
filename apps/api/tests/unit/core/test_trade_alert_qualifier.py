@@ -27,7 +27,7 @@ from services.trading._qualification import (
 def base_config():
     """Minimal config for testing."""
     return {
-        "min_confidence": 65,
+        "min_qualified_trade_alert_score": 65,
         "stop_loss_pct": 30,
         "profit_target_pct": 50,
         "level_context": {
@@ -151,7 +151,7 @@ class TestMinConfidenceThreshold:
         assert "below_min_score" in str(result.tags)
 
     def test_at_min_score_qualifies(self, qualifier, sample_levels):
-        """Confidence exactly at min_confidence should qualify."""
+        """Confidence exactly at min_qualified_trade_alert_score should qualify."""
         alert = {"direction": "bullish", "raw_score": 65}  # Exactly at threshold
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
@@ -161,7 +161,7 @@ class TestMinConfidenceThreshold:
         assert result.action == "trade"
 
     def test_above_min_score_qualifies(self, qualifier, sample_levels):
-        """Confidence above min_confidence should qualify."""
+        """Confidence above min_qualified_trade_alert_score should qualify."""
         alert = {"direction": "bullish", "raw_score": 80}
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
@@ -582,7 +582,7 @@ class TestMarketConditions:
     def test_freight_train_penalty_configurable(self, sample_levels):
         """Freight train penalty should be configurable."""
         config = {
-            "min_confidence": 65,
+            "min_qualified_trade_alert_score": 65,
             "stop_loss_pct": 30,
             "profit_target_pct": 50,
             "conditions": {
@@ -727,7 +727,7 @@ class TestFullProcessPipeline:
 
     def test_score_clamped_to_zero_for_trades(self, qualifier):
         """Final confidence should be clamped to 0 minimum for accepted trades."""
-        # Use high enough confidence that it passes min_confidence check
+        # Use high enough confidence that it passes min_qualified_trade_alert_score check
         # even after level context penalties
         alert = {"direction": "bullish", "raw_score": 70}
         # Use empty levels so trade passes but confidence stays the same

@@ -119,8 +119,8 @@ class TestQualificationSettings:
     """Tests for QualificationSettings with alert_types."""
 
     def test_default_alert_types(self):
-        """Qualification settings with min_confidence should have default alert types."""
-        settings = QualificationSettings(min_confidence=65)
+        """Qualification settings with min_qualified_trade_alert_score should have default alert types."""
+        settings = QualificationSettings(min_qualified_trade_alert_score=65)
 
         assert settings.alert_types.reversals.enabled is True
         assert settings.alert_types.orb.enabled is False
@@ -128,13 +128,13 @@ class TestQualificationSettings:
     def test_alert_types_with_tickers(self):
         """Should support alert types with custom tickers."""
         settings = QualificationSettings(
-            min_confidence=70,
+            min_qualified_trade_alert_score=70,
             alert_types=AlertTypesSettings(
                 reversals=AlertTypeConfig(enabled=True, trade_alert_ticker="SPX"),
             ),
         )
 
-        assert settings.min_confidence == 70
+        assert settings.min_qualified_trade_alert_score == 70
         assert settings.alert_types.reversals.trade_alert_ticker == "SPX"
 
 
@@ -146,7 +146,7 @@ class TestProfileSettingsIntegration:
         settings = ProfileSettings(
             position={"ticker": "MES1", "quantity": 2},
             qualification={
-                "min_confidence": 65,
+                "min_qualified_trade_alert_score": 65,
                 "alert_types": {
                     "reversals": {"enabled": True, "trade_alert_ticker": "SPX"},
                     "death_cross": {"enabled": True, "trade_alert_ticker": "MES1"},
@@ -177,7 +177,7 @@ class TestProfileSettingsIntegration:
         settings = ProfileSettings(
             position={"ticker": "SPX", "quantity": 1},
             qualification={
-                "min_confidence": 70,
+                "min_qualified_trade_alert_score": 70,
                 "alert_types": {
                     "reversals": True,
                     "death_cross": True,

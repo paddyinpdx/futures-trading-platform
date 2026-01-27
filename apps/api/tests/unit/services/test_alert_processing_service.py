@@ -49,7 +49,7 @@ def base_config():
 def qualification_config():
     """Qualification config dict (profile-level settings)."""
     return {
-        "min_confidence": 65,
+        "min_qualified_trade_alert_score": 65,
     }
 
 
@@ -539,7 +539,7 @@ class TestAllowedTickers:
             last_entry_time="12:30",
             allowed_tickers=[],  # Empty = allow all
         )
-        qualification_config = {"min_confidence": 0}
+        qualification_config = {"min_qualified_trade_alert_score": 0}
 
         with (
             patch(
@@ -653,7 +653,7 @@ class TestConfidenceThreshold:
     """Tests for minimum confidence threshold check."""
 
     @pytest.mark.asyncio
-    async def test_skips_when_below_min_confidence(
+    async def test_skips_when_below_min_qualified_trade_alert_score(
         self,
         mock_db_pool,
         mock_alert_repo,
@@ -681,7 +681,7 @@ class TestConfidenceThreshold:
             last_entry_time="12:30",
             allowed_tickers=["SPX"],
         )
-        qualification_config = {"min_confidence": 65}
+        qualification_config = {"min_qualified_trade_alert_score": 65}
 
         with (
             patch(
@@ -714,10 +714,10 @@ class TestConfidenceThreshold:
                     patch.stopall()
 
         assert result.action == "skip"
-        assert "confidence_below_minimum" in result.reason
+        assert "score_below_minimum" in result.reason
 
     @pytest.mark.asyncio
-    async def test_accepts_when_at_min_confidence(
+    async def test_accepts_when_at_min_qualified_trade_alert_score(
         self,
         mock_db_pool,
         mock_alert_repo,
@@ -745,7 +745,7 @@ class TestConfidenceThreshold:
             last_entry_time="12:30",
             allowed_tickers=["SPX"],
         )
-        qualification_config = {"min_confidence": 65}
+        qualification_config = {"min_qualified_trade_alert_score": 65}
 
         with (
             patch(

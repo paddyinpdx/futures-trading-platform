@@ -233,21 +233,66 @@ def parse_row_by_type(row: dict, data_type: DataType) -> Optional[dict]:
         )
 
     if data_type == "trade_alerts":
-        # New format: source,ticker,direction,price,raw_score,signal_type
-        if len(parts) < 6:
-            raise ValueError(
-                f"Missing source prefix. Expected format: SOURCE,ticker,direction,price,raw_score,signal_type. "
-                f"Got {len(parts)} fields instead of 6. Update your TradingView indicator to include the source prefix (e.g., REV,SPX,bullish,...)"
-            )
+        # Check if this is the new unified format: timestamp,ALERT_MESSAGE
+        # where ALERT_MESSAGE is pipe-delimited (e.g., "REV|SPX|bullish|Engulfment|65|6935.97")
+        if len(parts) == 1 and "|" in parts[0]:
+            # New unified format: alert message is already pipe-delimited
+            tv_alert_message = parts[0]
+            alert_parts = tv_alert_message.split("|")
 
-        source = parts[0]
-        ticker = parts[1].replace("!", "")
-        raw_direction = parts[2]
-        try:
-            price = Decimal(parts[3])
-            raw_score = int(parts[4])
-        except (InvalidOperation, ValueError) as e:
-            raise ValueError(f"Invalid number: {e}")
+            if len(alert_parts) < 4:
+                raise ValueError(f"Invalid alert message format: {tv_alert_message}")
+
+            source = alert_parts[0].upper()
+            ticker = alert_parts[1].replace("!", "")
+            raw_direction = alert_parts[2]
+
+            # MAC format: MAC|TICKER|DIRECTION|PATTERN|PRICE (5 parts)
+            # REV format: REV|TICKER|DIRECTION|PATTERN|RAW_SCORE|PRICE (6 parts)
+            if source == "MAC":
+                if len(alert_parts) < 5:
+                    raise ValueError(f"MAC alert needs at least 5 fields: {tv_alert_message}")
+                pattern = alert_parts[3]
+                try:
+                    price = Decimal(alert_parts[4])
+                except InvalidOperation as e:
+                    raise ValueError(f"Invalid price: {e}")
+                raw_score = 75  # Default for MAC alerts
+            else:
+                if len(alert_parts) < 6:
+                    raise ValueError(f"REV alert needs at least 6 fields: {tv_alert_message}")
+                pattern = alert_parts[3]
+                try:
+                    raw_score = int(alert_parts[4])
+                    price = Decimal(alert_parts[5])
+                except (InvalidOperation, ValueError) as e:
+                    raise ValueError(f"Invalid number: {e}")
+        else:
+            # Legacy comma-separated format: source,ticker,direction,price,raw_score,signal_type
+            if len(parts) < 6:
+                raise ValueError(
+                    f"Missing source prefix. Expected format: SOURCE,ticker,direction,price,raw_score,signal_type. "
+                    f"Got {len(parts)} fields instead of 6. Update your TradingView indicator to include the source prefix (e.g., REV,SPX,bullish,...)"
+                )
+
+            source = parts[0]
+            ticker = parts[1].replace("!", "")
+            raw_direction = parts[2]
+            try:
+                price = Decimal(parts[3])
+                raw_score = int(parts[4])
+            except (InvalidOperation, ValueError) as e:
+                raise ValueError(f"Invalid number: {e}")
+
+            pattern = parts[5] if len(parts) > 5 else ""
+
+            # Construct pipe-delimited tv_alert_message matching live webhook format
+            if source.upper() == "MAC":
+                tv_alert_message = f"{source}|{ticker}|{raw_direction}|{pattern}|{price}"
+            else:
+                tv_alert_message = (
+                    f"{source}|{ticker}|{raw_direction}|{pattern}|{raw_score}|{price}"
+                )
 
         # Trade alerts use bullish/bearish (market sentiment), not long/short (position direction)
         if raw_direction not in ["bullish", "bearish"]:
@@ -260,19 +305,6 @@ def parse_row_by_type(row: dict, data_type: DataType) -> Optional[dict]:
                 raise ValueError(f"Invalid direction: {raw_direction}")
 
         direction = raw_direction
-
-        # Pattern/signal type is the remaining part after the 5 required fields
-        pattern = parts[5] if len(parts) > 5 else ""
-
-        # Construct pipe-delimited tv_alert_message matching live webhook format
-        # Format: SOURCE|TICKER|DIRECTION|PATTERN|RAW_SCORE|PRICE
-        # This ensures _extract_confidence_from_message() works the same for backfill and live
-        if source.upper() == "MAC":
-            # MAC format: MAC|TICKER|DIRECTION|PATTERN|PRICE (no raw_score)
-            tv_alert_message = f"{source}|{ticker}|{raw_direction}|{pattern}|{price}"
-        else:
-            # REV format: REV|TICKER|DIRECTION|PATTERN|RAW_SCORE|PRICE
-            tv_alert_message = f"{source}|{ticker}|{raw_direction}|{pattern}|{raw_score}|{price}"
 
         return {
             "created_at": timestamp,

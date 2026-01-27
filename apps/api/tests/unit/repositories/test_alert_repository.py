@@ -281,6 +281,95 @@ class TestStoreConfidence:
         assert row["raw_score"] == 75
         assert row["qualified_score"] == 80
 
+    @pytest.mark.asyncio
+    async def test_stores_skip_reason_in_column(self, db):
+        """Should store skip_reason in trade_skip_reason column when qualification skips."""
+        repo = AlertRepository(db)
+
+        # First create an alert
+        alert_id, _ = await repo.store_trade_alert(
+            {
+                "ticker": "SPX",
+                "source": "REV",
+                "direction": "bullish",
+                "price": 6000.00,
+            }
+        )
+
+        # Create a mock qualification result with skip
+        class MockSkipResult:
+            qualified_score = 75
+            raw_score = 75
+            action = "skip"
+            skip_reason = "volatility 21%ile < 25"
+            tags = ["blocked:low_volatility:21%ile"]
+            stop_loss_pct = None
+            profit_target_pct = None
+            nearest_support = None
+            nearest_resistance = None
+            confluence_count = 0
+            directional_bias = None
+            qualification_trace = [{"step": "volatility_check", "result": "disqualified"}]
+
+        result = MockSkipResult()
+
+        conf_id = await repo.store_confidence(alert_id, 75, result)
+
+        row = await db.fetchrow("SELECT * FROM trade_alert_qualifications WHERE id = $1", conf_id)
+        assert row["trade_skip_reason"] == "volatility 21%ile < 25"
+
+    @pytest.mark.asyncio
+    async def test_stores_skip_reason_for_backtest(self, db):
+        """Should store skip_reason for backtest qualifications (not just live)."""
+        import json
+        from uuid import uuid4
+
+        repo = AlertRepository(db)
+        backtest_run_id = uuid4()
+
+        # Create a backtest run first
+        await db.execute(
+            """
+            INSERT INTO backtest_runs (id, status, date_range_start, date_range_end, config_snapshot)
+            VALUES ($1, 'running', CURRENT_DATE, CURRENT_DATE, $2)
+            """,
+            backtest_run_id,
+            json.dumps({"test": True}),
+        )
+
+        # Create an alert
+        alert_id, _ = await repo.store_trade_alert(
+            {
+                "ticker": "SPX",
+                "source": "REV",
+                "direction": "bullish",
+                "price": 6000.00,
+            }
+        )
+
+        # Create a mock qualification result with skip
+        class MockSkipResult:
+            qualified_score = 75
+            raw_score = 75
+            action = "skip"
+            skip_reason = "volatility 21%ile < 25"
+            tags = ["blocked:low_volatility:21%ile"]
+            stop_loss_pct = None
+            profit_target_pct = None
+            nearest_support = None
+            nearest_resistance = None
+            confluence_count = 0
+            directional_bias = None
+            qualification_trace = [{"step": "volatility_check", "result": "disqualified"}]
+
+        result = MockSkipResult()
+
+        conf_id = await repo.store_confidence(alert_id, 75, result, backtest_run_id=backtest_run_id)
+
+        row = await db.fetchrow("SELECT * FROM trade_alert_qualifications WHERE id = $1", conf_id)
+        assert row["trade_skip_reason"] == "volatility 21%ile < 25"
+        assert row["backtest_run_id"] == backtest_run_id
+
 
 class TestStoreLevel:
     """Tests for store_level method."""

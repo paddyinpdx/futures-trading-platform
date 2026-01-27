@@ -64,7 +64,7 @@ def profile_with_restrictions(base_exit_settings):
         "is_system": False,
         "settings": {
             "position": {"ticker": "MES1", "quantity": 1},
-            "qualification": {"min_confidence": 70},
+            "qualification": {"min_qualified_trade_alert_score": 70},
             "management": {
                 "exit_settings": base_exit_settings,
                 "max_open_trades": 3,
@@ -97,7 +97,7 @@ def profile_without_restrictions(base_exit_settings):
         "is_system": True,
         "settings": {
             "position": {"ticker": "MES1", "quantity": 1},
-            "qualification": {"min_confidence": 65},
+            "qualification": {"min_qualified_trade_alert_score": 65},
             "management": {
                 "exit_settings": base_exit_settings,
                 "max_open_trades": 3,
@@ -208,7 +208,7 @@ class TestHasRestrictions:
                 "name": "EMPTY_RESTRICTIONS",
                 "settings": {
                     "position": {"ticker": "MES1", "quantity": 1},
-                    "qualification": {"min_confidence": 65},
+                    "qualification": {"min_qualified_trade_alert_score": 65},
                     "management": {
                         "exit_settings": base_exit_settings,
                         "max_open_trades": 3,
@@ -282,7 +282,7 @@ class TestGetPositionSettings:
                         "ticker": "MES1",
                         "quantity": 10,
                     },
-                    "qualification": {"min_confidence": 65},
+                    "qualification": {"min_qualified_trade_alert_score": 65},
                     "management": {
                         "exit_settings": base_exit_settings,
                         "max_open_trades": 3,

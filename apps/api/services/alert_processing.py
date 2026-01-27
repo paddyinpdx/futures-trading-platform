@@ -313,10 +313,10 @@ class TradeAlertProcessingService:
 
         # Check minimum score threshold
         if raw_score > 0:
-            min_confidence = self._qualification_config.get("min_confidence", 70)
-            if qualified_score < min_confidence:
-                skip_reason = f"confidence_below_minimum_{min_confidence}"
-                log_debug(f"Alert below minimum score: {qualified_score} < {min_confidence}")
+            min_score = self._qualification_config.get("min_qualified_trade_alert_score", 70)
+            if qualified_score < min_score:
+                skip_reason = f"score_below_minimum_{min_score}"
+                log_debug(f"Alert below minimum score: {qualified_score} < {min_score}")
                 if trade_alert_qualification_id:
                     await self.alert_repo.set_trade_skip_reason(alert_id, skip_reason)
                 return TradeAlertProcessingResult(

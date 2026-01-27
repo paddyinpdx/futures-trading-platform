@@ -31,7 +31,7 @@ def _make_base_profile_settings():
             "quantity": 1,
         },
         "qualification": {
-            "min_confidence": 65,
+            "min_qualified_trade_alert_score": 65,
         },
         "management": {
             "max_open_trades": 3,

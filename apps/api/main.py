@@ -188,7 +188,7 @@ async def get_db_pool():
                 profile_settings = await profile_config_service.get_profile_settings()
                 # Build qualification config dict from profile settings
                 qualification_config = {
-                    "min_confidence": profile_settings.qualification.min_confidence,
+                    "min_qualified_trade_alert_score": profile_settings.qualification.min_qualified_trade_alert_score,
                     "level_context": profile_settings.qualification.level_context.model_dump(),
                     "fvg": profile_settings.qualification.fvg.model_dump(),
                     "hard_rejections": profile_settings.qualification.hard_rejections.model_dump(),

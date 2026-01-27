@@ -826,16 +826,16 @@ class TradeAlertQualifier:
         )
 
         # === Stage 7: Min Score Threshold check ===
-        if "min_confidence" not in config:
+        if "min_qualified_trade_alert_score" not in config:
             raise ValueError(
-                "min_confidence not set in qualifier config - profile must specify min_confidence"
+                "min_qualified_trade_alert_score not set in qualifier config - profile must specify this"
             )
-        min_score = config["min_confidence"]
+        min_score = config["min_qualified_trade_alert_score"]
         if score < min_score:
             trace.add_step(
                 "Min Score Threshold",
                 f"DISQUALIFIED ({score} < {min_score})",
-                against="profile:min_confidence",
+                against="profile:min_qualified_trade_alert_score",
             )
             return TradeAlertQualificationResult(
                 action="skip",
@@ -857,7 +857,7 @@ class TradeAlertQualifier:
         trace.add_step(
             "Min Score Threshold",
             f"QUALIFIED ({score} >= {min_score})",
-            against="profile:min_confidence",
+            against="profile:min_qualified_trade_alert_score",
         )
 
         return TradeAlertQualificationResult(

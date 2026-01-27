@@ -9,7 +9,7 @@ import pytest
 
 
 def make_valid_profile_settings(
-    min_confidence: int = 70,
+    min_qualified_trade_alert_score: int = 70,
     max_open_trades: int = 3,
     ticker: str = "MES1",
     quantity: int = 1,
@@ -17,7 +17,7 @@ def make_valid_profile_settings(
     """Create valid profile settings with all required fields."""
     return {
         "position": {"ticker": ticker, "quantity": quantity},
-        "qualification": {"min_confidence": min_confidence},
+        "qualification": {"min_qualified_trade_alert_score": min_qualified_trade_alert_score},
         "management": {
             "max_open_trades": max_open_trades,
             "exit_settings": {
@@ -92,7 +92,9 @@ class TestTradingProfilesCRUD:
         # CREATE
         create_data = {
             "name": profile_name,
-            "settings": make_valid_profile_settings(min_confidence=70, max_open_trades=3),
+            "settings": make_valid_profile_settings(
+                min_qualified_trade_alert_score=70, max_open_trades=3
+            ),
             "description": "Test profile for API tests",
         }
 
@@ -107,17 +109,19 @@ class TestTradingProfilesCRUD:
         assert response.status_code == 200
         data = response.json()
         assert data["name"] == profile_name
-        assert data["settings"]["qualification"]["min_confidence"] == 70
+        assert data["settings"]["qualification"]["min_qualified_trade_alert_score"] == 70
 
         # UPDATE
         update_data = {
-            "settings": make_valid_profile_settings(min_confidence=80, max_open_trades=5)
+            "settings": make_valid_profile_settings(
+                min_qualified_trade_alert_score=80, max_open_trades=5
+            )
         }
 
         response = await client.patch(f"/trading-profiles/{profile_name}", json=update_data)
         assert response.status_code == 200
         data = response.json()
-        assert data["settings"]["qualification"]["min_confidence"] == 80
+        assert data["settings"]["qualification"]["min_qualified_trade_alert_score"] == 80
         assert data["settings"]["management"]["max_open_trades"] == 5
 
         # DELETE
@@ -168,7 +172,7 @@ class TestTradingProfilesWithRestrictions:
             "name": profile_name,
             "settings": {
                 "position": {"ticker": "MES1", "quantity": 1},
-                "qualification": {"min_confidence": 70},
+                "qualification": {"min_qualified_trade_alert_score": 70},
                 "management": {
                     "max_open_trades": 3,
                     "exit_settings": {
@@ -275,7 +279,7 @@ class TestTradingProfilesDuplication:
         # Create source profile
         create_data = {
             "name": source_profile,
-            "settings": make_valid_profile_settings(min_confidence=75),
+            "settings": make_valid_profile_settings(min_qualified_trade_alert_score=75),
         }
         response = await client.post("/trading-profiles", json=create_data)
         assert response.status_code == 201, f"Failed: {response.json()}"
@@ -290,7 +294,7 @@ class TestTradingProfilesDuplication:
         assert data["name"] == target_profile
         assert data["is_active"] is False  # Duplicates are not active
         # Should have same settings as source
-        assert data["settings"]["qualification"]["min_confidence"] == 75
+        assert data["settings"]["qualification"]["min_qualified_trade_alert_score"] == 75
 
         # Clean up
         await client.delete(f"/trading-profiles/{source_profile}")

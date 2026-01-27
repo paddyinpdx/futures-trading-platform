@@ -470,13 +470,14 @@ class AlertRepository(BaseRepository):
 
         row = await self.fetchrow(
             """
-            INSERT INTO trade_alert_qualifications (trade_alert_id, raw_score, qualified_score, qualification_details, qualification_trace, backtest_run_id)
-            VALUES ($1, $2, $3, $4, $5, $6)
+            INSERT INTO trade_alert_qualifications (trade_alert_id, raw_score, qualified_score, qualification_details, qualification_trace, trade_skip_reason, backtest_run_id)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
             ON CONFLICT (trade_alert_id, COALESCE(backtest_run_id, '00000000-0000-0000-0000-000000000000'::uuid)) DO UPDATE SET
                 raw_score = EXCLUDED.raw_score,
                 qualified_score = EXCLUDED.qualified_score,
                 qualification_details = EXCLUDED.qualification_details,
                 qualification_trace = EXCLUDED.qualification_trace,
+                trade_skip_reason = EXCLUDED.trade_skip_reason,
                 created_at = now()
             RETURNING id
         """,
@@ -485,6 +486,7 @@ class AlertRepository(BaseRepository):
             qualified_score,
             json.dumps(details),
             json.dumps(qualification_trace) if qualification_trace else None,
+            qualification_result.skip_reason,
             backtest_run_id,
         )
 

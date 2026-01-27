@@ -242,7 +242,7 @@ class TestExtractRequirementsIntegration:
         """Should handle a complex profile with all requirement types."""
         profile_settings = {
             "position": {"ticker": "MES1", "quantity": 2},
-            "qualification": {"min_confidence": 70},
+            "qualification": {"min_qualified_trade_alert_score": 70},
             "management": {
                 "restrictions": [
                     {"type": "price", "ticker": "SPX", "operator": "above", "value": 6000},

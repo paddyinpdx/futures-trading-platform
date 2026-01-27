@@ -1,6 +1,6 @@
 //@version=6
 indicator("PB Moving Averages", overlay = true)
-import paddyinpdx/PBUtilsLib/22 as utils
+import paddyinpdx/PBUtilsLib/25 as utils
 
 time_zone = "America/Los_Angeles"
 
@@ -149,26 +149,41 @@ if death_cross_raw
     bar_index_last_death_cross := bar_index
 
 // Send MAC (MA Cross) trade alerts only for qualified crosses on 5m timeframe
+// Use open of the bar - that's when we could enter after seeing the cross form
 if golden_cross and is_5m_timeframe and barstate.isconfirmed
-    // Log for CSV export (source prefix for smart routing)
-    utils.log_signal(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "MAC", "bullish", close, 0, "Golden Cross")
-    // Send trade alert (MAC = MA Cross)
-    alert("MAC|" + syminfo.ticker + "|bullish|Golden Cross|" + str.tostring(close), alert.freq_once_per_bar)
+    alertMsg = "MAC|" + syminfo.ticker + "|bullish|Golden Cross|" + str.tostring(open)
+    alert(alertMsg, alert.freq_once_per_bar)
+    utils.log_alert(use_csv_logging, csv_mode, csv_start_date, csv_end_date, alertMsg)
 
 if death_cross and is_5m_timeframe and barstate.isconfirmed
-    // Log for CSV export (source prefix for smart routing)
-    utils.log_signal(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "MAC", "bearish", close, 0, "Death Cross")
-    // Send trade alert (MAC = MA Cross)
-    alert("MAC|" + syminfo.ticker + "|bearish|Death Cross|" + str.tostring(close), alert.freq_once_per_bar)
+    alertMsg = "MAC|" + syminfo.ticker + "|bearish|Death Cross|" + str.tostring(open)
+    alert(alertMsg, alert.freq_once_per_bar)
+    utils.log_alert(use_csv_logging, csv_mode, csv_start_date, csv_end_date, alertMsg)
 
 crossover_yval = (ema_5m_8 + ema_5m_21) / 2
 
-// --- Plot Crossover Circles ---
+// --- Plot Crossover Labels ---
 // Show all raw crosses for visual reference, but color differently for qualified vs filtered
-// Qualified crosses: solid color, Filtered crosses: very transparent
-plotshape(show_5m_mas and golden_cross ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.green, 30), size=size.large, title="Golden Cross (Qualified)")
+// Qualified crosses: label at cross point + vertical highlight line, Filtered: small faded circles
+if show_5m_mas and golden_cross
+    // Main label at crossover point
+    label.new(bar_index, crossover_yval, "▲ MAC",
+             color=color.new(color.green, 70), style=label.style_label_up,
+             textcolor=color.white, text_formatting=text.format_bold,
+             size=size.normal, yloc=yloc.price)
+    // Vertical highlight line extending down from signal
+    line.new(bar_index, crossover_yval, bar_index, crossover_yval - 50,
+             color=color.lime, width=1, style=line.style_dashed)
 plotshape(show_5m_mas and golden_cross_raw and not golden_cross ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.green, 85), size=size.small, title="Golden Cross (Filtered)")
-plotshape(show_5m_mas and death_cross ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.red, 30), size=size.large, title="Death Cross (Qualified)")
+if show_5m_mas and death_cross
+    // Main label at crossover point
+    label.new(bar_index, crossover_yval, "MAC ▼",
+             color=color.new(color.red, 70), style=label.style_label_down,
+             textcolor=color.white, text_formatting=text.format_bold,
+             size=size.normal, yloc=yloc.price)
+    // Vertical highlight line extending up from signal
+    line.new(bar_index, crossover_yval, bar_index, crossover_yval + 50,
+             color=color.fuchsia, width=1, style=line.style_dashed)
 plotshape(show_5m_mas and death_cross_raw and not death_cross ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.red, 85), size=size.small, title="Death Cross (Filtered)")
 // plotshape(show_5m_mas and death_cross ? crossover_yval + 4 : na, style=shape.diamond, location=location.absolute, color=color.new(color.black, 100), size=size.small, text = "💀")
 

@@ -278,13 +278,21 @@ export function AlertCard({ alert }: AlertCardProps) {
       {/* Trade Badge - shows trade status for qualified alerts */}
       {/* Priority: 1. Blocked/Ignored (skip reason), 2. Pending approval, 3. Traded */}
       {/* trade_skip_reason takes priority - if blocked, show that even if a trade exists from previous run */}
+      {/* Blocked (red) = went through qualification but was rejected (has qualification_details with action=skip) */}
+      {/* Ignored (gray) = rejected before qualification (no qualification_details or early rejection) */}
       {alert.trade_skip_reason ? (
         <TooltipProvider>
           <Tooltip>
             <TooltipTrigger asChild>
-              <span className="px-2.5 py-1 rounded-full bg-zinc-500/20 text-zinc-400 border border-zinc-500/30 text-xs font-bold whitespace-nowrap cursor-pointer">
-                ⊘ Ignored
-              </span>
+              {qualificationDetails?.action === 'skip' ? (
+                <span className="px-2.5 py-1 rounded-full bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30 text-xs font-bold whitespace-nowrap cursor-pointer">
+                  ⊘ Blocked
+                </span>
+              ) : (
+                <span className="px-2.5 py-1 rounded-full bg-zinc-500/20 text-zinc-400 border border-zinc-500/30 text-xs font-bold whitespace-nowrap cursor-pointer">
+                  ⊘ Ignored
+                </span>
+              )}
             </TooltipTrigger>
             <TooltipContent side="bottom" className="bg-zinc-700 text-white border-zinc-600">
               {alert.trade_skip_reason.replace(/_/g, ' ')}

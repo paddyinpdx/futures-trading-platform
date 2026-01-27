@@ -2,14 +2,15 @@
 -- PostgreSQL database dump
 --
 
-\restrict BtbC0RRsi5sXmNL2aMvJMvNRTFa5s5qqdBIEDd23Thb0Sg5kZR8uIcEYV24f0Rb
+\restrict agZGp6cjTtYWebIP0o2HoJYIju1TicFbo28abBeTVdHQLwfLmc7YwTAA2Er4DbI
 
 -- Dumped from database version 16.11
--- Dumped by pg_dump version 16.11
+-- Dumped by pg_dump version 17.6 (Homebrew)
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
 SET idle_in_transaction_session_timeout = 0;
+SET transaction_timeout = 0;
 SET client_encoding = 'UTF8';
 SET standard_conforming_strings = on;
 SELECT pg_catalog.set_config('search_path', '', false);
@@ -1373,5 +1374,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict BtbC0RRsi5sXmNL2aMvJMvNRTFa5s5qqdBIEDd23Thb0Sg5kZR8uIcEYV24f0Rb
+\unrestrict agZGp6cjTtYWebIP0o2HoJYIju1TicFbo28abBeTVdHQLwfLmc7YwTAA2Er4DbI
 

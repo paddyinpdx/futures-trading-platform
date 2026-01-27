@@ -92,7 +92,7 @@ class TestBacktestRunAPI:
             "backtest",
             json={
                 "date": yesterday,
-                "trade_alert_qualification": {"min_confidence": 80},
+                "trade_alert_qualification": {"min_qualified_trade_alert_score": 80},
             },
         )
 
@@ -320,7 +320,7 @@ class TestBacktestProfileTickerResolution:
                         "ticker": "MES1",
                         "quantity": 1,
                     },
-                    "qualification": {"min_confidence": 65},
+                    "qualification": {"min_qualified_trade_alert_score": 65},
                     "management": {
                         "max_open_trades": 3,
                         "exit_settings": {"stop_loss": {"points_from_entry": -10}},
@@ -396,7 +396,7 @@ class TestBacktestFuturesInstrumentType:
                             "ticker": "MES1",
                             "quantity": 1,
                         },
-                        "qualification": {"min_confidence": 50},
+                        "qualification": {"min_qualified_trade_alert_score": 50},
                         "management": {
                             "max_open_trades": 3,
                             "exit_settings": {"stop_loss": {"points_from_entry": -10}},
@@ -497,7 +497,7 @@ class TestBacktestFuturesInstrumentType:
                             "ticker": "MES1",
                             "quantity": 1,
                         },
-                        "qualification": {"min_confidence": 50},
+                        "qualification": {"min_qualified_trade_alert_score": 50},
                         "management": {
                             "max_open_trades": 3,
                             "exit_settings": {"stop_loss": {"points_from_entry": -10}},
@@ -569,7 +569,7 @@ class TestBacktestFuturesInstrumentType:
                             "ticker": "MES1",
                             "quantity": 1,
                         },
-                        "qualification": {"min_confidence": 50},
+                        "qualification": {"min_qualified_trade_alert_score": 50},
                         "management": {
                             "max_open_trades": 3,
                             "exit_settings": {"stop_loss": {"points_from_entry": -10}},
@@ -667,7 +667,7 @@ class TestBacktestFuturesInstrumentType:
                             "quantity": 1,
                         },
                         "qualification": {
-                            "min_confidence": 50,
+                            "min_qualified_trade_alert_score": 50,
                             "alert_types": {
                                 "reversals": {
                                     "enabled": True,
@@ -919,7 +919,7 @@ class TestBacktestRunIsolation:
                             "ticker": "MES1",
                             "quantity": 1,
                         },
-                        "qualification": {"min_confidence": 50},
+                        "qualification": {"min_qualified_trade_alert_score": 50},
                         "management": {
                             "max_open_trades": 3,
                             "exit_settings": {"stop_loss": {"points_from_entry": -10}},
@@ -1018,7 +1018,7 @@ class TestBacktestRunIsolation:
                             "ticker": "MES1",
                             "quantity": 1,
                         },
-                        "qualification": {"min_confidence": 50},
+                        "qualification": {"min_qualified_trade_alert_score": 50},
                         "management": {
                             "max_open_trades": 3,
                             "exit_settings": {"stop_loss": {"points_from_entry": -10}},

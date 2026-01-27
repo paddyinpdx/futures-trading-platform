@@ -74,7 +74,7 @@ describe('Trading Profiles API', () => {
       const data = await response.json()
       // Settings are nested under the settings property
       // Check qualification settings
-      expect(data.settings.qualification).toHaveProperty('min_confidence')
+      expect(data.settings.qualification).toHaveProperty('min_qualified_trade_alert_score')
       // Check management settings - stop_loss is now inside exit_settings
       expect(data.settings.management).toHaveProperty('exit_settings')
     }

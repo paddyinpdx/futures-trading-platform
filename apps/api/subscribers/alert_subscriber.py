@@ -74,7 +74,7 @@ class AlertQualifierSubscriber:
         tz = pytz.timezone(system_config.get("timezone", "America/Los_Angeles"))
         # Build the qualifier config dict from typed settings
         qualifier_config = {
-            "min_confidence": settings.qualification.min_confidence,
+            "min_qualified_trade_alert_score": settings.qualification.min_qualified_trade_alert_score,
             "level_context": settings.qualification.level_context.model_dump(),
             "fvg": settings.qualification.fvg.model_dump(),
             "hard_rejections": settings.qualification.hard_rejections.model_dump(),
@@ -305,8 +305,6 @@ class AlertQualifierSubscriber:
             # Check if qualification resulted in skip (hard rejection)
             if result.action == "skip":
                 await self._publish_disqualified(event, qualified_score, result.skip_reason, result)
-                # Store skip reason
-                await alert_repo.set_trade_skip_reason(alert_id, result.skip_reason)
                 return {
                     "action": "disqualified",
                     "qualified_score": qualified_score,
@@ -626,9 +624,7 @@ class TradeOpeningSubscriber:
             }
 
         # Check minimum score threshold (typed access)
-        min_score = (
-            settings.qualification.min_confidence
-        )  # Profile setting still named min_confidence
+        min_score = settings.qualification.min_qualified_trade_alert_score
         if qualified_score < min_score:
             log_debug(
                 f"Score {qualified_score} below minimum {min_score}, "

@@ -80,7 +80,7 @@ export interface AlertTypeConfig {
 export interface TradingProfileSettings {
   position?: PositionSettings
   qualification: {
-    min_confidence: number
+    min_qualified_trade_alert_score: number
     alert_types?: {
       reversals?: AlertTypeConfig | boolean  // boolean for backward compat
       death_cross?: AlertTypeConfig | boolean

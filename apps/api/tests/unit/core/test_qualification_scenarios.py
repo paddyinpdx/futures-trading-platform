@@ -32,7 +32,7 @@ def qualifier():
     directly (extracted by AlertProcessingService), not the full config.
     """
     config = {
-        "min_confidence": 65,
+        "min_qualified_trade_alert_score": 65,
         "level_context": {
             "threshold": 5.0,
             "max_bonus": 25,

@@ -377,7 +377,7 @@ WHERE created_at < NOW() - INTERVAL '1 day';
 INSERT INTO trading_profiles (name, settings, is_active, is_system, description) VALUES
   ('DEFAULT', '{
     "position": {"ticker": "MES1", "quantity": 10},
-    "qualification": {"min_confidence": 65, "alert_types": {"reversals": {"enabled": true}, "death_cross": {"enabled": true}, "golden_cross": {"enabled": true}, "orb": {"enabled": false}}},
+    "qualification": {"min_qualified_trade_alert_score": 65, "alert_types": {"reversals": {"enabled": true}, "death_cross": {"enabled": true}, "golden_cross": {"enabled": true}, "orb": {"enabled": false}}},
     "management": {
       "max_open_trades": 3,
       "exit_settings": {
@@ -389,7 +389,7 @@ INSERT INTO trading_profiles (name, settings, is_active, is_system, description)
   }'::jsonb, true, true, 'System default profile'),
   ('BACKTEST', '{
     "position": {"ticker": "MES1", "quantity": 10},
-    "qualification": {"min_confidence": 65, "alert_types": {"reversals": {"enabled": true}, "death_cross": {"enabled": true}, "golden_cross": {"enabled": true}, "orb": {"enabled": false}}},
+    "qualification": {"min_qualified_trade_alert_score": 65, "alert_types": {"reversals": {"enabled": true}, "death_cross": {"enabled": true}, "golden_cross": {"enabled": true}, "orb": {"enabled": false}}},
     "management": {
       "max_open_trades": 3,
       "exit_settings": {

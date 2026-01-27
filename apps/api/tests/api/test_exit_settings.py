@@ -14,7 +14,7 @@ import pytest
 
 def make_profile_with_exits(
     name: str,
-    min_confidence: int = 65,
+    min_qualified_trade_alert_score: int = 65,
     max_open_trades: int = 3,
     exit_settings: dict = None,
 ) -> dict:
@@ -23,7 +23,7 @@ def make_profile_with_exits(
         "name": name,
         "settings": {
             "position": {"ticker": "MES1", "quantity": 1},
-            "qualification": {"min_confidence": min_confidence},
+            "qualification": {"min_qualified_trade_alert_score": min_qualified_trade_alert_score},
             "management": {
                 "max_open_trades": max_open_trades,
                 "exit_settings": exit_settings or {"stop_loss": {"points_from_entry": -10}},
@@ -247,7 +247,7 @@ class TestProfileWithExitSettings:
         update_data = {
             "settings": {
                 "position": {"ticker": "MES1", "quantity": 1},
-                "qualification": {"min_confidence": 70},
+                "qualification": {"min_qualified_trade_alert_score": 70},
                 "management": {
                     "max_open_trades": 3,
                     "exit_settings": {
@@ -400,7 +400,7 @@ class TestExitSettingsIntegration:
         """Create profile with exit_settings, activate, verify in active endpoint."""
         profile_data = make_profile_with_exits(
             "test_workflow_exits",
-            min_confidence=68,
+            min_qualified_trade_alert_score=68,
             max_open_trades=2,
             exit_settings={
                 "take_profit": {
