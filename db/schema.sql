@@ -2,14 +2,15 @@
 -- PostgreSQL database dump
 --
 
-\restrict 8LBDas8jlJpQ5AXT0PCCPyKzN6XFOd8W22kZmFdeJyGKzkkJyOFSm4HcEgPvm0I
+\restrict TPlblOlk0l2lhkvRbLja16Gi5yDLewdgqFfpB7m4OM13A1rbefCICSAMtdmtR6J
 
 -- Dumped from database version 16.11
--- Dumped by pg_dump version 16.11
+-- Dumped by pg_dump version 17.6 (Homebrew)
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
 SET idle_in_transaction_session_timeout = 0;
+SET transaction_timeout = 0;
 SET client_encoding = 'UTF8';
 SET standard_conforming_strings = on;
 SELECT pg_catalog.set_config('search_path', '', false);
@@ -1050,6 +1051,13 @@ CREATE INDEX idx_backtest_runs_status ON public.backtest_runs USING btree (statu
 
 
 --
+-- Name: idx_conditions_backfill_unique; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE UNIQUE INDEX idx_conditions_backfill_unique ON public.conditions USING btree (ticker, source, created_at);
+
+
+--
 -- Name: idx_events_created_at; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1099,6 +1107,13 @@ CREATE INDEX idx_gaps_ticker_time ON public.gaps USING btree (ticker, created_at
 
 
 --
+-- Name: idx_level_alerts_backfill_unique; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE UNIQUE INDEX idx_level_alerts_backfill_unique ON public.level_alerts USING btree (ticker, source, level_name, created_at);
+
+
+--
 -- Name: idx_level_alerts_ticker_level; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1117,6 +1132,13 @@ CREATE INDEX idx_level_alerts_ticker_time ON public.level_alerts USING btree (ti
 --
 
 CREATE INDEX idx_level_alerts_timestamp ON public.level_alerts USING btree (created_at DESC);
+
+
+--
+-- Name: idx_levels_backfill_unique; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE UNIQUE INDEX idx_levels_backfill_unique ON public.levels USING btree (ticker, source, name, created_at);
 
 
 --
@@ -1225,6 +1247,13 @@ CREATE INDEX idx_trade_alert_qualifications_trade_alert_id ON public.trade_alert
 
 
 --
+-- Name: idx_trade_alerts_backfill_unique; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE UNIQUE INDEX idx_trade_alerts_backfill_unique ON public.trade_alerts USING btree (ticker, source, direction, price, created_at);
+
+
+--
 -- Name: idx_trade_alerts_ticker_time; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1309,6 +1338,13 @@ CREATE UNIQUE INDEX idx_trading_profiles_active ON public.trading_profiles USING
 
 
 --
+-- Name: idx_zones_backfill_unique; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE UNIQUE INDEX idx_zones_backfill_unique ON public.zones USING btree (ticker, name, created_at);
+
+
+--
 -- Name: idx_zones_lookup; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1381,5 +1417,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict 8LBDas8jlJpQ5AXT0PCCPyKzN6XFOd8W22kZmFdeJyGKzkkJyOFSm4HcEgPvm0I
+\unrestrict TPlblOlk0l2lhkvRbLja16Gi5yDLewdgqFfpB7m4OM13A1rbefCICSAMtdmtR6J
 

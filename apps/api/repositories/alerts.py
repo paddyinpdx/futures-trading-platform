@@ -1058,6 +1058,93 @@ class AlertRepository(BaseRepository):
                 return 0
         return 0
 
+    async def delete_trade_alerts_by_source_and_ticker(
+        self,
+        sources: list[str],
+        tickers: list[str],
+        min_ts,
+        max_ts,
+    ) -> int:
+        """
+        Delete trade alerts for the given sources AND tickers within the date range.
+        Handles foreign key constraints by deleting related trades and qualifications first.
+
+        IMPORTANT: Both source AND ticker must match. This allows MES1 and MNQ1 data
+        to coexist for the same source (e.g., REV alerts for both tickers).
+
+        Args:
+            sources: List of source prefixes (e.g., ['REV', 'MAC'])
+            tickers: List of tickers (e.g., ['MES1', 'MNQ1'])
+            min_ts: Start of date range
+            max_ts: End of date range
+
+        Returns:
+            Number of trade alerts deleted
+        """
+        if not sources or not tickers:
+            return 0
+
+        # Extend max_ts to end of day to capture all records
+        max_ts_end_of_day = max_ts.replace(hour=23, minute=59, second=59, microsecond=999999)
+
+        # First delete trades that reference qualifications for these alerts
+        await self.execute(
+            """
+            DELETE FROM trades WHERE trade_alert_qualification_id IN (
+                SELECT taq.id FROM trade_alert_qualifications taq
+                JOIN trade_alerts ta ON taq.trade_alert_id = ta.id
+                WHERE ta.source = ANY($1)
+                AND ta.ticker = ANY($2)
+                AND ta.created_at >= $3
+                AND ta.created_at <= $4
+            )
+            """,
+            sources,
+            tickers,
+            min_ts,
+            max_ts_end_of_day,
+        )
+
+        # Then delete the qualifications
+        await self.execute(
+            """
+            DELETE FROM trade_alert_qualifications WHERE trade_alert_id IN (
+                SELECT id FROM trade_alerts
+                WHERE source = ANY($1)
+                AND ticker = ANY($2)
+                AND created_at >= $3
+                AND created_at <= $4
+            )
+            """,
+            sources,
+            tickers,
+            min_ts,
+            max_ts_end_of_day,
+        )
+
+        # Finally delete the alerts
+        result = await self.execute(
+            """
+            DELETE FROM trade_alerts
+            WHERE source = ANY($1)
+            AND ticker = ANY($2)
+            AND created_at >= $3
+            AND created_at <= $4
+            """,
+            sources,
+            tickers,
+            min_ts,
+            max_ts_end_of_day,
+        )
+
+        # Parse "DELETE N" result to get count
+        if result and result.startswith("DELETE"):
+            try:
+                return int(result.split()[1])
+            except (IndexError, ValueError):
+                return 0
+        return 0
+
     async def get_first_alert_time_per_day(
         self,
         start_date: date,

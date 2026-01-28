@@ -1,5 +1,5 @@
 -- Seed Data for Test Database
--- Generated: 2026-01-12T07:59:59.659962
+-- Generated: 2026-01-28T11:34:37.636816
 -- Source: Production database (anonymized)
 
 -- This file is auto-generated. Do not edit manually.
@@ -10,57 +10,59 @@ SET search_path TO public;
 
 BEGIN;
 
+-- Trading Profiles (required for API startup)
+INSERT INTO trading_profiles (name, settings, is_active, is_system, description) VALUES
+  ('DEFAULT', '{"position":{"ticker":"SPX","quantity":10},"management":{"restrictions":[],"exit_settings":{"ema_exit":{"period":8,"enabled":true,"timeframe":"5m","reclaim_minutes":10,"loss_buffer_points":3.0},"trailing":null,"breakeven":{"enabled":true,"trigger_type":"points","trigger_value":10.0},"stop_loss":{"zone_type":null,"level_name":null,"trigger_on":"tick","zone_above":0.0,"zone_below":0.0,"level_offset":null,"static_price":null,"watch_ticker":"SPX","condition_name":null,"pct_from_entry":null,"condition_value":null,"points_from_entry":-10.0,"zone_entry_points":null,"invalidate_zone_above":null,"invalidate_zone_below":null},"take_profit":{"zone_type":null,"level_name":null,"trigger_on":"tick","zone_above":0.0,"zone_below":0.0,"level_offset":null,"static_price":null,"watch_ticker":"SPX","condition_name":null,"pct_from_entry":null,"condition_value":null,"points_from_entry":20.0,"zone_entry_points":null,"invalidate_zone_above":null,"invalidate_zone_below":null}},"eod_risk_close":{"enabled":true,"min_itm_points":5.0,"minutes_before_close":15},"max_open_trades":5},"qualification":{"fvg":{"in_zone_bonus":10},"conditions":{"opinion_boost":{"weak":-15,"prime":20,"developing":10},"deceleration_boost":10,"block_freight_train":true,"overextension_boost":{"high":10,"extreme":15},"min_volatility_percentile":25},"alert_types":{"orb":{"enabled":true,"trade_alert_ticker":"SPX"},"reversals":{"enabled":true,"trade_alert_ticker":"SPX"},"death_cross":{"enabled":true,"trade_alert_ticker":"SPX"},"golden_cross":{"enabled":true,"trade_alert_ticker":"SPX"}},"level_context":{"weights":{"poc":6,"vah":4,"val":4,"vwap":6,"D8EMA":4,"rvw_d":4,"rvw_w":4,"rvw_y":4,"vpoc1":6,"vpoc2":6,"vpoc3":6,"vpoc4":6,"D21EMA":4,"D50EMA":4,"dvw_2d":6,"D200EMA":4,"top_sp1":8,"top_sp2":8,"top_sp3":8,"bottom_sp1":8,"bottom_sp2":8,"bottom_sp3":8,"settlement":8,"on_halfback":6,"prior_rth_low":10,"prior_halfback":6,"prior_rth_high":10},"max_bonus":25,"threshold":5.0,"max_penalty":-25,"resistance_penalty":0.5},"hard_rejections":{"bearish_at_support_distance":2.0,"bullish_at_resistance_distance":2.0},"min_qualified_trade_alert_score":49}}', TRUE, TRUE, 'Test profile');
+
 -- Trade Alerts
 INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message, icons) VALUES
-  ('6efc264f-ab1a-438f-b409-f5fef17b28d6', '2026-01-09T18:35:01.616034+00:00', 'SPX', 'REV', 'bullish', 6967.98, 'REV|SPX|bullish|Pinbar|95|6967.98', '🟢'),
-  ('0207b78f-3531-401e-bae4-bd868885d751', '2026-01-09T15:50:01.418252+00:00', 'SPX', 'REV', 'bearish', 6940.84, 'REV|SPX|bearish|Multi-Candle Reversal|100|6940.84', '🔴'),
-  ('bc8b7d78-37e6-4a8a-b3f4-fc3941e90c80', '2026-01-08T19:25:00.849647+00:00', 'SPX', 'REV', 'bullish', 6915.31, 'REV|SPX|bullish|Pinbar|87|6915.31', '🟢');
+  ('d90b5907-d832-41b0-ac36-f774e357c5d9', '2026-01-28T18:10:02.835730+00:00', 'SPX', 'REV', 'bullish', 6974.13, 'REV|SPX|bullish|Pinbar|91|6974.13', '🟢'),
+  ('0ce494d2-8e9a-404a-9f82-9d571af6bf94', '2026-01-28T18:00:04.757545+00:00', 'SPX', 'REV', 'bullish', 6977.21, 'REV|SPX|bullish|Consolidation Breakout|65|6977.21', '🟢🚀'),
+  ('00843443-304b-4f53-b222-aaf0e7450352', '2026-01-28T17:06:21.726643+00:00', 'SPX', 'REV', 'bearish', 6976.85, 'REV|SPX|bearish|Consolidation Breakdown|69|6976.85', '🔴'),
+  ('e0d86c80-0101-4903-9503-2da6311954bb', '2026-01-28T15:50:01.533607+00:00', 'SPX', 'MAC', 'bearish', 6981.84, 'MAC|SPX|bearish|Death Cross|6981.84', '🔴💀'),
+  ('1ef40ac2-8f84-46f0-a9f7-f83fdb0d8527', '2026-01-27T21:00:00+00:00', 'SPX', 'REV', 'bearish', 6979.97, 'REV|SPX|bearish|Consolidation Breakdown|74|6979.97', '');
 
 -- Trade Alert Confidences
 INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details, qualification_trace, created_at) VALUES
-  ('b587efbe-7add-404f-aea8-19f52cd87f1c', '0207b78f-3531-401e-bae4-bd868885d751', 100, 85, '{"tags": ["conditions:weak:3.0:-15"], "action": "trade", "skip_reason": null, "stop_loss_pct": 30.0, "nearest_support": null, "confluence_count": 1, "directional_bias": null, "profit_target_pct": 50.0, "nearest_resistance": null}', '{"steps": [{"check": "Level Context", "effect": "No effect (1 levels nearby)", "against": "SPX:5m21EMA", "reported_at": "2026-01-09T15:50:01.410069+00:00", "score_after": 100}, {"check": "Support Proximity", "effect": "N/A (no support levels)", "against": null, "reported_at": null, "score_after": 100}, {"check": "Resistance Proximity", "effect": "N/A (no resistance levels)", "against": null, "reported_at": null, "score_after": 100}, {"check": "Volatility Check", "effect": "Pass (92%ile)", "against": "MES1:volatility", "reported_at": null, "score_after": 100}, {"check": "Momentum Check", "effect": "Pass (BearAccel)", "against": "MES1:BearAccel", "reported_at": null, "score_after": 100}, {"check": "Weak Conditions", "effect": "-15 (opinion 3.0)", "against": "MES1:opinion", "reported_at": null, "score_after": 85}, {"check": "Overextension", "effect": "Normal (0.3\u03c3)", "against": "MES1:overextension", "reported_at": null, "score_after": 85}, {"check": "Trend Deceleration", "effect": "N/A (BearAccel)", "against": "MES1:BearAccel", "reported_at": null, "score_after": 85}, {"check": "FVG Zone", "effect": "N/A (no active zones)", "against": null, "reported_at": null, "score_after": 85}, {"check": "Session Time (07:50 PT)", "effect": "Normal session (1.0x)", "against": "time:session", "reported_at": "2026-01-09T07:50:01.418252-08:00", "score_after": 85}], "result": {"action": "trade", "change": "-15", "final_confidence": 85}, "signal": {"direction": "bearish", "original_confidence": 100}}', '2026-01-10T05:34:48.876973+00:00'),
-  ('ad7f8381-527f-4997-90da-5e4d45ff3f4d', '6efc264f-ab1a-438f-b409-f5fef17b28d6', 95, 81, '{"tags": ["level_context:+1:1_levels", "conditions:weak:1.2:-15"], "action": "trade", "skip_reason": null, "stop_loss_pct": 30.0, "nearest_support": null, "confluence_count": 1, "directional_bias": null, "profit_target_pct": 50.0, "nearest_resistance": null}', '{"steps": [{"check": "Level Context", "effect": "+1 (1 supportive levels)", "against": "SPX:5m8EMA", "reported_at": "2026-01-09T18:35:01.215308+00:00", "score_after": 96}, {"check": "Support Proximity", "effect": "N/A (no support levels)", "against": null, "reported_at": null, "score_after": 96}, {"check": "Resistance Proximity", "effect": "N/A (no resistance levels)", "against": null, "reported_at": null, "score_after": 96}, {"check": "Volatility Check", "effect": "Pass (47%ile)", "against": "MES1:volatility", "reported_at": null, "score_after": 96}, {"check": "Momentum Check", "effect": "Pass (BullAccel)", "against": "MES1:BullAccel", "reported_at": null, "score_after": 96}, {"check": "Weak Conditions", "effect": "-15 (opinion 1.2)", "against": "MES1:opinion", "reported_at": null, "score_after": 81}, {"check": "Overextension", "effect": "Normal (0.3\u03c3)", "against": "MES1:overextension", "reported_at": null, "score_after": 81}, {"check": "Trend Deceleration", "effect": "N/A (BullAccel)", "against": "MES1:BullAccel", "reported_at": null, "score_after": 81}, {"check": "FVG Zone", "effect": "N/A (no active zones)", "against": null, "reported_at": null, "score_after": 81}, {"check": "Session Time (10:35 PT)", "effect": "Normal session (1.0x)", "against": "time:session", "reported_at": "2026-01-09T10:35:01.616034-08:00", "score_after": 81}], "result": {"action": "trade", "change": "-14", "final_confidence": 81}, "signal": {"direction": "bullish", "original_confidence": 95}}', '2026-01-10T05:34:48.932126+00:00'),
-  ('fdf57cb8-c0b0-47a6-b155-f5ffaaab86d8', 'bc8b7d78-37e6-4a8a-b3f4-fc3941e90c80', 87, 100, '{"tags": ["level_price:SPX@6921.38", "level_context:+3:3_levels", "momentum:decel:BearDecel:+10"], "action": "trade", "skip_reason": null, "stop_loss_pct": 30.0, "nearest_support": null, "confluence_count": 3, "directional_bias": null, "profit_target_pct": 50.0, "nearest_resistance": null}', '{"steps": [{"check": "Level Context", "effect": "+3 (3 supportive levels)", "against": "SPX:5m21EMA", "reported_at": "2026-01-08T19:20:04.684001+00:00", "score_after": 90}, {"check": "Support Proximity", "effect": "N/A (no support levels)", "against": null, "reported_at": null, "score_after": 90}, {"check": "Resistance Proximity", "effect": "N/A (no resistance levels)", "against": null, "reported_at": null, "score_after": 90}, {"check": "Volatility Check", "effect": "Pass (58%ile)", "against": "MES1:volatility", "reported_at": null, "score_after": 90}, {"check": "Momentum Check", "effect": "Pass (BearDecel)", "against": "MES1:BearDecel", "reported_at": null, "score_after": 90}, {"check": "Opinion Score", "effect": "Neutral (5.0)", "against": "MES1:opinion", "reported_at": null, "score_after": 90}, {"check": "Overextension", "effect": "Normal (0.4\u03c3)", "against": "MES1:overextension", "reported_at": null, "score_after": 90}, {"check": "Trend Deceleration", "effect": "+10 (BearDecel)", "against": "MES1:BearDecel", "reported_at": null, "score_after": 100}, {"check": "FVG Zone", "effect": "N/A (no active zones)", "against": null, "reported_at": null, "score_after": 100}, {"check": "Session Time (11:25 PT)", "effect": "Normal session (1.0x)", "against": "time:session", "reported_at": "2026-01-08T11:25:00.849647-08:00", "score_after": 100}], "result": {"action": "trade", "change": "+13", "final_confidence": 100}, "signal": {"direction": "bullish", "original_confidence": 87}}', '2026-01-09T01:50:53.581363+00:00');
+  ('44e24ad8-b72b-4544-8157-1f358ff98843', '0ce494d2-8e9a-404a-9f82-9d571af6bf94', 65, 26, '{"tags": ["level_context:+1:4_levels", "freight_train:BearAccel:-25", "conditions:weak:1.00:-15", "below_min_score:26<49"], "action": "skip", "skip_reason": "score 26 < min 49", "stop_loss_pct": 30.0, "nearest_support": null, "confluence_count": 4, "directional_bias": null, "profit_target_pct": 50.0, "nearest_resistance": null}', '{"steps": [{"check": "Level Context", "effect": "+1 (4 supportive levels)", "against": "SPX:5m21EMA", "reported_at": "2026-01-28T18:00:06.588026+00:00", "score_after": 66}, {"check": "Support Proximity", "effect": "N/A (no support levels)", "against": null, "reported_at": null, "score_after": 66}, {"check": "Resistance Proximity", "effect": "N/A (no resistance levels)", "against": null, "reported_at": null, "score_after": 66}, {"check": "Volatility Check", "effect": "Pass (66%ile)", "against": "MES1:volatility", "reported_at": "2026-01-28T18:00:02.382646+00:00", "score_after": 66}, {"check": "Freight Train Penalty", "effect": "-25 (Bullish into BearAccel)", "against": "MES1:BearAccel", "reported_at": "2026-01-28T18:00:02.382646+00:00", "score_after": 41}, {"check": "Weak Conditions", "effect": "-15 (opinion 1.0)", "against": "MES1:opinion", "reported_at": "2026-01-28T18:00:02.382646+00:00", "score_after": 26}, {"check": "Overextension", "effect": "Normal (0.5\u03c3)", "against": "MES1:overextension", "reported_at": "2026-01-28T18:00:02.382646+00:00", "score_after": 26}, {"check": "Trend Deceleration", "effect": "N/A (BearAccel)", "against": "MES1:BearAccel", "reported_at": "2026-01-28T18:00:02.382646+00:00", "score_after": 26}, {"check": "FVG Zone", "effect": "Not in aligned zone (67 zones active)", "against": null, "reported_at": null, "score_after": 26}, {"check": "Alert Time (10:00 PT)", "effect": "Recorded (no adjustment)", "against": "time:session", "reported_at": "2026-01-28T10:00:10.753223-08:00", "score_after": 26}, {"check": "Min Score Threshold", "effect": "DISQUALIFIED (26 < 49)", "against": "profile:min_qualified_trade_alert_score", "reported_at": null, "score_after": 26}], "result": {"action": "disqualified", "change": "-39", "final_confidence": 26}, "signal": {"direction": "bullish", "original_confidence": 65}}', '2026-01-28T18:00:10.755880+00:00'),
+  ('1518d2d9-8564-4a50-a8a7-ce161eb89039', 'd90b5907-d832-41b0-ac36-f774e357c5d9', 91, 76, '{"tags": ["conditions:weak:1.00:-15"], "action": "trade", "skip_reason": null, "stop_loss_pct": 30.0, "nearest_support": null, "confluence_count": 3, "directional_bias": null, "profit_target_pct": 50.0, "nearest_resistance": null}', '{"steps": [{"check": "Level Context", "effect": "No effect (3 levels nearby)", "against": "SPX:5m8EMA", "reported_at": "2026-01-28T18:05:02.456800+00:00", "score_after": 91}, {"check": "Support Proximity", "effect": "N/A (no support levels)", "against": null, "reported_at": null, "score_after": 91}, {"check": "Resistance Proximity", "effect": "N/A (no resistance levels)", "against": null, "reported_at": null, "score_after": 91}, {"check": "Volatility Check", "effect": "Pass (61%ile)", "against": "MES1:volatility", "reported_at": "2026-01-28T18:10:02.424414+00:00", "score_after": 91}, {"check": "Momentum Check", "effect": "Pass (BullAccel)", "against": "MES1:BullAccel", "reported_at": "2026-01-28T18:10:02.424414+00:00", "score_after": 91}, {"check": "Weak Conditions", "effect": "-15 (opinion 1.0)", "against": "MES1:opinion", "reported_at": "2026-01-28T18:10:02.424414+00:00", "score_after": 76}, {"check": "Overextension", "effect": "Normal (0.4\u03c3)", "against": "MES1:overextension", "reported_at": "2026-01-28T18:10:02.424414+00:00", "score_after": 76}, {"check": "Trend Deceleration", "effect": "N/A (BullAccel)", "against": "MES1:BullAccel", "reported_at": "2026-01-28T18:10:02.424414+00:00", "score_after": 76}, {"check": "FVG Zone", "effect": "Not in aligned zone (67 zones active)", "against": null, "reported_at": null, "score_after": 76}, {"check": "Alert Time (10:10 PT)", "effect": "Recorded (no adjustment)", "against": "time:session", "reported_at": "2026-01-28T10:10:03.306449-08:00", "score_after": 76}, {"check": "Min Score Threshold", "effect": "QUALIFIED (76 >= 49)", "against": "profile:min_qualified_trade_alert_score", "reported_at": null, "score_after": 76}], "result": {"action": "qualified", "change": "-15", "final_confidence": 76}, "signal": {"direction": "bullish", "original_confidence": 91}}', '2026-01-28T18:10:03.307264+00:00'),
+  ('12fb5ccb-b3df-41bc-a6db-898dbc9c98c7', 'e0d86c80-0101-4903-9503-2da6311954bb', 75, 95, '{"tags": ["conditions:prime:8.0:+20"], "action": "trade", "skip_reason": null, "stop_loss_pct": 30.0, "nearest_support": null, "confluence_count": 1, "directional_bias": null, "profit_target_pct": 50.0, "nearest_resistance": null}', '{"steps": [{"check": "Level Context", "effect": "No effect (1 levels nearby)", "against": "SPX:prior_close", "reported_at": "2026-01-28T15:09:18.252063+00:00", "score_after": 75}, {"check": "Support Proximity", "effect": "N/A (no support levels)", "against": null, "reported_at": null, "score_after": 75}, {"check": "Resistance Proximity", "effect": "N/A (no resistance levels)", "against": null, "reported_at": null, "score_after": 75}, {"check": "Volatility Check", "effect": "Pass (98%ile)", "against": "MES1:volatility", "reported_at": null, "score_after": 75}, {"check": "Momentum Check", "effect": "Pass (BearDecel)", "against": "MES1:BearDecel", "reported_at": null, "score_after": 75}, {"check": "Prime Conditions", "effect": "+20 (opinion 8.0)", "against": "MES1:opinion", "reported_at": null, "score_after": 95}, {"check": "Overextension", "effect": "Normal (0.6\u03c3)", "against": "MES1:overextension", "reported_at": null, "score_after": 95}, {"check": "Trend Deceleration", "effect": "N/A (BearDecel)", "against": "MES1:BearDecel", "reported_at": null, "score_after": 95}, {"check": "FVG Zone", "effect": "Not in aligned zone (2 zones active)", "against": null, "reported_at": null, "score_after": 95}, {"check": "Alert Time (08:24 PT)", "effect": "Recorded (no adjustment)", "against": "time:session", "reported_at": "2026-01-28T08:24:51.689545-08:00", "score_after": 95}, {"check": "Min Score Threshold", "effect": "QUALIFIED (95 >= 49)", "against": "profile:min_qualified_trade_alert_score", "reported_at": null, "score_after": 95}], "result": {"action": "qualified", "change": "+20", "final_confidence": 95}, "signal": {"direction": "bearish", "original_confidence": 75}}', '2026-01-28T16:24:51.690570+00:00');
+
+-- Backtest Runs (needed for trades with backtest_run_id FK)
+INSERT INTO backtest_runs (id, profile_name, config_snapshot, date_range_start, date_range_end, ticker, quantity, status, started_at, completed_at) VALUES
+  ('16ca4fff-5467-4cf9-8bea-30ddee80286d', NULL, '{}', '2026-01-28', '2026-01-28', 'SPX', 10, 'completed', '2026-01-28T15:00:00+00:00', '2026-01-28T21:00:00+00:00');
 
 -- Trades
--- Note: Schema simplified - direction uses long/short, instrument_type/contract_multiplier derived from ticker
--- P&L calculated as: (exit - entry) * multiplier * quantity * direction_sign
--- MES1 multiplier = $5/point
--- Exit settings stored in exit_settings JSONB (stop_loss, take_profit, breakeven)
-INSERT INTO trades (id, opened_at, ticker, direction, entry_price, closed_at, exit_price, exit_reason, pnl_pct, pnl_dollars, status, breakeven_triggered, max_drawdown_pct, tags, peak_pnl_pct, entry_order_id, live, price_source, trading_account, config_snapshot, exit_settings, trade_alert_qualification_id, manual, limit_price, ema_reclaimed, ema_reclaim_start, backtest_run_id, approval_required, quantity) VALUES
-  -- Trade 1: LONG from 6967.98 to 6972.04 (+4.06 pts) = +$20.30 profit (breakeven exit)
-  ('f0bddc53-1614-4f87-8deb-156b0fca5315', '2026-01-09T18:35:01.616034+00:00', 'MES1', 'long', 6967.98, '2026-01-10T05:34:49.052883+00:00', 6972.04, 'breakeven', 0.06, 20.30, 'closed', TRUE, 0.00, 'level_context:+1:1_levels,conditions:weak:1.2:-15', 0.10, NULL, FALSE, 'backtest', 'TestAccount', '{"trailing": {"enabled": false, "trail_pct": 15.0, "trigger_pct": 30.0}, "breakeven": {"enabled": true, "lock_pct": 5.0, "trigger_pct": 35.0}, "stop_loss_pct": 30.0, "max_open_trades": 3, "profit_target_pct": null, "exit_on_loss_of_ema": {"ema": 8, "reclaim_minutes": 10}}', '{"stop_loss": {"static_price": 6937.98}, "breakeven": {"mode": "price_pct"}}', 'ad7f8381-527f-4997-90da-5e4d45ff3f4d', FALSE, NULL, FALSE, NULL, NULL, FALSE, 1),
-  -- Trade 2: SHORT from 6940.84 to 6945.74 (+4.90 pts = loss for short) = -$24.50 loss (stop loss exit)
-  ('89e06d44-94c3-422c-807b-6299f514e8bd', '2026-01-09T15:50:01.418252+00:00', 'MES1', 'short', 6940.84, '2026-01-10T05:34:48.893590+00:00', 6945.74, 'stop_loss', -0.07, -24.50, 'closed', FALSE, -0.07, 'conditions:weak:3.0:-15', 0.02, NULL, FALSE, 'backtest', 'TestAccount', '{"trailing": {"enabled": false, "trail_pct": 15.0, "trigger_pct": 30.0}, "breakeven": {"enabled": true, "lock_pct": 5.0, "trigger_pct": 35.0}, "stop_loss_pct": 30.0, "max_open_trades": 3, "profit_target_pct": null, "exit_on_loss_of_ema": {"ema": 8, "reclaim_minutes": 10}}', '{"stop_loss": {"static_price": 6945.84}, "breakeven": {"mode": "price_pct"}}', 'b587efbe-7add-404f-aea8-19f52cd87f1c', FALSE, NULL, FALSE, '2026-01-10T05:34:48.881851+00:00', NULL, FALSE, 1),
-  -- Trade 3: Pending LONG order (no P&L yet)
-  ('e8b643fd-310f-4633-a511-09a50c8169a8', '2026-01-09T01:50:53.582126+00:00', 'MES1', 'long', 6915.31, NULL, NULL, NULL, NULL, NULL, 'pending', FALSE, 0.00, '', 0.00, NULL, FALSE, 'live', 'TestAccount', NULL, '{"stop_loss": {"static_price": 6905.31}, "breakeven": {"mode": "price_level"}}', 'fdf57cb8-c0b0-47a6-b155-f5ffaaab86d8', FALSE, 6915.31, FALSE, NULL, NULL, TRUE, 1);
+INSERT INTO trades (id, opened_at, ticker, direction, entry_price, closed_at, exit_price, exit_reason, pnl_pct, pnl_dollars, status, breakeven_triggered, max_drawdown_pct, tags, peak_pnl_pct, entry_order_id, live, price_source, trading_account, config_snapshot, trade_alert_qualification_id, manual, limit_price, ema_reclaimed, ema_reclaim_start, backtest_run_id, approval_required, quantity, exit_settings, ema_at_open) VALUES
+  ('52365775-ad5b-41b3-90ce-e3a3071d2327', '2026-01-28T18:10:03.592566+00:00', 'SPX', 'long', 6973.98, '2026-01-28T18:33:24.319077+00:00', 6974.28, 'manual', 0.00, 3.00, 'closed', FALSE, -0.04, 'conditions:weak:1.00:-15', 0.04, NULL, FALSE, 'simulated', 'TestAccount', '{"exit_settings": {"ema_exit": {"period": 8, "enabled": true, "timeframe": "5m", "reclaim_minutes": 10, "loss_buffer_points": 3.0}, "breakeven": {"enabled": true, "trigger_type": "points", "trigger_value": 10.0}, "stop_loss": {"zone_type": null, "level_name": null, "trigger_on": "tick", "zone_above": 0.0, "zone_below": 0.0, "level_offset": null, "static_price": 6963.98, "watch_ticker": "SPX", "condition_name": null, "pct_from_entry": null, "condition_value": null, "zone_entry_points": null, "invalidate_zone_above": null, "invalidate_zone_below": null}, "take_profit": {"zone_type": null, "level_name": null, "trigger_on": "tick", "zone_above": 0.0, "zone_below": 0.0, "level_offset": null, "static_price": 6993.98, "watch_ticker": "SPX", "condition_name": null, "pct_from_entry": null, "condition_value": null, "zone_entry_points": null, "invalidate_zone_above": null, "invalidate_zone_below": null}}, "max_open_trades": 5}', '1518d2d9-8564-4a50-a8a7-ce161eb89039', FALSE, NULL, FALSE, NULL, NULL, FALSE, 10, NULL, 6972.97),
+  ('2619022d-8872-47a5-b66e-d87ea0550cb1', '2026-01-28T15:50:01.533607+00:00', 'SPX', 'short', 6982.19, '2026-01-28T18:10:03.514709+00:00', 6973.98, 'direction_change', 0.12, 82.10, 'closed', FALSE, -0.06, 'conditions:prime:8.0:+20', 0.20, NULL, FALSE, 'backtest', 'TestAccount', '{"exit_settings": {"ema_exit": {"period": 8, "enabled": true, "timeframe": "5m", "reclaim_minutes": 10, "loss_buffer_points": 3.0}, "breakeven": {"enabled": true, "trigger_type": "points", "trigger_value": 10.0}, "stop_loss": {"zone_type": null, "level_name": null, "trigger_on": "tick", "zone_above": 0.0, "zone_below": 0.0, "level_offset": null, "static_price": 6992.19, "watch_ticker": "SPX", "condition_name": null, "pct_from_entry": null, "condition_value": null, "zone_entry_points": null, "invalidate_zone_above": null, "invalidate_zone_below": null}, "take_profit": {"zone_type": null, "level_name": null, "trigger_on": "tick", "zone_above": 0.0, "zone_below": 0.0, "level_offset": null, "static_price": 6962.19, "watch_ticker": "SPX", "condition_name": null, "pct_from_entry": null, "condition_value": null, "zone_entry_points": null, "invalidate_zone_above": null, "invalidate_zone_below": null}}, "max_open_trades": 5}', '12fb5ccb-b3df-41bc-a6db-898dbc9c98c7', FALSE, NULL, FALSE, NULL, '16ca4fff-5467-4cf9-8bea-30ddee80286d', FALSE, 10, NULL, 6990.04);
 
--- Market Conditions
+-- Conditions
 INSERT INTO conditions (id, ticker, created_at, opinion_score, overextension, momentum_state, volatility_percentile, price_deviation, volume_surge, price_structure, time_multiplier, session_progress, source) VALUES
-  ('059f053e-1c7b-4227-a1ed-f35f5c270897', 'MES1', '2026-01-12T15:55:02.066135+00:00', 7.00, 1.23, 'BullAccel', 85, 0.63, FALSE, 'TrendingUp', 1.00, 20, 'conditions-0dte'),
-  ('01884073-b81a-49cf-97b7-c39d87ce83c6', 'MES1', '2026-01-12T15:50:00.419918+00:00', 10.00, 1.25, 'BearDecel', 85, 0.27, FALSE, 'Ranging', 1.00, 19, 'conditions-0dte'),
-  ('6603a788-bdd9-4791-b1a0-fffd7f7ca250', 'MES1', '2026-01-12T15:45:02.676072+00:00', 10.00, 1.30, 'BearDecel', 86, 0.16, FALSE, 'TrendingDn', 1.00, 17, 'conditions-0dte');
+  ('5ef3c772-dc46-4577-ba13-1fddeb92e964', 'MES1', '2026-01-28T19:30:00.413380+00:00', 1.50, 0.24, 'BearAccel', 99, 1.06, FALSE, 'TrendingUp', 1.00, 75, 'conditions-0dte'),
+  ('68ab3d35-2a98-4ccd-bb81-fd4c458225e2', 'MES1', '2026-01-28T19:25:00.476246+00:00', 1.00, 0.07, 'BullAccel', 96, 0.27, FALSE, 'TrendingDn', 1.00, 74, 'conditions-0dte'),
+  ('5875629e-9af5-4df0-b7d0-352c385c3297', 'MES1', '2026-01-28T19:20:08.490458+00:00', 1.00, 0.13, 'BullAccel', 88, 0.09, FALSE, 'TrendingDn', 1.00, 73, 'conditions-0dte');
 
 -- Levels
 INSERT INTO levels (id, ticker, name, display_name, price, source, tv_alert_message, created_at) VALUES
-  (119395, 'MES1', 'rvw_dalt', 'Daily Alt VWAP', 6982.77, 'RVW', 'RVW|MES1!|DAlt|6982.7675802286', '2026-01-12T15:55:02.215751+00:00'),
-  (119394, 'SPX', '1m200SMA', '1m 200 SMA', 6967.13, 'MA', 'MA|SPX|1m200SMA|6967.1313000002', '2026-01-12T15:55:02.214160+00:00'),
-  (119393, 'MES1', '5m21EMA', '5m 21 EMA', 6989.81, 'MA', 'MA|MES1!|5m21EMA|6989.8064856376', '2026-01-12T15:55:02.209964+00:00'),
-  (119392, 'MES1', 'D50EMA', 'Daily 50 EMA', 6888.44, 'MA', 'MA|MES1!|D50EMA|6888.4366835412', '2026-01-12T15:55:02.204539+00:00'),
-  (119391, 'MES1', 'rvw_q', 'Quarterly VWAP', 6955.85, 'RVW', 'RVW|MES1!|Q|6955.8490834377', '2026-01-12T15:55:02.203322+00:00'),
-  (119390, 'MNQ1', 'D200EMA', 'Daily 200 EMA', 24186.10, 'MA', 'MA|MNQ1!|D200EMA|24186.0952175833', '2026-01-12T15:55:02.202957+00:00'),
-  (119389, 'MES1', 'D200EMA', 'Daily 200 EMA', 6581.40, 'MA', 'MA|MES1!|D200EMA|6581.4029820114', '2026-01-12T15:55:02.198847+00:00'),
-  (119388, 'SPX', 'D50EMA', 'Daily 50 EMA', 6822.20, 'MA', 'MA|SPX|D50EMA|6822.2013167412', '2026-01-12T15:55:02.197831+00:00'),
-  (119387, 'SPX', '5m8EMA', '5m 8 EMA', 6959.06, 'MA', 'MA|SPX|5m8EMA|6959.0557907769', '2026-01-12T15:55:02.197698+00:00'),
-  (119386, 'MES1', 'rvw_w', 'Weekly VWAP', 6982.77, 'RVW', 'RVW|MES1!|W|6982.7675802286', '2026-01-12T15:55:02.192480+00:00');
+  (232916, 'SPX', '15m800EMA', '15m 800 EMA', 6899.83, 'MA', 'MA|SPX|15m800EMA|6899.8293809466', '2026-01-28T19:30:29.204324+00:00'),
+  (232915, 'SPX', 'D8EMA', 'Daily 8 EMA', 6937.69, 'MA', 'MA|SPX|D8EMA|6937.6941050801', '2026-01-28T19:30:29.200883+00:00'),
+  (232914, 'SPX', 'D200EMA', 'Daily 200 EMA', 6496.66, 'MA', 'MA|SPX|D200EMA|6496.6613158486', '2026-01-28T19:30:29.196642+00:00'),
+  (232913, 'SPX', '5m8EMA', '5m 8 EMA', 6973.09, 'MA', 'MA|SPX|5m8EMA|6973.0924286889', '2026-01-28T19:30:29.189831+00:00'),
+  (232912, 'SPX', '1m200SMA', '1m 200 SMA', 6974.61, 'MA', 'MA|SPX|1m200SMA|6974.61055', '2026-01-28T19:30:29.185701+00:00'),
+  (232911, 'SPX', 'D21EMA', 'Daily 21 EMA', 6914.92, 'MA', 'MA|SPX|D21EMA|6914.915327636', '2026-01-28T19:30:29.175401+00:00'),
+  (232910, 'SPX', '5m21EMA', '5m 21 EMA', 6973.76, 'MA', 'MA|SPX|5m21EMA|6973.7639250856', '2026-01-28T19:30:29.170980+00:00'),
+  (232909, 'SPX', 'D50EMA', 'Daily 50 EMA', 6859.52, 'MA', 'MA|SPX|D50EMA|6859.5154147141', '2026-01-28T19:30:29.164836+00:00'),
+  (232908, 'SPX', '15m150SMA', '15m 150 SMA', 6934.34, 'MA', 'MA|SPX|15m150SMA|6934.3386', '2026-01-28T19:30:29.154203+00:00'),
+  (232907, 'MES1', 'rvw_d', 'Daily VWAP', 7015.06, 'RVW', 'RVW|MES1!|D|7015.0611328824', '2026-01-28T19:30:28.878098+00:00');
 
 -- Zones
 INSERT INTO zones (id, ticker, name, top_price, bottom_price, tv_alert_message, invalidated_at, created_at) VALUES
-  (443, 'MES1', 'demand', 6979.25, 6970.00, 'FVGACTIVE|MES1!|bull|6633.75|6629.25;bull|6855|6849.25;bull|6878.5|6874;bull|6882.5|6879.25;bull|6889.25|6885.5;bull|6979.25|6970', NULL, '2026-01-12T14:45:02.747093+00:00'),
-  (442, 'MES1', 'demand', 7007.00, 7003.75, 'FVGACTIVE|MES1!|bull|6633.75|6629.25;bull|6855|6849.25;bull|6878.5|6874;bull|6882.5|6879.25;bull|6889.25|6885.5;bull|6989.75|6984.5;bull|7007|7003.75', '2026-01-09T20:59:47.425406+00:00', '2026-01-09T18:40:00.495516+00:00'),
-  (441, 'MES1', 'demand', 7001.50, 6997.25, 'FVGACTIVE|MES1!|bull|6633.75|6629.25;bull|6855|6849.25;bull|6878.5|6874;bull|6882.5|6879.25;bull|6889.25|6885.5;bull|6989.75|6984.5;bull|7001.5|6997.25', '2026-01-09T18:09:38.392506+00:00', '2026-01-09T16:55:00.595174+00:00'),
-  (440, 'MES1', 'demand', 6989.75, 6984.50, 'FVGACTIVE|MES1!|bull|6633.75|6629.25;bull|6855|6849.25;bull|6878.5|6874;bull|6882.5|6879.25;bull|6889.25|6885.5;bull|6989.75|6984.5', '2026-01-12T14:30:00.821428+00:00', '2026-01-09T16:10:00.605904+00:00'),
-  (439, 'MES1', 'supply', 6992.25, 6985.75, 'FVGACTIVE|MES1!|bull|6633.75|6629.25;bull|6855|6849.25;bull|6878.5|6874;bull|6882.5|6879.25;bull|6889.25|6885.5;bear|6992.25|6985.75', '2026-01-09T16:02:26.429817+00:00', '2026-01-09T15:50:00.512359+00:00');
+  (546, 'SPX', 'supply', 6975.39, 6972.09, 'FVGACTIVE|SPX|bull|4891.61|4877.4;bull|4957.1|4932.92;bull|4989.65|4982.78;bull|5112.31|5040.48;bull|5112.88|5106.4;bull|5133.72|5125.36;bull|5153.75|5143.55;bull|5208.49|5164.58;bull|5208.04|5158.22;bull|5249.89|5243.97;bull|5254.32|5250.55;bull|5277.59|5267.2;bull|5395.91|5291.8;bull|5411.32|5287.77;bull|5395.37|5384.19;bull|5430.01|5423.97;bull|5462.82|5458.42;bull|5529.38|5520.74;bull|5549.35|5529.52;bull|5563.06|5546.77;bull|5808.15|5665.49;bull|5804.39|5659.9;bull|5854.06|5809.85;bull|5855.73|5803.22;bull|5861.3|5854.19;bull|5889.74|5886.14;bull|5899.58|5896.34;bull|5918.72|5914.35;bull|5933.86|5930.57;bull|5979.52|5976.51;bull|5986.02|5982.94;bull|5991.52|5987.49;bull|6000.95|5993.43;bull|6021.25|6016.71;bull|6062.8|6028.78;bull|6067.51|6025.2;bull|6111.47|6094.5;bull|6111.77|6093.47;bull|6115.84|6112.44;bull|6165.91|6159.38;bull|6227.43|6222.73;bull|6275.4|6244.2;bull|6286.76|6238;bull|6384.74|6380.95;bull|6411.62|6408.56;bull|6427.1|6423.41;bull|6440.25|6437.01;bull|6560.23|6553.97;bull|6567.5|6563.75;bull|6583.54|6578.02;bull|6639.42|6604.19;bull|6652.19|6603.66;bull|6656.98|6650.78;bull|6715.24|6711.39;bull|6778.05|6726.15;bull|6774.12|6721.75;bull|6792.61|6782.8;bull|6803.06|6774.79;bull|6867.67|6832.41;bull|6935.98|6915.63;bull|6962.39|6953.28;bull|6959.15|6950.3;bear|6975.39|6972.09', NULL, '2026-01-28T17:30:01.522344+00:00'),
+  (545, 'SPX', 'demand', 6994.21, 6978.78, 'FVGACTIVE|SPX|bull|4891.61|4877.4;bull|4957.1|4932.92;bull|4989.65|4982.78;bull|5112.31|5040.48;bull|5112.88|5106.4;bull|5133.72|5125.36;bull|5153.75|5143.55;bull|5208.49|5164.58;bull|5208.04|5158.22;bull|5249.89|5243.97;bull|5254.32|5250.55;bull|5277.59|5267.2;bull|5395.91|5291.8;bull|5411.32|5287.77;bull|5395.37|5384.19;bull|5430.01|5423.97;bull|5462.82|5458.42;bull|5529.38|5520.74;bull|5549.35|5529.52;bull|5563.06|5546.77;bull|5808.15|5665.49;bull|5804.39|5659.9;bull|5854.06|5809.85;bull|5855.73|5803.22;bull|5861.3|5854.19;bull|5889.74|5886.14;bull|5899.58|5896.34;bull|5918.72|5914.35;bull|5933.86|5930.57;bull|5979.52|5976.51;bull|5986.02|5982.94;bull|5991.52|5987.49;bull|6000.95|5993.43;bull|6021.25|6016.71;bull|6062.8|6028.78;bull|6067.51|6025.2;bull|6111.47|6094.5;bull|6111.77|6093.47;bull|6115.84|6112.44;bull|6165.91|6159.38;bull|6227.43|6222.73;bull|6275.4|6244.2;bull|6286.76|6238;bull|6384.74|6380.95;bull|6411.62|6408.56;bull|6427.1|6423.41;bull|6440.25|6437.01;bull|6560.23|6553.97;bull|6567.5|6563.75;bull|6583.54|6578.02;bull|6639.42|6604.19;bull|6652.19|6603.66;bull|6656.98|6650.78;bull|6715.24|6711.39;bull|6778.05|6726.15;bull|6774.12|6721.75;bull|6792.61|6782.8;bull|6803.06|6774.79;bull|6867.67|6832.41;bull|6935.98|6915.63;bull|6962.39|6953.28;bull|6959.15|6950.3;bull|6996.28|6980.67;bull|6994.21|6978.78', NULL, '2026-01-28T15:09:18.861731+00:00'),
+  (544, 'SPX', 'demand', 6996.28, 6980.67, 'FVGACTIVE|SPX|bull|4891.61|4877.4;bull|4957.1|4932.92;bull|4989.65|4982.78;bull|5112.31|5040.48;bull|5112.88|5106.4;bull|5133.72|5125.36;bull|5153.75|5143.55;bull|5208.49|5164.58;bull|5208.04|5158.22;bull|5249.89|5243.97;bull|5254.32|5250.55;bull|5277.59|5267.2;bull|5395.91|5291.8;bull|5411.32|5287.77;bull|5395.37|5384.19;bull|5430.01|5423.97;bull|5462.82|5458.42;bull|5529.38|5520.74;bull|5549.35|5529.52;bull|5563.06|5546.77;bull|5808.15|5665.49;bull|5804.39|5659.9;bull|5854.06|5809.85;bull|5855.73|5803.22;bull|5861.3|5854.19;bull|5889.74|5886.14;bull|5899.58|5896.34;bull|5918.72|5914.35;bull|5933.86|5930.57;bull|5979.52|5976.51;bull|5986.02|5982.94;bull|5991.52|5987.49;bull|6000.95|5993.43;bull|6021.25|6016.71;bull|6062.8|6028.78;bull|6067.51|6025.2;bull|6111.47|6094.5;bull|6111.77|6093.47;bull|6115.84|6112.44;bull|6165.91|6159.38;bull|6227.43|6222.73;bull|6275.4|6244.2;bull|6286.76|6238;bull|6384.74|6380.95;bull|6411.62|6408.56;bull|6427.1|6423.41;bull|6440.25|6437.01;bull|6560.23|6553.97;bull|6567.5|6563.75;bull|6583.54|6578.02;bull|6639.42|6604.19;bull|6652.19|6603.66;bull|6656.98|6650.78;bull|6715.24|6711.39;bull|6778.05|6726.15;bull|6774.12|6721.75;bull|6792.61|6782.8;bull|6803.06|6774.79;bull|6867.67|6832.41;bull|6935.98|6915.63;bull|6962.39|6953.28;bull|6959.15|6950.3;bull|6996.28|6980.67', NULL, '2026-01-28T15:09:18.464095+00:00'),
+  (543, 'SPX', 'demand', 6975.09, 6969.32, 'FVGACTIVE|SPX|bull|4891.61|4877.4;bull|4957.1|4932.92;bull|4989.65|4982.78;bull|5112.31|5040.48;bull|5112.88|5106.4;bull|5133.72|5125.36;bull|5153.75|5143.55;bull|5208.49|5164.58;bull|5208.04|5158.22;bull|5249.89|5243.97;bull|5254.32|5250.55;bull|5277.59|5267.2;bull|5395.91|5291.8;bull|5411.32|5287.77;bull|5395.37|5384.19;bull|5430.01|5423.97;bull|5462.82|5458.42;bull|5529.38|5520.74;bull|5549.35|5529.52;bull|5563.06|5546.77;bull|5808.15|5665.49;bull|5804.39|5659.9;bull|5854.06|5809.85;bull|5855.73|5803.22;bull|5861.3|5854.19;bull|5889.74|5886.14;bull|5899.58|5896.34;bull|5918.72|5914.35;bull|5933.86|5930.57;bull|5979.52|5976.51;bull|5986.02|5982.94;bull|5991.52|5987.49;bull|6000.95|5993.43;bull|6021.25|6016.71;bull|6062.8|6028.78;bull|6067.51|6025.2;bull|6111.47|6094.5;bull|6111.77|6093.47;bull|6115.84|6112.44;bull|6165.91|6159.38;bull|6227.43|6222.73;bull|6275.4|6244.2;bull|6286.76|6238;bull|6384.74|6380.95;bull|6411.62|6408.56;bull|6427.1|6423.41;bull|6440.25|6437.01;bull|6560.23|6553.97;bull|6567.5|6563.75;bull|6583.54|6578.02;bull|6639.42|6604.19;bull|6652.19|6603.66;bull|6656.98|6650.78;bull|6715.24|6711.39;bull|6778.05|6726.15;bull|6774.12|6721.75;bull|6792.61|6782.8;bull|6803.06|6774.79;bull|6867.67|6832.41;bull|6935.98|6915.63;bull|6962.39|6953.28;bull|6959.15|6950.3;bull|6975.09|6969.32', NULL, '2026-01-27T15:00:11.497190+00:00'),
+  (542, 'SPX', 'demand', 6959.15, 6950.30, 'FVGACTIVE|SPX|bull|4891.61|4877.4;bull|4957.1|4932.92;bull|4989.65|4982.78;bull|5112.31|5040.48;bull|5112.88|5106.4;bull|5133.72|5125.36;bull|5153.75|5143.55;bull|5208.49|5164.58;bull|5208.04|5158.22;bull|5249.89|5243.97;bull|5254.32|5250.55;bull|5277.59|5267.2;bull|5395.91|5291.8;bull|5411.32|5287.77;bull|5395.37|5384.19;bull|5430.01|5423.97;bull|5462.82|5458.42;bull|5529.38|5520.74;bull|5549.35|5529.52;bull|5563.06|5546.77;bull|5808.15|5665.49;bull|5804.39|5659.9;bull|5854.06|5809.85;bull|5855.73|5803.22;bull|5861.3|5854.19;bull|5889.74|5886.14;bull|5899.58|5896.34;bull|5918.72|5914.35;bull|5933.86|5930.57;bull|5979.52|5976.51;bull|5986.02|5982.94;bull|5991.52|5987.49;bull|6000.95|5993.43;bull|6021.25|6016.71;bull|6062.8|6028.78;bull|6067.51|6025.2;bull|6111.47|6094.5;bull|6111.77|6093.47;bull|6115.84|6112.44;bull|6165.91|6159.38;bull|6227.43|6222.73;bull|6275.4|6244.2;bull|6286.76|6238;bull|6384.74|6380.95;bull|6411.62|6408.56;bull|6427.1|6423.41;bull|6440.25|6437.01;bull|6560.23|6553.97;bull|6567.5|6563.75;bull|6583.54|6578.02;bull|6639.42|6604.19;bull|6652.19|6603.66;bull|6656.98|6650.78;bull|6715.24|6711.39;bull|6778.05|6726.15;bull|6774.12|6721.75;bull|6792.61|6782.8;bull|6803.06|6774.79;bull|6867.67|6832.41;bull|6935.98|6915.63;bull|6962.39|6953.28;bull|6959.15|6950.3', NULL, '2026-01-27T14:40:01.707959+00:00');
 
 
 -- Synthetic SPX zones for testing (production only has MES1 zones)
@@ -70,335 +72,22 @@ INSERT INTO zones (ticker, name, top_price, bottom_price, tv_alert_message, crea
   ('SPX', 'demand', 6900.00, 6895.00, 'SYNTHETIC|SPX|demand zone for testing', NOW() - INTERVAL '3 hours');
 -- Gaps
 INSERT INTO gaps (id, ticker, distance, direction, fill_price, tv_alert_message, filled_at, created_at) VALUES
-  ('549f6833-6dfb-4825-8ba9-2dc4f18df0a4', 'SPX', 18.02, 'down', 6921.61, 'CAG|SPX|prior_close:6929.62|gap:18.02|gapfill:6921.61|gapdir:down', NULL, '2025-12-29T18:41:01.670394+00:00'),
-  ('94d6f06a-425d-4c67-a8ba-606eaafdd0e3', 'SPX', 18.02, 'down', 6921.61, 'CAG|SPX|prior_close:6929.62|gap:18.02|gapfill:6921.61|gapdir:down', '2025-12-29T18:41:01.660068+00:00', '2025-12-29T18:40:02.633901+00:00'),
-  ('1aa157f6-967d-4f45-bb66-f0b08d5ed4bc', 'SPX', 18.02, 'down', 6921.61, 'CAG|SPX|close:6929.62|gap:18.02|gapfill:6921.61|gapdir:down', '2025-12-29T18:40:02.628538+00:00', '2025-12-29T17:51:00.902702+00:00');
+  ('4ffe43f7-5462-4953-9c9c-b280567f3a98', 'SPX', 13.46, 'up', 6988.82, 'CAG|SPX|prior_close:6978.57|gap:13.46|gapfill:6988.82|gapdir:up', NULL, '2026-01-28T15:09:18.313468+00:00'),
+  ('27b875e1-b4e1-4fba-9020-11f2a7718465', 'SPX', 9.72, 'up', 6988.81, 'CAG|SPX|prior_close:6978.57|gap:9.72|gapfill:6988.81|gapdir:up', '2026-01-28T15:09:18.310476+00:00', '2026-01-28T15:09:18.291659+00:00'),
+  ('46a1bbaa-63b8-4f30-8062-079efc3e8bb9', 'SPY', 1.12, 'up', 688.73, 'CAG|SPY|prior_close:685.31|gap:1.12|gapfill:688.73|gapdir:up', NULL, '2026-01-22T14:35:00.869432+00:00');
 
 -- Level Alerts
 INSERT INTO level_alerts (id, created_at, ticker, source, level_name, level_price, current_price, distance, proximity_type, tv_alert_message, icons) VALUES
-  ('fd7a5825-6612-4b79-a814-59b233f2e5f2', '2026-01-12T15:55:02.096638+00:00', 'MES1', 'KDL', 'settlement', 0.00, 0.00, 0.00, 'near', 'MES1! approaching Settlement', '📍📏'),
-  ('ec7ef4c8-c2e0-4e84-8602-3560a1a8a25e', '2026-01-12T15:26:01.445308+00:00', 'MNQ1', 'KDL', 'settlement', 0.00, 0.00, 0.00, 'near', 'MNQ1! approaching Settlement', '📍📏'),
-  ('23e804ce-6dbb-40aa-ad38-1dbc7d14e913', '2026-01-12T15:24:30.501102+00:00', 'MNQ1', 'KDL', 'settlement', 0.00, 0.00, 0.00, 'near', 'MNQ1! approaching Settlement', '📍📏');
+  ('cf1f216f-9eae-45a1-9d01-4e00297104c5', '2026-01-28T19:31:19.737092+00:00', 'MES1', 'KDL', 'halfback', 0.00, 0.00, 0.00, 'near', 'MES1! approaching Developing Halfback', '📍'),
+  ('0a870230-0412-4d67-a711-6e0545fa17a0', '2026-01-28T19:31:19.718337+00:00', 'MES1', 'KDL', 'settlement', 0.00, 0.00, 0.00, 'near', 'MES1! approaching Settlement', '📍📏'),
+  ('9947c741-588b-4012-96fb-9a2313655c8c', '2026-01-28T19:26:28.893060+00:00', 'MES1', 'KDL', 'halfback', 0.00, 0.00, 0.00, 'cross', 'MES1! crossed below Prior Halfback', 'ℹ️');
 
-
--- ============================================================================
--- BACKTEST TEST DATA
--- All backtest tests should use 2025-01-15 as the standard test date
--- ============================================================================
-
--- SPX Prices for backtest tests (backtester uses SPX as "family leader" for price lookups)
--- 2025-01-15: 14:30 UTC = 6:30 AM PT (market open) through 21:00 UTC = 1:00 PM PT (0DTE close)
-INSERT INTO prices (ticker, price, source, created_at) VALUES
-  ('SPX', 6000.00, 'SCHWAB', '2025-01-15 14:30:00+00'),
-  ('SPX', 6005.00, 'SCHWAB', '2025-01-15 14:35:00+00'),
-  ('SPX', 6010.00, 'SCHWAB', '2025-01-15 14:40:00+00'),
-  ('SPX', 6015.00, 'SCHWAB', '2025-01-15 14:45:00+00'),
-  ('SPX', 6012.00, 'SCHWAB', '2025-01-15 14:50:00+00'),
-  ('SPX', 6008.00, 'SCHWAB', '2025-01-15 14:55:00+00'),
-  ('SPX', 6010.00, 'SCHWAB', '2025-01-15 15:00:00+00'),
-  ('SPX', 6012.00, 'SCHWAB', '2025-01-15 15:05:00+00'),
-  ('SPX', 6015.00, 'SCHWAB', '2025-01-15 15:10:00+00'),
-  ('SPX', 6018.00, 'SCHWAB', '2025-01-15 15:15:00+00'),
-  ('SPX', 6020.00, 'SCHWAB', '2025-01-15 15:20:00+00'),
-  ('SPX', 6022.00, 'SCHWAB', '2025-01-15 15:25:00+00'),
-  ('SPX', 6025.00, 'SCHWAB', '2025-01-15 15:30:00+00'),
-  ('SPX', 6023.00, 'SCHWAB', '2025-01-15 15:35:00+00'),
-  ('SPX', 6020.00, 'SCHWAB', '2025-01-15 15:40:00+00'),
-  ('SPX', 6018.00, 'SCHWAB', '2025-01-15 15:45:00+00'),
-  ('SPX', 6015.00, 'SCHWAB', '2025-01-15 15:50:00+00'),
-  ('SPX', 6012.00, 'SCHWAB', '2025-01-15 15:55:00+00'),
-  ('SPX', 6010.00, 'SCHWAB', '2025-01-15 16:00:00+00'),
-  ('SPX', 6008.00, 'SCHWAB', '2025-01-15 16:05:00+00'),
-  ('SPX', 6005.00, 'SCHWAB', '2025-01-15 16:10:00+00'),
-  ('SPX', 6003.00, 'SCHWAB', '2025-01-15 16:15:00+00'),
-  ('SPX', 6000.00, 'SCHWAB', '2025-01-15 16:20:00+00'),
-  ('SPX', 5998.00, 'SCHWAB', '2025-01-15 16:25:00+00'),
-  ('SPX', 5995.00, 'SCHWAB', '2025-01-15 16:30:00+00'),
-  ('SPX', 5998.00, 'SCHWAB', '2025-01-15 16:35:00+00'),
-  ('SPX', 6000.00, 'SCHWAB', '2025-01-15 16:40:00+00'),
-  ('SPX', 6005.00, 'SCHWAB', '2025-01-15 16:45:00+00'),
-  ('SPX', 6010.00, 'SCHWAB', '2025-01-15 16:50:00+00'),
-  ('SPX', 6015.00, 'SCHWAB', '2025-01-15 16:55:00+00'),
-  ('SPX', 6020.00, 'SCHWAB', '2025-01-15 17:00:00+00'),
-  ('SPX', 6025.00, 'SCHWAB', '2025-01-15 17:05:00+00'),
-  ('SPX', 6030.00, 'SCHWAB', '2025-01-15 17:10:00+00'),
-  ('SPX', 6035.00, 'SCHWAB', '2025-01-15 17:15:00+00'),
-  ('SPX', 6040.00, 'SCHWAB', '2025-01-15 17:20:00+00'),
-  ('SPX', 6045.00, 'SCHWAB', '2025-01-15 17:25:00+00'),
-  ('SPX', 6050.00, 'SCHWAB', '2025-01-15 17:30:00+00'),
-  ('SPX', 6052.00, 'SCHWAB', '2025-01-15 17:35:00+00'),
-  ('SPX', 6055.00, 'SCHWAB', '2025-01-15 17:40:00+00'),
-  ('SPX', 6058.00, 'SCHWAB', '2025-01-15 17:45:00+00'),
-  ('SPX', 6060.00, 'SCHWAB', '2025-01-15 17:50:00+00'),
-  ('SPX', 6062.00, 'SCHWAB', '2025-01-15 17:55:00+00'),
-  ('SPX', 6065.00, 'SCHWAB', '2025-01-15 18:00:00+00'),
-  ('SPX', 6068.00, 'SCHWAB', '2025-01-15 18:05:00+00'),
-  ('SPX', 6070.00, 'SCHWAB', '2025-01-15 18:10:00+00'),
-  ('SPX', 6072.00, 'SCHWAB', '2025-01-15 18:15:00+00'),
-  ('SPX', 6075.00, 'SCHWAB', '2025-01-15 18:20:00+00'),
-  ('SPX', 6078.00, 'SCHWAB', '2025-01-15 18:25:00+00'),
-  ('SPX', 6080.00, 'SCHWAB', '2025-01-15 18:30:00+00'),
-  ('SPX', 6082.00, 'SCHWAB', '2025-01-15 18:35:00+00'),
-  ('SPX', 6085.00, 'SCHWAB', '2025-01-15 18:40:00+00'),
-  ('SPX', 6087.00, 'SCHWAB', '2025-01-15 18:45:00+00'),
-  ('SPX', 6090.00, 'SCHWAB', '2025-01-15 18:50:00+00'),
-  ('SPX', 6092.00, 'SCHWAB', '2025-01-15 18:55:00+00'),
-  ('SPX', 6095.00, 'SCHWAB', '2025-01-15 19:00:00+00'),
-  ('SPX', 6097.00, 'SCHWAB', '2025-01-15 19:05:00+00'),
-  ('SPX', 6100.00, 'SCHWAB', '2025-01-15 19:10:00+00'),
-  ('SPX', 6102.00, 'SCHWAB', '2025-01-15 19:15:00+00'),
-  ('SPX', 6105.00, 'SCHWAB', '2025-01-15 19:20:00+00'),
-  ('SPX', 6107.00, 'SCHWAB', '2025-01-15 19:25:00+00'),
-  ('SPX', 6110.00, 'SCHWAB', '2025-01-15 19:30:00+00'),
-  ('SPX', 6112.00, 'SCHWAB', '2025-01-15 19:35:00+00'),
-  ('SPX', 6115.00, 'SCHWAB', '2025-01-15 19:40:00+00'),
-  ('SPX', 6117.00, 'SCHWAB', '2025-01-15 19:45:00+00'),
-  ('SPX', 6120.00, 'SCHWAB', '2025-01-15 19:50:00+00'),
-  ('SPX', 6122.00, 'SCHWAB', '2025-01-15 19:55:00+00'),
-  ('SPX', 6125.00, 'SCHWAB', '2025-01-15 20:00:00+00'),
-  ('SPX', 6127.00, 'SCHWAB', '2025-01-15 20:05:00+00'),
-  ('SPX', 6130.00, 'SCHWAB', '2025-01-15 20:10:00+00'),
-  ('SPX', 6132.00, 'SCHWAB', '2025-01-15 20:15:00+00'),
-  ('SPX', 6135.00, 'SCHWAB', '2025-01-15 20:20:00+00'),
-  ('SPX', 6137.00, 'SCHWAB', '2025-01-15 20:25:00+00'),
-  ('SPX', 6140.00, 'SCHWAB', '2025-01-15 20:30:00+00'),
-  ('SPX', 6142.00, 'SCHWAB', '2025-01-15 20:35:00+00'),
-  ('SPX', 6145.00, 'SCHWAB', '2025-01-15 20:40:00+00'),
-  ('SPX', 6147.00, 'SCHWAB', '2025-01-15 20:45:00+00'),
-  ('SPX', 6150.00, 'SCHWAB', '2025-01-15 20:50:00+00'),
-  ('SPX', 6152.00, 'SCHWAB', '2025-01-15 20:55:00+00'),
-  ('SPX', 6155.00, 'SCHWAB', '2025-01-15 21:00:00+00');
-
--- MES1 Trade Alerts for backtest tests (2025-01-15)
--- These alerts will be processed during backtests with same-ticker profiles
-INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message, icons) VALUES
-  -- Bullish alert at 14:40 UTC (6:40 AM PT) - during morning rally
-  ('a1b2c3d4-1111-4444-aaaa-111111111111', '2025-01-15 14:40:00+00', 'MES1', 'REV', 'bullish', 6010.00, 'REV|MES1|bullish|Test Pinbar|80|6010.00', '🟢'),
-  -- Bearish alert at 15:45 UTC (7:45 AM PT) - during pullback
-  ('a1b2c3d4-2222-4444-aaaa-222222222222', '2025-01-15 15:45:00+00', 'MES1', 'REV', 'bearish', 6018.00, 'REV|MES1|bearish|Test Engulfing|75|6018.00', '🔴'),
-  -- Bullish alert at 16:35 UTC (8:35 AM PT) - at support
-  ('a1b2c3d4-3333-4444-aaaa-333333333333', '2025-01-15 16:35:00+00', 'MES1', 'REV', 'bullish', 5998.00, 'REV|MES1|bullish|Test Hammer|85|5998.00', '🟢');
-
--- SPX Trade Alerts for cross-ticker backtest tests (2025-01-15)
--- These alerts are used when profile has position_ticker=MES1 but trade_alert_ticker=SPX
--- The SPX price in the alert (5982.00) should NOT be used as entry price for MES1 trades
--- Instead, the MES1 price from TimeContext (6001.75 at 14:40) should be used
-INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message, icons) VALUES
-  -- SPX bullish alert at 14:40 UTC - same time as MES1 price 6001.75
-  -- Alert price is 5982 (SPX), but MES1 entry should use 6001.75 (from prices table)
-  ('c1c2c3c4-1111-5555-cccc-111111111111', '2025-01-15 14:40:00+00', 'SPX', 'REV', 'bullish', 5982.00, 'REV|SPX|bullish|Cross-Ticker Test|80|5982.00', '🟢');
-
--- Trade Alert Qualifications for backtest test alerts
-INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details, created_at) VALUES
-  ('b1b2c3d4-1111-4444-bbbb-111111111111', 'a1b2c3d4-1111-4444-aaaa-111111111111', 80, 80, '{"tags": [], "action": "trade", "skip_reason": null}', '2025-01-15 14:40:00+00'),
-  ('b1b2c3d4-2222-4444-bbbb-222222222222', 'a1b2c3d4-2222-4444-aaaa-222222222222', 75, 75, '{"tags": [], "action": "trade", "skip_reason": null}', '2025-01-15 15:45:00+00'),
-  ('b1b2c3d4-3333-4444-bbbb-333333333333', 'a1b2c3d4-3333-4444-aaaa-333333333333', 85, 85, '{"tags": [], "action": "trade", "skip_reason": null}', '2025-01-15 16:35:00+00'),
-  -- Cross-ticker SPX alert qualification (for test_cross_ticker_uses_position_ticker_price)
-  ('d1d2d3d4-1111-5555-dddd-111111111111', 'c1c2c3c4-1111-5555-cccc-111111111111', 80, 80, '{"tags": [], "action": "trade", "skip_reason": null}', '2025-01-15 14:40:00+00');
-
--- Levels for backtest test date (2025-01-15)
-INSERT INTO levels (ticker, name, display_name, price, source, tv_alert_message, created_at) VALUES
-  ('SPX', '5m8EMA', '5m 8 EMA', 6008.00, 'MA', 'MA|SPX|5m8EMA|6008.00', '2025-01-15 14:30:00+00'),
-  ('SPX', '5m21EMA', '5m 21 EMA', 6005.00, 'MA', 'MA|SPX|5m21EMA|6005.00', '2025-01-15 14:30:00+00'),
-  ('SPX', 'D50EMA', 'Daily 50 EMA', 5950.00, 'MA', 'MA|SPX|D50EMA|5950.00', '2025-01-15 14:30:00+00');
-
--- MES1 Prices for backtest tests (2025-01-15 and 2025-01-16)
--- Price data extracted from production and backdated for test fixtures
-INSERT INTO prices (ticker, price, source, created_at) VALUES
-  -- 2025-01-15 market hours (UTC times cover 14:30-21:00 = 9:30am-4pm ET)
-  ('MES1', 5998.25, 'SCHWAB', '2025-01-15 14:30:00+00'),
-  ('MES1', 6001.25, 'SCHWAB', '2025-01-15 14:35:00+00'),
-  ('MES1', 6001.75, 'SCHWAB', '2025-01-15 14:40:00+00'),
-  ('MES1', 6000.50, 'SCHWAB', '2025-01-15 14:45:00+00'),
-  ('MES1', 6003.50, 'SCHWAB', '2025-01-15 14:50:00+00'),
-  ('MES1', 6007.00, 'SCHWAB', '2025-01-15 14:55:00+00'),
-  ('MES1', 6008.50, 'SCHWAB', '2025-01-15 15:00:00+00'),
-  ('MES1', 6006.25, 'SCHWAB', '2025-01-15 15:05:00+00'),
-  ('MES1', 6005.75, 'SCHWAB', '2025-01-15 15:10:00+00'),
-  ('MES1', 6005.50, 'SCHWAB', '2025-01-15 15:15:00+00'),
-  ('MES1', 6005.25, 'SCHWAB', '2025-01-15 15:20:00+00'),
-  ('MES1', 6002.75, 'SCHWAB', '2025-01-15 15:25:00+00'),
-  ('MES1', 5998.50, 'SCHWAB', '2025-01-15 15:30:00+00'),
-  ('MES1', 5999.75, 'SCHWAB', '2025-01-15 15:35:00+00'),
-  ('MES1', 6002.50, 'SCHWAB', '2025-01-15 15:40:00+00'),
-  ('MES1', 6002.50, 'SCHWAB', '2025-01-15 15:45:00+00'),
-  ('MES1', 6003.00, 'SCHWAB', '2025-01-15 15:50:00+00'),
-  ('MES1', 6006.75, 'SCHWAB', '2025-01-15 15:55:00+00'),
-  ('MES1', 6001.75, 'SCHWAB', '2025-01-15 16:00:00+00'),
-  ('MES1', 6009.50, 'SCHWAB', '2025-01-15 16:05:00+00'),
-  ('MES1', 6009.00, 'SCHWAB', '2025-01-15 16:10:00+00'),
-  ('MES1', 6001.00, 'SCHWAB', '2025-01-15 16:15:00+00'),
-  ('MES1', 5995.00, 'SCHWAB', '2025-01-15 16:20:00+00'),
-  ('MES1', 5996.50, 'SCHWAB', '2025-01-15 16:25:00+00'),
-  ('MES1', 6006.50, 'SCHWAB', '2025-01-15 16:30:00+00'),
-  ('MES1', 6011.00, 'SCHWAB', '2025-01-15 16:35:00+00'),
-  ('MES1', 6009.00, 'SCHWAB', '2025-01-15 16:40:00+00'),
-  ('MES1', 6007.75, 'SCHWAB', '2025-01-15 16:45:00+00'),
-  ('MES1', 6011.50, 'SCHWAB', '2025-01-15 16:50:00+00'),
-  ('MES1', 6012.00, 'SCHWAB', '2025-01-15 16:55:00+00'),
-  ('MES1', 6011.00, 'SCHWAB', '2025-01-15 17:00:00+00'),
-  ('MES1', 6008.50, 'SCHWAB', '2025-01-15 17:05:00+00'),
-  ('MES1', 6011.75, 'SCHWAB', '2025-01-15 17:10:00+00'),
-  ('MES1', 6012.50, 'SCHWAB', '2025-01-15 17:15:00+00'),
-  ('MES1', 6014.00, 'SCHWAB', '2025-01-15 17:20:00+00'),
-  ('MES1', 6013.00, 'SCHWAB', '2025-01-15 17:25:00+00'),
-  ('MES1', 6012.75, 'SCHWAB', '2025-01-15 17:30:00+00'),
-  ('MES1', 6016.75, 'SCHWAB', '2025-01-15 17:35:00+00'),
-  ('MES1', 6015.50, 'SCHWAB', '2025-01-15 17:40:00+00'),
-  ('MES1', 6013.25, 'SCHWAB', '2025-01-15 17:45:00+00'),
-  ('MES1', 6013.00, 'SCHWAB', '2025-01-15 17:50:00+00'),
-  ('MES1', 6011.25, 'SCHWAB', '2025-01-15 17:55:00+00'),
-  ('MES1', 6007.50, 'SCHWAB', '2025-01-15 18:00:00+00'),
-  ('MES1', 6006.50, 'SCHWAB', '2025-01-15 18:05:00+00'),
-  ('MES1', 6007.50, 'SCHWAB', '2025-01-15 18:10:00+00'),
-  ('MES1', 6009.50, 'SCHWAB', '2025-01-15 18:15:00+00'),
-  ('MES1', 6008.50, 'SCHWAB', '2025-01-15 18:20:00+00'),
-  ('MES1', 6006.75, 'SCHWAB', '2025-01-15 18:25:00+00'),
-  ('MES1', 6002.50, 'SCHWAB', '2025-01-15 18:30:00+00'),
-  ('MES1', 6008.25, 'SCHWAB', '2025-01-15 18:35:00+00'),
-  ('MES1', 6010.00, 'SCHWAB', '2025-01-15 18:40:00+00'),
-  ('MES1', 6008.25, 'SCHWAB', '2025-01-15 18:45:00+00'),
-  ('MES1', 6008.25, 'SCHWAB', '2025-01-15 18:50:00+00'),
-  ('MES1', 6010.00, 'SCHWAB', '2025-01-15 18:55:00+00'),
-  ('MES1', 6011.75, 'SCHWAB', '2025-01-15 19:00:00+00'),
-  ('MES1', 6013.75, 'SCHWAB', '2025-01-15 19:05:00+00'),
-  ('MES1', 6011.75, 'SCHWAB', '2025-01-15 19:10:00+00'),
-  ('MES1', 6013.25, 'SCHWAB', '2025-01-15 19:15:00+00'),
-  ('MES1', 6011.00, 'SCHWAB', '2025-01-15 19:20:00+00'),
-  ('MES1', 6009.75, 'SCHWAB', '2025-01-15 19:25:00+00'),
-  ('MES1', 6008.25, 'SCHWAB', '2025-01-15 19:30:00+00'),
-  ('MES1', 6004.50, 'SCHWAB', '2025-01-15 19:35:00+00'),
-  ('MES1', 6007.25, 'SCHWAB', '2025-01-15 19:40:00+00'),
-  ('MES1', 6006.00, 'SCHWAB', '2025-01-15 19:45:00+00'),
-  ('MES1', 6005.00, 'SCHWAB', '2025-01-15 19:50:00+00'),
-  ('MES1', 6004.00, 'SCHWAB', '2025-01-15 19:55:00+00'),
-  ('MES1', 5997.50, 'SCHWAB', '2025-01-15 20:00:00+00'),
-  ('MES1', 5994.50, 'SCHWAB', '2025-01-15 20:05:00+00'),
-  ('MES1', 5996.50, 'SCHWAB', '2025-01-15 20:10:00+00'),
-  ('MES1', 5996.00, 'SCHWAB', '2025-01-15 20:15:00+00'),
-  ('MES1', 5993.75, 'SCHWAB', '2025-01-15 20:20:00+00'),
-  ('MES1', 5987.75, 'SCHWAB', '2025-01-15 20:25:00+00'),
-  ('MES1', 5989.50, 'SCHWAB', '2025-01-15 20:30:00+00'),
-  ('MES1', 5987.00, 'SCHWAB', '2025-01-15 20:35:00+00'),
-  ('MES1', 5986.25, 'SCHWAB', '2025-01-15 20:40:00+00'),
-  ('MES1', 5981.00, 'SCHWAB', '2025-01-15 20:45:00+00'),
-  ('MES1', 5984.75, 'SCHWAB', '2025-01-15 20:50:00+00'),
-  ('MES1', 5984.75, 'SCHWAB', '2025-01-15 20:55:00+00'),
-  ('MES1', 5984.50, 'SCHWAB', '2025-01-15 21:00:00+00'),
-  -- 2025-01-16 market hours
-  ('MES1', 5900.00, 'SCHWAB', '2025-01-16 14:30:00+00'),
-  ('MES1', 5905.00, 'SCHWAB', '2025-01-16 14:35:00+00'),
-  ('MES1', 5910.00, 'SCHWAB', '2025-01-16 14:40:00+00'),
-  ('MES1', 5915.00, 'SCHWAB', '2025-01-16 14:45:00+00'),
-  ('MES1', 5920.00, 'SCHWAB', '2025-01-16 14:50:00+00'),
-  ('MES1', 5925.00, 'SCHWAB', '2025-01-16 14:55:00+00'),
-  ('MES1', 5930.00, 'SCHWAB', '2025-01-16 15:00:00+00'),
-  ('MES1', 5935.00, 'SCHWAB', '2025-01-16 15:05:00+00'),
-  ('MES1', 5940.00, 'SCHWAB', '2025-01-16 15:10:00+00'),
-  ('MES1', 5945.00, 'SCHWAB', '2025-01-16 15:15:00+00'),
-  ('MES1', 5950.00, 'SCHWAB', '2025-01-16 15:20:00+00'),
-  ('MES1', 5955.00, 'SCHWAB', '2025-01-16 15:25:00+00'),
-  ('MES1', 5960.00, 'SCHWAB', '2025-01-16 15:30:00+00'),
-  ('MES1', 5965.00, 'SCHWAB', '2025-01-16 15:35:00+00'),
-  ('MES1', 5970.00, 'SCHWAB', '2025-01-16 15:40:00+00'),
-  ('MES1', 5975.00, 'SCHWAB', '2025-01-16 15:45:00+00'),
-  ('MES1', 5980.00, 'SCHWAB', '2025-01-16 15:50:00+00'),
-  ('MES1', 5985.00, 'SCHWAB', '2025-01-16 15:55:00+00'),
-  ('MES1', 5990.00, 'SCHWAB', '2025-01-16 16:00:00+00'),
-  ('MES1', 5995.00, 'SCHWAB', '2025-01-16 16:05:00+00'),
-  ('MES1', 6000.00, 'SCHWAB', '2025-01-16 16:10:00+00'),
-  ('MES1', 6005.00, 'SCHWAB', '2025-01-16 16:15:00+00'),
-  ('MES1', 6010.00, 'SCHWAB', '2025-01-16 16:20:00+00'),
-  ('MES1', 6015.00, 'SCHWAB', '2025-01-16 16:25:00+00'),
-  ('MES1', 6020.00, 'SCHWAB', '2025-01-16 16:30:00+00'),
-  ('MES1', 6025.00, 'SCHWAB', '2025-01-16 16:35:00+00'),
-  ('MES1', 6030.00, 'SCHWAB', '2025-01-16 16:40:00+00'),
-  ('MES1', 6035.00, 'SCHWAB', '2025-01-16 16:45:00+00'),
-  ('MES1', 6040.00, 'SCHWAB', '2025-01-16 16:50:00+00'),
-  ('MES1', 6045.00, 'SCHWAB', '2025-01-16 16:55:00+00'),
-  ('MES1', 6050.00, 'SCHWAB', '2025-01-16 17:00:00+00'),
-  ('MES1', 6055.00, 'SCHWAB', '2025-01-16 17:05:00+00'),
-  ('MES1', 6060.00, 'SCHWAB', '2025-01-16 17:10:00+00'),
-  ('MES1', 6065.00, 'SCHWAB', '2025-01-16 17:15:00+00'),
-  ('MES1', 6070.00, 'SCHWAB', '2025-01-16 17:20:00+00'),
-  ('MES1', 6075.00, 'SCHWAB', '2025-01-16 17:25:00+00'),
-  ('MES1', 6080.00, 'SCHWAB', '2025-01-16 17:30:00+00'),
-  ('MES1', 6085.00, 'SCHWAB', '2025-01-16 17:35:00+00'),
-  ('MES1', 6090.00, 'SCHWAB', '2025-01-16 17:40:00+00'),
-  ('MES1', 6095.00, 'SCHWAB', '2025-01-16 17:45:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 17:50:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 17:55:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 18:00:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 18:05:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 18:10:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 18:15:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 18:20:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 18:25:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 18:30:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 18:35:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 18:40:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 18:45:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 18:50:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 18:55:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 19:00:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 19:05:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 19:10:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 19:15:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 19:20:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 19:25:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 19:30:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 19:35:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 19:40:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 19:45:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 19:50:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 19:55:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 20:00:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 20:05:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 20:10:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 20:15:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 20:20:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 20:25:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 20:30:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 20:35:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 20:40:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 20:45:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 20:50:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 20:55:00+00'),
-  ('MES1', 6100.00, 'SCHWAB', '2025-01-16 21:00:00+00');
 
 -- Dynamic date adjustments for time-sensitive tests
 -- Updates closed trades to appear as closed TODAY
 UPDATE trades SET closed_at = NOW() - INTERVAL '1 hour'
 WHERE status = 'closed' AND closed_at IS NOT NULL;
-UPDATE conditions SET created_at = NOW() - INTERVAL '30 minutes'
-WHERE created_at < NOW() - INTERVAL '1 day';
-
--- Trading Profiles
-INSERT INTO trading_profiles (name, settings, is_active, is_system, description) VALUES
-  ('DEFAULT', '{
-    "position": {"ticker": "MES1", "quantity": 10},
-    "qualification": {"min_qualified_trade_alert_score": 65, "alert_types": {"reversals": {"enabled": true}, "death_cross": {"enabled": true}, "golden_cross": {"enabled": true}, "orb": {"enabled": false}}},
-    "management": {
-      "max_open_trades": 3,
-      "exit_settings": {
-        "stop_loss": {"points_from_entry": -10},
-        "take_profit": {"points_from_entry": 20},
-        "breakeven": {"enabled": true, "trigger_type": "points", "trigger_value": 10}
-      }
-    }
-  }'::jsonb, true, true, 'System default profile'),
-  ('BACKTEST', '{
-    "position": {"ticker": "MES1", "quantity": 10},
-    "qualification": {"min_qualified_trade_alert_score": 65, "alert_types": {"reversals": {"enabled": true}, "death_cross": {"enabled": true}, "golden_cross": {"enabled": true}, "orb": {"enabled": false}}},
-    "management": {
-      "max_open_trades": 3,
-      "exit_settings": {
-        "stop_loss": {"points_from_entry": -10},
-        "take_profit": {"points_from_entry": 20},
-        "breakeven": {"enabled": true, "trigger_type": "points", "trigger_value": 10}
-      }
-    }
-  }'::jsonb, false, false, 'Dedicated profile for backtesting experiments')
-ON CONFLICT (name) DO NOTHING;
+-- Note: conditions timestamps are kept as-is to avoid unique constraint violations
+-- The original timestamps should be preserved for test reproducibility
 
 COMMIT;

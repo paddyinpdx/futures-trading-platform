@@ -55,15 +55,15 @@ SOURCE_TO_TYPE: dict[str, DataType] = {
 }
 
 
-class UploadPreview(BaseModel):
+class UploadPreview(BaseModel):  # type: ignore[misc]  # Pydantic JSON boundary
     """Preview of CSV data before ingestion"""
 
     filename: str
     data_type: str
     total_rows: int
     date_range: dict[str, str]  # {"start": "2024-01-01", "end": "2024-01-31"}
-    sample_rows: list[dict[str, Any]]  # First 10 parsed rows
-    settings: Optional[dict[str, Any]] = None  # Parsed SETTINGS row if present
+    sample_rows: list[dict[str, Any]]  # type: ignore[misc]  # JSON
+    settings: Optional[dict[str, Any]] = None  # type: ignore[misc]  # JSON
 
 
 class UploadResult(BaseModel):
@@ -102,7 +102,12 @@ def detect_type_from_source_prefix(message: str) -> Optional[DataType]:
     # Check if first field looks like an ISO timestamp (contains 'T' and colons)
     if "T" in first_field and ":" in first_field:
         # New format: timestamp is first, source is second
-        source = parts[1].strip().upper()
+        second_field = parts[1].strip()
+        # Check if second field is pipe-delimited (e.g., "KDL|MES1!|...")
+        if "|" in second_field:
+            source = second_field.split("|")[0].upper()
+        else:
+            source = second_field.upper()
     else:
         # Legacy format: source is first
         source = first_field.upper()
@@ -140,7 +145,7 @@ def detect_data_type_from_filename(filename: str) -> Optional[DataType]:
     return None
 
 
-def parse_csv_rows(
+def parse_csv_rows(  # type: ignore[misc]  # CSV row dicts
     content: str, data_type: DataType
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[str, str], list[str]]:
     """
@@ -159,7 +164,7 @@ def parse_csv_rows(
         raise ValidationError("CSV file is empty", code="EMPTY_CSV")
 
     settings: dict[str, str] = {}
-    data_rows: dict[str, list[dict[str, Any]]] = {}
+    data_rows: dict[str, list[dict[str, Any]]] = {}  # type: ignore[misc]  # CSV data
     errors: list[str] = []
     start_idx = 0
 
@@ -204,7 +209,9 @@ def parse_csv_rows(
     return data_rows, settings, errors
 
 
-def parse_row_by_type(row: dict[str, Any], data_type: DataType) -> Optional[dict[str, Any]]:
+def parse_row_by_type(  # type: ignore[misc]  # CSV row dict
+    row: dict[str, Any], data_type: DataType
+) -> Optional[dict[str, Any]]:
     """
     Parse a single row based on data type.
 
@@ -330,18 +337,39 @@ def parse_row_by_type(row: dict[str, Any], data_type: DataType) -> Optional[dict
         }
 
     elif data_type == "levels":
-        # New format: source,ticker,level_name,price,display_name
-        if len(parts) < 5:
-            raise ValueError(f"Expected 5 fields, got {len(parts)}")
+        # Check for pipe-delimited format (new unified format from TradingView)
+        # Format: KDL|ticker|level_name|price|display_name
+        if len(parts) == 1 and "|" in parts[0]:
+            tv_alert_message = parts[0]
+            level_parts = tv_alert_message.split("|")
 
-        source = parts[0]
-        ticker = parts[1].replace("!", "")
-        level_name = parts[2]
-        try:
-            price = Decimal(parts[3])
-        except InvalidOperation as e:
-            raise ValueError(f"Invalid price: {e}")
-        display_name = parts[4]
+            if len(level_parts) < 5:
+                raise ValueError(
+                    f"Expected 5 pipe-delimited fields, got {len(level_parts)}: {tv_alert_message}"
+                )
+
+            source = level_parts[0]
+            ticker = level_parts[1].replace("!", "")
+            level_name = level_parts[2]
+            try:
+                price = Decimal(level_parts[3])
+            except InvalidOperation as e:
+                raise ValueError(f"Invalid price: {e}")
+            display_name = level_parts[4]
+        else:
+            # Legacy comma-separated format: source,ticker,level_name,price,display_name
+            if len(parts) < 5:
+                raise ValueError(f"Expected 5 fields, got {len(parts)}")
+
+            source = parts[0]
+            ticker = parts[1].replace("!", "")
+            level_name = parts[2]
+            try:
+                price = Decimal(parts[3])
+            except InvalidOperation as e:
+                raise ValueError(f"Invalid price: {e}")
+            display_name = parts[4]
+            tv_alert_message = message
 
         return {
             "created_at": timestamp,
@@ -350,22 +378,43 @@ def parse_row_by_type(row: dict[str, Any], data_type: DataType) -> Optional[dict
             "price": price,
             "display_name": display_name,
             "source": source,
-            "tv_alert_message": message,
+            "tv_alert_message": tv_alert_message,
         }
 
     elif data_type == "zones":
-        # New format: source,ticker,zone_name,top_price,bottom_price
-        if len(parts) < 5:
-            raise ValueError(f"Expected 5 fields, got {len(parts)}")
+        # Check for pipe-delimited format (new unified format from TradingView)
+        # Format: FVG|ticker|zone_name|top_price|bottom_price
+        if len(parts) == 1 and "|" in parts[0]:
+            tv_alert_message = parts[0]
+            zone_parts = tv_alert_message.split("|")
 
-        source = parts[0]
-        ticker = parts[1].replace("!", "")
-        zone_name = parts[2]
-        try:
-            top_price = Decimal(parts[3])
-            bottom_price = Decimal(parts[4])
-        except InvalidOperation as e:
-            raise ValueError(f"Invalid price: {e}")
+            if len(zone_parts) < 5:
+                raise ValueError(
+                    f"Expected 5 pipe-delimited fields, got {len(zone_parts)}: {tv_alert_message}"
+                )
+
+            source = zone_parts[0]
+            ticker = zone_parts[1].replace("!", "")
+            zone_name = zone_parts[2]
+            try:
+                top_price = Decimal(zone_parts[3])
+                bottom_price = Decimal(zone_parts[4])
+            except InvalidOperation as e:
+                raise ValueError(f"Invalid price: {e}")
+        else:
+            # Legacy comma-separated format: source,ticker,zone_name,top_price,bottom_price
+            if len(parts) < 5:
+                raise ValueError(f"Expected 5 fields, got {len(parts)}")
+
+            source = parts[0]
+            ticker = parts[1].replace("!", "")
+            zone_name = parts[2]
+            try:
+                top_price = Decimal(parts[3])
+                bottom_price = Decimal(parts[4])
+            except InvalidOperation as e:
+                raise ValueError(f"Invalid price: {e}")
+            tv_alert_message = message
 
         return {
             "created_at": timestamp,
@@ -374,7 +423,7 @@ def parse_row_by_type(row: dict[str, Any], data_type: DataType) -> Optional[dict
             "top_price": top_price,
             "bottom_price": bottom_price,
             "source": source,
-            "tv_alert_message": message,
+            "tv_alert_message": tv_alert_message,
         }
 
     elif data_type == "conditions":
@@ -449,7 +498,7 @@ def parse_row_by_type(row: dict[str, Any], data_type: DataType) -> Optional[dict
 async def preview_csv_upload(
     file: UploadFile = File(...),
     data_type: Optional[DataType] = None,
-):
+) -> UploadPreview:
     """
     Preview CSV file before ingestion.
     Returns first 10 rows and date range without inserting.
@@ -509,46 +558,72 @@ async def preview_csv_upload(
     )
 
 
-async def delete_existing_by_source(
-    repos: Repositories, row_type: str, sources: list[str], min_ts: datetime, max_ts: datetime
+async def delete_existing_by_source_and_ticker(
+    repos: Repositories,
+    row_type: str,
+    sources: list[str],
+    tickers: list[str],
+    min_ts: datetime,
+    max_ts: datetime,
 ) -> int:
     """
-    Delete existing records for the given sources within the date range.
+    Delete existing records for the given sources AND tickers within the date range.
     This ensures uploads replace old data rather than accumulating duplicates.
+
+    IMPORTANT: Both source AND ticker must match for deletion. This allows
+    MES1 and MNQ1 data to coexist for the same source (e.g., KDL).
+
     Returns: number of records deleted
     """
-    if not sources:
+    if not tickers:
         return 0
 
     # For trade_alerts, use the repository method which handles FK constraints
     if row_type == "trade_alerts":
-        return await repos.alerts.delete_trade_alerts_by_source(sources, min_ts, max_ts)
+        if not sources:
+            return 0
+        return await repos.alerts.delete_trade_alerts_by_source_and_ticker(
+            sources, tickers, min_ts, max_ts
+        )
 
-    # Map row type to table name and date column for other types
-    table_map = {
-        "levels": ("levels", "created_at"),
-        "zones": ("zones", "created_at"),
-        "conditions": ("conditions", "created_at"),
-        "level_alerts": ("level_alerts", "created_at"),
+    # Map row type to table name, date column, and whether it has a source column
+    # (table_name, date_col, has_source)
+    table_map: dict[str, tuple[str, str, bool]] = {
+        "levels": ("levels", "created_at", True),
+        "zones": ("zones", "created_at", False),  # zones doesn't have source column
+        "conditions": ("conditions", "created_at", True),
+        "level_alerts": ("level_alerts", "created_at", True),
     }
 
     if row_type not in table_map:
         return 0
 
-    table_name, date_col = table_map[row_type]
+    table_name, date_col, has_source = table_map[row_type]
 
     # Extend max_ts to end of day to capture all records for that day
     max_ts_end_of_day = max_ts.replace(hour=23, minute=59, second=59, microsecond=999999)
 
-    # Build the DELETE query with parameterized sources
-    query = f"""
-        DELETE FROM {table_name}
-        WHERE source = ANY($1)
-        AND {date_col} >= $2
-        AND {date_col} <= $3
-    """
-
-    result = await repos.db.execute(query, sources, min_ts, max_ts_end_of_day)
+    # Build the DELETE query - include source only if table has that column
+    if has_source:
+        if not sources:
+            return 0
+        query = f"""
+            DELETE FROM {table_name}
+            WHERE source = ANY($1)
+            AND ticker = ANY($2)
+            AND {date_col} >= $3
+            AND {date_col} <= $4
+        """
+        result = await repos.db.execute(query, sources, tickers, min_ts, max_ts_end_of_day)
+    else:
+        # Table doesn't have source column (e.g., zones)
+        query = f"""
+            DELETE FROM {table_name}
+            WHERE ticker = ANY($1)
+            AND {date_col} >= $2
+            AND {date_col} <= $3
+        """
+        result = await repos.db.execute(query, tickers, min_ts, max_ts_end_of_day)
 
     # Parse "DELETE N" result to get count
     if result and result.startswith("DELETE"):
@@ -559,7 +634,7 @@ async def delete_existing_by_source(
     return 0
 
 
-async def insert_rows_by_type(
+async def insert_rows_by_type(  # type: ignore[misc]  # Row dict
     repos: Repositories, row_type: str, rows: list[dict[str, Any]]
 ) -> tuple[int, int, int]:
     """
@@ -632,8 +707,8 @@ async def insert_rows_by_type(
         for row in rows:
             result = await repos.db.execute(
                 """
-                INSERT INTO zones (created_at, ticker, name, top_price, bottom_price, source, tv_alert_message)
-                VALUES ($1, $2, $3, $4, $5, $6, $7)
+                INSERT INTO zones (created_at, ticker, name, top_price, bottom_price, tv_alert_message)
+                VALUES ($1, $2, $3, $4, $5, $6)
                 ON CONFLICT DO NOTHING
                 """,
                 row["created_at"],
@@ -641,7 +716,6 @@ async def insert_rows_by_type(
                 row["name"],
                 row["top_price"],
                 row["bottom_price"],
-                row.get("source", "FVG"),
                 row["tv_alert_message"],
             )
             if "INSERT 0 1" in result:
@@ -713,7 +787,7 @@ async def commit_csv_upload(
     file: UploadFile = File(...),
     data_type: Optional[DataType] = None,
     repos: Repositories = Depends(get_repositories),
-):
+) -> UploadResult:
     """
     Upload and ingest CSV file.
     Idempotent - duplicates are skipped based on timestamp + ticker + name/source.
@@ -749,21 +823,25 @@ async def commit_csv_upload(
             code="NO_VALID_ROWS",
         )
 
-    # Delete existing records for the same source(s) and date range before inserting
+    # Delete existing records for the same source(s), ticker(s), and date range before inserting
     # This ensures uploads replace old data rather than accumulating duplicates
+    # IMPORTANT: We filter by BOTH source AND ticker so MES1 and MNQ1 data can coexist
     total_deleted = 0
     for row_type, rows in parsed_rows_by_type.items():
         if not rows:
             continue
 
-        # Get unique sources and date range for this type
-        sources = list(set(r.get("source") for r in rows if r.get("source")))
+        # Get unique sources, tickers, and date range for this type
+        sources: list[str] = [str(s) for s in set(r.get("source") for r in rows if r.get("source"))]
+        tickers: list[str] = [str(t) for t in set(r.get("ticker") for r in rows if r.get("ticker"))]
         timestamps = [r["created_at"] for r in rows]
         min_ts = min(timestamps)
         max_ts = max(timestamps)
 
-        # Delete existing records for each source within the date range
-        deleted = await delete_existing_by_source(repos, row_type, sources, min_ts, max_ts)
+        # Delete existing records for each source+ticker within the date range
+        deleted = await delete_existing_by_source_and_ticker(
+            repos, row_type, sources, tickers, min_ts, max_ts
+        )
         total_deleted += deleted
 
     # Insert rows by type
