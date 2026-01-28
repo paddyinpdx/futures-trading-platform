@@ -22,7 +22,7 @@ Usage:
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Optional
+from typing import Any, Optional
 from uuid import UUID
 
 import asyncpg
@@ -46,7 +46,7 @@ class AlertResult:
     success: bool
     message: Optional[str] = None
     alert_id: Optional[UUID] = None
-    data: dict = field(default_factory=dict)
+    data: dict[str, Any] = field(default_factory=dict)
 
 
 class AlertService:

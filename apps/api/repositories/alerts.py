@@ -7,7 +7,7 @@ price levels, zones, and gaps.
 
 from datetime import date, time
 from decimal import Decimal
-from typing import List, Optional
+from typing import Any, List, Optional
 from uuid import UUID
 
 import pytz
@@ -272,7 +272,7 @@ class AlertRepository(BaseRepository):
     # =========================================================================
 
     async def store_trade_alert(
-        self, alert: dict, timezone: str = "America/Los_Angeles"
+        self, alert: dict[str, Any], timezone: str = "America/Los_Angeles"
     ) -> tuple[UUID, bool]:
         """
         Store trade alert (actionable signal) with deduplication.

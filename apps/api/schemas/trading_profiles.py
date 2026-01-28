@@ -51,18 +51,26 @@ class AlertTypesSettings(BaseModel):
     Default: Only reversals enabled. At least one alert type must be enabled.
     """
 
-    reversals: AlertTypeConfig = Field(default_factory=AlertTypeConfig)  # enabled=True by default
-    death_cross: AlertTypeConfig = Field(default_factory=lambda: AlertTypeConfig(enabled=False))
-    golden_cross: AlertTypeConfig = Field(default_factory=lambda: AlertTypeConfig(enabled=False))
-    orb: AlertTypeConfig = Field(default_factory=lambda: AlertTypeConfig(enabled=False))
+    reversals: AlertTypeConfig = Field(
+        default_factory=lambda: AlertTypeConfig(enabled=True, trade_alert_ticker=None)
+    )
+    death_cross: AlertTypeConfig = Field(
+        default_factory=lambda: AlertTypeConfig(enabled=False, trade_alert_ticker=None)
+    )
+    golden_cross: AlertTypeConfig = Field(
+        default_factory=lambda: AlertTypeConfig(enabled=False, trade_alert_ticker=None)
+    )
+    orb: AlertTypeConfig = Field(
+        default_factory=lambda: AlertTypeConfig(enabled=False, trade_alert_ticker=None)
+    )
 
     @field_validator("reversals", "death_cross", "golden_cross", "orb", mode="before")
     @classmethod
-    def convert_bool_to_config(cls, v: Any) -> AlertTypeConfig | dict:
+    def convert_bool_to_config(cls, v: Any) -> AlertTypeConfig | dict[str, Any]:
         """Backward compatibility: convert bool to AlertTypeConfig."""
         if isinstance(v, bool):
             return AlertTypeConfig(enabled=v, trade_alert_ticker=None)
-        return v
+        return v  # type: ignore[no-any-return]
 
     @model_validator(mode="after")
     def at_least_one_enabled(self) -> "AlertTypesSettings":
@@ -399,7 +407,11 @@ class ManagementSettings(BaseModel):
     max_open_trades: int = Field(
         ..., ge=1, le=10, description="Maximum concurrent open trades - REQUIRED"
     )
-    eod_risk_close: EODRiskCloseSettings = Field(default_factory=EODRiskCloseSettings)
+    eod_risk_close: EODRiskCloseSettings = Field(
+        default_factory=lambda: EODRiskCloseSettings(
+            enabled=True, minutes_before_close=1, min_itm_points=5.0
+        )
+    )
     restrictions: list[RestrictionCriterion] = Field(
         default_factory=list,
         description="Auto-trade restrictions - if any condition not met, trade requires approval",

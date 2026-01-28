@@ -3,7 +3,7 @@ Pydantic models for trading endpoints.
 """
 
 from decimal import Decimal
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -58,7 +58,7 @@ class ManualTradeRequest(BaseModel):
         return v
 
     @model_validator(mode="after")
-    def validate_price_levels(self):
+    def validate_price_levels(self) -> "ManualTradeRequest":
         """Validate price stop/profit levels based on direction."""
         # Validate stop loss position relative to price
         if self.price_stop_loss:
@@ -86,7 +86,7 @@ class ConfirmTradeRequest(BaseModel):
 
     alert_id: str
     action: Literal["confirm", "decline"]
-    alert: Optional[dict] = None
+    alert: Optional[dict[str, Any]] = None
     trade_alert_qualification_id: Optional[str] = None
     qualification_tags: list[str] = Field(default_factory=list)
 

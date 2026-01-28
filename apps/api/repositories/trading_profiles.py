@@ -6,7 +6,7 @@ Profiles contain qualification and management settings as JSONB.
 """
 
 import json
-from typing import Optional
+from typing import Any, Optional
 
 from .base import BaseRepository
 
@@ -85,7 +85,7 @@ class TradingProfileRepository(BaseRepository):
     async def create(
         self,
         name: str,
-        settings: dict,
+        settings: dict[str, Any],
         description: Optional[str] = None,
         is_system: bool = False,
     ) -> dict:
@@ -114,8 +114,8 @@ class TradingProfileRepository(BaseRepository):
         return self._parse_profile(row)
 
     async def update(
-        self, name: str, settings: dict, description: Optional[str] = None
-    ) -> Optional[dict]:
+        self, name: str, settings: dict[str, Any], description: Optional[str] = None
+    ) -> Optional[dict[str, Any]]:
         """
         Update a profile's settings and/or description.
         All profiles can be updated, including DEFAULT.

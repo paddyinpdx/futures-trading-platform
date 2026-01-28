@@ -7,7 +7,7 @@ Stores run metadata and configuration snapshots.
 
 import json
 from datetime import date
-from typing import Optional
+from typing import Any, Optional
 from uuid import UUID
 
 from .base import BaseRepository
@@ -116,7 +116,7 @@ class BacktestRunRepository(BaseRepository):
 
     async def create(
         self,
-        config_snapshot: dict,
+        config_snapshot: dict[str, Any],
         date_range_start: date,
         date_range_end: date,
         ticker: str = "MES1",

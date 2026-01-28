@@ -19,7 +19,7 @@ class DateRange(BaseModel):
     end: DateType
 
     @model_validator(mode="after")
-    def validate_range(self):
+    def validate_range(self) -> "DateRange":
         """Ensure start is before or equal to end."""
         if self.start > self.end:
             raise ValueError("start date must be before or equal to end date")
@@ -48,13 +48,13 @@ class BacktestRequest(BaseModel):
         default=None,
         description="Name of trading profile to use. Falls back to active profile if not specified.",
     )
-    settings_override: Optional[dict] = Field(
+    settings_override: Optional[dict[str, Any]] = Field(
         default=None,
         description="Custom settings to override profile settings.",
     )
 
     # Convenience parameter to override just the qualification settings
-    trade_alert_qualification: Optional[dict] = Field(
+    trade_alert_qualification: Optional[dict[str, Any]] = Field(
         default=None,
         description="Override trade alert qualification config (merged into qualification).",
     )
@@ -78,7 +78,7 @@ class BacktestRequest(BaseModel):
     )
 
     @model_validator(mode="after")
-    def validate_date_params(self):
+    def validate_date_params(self) -> "BacktestRequest":
         """Ensure date and date_range are mutually exclusive."""
         if self.date and self.date_range:
             raise ValueError("Cannot specify both 'date' and 'date_range'")
@@ -101,10 +101,12 @@ class ManagementConfig(BaseModel):
     profit_target_pct: Optional[float] = Field(default=50, description="Profit target %")
     stop_loss_pct: float = Field(default=30, description="Stop loss %")
     max_open_trades: int = Field(default=10, description="Max concurrent trades")
-    breakeven: dict = Field(default_factory=dict, description="Breakeven trigger config")
-    trailing: dict = Field(default_factory=dict, description="Trailing stop config")
-    exit_on_loss_of_ema: dict = Field(default_factory=dict, description="EMA exit config")
-    eod_risk_close: dict = Field(default_factory=dict, description="EOD risk close config")
+    breakeven: dict[str, Any] = Field(default_factory=dict, description="Breakeven trigger config")
+    trailing: dict[str, Any] = Field(default_factory=dict, description="Trailing stop config")
+    exit_on_loss_of_ema: dict[str, Any] = Field(default_factory=dict, description="EMA exit config")
+    eod_risk_close: dict[str, Any] = Field(
+        default_factory=dict, description="EOD risk close config"
+    )
 
 
 class BacktestRunConfig(BaseModel):
@@ -127,7 +129,7 @@ class BacktestRunConfig(BaseModel):
     position: PositionConfig
 
     # Qualification rules (from profile.qualification)
-    qualification: dict = Field(default_factory=dict)
+    qualification: dict[str, Any] = Field(default_factory=dict)
 
     # Management config (from profile.management)
     management: ManagementConfig = Field(default_factory=ManagementConfig)
@@ -177,7 +179,9 @@ class BacktestDailyResult(BaseModel):
     points: float = Field(default=0, description="Total points")
     alerts_processed: int = Field(default=0, description="Number of alerts processed")
     win_rate: float = Field(default=0, description="Win rate percentage")
-    tag_analysis: dict = Field(default_factory=dict, description="Tag performance breakdown")
+    tag_analysis: dict[str, Any] = Field(
+        default_factory=dict, description="Tag performance breakdown"
+    )
     exit_breakdown: dict[str, int] = Field(default_factory=dict, description="Exit type breakdown")
     breakeven_count: int = Field(default=0, description="Trades that triggered breakeven")
 

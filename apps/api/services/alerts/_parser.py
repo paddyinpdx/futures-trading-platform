@@ -17,7 +17,7 @@ Alert Prefixes:
 """
 
 import re
-from typing import Optional
+from typing import Any, Optional
 
 from utils.logger import log_debug, log_info, log_warning
 
@@ -153,7 +153,7 @@ def is_level_alert(message: str) -> bool:
     return True
 
 
-def parse_level_alert(message: str, level_names: dict = None) -> Optional[dict]:
+def parse_level_alert(message: str, level_names: dict[str, Any] = None) -> Optional[dict]:
     """
     Parse pipe-delimited level alert.
 
@@ -251,8 +251,12 @@ def parse_level_alert(message: str, level_names: dict = None) -> Optional[dict]:
 
 
 def _parse_level_alert(
-    alert_type: str, ticker: str, data_parts: list, level_names: dict, source: str = None
-) -> dict:
+    alert_type: str,
+    ticker: str,
+    data_parts: list[str],
+    level_names: dict[str, Any],
+    source: str = None,
+) -> dict[str, Any]:
     """Parse KDL or MPL level alert (batch key:value format)."""
     levels = {}
     current_price = None

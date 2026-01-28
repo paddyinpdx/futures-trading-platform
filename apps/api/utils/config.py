@@ -90,7 +90,7 @@ class TradingConfig:
     def _init_from_system_config(self, config: "SystemConfig") -> None:
         """Initialize from typed SystemConfig model."""
         # Convert ticker_config dict of TickerConfig models to plain dict
-        self.ticker_config: dict = {
+        self.ticker_config: dict[str, Any] = {
             ticker: tc.model_dump() for ticker, tc in config.ticker_config.items()
         }
         self.allowed_tickers: List[str] = config.allowed_tickers
@@ -124,7 +124,7 @@ class TradingConfig:
 
     def _init_from_dict(self, config_dict: dict[str, Any]) -> None:
         """Initialize from legacy dict (backward compatibility)."""
-        self.ticker_config: dict = config_dict.get("ticker_config", {})
+        self.ticker_config: dict[str, Any] = config_dict.get("ticker_config", {})
         self.allowed_tickers: List[str] = config_dict.get("allowed_tickers", ["SPX"])
 
         # Parse accounts section - accounts MUST be explicitly configured

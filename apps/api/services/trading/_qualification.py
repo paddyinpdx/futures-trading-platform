@@ -242,12 +242,12 @@ class TradeAlertQualifier:
 
     def process(
         self,
-        alert: dict,
-        levels: dict,
+        alert: dict[str, Any],
+        levels: dict[str, Any],
         current_price: float,
         fvg_zones: list = None,
-        override_config: dict = None,
-        market_conditions: dict = None,
+        override_config: dict[str, Any] = None,
+        market_conditions: dict[str, Any] = None,
         level_ticker: str = None,
         get_price_func: callable = None,
         alert_time: datetime = None,
@@ -1014,8 +1014,8 @@ class TradeAlertQualifier:
         }
 
     def _find_nearest_level(
-        self, price: float, levels: dict, level_type: str, direction: str
-    ) -> Optional[dict]:
+        self, price: float, levels: dict[str, Any], level_type: str, direction: str
+    ) -> Optional[dict[str, Any]]:
         """
         Find the nearest support or resistance level.
 
@@ -1092,7 +1092,12 @@ class TradeAlertQualifier:
         return None
 
     def _apply_custom_rule(
-        self, rule: dict, alert: dict, levels: dict, price: float, current_time: time
+        self,
+        rule: dict[str, Any],
+        alert: dict[str, Any],
+        levels: dict[str, Any],
+        price: float,
+        current_time: time,
     ) -> Optional[dict]:
         """Apply a custom rule from config."""
         condition = rule.get("condition", {})
@@ -1131,7 +1136,7 @@ class TradeAlertQualifier:
         }
 
     def _check_hard_rejections(
-        self, alert: dict, levels: dict, price: float, config: dict
+        self, alert: dict[str, Any], levels: dict[str, Any], price: float, config: dict[str, Any]
     ) -> tuple[Optional[str], Optional[str]]:
         """
         Check for hard rejection conditions.

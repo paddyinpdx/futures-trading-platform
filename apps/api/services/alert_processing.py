@@ -100,7 +100,7 @@ class TradeAlertProcessingService:
         db_pool: asyncpg.Pool,
         system_config: "SystemConfig",
         price_provider: PriceProvider = None,
-        qualification_config: dict = None,
+        qualification_config: dict[str, Any] = None,
     ):
         """
         Initialize alert processing service.

@@ -13,6 +13,7 @@ Event-driven flow for trade alerts:
 
 import asyncio
 from datetime import datetime
+from typing import Any
 
 import pytz
 
@@ -43,7 +44,7 @@ async def handle_level_alert(
     message: str,
     db_pool,
     trading_engine,
-    spx_price_cache: dict,
+    spx_price_cache: dict[str, Any],
     kokoro_tts=None,
 ) -> dict:
     """

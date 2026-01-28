@@ -23,7 +23,7 @@ import json
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 from uuid import UUID
 
 import asyncpg
@@ -99,9 +99,9 @@ class TradeService:
         self,
         db_pool: asyncpg.Pool,
         system_config: SystemConfig,
-        schwab_clients: dict = None,
+        schwab_clients: dict[str, Any] = None,
         price_provider: PriceProvider = None,
-        qualification_config: dict = None,
+        qualification_config: dict[str, Any] = None,
         error_service=None,
     ):
         """
@@ -169,7 +169,7 @@ class TradeService:
 
     async def open_trade(
         self,
-        alert: dict,
+        alert: dict[str, Any],
         time_context: TimeContext,
         require_approval: bool = False,
         account_name: str = None,
@@ -322,7 +322,7 @@ class TradeService:
     async def open_trade_from_qualified_alert(
         self,
         alert_id: UUID,
-        alert: dict,
+        alert: dict[str, Any],
         trade_alert_qualification_id: UUID = None,
         qualification_tags: list = None,
         qualification_result: TradeAlertQualificationResult = None,
@@ -331,7 +331,7 @@ class TradeService:
         backtest_run_id: str = None,
         position_config: PositionSettings = None,
         profile_name: str = None,
-        exit_settings_config: dict = None,
+        exit_settings_config: dict[str, Any] = None,
     ) -> dict:
         """
         Open a trade from an already-qualified alert.
@@ -410,7 +410,7 @@ class TradeService:
 
     async def process_trade_alert(
         self,
-        alert: dict,
+        alert: dict[str, Any],
         time_context: TimeContext,
         require_approval: bool = False,
         account_name: str = None,
@@ -452,7 +452,7 @@ class TradeService:
     async def create_pending_trade(
         self,
         alert_id: UUID,
-        alert: dict,
+        alert: dict[str, Any],
         limit_price: float,
         trade_alert_qualification_id: UUID = None,
         account_name: str = None,
@@ -1181,7 +1181,7 @@ class TradeService:
         alert: TradeAlert,
         levels: Dict[str, float],
         zones: List[dict] = None,
-        market_conditions: dict = None,
+        market_conditions: dict[str, Any] = None,
     ) -> TradeAlertQualificationResult:
         """
         Qualify a trade alert through the rules pipeline.
@@ -1313,7 +1313,7 @@ class TradeService:
     async def _create_trade(
         self,
         alert_id: UUID,
-        alert: dict,
+        alert: dict[str, Any],
         trade_alert_qualification_id: UUID = None,
         qualification_tags: list = None,
         qualification_result: TradeAlertQualificationResult = None,
@@ -1323,7 +1323,7 @@ class TradeService:
         backtest_run_id: str = None,
         position_config: PositionSettings = None,
         profile_name: str = None,
-        exit_settings_config: dict = None,
+        exit_settings_config: dict[str, Any] = None,
     ) -> dict:
         """
         Create and open a new trade (simulated or live).
@@ -1705,7 +1705,7 @@ class TradeService:
 
     def _resolve_exit_condition(
         self,
-        condition: dict,
+        condition: dict[str, Any],
         entry_price: float,
         direction: str,
         is_stop: bool,
@@ -1759,7 +1759,7 @@ class TradeService:
         explicit_ticker: str | None,
         position_config: PositionSettings,
         account,
-        alert: dict,
+        alert: dict[str, Any],
     ) -> str:
         """
         Resolve which ticker to use for a trade.

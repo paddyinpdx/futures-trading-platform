@@ -19,7 +19,7 @@ Usage:
 from dataclasses import dataclass, field
 from datetime import date, time
 from enum import Enum
-from typing import Callable
+from typing import Any, Callable
 
 import pytz
 
@@ -228,7 +228,7 @@ class BacktestAvailabilityReport:
 
 
 def extract_requirements_from_profile(
-    profile_settings: ProfileSettings | dict,
+    profile_settings: ProfileSettings | dict[str, Any],
 ) -> list[DataRequirement]:
     """
     Extract all data requirements from a trading profile.
@@ -320,7 +320,7 @@ def extract_requirements_from_profile(
 
 
 def _extract_from_exit_settings(
-    exit_settings: dict,
+    exit_settings: dict[str, Any],
     requirements: dict[tuple, DataRequirement],
     source_prefix: str,
     default_ticker: str = "MES1",
@@ -572,7 +572,7 @@ async def _check_zone_availability(
 
 
 def _build_usable_alert_pairs(
-    profile_settings: ProfileSettings | dict, position_ticker: str
+    profile_settings: ProfileSettings | dict[str, Any], position_ticker: str
 ) -> set[tuple[str, str]]:
     """Build set of (source, ticker) pairs that are usable based on profile config.
 
@@ -719,7 +719,7 @@ async def _check_trade_alerts_availability(
 async def check_backtest_requirements(
     db_pool,
     profile_name: str,
-    profile_settings: dict,
+    profile_settings: dict[str, Any],
     date_range: tuple[date, date],
     on_progress: ProgressCallback | None = None,
 ) -> BacktestAvailabilityReport:
@@ -848,7 +848,7 @@ async def check_backtest_requirements(
 
 async def get_backtest_trade_alerts(
     db_pool,
-    profile_settings: dict,
+    profile_settings: dict[str, Any],
     backtest_date: date,
     tz: pytz.BaseTzInfo,
 ) -> list[dict]:

@@ -5,6 +5,7 @@ Handles backtesting operations for historical trading analysis.
 """
 
 import time
+from typing import Any
 from datetime import date as dt_date
 from uuid import UUID
 
@@ -181,8 +182,8 @@ async def run_backtest(
 
 
 async def _build_run_config(
-    body: BacktestRequest, request: Request, repos: Repositories, config: dict
-) -> tuple[dict, str | None]:
+    body: BacktestRequest, request: Request, repos: Repositories, config: dict[str, Any]
+) -> tuple[dict[str, Any], str | None]:
     """Build the configuration for a backtest run.
 
     Returns:
@@ -222,7 +223,7 @@ async def _build_run_config(
 
 
 def _validate_backtest_request(
-    body: BacktestRequest, run_config: dict, resolved_profile_name: str | None
+    body: BacktestRequest, run_config: dict[str, Any], resolved_profile_name: str | None
 ) -> None:
     """Validate that all required data is present for a backtest.
 
