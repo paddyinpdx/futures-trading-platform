@@ -96,7 +96,7 @@ class GapRepository(BaseRepository):
 
         # Build WHERE clause with date range
         where_conditions = ["ticker = $1"]
-        params = [ticker]
+        params: list[str | date] = [ticker]
         date_conditions, date_params, _ = self.build_date_range_conditions(
             "created_at", start_date, end_date, param_idx=2
         )

@@ -7,9 +7,10 @@ Stores run metadata and configuration snapshots.
 
 import json
 from datetime import date
-from typing import Any, Optional
+from typing import Any, Optional, cast
 from uuid import UUID
 
+from domain.types import BacktestRunRow
 from .base import BaseRepository
 
 
@@ -27,7 +28,7 @@ class BacktestRunRepository(BaseRepository):
 
     def _parse_runs(self, rows: list[dict]) -> list[dict]:
         """Parse JSONB fields for multiple rows."""
-        return [self._parse_run(row) for row in rows]
+        return [r for r in (self._parse_run(row) for row in rows) if r is not None]
 
     async def get_all(
         self,
@@ -43,8 +44,8 @@ class BacktestRunRepository(BaseRepository):
             offset: Number of runs to skip
             status: Optional status filter ('running', 'completed', 'failed', 'cancelled')
         """
-        conditions = []
-        params = []
+        conditions: list[str] = []
+        params: list[str | int] = []
         param_idx = 1
 
         if status:
@@ -114,7 +115,7 @@ class BacktestRunRepository(BaseRepository):
         row = await self.fetchrow(query, target_date)
         return self._parse_run(row)
 
-    async def create(
+    async def create(  # type: ignore[explicit-any]  # JSONB config input
         self,
         config_snapshot: dict[str, Any],
         date_range_start: date,
@@ -123,7 +124,7 @@ class BacktestRunRepository(BaseRepository):
         quantity: int = 1,
         profile_name: Optional[str] = None,
         data_availability: Optional[dict] = None,
-    ) -> dict:
+    ) -> BacktestRunRow:
         """
         Create a new backtest run record.
 
@@ -163,7 +164,9 @@ class BacktestRunRepository(BaseRepository):
             profile_name,
             json.dumps(data_availability) if data_availability else None,
         )
-        return self._parse_run(row)
+        parsed = self._parse_run(row)
+        assert parsed is not None  # INSERT RETURNING always returns a row
+        return cast(BacktestRunRow, parsed)
 
     async def complete(self, run_id: UUID) -> Optional[dict]:
         """

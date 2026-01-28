@@ -102,9 +102,12 @@ disallow_any_generics = true  # No bare dict, list, etc.
 # Note: services.*, repositories.*, routers.*, handlers.* deferred
 # These have 700+ pre-existing errors that need cleanup first
 
-# Strictest checks for domain (no Any allowed)
+# Strictest checks - no explicit Any allowed (internal code)
 [[tool.mypy.overrides]]
-module = "domain.*"
+module = [
+    "domain.*",
+    "repositories.*",
+]
 disallow_any_explicit = true
 
 # Relaxed checks for tests
@@ -118,7 +121,6 @@ disallow_any_generics = false
 module = [
     "utils.*",  # utils has many pre-existing issues
     "services.*",
-    "repositories.*",
     "routers.*",
     "handlers.*",
     "schedulers.*",

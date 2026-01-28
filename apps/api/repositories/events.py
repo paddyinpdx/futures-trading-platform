@@ -19,10 +19,10 @@ class EventRepository:
     def __init__(self, db_pool: asyncpg.Pool):
         self.db_pool = db_pool
 
-    async def insert(
+    async def insert(  # type: ignore[explicit-any]  # Flexible event payload
         self,
         event_type: str,
-        payload: dict[str, Any],  # type: ignore[explicit-any]  # Flexible event payload
+        payload: dict[str, Any],
         created_at: Optional[datetime] = None,
     ) -> Optional[UUID]:
         """
@@ -204,7 +204,7 @@ class EventRepository:
             Includes 'count' (occurrence_count) and 'first_seen_at' fields.
         """
         async with self.db_pool.acquire() as conn:
-            params = []
+            params: list[str | int] = []
             param_count = 0
 
             # Errors are now deduplicated at insert time via error_hash.
@@ -270,7 +270,7 @@ class EventRepository:
                 """,
                 error_id,
             )
-            return result == "UPDATE 1"
+            return str(result) == "UPDATE 1"
 
     async def dismiss_all_errors(self) -> int:
         """

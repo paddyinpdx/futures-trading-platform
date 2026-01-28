@@ -10,7 +10,7 @@ from decimal import Decimal
 from typing import Any, List, Optional
 from uuid import UUID
 
-import pytz
+import pytz  # type: ignore[import-untyped]
 
 from utils.logger import log_debug, log_info
 
@@ -53,8 +53,8 @@ class AlertRepository(BaseRepository):
         date_conditions, date_params, param_idx = self.build_date_range_conditions(
             "a.created_at", start_date, end_date, param_idx=3
         )
-        # Prepend backtest date params
-        params = [backtest_start, backtest_end] + date_params
+        # Prepend backtest date params (dates now, limit/offset appended later as int)
+        params: list[date | int] = [backtest_start, backtest_end, *date_params]
         where_clause = f"WHERE {' AND '.join(date_conditions)}" if date_conditions else ""
 
         # Complex query to get the "effective" qualification for each alert:
@@ -206,9 +206,10 @@ class AlertRepository(BaseRepository):
             List of level alert dicts
         """
         # Build date range conditions
-        date_conditions, params, param_idx = self.build_date_range_conditions(
+        date_conditions, date_params, param_idx = self.build_date_range_conditions(
             "a.created_at", start_date, end_date, param_idx=1
         )
+        params: list[date | int] = list(date_params)
         where_clause = f"WHERE {' AND '.join(date_conditions)}" if date_conditions else ""
 
         query = f"""
@@ -271,7 +272,7 @@ class AlertRepository(BaseRepository):
     # Storage Methods (moved from TradeManager)
     # =========================================================================
 
-    async def store_trade_alert(
+    async def store_trade_alert(  # type: ignore[explicit-any]  # Webhook payload
         self, alert: dict[str, Any], timezone: str = "America/Los_Angeles"
     ) -> tuple[UUID, bool]:
         """
@@ -370,7 +371,8 @@ class AlertRepository(BaseRepository):
                 message,
                 alert.get("icons"),
             )
-        return row["id"], True
+        assert row is not None  # INSERT RETURNING always returns a row
+        return UUID(str(row["id"])), True
 
     async def store_level_alert(
         self,
@@ -421,7 +423,7 @@ class AlertRepository(BaseRepository):
             icons,
         )
         assert row is not None  # INSERT RETURNING always returns a row
-        return row["id"]
+        return UUID(str(row["id"]))
 
     async def store_qualification(
         self,
@@ -491,7 +493,7 @@ class AlertRepository(BaseRepository):
             backtest_run_id,
         )
         assert row is not None  # INSERT/UPSERT RETURNING always returns a row
-        return row["id"]
+        return UUID(str(row["id"]))
 
     # Keep old method name as alias for backward compatibility during transition
     async def store_confidence(
@@ -565,7 +567,7 @@ class AlertRepository(BaseRepository):
             backtest_run_id,
         )
         assert row is not None  # INSERT/UPSERT RETURNING always returns a row
-        return row["id"]
+        return UUID(str(row["id"]))
 
     async def get_qualification_score(self, qualification_id: UUID) -> Optional[int]:
         """

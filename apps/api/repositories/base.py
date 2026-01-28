@@ -32,13 +32,16 @@ class BaseRepository:
         row = await self.db.fetchrow(query, *args)
         return dict(row) if row else None
 
-    async def fetchval(self, query: str, *args) -> Any:  # type: ignore[explicit-any]  # DB returns any scalar type
-        """Execute a query and return a single value."""
+    async def fetchval(  # type: ignore[explicit-any]  # DB returns any scalar type
+        self, query: str, *args
+    ) -> Any:
+        """Execute a query and return a single value (int, str, float, etc.)."""
         return await self.db.fetchval(query, *args)
 
     async def execute(self, query: str, *args) -> str:
         """Execute a query without returning results."""
-        return await self.db.execute(query, *args)
+        result = await self.db.execute(query, *args)
+        return str(result)
 
     @staticmethod
     def normalize_ticker(ticker: str) -> str:

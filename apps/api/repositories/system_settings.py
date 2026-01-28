@@ -19,7 +19,9 @@ from .base import BaseRepository
 class SystemSettingsRepository(BaseRepository):
     """Repository for system_settings table."""
 
-    async def get(self, key: str, default: Any = None) -> Any:
+    async def get(  # type: ignore[explicit-any]  # Settings store any JSON primitive
+        self, key: str, default: Any = None
+    ) -> Any:
         """
         Get a setting value by key.
 
@@ -55,7 +57,9 @@ class SystemSettingsRepository(BaseRepository):
                     pass
         return value
 
-    async def set(self, key: str, value: Any) -> None:
+    async def set(  # type: ignore[explicit-any]  # Settings store any JSON primitive
+        self, key: str, value: Any
+    ) -> None:
         """
         Set a setting value.
 
@@ -77,7 +81,9 @@ class SystemSettingsRepository(BaseRepository):
             json_value,
         )
 
-    async def get_all(self) -> dict[str, Any]:
+    async def get_all(  # type: ignore[explicit-any]  # Settings store any JSON primitive
+        self,
+    ) -> dict[str, Any]:
         """
         Get all settings as a dictionary.
 

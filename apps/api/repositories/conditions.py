@@ -79,7 +79,8 @@ class ConditionsRepository(BaseRepository):
             )
 
         if row:
-            return row[condition_name]
+            value = row[condition_name]
+            return str(value) if value is not None else None
         return None
 
     async def get_conditions(self, ticker: str, limit: int = 100) -> List[dict]:
@@ -197,7 +198,7 @@ class ConditionsRepository(BaseRepository):
         """
         from datetime import timedelta
 
-        import pytz
+        import pytz  # type: ignore[import-untyped]
 
         now = datetime.now(pytz.UTC)
         staleness_cutoff = now - timedelta(minutes=max_age_minutes)

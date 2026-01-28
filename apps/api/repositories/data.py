@@ -6,7 +6,7 @@ Handles data management operations like resets and bulk deletes.
 
 from datetime import date
 
-import pytz
+import pytz  # type: ignore[import-untyped]
 
 from repositories.base import BaseRepository
 

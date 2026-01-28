@@ -5,8 +5,9 @@ Handles all database operations for levels (static and dynamic price levels).
 """
 
 from datetime import date, datetime
-from typing import List, Optional
+from typing import List, Optional, cast
 
+from domain.types import LevelRow
 from .base import BaseRepository
 
 
@@ -113,7 +114,7 @@ class LevelRepository(BaseRepository):
             """
             return await self.fetch(query, ticker)
 
-    async def get_level_by_name(self, ticker: str, name: str) -> dict:
+    async def get_level_by_name(self, ticker: str, name: str) -> Optional[LevelRow]:
         """
         Get the most recent level with a specific name.
 
@@ -127,13 +128,16 @@ class LevelRepository(BaseRepository):
         ticker = self.normalize_ticker(ticker)
 
         query = """
-            SELECT name, display_name, price, source, created_at AS timestamp
+            SELECT id, created_at, ticker, name, price, source, display_name, tv_alert_message
             FROM levels
             WHERE ticker = $1 AND name = $2
             ORDER BY created_at DESC
             LIMIT 1
         """
-        return await self.fetchrow(query, ticker, name)
+        row = await self.fetchrow(query, ticker, name)
+        if row is None:
+            return None
+        return cast(LevelRow, row)
 
     async def get_levels_near_price(
         self, ticker: str, price: float, threshold: float = 5.0

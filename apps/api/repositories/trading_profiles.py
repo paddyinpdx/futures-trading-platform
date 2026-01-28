@@ -6,7 +6,7 @@ Profiles contain qualification and management settings as JSONB.
 """
 
 import json
-from typing import Any, Optional
+from typing import Any, Optional, cast
 
 from domain.types import TradingProfileRow
 from .base import BaseRepository
@@ -21,7 +21,7 @@ class TradingProfileRepository(BaseRepository):
             return None
         if row.get("settings") and isinstance(row["settings"], str):
             row["settings"] = json.loads(row["settings"])
-        return row  # type: ignore[return-value]  # dict -> TypedDict
+        return cast(TradingProfileRow, row)
 
     def _parse_profiles(self, rows: list[dict]) -> list[TradingProfileRow]:
         """Parse JSONB settings field for multiple rows."""
@@ -83,10 +83,10 @@ class TradingProfileRepository(BaseRepository):
         row = await self.fetchrow(query)
         return self._parse_profile(row)
 
-    async def create(
+    async def create(  # type: ignore[explicit-any]  # JSONB input config
         self,
         name: str,
-        settings: dict[str, Any],  # type: ignore[explicit-any]  # JSONB input config
+        settings: dict[str, Any],
         description: Optional[str] = None,
         is_system: bool = False,
     ) -> TradingProfileRow:
@@ -116,10 +116,10 @@ class TradingProfileRepository(BaseRepository):
         assert result is not None  # INSERT RETURNING always returns a row
         return result
 
-    async def update(
+    async def update(  # type: ignore[explicit-any]  # JSONB input config
         self,
         name: str,
-        settings: dict[str, Any],  # type: ignore[explicit-any]  # JSONB input config
+        settings: dict[str, Any],
         description: Optional[str] = None,
     ) -> Optional[TradingProfileRow]:
         """
@@ -173,7 +173,7 @@ class TradingProfileRepository(BaseRepository):
         result = await self.fetchrow(query, name)
         return result is not None
 
-    async def activate(self, name: str) -> Optional[dict]:
+    async def activate(self, name: str) -> Optional[TradingProfileRow]:
         """
         Set a profile as active.
 
@@ -205,7 +205,7 @@ class TradingProfileRepository(BaseRepository):
 
     async def duplicate(
         self, source_name: str, new_name: str, description: Optional[str] = None
-    ) -> Optional[dict]:
+    ) -> Optional[TradingProfileRow]:
         """
         Create a copy of an existing profile with a new name.
 
@@ -225,9 +225,13 @@ class TradingProfileRepository(BaseRepository):
             return None
 
         desc = description or f"Copy of {source['name']}"
+        # settings is JsonValue in TypedDict but always dict from DB
+        settings = source["settings"]
+        if not isinstance(settings, dict):
+            return None  # Defensive: settings should always be a dict
         return await self.create(
             new_name,
-            source["settings"],
+            settings,
             desc,
             is_system=False,
         )

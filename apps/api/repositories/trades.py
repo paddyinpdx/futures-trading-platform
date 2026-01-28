@@ -7,7 +7,7 @@ Handles all database operations for trades (positions).
 import json
 from datetime import datetime
 from decimal import Decimal
-from typing import List, Optional, Union
+from typing import List, Optional, Union, cast
 from uuid import UUID
 
 from domain.types import TradeCreateInput, TradeCloseInput, PendingTradeUpdateInput, TradeRow
@@ -745,7 +745,8 @@ class TradeRepository(BaseRepository):
             trade_data.get("backtest_run_id"),  # Link to backtest run
             trade_data.get("ema_at_open"),  # EMA price at trade entry for exit tracking
         )
-        return dict(trade) if trade else None
+        assert trade is not None  # INSERT RETURNING always returns a row
+        return cast(TradeRow, dict(trade))
 
     async def create_pending_trade(self, trade_data: TradeCreateInput) -> TradeRow:
         """
@@ -800,9 +801,10 @@ class TradeRepository(BaseRepository):
 
         # Fetch the created pending trade
         trade = await self.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
-        return dict(trade) if trade else None
+        assert trade is not None  # Just inserted, must exist
+        return cast(TradeRow, dict(trade))
 
-    async def close_trade(self, trade_id: UUID, exit_data: TradeCloseInput) -> TradeRow:
+    async def close_trade(self, trade_id: UUID, exit_data: TradeCloseInput) -> Optional[TradeRow]:
         """
         Close a trade with exit details.
 
@@ -816,7 +818,7 @@ class TradeRepository(BaseRepository):
                 - And optional: max_drawdown_pct, peak_pnl_pct, closed_at
 
         Returns:
-            Updated trade as dict
+            Updated trade or None if trade not found
         """
         # For backtesting, use simulation_timestamp as closed_at; otherwise defaults to NOW()
         closed_at = exit_data.get("closed_at")
@@ -844,7 +846,9 @@ class TradeRepository(BaseRepository):
             closed_at,
             trade_id,
         )
-        return dict(updated) if updated else None
+        if updated is None:
+            return None
+        return cast(TradeRow, dict(updated))
 
     async def get_trade_by_alert_id(self, alert_id: UUID) -> Optional[dict]:
         """
@@ -984,4 +988,6 @@ class TradeRepository(BaseRepository):
         """
 
         updated = await self.fetchrow(query, *params)
-        return dict(updated) if updated else None
+        if updated is None:
+            return None
+        return cast(TradeRow, dict(updated))
