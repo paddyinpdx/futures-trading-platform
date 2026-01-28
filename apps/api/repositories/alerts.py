@@ -382,7 +382,7 @@ class AlertRepository(BaseRepository):
         distance: float,
         proximity_type: str,
         tv_alert_message: str,
-        icons: str = None,
+        icons: Optional[str] = None,
     ) -> UUID:
         """
         Store level proximity alert.
@@ -661,9 +661,9 @@ class AlertRepository(BaseRepository):
         ticker: str,
         name: str,
         price: float,
-        source: str = None,
-        display_name: str = None,
-        tv_alert_message: str = None,
+        source: Optional[str] = None,
+        display_name: Optional[str] = None,
+        tv_alert_message: Optional[str] = None,
     ) -> None:
         """
         Store a level snapshot only if value changed.
@@ -708,8 +708,8 @@ class AlertRepository(BaseRepository):
         zone_type: str,
         top: float,
         bottom: float,
-        source: str = None,
-        tv_alert_message: str = None,
+        source: Optional[str] = None,
+        tv_alert_message: Optional[str] = None,
     ) -> None:
         """
         Store a new FVG zone if it doesn't already exist.
@@ -790,7 +790,7 @@ class AlertRepository(BaseRepository):
         distance: float,
         direction: str,
         fill_price: float,
-        tv_alert_message: str = None,
+        tv_alert_message: Optional[str] = None,
     ) -> None:
         """
         Store gap information, clearing any previous unfilled gaps for this ticker.

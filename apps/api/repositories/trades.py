@@ -56,7 +56,7 @@ class TradeRepository(BaseRepository):
         query = "SELECT * FROM trades WHERE id = $1"
         return await self.fetchrow(query, trade_id)
 
-    async def get_open_trades(self, today_start: datetime = None) -> List[dict]:
+    async def get_open_trades(self, today_start: Optional[datetime] = None) -> List[dict]:
         """
         Get open trades with confidence data.
 
@@ -99,7 +99,7 @@ class TradeRepository(BaseRepository):
             return await self.fetch(query)
 
     async def get_open_trades_by_run_id(
-        self, run_id: UUID, today_start: datetime = None
+        self, run_id: UUID, today_start: Optional[datetime] = None
     ) -> List[dict]:
         """
         Get open trades for a specific backtest run with confidence data.
@@ -145,7 +145,9 @@ class TradeRepository(BaseRepository):
             """
             return await self.fetch(query, run_id)
 
-    async def get_open_trades_non_backtest(self, today_start: datetime = None) -> List[dict]:
+    async def get_open_trades_non_backtest(
+        self, today_start: Optional[datetime] = None
+    ) -> List[dict]:
         """
         Get open trades that are NOT from a backtest (live/sim trades).
 
@@ -223,7 +225,7 @@ class TradeRepository(BaseRepository):
         """
         return await self.fetch(query, today_start, opened_after)
 
-    async def get_pending_trades(self, today_start: datetime = None) -> List[dict]:
+    async def get_pending_trades(self, today_start: Optional[datetime] = None) -> List[dict]:
         """
         Get pending limit orders with confidence data.
 
@@ -316,7 +318,7 @@ class TradeRepository(BaseRepository):
         return await self.fetch(query, day_start, day_end)
 
     async def get_closed_trades_by_run_id(
-        self, run_id: UUID, day_start: datetime = None, day_end: datetime = None
+        self, run_id: UUID, day_start: Optional[datetime] = None, day_end: Optional[datetime] = None
     ) -> List[dict]:
         """
         Get closed trades for a specific backtest run with confidence data.
@@ -498,10 +500,10 @@ class TradeRepository(BaseRepository):
 
     async def get_open_trades_by_ticker(
         self,
-        ticker: str = None,
+        ticker: Optional[str] = None,
         include_live: bool = True,
-        account_name: str = None,
-        today_start: datetime = None,
+        account_name: Optional[str] = None,
+        today_start: Optional[datetime] = None,
     ) -> List[dict]:
         """
         Get open trades with optional ticker and account filter.
