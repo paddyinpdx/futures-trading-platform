@@ -63,7 +63,7 @@ from utils.exceptions import (
     ValidationError,
 )
 from utils.logger import log_error, log_info
-from utils.prices import get_ticker_price
+from services.prices import get_ticker_price
 from services.trading.trade_logger import TradeLogger
 from utils.transformers import transform_pending_trade
 from utils.validation import parse_uuid, safe_float

@@ -43,7 +43,7 @@ from repositories.zones import ZoneRepository
 from services.profile_config import get_profile_config_service
 from utils.instruments import is_market_hours_for_ticker
 from utils.logger import log_debug, log_info
-from utils.price_provider import PriceProvider
+from services.price_provider import PriceProvider
 
 if TYPE_CHECKING:
     from schemas.system_config import SystemConfig

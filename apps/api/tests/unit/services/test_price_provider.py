@@ -2,10 +2,11 @@
 Unit tests for PriceProvider.
 """
 
-import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from utils.price_provider import DbPriceProvider
+import pytest
+
+from services.price_provider import DbPriceProvider
 
 
 class TestDbPriceProvider:
@@ -17,7 +18,7 @@ class TestDbPriceProvider:
         mock_repo = MagicMock()
         mock_repo.get_ticker_price = AsyncMock(return_value=6000.50)
 
-        with patch("utils.price_provider.PriceRepository", return_value=mock_repo):
+        with patch("services.price_provider.PriceRepository", return_value=mock_repo):
             mock_pool = MagicMock()
             provider = DbPriceProvider(mock_pool)
             result = await provider.get_price("SPX")
@@ -31,7 +32,7 @@ class TestDbPriceProvider:
         mock_repo = MagicMock()
         mock_repo.get_ticker_price = AsyncMock(return_value=None)
 
-        with patch("utils.price_provider.PriceRepository", return_value=mock_repo):
+        with patch("services.price_provider.PriceRepository", return_value=mock_repo):
             mock_pool = MagicMock()
             provider = DbPriceProvider(mock_pool)
             result = await provider.get_price("UNKNOWN")
@@ -52,7 +53,7 @@ class TestDbPriceProvider:
         mock_repo = MagicMock()
         mock_repo.get_ticker_price = AsyncMock(side_effect=Exception("DB error"))
 
-        with patch("utils.price_provider.PriceRepository", return_value=mock_repo):
+        with patch("services.price_provider.PriceRepository", return_value=mock_repo):
             mock_pool = MagicMock()
             provider = DbPriceProvider(mock_pool)
             # Exception should propagate since repo method raised it

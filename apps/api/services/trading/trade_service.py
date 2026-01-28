@@ -50,7 +50,7 @@ from events import (
     get_event_bus,
 )
 from utils.logger import log_debug, log_error, log_info, log_warning
-from utils.price_provider import PriceProvider
+from services.price_provider import PriceProvider
 from services.trading.trade_logger import TradeLogger
 
 # Import private modules (internal use only)

@@ -8,6 +8,8 @@ All price lookups are async since they hit the DB (updated every 5s by polling).
 from abc import ABC, abstractmethod
 from typing import Optional
 
+import asyncpg
+
 from repositories.prices import PriceRepository
 
 
@@ -36,7 +38,7 @@ class DbPriceProvider(PriceProvider):
     Schwab polling loop. No in-memory cache needed.
     """
 
-    def __init__(self, db_pool):
+    def __init__(self, db_pool: Optional[asyncpg.Pool]) -> None:
         """
         Initialize with a database connection pool.
 

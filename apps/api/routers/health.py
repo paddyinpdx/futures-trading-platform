@@ -9,7 +9,7 @@ import os
 import httpx
 from fastapi import APIRouter, Depends, Query, Request
 
-from utils.broadcaster import websocket_count
+from services.broadcaster import websocket_count
 from utils.dependencies import (
     get_repositories_optional,
     get_trading_engine_optional,

@@ -17,8 +17,16 @@ Naming conventions:
 
 from datetime import datetime, date
 from decimal import Decimal
-from typing import Any, Optional, TypedDict
+from typing import Any, Optional, TypedDict, Union
 from uuid import UUID
+
+
+# =============================================================================
+# JSON-compatible type alias
+# =============================================================================
+
+# JsonValue represents any JSON-compatible Python value
+JsonValue = Union[str, int, float, bool, None, list["JsonValue"], dict[str, "JsonValue"]]
 
 
 # =============================================================================

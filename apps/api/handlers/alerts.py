@@ -32,9 +32,9 @@ from repositories.conditions import ConditionsRepository
 from repositories.zones import ZoneRepository
 from schemas.alerts import TradeAlertInput
 from services.alerts import AlertService
-from utils.broadcaster import send_to_frontend
+from services.broadcaster import send_to_frontend
 from utils.logger import log_debug, log_error, log_info
-from utils.speech import select_icons
+from services.tts_service import select_icons
 
 # Default raw_score for MAC alerts (MA Cross alerts have no score in message)
 MAC_DEFAULT_RAW_SCORE = 75

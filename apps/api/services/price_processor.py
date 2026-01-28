@@ -14,7 +14,7 @@ from events import ErrorRaisedEvent, PriceUpdatedEvent, get_event_bus
 from repositories.prices import PriceRepository
 from utils.instruments import is_market_hours_for_ticker
 from utils.logger import log_debug, log_error, log_info
-from utils.speech import process_and_broadcast_alert, select_icons, select_voice
+from services.tts_service import process_and_broadcast_alert, select_icons, select_voice
 from utils.tts_formatters import format_trade_close_for_tts, format_trade_open_for_tts
 
 

@@ -12,13 +12,17 @@ import os
 import re
 import struct
 import traceback
+from typing import TYPE_CHECKING, Optional
 
 import numpy as np
 import soundfile as sf
 
 from services.backtesting import is_backtest_running
-from utils.broadcaster import get_websockets
+from services.broadcaster import get_websockets
 from utils.logger import log_debug, log_error, log_info
+
+if TYPE_CHECKING:
+    from tts.kokoro import Kokoro
 
 
 def _should_suppress_tts() -> bool:
@@ -126,7 +130,7 @@ def normalize_for_speech(text: str) -> str:
         "w": ("week", "weeks"),
     }
 
-    def expand_timeframe(match):
+    def expand_timeframe(match: re.Match[str]) -> str:
         num = match.group(1)
         unit = match.group(2).lower()
         if unit in timeframe_map:
@@ -137,7 +141,7 @@ def normalize_for_speech(text: str) -> str:
     result = re.sub(r"\b(\d+)([smhdw])\b", expand_timeframe, result, flags=re.IGNORECASE)
 
     # 5. TICKER SYMBOLS: "MES1!" → "M E S 1!", "NQ1" → "N Q 1"
-    def space_ticker(match):
+    def space_ticker(match: re.Match[str]) -> str:
         letters = match.group(1)
         numbers = match.group(2)
         punct = match.group(3) or ""
@@ -147,7 +151,7 @@ def normalize_for_speech(text: str) -> str:
     result = re.sub(r"\b([A-Z]{2,})(\d+)([!?]?)\b", space_ticker, result)
 
     # 6. ACRONYMS: Expand, preserve, or spell out
-    def transform_acronym(match):
+    def transform_acronym(match: re.Match[str]) -> str:
         acronym = match.group(0)
         if acronym in ACRONYM_SPEECH:
             expansion = ACRONYM_SPEECH[acronym]
@@ -157,7 +161,7 @@ def normalize_for_speech(text: str) -> str:
     result = re.sub(r"\b[A-Z]{2,}\b", transform_acronym, result)
 
     # 7. LARGE NUMBERS: "1234" → "12 34", "12345" → "12 3 45"
-    def phoneticize_number(match):
+    def phoneticize_number(match: re.Match[str]) -> str:
         num = match.group(0)
         n = len(num)
         if n <= 3:
@@ -318,7 +322,7 @@ def select_icons(message: str) -> str:
     return "".join(icons)
 
 
-def select_voice(message: str, requested_voice: str = None) -> str:
+def select_voice(message: str, requested_voice: Optional[str] = None) -> str:
     """Select voice based on message content or explicit request."""
     if requested_voice:
         return requested_voice
@@ -333,8 +337,11 @@ def select_voice(message: str, requested_voice: str = None) -> str:
 
 
 async def process_and_broadcast_alert(
-    tts, alert_text: str, voice: str = DEFAULT_VOICE, icons: str = ICON_INFO
-):
+    tts: Optional["Kokoro"],
+    alert_text: str,
+    voice: str = DEFAULT_VOICE,
+    icons: str = ICON_INFO,
+) -> None:
     """
     Generate TTS audio and broadcast to all connected WebSocket clients.
 
@@ -379,7 +386,7 @@ async def process_and_broadcast_alert(
 
         log_debug(f"WAV buffer generated: {len(audio_bytes)} bytes")
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - TTS can fail in many ways (audio, model, etc.)
         log_error(f"CRITICAL ERROR in TTS Generation: {e}")
         traceback.print_exc()
         return

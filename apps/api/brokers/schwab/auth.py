@@ -23,7 +23,7 @@ from fastapi import APIRouter, Query
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from utils.exceptions import ConfigurationError, ExternalServiceError, ValidationError
-from utils.notify import notify
+from services.notification_service import notify
 from utils.logger import log_error, log_warning, log_info
 
 router = APIRouter(prefix="/schwab", tags=["Schwab"])

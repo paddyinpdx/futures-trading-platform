@@ -34,14 +34,14 @@ from routers.zones import router as zones_router
 from schedulers import announcement_scheduler, schwab_auth_monitor
 from services.price_service import get_price_service
 from schemas.webhook import TTSAnnounceRequest
-from utils.broadcaster import add_websocket, remove_websocket
+from services.broadcaster import add_websocket, remove_websocket
 from utils.config import load_config
 from utils.exceptions import KeryxError
 from utils.logger import log_debug, log_error, log_info, log_warning
-from utils.notify import notify
-from utils.price_cache import create_spx_price_cache, update_spx_price_cache
-from utils.price_provider import DbPriceProvider
-from utils.speech import DEFAULT_VOICE, ICON_INFO, process_and_broadcast_alert
+from services.notification_service import notify
+from services.price_cache import create_spx_price_cache, update_spx_price_cache
+from services.price_provider import DbPriceProvider
+from services.tts_service import DEFAULT_VOICE, ICON_INFO, process_and_broadcast_alert
 
 DEBUG = os.getenv("DEBUG", "false").lower() in ("true", "1", "yes")
 

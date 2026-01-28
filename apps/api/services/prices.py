@@ -6,15 +6,13 @@ Uses repository layer for database queries with Schwab API fallback.
 """
 
 from datetime import date, datetime
-from typing import TYPE_CHECKING, Optional
+from typing import Any, Optional
 
+import asyncpg
 import pytz
 
 from repositories import Repositories
 from utils.logger import log_error, log_info, log_warning
-
-if TYPE_CHECKING:
-    pass
 
 # Cache for SPX opening price (fetched once per day)
 _spx_open_price_cache: Optional[float] = None
@@ -27,7 +25,7 @@ def get_spx_open_price_timestamp() -> Optional[datetime]:
     return _spx_open_price_timestamp
 
 
-async def get_current_spx_price(db_pool, trading_engine) -> float:
+async def get_current_spx_price(db_pool: asyncpg.Pool, trading_engine: object) -> float:
     """
     Get most recent SPX price from underlying_prices table.
 
@@ -53,16 +51,18 @@ async def get_current_spx_price(db_pool, trading_engine) -> float:
     if trading_engine and trading_engine.schwab_clients:
         schwab_client = next(iter(trading_engine.schwab_clients.values()))
         try:
-            price = schwab_client.get_underlying_price("$SPX")
-            if price is not None:
-                return price
-        except Exception as e:
+            schwab_price: Optional[float] = schwab_client.get_underlying_price("$SPX")
+            if schwab_price is not None:
+                return schwab_price
+        except Exception as e:  # noqa: BLE001 - schwab-py library exceptions vary
             log_error(f"Failed to get underlying price from Schwab: {e}")
 
     raise ValueError("No SPX price data available")
 
 
-def get_spx_open_price(trading_engine) -> Optional[float]:
+def get_spx_open_price(  # type: ignore[misc]  # Engine type
+    trading_engine: Any,
+) -> Optional[float]:
     """
     Get SPX opening price for today (cached, fetched only once per day).
 
@@ -84,20 +84,20 @@ def get_spx_open_price(trading_engine) -> Optional[float]:
     if trading_engine and trading_engine.schwab_clients:
         schwab_client = next(iter(trading_engine.schwab_clients.values()))
         try:
-            open_price = schwab_client.get_underlying_open_price("$SPX")
+            open_price: Optional[float] = schwab_client.get_underlying_open_price("$SPX")
             if open_price:
                 _spx_open_price_cache = open_price
                 _spx_open_price_date = today
                 _spx_open_price_timestamp = datetime.now(pytz.UTC)
                 log_info(f"Fetched SPX opening price: ${open_price:.2f}")
                 return open_price
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - schwab-py library exceptions vary
             log_warning(f"Failed to get SPX opening price: {e}")
 
     return None
 
 
-async def get_reference_close_price(db_pool, ticker: str) -> Optional[float]:
+async def get_reference_close_price(db_pool: asyncpg.Pool, ticker: str) -> Optional[float]:
     """
     Get most recent previous RTH close price for a ticker from levels table.
 
@@ -124,7 +124,7 @@ async def get_reference_close_price(db_pool, ticker: str) -> Optional[float]:
     return await repos.levels.get_level_price(ticker, level_name)
 
 
-async def get_ticker_price(db_pool, ticker: str) -> Optional[float]:
+async def get_ticker_price(db_pool: asyncpg.Pool, ticker: str) -> Optional[float]:
     """
     Get most recent price for any ticker from underlying_prices.
 

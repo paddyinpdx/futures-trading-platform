@@ -14,7 +14,7 @@ from typing import Any
 import pytz
 
 from utils.logger import log_debug, log_error, log_info
-from utils.speech import DEFAULT_VOICE, process_and_broadcast_alert
+from services.tts_service import DEFAULT_VOICE, process_and_broadcast_alert
 
 
 async def announcement_scheduler(voice_config: dict[str, Any], get_kokoro_tts):

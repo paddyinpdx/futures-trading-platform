@@ -27,7 +27,7 @@ Usage:
 import asyncio
 from typing import TYPE_CHECKING, Callable
 
-from utils.broadcaster import send_to_frontend, should_suppress_broadcast
+from services.broadcaster import send_to_frontend, should_suppress_broadcast
 from events import (
     ErrorRaisedEvent,
     EventBus,
@@ -47,7 +47,7 @@ from events import (
 )
 from utils.instruments import is_market_hours_for_ticker
 from utils.logger import log_debug, log_error, log_info
-from utils.speech import process_and_broadcast_alert, select_icons, select_voice
+from services.tts_service import process_and_broadcast_alert, select_icons, select_voice
 from utils.transformers import serialize_for_json
 from utils.tts_formatters import format_trade_close_for_tts, format_trade_open_for_tts
 

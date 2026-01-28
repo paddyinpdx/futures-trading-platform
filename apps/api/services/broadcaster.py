@@ -12,7 +12,7 @@ or services - it's pure WebSocket infrastructure.
 
 Usage:
     # In subscribers, use send_to_frontend() to send messages:
-    from utils.broadcaster import send_to_frontend
+    from services.broadcaster import send_to_frontend
 
     async def handle(self, event: TradeOpenedEvent):
         await send_to_frontend("TradeOpenedEvent", {"trade": event.trade, ...})
@@ -21,9 +21,11 @@ Usage:
 import asyncio
 import json
 import os
-from typing import Any, Set
+from typing import Set
 
-from websockets import WebSocketServerProtocol
+from websockets.legacy.server import WebSocketServerProtocol
+
+from domain.types import JsonValue
 
 # Active WebSocket connections
 _active_websockets: Set[WebSocketServerProtocol] = set()
@@ -75,7 +77,7 @@ def websocket_count() -> int:
     return len(_active_websockets)
 
 
-async def send_to_frontend(event_type: str, data: dict[str, Any]) -> None:
+async def send_to_frontend(event_type: str, data: dict[str, JsonValue]) -> None:
     """
     Send a message to all connected WebSocket clients.
 

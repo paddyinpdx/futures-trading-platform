@@ -6,6 +6,7 @@ All notifications are throttled to prevent spam.
 
 import threading
 import time
+from typing import Optional
 
 import requests
 
@@ -17,10 +18,14 @@ WEBHOOK_URL = "http://localhost:8000/tts/announce"  # Use announce endpoint (no 
 class _NotificationThrottler:
     """Singleton to throttle all notifications."""
 
-    _instance = None
-    _lock = threading.Lock()
+    _instance: Optional["_NotificationThrottler"] = None
+    _lock: threading.Lock = threading.Lock()
+    _last_notify_time: float
+    _last_message: str
+    _same_message_cooldown: int
+    _any_message_cooldown: int
 
-    def __new__(cls):
+    def __new__(cls) -> "_NotificationThrottler":
         if cls._instance is None:
             with cls._lock:
                 if cls._instance is None:
@@ -55,7 +60,7 @@ class _NotificationThrottler:
 _throttler = _NotificationThrottler()
 
 
-def notify(message: str, voice: str = None):
+def notify(message: str, voice: Optional[str] = None) -> None:
     """
     Send a TTS notification via the webhook.
     Automatically throttled to prevent spam.
@@ -72,5 +77,5 @@ def notify(message: str, voice: str = None):
         if voice:
             payload["voice"] = voice
         requests.post(WEBHOOK_URL, json=payload, timeout=5)
-    except Exception as e:
+    except requests.RequestException as e:
         log_error(f"Failed to send notification: {e}")
