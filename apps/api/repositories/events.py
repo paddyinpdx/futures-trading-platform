@@ -20,7 +20,10 @@ class EventRepository:
         self.db_pool = db_pool
 
     async def insert(
-        self, event_type: str, payload: dict[str, Any], created_at: Optional[datetime] = None
+        self,
+        event_type: str,
+        payload: dict[str, Any],  # type: ignore[explicit-any]  # Flexible event payload
+        created_at: Optional[datetime] = None,
     ) -> Optional[UUID]:
         """
         Insert an event into the events table.
@@ -69,7 +72,7 @@ class EventRepository:
             log_error(f"Failed to persist event {event_type}: {e}")
             return None
 
-    def _make_serializable(self, obj: Any) -> Any:
+    def _make_serializable(self, obj: Any) -> Any:  # type: ignore[explicit-any]  # Recursive serializer
         """Convert non-JSON-serializable types to serializable equivalents."""
         if isinstance(obj, dict):
             return {k: self._make_serializable(v) for k, v in obj.items()}

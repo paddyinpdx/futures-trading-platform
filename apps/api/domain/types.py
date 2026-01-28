@@ -254,6 +254,23 @@ class PriceDict(TypedDict):
 
 
 # =============================================================================
+# Trading Profile TypedDicts
+# =============================================================================
+
+
+class TradingProfileRow(TypedDict, total=False):
+    """Raw database row from trading_profiles table."""
+
+    name: str
+    settings: JsonValue  # JSONB config (qualification + management settings)
+    is_active: bool
+    is_system: bool
+    description: Optional[str]
+    created_at: datetime
+    updated_at: datetime
+
+
+# =============================================================================
 # Backtest TypedDicts
 # =============================================================================
 

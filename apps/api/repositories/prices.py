@@ -9,6 +9,7 @@ from typing import Any, Optional
 
 import asyncpg
 
+from domain.types import PriceRow
 from .base import BaseRepository
 
 
@@ -187,7 +188,7 @@ class PriceRepository(BaseRepository):
 
     async def get_prices_for_date(
         self, ticker: str, target_date: date, timezone: str = "America/Los_Angeles"
-    ) -> list[dict[str, Any]]:
+    ) -> list[PriceRow]:
         """
         Get all prices for a specific date.
 
@@ -222,7 +223,7 @@ class PriceRepository(BaseRepository):
     async def insert_bulk_prices(
         self,
         ticker: str,
-        prices: list[dict[str, Any]],
+        prices: list[dict[str, Any]],  # type: ignore[explicit-any]  # External API data
         source: str = "THETADATA",
     ) -> int:
         """

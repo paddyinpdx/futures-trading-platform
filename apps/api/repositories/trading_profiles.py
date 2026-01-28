@@ -8,25 +8,26 @@ Profiles contain qualification and management settings as JSONB.
 import json
 from typing import Any, Optional
 
+from domain.types import TradingProfileRow
 from .base import BaseRepository
 
 
 class TradingProfileRepository(BaseRepository):
     """Repository for trading profile operations."""
 
-    def _parse_profile(self, row: Optional[dict]) -> Optional[dict]:
+    def _parse_profile(self, row: Optional[dict]) -> Optional[TradingProfileRow]:
         """Parse JSONB settings field from string to dict."""
         if row is None:
             return None
         if row.get("settings") and isinstance(row["settings"], str):
             row["settings"] = json.loads(row["settings"])
-        return row
+        return row  # type: ignore[return-value]  # dict -> TypedDict
 
-    def _parse_profiles(self, rows: list[dict]) -> list[dict]:
+    def _parse_profiles(self, rows: list[dict]) -> list[TradingProfileRow]:
         """Parse JSONB settings field for multiple rows."""
         return [r for r in (self._parse_profile(row) for row in rows) if r is not None]
 
-    async def get_all(self) -> list[dict]:
+    async def get_all(self) -> list[TradingProfileRow]:
         """Get all trading profiles ordered by name."""
         query = """
             SELECT name, settings, is_active, is_system, description,
@@ -39,7 +40,7 @@ class TradingProfileRepository(BaseRepository):
         rows = await self.fetch(query)
         return self._parse_profiles(rows)
 
-    async def get_by_name(self, name: str) -> Optional[dict]:
+    async def get_by_name(self, name: str) -> Optional[TradingProfileRow]:
         """Get a profile by name (case-insensitive)."""
         query = """
             SELECT name, settings, is_active, is_system, description,
@@ -50,7 +51,7 @@ class TradingProfileRepository(BaseRepository):
         row = await self.fetchrow(query, name)
         return self._parse_profile(row)
 
-    async def get_active(self) -> Optional[dict]:
+    async def get_active(self) -> Optional[TradingProfileRow]:
         """
         Get the currently active profile.
 
@@ -66,7 +67,7 @@ class TradingProfileRepository(BaseRepository):
         row = await self.fetchrow(query)
         return self._parse_profile(row)
 
-    async def get_system_default(self) -> Optional[dict]:
+    async def get_system_default(self) -> Optional[TradingProfileRow]:
         """
         Get the system default profile (is_system = true).
 
@@ -85,10 +86,10 @@ class TradingProfileRepository(BaseRepository):
     async def create(
         self,
         name: str,
-        settings: dict[str, Any],
+        settings: dict[str, Any],  # type: ignore[explicit-any]  # JSONB input config
         description: Optional[str] = None,
         is_system: bool = False,
-    ) -> dict:
+    ) -> TradingProfileRow:
         """
         Create a new trading profile.
 
@@ -116,8 +117,11 @@ class TradingProfileRepository(BaseRepository):
         return result
 
     async def update(
-        self, name: str, settings: dict[str, Any], description: Optional[str] = None
-    ) -> Optional[dict[str, Any]]:
+        self,
+        name: str,
+        settings: dict[str, Any],  # type: ignore[explicit-any]  # JSONB input config
+        description: Optional[str] = None,
+    ) -> Optional[TradingProfileRow]:
         """
         Update a profile's settings and/or description.
         All profiles can be updated, including DEFAULT.

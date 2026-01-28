@@ -7,10 +7,10 @@ Handles all database operations for trades (positions).
 import json
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, List, Optional, Union
+from typing import List, Optional, Union
 from uuid import UUID
 
-from domain.types import TradeCreateInput, TradeCloseInput, PendingTradeUpdateInput
+from domain.types import TradeCreateInput, TradeCloseInput, PendingTradeUpdateInput, TradeRow
 from .base import BaseRepository
 
 
@@ -683,7 +683,7 @@ class TradeRepository(BaseRepository):
         """
         return await self.fetch("SELECT * FROM trades WHERE status = 'open'")
 
-    async def create_trade(self, trade_data: TradeCreateInput) -> dict[str, Any]:
+    async def create_trade(self, trade_data: TradeCreateInput) -> TradeRow:
         """
         Create a new open trade.
 
@@ -747,7 +747,7 @@ class TradeRepository(BaseRepository):
         )
         return dict(trade) if trade else None
 
-    async def create_pending_trade(self, trade_data: TradeCreateInput) -> dict[str, Any]:
+    async def create_pending_trade(self, trade_data: TradeCreateInput) -> TradeRow:
         """
         Create a pending (limit order) trade.
 
@@ -802,7 +802,7 @@ class TradeRepository(BaseRepository):
         trade = await self.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
         return dict(trade) if trade else None
 
-    async def close_trade(self, trade_id: UUID, exit_data: TradeCloseInput) -> dict[str, Any]:
+    async def close_trade(self, trade_id: UUID, exit_data: TradeCloseInput) -> TradeRow:
         """
         Close a trade with exit details.
 
@@ -925,7 +925,7 @@ class TradeRepository(BaseRepository):
 
     async def update_pending_trade_fields(
         self, trade_id: UUID, updates: PendingTradeUpdateInput
-    ) -> Optional[dict[str, Any]]:
+    ) -> Optional[TradeRow]:
         """
         Update multiple fields on a pending trade.
 

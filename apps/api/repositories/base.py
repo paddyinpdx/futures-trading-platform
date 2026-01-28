@@ -32,7 +32,7 @@ class BaseRepository:
         row = await self.db.fetchrow(query, *args)
         return dict(row) if row else None
 
-    async def fetchval(self, query: str, *args) -> Any:
+    async def fetchval(self, query: str, *args) -> Any:  # type: ignore[explicit-any]  # DB returns any scalar type
         """Execute a query and return a single value."""
         return await self.db.fetchval(query, *args)
 
