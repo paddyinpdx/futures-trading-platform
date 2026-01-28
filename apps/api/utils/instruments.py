@@ -297,7 +297,7 @@ def is_market_closed(check_date: date, ticker: str) -> tuple[bool, str | None]:
                         if pd.Timestamp(check_date) in dates:
                             holiday_name = rule.name
                             break
-                    except Exception:
+                    except Exception:  # noqa: BLE001 - calendar rule check
                         continue
 
             # Check adhoc holidays if not found in regular
@@ -310,7 +310,7 @@ def is_market_closed(check_date: date, ticker: str) -> tuple[bool, str | None]:
 
         return False, None
 
-    except Exception:
+    except Exception:  # noqa: BLE001 - fallback to assume trading day
         # If calendar lookup fails, assume trading day
         return False, None
 
@@ -339,7 +339,7 @@ def get_trading_days(start_date: date, end_date: date, ticker: str) -> list[date
         # Extract dates from the schedule index
         return [d.date() for d in schedule.index]
 
-    except Exception:
+    except Exception:  # noqa: BLE001 - fallback to weekday counting
         # Fallback to simple weekday counting
         from datetime import timedelta
 
@@ -454,7 +454,7 @@ def get_market_status(ticker: str) -> dict:
                 is_open = market_open_utc <= now_utc < market_close_utc
             else:
                 is_open = False
-        except Exception:
+        except Exception:  # noqa: BLE001 - fallback to hardcoded hours
             # Fallback: use hardcoded hours if calendar fails
             is_open = _check_market_hours_fallback(now_et, ticker)
             # Set approximate hours

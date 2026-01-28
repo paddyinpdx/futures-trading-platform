@@ -227,7 +227,7 @@ async def _fetch_from_thetadata(
 
         return [(p["timestamp"], p["price"]) for p in price_data]
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - external ThetaData API failure
         log_warning(f"ThetaData fetch failed for {ticker}: {e}")
         return []
 

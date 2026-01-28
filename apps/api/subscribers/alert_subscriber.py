@@ -331,7 +331,7 @@ class AlertQualifierSubscriber:
                     else None,
                 }
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - event handler boundary
             # Report error via centralized ErrorService (logs, persists, notifies)
             error_service = self.get_error_service() if self.get_error_service else None
             if error_service:
@@ -591,7 +591,7 @@ class TradeOpeningSubscriber:
                     await alert_repo.set_trade_skip_reason(
                         alert_id, reason, backtest_run_id=effective_backtest_run_id
                     )
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - DB failure (non-critical)
                     log_warning(f"Failed to set skip reason: {e}")
 
         # Check market hours (ticker-aware: futures have extended hours)
@@ -802,7 +802,7 @@ class TradeOpeningSubscriber:
                 "trade": result.get("trade"),
             }
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - event handler boundary
             # Report error via centralized ErrorService (logs, persists, notifies)
             error_service = self.get_error_service() if self.get_error_service else None
             if error_service:

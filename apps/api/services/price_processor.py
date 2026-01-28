@@ -75,7 +75,7 @@ async def process_price_update(
                     log_error(
                         f"Failed to store price to DB: {ticker} @ {price} - insert returned False"
                     )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - DB storage failure
                 log_error(f"Failed to store price to DB: {e}")
         else:
             # This is a critical error - db_pool should never be None
@@ -100,7 +100,7 @@ async def process_price_update(
                         severity="critical",
                     )
                     await get_event_bus().publish("ErrorRaisedEvent", error_event)
-                except Exception:
+                except Exception:  # noqa: BLE001 - event publish fallback
                     pass
 
     # 2. Publish price event (subscriber handles WebSocket broadcast)
@@ -113,7 +113,7 @@ async def process_price_update(
         )
         await get_event_bus().publish("PriceUpdatedEvent", price_event)
         result["broadcast"] = True
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - event publish failure
         log_error(f"Failed to publish price event: {e}")
 
     # 3. Trigger trade monitoring (if market hours for this ticker)
@@ -166,7 +166,7 @@ async def process_price_update(
                             process_and_broadcast_alert(kokoro_tts, msg, voice, icons)
                         )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - critical trade monitoring
             # Trade monitoring errors are CRITICAL - trades may be unprotected
             if error_service:
                 from services.error_service import ErrorSeverity

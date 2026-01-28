@@ -113,7 +113,7 @@ class PriceService:
                     else:
                         log_debug(f"No Schwab price available for {ticker}")
 
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - Schwab API failure
                     error_msg = f"Schwab price fetch failed for {ticker}: {e}"
                     log_error(error_msg)
                     # Report to ErrorService for UI visibility
@@ -271,7 +271,7 @@ class PriceService:
             result = await price_repo.get_recent_price(ticker, max_age_seconds=10)
             if result:
                 return result["price"]
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - DB lookup failure
             log_error(f"DB price lookup failed for {ticker}: {e}")
 
         return None
@@ -343,7 +343,7 @@ class PriceService:
                     "schwab_symbol": self._get_schwab_symbol(ticker),
                 },
             )
-        except Exception as report_err:
+        except Exception as report_err:  # noqa: BLE001 - error reporting failure
             log_warning(f"Failed to report Schwab error to ErrorService: {report_err}")
 
     async def _get_db_historical_prices(
@@ -360,7 +360,7 @@ class PriceService:
         try:
             price_repo = PriceRepository(db_pool)
             return await price_repo.get_prices_for_date(ticker, target_date, str(tz))
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - DB lookup failure
             log_error(f"DB historical price lookup failed for {ticker}: {e}")
             return []
 
@@ -385,7 +385,7 @@ class PriceService:
                 target_date=target_date,
                 interval_ms=interval_ms,
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - ThetaData API failure
             log_error(f"ThetaData historical price fetch failed: {e}")
             return []
 
@@ -404,7 +404,7 @@ class PriceService:
         try:
             price_repo = PriceRepository(db_pool)
             await price_repo.insert_bulk_prices(ticker, prices, source="THETADATA")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - DB storage failure
             log_error(f"Failed to store historical prices: {e}")
 
 

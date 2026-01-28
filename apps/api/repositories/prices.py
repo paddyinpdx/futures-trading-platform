@@ -7,6 +7,8 @@ Handles all database operations for underlying prices.
 from datetime import date, datetime
 from typing import Any, Optional
 
+import asyncpg
+
 from .base import BaseRepository
 
 
@@ -148,7 +150,7 @@ class PriceRepository(BaseRepository):
                 source,
             )
             return True
-        except Exception as e:
+        except asyncpg.PostgresError as e:
             from utils.logger import log_error
 
             log_error(f"Failed to insert price into DB: {ticker} @ {price} - {e}")
@@ -255,7 +257,7 @@ class PriceRepository(BaseRepository):
                 )
                 if result == "INSERT 0 1":
                     inserted += 1
-            except Exception:
+            except asyncpg.PostgresError:
                 pass
 
         return inserted
@@ -429,5 +431,5 @@ class PriceRepository(BaseRepository):
                 source,
             )
             return True
-        except Exception:
+        except asyncpg.PostgresError:
             return False

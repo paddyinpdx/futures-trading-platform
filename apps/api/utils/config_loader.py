@@ -87,7 +87,7 @@ async def load_system_config(db_pool=None) -> SystemConfig:
                 config["mock_rth_start_time"] = db_settings["mock_rth_start_time"]
 
             log_debug(f"Loaded {len(db_settings)} settings from database")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - graceful fallback
             log_warning(f"Could not load database settings: {e}")
 
     # Load YAML for accounts, ticker_config, and user preferences

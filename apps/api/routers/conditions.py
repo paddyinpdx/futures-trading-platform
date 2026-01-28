@@ -49,7 +49,7 @@ async def get_conditions_criteria() -> ConditionsCriteriaResponse:
         try:
             settings = await profile_service.get_profile_settings()
             conditions_settings = settings.qualification.conditions
-        except Exception:
+        except Exception:  # noqa: BLE001 - graceful fallback to defaults
             # Fall back to defaults if no active profile
             conditions_settings = None
     else:

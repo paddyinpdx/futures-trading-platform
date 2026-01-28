@@ -54,7 +54,7 @@ def load_tokens() -> Optional[dict[str, Any]]:
         if path.exists():
             with open(path, "r") as f:
                 return json.load(f)
-    except Exception as e:
+    except (OSError, json.JSONDecodeError) as e:
         log_error(f"Failed to load tokens: {e}")
     return None
 
@@ -147,7 +147,7 @@ def refresh_tokens(refresh_token: str) -> Optional[dict[str, Any]]:
         log_info("Tokens refreshed successfully")
         return tokens
 
-    except Exception as e:
+    except requests.RequestException as e:
         log_error(f"Token refresh error: {e}")
         return None
 
@@ -267,9 +267,11 @@ async def schwab_callback(
         """
         )
 
-    except Exception as e:
+    except requests.RequestException as e:
         log_error(f"Token exchange error: {e}")
-        raise ExternalServiceError(f"Token exchange failed: {e}", code="TOKEN_EXCHANGE_FAILED")
+        raise ExternalServiceError(
+            f"Token exchange failed: {e}", code="TOKEN_EXCHANGE_FAILED"
+        ) from e
 
 
 @router.get("/status")
@@ -327,7 +329,7 @@ async def schwab_status():
                     "expired": True,
                     "message": "Schwab API test failed. Re-authentication required.",
                 }
-        except Exception as api_error:
+        except Exception as api_error:  # noqa: BLE001 - catch-all for external API
             log_error(f"Schwab API test call error: {api_error}")
             # Check if it's an OAuth error
             if "refresh_token_authentication_error" in str(api_error) or "OAuthError" in str(
@@ -349,7 +351,7 @@ async def schwab_status():
                 "has_refresh_token": "refresh_token" in tokens,
                 "message": f"Token exists but API test failed: {str(api_error)}",
             }
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - catch-all for token validation
         log_error(f"Token validation failed: {e}")
         # Check if it's an OAuth error
         if "refresh_token_authentication_error" in str(e) or "OAuthError" in str(type(e).__name__):
@@ -497,7 +499,7 @@ async def schwab_health():
                 "message": f"API call failed with status {response.status_code}",
             }
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - catch-all for API connection test
         return {
             "status": "error",
             "authenticated": True,

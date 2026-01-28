@@ -233,7 +233,7 @@ class TradeMonitoringService:
                     exit_settings_dict = json.loads(exit_settings_dict)
                 try:
                     exit_settings = ExitSettings(**exit_settings_dict)
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - exit settings parse failure
                     if self.error_service:
                         from services.error_service import ErrorSeverity
 
@@ -356,7 +356,7 @@ class TradeMonitoringService:
                                         trigger_type=trigger_type,
                                         trigger_value=trigger_value,
                                     )
-                        except Exception:
+                        except Exception:  # noqa: BLE001 - critical_section reports error
                             # Error already reported by critical_section
                             # PROTECTIVE EXIT: If breakeven was already triggered, exit protectively
                             if breakeven_triggered:
@@ -427,7 +427,7 @@ class TradeMonitoringService:
                                         )
                                     )
                                     continue
-                        except Exception:
+                        except Exception:  # noqa: BLE001 - critical_section reports error
                             # Error already reported by critical_section
                             # PROTECTIVE EXIT: If trailing was already activated, exit protectively
                             # Check if peak_pnl reached trigger (meaning trailing was activated)
@@ -603,7 +603,7 @@ class TradeMonitoringService:
                                         context_time=context_time,
                                     )
 
-                        except Exception:
+                        except Exception:  # noqa: BLE001 - critical_section reports error
                             # Error already reported by critical_section
                             # PROTECTIVE EXIT: EMA is critical protection - exit if check fails
                             log_warning(

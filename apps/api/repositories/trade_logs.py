@@ -45,7 +45,7 @@ class TradeLogRepository:
                     context_time_at,
                 )
                 return row["id"] if row else None
-        except Exception as e:
+        except asyncpg.PostgresError as e:
             from utils.logger import log_error
 
             log_error(f"Failed to persist trade log for {trade_id}: {e}")

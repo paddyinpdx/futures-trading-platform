@@ -58,7 +58,7 @@ class ThetaDataClient:
             response = await self.client.get(f"{self.base_url}/", timeout=5.0)
             # Even a 404 means the server is running
             return response.status_code in (200, 404)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - catch-all for external ThetaData API
             log_error(f"Theta Terminal health check failed: {e}")
             return False
 
@@ -139,7 +139,7 @@ class ThetaDataClient:
         except httpx.HTTPStatusError as e:
             log_error(f"ThetaData API error: {e.response.status_code} - {e.response.text}")
             return []
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - catch-all for external ThetaData API
             log_error(f"Failed to fetch historical prices for {ticker}: {e}")
             return []
 

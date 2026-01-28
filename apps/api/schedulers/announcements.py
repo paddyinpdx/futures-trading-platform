@@ -127,7 +127,7 @@ async def announcement_scheduler(voice_config: dict[str, Any], get_kokoro_tts):
 
                     played_today.add(i)
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - scheduler loop boundary
                 log_error(f"Error processing announcement {i}: {e}")
                 traceback.print_exc()
 

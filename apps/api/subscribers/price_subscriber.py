@@ -113,7 +113,7 @@ class PriceUpdatedSubscriber:
                     "timestamp": event.timestamp.isoformat(),
                 },
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - event handler boundary
             error_service = self.get_error_service() if self.get_error_service else None
             if error_service:
                 await error_service.report_warning(
@@ -190,7 +190,7 @@ class TradeMonitoringSubscriber:
                             process_and_broadcast_alert(kokoro_tts, msg, voice, icons)
                         )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - event handler boundary
             error_service = self.get_error_service() if self.get_error_service else None
             if error_service:
                 await error_service.report_critical(
@@ -223,7 +223,7 @@ class PositionsSnapshotSubscriber:
 
         try:
             await broadcast_positions_snapshot(self.get_db_pool, self.get_trading_engine)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - event handler boundary
             error_service = self.get_error_service() if self.get_error_service else None
             if error_service:
                 await error_service.report_error(
@@ -278,7 +278,7 @@ class TradePendingSubscriber:
                 asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, "⏳"))
                 log_info(f"TTS: {msg}", "⏳")
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - event handler boundary
             error_service = self.get_error_service() if self.get_error_service else None
             if error_service:
                 await error_service.report_error(
@@ -321,7 +321,7 @@ class TradeTriggeredSubscriber:
                 asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, "⚡"))
                 log_info(f"TTS: Pending order triggered - {msg}", "⚡")
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - event handler boundary
             error_service = self.get_error_service() if self.get_error_service else None
             if error_service:
                 await error_service.report_error(
@@ -367,7 +367,7 @@ class TradeOpenedSubscriber:
                 asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, "🎯"))
                 log_info(f"TTS: Trade opened - {msg}", "🎯")
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - event handler boundary
             error_service = self.get_error_service() if self.get_error_service else None
             if error_service:
                 await error_service.report_error(
@@ -414,7 +414,7 @@ class TradeClosedSubscriber:
                 asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, icons))
                 log_info(f"TTS: Trade closed - {msg}", icons)
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - event handler boundary
             error_service = self.get_error_service() if self.get_error_service else None
             if error_service:
                 await error_service.report_error(
@@ -438,7 +438,7 @@ class TradeSettingsChangedSubscriber:
         try:
             if not should_suppress_broadcast():
                 await send_to_frontend("TradeSettingsChangedEvent", serialize_for_json(event.trade))
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - event handler boundary
             error_service = self.get_error_service() if self.get_error_service else None
             if error_service:
                 await error_service.report_warning(
@@ -487,7 +487,7 @@ class TradeAlertQualifiedSubscriber:
                     "trade_id": event.trade_id,
                 },
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - event handler boundary
             error_service = self.get_error_service() if self.get_error_service else None
             if error_service:
                 await error_service.report_error(
@@ -529,7 +529,7 @@ class TradeAlertDisqualifiedSubscriber:
                     "qualification_details": event.qualification_details,
                 },
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - event handler boundary
             error_service = self.get_error_service() if self.get_error_service else None
             if error_service:
                 await error_service.report_error(
@@ -567,7 +567,7 @@ class TradeAlertTTSSubscriber:
             log_info(f"Alert Received: {message}", icons)
             asyncio.create_task(process_and_broadcast_alert(kokoro_tts, message, voice, icons))
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - event handler boundary
             error_service = self.get_error_service() if self.get_error_service else None
             if error_service:
                 await error_service.report_warning(
@@ -617,7 +617,7 @@ class ProfileConfigChangedSubscriber:
                 asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, "⚙️"))
                 log_info(f"TTS: {msg}", "⚙️")
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - event handler boundary
             error_service = self.get_error_service() if self.get_error_service else None
             if error_service:
                 await error_service.report_warning(
@@ -652,7 +652,7 @@ class MarketConditionsChangedSubscriber:
                 "timestamp": event.timestamp.isoformat(),
             }
             await send_to_frontend("MarketConditionsChangedEvent", conditions_data)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - event handler boundary
             error_service = self.get_error_service() if self.get_error_service else None
             if error_service:
                 await error_service.report_warning(
@@ -688,7 +688,7 @@ class GapDetectedSubscriber:
                     "timestamp": event.timestamp.isoformat(),
                 },
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - event handler boundary
             error_service = self.get_error_service() if self.get_error_service else None
             if error_service:
                 await error_service.report_warning(
@@ -728,7 +728,7 @@ class ErrorRaisedSubscriber:
                     "traceback": event.traceback if event.severity == "critical" else None,
                 },
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error broadcasting error event: {e}")
 
 
@@ -757,7 +757,7 @@ class TradeConfirmationRequiredSubscriber:
                     "timestamp": event.timestamp.isoformat(),
                 },
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error broadcasting trade confirmation required: {e}")
 
 

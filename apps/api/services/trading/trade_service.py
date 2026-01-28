@@ -1049,7 +1049,7 @@ class TradeService:
                     closed_trades.append(closed_trade)
                     log_info(f"Live order filled: {ticker} @ ${fill_price}")
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - Schwab API failure
                 log_error(f"Error checking live order status: {e}")
 
         return closed_trades
@@ -1449,7 +1449,7 @@ class TradeService:
             try:
                 management = await profile_config_service.get_management_settings()
                 max_open_trades = management.max_open_trades
-            except Exception:
+            except Exception:  # noqa: BLE001 - graceful fallback to default
                 pass  # Use default if profile lookup fails
 
         config_snapshot = {

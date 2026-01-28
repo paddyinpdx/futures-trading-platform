@@ -343,7 +343,7 @@ class TradeAlertProcessingService:
                 try:
                     management = await profile_config_service.get_management_settings()
                     max_trades = management.max_open_trades
-                except Exception:
+                except Exception:  # noqa: BLE001 - graceful fallback to default
                     pass  # Use default if profile lookup fails
             if len(open_trades) >= max_trades:
                 skip_reason = f"max_trades_{max_trades}_reached"
@@ -408,7 +408,7 @@ class TradeAlertProcessingService:
                 if ts.tzinfo is None:
                     ts = self.tz.localize(ts)
                 return ts.astimezone(self.tz).time()
-            except Exception:
+            except Exception:  # noqa: BLE001 - fallback to None if parsing fails
                 pass
         elif simulation_timestamp:
             return simulation_timestamp.time()
@@ -426,7 +426,7 @@ class TradeAlertProcessingService:
                 if ts.tzinfo is None:
                     ts = self.tz.localize(ts)
                 return ts.astimezone(self.tz)
-            except Exception:
+            except Exception:  # noqa: BLE001 - fallback to None if parsing fails
                 pass
         elif simulation_timestamp:
             return simulation_timestamp
@@ -470,7 +470,7 @@ class TradeAlertProcessingService:
                     alert_time = self.tz.localize(alert_time)
                 else:
                     alert_time = alert_time.astimezone(self.tz)
-            except Exception:
+            except Exception:  # noqa: BLE001 - fallback to current time
                 pass  # Use current time if parsing fails
 
         # Process through qualifier

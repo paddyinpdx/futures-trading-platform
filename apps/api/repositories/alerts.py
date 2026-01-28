@@ -313,7 +313,7 @@ class AlertRepository(BaseRepository):
                 # Localize if naive
                 if custom_timestamp and custom_timestamp.tzinfo is None:
                     custom_timestamp = tz.localize(custom_timestamp)
-            except Exception as e:
+            except (ValueError, AttributeError) as e:
                 log_debug(f"Failed to parse custom timestamp: {e}")
 
         # Check for recent duplicate (within last 60 seconds)

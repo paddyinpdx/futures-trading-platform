@@ -110,7 +110,7 @@ class RedisEventBus:
             await self._redis.ping()
             log_info(f"Redis connected: {self._redis_url}")
             return True
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - Redis connection failure
             log_error(f"Redis connection failed: {e}")
             self._redis = None
             return False
@@ -180,7 +180,7 @@ class RedisEventBus:
             message_id = await self._redis.xadd(stream, {"data": payload})
             log_debug(f"Published to stream {stream}: {message_id}")
             return message_id
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - Redis stream publish failure
             log_error(f"Failed to publish to stream {stream}: {e}")
             return None
 
@@ -267,18 +267,18 @@ class RedisEventBus:
                             for handler in handlers:
                                 try:
                                     await handler(message_id, data)
-                                except Exception as e:
+                                except Exception as e:  # noqa: BLE001 - stream handler boundary
                                     log_error(f"Stream handler error: {e}")
 
                             # Acknowledge message
                             await self._redis.xack(stream_name, group, message_id)
                             log_debug(f"Processed and acked message {message_id}")
-                        except Exception as e:
+                        except Exception as e:  # noqa: BLE001 - message processing boundary
                             log_error(f"Error processing message {message_id}: {e}")
 
             except asyncio.CancelledError:
                 break
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - consumer loop boundary
                 log_error(f"Consumer loop error: {e}")
                 await asyncio.sleep(1)  # Brief pause before retry
 
@@ -290,7 +290,7 @@ class RedisEventBus:
         try:
             info = await self._redis.xpending(stream, group)
             return info["pending"] if info else 0
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - Redis query failure
             log_error(f"Failed to get pending count: {e}")
             return 0
 
@@ -318,7 +318,7 @@ class RedisEventBus:
             count = await self._redis.publish(channel, payload)
             log_debug(f"Published to channel {channel}: {count} receivers")
             return count
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - Redis publish failure
             log_error(f"Failed to publish to channel {channel}: {e}")
             return 0
 
@@ -389,12 +389,12 @@ class RedisEventBus:
                                 handlers_called.add(handler)
                                 try:
                                     await handler(channel, data)
-                                except Exception as e:
+                                except Exception as e:  # noqa: BLE001 - pubsub handler boundary
                                     log_error(f"Pub/sub handler error: {e}")
 
             except asyncio.CancelledError:
                 break
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - pubsub loop boundary
                 log_error(f"Pub/sub loop error: {e}")
                 await asyncio.sleep(0.1)
 

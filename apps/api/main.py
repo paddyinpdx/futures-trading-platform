@@ -152,7 +152,7 @@ async def get_db_pool():
                             log_info(
                                 f"Initialized Schwab client for account: {account.name} (pricing only)"
                             )
-                    except Exception as e:
+                    except Exception as e:  # noqa: BLE001 - Schwab client init failure
                         log_error(f"Failed to initialize Schwab client for {account.name}: {e}")
 
             # Keep backward compatibility: set schwab_client to first non-demo client
@@ -239,7 +239,7 @@ async def get_db_pool():
             )
             log_info(f"Database connected, trade service initialized with profile: {profile_name}")
             return db_pool
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - startup initialization failure
             log_error(f"Database connection failed: {e}")
             return None
 
@@ -301,7 +301,7 @@ async def global_exception_handler(request: Request, exc: Exception):
                 details={"path": request.url.path, "method": request.method},
                 notify_user=False,  # TTS handled separately below
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 - prevent error cascade
             pass  # Don't let error reporting cause more errors
 
     # Notify via TTS (but not for every little thing)
@@ -411,7 +411,7 @@ async def startup_event():
             session = rt.InferenceSession(MODEL_PATH, providers=["CPUExecutionProvider"])
             kokoro_tts = Kokoro.from_session(session, VOICES_PATH)
             log_debug("Kokoro loaded successfully")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - TTS model load failure
             log_error(f"Kokoro failed: {e}")
             traceback.print_exc()
             kokoro_tts = None
@@ -428,7 +428,7 @@ async def startup_event():
             async with ws_serve(audio_websocket_handler, WS_HOST, WS_PORT):
                 log_info(f"WebSocket server running on {WS_HOST}:{WS_PORT}")
                 await asyncio.Future()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - WebSocket server failure
             log_error(f"WebSocket server failed: {e}")
             traceback.print_exc()
 

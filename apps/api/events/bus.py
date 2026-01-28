@@ -174,7 +174,7 @@ class EventBus:
             try:
                 task = asyncio.create_task(handler(data))
                 tasks.append(task)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - event bus boundary
                 log_error(f"Error creating task for {handler.__name__}: {e}")
 
         # Wait for all handlers to complete (with error handling)
@@ -211,7 +211,7 @@ class EventBus:
                 channel = "events:ui"
 
             await redis_bus.publish_pubsub(channel, payload)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - Redis publish failure (non-critical)
             log_debug(f"Redis pub/sub publish failed (non-critical): {e}")
 
     async def subscribe_redis_channel(self, channel: str, event_type: str):
@@ -240,12 +240,12 @@ class EventBus:
                 for handler in handlers:
                     try:
                         await handler(data)
-                    except Exception as e:
+                    except Exception as e:  # noqa: BLE001 - event handler boundary
                         log_error(f"Redis event handler error: {e}")
 
             await redis_bus.subscribe_pubsub(channel, redis_handler)
             log_debug(f"Subscribed to Redis channel {channel} for {event_type}")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - Redis subscribe failure
             log_error(f"Failed to subscribe to Redis channel {channel}: {e}")
 
 

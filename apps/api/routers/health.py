@@ -51,7 +51,7 @@ async def _check_tunnel_health() -> TunnelHealth:
     except httpx.ConnectError:
         log_warning("Tunnel health check connection failed")
         return {"healthy": False, "configured": True, "error": "Connection failed"}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - external health check failure
         log_warning(f"Tunnel health check error: {e}")
         return {"healthy": False, "configured": True, "error": str(e)}
 

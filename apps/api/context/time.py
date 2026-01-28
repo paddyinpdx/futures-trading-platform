@@ -544,7 +544,7 @@ async def _load_historical_prices_direct(
                     # Convert to expected format
                     prices = [(p["timestamp"], p["price"]) for p in theta_prices]
                     log_info(f"Loaded {len(prices)} prices from ThetaData for {price_ticker}")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - ThetaData API failure
             log_warning(f"Failed to fetch prices from ThetaData: {e}")
 
     return prices

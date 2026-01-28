@@ -182,7 +182,7 @@ async def handle_level_alert(
                 "opinion": parsed["opinion_score"],
             }
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - webhook handler must not crash
             log_error(f"Error storing market conditions: {e}")
             return {"status": "error", "type": "market_conditions", "message": str(e)}
 
@@ -393,7 +393,7 @@ async def handle_trade_alert(
             else:
                 result = {"action": "skipped", "reason": "no database pool"}
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - webhook handler must not crash
         error_msg = f"Failed to store alert: {e}"
         log_error(error_msg)
         log_error(f"Alert data: {alert}")

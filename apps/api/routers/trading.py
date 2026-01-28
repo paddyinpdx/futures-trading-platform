@@ -649,7 +649,7 @@ async def open_manual_trade(
             f"Cannot open trade: {e}",
             code="TRADE_OPEN_FAILED",
         )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - API endpoint boundary
         log_error(f"Failed to open manual trade: {e}")
         raise ServiceUnavailableError(f"Failed to open trade: {e}", code="TRADE_OPEN_FAILED")
 
@@ -713,7 +713,7 @@ async def confirm_trade(
         log_info(f"Trade confirmed and opened: {trade['id']}")
 
         return {"status": "confirmed", "trade_id": str(trade["id"]), "alert_id": body.alert_id}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - API endpoint boundary
         log_error(f"Failed to open confirmed trade: {e}")
         raise ServiceUnavailableError(
             f"Failed to open confirmed trade: {e}", code="TRADE_CONFIRM_FAILED"

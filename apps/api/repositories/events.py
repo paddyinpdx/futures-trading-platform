@@ -63,7 +63,7 @@ class EventRepository:
                         json.dumps(serializable_payload),
                     )
                 return row["id"] if row else None
-        except Exception as e:
+        except asyncpg.PostgresError as e:
             from utils.logger import log_error
 
             log_error(f"Failed to persist event {event_type}: {e}")
@@ -137,7 +137,7 @@ class EventRepository:
                     error_hash,
                 )
                 return row["id"] if row else None
-        except Exception as e:
+        except asyncpg.PostgresError as e:
             from utils.logger import log_error
 
             log_error(f"Failed to persist error event: {e}")

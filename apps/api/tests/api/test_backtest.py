@@ -718,12 +718,13 @@ class TestBacktestFuturesInstrumentType:
 
                 entry_price = float(trade["entry_price"])
 
-                # CRITICAL CHECK: Entry price should be close to MES1 price (~6001.75)
-                # NOT SPX price (~5982.00)
-                # The SPX alert at 14:40 has price 5982, MES1 price at that time is 6001.75
-                assert entry_price > 5995, (
-                    f"Entry price {entry_price} is too low - likely using SPX price instead of MES1. "
-                    f"MES1 at 14:40 should be ~6001.75, SPX alert price is 5982.00"
+                # CRITICAL CHECK: Entry price should be close to MES1 price (~5971)
+                # NOT SPX alert price (~5931.29)
+                # Seed data: SPX alert at 16:30 has price 5931.29, MES1 price at that time is 5971.25
+                # The entry price should be the MES1 price, not the SPX alert price
+                assert entry_price > 5945, (
+                    f"Entry price {entry_price} is too low - likely using SPX alert price instead of MES1. "
+                    f"MES1 at 16:30 should be ~5971, SPX alert price is 5931.29"
                 )
                 assert entry_price < 6010, (
                     f"Entry price {entry_price} is suspiciously high for MES1 on test date"

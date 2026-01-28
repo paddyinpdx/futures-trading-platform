@@ -84,7 +84,7 @@ class SchwabClient:
                     log_info("🔄 Token file updated, reloading client...")
                     self._client = None
                 self._token_mtime = current_mtime
-        except Exception as e:
+        except OSError as e:
             log_warning(f"Could not check token file mtime: {e}")
 
         if self._client is not None:
@@ -171,7 +171,7 @@ class SchwabClient:
                 return cached
             return None
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - catch-all for external Schwab API
             # Log error but let it propagate for proper handling by caller
             log_error(f"Schwab price fetch failed for {symbol}: {e}")
             # Try cache fallback before raising
@@ -226,7 +226,7 @@ class SchwabClient:
             log_warning(f"Could not get opening price for {symbol}")
             return None
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - catch-all for external Schwab API
             log_error(f"Error fetching {symbol} opening price: {e}")
             return None
 
@@ -280,7 +280,7 @@ class SchwabClient:
                 filled_quantity=filled_quantity,
             )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - catch-all for external Schwab API
             log_error(f"Error getting order status: {e}")
             return OrderResult(order_id=order_id, status="ERROR", symbol="", message=str(e))
 
@@ -309,7 +309,7 @@ class SchwabClient:
                 log_warning(f"❌ Failed to cancel order {order_id}: {response.status_code}")
                 return False
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - catch-all for external Schwab API
             log_error(f"Error cancelling order: {e}")
             return False
 
@@ -335,7 +335,7 @@ class SchwabClient:
 
             return positions
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - catch-all for external Schwab API
             log_error(f"Error fetching positions: {e}")
             return []
 
@@ -361,6 +361,6 @@ class SchwabClient:
             log_warning(f"Could not extract order ID, using temporary: {temp_id}")
             return temp_id
 
-        except Exception as e:
+        except (ValueError, IndexError, AttributeError) as e:
             log_error(f"Error extracting order ID: {e}")
             return "unknown"

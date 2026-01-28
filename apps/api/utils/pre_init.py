@@ -13,7 +13,7 @@ try:
 
     log_info(f"Espeak backend successfully initialized. Test phoneme: '{test_output}'")
 
-except Exception as e:
+except Exception as e:  # noqa: BLE001 - startup initialization
     log_info(
         f"FATAL PRE-INIT ERROR: Could not initialize phonemizer/espeak: {type(e).__name__}: {e}"
     )

@@ -151,7 +151,7 @@ class AlertConsumer:
                 f"Trade alert {message_id} processed: {result.get('trade', {}).get('action', 'unknown')}"
             )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - message consumer boundary
             log_error(f"Error processing trade alert {message_id}: {e}")
             # Don't re-raise - message was acked by the consumer loop
 
@@ -190,7 +190,7 @@ class AlertConsumer:
 
             log_debug(f"Level alert {message_id} processed: {result.get('type', 'unknown')}")
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - message consumer boundary
             log_error(f"Error processing level alert {message_id}: {e}")
             # Don't re-raise - message was acked by the consumer loop
 
@@ -233,7 +233,7 @@ async def start_alert_consumers(
     # Initialize Redis bus
     try:
         await init_redis_bus(redis_url)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - Redis init failure
         log_warning(f"Failed to initialize Redis: {e} - alert consumer disabled")
         return None
 

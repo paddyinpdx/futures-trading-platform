@@ -134,7 +134,7 @@ async def schwab_auth_monitor(get_trading_engine, get_kokoro_tts):
                             last_auth_status = "ok"
                             last_schwab_error_time = None
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - auth check failure
                 # Broadcast auth failure to web app (always, for banner)
                 if last_auth_status != "failed":
                     await broadcast_auth_status(False, f"Schwab auth check failed: {str(e)}")
@@ -155,5 +155,5 @@ async def schwab_auth_monitor(get_trading_engine, get_kokoro_tts):
                         last_schwab_error_time = current_time
                 log_warning(f"Schwab auth check failed: {e}")
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - scheduler loop boundary
             log_error(f"Schwab monitor error: {e}")
