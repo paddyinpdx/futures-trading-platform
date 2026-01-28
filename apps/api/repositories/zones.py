@@ -5,7 +5,7 @@ Handles all database operations for FVG (Fair Value Gap) zones.
 """
 
 from datetime import date, datetime
-from typing import List, Optional
+from typing import List, Optional, Union
 
 from .base import BaseRepository
 
@@ -74,7 +74,7 @@ class ZoneRepository(BaseRepository):
             bottom = float(row["bottom_price"])
             # Distance is 0 if price is inside the zone, otherwise distance to nearest edge
             if bottom <= current_price <= top:
-                distance = 0
+                distance = 0.0
             else:
                 distance = min(abs(current_price - top), abs(current_price - bottom))
 
@@ -103,7 +103,7 @@ class ZoneRepository(BaseRepository):
 
         # Build WHERE clause with date range
         where_conditions = ["ticker = $1", "invalidated_at IS NULL"]
-        params = [ticker]
+        params: list[Union[str, date]] = [ticker]
         date_conditions, date_params, _ = self.build_date_range_conditions(
             "created_at", start_date, end_date, param_idx=2
         )

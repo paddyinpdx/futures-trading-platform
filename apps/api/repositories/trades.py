@@ -7,7 +7,7 @@ Handles all database operations for trades (positions).
 import json
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, List, Optional
+from typing import Any, List, Optional, Union
 from uuid import UUID
 
 from domain.types import TradeCreateInput, TradeCloseInput, PendingTradeUpdateInput
@@ -531,7 +531,7 @@ class TradeRepository(BaseRepository):
             LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
             WHERE t.status = 'open'
         """
-        params = []
+        params: list[Union[str, datetime]] = []
         param_idx = 1
 
         if not include_live:
