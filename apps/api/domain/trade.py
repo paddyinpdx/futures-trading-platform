@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Optional
+
+from domain.types import JsonValue
 from uuid import UUID
 
 
@@ -66,7 +68,7 @@ class Trade:
 
     # Metadata
     tags: str = ""
-    config_snapshot: Optional[dict[str, Any]] = None
+    config_snapshot: Optional[JsonValue] = None
     trade_alert_qualification_id: Optional[UUID] = None
 
     # =========================================================================
@@ -174,7 +176,7 @@ class Trade:
 
     @classmethod
     def _extract_exit_setting(
-        cls, exit_settings: Optional[dict[str, Any]], path: str
+        cls, exit_settings: Optional[JsonValue], path: str
     ) -> Optional[Decimal]:
         """Extract a price from exit_settings JSONB.
 
@@ -188,7 +190,7 @@ class Trade:
         if not exit_settings:
             return None
         parts = path.split(".")
-        current: Any = exit_settings
+        current: Any = exit_settings  # type: ignore[explicit-any]  # Config traversal
         for part in parts:
             if isinstance(current, dict):
                 current = current.get(part)
@@ -199,7 +201,7 @@ class Trade:
         return None
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "Trade":
+    def from_dict(cls, data: dict[str, Any]) -> "Trade":  # type: ignore[explicit-any]  # DB row with joined fields
         """
         Create a Trade from a database row dict.
 
@@ -267,7 +269,7 @@ class Trade:
             or data.get("trade_alert_confidence_id"),
         )
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:  # type: ignore[explicit-any]  # API response with mixed types
         """Convert to dictionary for API responses."""
         from utils.instruments import get_instrument_type
 

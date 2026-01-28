@@ -107,7 +107,7 @@ class TradeAlert:
     # =========================================================================
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "TradeAlert":
+    def from_dict(cls, data: dict[str, Any]) -> "TradeAlert":  # type: ignore[explicit-any]  # DB row with joined fields
         """
         Create a TradeAlert from a database row dict.
 
@@ -132,7 +132,7 @@ class TradeAlert:
             traded=data.get("traded", False),
         )
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:  # type: ignore[explicit-any]  # API response with mixed types
         """Convert to dictionary for API responses."""
         result = {
             "id": str(self.id),

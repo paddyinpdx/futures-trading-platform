@@ -17,7 +17,7 @@ Naming conventions:
 
 from datetime import datetime, date
 from decimal import Decimal
-from typing import Any, Optional, TypedDict, Union
+from typing import Optional, TypedDict, Union
 from uuid import UUID
 
 
@@ -59,7 +59,7 @@ class TradeRow(TypedDict, total=False):
     entry_order_id: Optional[str]
     live: bool
     price_source: str
-    config_snapshot: Optional[dict[str, Any]]
+    config_snapshot: Optional[JsonValue]
     trade_alert_qualification_id: Optional[UUID]
     manual: bool
     limit_price: Optional[Decimal]
@@ -68,7 +68,7 @@ class TradeRow(TypedDict, total=False):
     backtest_run_id: Optional[UUID]
     approval_required: bool
     quantity: int
-    exit_settings: Optional[dict[str, Any]]
+    exit_settings: Optional[JsonValue]
     ema_at_open: Optional[Decimal]
 
 
@@ -84,11 +84,11 @@ class TradeCreateInput(TypedDict, total=False):
     price_source: str
     manual: bool
     limit_price: Optional[Decimal]
-    exit_settings: Optional[dict[str, Any]]
+    exit_settings: Optional[JsonValue]
     trade_alert_qualification_id: Optional[UUID]
     backtest_run_id: Optional[UUID]
     approval_required: bool
-    config_snapshot: Optional[dict[str, Any]]
+    config_snapshot: Optional[JsonValue]
     opened_at: Optional[datetime]  # For backtests
 
 
@@ -150,9 +150,9 @@ class TradeAlertQualificationRow(TypedDict, total=False):
     trade_alert_id: UUID
     raw_score: int
     qualified_score: int
-    qualification_details: Optional[dict[str, Any]]
+    qualification_details: Optional[JsonValue]
     created_at: datetime
-    qualification_trace: Optional[dict[str, Any]]
+    qualification_trace: Optional[JsonValue]
     backtest_run_id: Optional[UUID]
     trade_skip_reason: Optional[str]
 
@@ -174,7 +174,7 @@ class TradeAlertWithQualification(TypedDict, total=False):
     raw_score: Optional[int]
     qualified_score: Optional[int]
     confidence_level: Optional[str]  # "excellent", "good", "poor"
-    qualification_details: Optional[dict[str, Any]]
+    qualification_details: Optional[JsonValue]
     trade_skip_reason: Optional[str]
     has_trade: bool
     traded: bool  # Alias for has_trade
@@ -264,7 +264,7 @@ class BacktestRunRow(TypedDict, total=False):
     id: UUID
     name: Optional[str]
     profile_name: Optional[str]
-    config_snapshot: dict[str, Any]
+    config_snapshot: JsonValue
     date_range_start: date
     date_range_end: date
     ticker: str
@@ -273,7 +273,7 @@ class BacktestRunRow(TypedDict, total=False):
     started_at: datetime
     completed_at: Optional[datetime]
     error_message: Optional[str]
-    data_availability: Optional[dict[str, Any]]
+    data_availability: Optional[JsonValue]
 
 
 # =============================================================================
@@ -288,7 +288,7 @@ class ErrorPayload(TypedDict, total=False):
     message: str
     context: str
     severity: str  # "critical", "error", "warning"
-    details: Optional[dict[str, Any]]
+    details: Optional[JsonValue]
     stack_trace: Optional[str]
 
 
@@ -297,7 +297,7 @@ class EventRow(TypedDict, total=False):
 
     id: UUID
     event_type: str
-    payload: dict[str, Any]
+    payload: JsonValue
     created_at: datetime
     error_hash: Optional[str]
     occurrence_count: int
@@ -313,20 +313,20 @@ class EventRow(TypedDict, total=False):
 class SystemConfigDict(TypedDict, total=False):
     """System configuration from config/system.yml."""
 
-    tts: dict[str, Any]
-    qualification: dict[str, Any]
-    management: dict[str, Any]
-    trading: dict[str, Any]
+    tts: JsonValue
+    qualification: JsonValue
+    management: JsonValue
+    trading: JsonValue
 
 
 class ExitSettingsDict(TypedDict, total=False):
     """Exit settings from profile or trade config."""
 
-    stop_loss: Optional[dict[str, Any]]
-    take_profit: Optional[dict[str, Any]]
-    breakeven: Optional[dict[str, Any]]
-    trailing: Optional[dict[str, Any]]
-    ema_exit: Optional[dict[str, Any]]
+    stop_loss: Optional[JsonValue]
+    take_profit: Optional[JsonValue]
+    breakeven: Optional[JsonValue]
+    trailing: Optional[JsonValue]
+    ema_exit: Optional[JsonValue]
 
 
 # =============================================================================
