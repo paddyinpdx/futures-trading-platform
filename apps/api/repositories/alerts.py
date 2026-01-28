@@ -420,6 +420,7 @@ class AlertRepository(BaseRepository):
             tv_alert_message,
             icons,
         )
+        assert row is not None  # INSERT RETURNING always returns a row
         return row["id"]
 
     async def store_qualification(
@@ -489,7 +490,7 @@ class AlertRepository(BaseRepository):
             qualification_result.skip_reason,
             backtest_run_id,
         )
-
+        assert row is not None  # INSERT/UPSERT RETURNING always returns a row
         return row["id"]
 
     # Keep old method name as alias for backward compatibility during transition
@@ -531,7 +532,7 @@ class AlertRepository(BaseRepository):
         """
         import json
 
-        details = {
+        details: dict[str, object] = {
             "action": "skip",
             "skip_reason": skip_reason,
             "tags": [],
@@ -563,7 +564,7 @@ class AlertRepository(BaseRepository):
             skip_reason,
             backtest_run_id,
         )
-
+        assert row is not None  # INSERT/UPSERT RETURNING always returns a row
         return row["id"]
 
     async def get_qualification_score(self, qualification_id: UUID) -> Optional[int]:

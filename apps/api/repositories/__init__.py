@@ -27,25 +27,27 @@ from .trades import TradeRepository
 from .trading_profiles import TradingProfileRepository
 from .zones import ZoneRepository
 
+from typing import Optional
+
 
 class Repositories:
     """Container for all repositories. Created via dependency injection."""
 
     def __init__(self, db):
         self.db = db
-        self._levels = None
-        self._zones = None
-        self._gaps = None
-        self._alerts = None
-        self._trades = None
-        self._conditions = None
-        self._data = None
-        self._trading_profiles = None
-        self._backtest_runs = None
-        self._prices = None
-        self._trade_logs = None
-        self._system_settings = None
-        self._events = None
+        self._levels: Optional[LevelRepository] = None
+        self._zones: Optional[ZoneRepository] = None
+        self._gaps: Optional[GapRepository] = None
+        self._alerts: Optional[AlertRepository] = None
+        self._trades: Optional[TradeRepository] = None
+        self._conditions: Optional[ConditionsRepository] = None
+        self._data: Optional[DataRepository] = None
+        self._trading_profiles: Optional[TradingProfileRepository] = None
+        self._backtest_runs: Optional[BacktestRunRepository] = None
+        self._prices: Optional[PriceRepository] = None
+        self._trade_logs: Optional[TradeLogRepository] = None
+        self._system_settings: Optional[SystemSettingsRepository] = None
+        self._events: Optional[EventRepository] = None
 
     @property
     def levels(self) -> LevelRepository:

@@ -24,7 +24,7 @@ class TradingProfileRepository(BaseRepository):
 
     def _parse_profiles(self, rows: list[dict]) -> list[dict]:
         """Parse JSONB settings field for multiple rows."""
-        return [self._parse_profile(row) for row in rows]
+        return [r for r in (self._parse_profile(row) for row in rows) if r is not None]
 
     async def get_all(self) -> list[dict]:
         """Get all trading profiles ordered by name."""
@@ -111,7 +111,9 @@ class TradingProfileRepository(BaseRepository):
                       created_at, updated_at
         """
         row = await self.fetchrow(query, name, json.dumps(settings), description, is_system)
-        return self._parse_profile(row)
+        result = self._parse_profile(row)
+        assert result is not None  # INSERT RETURNING always returns a row
+        return result
 
     async def update(
         self, name: str, settings: dict[str, Any], description: Optional[str] = None
