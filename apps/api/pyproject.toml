@@ -117,10 +117,10 @@ disallow_untyped_defs = false
 disallow_any_generics = false
 
 # Ignore pre-existing issues (to be fixed incrementally)
+# Note: routers.trading was fixed and removed from ignore list on 2026-01-29
 [[tool.mypy.overrides]]
 module = [
     "utils.*",  # utils has many pre-existing issues
-    "routers.trading",
     "routers.health",
     "routers.alerts_backfill",
     "routers.settings",
