@@ -176,12 +176,12 @@ class TradeUpdateInput(TypedDict, total=False):
 class PendingTradeUpdateInput(TypedDict, total=False):
     """Input data for updating pending trade fields."""
 
-    direction: str
-    limit_price: Decimal
-    entry_price: Decimal
-    price_stop_loss: Decimal
-    price_profit_target: Decimal
-    price_breakeven: Decimal
+    direction: Optional[str]
+    limit_price: Optional[Decimal]
+    entry_price: Optional[Decimal]
+    price_stop_loss: Optional[Decimal]
+    price_profit_target: Optional[Decimal]
+    price_breakeven: Optional[Decimal]
 
 
 # =============================================================================

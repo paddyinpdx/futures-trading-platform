@@ -6,13 +6,14 @@ Handles trade CRUD operations, pending orders, and trade parameter updates.
 
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Optional
+from typing import Optional
 from uuid import UUID
 
 import pytz
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from domain.types import TradeRow
 from repositories import Repositories
 from schemas.responses import (
     CancelTradeResponse,
@@ -108,7 +109,7 @@ async def check_market_status(
 
 async def get_trade_or_error(
     repos: Repositories, trade_uuid: UUID, required_status: Optional[str] = None
-) -> dict[str, Any]:
+) -> TradeRow:
     """
     Fetch a trade by UUID with optional status validation.
     Raises TradeNotFoundError if not found.
@@ -188,10 +189,14 @@ async def get_trade_stats(
             backtest_trades = await repos.trades.get_open_trades_by_run_id(
                 latest_run["id"], today_start=day_start
             )
-            live_trades_after = await repos.trades.get_open_trades_non_backtest_after(
-                latest_run["completed_at"], day_start
-            )
-            open_trades = backtest_trades + live_trades_after
+            completed_at = latest_run.get("completed_at")
+            if completed_at is not None:
+                live_trades_after = await repos.trades.get_open_trades_non_backtest_after(
+                    completed_at, day_start
+                )
+                open_trades = backtest_trades + live_trades_after
+            else:
+                open_trades = backtest_trades
         else:
             open_trades = await repos.trades.get_open_trades_non_backtest(today_start=day_start)
 
@@ -253,10 +258,14 @@ async def get_open_trades(
         backtest_trades = await repos.trades.get_open_trades_by_run_id(
             latest_run["id"], today_start=today_start
         )
-        live_trades_after = await repos.trades.get_open_trades_non_backtest_after(
-            latest_run["completed_at"], today_start
-        )
-        trades = backtest_trades + live_trades_after
+        completed_at = latest_run.get("completed_at")
+        if completed_at is not None:
+            live_trades_after = await repos.trades.get_open_trades_non_backtest_after(
+                completed_at, today_start
+            )
+            trades = backtest_trades + live_trades_after
+        else:
+            trades = backtest_trades
     else:
         trades = await repos.trades.get_open_trades_non_backtest(today_start=today_start)
 
@@ -329,7 +338,7 @@ async def get_open_trades(
         result_trades.append(position)
 
     return OpenTradesResponse(
-        trades=result_trades,
+        trades=result_trades,  # type: ignore[arg-type]  # Pydantic converts dicts to models
         count=len(result_trades),
         total_pnl_pct=round(total_pnl_pct, 2),
         total_pnl_dollars=round(total_pnl_dollars, 2),
@@ -388,7 +397,7 @@ async def get_closed_trades(
 
         trades.append(result)
 
-    return ClosedTradesResponse(trades=trades, count=len(trades))
+    return ClosedTradesResponse(trades=trades, count=len(trades))  # type: ignore[arg-type]  # Pydantic converts dicts
 
 
 @router.get("/pending", response_model=PendingTradesResponse, summary="List Pending Trades")
@@ -401,7 +410,7 @@ async def get_pending_trades(
     today_start = datetime.now(engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
     pending_raw = await repos.trades.get_pending_trades(today_start=today_start)
     pending = [transform_pending_trade(p) for p in pending_raw]
-    return PendingTradesResponse(pending_trades=pending, count=len(pending))
+    return PendingTradesResponse(pending_trades=pending, count=len(pending))  # type: ignore[arg-type]  # Pydantic converts
 
 
 @router.post("/{trade_id}/cancel", response_model=CancelTradeResponse)
@@ -414,15 +423,18 @@ async def cancel_pending_trade(
 
     await repos.trades.cancel_trade(trade_uuid)
 
-    log_info(f"Cancelled pending {trade['direction']} order at ${float(trade['limit_price']):.2f}")
+    limit_price_val = trade.get("limit_price")
+    log_info(
+        f"Cancelled pending {trade['direction']} order at ${float(limit_price_val) if limit_price_val else 0:.2f}"
+    )
     return CancelTradeResponse(status="ok", message="Pending order cancelled")
 
 
-def _get_exit_setting_price(trade: dict[str, Any], setting_path: str) -> Optional[float]:
+def _get_exit_setting_price(trade: TradeRow, setting_path: str) -> Optional[float]:
     """Extract a price from exit_settings JSONB.
 
     Args:
-        trade: Trade dict with exit_settings
+        trade: Trade row with exit_settings
         setting_path: Path like "stop_loss.static_price" or "take_profit.static_price"
 
     Returns:
@@ -543,7 +555,7 @@ async def update_pending_trade(
     repos: Repositories = Depends(get_repositories),
 ):
     """Update a pending limit order."""
-    from schemas.trading import PendingTradeUpdateInput
+    from domain.types import PendingTradeUpdateInput
 
     trade_uuid = parse_uuid(trade_id, "trade_id")
     await get_trade_or_error(repos, trade_uuid, required_status="pending")
@@ -574,9 +586,10 @@ async def update_pending_trade(
     updated_trade = await repos.trades.update_pending_trade_fields(trade_uuid, updates)
 
     if not updated_trade:
-        raise TradeNotFoundError(trade_uuid)
+        raise TradeNotFoundError(str(trade_uuid))
 
-    log_info(f"Updated pending order: limit=${float(updated_trade['limit_price']):.2f}")
+    limit_price = updated_trade.get("limit_price")
+    log_info(f"Updated pending order: limit=${float(limit_price) if limit_price else 0:.2f}")
 
     # Publish pending trade update event (triggers positions broadcast)
     await get_event_bus().publish(
@@ -668,15 +681,15 @@ async def open_manual_trade(
             price_breakeven=body.price_breakeven,
         )
 
-        return {
-            "status": "pending",
-            "trade_id": str(pending_trade["id"]),
-            "direction": body.direction,
-            "limit_price": body.price,
-            "current_price": current_price,
-            "ticker": body.ticker,
-            "message": f"Pending {body.ticker} {body.direction} order created at ${body.price}",
-        }
+        return PendingTradeResponse(
+            status="pending",
+            trade_id=str(pending_trade["id"]),
+            direction=body.direction,
+            limit_price=body.price,
+            current_price=current_price,
+            ticker=body.ticker,
+            message=f"Pending {body.ticker} {body.direction} order created at ${body.price}",
+        )
 
     # Open the trade immediately (market order)
     try:
@@ -700,17 +713,17 @@ async def open_manual_trade(
         raise ServiceUnavailableError(f"Failed to open trade: {e}", code="TRADE_OPEN_FAILED")
 
     # TradeOpenedEvent is published internally by trade_service._create_trade()
-    return {
-        "status": "opened",
-        "trade_id": str(trade["id"]),
-        "direction": body.direction,
-        "entry_price": float(trade["entry_price"]),
-        "ticker": body.ticker,
-        "price_profit_target": body.price_profit_target,
-        "price_stop_loss": body.price_stop_loss,
-        "breakeven_mode": body.breakeven_mode,
-        "price_breakeven": body.price_breakeven,
-    }
+    return ManualTradeOpenedResponse(
+        status="opened",
+        trade_id=str(trade["id"]),
+        direction=body.direction,
+        entry_price=float(trade["entry_price"]),
+        ticker=body.ticker,
+        price_profit_target=body.price_profit_target,
+        price_stop_loss=body.price_stop_loss,
+        breakeven_mode=body.breakeven_mode,
+        price_breakeven=body.price_breakeven,
+    )
 
 
 @router.post("/confirm", response_model=ConfirmTradeResponse)
@@ -867,16 +880,20 @@ async def get_trade_logs(
     # Get backtest_run_id from trade (if it's a backtest trade)
     backtest_run_id = trade.get("backtest_run_id")
 
-    return {
-        "trade_id": trade_id,
-        "backtest_run_id": str(backtest_run_id) if backtest_run_id else None,
-        "logs": [
+    # Build log items with safe datetime access
+    log_items = []
+    for log in logs:
+        created_at = log.get("created_at")
+        log_items.append(
             {
                 "id": str(log["id"]),
                 "log": log["log"],
                 "context_time_at": log["context_time_at"].isoformat(),
-                "created_at": log["created_at"].isoformat(),
+                "created_at": created_at.isoformat() if created_at else "",
             }
-            for log in logs
-        ],
-    }
+        )
+    return TradeLogsResponse(
+        trade_id=trade_id,
+        backtest_run_id=str(backtest_run_id) if backtest_run_id else None,
+        logs=log_items,  # type: ignore[arg-type]  # Pydantic converts dicts to models
+    )
