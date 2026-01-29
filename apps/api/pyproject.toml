@@ -117,11 +117,9 @@ disallow_untyped_defs = false
 disallow_any_generics = false
 
 # Ignore pre-existing issues (to be fixed incrementally)
-# Note: routers.*, brokers.*, subscribers.*, schedulers.*, consumers.*,
-#       events.*, context.* all fixed and removed on 2026-01-29
+# Note: All modules fixed and removed on 2026-01-29 except scripts.*
 [[tool.mypy.overrides]]
 module = [
-    "utils.*",  # utils has many pre-existing issues
     "scripts.*",  # One-off dev utilities, not worth strict typing
 ]
 ignore_errors = true
