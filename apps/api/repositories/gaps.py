@@ -5,8 +5,10 @@ Handles all database operations for gaps (Opening Gap tracking).
 """
 
 from datetime import date
-from typing import List, Optional
+from typing import Optional, cast
 from uuid import UUID
+
+from domain.types import GapRow
 
 from .base import BaseRepository
 
@@ -14,7 +16,7 @@ from .base import BaseRepository
 class GapRepository(BaseRepository):
     """Repository for gap data access."""
 
-    async def get_current_gap(self, ticker: str) -> Optional[dict]:
+    async def get_current_gap(self, ticker: str) -> Optional[GapRow]:
         """
         Get the current (unfilled) gap for a given ticker.
         Returns the most recent gap that hasn't been filled yet.
@@ -40,9 +42,9 @@ class GapRepository(BaseRepository):
             ORDER BY created_at DESC
             LIMIT 1
         """
-        return await self.fetchrow(query, ticker)
+        return cast(Optional[GapRow], await self.fetchrow(query, ticker))
 
-    async def get_today_gap(self, ticker: str) -> Optional[dict]:
+    async def get_today_gap(self, ticker: str) -> Optional[GapRow]:
         """
         Get today's gap for a given ticker (filled or unfilled).
 
@@ -70,7 +72,7 @@ class GapRepository(BaseRepository):
             ORDER BY created_at DESC
             LIMIT 1
         """
-        return await self.fetchrow(query, ticker)
+        return cast(Optional[GapRow], await self.fetchrow(query, ticker))
 
     async def get_history(
         self,
@@ -78,7 +80,7 @@ class GapRepository(BaseRepository):
         start_date: Optional[date] = None,
         end_date: Optional[date] = None,
         limit: int = 30,
-    ) -> List[dict]:
+    ) -> list[GapRow]:
         """
         Get gap history for a given ticker.
         Optionally filter by date range in PT timezone.
@@ -118,7 +120,7 @@ class GapRepository(BaseRepository):
             ORDER BY created_at DESC
             LIMIT {limit}
         """
-        return await self.fetch(query, *params)
+        return cast(list[GapRow], await self.fetch(query, *params))
 
     async def mark_filled(self, gap_id: UUID) -> bool:
         """
@@ -135,7 +137,7 @@ class GapRepository(BaseRepository):
         )
         return result == "UPDATE 1"
 
-    async def get_active_gaps(self) -> List[dict]:
+    async def get_active_gaps(self) -> list[GapRow]:
         """
         Get all active (unfilled) gaps.
 
@@ -148,4 +150,4 @@ class GapRepository(BaseRepository):
             WHERE filled_at IS NULL
             ORDER BY created_at DESC
         """
-        return await self.fetch(query)
+        return cast(list[GapRow], await self.fetch(query))

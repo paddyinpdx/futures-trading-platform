@@ -5,7 +5,9 @@ Handles all database operations for market conditions.
 """
 
 from datetime import datetime
-from typing import List, Optional
+from typing import Optional, cast
+
+from domain.types import ConditionAtTimeRow, ConditionSummaryRow
 
 from .base import BaseRepository
 
@@ -83,7 +85,7 @@ class ConditionsRepository(BaseRepository):
             return str(value) if value is not None else None
         return None
 
-    async def get_conditions(self, ticker: str, limit: int = 100) -> List[dict]:
+    async def get_conditions(self, ticker: str, limit: int = 100) -> list[ConditionSummaryRow]:
         """
         Get market conditions for a ticker.
 
@@ -114,14 +116,14 @@ class ConditionsRepository(BaseRepository):
             ORDER BY created_at DESC
             LIMIT $2
         """
-        return await self.fetch(query, ticker, limit)
+        return cast(list[ConditionSummaryRow], await self.fetch(query, ticker, limit))
 
     async def get_at_time(
         self,
         ticker: str,
         as_of_time: datetime,
         max_age_minutes: int = 10,
-    ) -> Optional[dict]:
+    ) -> Optional[ConditionAtTimeRow]:
         """
         Get market conditions at a specific timestamp with freshness check.
 
@@ -172,8 +174,19 @@ class ConditionsRepository(BaseRepository):
             )
 
             if row:
-                result = dict(row)
-                result["ticker"] = check_ticker
+                result: ConditionAtTimeRow = {
+                    "ticker": check_ticker,
+                    "opinion_score": row["opinion_score"],
+                    "overextension": row["overextension"],
+                    "momentum_state": row["momentum_state"],
+                    "volatility_percentile": row["volatility_percentile"],
+                    "price_deviation": row["price_deviation"],
+                    "volume_surge": row["volume_surge"],
+                    "price_structure": row["price_structure"],
+                    "time_multiplier": row["time_multiplier"],
+                    "session_progress": row["session_progress"],
+                    "created_at": row["created_at"],
+                }
                 return result
 
         return None
@@ -182,7 +195,7 @@ class ConditionsRepository(BaseRepository):
         self,
         ticker: str,
         max_age_minutes: int = 10,
-    ) -> Optional[dict]:
+    ) -> Optional[ConditionAtTimeRow]:
         """
         Get the most recent market conditions for a ticker.
 
@@ -234,8 +247,19 @@ class ConditionsRepository(BaseRepository):
             )
 
             if row:
-                result = dict(row)
-                result["ticker"] = check_ticker
+                result: ConditionAtTimeRow = {
+                    "ticker": check_ticker,
+                    "opinion_score": row["opinion_score"],
+                    "overextension": row["overextension"],
+                    "momentum_state": row["momentum_state"],
+                    "volatility_percentile": row["volatility_percentile"],
+                    "price_deviation": row["price_deviation"],
+                    "volume_surge": row["volume_surge"],
+                    "price_structure": row["price_structure"],
+                    "time_multiplier": row["time_multiplier"],
+                    "session_progress": row["session_progress"],
+                    "created_at": row["created_at"],
+                }
                 return result
 
         return None

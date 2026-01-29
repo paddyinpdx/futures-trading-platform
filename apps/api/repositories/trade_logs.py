@@ -3,10 +3,12 @@ Trade Logs Repository - Persists trade lifecycle logs for debugging.
 """
 
 from datetime import datetime
-from typing import Optional
+from typing import Optional, cast
 from uuid import UUID
 
 import asyncpg
+
+from domain.types import TradeLogRow
 
 
 class TradeLogRepository:
@@ -51,7 +53,7 @@ class TradeLogRepository:
             log_error(f"Failed to persist trade log for {trade_id}: {e}")
             return None
 
-    async def get_by_trade_id(self, trade_id: UUID) -> list[dict]:
+    async def get_by_trade_id(self, trade_id: UUID) -> list[TradeLogRow]:
         """
         Get all logs for a trade, ordered by context time.
 
@@ -71,7 +73,7 @@ class TradeLogRepository:
                 """,
                 trade_id,
             )
-            return [dict(row) for row in rows]
+            return cast(list[TradeLogRow], [dict(row) for row in rows])
 
     async def delete_by_trade_id(self, trade_id: UUID) -> int:
         """

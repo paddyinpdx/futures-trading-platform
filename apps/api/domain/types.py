@@ -437,6 +437,40 @@ class ConditionRow(TypedDict, total=False):
     tv_alert_message: Optional[str]
 
 
+class ConditionSummaryRow(TypedDict, total=False):
+    """Condition row for API queries (from get_conditions)."""
+
+    id: UUID
+    ticker: str
+    timestamp: datetime  # Aliased from created_at
+    opinion_score: Decimal
+    overextension: Optional[Decimal]
+    momentum_state: Optional[str]
+    volatility_percentile: Optional[int]
+    price_deviation: Optional[Decimal]
+    volume_surge: bool
+    price_structure: Optional[str]
+    time_multiplier: Optional[Decimal]
+    session_progress: Optional[int]
+    source: Optional[str]
+
+
+class ConditionAtTimeRow(TypedDict, total=False):
+    """Condition snapshot at a specific time (from get_at_time/get_latest)."""
+
+    ticker: str
+    opinion_score: Decimal
+    overextension: Optional[Decimal]
+    momentum_state: Optional[str]
+    volatility_percentile: Optional[int]
+    price_deviation: Optional[Decimal]
+    volume_surge: bool
+    price_structure: Optional[str]
+    time_multiplier: Optional[Decimal]
+    session_progress: Optional[int]
+    created_at: datetime
+
+
 # =============================================================================
 # Trade Log TypedDicts
 # =============================================================================
