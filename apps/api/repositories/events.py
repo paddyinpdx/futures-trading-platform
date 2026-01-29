@@ -10,7 +10,7 @@ from uuid import UUID
 
 import asyncpg
 
-from domain.types import ErrorPayload
+from domain.types import ErrorEventSummary, ErrorPayload, EventRow
 
 
 class EventRepository:
@@ -146,7 +146,9 @@ class EventRepository:
             log_error(f"Failed to persist error event: {e}")
             return None
 
-    async def get_recent(self, event_type: Optional[str] = None, limit: int = 100) -> list[dict]:
+    async def get_recent(
+        self, event_type: Optional[str] = None, limit: int = 100
+    ) -> list[EventRow]:
         """
         Get recent events, optionally filtered by type.
 
@@ -155,7 +157,7 @@ class EventRepository:
             limit: Maximum number of events to return
 
         Returns:
-            List of event records
+            List of EventRow records
         """
         async with self.db_pool.acquire() as conn:
             if event_type:
@@ -181,7 +183,15 @@ class EventRepository:
                     limit,
                 )
 
-            return [dict(row) for row in rows]
+            return [
+                EventRow(
+                    id=row["id"],
+                    event_type=row["event_type"],
+                    payload=row["payload"],
+                    created_at=row["created_at"],
+                )
+                for row in rows
+            ]
 
     async def get_errors(
         self,
@@ -189,7 +199,7 @@ class EventRepository:
         severity: Optional[str] = None,
         context: Optional[str] = None,
         grouped: bool = True,
-    ) -> list[dict]:
+    ) -> list[ErrorEventSummary]:
         """
         Get recent error events with filtering options.
 
@@ -200,7 +210,7 @@ class EventRepository:
             grouped: Ignored (kept for API compatibility). Errors are now deduplicated at insert time.
 
         Returns:
-            List of error event records with parsed payload.
+            List of ErrorEventSummary records with parsed payload.
             Includes 'count' (occurrence_count) and 'first_seen_at' fields.
         """
         async with self.db_pool.acquire() as conn:
@@ -240,13 +250,31 @@ class EventRepository:
             rows = await conn.fetch(query, *params)
 
             # Parse payload and flatten for easier consumption
-            results = []
+            results: list[ErrorEventSummary] = []
             for row in rows:
-                record = dict(row)
-                payload = record.pop("payload", {})
+                record: ErrorEventSummary = {
+                    "id": row["id"],
+                    "event_type": row["event_type"],
+                    "created_at": row["created_at"],
+                    "count": row["count"],
+                    "first_seen_at": row["first_seen_at"],
+                }
+                payload = row["payload"]
                 if isinstance(payload, str):
                     payload = json.loads(payload)
-                record.update(payload)
+                if isinstance(payload, dict):
+                    if "message" in payload:
+                        record["message"] = payload["message"]
+                    if "context" in payload:
+                        record["context"] = payload["context"]
+                    if "severity" in payload:
+                        record["severity"] = payload["severity"]
+                    if "error_code" in payload:
+                        record["error_code"] = payload["error_code"]
+                    if "details" in payload:
+                        record["details"] = payload["details"]
+                    if "traceback" in payload:
+                        record["traceback"] = payload["traceback"]
                 results.append(record)
 
             return results

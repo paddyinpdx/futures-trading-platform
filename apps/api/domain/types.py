@@ -519,6 +519,25 @@ class EventRow(TypedDict, total=False):
     dismissed_at: Optional[datetime]
 
 
+class ErrorEventSummary(TypedDict, total=False):
+    """Flattened error event for API responses (payload fields expanded)."""
+
+    # From events table
+    id: UUID
+    event_type: str
+    created_at: datetime
+    count: int  # Aliased from occurrence_count
+    first_seen_at: datetime
+
+    # From ErrorPayload (expanded from payload)
+    error_code: Optional[str]
+    message: str
+    context: str
+    severity: str
+    details: Optional[JsonValue]
+    traceback: Optional[str]
+
+
 # =============================================================================
 # Configuration TypedDicts
 # =============================================================================
