@@ -13,14 +13,14 @@ This eliminates the need to restart the API to change runtime settings.
 import os
 from typing import Any, Optional
 
-import yaml
+import yaml  # type: ignore[import-untyped]
 
 from constants import MARKET_CLOSE, MARKET_OPEN, TIMEZONE
 from schemas.system_config import SystemConfig
 from utils.logger import log_debug, log_info, log_warning
 
 
-def _load_yaml_config() -> dict:
+def _load_yaml_config() -> dict[str, Any]:
     """Load YAML config file (accounts and ticker_config only)."""
     config_paths = [
         "/config/system.yml",
@@ -29,9 +29,10 @@ def _load_yaml_config() -> dict:
     for path in config_paths:
         if os.path.exists(path):
             with open(path) as f:
-                config = yaml.safe_load(f)
+                config: dict[str, Any] = yaml.safe_load(f) or {}
                 log_debug(f"Loaded YAML config from {path}")
-                return config.get("trading", {})
+                trading: dict[str, Any] = config.get("trading", {})
+                return trading
     return {}
 
 
@@ -43,7 +44,7 @@ def _get_env_bool(key: str, default: bool = False) -> Optional[bool]:
     return value.lower() in ("true", "1", "yes")
 
 
-async def load_system_config(db_pool=None) -> SystemConfig:
+async def load_system_config(db_pool: Any = None) -> SystemConfig:
     """
     Load SystemConfig from env vars + database + constants + YAML.
 

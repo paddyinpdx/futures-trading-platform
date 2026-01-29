@@ -16,6 +16,8 @@ Usage in routers:
         return await repos.levels.get_current_levels("SPX")
 """
 
+from typing import Any, Optional
+
 from fastapi import Request
 
 from repositories import Repositories
@@ -24,7 +26,7 @@ from utils.exceptions import ServiceUnavailableError
 # --- Required Dependencies (raise 503 if not available) ---
 
 
-async def get_trading_engine(request: Request):
+async def get_trading_engine(request: Request) -> Any:
     """Dependency that provides the trading engine."""
     engine = getattr(request.app.state, "trading_engine", None)
     if not engine:
@@ -34,7 +36,7 @@ async def get_trading_engine(request: Request):
     return engine
 
 
-async def get_db(request: Request):
+async def get_db(request: Request) -> Any:
     """Dependency that provides the database pool."""
     pool = getattr(request.app.state, "db_pool", None)
     if not pool:
@@ -45,32 +47,32 @@ async def get_db(request: Request):
 # --- Optional Dependencies (return None if not available) ---
 
 
-async def get_trading_engine_optional(request: Request):
+async def get_trading_engine_optional(request: Request) -> Optional[Any]:
     """Dependency that provides the trading engine, or None if not initialized."""
     return getattr(request.app.state, "trading_engine", None)
 
 
-async def get_db_optional(request: Request):
+async def get_db_optional(request: Request) -> Optional[Any]:
     """Dependency that provides the database pool, or None if not connected."""
     return getattr(request.app.state, "db_pool", None)
 
 
-def get_config(request: Request) -> dict:
+def get_config(request: Request) -> dict[str, Any]:
     """Dependency that provides the config dict."""
     return getattr(request.app.state, "config", {})
 
 
-def get_tts(request: Request):
+def get_tts(request: Request) -> Optional[Any]:
     """Dependency that provides the Kokoro TTS instance (may be None)."""
     return getattr(request.app.state, "kokoro_tts", None)
 
 
-def get_schwab_clients(request: Request) -> dict:
+def get_schwab_clients(request: Request) -> dict[str, Any]:
     """Dependency that provides the Schwab clients dict."""
     return getattr(request.app.state, "schwab_clients", {})
 
 
-def get_price_cache(request: Request) -> dict:
+def get_price_cache(request: Request) -> dict[str, Any]:
     """Dependency that provides the price cache."""
     return getattr(request.app.state, "price_cache", {})
 
@@ -89,7 +91,7 @@ async def get_repositories(request: Request) -> Repositories:
     return Repositories.create(pool)
 
 
-async def get_repositories_optional(request: Request):
+async def get_repositories_optional(request: Request) -> Optional[Repositories]:
     """
     Dependency that provides the Repositories container, or None if DB not connected.
     Useful for status endpoints that should work even when DB is down.

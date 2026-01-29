@@ -28,6 +28,7 @@ Usage:
 from __future__ import annotations
 
 import traceback
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from functools import wraps
 from typing import TYPE_CHECKING, Any, Callable, Optional
@@ -43,9 +44,9 @@ async def critical_section(
     error_service: Optional["ErrorService"],
     context: str,
     error_code: str,
-    details: Optional[dict] = None,
+    details: Optional[dict[str, Any]] = None,
     notify_on_error: bool = True,
-):
+) -> AsyncGenerator[None, None]:
     """
     Context manager for critical code paths that must not fail silently.
 
@@ -100,7 +101,7 @@ def handle_errors(
     notify_user: bool = False,
     swallow: bool = True,
     error_code: Optional[str] = None,
-):
+) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """
     Decorator for non-critical paths where we want to log but continue.
 
@@ -131,7 +132,7 @@ def handle_errors(
             await kokoro_tts.speak(message)
     """
 
-    def decorator(func: Callable) -> Callable:
+    def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
         @wraps(func)
         async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
             try:
