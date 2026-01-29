@@ -12,6 +12,7 @@ from uuid import UUID
 
 import pytz
 
+from domain.types import TradeLogRow
 from repositories import Repositories
 
 
@@ -359,6 +360,6 @@ class TradeLogger:
             context_time,
         )
 
-    async def get_logs(self, trade_id: UUID) -> list[dict[str, Any]]:
+    async def get_logs(self, trade_id: UUID) -> list[TradeLogRow]:
         """Get all logs for a trade."""
         return await self.repos.trade_logs.get_by_trade_id(trade_id)

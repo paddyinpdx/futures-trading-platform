@@ -26,6 +26,7 @@ import pytz
 if TYPE_CHECKING:
     import asyncpg
 
+from domain.types import TradeAlertForBacktest
 from repositories.alerts import AlertRepository
 from repositories.levels import LevelRepository
 from repositories.zones import ZoneRepository
@@ -856,7 +857,7 @@ async def get_backtest_trade_alerts(
     profile_settings: dict[str, Any],
     backtest_date: date,
     tz: pytz.BaseTzInfo,
-) -> list[dict[str, Any]]:
+) -> list[TradeAlertForBacktest]:
     """
     Get all trade alerts for backtesting on a given date.
 

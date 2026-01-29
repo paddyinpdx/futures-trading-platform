@@ -31,6 +31,7 @@ import pytz
 if TYPE_CHECKING:
     from context.time import TimeContext
 
+from domain.types import TradeAlertWithQualification
 from events import TradeAlertStoredEvent, get_event_bus
 from repositories import Repositories
 from schemas.alerts import TradeAlertInput
@@ -208,7 +209,7 @@ class AlertService:
         self,
         ticker: Optional[str] = None,
         limit: int = 50,
-    ) -> list[dict[str, Any]]:
+    ) -> list[TradeAlertWithQualification]:
         """
         Get recent trade alerts.
 
