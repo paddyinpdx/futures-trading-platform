@@ -13,7 +13,7 @@ This eliminates the need to restart the API to change runtime settings.
 import os
 from typing import Any, Optional
 
-import yaml  # type: ignore[import-untyped]
+import yaml
 
 from constants import MARKET_CLOSE, MARKET_OPEN, TIMEZONE
 from schemas.system_config import SystemConfig

@@ -10,7 +10,7 @@ import os
 import re
 from typing import TYPE_CHECKING, Dict, List, Optional, Union, cast
 
-import yaml  # type: ignore[import-untyped]
+import yaml
 
 from domain.types import JsonValue
 from utils.logger import log_info, log_warning

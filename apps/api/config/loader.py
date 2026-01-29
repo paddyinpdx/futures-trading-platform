@@ -14,7 +14,7 @@ import os
 from typing import Optional, cast
 
 import asyncpg
-import yaml  # type: ignore[import-untyped]
+import yaml
 
 from constants import MARKET_CLOSE, MARKET_OPEN, TIMEZONE
 from domain.types import JsonValue

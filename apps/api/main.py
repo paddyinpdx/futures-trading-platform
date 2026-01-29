@@ -6,7 +6,7 @@ from typing import Any, Optional, cast
 import asyncpg
 import onnxruntime as rt
 import uvicorn
-import yaml  # type: ignore[import-untyped]
+import yaml
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
