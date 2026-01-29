@@ -100,6 +100,13 @@ repos:
         types: [python]
         files: ^apps/api/tests/
 
+      # Prevent adding new ignore_errors to mypy config
+      - id: no-new-ignore-errors
+        name: No new ignore_errors
+        entry: 'ignore_errors\s*=\s*true'
+        language: pygrep
+        files: pyproject.toml
+
       # Frontend linting - disabled until pre-existing lint errors are fixed
       # - id: frontend-lint
       #   name: frontend lint (ESLint)

@@ -79,6 +79,7 @@ warn_return_any = true
 warn_unused_ignores = true
 show_error_codes = true
 warn_redundant_casts = true
+exclude = ["scripts/"]  # One-off dev utilities, not worth strict typing
 
 # Ignore missing imports for third-party libraries without stubs
 ignore_missing_imports = true
@@ -116,15 +117,8 @@ module = "tests.*"
 disallow_untyped_defs = false
 disallow_any_generics = false
 
-# Ignore pre-existing issues (to be fixed incrementally)
-# Note: All modules fixed and removed on 2026-01-29 except scripts.*
-[[tool.mypy.overrides]]
-module = [
-    "scripts.*",  # One-off dev utilities, not worth strict typing
-]
-ignore_errors = true
-
-# Re-enable strict checking for specific utils files that are ready
+# Strict checking for utils files
+# Note: All modules now pass strict checking as of 2026-01-29
 [[tool.mypy.overrides]]
 module = [
     "utils.transformers",
