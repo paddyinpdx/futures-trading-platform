@@ -23,7 +23,7 @@ import json
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, cast
 from uuid import UUID
 
 import asyncpg
@@ -1165,7 +1165,8 @@ class TradeService:
                         pending_trade=dict(pending),
                         trigger_price=current_price,
                         trade_alert_qualification_id=pending.get("trade_alert_qualification_id"),
-                        alert_id=pending.get("alert_id"),
+                        # TradeRow uses trade_alert_qualification_id, not alert_id
+                        alert_id=cast(Optional[UUID], pending.get("alert_id")),
                     )
                 )
                 log_info(
@@ -1178,14 +1179,14 @@ class TradeService:
         event_bus = get_event_bus()
 
         for decision in decisions:
-            pending = decision.pending_trade
-            direction = pending["direction"]
+            pending_data = decision.pending_trade
+            direction = pending_data["direction"]
 
             # Delete pending trade
-            await self.trade_repo.delete_pending_trade(pending["id"])
+            await self.trade_repo.delete_pending_trade(pending_data["id"])
 
             # Extract exit settings from pending trade's exit_settings JSONB
-            pending_exit_settings = pending.get("exit_settings") or {}
+            pending_exit_settings = pending_data.get("exit_settings") or {}
             if isinstance(pending_exit_settings, str):
                 import json
 
@@ -1196,6 +1197,10 @@ class TradeService:
                     pending_exit_settings = {}
 
             # Open the actual trade with exit settings from pending order
+            # Cast JSONB exit_settings to dict[str, Any] for type safety
+            exit_config = (
+                cast(dict[str, Any], pending_exit_settings) if pending_exit_settings else None
+            )
             trade = await self._create_trade(
                 decision.alert_id,
                 {
@@ -1204,9 +1209,9 @@ class TradeService:
                     "price": decision.trigger_price,
                 },
                 trade_alert_qualification_id=decision.trade_alert_qualification_id,
-                account_name=pending.get("trading_account"),
+                account_name=pending_data.get("trading_account"),
                 ticker=ticker,
-                exit_settings_config=pending_exit_settings if pending_exit_settings else None,
+                exit_settings_config=exit_config,
             )
 
             # Publish trade event for TTS announcement
@@ -1332,7 +1337,7 @@ class TradeService:
         include_live: bool = True,
         account_name: Optional[str] = None,
         today_start: Optional[datetime] = None,
-    ) -> List[dict[str, Any]]:
+    ) -> list[TradeRow]:
         """
         Get all open trades, optionally filtered.
 
@@ -1362,7 +1367,8 @@ class TradeService:
         row = await self.trade_repo.get_trade_by_id(trade_id)
         if row is None:
             return None
-        return Trade.from_dict(row)
+        # Cast TradeRow to dict for from_dict (TypedDict is a dict subtype)
+        return Trade.from_dict(cast(dict[str, Any], row))
 
     async def get_alert_confidence(self, alert_id: str) -> Optional[dict[str, Any]]:
         """
@@ -1381,7 +1387,7 @@ class TradeService:
         run_id: UUID,
         day_start: Optional[datetime] = None,
         day_end: Optional[datetime] = None,
-    ) -> list[dict[str, Any]]:
+    ) -> list[TradeRow]:
         """
         Get closed trades for a backtest run.
 
@@ -2127,7 +2133,7 @@ class TradeService:
     # PUBLIC API - Positions Snapshot (merged from PositionsService)
     # =========================================================================
 
-    async def get_open_trades_filtered(self) -> list[dict[str, Any]]:
+    async def get_open_trades_filtered(self) -> list[TradeRow]:
         """
         Get open trades with backtest run filtering applied.
 
@@ -2138,7 +2144,7 @@ class TradeService:
         - Otherwise, show only non-backtest open trades (live/sim)
 
         Returns:
-            List of open trade dicts
+            List of open trade rows
         """
         today_start = datetime.now(self.tz).replace(hour=0, minute=0, second=0, microsecond=0)
         today_date = today_start.date()
@@ -2151,10 +2157,13 @@ class TradeService:
                 latest_run["id"], today_start=today_start
             )
             # Also get any non-backtest trades opened after the backtest completed
-            live_trades_after = await self.trade_repo.get_open_trades_non_backtest_after(
-                latest_run["completed_at"], today_start
-            )
-            return backtest_trades + live_trades_after
+            completed_at = latest_run.get("completed_at")
+            if completed_at is not None:
+                live_trades_after = await self.trade_repo.get_open_trades_non_backtest_after(
+                    completed_at, today_start
+                )
+                return backtest_trades + live_trades_after
+            return backtest_trades
         else:
             return await self.trade_repo.get_open_trades_non_backtest(today_start=today_start)
 
@@ -2205,12 +2214,18 @@ class TradeService:
             open_trades = await self.get_open_trades_filtered()
 
             # Calculate P&L for each open position
-            open_pnl_updates = []
+            open_pnl_updates: list[dict[str, Any]] = []
             for trade in open_trades:
-                contract_multiplier = trade.get("contract_multiplier", 1)
-                quantity = trade.get("quantity", 1)
-                entry_price = float(trade["entry_price"])
+                # Get ticker and trade parameters
                 ticker = trade.get("ticker", "MES1")
+                from utils.instruments import get_futures_multiplier
+
+                # contract_multiplier defaults to 1 for non-futures
+                mult = get_futures_multiplier(ticker)
+                contract_multiplier: float = float(mult) if mult else 1.0
+                qty = trade.get("quantity")
+                quantity: int = qty if qty is not None else 1
+                entry_price = float(trade["entry_price"])
 
                 # Get current price
                 current_price = entry_price
