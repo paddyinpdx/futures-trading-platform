@@ -56,6 +56,8 @@ def _serialize_for_redis(data: Any) -> str:
 
     if hasattr(data, "__dict__"):
         data = {k: serialize_value(v) for k, v in data.__dict__.items() if not k.startswith("_")}
+    elif isinstance(data, dict):
+        data = serialize_value(data)
     return json.dumps(data, default=str)
 
 
