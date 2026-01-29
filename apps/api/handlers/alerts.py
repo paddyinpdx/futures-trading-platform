@@ -99,6 +99,8 @@ async def handle_level_alert(
 
     # Handle active zone updates (FVGACTIVE)
     if parsed["type"] == "zones":
+        if not alert_repo:
+            return {"status": "ok", "type": "zones", "storage": "disabled"}
         zones = parsed.get("zones", [])
         stored = 0
         for zone in zones:
@@ -118,7 +120,10 @@ async def handle_level_alert(
 
         # Invalidate the zone in the database
         zone_repo = ZoneRepository(db_pool)
-        await zone_repo.invalidate_zone_by_details(ticker, zone_type, top_price, bottom_price)
+        if zone_type and top_price is not None and bottom_price is not None:
+            await zone_repo.invalidate_zone_by_details(
+                ticker, str(zone_type), float(top_price), float(bottom_price)
+            )
 
         log_info(f"Zone Filled: {ticker} | {zone_type} {bottom_price} - {top_price}", "✓")
         return {"status": "ok", "type": "zone_fill", "zone_type": zone_type}
@@ -236,7 +241,10 @@ async def handle_level_alert(
         top = parsed.get("top_price")
         bottom = parsed.get("bottom_price")
 
-        await alert_repo.store_zone(ticker, zone_type, top, bottom, source, message)
+        if top is not None and bottom is not None:
+            await alert_repo.store_zone(
+                ticker, zone_type, float(top), float(bottom), source, message
+            )
 
         log_info(f"Level Received: {ticker} | {zone_type} zone {bottom} - {top}", "📊")
         return {"status": "ok", "type": "zone", "zone_type": zone_type}
@@ -322,14 +330,16 @@ async def handle_trade_alert(
 
         elif source.upper() in ("REV", "REVM"):
             # Reversal alerts - store as trade alerts (event-driven flow)
-            if parsed.get("direction") and parsed.get("price"):
+            direction = parsed.get("direction")
+            price = parsed.get("price")
+            if direction and price is not None:
                 alert = TradeAlertInput(
                     ticker=ticker,
                     source=source,
                     message=message,
-                    direction=parsed.get("direction"),
+                    direction=direction,
                     raw_score=parsed.get("raw_score") or 0,
-                    price=parsed.get("price"),
+                    price=float(price),
                     icons=icons,
                     timestamp=parsed.get("timestamp"),
                 )
@@ -348,13 +358,18 @@ async def handle_trade_alert(
         elif source.upper() == "MAC":
             # MAC alerts (Golden Cross, Death Cross) - store as trade alerts
             # MAC alerts have no raw_score in message - use default constant
+            direction = parsed.get("direction")
+            price = parsed.get("price")
+            if not direction or price is None:
+                log_info(f"Skipping malformed MAC alert: {message}", "⚠️")
+                return {"status": "ok", "action": "skipped", "reason": "malformed MAC alert"}
             alert = TradeAlertInput(
                 ticker=ticker,
                 source=source,
                 message=message,
-                direction=parsed.get("direction"),
+                direction=direction,
                 raw_score=MAC_DEFAULT_RAW_SCORE,
-                price=parsed.get("price"),
+                price=float(price),
                 icons=icons,
                 timestamp=parsed.get("timestamp"),
             )
