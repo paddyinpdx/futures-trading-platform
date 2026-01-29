@@ -28,21 +28,29 @@ class BaseRepository:
         """
         self.db = db
 
-    async def fetch(self, query: str, *args: Any) -> List[dict[str, Any]]:
+    async def fetch(  # type: ignore[explicit-any]  # DB query params are polymorphic
+        self, query: str, *args: Any
+    ) -> List[dict[str, Any]]:
         """Execute a query and return all rows as dicts."""
         rows = await self.db.fetch(query, *args)
         return [dict(row) for row in rows]
 
-    async def fetchrow(self, query: str, *args: Any) -> Optional[dict[str, Any]]:
+    async def fetchrow(  # type: ignore[explicit-any]  # DB query params are polymorphic
+        self, query: str, *args: Any
+    ) -> Optional[dict[str, Any]]:
         """Execute a query and return the first row as a dict."""
         row = await self.db.fetchrow(query, *args)
         return dict(row) if row else None
 
-    async def fetchval(self, query: str, *args: Any) -> Any:
+    async def fetchval(  # type: ignore[explicit-any]  # DB returns any scalar type
+        self, query: str, *args: Any
+    ) -> Any:
         """Execute a query and return a single value (int, str, float, etc.)."""
         return await self.db.fetchval(query, *args)
 
-    async def execute(self, query: str, *args: Any) -> str:
+    async def execute(  # type: ignore[explicit-any]  # DB query params are polymorphic
+        self, query: str, *args: Any
+    ) -> str:
         """Execute a query without returning results."""
         result = await self.db.execute(query, *args)
         return str(result)
