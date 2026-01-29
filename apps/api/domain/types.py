@@ -76,6 +76,20 @@ class TradeRow(TypedDict, total=False):
     runner_breakeven_triggered: bool
 
 
+class TradePnlRow(TypedDict):
+    """Partial trade row with only pnl_dollars (for aggregation queries)."""
+
+    pnl_dollars: Optional[Decimal]
+
+
+class PendingOrderSummary(TypedDict):
+    """Partial trade row for pending limit orders summary."""
+
+    id: UUID
+    direction: str
+    limit_price: Optional[Decimal]
+
+
 class TradeExitRow(TypedDict):
     """Raw database row from trade_exits table (scale-out partial exits)."""
 

@@ -12,11 +12,13 @@ from typing import Dict, List, Optional, Union, cast
 from uuid import UUID
 
 from domain.types import (
-    TradeCreateInput,
-    TradeCloseInput,
+    PendingOrderSummary,
     PendingTradeUpdateInput,
-    TradeRow,
+    TradeCloseInput,
+    TradeCreateInput,
     TradeExitRow,
+    TradePnlRow,
+    TradeRow,
 )
 from .base import BaseRepository
 
@@ -64,7 +66,7 @@ class TradeRepository(BaseRepository):
         LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
     """
 
-    async def get_trade_by_id(self, trade_id: UUID) -> Optional[dict]:
+    async def get_trade_by_id(self, trade_id: UUID) -> Optional[TradeRow]:
         """
         Get a trade by ID.
 
@@ -72,12 +74,13 @@ class TradeRepository(BaseRepository):
             trade_id: The trade UUID
 
         Returns:
-            Trade dict or None if not found
+            Trade row or None if not found
         """
         query = "SELECT * FROM trades WHERE id = $1"
-        return await self.fetchrow(query, trade_id)
+        row = await self.fetchrow(query, trade_id)
+        return cast(TradeRow, row) if row else None
 
-    async def get_open_trades(self, today_start: Optional[datetime] = None) -> List[dict]:
+    async def get_open_trades(self, today_start: Optional[datetime] = None) -> List[TradeRow]:
         """
         Get open trades with confidence data.
 
@@ -86,7 +89,7 @@ class TradeRepository(BaseRepository):
                         Used by dashboard to show only current day's trades.
 
         Returns:
-            List of open trade dicts with confidence info
+            List of open trade rows with confidence info
         """
         if today_start:
             query = """
@@ -102,7 +105,7 @@ class TradeRepository(BaseRepository):
                 WHERE t.status = 'open' AND t.opened_at >= $1
                 ORDER BY t.opened_at ASC
             """
-            return await self.fetch(query, today_start)
+            return cast(List[TradeRow], await self.fetch(query, today_start))
         else:
             query = """
                 SELECT
@@ -117,11 +120,11 @@ class TradeRepository(BaseRepository):
                 WHERE t.status = 'open'
                 ORDER BY t.opened_at ASC
             """
-            return await self.fetch(query)
+            return cast(List[TradeRow], await self.fetch(query))
 
     async def get_open_trades_by_run_id(
         self, run_id: UUID, today_start: Optional[datetime] = None
-    ) -> List[dict]:
+    ) -> List[TradeRow]:
         """
         Get open trades for a specific backtest run with confidence data.
 
@@ -130,7 +133,7 @@ class TradeRepository(BaseRepository):
             today_start: Optional start of day filter
 
         Returns:
-            List of open trade dicts from the specified backtest run
+            List of open trade rows from the specified backtest run
         """
         if today_start:
             query = """
@@ -148,7 +151,7 @@ class TradeRepository(BaseRepository):
                 AND t.opened_at >= $2
                 ORDER BY t.opened_at ASC
             """
-            return await self.fetch(query, run_id, today_start)
+            return cast(List[TradeRow], await self.fetch(query, run_id, today_start))
         else:
             query = """
                 SELECT
@@ -164,11 +167,11 @@ class TradeRepository(BaseRepository):
                 AND t.backtest_run_id = $1
                 ORDER BY t.opened_at ASC
             """
-            return await self.fetch(query, run_id)
+            return cast(List[TradeRow], await self.fetch(query, run_id))
 
     async def get_open_trades_non_backtest(
         self, today_start: Optional[datetime] = None
-    ) -> List[dict]:
+    ) -> List[TradeRow]:
         """
         Get open trades that are NOT from a backtest (live/sim trades).
 
@@ -176,7 +179,7 @@ class TradeRepository(BaseRepository):
             today_start: Optional start of day filter
 
         Returns:
-            List of open trade dicts where backtest_run_id IS NULL
+            List of open trade rows where backtest_run_id IS NULL
         """
         if today_start:
             query = """
@@ -194,7 +197,7 @@ class TradeRepository(BaseRepository):
                 AND t.opened_at >= $1
                 ORDER BY t.opened_at ASC
             """
-            return await self.fetch(query, today_start)
+            return cast(List[TradeRow], await self.fetch(query, today_start))
         else:
             query = """
                 SELECT
@@ -210,11 +213,11 @@ class TradeRepository(BaseRepository):
                 AND t.backtest_run_id IS NULL
                 ORDER BY t.opened_at ASC
             """
-            return await self.fetch(query)
+            return cast(List[TradeRow], await self.fetch(query))
 
     async def get_open_trades_non_backtest_after(
         self, opened_after: datetime, today_start: datetime
-    ) -> List[dict]:
+    ) -> List[TradeRow]:
         """
         Get non-backtest open trades that were opened after a specific timestamp.
 
@@ -226,7 +229,7 @@ class TradeRepository(BaseRepository):
             today_start: Start of today (for date filtering)
 
         Returns:
-            List of open trade dicts with confidence info
+            List of open trade rows with confidence info
         """
         query = """
             SELECT
@@ -244,9 +247,9 @@ class TradeRepository(BaseRepository):
             AND t.opened_at > $2
             ORDER BY t.opened_at ASC
         """
-        return await self.fetch(query, today_start, opened_after)
+        return cast(List[TradeRow], await self.fetch(query, today_start, opened_after))
 
-    async def get_pending_trades(self, today_start: Optional[datetime] = None) -> List[dict]:
+    async def get_pending_trades(self, today_start: Optional[datetime] = None) -> List[TradeRow]:
         """
         Get pending limit orders with confidence data.
 
@@ -255,7 +258,7 @@ class TradeRepository(BaseRepository):
                         Used by dashboard to show only current day's pending orders.
 
         Returns:
-            List of pending trade dicts
+            List of pending trade rows
         """
         if today_start:
             query = """
@@ -271,7 +274,7 @@ class TradeRepository(BaseRepository):
                 WHERE t.status = 'pending' AND t.opened_at >= $1
                 ORDER BY t.opened_at ASC
             """
-            return await self.fetch(query, today_start)
+            return cast(List[TradeRow], await self.fetch(query, today_start))
         else:
             query = """
                 SELECT
@@ -286,9 +289,9 @@ class TradeRepository(BaseRepository):
                 WHERE t.status = 'pending'
                 ORDER BY t.opened_at ASC
             """
-            return await self.fetch(query)
+            return cast(List[TradeRow], await self.fetch(query))
 
-    async def get_closed_trades_today(self, today_start: datetime) -> List[dict]:
+    async def get_closed_trades_today(self, today_start: datetime) -> List[TradeRow]:
         """
         Get REAL closed trades from today with confidence data (excludes backtest trades).
 
@@ -300,7 +303,7 @@ class TradeRepository(BaseRepository):
             today_start: Start of today (timezone-aware datetime)
 
         Returns:
-            List of closed trade dicts (excluding backtest trades)
+            List of closed trade rows (excluding backtest trades)
         """
         query = f"""
             {self._CLOSED_TRADE_SELECT}
@@ -309,9 +312,9 @@ class TradeRepository(BaseRepository):
             AND t.backtest_run_id IS NULL
             ORDER BY t.opened_at ASC
         """
-        return await self.fetch(query, today_start)
+        return cast(List[TradeRow], await self.fetch(query, today_start))
 
-    async def get_closed_trades_for_day(self, day_start: datetime) -> List[dict]:
+    async def get_closed_trades_for_day(self, day_start: datetime) -> List[TradeRow]:
         """
         Get REAL closed trades for a specific day with confidence data (excludes backtest trades).
 
@@ -336,11 +339,11 @@ class TradeRepository(BaseRepository):
             AND t.backtest_run_id IS NULL
             ORDER BY t.opened_at ASC
         """
-        return await self.fetch(query, day_start, day_end)
+        return cast(List[TradeRow], await self.fetch(query, day_start, day_end))
 
     async def get_closed_trades_by_run_id(
         self, run_id: UUID, day_start: Optional[datetime] = None, day_end: Optional[datetime] = None
-    ) -> List[dict]:
+    ) -> List[TradeRow]:
         """
         Get closed trades for a specific backtest run with confidence data.
 
@@ -362,7 +365,7 @@ class TradeRepository(BaseRepository):
                 AND t.closed_at < $3
                 ORDER BY t.opened_at ASC
             """
-            return await self.fetch(query, run_id, day_start, day_end)
+            return cast(List[TradeRow], await self.fetch(query, run_id, day_start, day_end))
         else:
             # Return all trades for the run (for backtest results display)
             query = f"""
@@ -371,11 +374,11 @@ class TradeRepository(BaseRepository):
                 AND t.status = 'closed'
                 ORDER BY t.opened_at ASC
             """
-            return await self.fetch(query, run_id)
+            return cast(List[TradeRow], await self.fetch(query, run_id))
 
     async def get_closed_trades_by_date_range(
         self, start_date: datetime, end_date: datetime
-    ) -> List[dict]:
+    ) -> List[TradeRow]:
         """
         Get closed trades within a date range with confidence data.
 
@@ -393,9 +396,9 @@ class TradeRepository(BaseRepository):
             AND t.opened_at <= $2
             ORDER BY t.opened_at ASC
         """
-        return await self.fetch(query, start_date, end_date)
+        return cast(List[TradeRow], await self.fetch(query, start_date, end_date))
 
-    async def get_today_closed_pnl(self, today_start: datetime) -> List[dict]:
+    async def get_today_closed_pnl(self, today_start: datetime) -> list[TradePnlRow]:
         """
         Get P&L for all REAL closed trades today (excludes backtest trades).
 
@@ -406,7 +409,7 @@ class TradeRepository(BaseRepository):
             today_start: Start of today (timezone-aware datetime)
 
         Returns:
-            List of dicts with pnl_dollars
+            List of TradePnlRow with pnl_dollars
         """
         query = """
             SELECT pnl_dollars
@@ -415,11 +418,11 @@ class TradeRepository(BaseRepository):
             AND closed_at >= $1
             AND backtest_run_id IS NULL
         """
-        return await self.fetch(query, today_start)
+        return cast(list[TradePnlRow], await self.fetch(query, today_start))
 
     async def get_non_backtest_closed_trades_after(
         self, created_after: datetime, day_start: datetime, day_end: datetime
-    ) -> List[dict]:
+    ) -> List[TradeRow]:
         """
         Get non-backtest closed trades created after a timestamp within a day.
 
@@ -443,7 +446,7 @@ class TradeRepository(BaseRepository):
             AND t.backtest_run_id IS NULL
             ORDER BY t.opened_at ASC
         """
-        return await self.fetch(query, day_start, day_end, created_after)
+        return cast(List[TradeRow], await self.fetch(query, day_start, day_end, created_after))
 
     async def cancel_trade(self, trade_id: UUID) -> str:
         """
@@ -464,7 +467,7 @@ class TradeRepository(BaseRepository):
 
     async def update_trade_price_profit_target(
         self, trade_id: UUID, price_profit_target: Decimal
-    ) -> Optional[dict]:
+    ) -> Optional[TradeRow]:
         """
         Update a trade's price-based profit target in exit_settings JSONB.
 
@@ -473,7 +476,7 @@ class TradeRepository(BaseRepository):
             price_profit_target: New profit target price
 
         Returns:
-            Updated trade dict
+            Updated trade row
         """
         # Update the take_profit.static_price in exit_settings JSONB
         query = """
@@ -486,11 +489,12 @@ class TradeRepository(BaseRepository):
             WHERE id = $2
             RETURNING *
         """
-        return await self.fetchrow(query, price_profit_target, trade_id)
+        row = await self.fetchrow(query, price_profit_target, trade_id)
+        return cast(TradeRow, row) if row else None
 
     async def update_trade_price_stop_loss(
         self, trade_id: UUID, price_stop_loss: Decimal
-    ) -> Optional[dict]:
+    ) -> Optional[TradeRow]:
         """
         Update a trade's price-based stop loss in exit_settings JSONB.
 
@@ -499,7 +503,7 @@ class TradeRepository(BaseRepository):
             price_stop_loss: New stop loss price
 
         Returns:
-            Updated trade dict
+            Updated trade row
         """
         # Update the stop_loss.static_price in exit_settings JSONB
         query = """
@@ -513,7 +517,8 @@ class TradeRepository(BaseRepository):
             WHERE id = $2
             RETURNING *
         """
-        return await self.fetchrow(query, price_stop_loss, trade_id)
+        row = await self.fetchrow(query, price_stop_loss, trade_id)
+        return cast(TradeRow, row) if row else None
 
     # =========================================================================
     # Trade Monitoring Updates (moved from TradeManager)
@@ -525,7 +530,7 @@ class TradeRepository(BaseRepository):
         include_live: bool = True,
         account_name: Optional[str] = None,
         today_start: Optional[datetime] = None,
-    ) -> List[dict]:
+    ) -> List[TradeRow]:
         """
         Get open trades with optional ticker and account filter.
 
@@ -538,7 +543,7 @@ class TradeRepository(BaseRepository):
                         Used by dashboard to show only current day's trades.
 
         Returns:
-            List of open trade dicts with confidence info
+            List of open trade rows with confidence info
         """
         base_query = """
             SELECT
@@ -573,9 +578,9 @@ class TradeRepository(BaseRepository):
             params.append(today_start)
 
         base_query += " ORDER BY t.opened_at ASC"
-        return await self.fetch(base_query, *params)
+        return cast(List[TradeRow], await self.fetch(base_query, *params))
 
-    async def get_pending_trades_by_ticker(self, ticker: str) -> List[dict]:
+    async def get_pending_trades_by_ticker(self, ticker: str) -> List[TradeRow]:
         """
         Get pending limit orders for a specific ticker.
 
@@ -583,16 +588,16 @@ class TradeRepository(BaseRepository):
             ticker: Ticker symbol
 
         Returns:
-            List of pending trade dicts
+            List of pending trade rows
         """
         query = """
             SELECT * FROM trades
             WHERE status = 'pending' AND ticker = $1
             ORDER BY opened_at ASC
         """
-        return await self.fetch(query, ticker)
+        return cast(List[TradeRow], await self.fetch(query, ticker))
 
-    async def get_live_trades_by_ticker(self, ticker: str) -> List[dict]:
+    async def get_live_trades_by_ticker(self, ticker: str) -> List[TradeRow]:
         """
         Get live trades for a specific ticker.
 
@@ -600,14 +605,14 @@ class TradeRepository(BaseRepository):
             ticker: Ticker symbol
 
         Returns:
-            List of live trade dicts with order info
+            List of live trade rows with order info
         """
         query = """
             SELECT * FROM trades
             WHERE live = TRUE AND status = 'open' AND ticker = $1
             ORDER BY opened_at ASC
         """
-        return await self.fetch(query, ticker)
+        return cast(List[TradeRow], await self.fetch(query, ticker))
 
     async def get_closed_trades_count(self, since: datetime) -> int:
         """Get count of closed trades since a given time."""
@@ -722,14 +727,14 @@ class TradeRepository(BaseRepository):
         """
         await self.execute("DELETE FROM trades WHERE id = $1", trade_id)
 
-    async def get_all_open_trades(self) -> List[dict]:
+    async def get_all_open_trades(self) -> List[TradeRow]:
         """
         Get all open trades (for EOD closing).
 
         Returns:
-            List of open trade dicts
+            List of open trade rows
         """
-        return await self.fetch("SELECT * FROM trades WHERE status = 'open'")
+        return cast(List[TradeRow], await self.fetch("SELECT * FROM trades WHERE status = 'open'"))
 
     async def create_trade(self, trade_data: TradeCreateInput) -> TradeRow:
         """
@@ -904,7 +909,7 @@ class TradeRepository(BaseRepository):
             return None
         return cast(TradeRow, dict(updated))
 
-    async def get_trade_by_alert_id(self, alert_id: UUID) -> Optional[dict]:
+    async def get_trade_by_alert_id(self, alert_id: UUID) -> Optional[TradeRow]:
         """
         Get a trade by alert ID (via confidence record).
 
@@ -915,7 +920,7 @@ class TradeRepository(BaseRepository):
             alert_id: The alert UUID
 
         Returns:
-            Trade dict or None if not found
+            Trade row or None if not found
         """
         query = """
             SELECT t.*
@@ -924,7 +929,8 @@ class TradeRepository(BaseRepository):
             WHERE c.trade_alert_id = $1
             LIMIT 1
         """
-        return await self.fetchrow(query, alert_id)
+        row = await self.fetchrow(query, alert_id)
+        return cast(TradeRow, row) if row else None
 
     async def update_ema_reclaim_start(self, trade_id: UUID, timestamp: datetime) -> None:
         """
@@ -951,7 +957,7 @@ class TradeRepository(BaseRepository):
         """
         await self.execute("UPDATE trades SET ema_reclaim_start = NULL WHERE id = $1", trade_id)
 
-    async def get_pending_limit_orders(self) -> List[dict]:
+    async def get_pending_limit_orders(self) -> List[PendingOrderSummary]:
         """
         Get pending limit orders that should be cancelled at market close.
 
@@ -959,14 +965,17 @@ class TradeRepository(BaseRepository):
         NOT pending orders that require approval (those persist until approved/rejected).
 
         Returns:
-            List of pending trade dicts with id, direction, limit_price
+            List of PendingOrderSummary with id, direction, limit_price
         """
-        return await self.fetch(
-            """
+        return cast(
+            List[PendingOrderSummary],
+            await self.fetch(
+                """
             SELECT id, direction, limit_price FROM trades
             WHERE status = 'pending'
             AND (approval_required IS NULL OR approval_required = FALSE)
             """
+            ),
         )
 
     async def has_open_trades(self) -> bool:
