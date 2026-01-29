@@ -9,6 +9,8 @@ NOTE: This file uses the shared `client` fixture from conftest.py which:
 - Is automatically wrapped in an async context
 """
 
+from typing import Any, Optional
+
 import pytest
 
 
@@ -16,8 +18,8 @@ def make_profile_with_exits(
     name: str,
     min_qualified_trade_alert_score: int = 65,
     max_open_trades: int = 3,
-    exit_settings: dict = None,
-) -> dict:
+    exit_settings: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
     """Create valid profile data with exit_settings."""
     return {
         "name": name,

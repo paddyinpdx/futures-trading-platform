@@ -8,7 +8,7 @@ field handling and null-safe conversions.
 import json
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, Optional
+from typing import Any, Optional, cast
 from uuid import UUID
 
 from domain.types import TradeRow
@@ -213,7 +213,8 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
     """Transform profit target and stop loss fields.
 
     Extracts stop/target from exit_settings JSONB column.
-    Legacy columns (price_stop_loss, price_profit_target, etc.) have been removed.
+    Supports both standard format (stop_loss.static_price) and
+    scale-out format (scale_out.stop_loss_points + targets).
     """
     price_stop_loss = None
     price_profit_target = None
@@ -247,6 +248,36 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
             if breakeven and isinstance(breakeven, dict):
                 breakeven_mode = breakeven.get("mode", "price_pct")
                 price_breakeven = safe_float(breakeven.get("static_price"))
+
+            # If no static prices found, check for scale-out settings
+            # Scale-out stores relative points, so we compute from entry_price
+            if price_stop_loss is None or price_profit_target is None:
+                scale_out = exit_settings.get("scale_out")
+                if scale_out and isinstance(scale_out, dict) and scale_out.get("enabled"):
+                    entry_price = safe_float(trade.get("entry_price"))
+                    direction = trade.get("direction", "long")
+                    is_long = direction in ("long", "bullish")
+
+                    # Compute stop loss from scale_out.stop_loss_points
+                    if price_stop_loss is None:
+                        stop_points = safe_float(scale_out.get("stop_loss_points"))
+                        if stop_points and entry_price:
+                            if is_long:
+                                price_stop_loss = entry_price - stop_points
+                            else:
+                                price_stop_loss = entry_price + stop_points
+
+                    # Compute first target from scale_out.targets[0].points
+                    if price_profit_target is None:
+                        targets = scale_out.get("targets", [])
+                        if targets and isinstance(targets, list) and len(targets) > 0:
+                            first_target = cast(dict[str, Any], targets[0])
+                            first_target_points = safe_float(first_target.get("points"))
+                            if first_target_points and entry_price:
+                                if is_long:
+                                    price_profit_target = entry_price + first_target_points
+                                else:
+                                    price_profit_target = entry_price - first_target_points
 
     return {
         "profit_target": None,  # Legacy field removed
