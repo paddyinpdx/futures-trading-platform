@@ -84,7 +84,7 @@ See: plans/backtester-event-driven.md for the full design.
 """
 
 from datetime import date, datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytz
 
@@ -391,14 +391,15 @@ async def _run_single_day_impl(
     )
 
     # Convert to dicts and extract confidence from message if not stored
-    trade_alerts = []
+    trade_alerts: list[dict[str, Any]] = []
     for row in raw_trade_alerts:
-        trade_alert = dict(row)
+        trade_alert: dict[str, Any] = dict(row)
         # Use stored confidence if available, otherwise parse from message
-        if trade_alert.get("stored_confidence") is not None:
-            trade_alert["confidence"] = trade_alert["stored_confidence"]
+        stored_conf = row.get("stored_confidence")
+        if stored_conf is not None:
+            trade_alert["confidence"] = stored_conf
         else:
-            tv_message = trade_alert.get("tv_alert_message")
+            tv_message = row.get("tv_alert_message")
             parsed_conf = _extract_confidence_from_message(tv_message) if tv_message else None
             trade_alert["confidence"] = parsed_conf if parsed_conf else 50
         trade_alerts.append(trade_alert)
@@ -460,10 +461,11 @@ async def _run_single_day_impl(
     first_alert_ts = None
     if trade_alerts:
         # Find earliest alert timestamp
-        first_alert_ts = min(
-            tz.localize(a["timestamp"]) if a["timestamp"].tzinfo is None else a["timestamp"]
-            for a in trade_alerts
-        )
+        # Cast timestamps since trade_alerts is list[dict[str, Any]]
+        def _localize_ts(ts: datetime) -> datetime:
+            return tz.localize(ts) if ts.tzinfo is None else ts
+
+        first_alert_ts = min(_localize_ts(cast(datetime, a["timestamp"])) for a in trade_alerts)
         log_debug(f"First trade alert at {first_alert_ts}, skipping earlier price events")
 
     # Track open trade count in memory (updated via DB query after alert processing)
@@ -544,11 +546,15 @@ async def _run_single_day_impl(
         trade_alert = event_data
         trade_alert_id = trade_alert.get("id")
 
-        # Skip if already processed (shouldn't happen with interleaved timeline, but safety check)
-        if trade_alert_id and trade_alert_id in processed_alert_ids:
+        # Skip if no ID or already processed
+        if not trade_alert_id:
+            log_warning(f"Trade alert missing ID, skipping: {trade_alert}")
             continue
-        if trade_alert_id:
-            processed_alert_ids.add(trade_alert_id)
+        # Cast to UUID after None check
+        alert_uuid = cast(UUID, trade_alert_id)
+        if alert_uuid in processed_alert_ids:
+            continue
+        processed_alert_ids.add(alert_uuid)
 
         alert_time = ts_tz
 
@@ -562,7 +568,7 @@ async def _run_single_day_impl(
         # This is the same path as live trading, ensuring identical code paths
         alert_service = AlertService(db_pool)
         published = await alert_service.publish_historical_alert(
-            alert_id=trade_alert_id,
+            alert_id=alert_uuid,
             time_context=time_context,
             backtest_run_id=backtest_run_id or "",
         )
