@@ -16,7 +16,7 @@ TradeOpeningSubscriber:
 """
 
 from datetime import datetime, time
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 from uuid import UUID
 
 import pytz
@@ -45,9 +45,9 @@ class AlertQualifierSubscriber:
 
     def __init__(
         self,
-        get_db_pool: Callable,
-        get_profile_config_service: Callable,
-        get_error_service: Callable = None,
+        get_db_pool: Callable[..., Any],
+        get_profile_config_service: Callable[..., Any],
+        get_error_service: Optional[Callable[..., Any]] = None,
     ):
         """
         Initialize alert qualifier.
@@ -113,8 +113,10 @@ class AlertQualifierSubscriber:
 
         # Get settings via ProfileConfigService - single source of truth
         # Use typed ProfileSettings, not legacy dict format
-        settings: ProfileSettings = None
-        effective_backtest_run_id = None  # UUID of backtest run for qualification storage
+        settings: Optional[ProfileSettings] = None
+        effective_backtest_run_id: Optional[UUID] = (
+            None  # UUID of backtest run for qualification storage
+        )
 
         profile_config_service = self.get_profile_config_service()
         if not profile_config_service:
@@ -260,6 +262,7 @@ class AlertQualifierSubscriber:
                 }
 
             # Get context data - use time_context if provided (backtesting)
+            market_conditions: Optional[dict[str, Any]] = None
             if event.time_context:
                 levels = event.time_context.get_levels(ticker)
                 fvg_zones = event.time_context.get_active_zones(ticker)
@@ -272,7 +275,8 @@ class AlertQualifierSubscriber:
                 levels = await level_repo.get_levels_as_dict(ticker)
                 zones = await zone_repo.get_current_zones(ticker)
                 fvg_zones = [dict(z) for z in zones]
-                market_conditions = await conditions_repo.get_latest(ticker)
+                conditions_row = await conditions_repo.get_latest(ticker)
+                market_conditions = dict(conditions_row) if conditions_row else None
 
             # Create fresh qualifier with current settings (no caching)
             qualifier = self._create_qualifier(settings, profile_config_service.system_config)
@@ -333,7 +337,7 @@ class AlertQualifierSubscriber:
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             # Report error via centralized ErrorService (logs, persists, notifies)
-            error_service = self.get_error_service() if self.get_error_service else None
+            error_service = self.get_error_service() if self.get_error_service is not None else None
             if error_service:
                 from services.error_service import ErrorSeverity
 
@@ -364,9 +368,9 @@ class AlertQualifierSubscriber:
         self,
         event: TradeAlertStoredEvent,
         qualified_score: int,
-        tags: list,
-        result,
-        trade_alert_qualification_id: UUID = None,
+        tags: list[str],
+        result: Any,
+        trade_alert_qualification_id: Optional[UUID] = None,
     ) -> None:
         """Publish TradeAlertQualifiedEvent."""
         await get_event_bus().publish(
@@ -443,10 +447,10 @@ class TradeOpeningSubscriber:
 
     def __init__(
         self,
-        get_trading_engine: Callable,
-        get_profile_config_service: Callable,
-        get_db_pool: Callable,
-        get_error_service: Callable = None,
+        get_trading_engine: Callable[..., Any],
+        get_profile_config_service: Callable[..., Any],
+        get_db_pool: Callable[..., Any],
+        get_error_service: Optional[Callable[..., Any]] = None,
     ):
         """
         Initialize trade opening subscriber.
@@ -466,11 +470,11 @@ class TradeOpeningSubscriber:
         self,
         event: TradeAlertQualifiedEvent,
         skip_late_entry_check: bool = False,
-        time_context=None,
-        account_name: str = None,
-        backtest_run_id: str = None,
-        position_config: PositionSettings = None,
-    ) -> dict:
+        time_context: Any = None,
+        account_name: Optional[str] = None,
+        backtest_run_id: Optional[str] = None,
+        position_config: Optional[PositionSettings] = None,
+    ) -> dict[str, Any]:
         """
         Decide whether to open a trade from a qualified alert.
 
@@ -523,7 +527,7 @@ class TradeOpeningSubscriber:
             }
 
         # Use typed ProfileSettings, not legacy dict format
-        settings: ProfileSettings = None
+        settings: Optional[ProfileSettings] = None
 
         if effective_backtest_run_id:
             # Backtest mode: look up and validate config from backtest_runs table
@@ -588,8 +592,11 @@ class TradeOpeningSubscriber:
             """Helper to set skip reason in DB."""
             if alert_repo:
                 try:
+                    backtest_uuid = (
+                        UUID(effective_backtest_run_id) if effective_backtest_run_id else None
+                    )
                     await alert_repo.set_trade_skip_reason(
-                        alert_id, reason, backtest_run_id=effective_backtest_run_id
+                        alert_id, reason, backtest_run_id=backtest_uuid
                     )
                 except Exception as e:  # noqa: BLE001 - DB failure (non-critical)
                     log_warning(f"Failed to set skip reason: {e}")
@@ -804,7 +811,7 @@ class TradeOpeningSubscriber:
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             # Report error via centralized ErrorService (logs, persists, notifies)
-            error_service = self.get_error_service() if self.get_error_service else None
+            error_service = self.get_error_service() if self.get_error_service is not None else None
             if error_service:
                 from services.error_service import ErrorSeverity
 
@@ -829,10 +836,10 @@ class TradeOpeningSubscriber:
 
 def register_alert_subscribers(
     event_bus: EventBus,
-    get_db_pool: Callable,
-    get_profile_config_service: Callable,
-    get_trading_engine: Callable = None,
-    get_error_service: Callable = None,
+    get_db_pool: Callable[..., Any],
+    get_profile_config_service: Callable[..., Any],
+    get_trading_engine: Optional[Callable[..., Any]] = None,
+    get_error_service: Optional[Callable[..., Any]] = None,
 ) -> None:
     """
     Register alert-related subscribers.
@@ -853,7 +860,7 @@ def register_alert_subscribers(
     event_bus.subscribe("TradeAlertStoredEvent", qualifier.handle)
 
     # Trade opener - opens trades from qualified alerts
-    if get_trading_engine:
+    if get_trading_engine is not None:
         opener = TradeOpeningSubscriber(
             get_trading_engine=get_trading_engine,
             get_profile_config_service=get_profile_config_service,
