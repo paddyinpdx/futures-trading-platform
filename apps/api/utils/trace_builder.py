@@ -7,7 +7,7 @@ showing Check | Effect | Against | Reported At for each qualification step.
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Optional
+from typing import Any, Optional
 
 
 @dataclass
@@ -41,9 +41,9 @@ class QualificationTrace:
     direction: str
     original_confidence: int
     current_confidence: int = 0
-    steps: list = field(default_factory=list)
+    steps: list[dict[str, Any]] = field(default_factory=list)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.current_confidence = self.original_confidence
 
     def add_step(
@@ -53,7 +53,7 @@ class QualificationTrace:
         adjustment: int = 0,
         against: Optional[str] = None,
         reported_at: Optional[datetime] = None,
-    ):
+    ) -> None:
         """
         Add a qualification step.
 
@@ -81,7 +81,7 @@ class QualificationTrace:
         reason: str,
         against: Optional[str] = None,
         reported_at: Optional[datetime] = None,
-    ):
+    ) -> None:
         """
         Add a blocking step (trade rejected).
 
@@ -101,7 +101,7 @@ class QualificationTrace:
             }
         )
 
-    def build(self, action: str) -> dict:
+    def build(self, action: str) -> dict[str, Any]:
         """
         Build final trace.
 

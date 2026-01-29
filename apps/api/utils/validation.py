@@ -23,7 +23,11 @@ def parse_uuid(value: str, field_name: str = "id") -> UUID:
 
 
 def parse_decimal(
-    value: Any, field_name: str, required: bool = True, min_val: float = None, max_val: float = None
+    value: Any,
+    field_name: str,
+    required: bool = True,
+    min_val: Optional[float] = None,
+    max_val: Optional[float] = None,
 ) -> Optional[Decimal]:
     """
     Parse a value as Decimal with optional range validation.
@@ -46,7 +50,11 @@ def parse_decimal(
 
 
 def parse_float(
-    value: Any, field_name: str, required: bool = True, min_val: float = None, max_val: float = None
+    value: Any,
+    field_name: str,
+    required: bool = True,
+    min_val: Optional[float] = None,
+    max_val: Optional[float] = None,
 ) -> Optional[float]:
     """
     Parse a value as float with optional range validation.
@@ -69,7 +77,11 @@ def parse_float(
 
 
 def parse_int(
-    value: Any, field_name: str, required: bool = True, min_val: int = None, max_val: int = None
+    value: Any,
+    field_name: str,
+    required: bool = True,
+    min_val: Optional[int] = None,
+    max_val: Optional[int] = None,
 ) -> Optional[int]:
     """
     Parse a value as int with optional range validation.
@@ -91,7 +103,7 @@ def parse_int(
         raise HTTPException(status_code=400, detail=f"{field_name} must be an integer")
 
 
-def safe_float(value) -> Optional[float]:
+def safe_float(value: Any) -> Optional[float]:
     """Safely convert a value to float, returning None if not possible."""
     if value is None:
         return None
@@ -101,7 +113,7 @@ def safe_float(value) -> Optional[float]:
         return None
 
 
-def safe_int(value) -> Optional[int]:
+def safe_int(value: Any) -> Optional[int]:
     """Safely convert a value to int, returning None if not possible."""
     if value is None:
         return None

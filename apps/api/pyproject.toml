@@ -138,6 +138,13 @@ module = [
     "utils.transformers",
     "utils.stats",
     "utils.tts_formatters",
+    "utils.ticker",
+    "utils.pre_init",
+    "utils.validation",
+    "utils.logger",
+    "utils.instruments",
+    "utils.trace_builder",
+    "utils.exceptions",
 ]
 ignore_errors = false
 disallow_untyped_defs = true

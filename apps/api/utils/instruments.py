@@ -11,13 +11,41 @@ including market holiday detection using the pandas_market_calendars library.
 
 from datetime import date, datetime, time
 from functools import lru_cache
-from typing import Optional
+from typing import Optional, TypedDict
 
 import pandas_market_calendars as mcal
 import pytz
 
+
+class FuturesConfig(TypedDict):
+    """Type definition for futures instrument config."""
+
+    symbol: str
+    name: str
+    contract_multiplier: int
+    tick_size: float
+
+
+class StocksConfig(TypedDict):
+    """Type definition for stock/ETF instrument config."""
+
+    symbol: str
+    name: str
+    contract_multiplier: int
+
+
+class MarketStatusResult(TypedDict):
+    """Type definition for market status response."""
+
+    is_open: bool
+    is_trading_day: bool
+    market_open: Optional[str]
+    market_close: Optional[str]
+    reason: Optional[str]
+
+
 # Futures instrument configuration
-FUTURES_CONFIG = {
+FUTURES_CONFIG: dict[str, FuturesConfig] = {
     "MES1": {
         "symbol": "/MES",  # Schwab symbol
         "name": "Micro E-mini S&P 500",
@@ -33,7 +61,7 @@ FUTURES_CONFIG = {
 }
 
 # Stock/ETF instrument configuration
-STOCKS_CONFIG = {
+STOCKS_CONFIG: dict[str, StocksConfig] = {
     "SPX": {
         "symbol": "$SPX",
         "name": "S&P 500 Index",
@@ -246,7 +274,7 @@ EXCHANGE_MAP = {
 
 
 @lru_cache(maxsize=4)
-def _get_market_calendar(exchange: str):
+def _get_market_calendar(exchange: str) -> mcal.MarketCalendar:
     """Get a cached market calendar for an exchange."""
     return mcal.get_calendar(exchange)
 
@@ -397,7 +425,7 @@ def get_most_recent_trading_day(ticker: str, as_of: date | None = None) -> date:
     return as_of
 
 
-def get_market_status(ticker: str) -> dict:
+def get_market_status(ticker: str) -> MarketStatusResult:
     """
     Get comprehensive market status for display and trading decisions.
 

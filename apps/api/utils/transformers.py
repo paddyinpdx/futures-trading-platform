@@ -231,20 +231,20 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
             except json.JSONDecodeError:
                 exit_settings = None
 
-        if exit_settings:
+        if exit_settings and isinstance(exit_settings, dict):
             # Extract stop_loss.static_price
             stop_loss = exit_settings.get("stop_loss")
-            if stop_loss:
+            if stop_loss and isinstance(stop_loss, dict):
                 price_stop_loss = safe_float(stop_loss.get("static_price"))
 
             # Extract take_profit.static_price
             take_profit = exit_settings.get("take_profit")
-            if take_profit:
+            if take_profit and isinstance(take_profit, dict):
                 price_profit_target = safe_float(take_profit.get("static_price"))
 
             # Extract breakeven settings
             breakeven = exit_settings.get("breakeven")
-            if breakeven:
+            if breakeven and isinstance(breakeven, dict):
                 breakeven_mode = breakeven.get("mode", "price_pct")
                 price_breakeven = safe_float(breakeven.get("static_price"))
 

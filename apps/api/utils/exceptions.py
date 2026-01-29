@@ -32,7 +32,7 @@ class KeryxError(Exception):
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert exception to API response format."""
-        result = {
+        result: Dict[str, Any] = {
             "error": self.error_type,
             "code": self.code,
             "message": self.message,
@@ -138,7 +138,7 @@ class TradeError(KeryxError):
 class TradeNotFoundError(TradeError, NotFoundError):
     """Trade not found."""
 
-    def __init__(self, trade_id: str, **kwargs):
+    def __init__(self, trade_id: str, **kwargs: Any) -> None:
         super().__init__(
             message=f"Trade not found: {trade_id}",
             code="TRADE_NOT_FOUND",
@@ -150,7 +150,7 @@ class TradeNotFoundError(TradeError, NotFoundError):
 class TradeAlreadyClosedError(TradeError, ConflictError):
     """Trade already closed."""
 
-    def __init__(self, trade_id: str, **kwargs):
+    def __init__(self, trade_id: str, **kwargs: Any) -> None:
         super().__init__(
             message=f"Trade already closed: {trade_id}",
             code="TRADE_ALREADY_CLOSED",
@@ -162,8 +162,8 @@ class TradeAlreadyClosedError(TradeError, ConflictError):
 class InvalidTradeOperationError(TradeError, ValidationError):
     """Invalid trade operation."""
 
-    def __init__(self, message: str, operation: str = None, **kwargs):
-        details = {"operation": operation} if operation else {}
+    def __init__(self, message: str, operation: Optional[str] = None, **kwargs: Any) -> None:
+        details: Dict[str, Any] = {"operation": operation} if operation else {}
         super().__init__(message=message, code="INVALID_TRADE_OPERATION", details=details, **kwargs)
 
 
@@ -176,7 +176,7 @@ class AlertError(KeryxError):
 class AlertNotFoundError(AlertError, NotFoundError):
     """Alert not found."""
 
-    def __init__(self, alert_id: str, **kwargs):
+    def __init__(self, alert_id: str, **kwargs: Any) -> None:
         super().__init__(
             message=f"Alert not found: {alert_id}",
             code="ALERT_NOT_FOUND",
@@ -195,9 +195,13 @@ class QuoteNotAvailableError(QuoteError, ServiceUnavailableError):
     """Quote not available."""
 
     def __init__(
-        self, symbol: str = None, reason: str = None, requires_reauth: bool = False, **kwargs
-    ):
-        details = {}
+        self,
+        symbol: Optional[str] = None,
+        reason: Optional[str] = None,
+        requires_reauth: bool = False,
+        **kwargs: Any,
+    ) -> None:
+        details: Dict[str, Any] = {}
         if symbol:
             details["symbol"] = symbol
         if reason:
@@ -221,7 +225,7 @@ class SimulationError(KeryxError):
 class NoActiveSessionError(SimulationError, ConflictError):
     """No active simulation session."""
 
-    def __init__(self, **kwargs):
+    def __init__(self, **kwargs: Any) -> None:
         super().__init__(
             message="No replay session active",
             code="NO_ACTIVE_SESSION",
@@ -232,8 +236,8 @@ class NoActiveSessionError(SimulationError, ConflictError):
 class SessionAlreadyActiveError(SimulationError, ConflictError):
     """Simulation session already active."""
 
-    def __init__(self, session_id: str = None, **kwargs):
-        details = {"session_id": session_id} if session_id else {}
+    def __init__(self, session_id: Optional[str] = None, **kwargs: Any) -> None:
+        details: Dict[str, Any] = {"session_id": session_id} if session_id else {}
         super().__init__(
             message="A replay session is already active",
             code="SESSION_ALREADY_ACTIVE",

@@ -18,14 +18,14 @@ class KeryxFormatter(logging.Formatter):
         "ERROR": "❌",
     }
 
-    def format(self, record):
+    def format(self, record: logging.LogRecord) -> str:
         icon = getattr(record, "icon", self.LEVEL_ICONS.get(record.levelname, "ℹ️"))
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         level = record.levelname
         return f"{icon} [{timestamp}] [{level}] {record.getMessage()}"
 
 
-def _setup_logger():
+def _setup_logger() -> logging.Logger:
     """Configure centralized logging."""
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(KeryxFormatter())
@@ -50,26 +50,26 @@ def _setup_logger():
 _logger = _setup_logger()
 
 
-def set_level(level: str):
+def set_level(level: str) -> None:
     """Set log level at runtime. Options: DEBUG, INFO, WARNING, ERROR"""
     _logger.setLevel(getattr(logging, level.upper(), logging.INFO))
 
 
-def log_info(message: str, icon: str = "ℹ️"):
+def log_info(message: str, icon: str = "ℹ️") -> None:
     """Log info message with icon."""
     _logger.info(message, extra={"icon": icon})
 
 
-def log_debug(message: str, icon: str = "🐛"):
+def log_debug(message: str, icon: str = "🐛") -> None:
     """Log debug message with icon."""
     _logger.debug(message, extra={"icon": icon})
 
 
-def log_error(message: str, icon: str = "❌"):
+def log_error(message: str, icon: str = "❌") -> None:
     """Log error message with icon."""
     _logger.error(message, extra={"icon": icon})
 
 
-def log_warning(message: str, icon: str = "⚠️"):
+def log_warning(message: str, icon: str = "⚠️") -> None:
     """Log warning message with icon."""
     _logger.warning(message, extra={"icon": icon})
