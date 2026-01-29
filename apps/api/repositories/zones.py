@@ -5,8 +5,9 @@ Handles all database operations for FVG (Fair Value Gap) zones.
 """
 
 from datetime import date, datetime
-from typing import List, Optional, Union
+from typing import List, Optional, Union, cast
 
+from domain.types import ZoneAtTimeRow, ZoneSummaryRow
 from .base import BaseRepository
 
 
@@ -86,7 +87,7 @@ class ZoneRepository(BaseRepository):
 
     async def get_current_zones(
         self, ticker: str, start_date: Optional[date] = None, end_date: Optional[date] = None
-    ) -> List[dict]:
+    ) -> List[ZoneSummaryRow]:
         """
         Get zones for a given ticker that haven't been invalidated.
         Optionally filter by date range in PT timezone.
@@ -97,7 +98,7 @@ class ZoneRepository(BaseRepository):
             end_date: Optional end date filter (PT timezone)
 
         Returns:
-            List of zone dicts with zone_type, direction, top, bottom, created_at
+            List of ZoneSummaryRow with zone_type, direction, top, bottom, timestamp
         """
         ticker = self.normalize_ticker(ticker)
 
@@ -123,9 +124,9 @@ class ZoneRepository(BaseRepository):
             WHERE {where_clause}
             ORDER BY created_at DESC
         """
-        return await self.fetch(query, *params)
+        return cast(List[ZoneSummaryRow], await self.fetch(query, *params))
 
-    async def get_zones_containing_price(self, ticker: str, price: float) -> List[dict]:
+    async def get_zones_containing_price(self, ticker: str, price: float) -> List[ZoneSummaryRow]:
         """
         Get active zones that contain a given price (price is between top and bottom).
         Useful for signal qualification.
@@ -135,7 +136,7 @@ class ZoneRepository(BaseRepository):
             price: The price to check
 
         Returns:
-            List of zones containing the price
+            List of ZoneSummaryRow containing the price
         """
         ticker = self.normalize_ticker(ticker)
 
@@ -145,7 +146,8 @@ class ZoneRepository(BaseRepository):
                 name as direction,
                 top_price as top,
                 bottom_price as bottom,
-                created_at AS timestamp
+                created_at AS timestamp,
+                'zones' as source
             FROM zones
             WHERE ticker = $1
               AND invalidated_at IS NULL
@@ -153,7 +155,7 @@ class ZoneRepository(BaseRepository):
               AND top_price >= $2
             ORDER BY created_at DESC
         """
-        return await self.fetch(query, ticker, price)
+        return cast(List[ZoneSummaryRow], await self.fetch(query, ticker, price))
 
     async def invalidate_zone(self, zone_id: int) -> bool:
         """
@@ -211,7 +213,7 @@ class ZoneRepository(BaseRepository):
         )
         return result.startswith("UPDATE") and not result.endswith("0")
 
-    async def get_zones_at_time(self, ticker: str, as_of_time: datetime) -> list[dict]:
+    async def get_zones_at_time(self, ticker: str, as_of_time: datetime) -> list[ZoneAtTimeRow]:
         """
         Get active zones at a specific timestamp.
 
@@ -223,7 +225,7 @@ class ZoneRepository(BaseRepository):
             as_of_time: Get zones as of this time
 
         Returns:
-            List of zone dicts with name, top, bottom, created_at
+            List of ZoneAtTimeRow with name, top, bottom, created_at
         """
         ticker = self.normalize_ticker(ticker)
 
@@ -239,7 +241,7 @@ class ZoneRepository(BaseRepository):
             ticker,
             as_of_time,
         )
-        return [dict(row) for row in rows]
+        return [cast(ZoneAtTimeRow, row) for row in rows]
 
     async def count_active_zones(self, ticker: str, start_date: date, end_date: date) -> int:
         """

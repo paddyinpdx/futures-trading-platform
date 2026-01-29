@@ -327,6 +327,26 @@ class ZoneRow(TypedDict):
     name: Optional[str]
 
 
+class ZoneSummaryRow(TypedDict):
+    """Partial zone row for summary queries."""
+
+    zone_type: str
+    direction: str
+    top: Decimal
+    bottom: Decimal
+    timestamp: datetime
+    source: str
+
+
+class ZoneAtTimeRow(TypedDict):
+    """Partial zone row for time-based queries."""
+
+    name: str
+    top: Decimal
+    bottom: Decimal
+    created_at: datetime
+
+
 # =============================================================================
 # Gap TypedDicts
 # =============================================================================
