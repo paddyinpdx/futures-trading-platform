@@ -15,13 +15,13 @@ from utils.dependencies import (
     get_trading_engine_optional,
     get_tts,
 )
-from schemas.responses import HealthResponse, TunnelHealth
+from schemas.responses import HealthResponse
 from utils.logger import log_debug, log_warning
 
 router = APIRouter(prefix="/health", tags=["Health"])
 
 
-async def _check_tunnel_health() -> TunnelHealth:
+async def _check_tunnel_health():
     """Check if the Cloudflare tunnel is reachable."""
     tunnel_url = os.environ.get("TUNNEL_PUBLIC_URL")
 
@@ -63,7 +63,7 @@ async def health(
     engine=Depends(get_trading_engine_optional),
     tts=Depends(get_tts),
     internal: bool = Query(False, description="Internal call - skip tunnel check"),
-) -> HealthResponse:
+):
     """Get the current service status and health information."""
     result = {
         "status": "running",
