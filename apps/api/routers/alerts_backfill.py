@@ -55,15 +55,15 @@ SOURCE_TO_TYPE: dict[str, DataType] = {
 }
 
 
-class UploadPreview(BaseModel):  # type: ignore[misc]  # Pydantic JSON boundary
+class UploadPreview(BaseModel):
     """Preview of CSV data before ingestion"""
 
     filename: str
     data_type: str
     total_rows: int
     date_range: dict[str, str]  # {"start": "2024-01-01", "end": "2024-01-31"}
-    sample_rows: list[dict[str, Any]]  # type: ignore[misc]  # JSON
-    settings: Optional[dict[str, Any]] = None  # type: ignore[misc]  # JSON
+    sample_rows: list[dict[str, Any]]
+    settings: Optional[dict[str, Any]] = None
 
 
 class UploadResult(BaseModel):
@@ -145,7 +145,7 @@ def detect_data_type_from_filename(filename: str) -> Optional[DataType]:
     return None
 
 
-def parse_csv_rows(  # type: ignore[misc]  # CSV row dicts
+def parse_csv_rows(
     content: str, data_type: DataType
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[str, str], list[str]]:
     """
@@ -164,7 +164,7 @@ def parse_csv_rows(  # type: ignore[misc]  # CSV row dicts
         raise ValidationError("CSV file is empty", code="EMPTY_CSV")
 
     settings: dict[str, str] = {}
-    data_rows: dict[str, list[dict[str, Any]]] = {}  # type: ignore[misc]  # CSV data
+    data_rows: dict[str, list[dict[str, Any]]] = {}
     errors: list[str] = []
     start_idx = 0
 
@@ -209,9 +209,7 @@ def parse_csv_rows(  # type: ignore[misc]  # CSV row dicts
     return data_rows, settings, errors
 
 
-def parse_row_by_type(  # type: ignore[misc]  # CSV row dict
-    row: dict[str, Any], data_type: DataType
-) -> Optional[dict[str, Any]]:
+def parse_row_by_type(row: dict[str, Any], data_type: DataType) -> Optional[dict[str, Any]]:
     """
     Parse a single row based on data type.
 
@@ -634,7 +632,7 @@ async def delete_existing_by_source_and_ticker(
     return 0
 
 
-async def insert_rows_by_type(  # type: ignore[misc]  # Row dict
+async def insert_rows_by_type(
     repos: Repositories, row_type: str, rows: list[dict[str, Any]]
 ) -> tuple[int, int, int]:
     """
