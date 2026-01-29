@@ -789,7 +789,7 @@ class TradeService:
         exit_price: float,
         exit_reason: str,
         time_context: Optional[TimeContext] = None,
-    ) -> dict:
+    ) -> dict[str, Any]:
         """
         Close part of a trade (scale-out exit).
 
@@ -888,7 +888,7 @@ class TradeService:
 
     def check_scale_out_exits(
         self,
-        trade: dict,
+        trade: dict[str, Any],
         current_price: float,
         scale_out_settings: ScaleOutSettings,
     ) -> list[ScaleOutExitAction]:
@@ -1332,7 +1332,7 @@ class TradeService:
         include_live: bool = True,
         account_name: Optional[str] = None,
         today_start: Optional[datetime] = None,
-    ) -> List[dict]:
+    ) -> List[dict[str, Any]]:
         """
         Get all open trades, optionally filtered.
 
@@ -1364,7 +1364,7 @@ class TradeService:
             return None
         return Trade.from_dict(row)
 
-    async def get_alert_confidence(self, alert_id: str) -> Optional[dict]:
+    async def get_alert_confidence(self, alert_id: str) -> Optional[dict[str, Any]]:
         """
         Get existing confidence record for an alert.
 
@@ -1379,9 +1379,9 @@ class TradeService:
     async def get_closed_trades_for_run(
         self,
         run_id: UUID,
-        day_start: Optional["datetime | None"] = None,
-        day_end: Optional["datetime | None"] = None,
-    ) -> list[dict]:
+        day_start: Optional[datetime] = None,
+        day_end: Optional[datetime] = None,
+    ) -> list[dict[str, Any]]:
         """
         Get closed trades for a backtest run.
 
@@ -1406,7 +1406,7 @@ class TradeService:
         alert: TradeAlert,
         levels: Dict[str, float],
         current_price: float,
-        zones: Optional[List[dict]] = None,
+        zones: Optional[List[dict[str, Any]]] = None,
         market_conditions: Optional[dict[str, Any]] = None,
     ) -> TradeAlertQualificationResult:
         """
@@ -1485,12 +1485,12 @@ class TradeService:
         current_time_pt = self._now()
 
         for restriction in restrictions:
-            restriction_type = restriction.get("type")
-            operator = restriction.get("operator")
-            value = restriction.get("value")
+            restriction_type = restriction.type
+            operator = restriction.operator
+            value = restriction.value
 
             if restriction_type == "price":
-                ticker = restriction.get("ticker")
+                ticker = restriction.ticker
                 if not ticker:
                     log_warning("Price restriction missing ticker field - skipping")
                     continue
@@ -1551,7 +1551,7 @@ class TradeService:
         alert_id: Optional[UUID],  # None for manual trades
         alert: dict[str, Any],
         trade_alert_qualification_id: Optional[UUID] = None,
-        qualification_tags: Optional[list] = None,
+        qualification_tags: Optional[list[str]] = None,
         qualification_result: Optional[TradeAlertQualificationResult] = None,
         account_name: Optional[str] = None,
         ticker: Optional[str] = None,
@@ -1679,7 +1679,7 @@ class TradeService:
         # For LVLREV alerts, inject scale-out exit strategy from level_reversal_strategy
         alert_source = alert.get("source", "")
         if alert_source == "LVLREV":
-            lvlrev_scale_out = self._build_lvlrev_scale_out_settings(trade_quantity)
+            lvlrev_scale_out = await self._build_lvlrev_scale_out_settings(trade_quantity)
             if lvlrev_scale_out:
                 if exit_settings_resolved is None:
                     exit_settings_resolved = {}
@@ -1832,7 +1832,7 @@ class TradeService:
     # PRIVATE - Helpers
     # =========================================================================
 
-    def _build_lvlrev_scale_out_settings(self, trade_quantity: int) -> dict | None:
+    async def _build_lvlrev_scale_out_settings(self, trade_quantity: int) -> dict[str, Any] | None:
         """
         Build scale-out settings for LVLREV trades from profile's level_reversal_strategy.
 
@@ -1846,10 +1846,10 @@ class TradeService:
             Scale-out settings dict ready to be stored in exit_settings, or None
         """
         profile_config_service = get_profile_config_service()
-        if not profile_config_service or not profile_config_service._profile_settings:
+        if not profile_config_service:
             return None
 
-        settings = profile_config_service._profile_settings
+        settings = await profile_config_service.get_profile_settings()
         exit_strategy = settings.level_reversal_strategy.exit_strategy
 
         # Convert percentage targets to absolute quantities
@@ -1889,7 +1889,7 @@ class TradeService:
 
     async def _resolve_exit_settings(
         self, entry_price: float, direction: str, profile_name: Optional[str] = None
-    ) -> dict | None:
+    ) -> dict[str, Any] | None:
         """
         Get exit settings from profile and resolve relative conditions to static prices.
 
@@ -1944,8 +1944,8 @@ class TradeService:
         return resolved if resolved else None
 
     def _resolve_exit_settings_from_config(
-        self, exit_settings: ExitSettings | dict, entry_price: float, direction: str
-    ) -> dict | None:
+        self, exit_settings: ExitSettings | dict[str, Any], entry_price: float, direction: str
+    ) -> dict[str, Any] | None:
         """
         Resolve exit settings config to static prices.
 
@@ -2014,7 +2014,7 @@ class TradeService:
         entry_price: float,
         direction: str,
         is_stop: bool,
-    ) -> dict:
+    ) -> dict[str, Any]:
         """
         Resolve a single exit condition to static price if relative.
 
@@ -2063,7 +2063,7 @@ class TradeService:
         self,
         explicit_ticker: str | None,
         position_config: PositionSettings,
-        account,
+        account: Any,
         alert: dict[str, Any],
     ) -> str:
         """
@@ -2127,7 +2127,7 @@ class TradeService:
     # PUBLIC API - Positions Snapshot (merged from PositionsService)
     # =========================================================================
 
-    async def get_open_trades_filtered(self) -> list[dict]:
+    async def get_open_trades_filtered(self) -> list[dict[str, Any]]:
         """
         Get open trades with backtest run filtering applied.
 
@@ -2160,8 +2160,8 @@ class TradeService:
 
     async def get_positions_snapshot(
         self,
-        open_trades: Optional[list[dict]] = None,
-    ) -> dict:
+        open_trades: Optional[list[dict[str, Any]]] = None,
+    ) -> dict[str, Any]:
         """
         Get complete positions snapshot for dashboard.
 
@@ -2252,7 +2252,7 @@ class TradeService:
             log_error(f"Failed to get positions snapshot: {e}")
             raise
 
-    async def _build_ticker_prices(self, today_date: date) -> dict:
+    async def _build_ticker_prices(self, today_date: date) -> dict[str, Any]:
         """
         Build ticker_prices dict with current and previous close prices.
 
@@ -2282,7 +2282,7 @@ class TradeService:
 
         return ticker_prices
 
-    async def _calculate_open_positions(self, trades: list[dict]) -> list[dict]:
+    async def _calculate_open_positions(self, trades: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Calculate open positions with live P&L from current prices."""
         from utils.transformers import format_tags, safe_jsonb, transform_target_fields
 
