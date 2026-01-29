@@ -16,7 +16,7 @@ from domain.types import ErrorPayload
 class EventRepository:
     """Repository for persisting events to the events table."""
 
-    def __init__(self, db_pool: asyncpg.Pool):
+    def __init__(self, db_pool: "asyncpg.Pool[asyncpg.Record]") -> None:
         self.db_pool = db_pool
 
     async def insert(  # type: ignore[explicit-any]  # Flexible event payload

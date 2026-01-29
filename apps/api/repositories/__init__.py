@@ -12,9 +12,12 @@ Usage:
         return await repos.levels.get_current("SPX")
 """
 
+from typing import Optional
+
 from .alerts import AlertRepository
 from .backtest_runs import BacktestRunRepository
 from .base import BaseRepository as BaseRepository  # Re-exported
+from .base import DbConnection
 from .conditions import ConditionsRepository
 from .data import DataRepository
 from .events import EventRepository
@@ -27,13 +30,11 @@ from .trades import TradeRepository
 from .trading_profiles import TradingProfileRepository
 from .zones import ZoneRepository
 
-from typing import Optional
-
 
 class Repositories:
     """Container for all repositories. Created via dependency injection."""
 
-    def __init__(self, db):
+    def __init__(self, db: DbConnection) -> None:
         self.db = db
         self._levels: Optional[LevelRepository] = None
         self._zones: Optional[ZoneRepository] = None

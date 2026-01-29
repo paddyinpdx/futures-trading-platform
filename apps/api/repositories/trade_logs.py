@@ -12,7 +12,7 @@ import asyncpg
 class TradeLogRepository:
     """Repository for persisting trade lifecycle logs."""
 
-    def __init__(self, db_pool: asyncpg.Pool):
+    def __init__(self, db_pool: "asyncpg.Pool[asyncpg.Record]") -> None:
         self.db_pool = db_pool
 
     async def insert(

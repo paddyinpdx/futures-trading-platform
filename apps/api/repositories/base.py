@@ -5,15 +5,21 @@ Provides common functionality for all repositories.
 """
 
 from datetime import date
-from typing import Any, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, List, Optional, Tuple, Union
+
+if TYPE_CHECKING:
+    import asyncpg
 
 from utils.ticker import normalize_ticker as _normalize_ticker
+
+# Type alias for database connection (pool or single connection)
+DbConnection = Union["asyncpg.Pool[asyncpg.Record]", "asyncpg.Connection[asyncpg.Record]"]
 
 
 class BaseRepository:
     """Base class for all repositories."""
 
-    def __init__(self, db):
+    def __init__(self, db: DbConnection) -> None:
         """
         Initialize with a database connection pool.
 
@@ -22,23 +28,21 @@ class BaseRepository:
         """
         self.db = db
 
-    async def fetch(self, query: str, *args) -> List[dict]:
+    async def fetch(self, query: str, *args: Any) -> List[dict[str, Any]]:
         """Execute a query and return all rows as dicts."""
         rows = await self.db.fetch(query, *args)
         return [dict(row) for row in rows]
 
-    async def fetchrow(self, query: str, *args) -> Optional[dict]:
+    async def fetchrow(self, query: str, *args: Any) -> Optional[dict[str, Any]]:
         """Execute a query and return the first row as a dict."""
         row = await self.db.fetchrow(query, *args)
         return dict(row) if row else None
 
-    async def fetchval(  # type: ignore[explicit-any]  # DB returns any scalar type
-        self, query: str, *args
-    ) -> Any:
+    async def fetchval(self, query: str, *args: Any) -> Any:
         """Execute a query and return a single value (int, str, float, etc.)."""
         return await self.db.fetchval(query, *args)
 
-    async def execute(self, query: str, *args) -> str:
+    async def execute(self, query: str, *args: Any) -> str:
         """Execute a query without returning results."""
         result = await self.db.execute(query, *args)
         return str(result)
