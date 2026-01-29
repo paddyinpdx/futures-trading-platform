@@ -8,8 +8,10 @@ Used by both TradeStatsService and the backtester.
 from datetime import datetime
 from typing import Any
 
+from domain.types import TradeRow
 
-def compute_exit_breakdown(trades: list[dict[str, Any]]) -> dict[str, int]:
+
+def compute_exit_breakdown(trades: list[TradeRow]) -> dict[str, int]:
     """
     Compute exit type breakdown from a list of trades.
 
@@ -30,7 +32,7 @@ def compute_exit_breakdown(trades: list[dict[str, Any]]) -> dict[str, int]:
     return breakdown
 
 
-def compute_tag_analysis(trades: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+def compute_tag_analysis(trades: list[TradeRow]) -> dict[str, dict[str, Any]]:
     """
     Compute performance breakdown by trade tags.
 
@@ -59,7 +61,7 @@ def compute_tag_analysis(trades: list[dict[str, Any]]) -> dict[str, dict[str, An
     return tag_stats
 
 
-def compute_time_of_day_analysis(trades: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+def compute_time_of_day_analysis(trades: list[TradeRow]) -> dict[str, dict[str, Any]]:
     """
     Compute performance breakdown by hour of day.
 
@@ -107,7 +109,7 @@ def compute_time_of_day_analysis(trades: list[dict[str, Any]]) -> dict[str, dict
     return result
 
 
-def compute_full_trade_stats(trades: list[dict[str, Any]]) -> dict[str, Any]:
+def compute_full_trade_stats(trades: list[TradeRow]) -> dict[str, Any]:
     """
     Compute comprehensive statistics from a list of trades.
 
@@ -150,7 +152,7 @@ def compute_full_trade_stats(trades: list[dict[str, Any]]) -> dict[str, Any]:
     gross_losses = abs(sum(float(t.get("pnl_dollars") or 0) for t in losses))
 
     # Calculate points (direction-aware)
-    def calc_points(t: dict[str, Any]) -> float:
+    def calc_points(t: TradeRow) -> float:
         entry = float(t.get("entry_price") or 0)
         exit_price = float(t.get("exit_price") or 0)
         if not entry or not exit_price:

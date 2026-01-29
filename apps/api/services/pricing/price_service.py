@@ -20,10 +20,11 @@ Usage:
 """
 
 from datetime import date, datetime, tzinfo
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
 import pytz
 
+from domain.types import PriceTimestampRow
 from repositories.prices import PriceRepository
 
 if TYPE_CHECKING:
@@ -84,7 +85,7 @@ class PriceService:
         ticker: str,
         target_date: date,
         interval_ms: Optional[int] = None,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[PriceTimestampRow]:
         """
         Get all prices for a date (for backtesting).
 
@@ -266,7 +267,7 @@ class PriceService:
         ticker: str,
         target_date: date,
         tz: tzinfo,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[PriceTimestampRow]:
         """Load all historical prices for a date from database."""
         db_pool = self.get_db_pool() if self.get_db_pool is not None else None
         if not db_pool:
@@ -284,9 +285,11 @@ class PriceService:
         ticker: str,
         target_date: date,
         interval_ms: int,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[PriceTimestampRow]:
         """Fetch all historical prices for a date from ThetaData."""
         try:
+            from typing import cast
+
             from brokers.thetadata.client import get_theta_client
 
             theta_client = get_theta_client()
@@ -295,11 +298,13 @@ class PriceService:
                 return []
 
             log_info(f"Fetching historical prices for {ticker} on {target_date} from ThetaData...")
-            return await theta_client.get_historical_index_prices(
+            # Cast from external API - ThetaData returns {timestamp, price} dicts
+            result = await theta_client.get_historical_index_prices(
                 ticker=ticker,
                 target_date=target_date,
                 interval_ms=interval_ms,
             )
+            return cast(list[PriceTimestampRow], result)
         except Exception as e:  # noqa: BLE001 - ThetaData API failure
             log_error(f"ThetaData historical price fetch failed: {e}")
             return []
@@ -307,7 +312,7 @@ class PriceService:
     async def _store_historical_prices(
         self,
         ticker: str,
-        prices: List[Dict[str, Any]],
+        prices: list[PriceTimestampRow],
     ) -> None:
         """Store fetched historical prices to database for future use."""
         db_pool = self.get_db_pool() if self.get_db_pool is not None else None
