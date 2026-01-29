@@ -275,6 +275,63 @@ class ZoneRow(TypedDict):
 
 
 # =============================================================================
+# Gap TypedDicts
+# =============================================================================
+
+
+class GapRow(TypedDict, total=False):
+    """Raw database row from gaps table."""
+
+    id: UUID
+    ticker: str
+    distance: Decimal
+    direction: str  # "up" or "down"
+    fill_price: Decimal
+    created_at: datetime
+    filled_at: Optional[datetime]
+    tv_alert_message: Optional[str]
+
+
+# =============================================================================
+# Condition TypedDicts
+# =============================================================================
+
+
+class ConditionRow(TypedDict, total=False):
+    """Raw database row from conditions table."""
+
+    id: UUID
+    ticker: str
+    created_at: datetime
+    opinion_score: Decimal
+    overextension: Optional[Decimal]
+    momentum_state: Optional[str]  # "BullAccel", "BullDecel", "BearAccel", "BearDecel"
+    volatility_percentile: Optional[int]
+    price_deviation: Optional[Decimal]
+    volume_surge: bool
+    price_structure: Optional[str]
+    time_multiplier: Optional[Decimal]
+    session_progress: Optional[int]
+    source: Optional[str]
+    tv_alert_message: Optional[str]
+
+
+# =============================================================================
+# Trade Log TypedDicts
+# =============================================================================
+
+
+class TradeLogRow(TypedDict, total=False):
+    """Raw database row from trade_logs table."""
+
+    id: UUID
+    trade_id: UUID
+    log: str
+    context_time_at: datetime
+    created_at: Optional[datetime]
+
+
+# =============================================================================
 # Price TypedDicts
 # =============================================================================
 
