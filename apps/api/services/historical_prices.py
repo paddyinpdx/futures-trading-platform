@@ -10,10 +10,14 @@ No implicit ticker mapping - caller specifies exactly what ticker it wants.
 
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
+from typing import TYPE_CHECKING, Optional
 
 import pytz
 
 from repositories.prices import PriceRepository
+
+if TYPE_CHECKING:
+    import asyncpg
 from utils.logger import log_debug, log_info, log_warning
 
 # Price granularity: one price point expected every N seconds
@@ -47,7 +51,7 @@ class PriceDataResult:
     actual_count: int = 0
     gap_count: int = 0
     gaps: list[PriceGap] = field(default_factory=list)
-    source_breakdown: dict = field(default_factory=dict)  # {"DB": N, "THETADATA": M}
+    source_breakdown: dict[str, int] = field(default_factory=dict)  # {"DB": N, "THETADATA": M}
 
     @property
     def coverage_pct(self) -> float:
@@ -185,7 +189,7 @@ def _identify_gaps(
 
 
 async def _fetch_from_db(
-    db_pool,
+    db_pool: "asyncpg.Pool[asyncpg.Record]",
     ticker: str,
     target_date: date,
 ) -> list[tuple[datetime, float, str]]:
@@ -233,7 +237,7 @@ async def _fetch_from_thetadata(
 
 
 async def _persist_prices(
-    db_pool,
+    db_pool: "asyncpg.Pool[asyncpg.Record]",
     ticker: str,
     prices: list[tuple[datetime, float]],
     source: str,
@@ -259,10 +263,10 @@ async def _persist_prices(
 
 
 async def get_historical_prices(
-    db_pool,
+    db_pool: "asyncpg.Pool[asyncpg.Record]",
     ticker: str,
     target_date: date,
-    start_time: time | None = None,
+    start_time: Optional[time] = None,
 ) -> PriceDataResult:
     """
     Fetch historical prices for a ticker on a specific date.
@@ -370,7 +374,7 @@ async def get_historical_prices(
 
 
 async def check_price_availability(
-    db_pool,
+    db_pool: "asyncpg.Pool[asyncpg.Record]",
     ticker: str,
     target_date: date,
 ) -> PriceDataResult:

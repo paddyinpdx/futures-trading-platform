@@ -13,7 +13,6 @@ RUN pip install --no-cache-dir -r requirements.txt
 # 2. Copy application code
 COPY main.py .
 COPY brokers/ ./brokers/
-COPY core/ ./core/
 COPY domain/ ./domain/
 COPY handlers/ ./handlers/
 COPY repositories/ ./repositories/

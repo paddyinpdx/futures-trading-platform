@@ -22,11 +22,14 @@ Usage:
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 from uuid import UUID
 
 import asyncpg
 import pytz
+
+if TYPE_CHECKING:
+    from context.time import TimeContext
 
 from events import TradeAlertStoredEvent, get_event_bus
 from repositories import Repositories
@@ -86,7 +89,7 @@ class AlertService:
         self,
         alert: TradeAlertInput,
         publish_event: bool = True,
-        time_context=None,
+        time_context: Optional["TimeContext"] = None,
     ) -> tuple[UUID, bool]:
         """
         Store a trade alert and optionally publish TradeAlertStoredEvent.
@@ -146,7 +149,7 @@ class AlertService:
     async def publish_historical_alert(
         self,
         alert_id: UUID,
-        time_context,
+        time_context: "TimeContext",
         backtest_run_id: str,
     ) -> bool:
         """

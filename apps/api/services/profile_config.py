@@ -30,6 +30,7 @@ from schemas.trading_profiles import (
     PositionSettings,
     ProfileSettings,
     QualificationSettings,
+    RestrictionCriterion,
 )
 from utils.logger import log_info, log_warning
 
@@ -217,7 +218,7 @@ class ProfileConfigService:
         settings = await self.get_profile_settings()
         return settings.management.exit_settings
 
-    async def get_restrictions(self) -> list:
+    async def get_restrictions(self) -> list[RestrictionCriterion]:
         """
         Get the auto-trade restrictions from active profile.
 
@@ -247,7 +248,7 @@ def get_profile_config_service() -> Optional[ProfileConfigService]:
     return _profile_config_service
 
 
-def set_profile_config_service(service: ProfileConfigService):
+def set_profile_config_service(service: ProfileConfigService) -> None:
     """Set the global ProfileConfigService instance."""
     global _profile_config_service
     _profile_config_service = service

@@ -7,7 +7,7 @@ Handles storage, broadcasting, and triggering trade monitoring.
 
 import asyncio
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any, Optional
 
 import pytz
 
@@ -18,16 +18,20 @@ from utils.logger import log_debug, log_error, log_info
 from services.tts_service import process_and_broadcast_alert, select_icons, select_voice
 from utils.tts_formatters import format_trade_close_for_tts, format_trade_open_for_tts
 
+if TYPE_CHECKING:
+    import asyncpg
+    from services.error_service import ErrorService
+
 
 async def process_price_update(
     ticker: str,
     price: float,
     source: str,
-    db_pool,
-    trading_engine=None,
-    kokoro_tts=None,
-    error_service=None,
-) -> dict:
+    db_pool: Optional["asyncpg.Pool[asyncpg.Record]"],
+    trading_engine: Optional[Any] = None,  # TradingEngine - circular import
+    kokoro_tts: Optional[Any] = None,  # KokoroTTS - external lib
+    error_service: Optional["ErrorService"] = None,
+) -> dict[str, Any]:  # Processing result
     """
     Process a price update from any source.
 

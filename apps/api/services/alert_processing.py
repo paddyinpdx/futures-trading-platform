@@ -58,9 +58,9 @@ class TradeAlertProcessingResult:
     trade_alert_qualification_id: Optional[UUID] = None
     reason: Optional[str] = None
     qualified_score: Optional[int] = None
-    qualification_tags: list = field(default_factory=list)
+    qualification_tags: list[str] = field(default_factory=list)
     qualification_result: Optional[TradeAlertQualificationResult] = None
-    alert: Optional[dict] = None  # Original alert data (for confirmation flow)
+    alert: Optional[dict[str, Any]] = None  # Original alert data (for confirmation flow)
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary for API response."""
@@ -525,7 +525,12 @@ class TradeAlertProcessingService:
             icons,
         )
 
-    async def store_confidence(self, alert_id: UUID, raw_score: int, qualification_result) -> UUID:
+    async def store_confidence(
+        self,
+        alert_id: UUID,
+        raw_score: int,
+        qualification_result: TradeAlertQualificationResult,
+    ) -> UUID:
         """Store confidence qualification result."""
         return await self.alert_repo.store_confidence(alert_id, raw_score, qualification_result)
 
@@ -537,9 +542,9 @@ class TradeAlertProcessingService:
         source: Optional[str] = None,
         display_name: Optional[str] = None,
         tv_alert_message: Optional[str] = None,
-    ):
+    ) -> None:
         """Store a key level."""
-        return await self.alert_repo.store_level(
+        await self.alert_repo.store_level(
             ticker, name, price, source, display_name, tv_alert_message
         )
 
@@ -551,13 +556,11 @@ class TradeAlertProcessingService:
         bottom: float,
         source: Optional[str] = None,
         tv_alert_message: Optional[str] = None,
-    ):
+    ) -> None:
         """Store a zone (FVG, etc.)."""
-        return await self.alert_repo.store_zone(
-            ticker, zone_type, top, bottom, source, tv_alert_message
-        )
+        await self.alert_repo.store_zone(ticker, zone_type, top, bottom, source, tv_alert_message)
 
-    async def check_zone_fills(self, ticker: str, price: float):
+    async def check_zone_fills(self, ticker: str, price: float) -> list[dict[str, Any]]:
         """Check and mark zone fills."""
         return await self.alert_repo.check_zone_fills(ticker, price)
 
@@ -568,12 +571,10 @@ class TradeAlertProcessingService:
         direction: str,
         fill_price: float,
         tv_alert_message: Optional[str] = None,
-    ):
+    ) -> None:
         """Store a gap."""
-        return await self.alert_repo.store_gap(
-            ticker, distance, direction, fill_price, tv_alert_message
-        )
+        await self.alert_repo.store_gap(ticker, distance, direction, fill_price, tv_alert_message)
 
-    async def check_gap_fill(self, ticker: str, price: float):
+    async def check_gap_fill(self, ticker: str, price: float) -> list[dict[str, Any]]:
         """Check and mark gap fills."""
         return await self.alert_repo.check_gap_fill(ticker, price)

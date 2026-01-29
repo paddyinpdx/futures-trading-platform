@@ -18,7 +18,7 @@ import json
 from dataclasses import dataclass, field
 from datetime import datetime, time
 from decimal import Decimal
-from typing import TYPE_CHECKING, List, Optional
+from typing import TYPE_CHECKING, Any, List, Optional
 from uuid import UUID
 
 import pytz
@@ -61,7 +61,7 @@ class TradeExitDecision:
     """Decision to exit a trade."""
 
     trade_id: UUID
-    trade: dict
+    trade: dict[str, Any]  # Trade row from DB
     reason: str
     exit_underlying: Decimal
 
@@ -73,8 +73,8 @@ class TradeMonitoringResult:
     exits: List[TradeExitDecision] = field(default_factory=list)
     breakeven_triggers: List[UUID] = field(default_factory=list)
     trailing_activations: List[UUID] = field(default_factory=list)
-    peak_pnl_updates: List[tuple] = field(default_factory=list)
-    max_drawdown_updates: List[tuple] = field(default_factory=list)
+    peak_pnl_updates: List[tuple[UUID, Decimal]] = field(default_factory=list)
+    max_drawdown_updates: List[tuple[UUID, Decimal]] = field(default_factory=list)
 
 
 class TradeMonitoringService:

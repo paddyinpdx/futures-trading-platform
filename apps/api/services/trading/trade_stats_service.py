@@ -7,8 +7,8 @@ Uses pure functions from utils.stats for computation.
 
 from __future__ import annotations
 
-from datetime import date, datetime
-from typing import TYPE_CHECKING
+from datetime import date, datetime, tzinfo
+from typing import TYPE_CHECKING, Any
 
 from utils.stats import compute_full_trade_stats
 
@@ -19,10 +19,10 @@ if TYPE_CHECKING:
 class TradeStatsService:
     """Service for computing trade statistics with database access."""
 
-    def __init__(self, repos: "Repositories"):
+    def __init__(self, repos: "Repositories") -> None:
         self.repos = repos
 
-    async def get_stats_for_date(self, target_date: date, tz) -> dict:
+    async def get_stats_for_date(self, target_date: date, tz: tzinfo) -> dict[str, Any]:
         """
         Get comprehensive trade statistics for a date.
 

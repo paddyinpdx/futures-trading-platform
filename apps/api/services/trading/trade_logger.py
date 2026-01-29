@@ -7,7 +7,7 @@ All logs include the context time (which may be historical for backtests).
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Optional
+from typing import Any, Optional
 from uuid import UUID
 
 import pytz
@@ -72,8 +72,8 @@ class TradeLogger:
         qualified_score: int,
         tags: list[str],
         context_time: Optional[datetime] = None,
-        nearest_support: Optional[dict] = None,
-        nearest_resistance: Optional[dict] = None,
+        nearest_support: Optional[dict[str, Any]] = None,
+        nearest_resistance: Optional[dict[str, Any]] = None,
     ) -> Optional[UUID]:
         """
         Log the trade alert qualification summary as the first trade log entry.
@@ -359,6 +359,6 @@ class TradeLogger:
             context_time,
         )
 
-    async def get_logs(self, trade_id: UUID) -> list[dict]:
+    async def get_logs(self, trade_id: UUID) -> list[dict[str, Any]]:
         """Get all logs for a trade."""
         return await self.repos.trade_logs.get_by_trade_id(trade_id)

@@ -28,7 +28,7 @@ from __future__ import annotations
 import traceback
 from datetime import datetime
 from enum import Enum
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 import pytz
 
@@ -102,7 +102,7 @@ class ErrorService:
         severity: ErrorSeverity = ErrorSeverity.ERROR,
         notify_user: bool = True,
         error_code: Optional[str] = None,
-        details: Optional[dict] = None,
+        details: Optional[dict[str, Any]] = None,
     ) -> None:
         """
         Report an error: log, persist, and optionally notify.
@@ -169,7 +169,7 @@ class ErrorService:
         exception: Exception,
         context: str,
         error_code: Optional[str] = None,
-        details: Optional[dict] = None,
+        details: Optional[dict[str, Any]] = None,
     ) -> None:
         """
         Convenience method for reporting critical errors.
@@ -191,7 +191,7 @@ class ErrorService:
         context: str,
         notify_user: bool = False,
         error_code: Optional[str] = None,
-        details: Optional[dict] = None,
+        details: Optional[dict[str, Any]] = None,
     ) -> None:
         """
         Convenience method for reporting warnings.

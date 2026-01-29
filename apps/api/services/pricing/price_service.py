@@ -19,12 +19,15 @@ Usage:
     prices = await price_service.get_historical_prices("SPX", date(2025, 1, 15))
 """
 
-from datetime import date, datetime
-from typing import Any, Callable, Dict, List, Optional
+from datetime import date, datetime, tzinfo
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 import pytz
 
 from repositories.prices import PriceRepository
+
+if TYPE_CHECKING:
+    import asyncpg
 from utils.logger import log_debug, log_error, log_info, log_warning
 
 # Single source of truth for price polling interval (5 seconds)
@@ -41,8 +44,8 @@ class PriceService:
 
     def __init__(
         self,
-        get_db_pool: Optional[Callable] = None,
-        get_schwab_client: Optional[Callable] = None,
+        get_db_pool: Optional[Callable[[], "asyncpg.Pool[asyncpg.Record]"]] = None,
+        get_schwab_client: Optional[Callable[[], Any]] = None,  # External Schwab lib
     ):
         """
         Initialize price service.
@@ -262,7 +265,7 @@ class PriceService:
         self,
         ticker: str,
         target_date: date,
-        tz,
+        tz: tzinfo,
     ) -> List[Dict[str, Any]]:
         """Load all historical prices for a date from database."""
         db_pool = self.get_db_pool() if self.get_db_pool is not None else None
@@ -330,8 +333,8 @@ def get_price_service() -> Optional[PriceService]:
 
 
 def init_price_service(
-    get_db_pool: Callable,
-    get_schwab_client: Optional[Callable] = None,
+    get_db_pool: Callable[[], "asyncpg.Pool[asyncpg.Record]"],
+    get_schwab_client: Optional[Callable[[], Any]] = None,  # External Schwab lib
 ) -> PriceService:
     """
     Initialize global PriceService instance.
