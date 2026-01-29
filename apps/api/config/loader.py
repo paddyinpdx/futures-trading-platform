@@ -11,10 +11,10 @@ This eliminates the need to restart the API to change runtime settings.
 """
 
 import os
-from typing import Optional
+from typing import Optional, cast
 
 import asyncpg
-import yaml
+import yaml  # type: ignore[import-untyped]
 
 from constants import MARKET_CLOSE, MARKET_OPEN, TIMEZONE
 from domain.types import JsonValue
@@ -33,8 +33,7 @@ def _load_yaml_config() -> dict[str, JsonValue]:
             with open(path) as f:
                 config: dict[str, JsonValue] = yaml.safe_load(f)
                 log_debug(f"Loaded YAML config from {path}")
-                result: dict[str, JsonValue] = config.get("trading", {})
-                return result
+                return cast(dict[str, JsonValue], config.get("trading", {}))
     return {}
 
 

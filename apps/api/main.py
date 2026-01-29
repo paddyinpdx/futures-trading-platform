@@ -1,18 +1,18 @@
 import asyncio
 import os
 import traceback
-from typing import Optional
+from typing import Any, Optional, cast
 
 import asyncpg
 import onnxruntime as rt
 import uvicorn
-import yaml
+import yaml  # type: ignore[import-untyped]
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from kokoro_onnx import Kokoro
-from websockets import WebSocketServerProtocol
-from websockets.server import serve as ws_serve
+from websockets import WebSocketServerProtocol  # type: ignore[attr-defined]
+from websockets.server import serve as ws_serve  # type: ignore[attr-defined]
 
 from brokers.schwab.auth import router as schwab_router
 from brokers.schwab.client import SchwabClient
@@ -62,7 +62,7 @@ SAMPLE_RATE = 24000
 config = load_config()
 
 
-def load_voice_config() -> dict:
+def load_voice_config() -> dict[str, Any]:
     """Load voice configuration from YAML file."""
     config_paths = [
         "/config/voice.yml",
@@ -73,7 +73,7 @@ def load_voice_config() -> dict:
             with open(path) as f:
                 voice_config = yaml.safe_load(f)
                 log_info(f"Loaded voice config from {path}")
-                return voice_config
+                return cast(dict[str, Any], voice_config or {})
     log_info("No voice config file found", "⚠️")
     return {}
 
@@ -320,7 +320,7 @@ async def global_exception_handler(request: Request, exc: Exception):
     )
 
 
-kokoro_tts: Kokoro = None
+kokoro_tts: Optional[Kokoro] = None
 
 
 # --- WebSocket Handling ---
@@ -369,7 +369,7 @@ app.include_router(alerts_backfill_router)
 app.include_router(trading_profiles_router)
 app.include_router(errors_router)
 
-schwab_client: SchwabClient = None
+schwab_client: Optional[SchwabClient] = None
 schwab_clients: dict = {}  # Dictionary of account_name -> SchwabClient
 
 

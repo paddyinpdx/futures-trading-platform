@@ -10,7 +10,7 @@ import os
 import re
 from typing import TYPE_CHECKING, Dict, List, Optional, Union, cast
 
-import yaml
+import yaml  # type: ignore[import-untyped]
 
 from domain.types import JsonValue
 from utils.logger import log_info, log_warning
@@ -131,11 +131,11 @@ class TradingConfig:
 
     def _init_from_dict(self, config_dict: dict[str, JsonValue]) -> None:
         """Initialize from legacy dict (backward compatibility)."""
-        self.ticker_config = config_dict.get("ticker_config", {})
-        self.allowed_tickers = config_dict.get("allowed_tickers", ["SPX"])
+        self.ticker_config = cast(dict[str, JsonValue], config_dict.get("ticker_config", {}))
+        self.allowed_tickers = cast(List[str], config_dict.get("allowed_tickers", ["SPX"]))
 
         # Parse accounts section - accounts MUST be explicitly configured
-        accounts_list = config_dict.get("accounts", [])
+        accounts_list = cast(List[dict[str, JsonValue]], config_dict.get("accounts", []))
         if not accounts_list:
             raise ValueError(
                 "No accounts configured in system.yml. "
@@ -152,11 +152,11 @@ class TradingConfig:
 
         for acc in accounts_list:
             account = AccountConfig(
-                name=acc["name"],
-                account_type=acc.get("type", "demo"),
-                account_hash=self._resolve_env(acc.get("account_hash")),
-                default_ticker=acc.get("default_ticker", "SPX"),
-                enabled=acc.get("enabled", True),
+                name=cast(str, acc["name"]),
+                account_type=cast(str, acc.get("type", "demo")),
+                account_hash=self._resolve_env(cast(Optional[str], acc.get("account_hash"))),
+                default_ticker=cast(str, acc.get("default_ticker", "SPX")),
+                enabled=cast(bool, acc.get("enabled", True)),
             )
             self.accounts[account.name] = account
             log_info(f"Loaded account: {account}")
@@ -187,8 +187,8 @@ class TradingConfig:
         Returns:
             Schwab API symbol ($SPX, SPY, etc.)
         """
-        symbol: str = self.ticker_config.get(ticker, {}).get("symbol", ticker)
-        return symbol
+        ticker_cfg = cast(dict[str, JsonValue], self.ticker_config.get(ticker, {}))
+        return cast(str, ticker_cfg.get("symbol", ticker))
 
     def get_ticker_strike_width(self, ticker: str) -> int:
         """
@@ -200,8 +200,8 @@ class TradingConfig:
         Returns:
             Strike width in points (5 for SPX, 1 for SPY)
         """
-        width: int = self.ticker_config.get(ticker, {}).get("strike_width", 5)
-        return width
+        ticker_cfg = cast(dict[str, JsonValue], self.ticker_config.get(ticker, {}))
+        return cast(int, ticker_cfg.get("strike_width", 5))
 
     def get_ticker_option_prefix(self, ticker: str) -> str:
         """
@@ -213,8 +213,8 @@ class TradingConfig:
         Returns:
             Option prefix (SPXW, SPY, etc.)
         """
-        prefix: str = self.ticker_config.get(ticker, {}).get("option_prefix", ticker)
-        return prefix
+        ticker_cfg = cast(dict[str, JsonValue], self.ticker_config.get(ticker, {}))
+        return cast(str, ticker_cfg.get("option_prefix", ticker))
 
     @staticmethod
     def _resolve_env(value: Optional[str]) -> Optional[str]:
