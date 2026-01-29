@@ -153,7 +153,9 @@ def is_level_alert(message: str) -> bool:
     return True
 
 
-def parse_level_alert(message: str, level_names: Optional[dict[str, Any]] = None) -> Optional[dict]:
+def parse_level_alert(
+    message: str, level_names: Optional[dict[str, Any]] = None
+) -> Optional[dict[str, Any]]:
     """
     Parse pipe-delimited level alert.
 
@@ -323,7 +325,7 @@ def _parse_level_alert(
     return result
 
 
-def _parse_fvg_alert(ticker: str, parts: list, message: str = "") -> Optional[dict]:
+def _parse_fvg_alert(ticker: str, parts: list[str], message: str = "") -> Optional[dict[str, Any]]:
     """
     Parse FVG (Fair Value Gap) alert.
 
@@ -351,7 +353,7 @@ def _parse_fvg_alert(ticker: str, parts: list, message: str = "") -> Optional[di
     }
 
 
-def _parse_fvg_active_alert(ticker: str, parts: list) -> Optional[dict]:
+def _parse_fvg_active_alert(ticker: str, parts: list[str]) -> Optional[dict[str, Any]]:
     """
     Parse FVGACTIVE (all currently active/unfilled FVG zones).
 
@@ -389,7 +391,9 @@ def _parse_fvg_active_alert(ticker: str, parts: list) -> Optional[dict]:
     return {"type": "zones", "ticker": ticker, "zones": zones, "source": "FVG"}
 
 
-def _parse_fvg_fill_alert(ticker: str, parts: list, message: str = "") -> Optional[dict]:
+def _parse_fvg_fill_alert(
+    ticker: str, parts: list[str], message: str = ""
+) -> Optional[dict[str, Any]]:
     """
     Parse FVGFILL (notification that an FVG zone was filled/mitigated).
 
@@ -420,7 +424,7 @@ def _parse_fvg_fill_alert(ticker: str, parts: list, message: str = "") -> Option
         return None
 
 
-def _parse_ma_alert(ticker: str, parts: list, message: str = "") -> Optional[dict]:
+def _parse_ma_alert(ticker: str, parts: list[str], message: str = "") -> Optional[dict[str, Any]]:
     """
     Parse MA (Moving Average) alert.
 
@@ -470,7 +474,7 @@ def _parse_ma_alert(ticker: str, parts: list, message: str = "") -> Optional[dic
     }
 
 
-def _parse_rvw_alert(ticker: str, parts: list, message: str = "") -> Optional[dict]:
+def _parse_rvw_alert(ticker: str, parts: list[str], message: str = "") -> Optional[dict[str, Any]]:
     """
     Parse RVW (Rolling VWAP) alert.
 
@@ -514,7 +518,7 @@ def _parse_rvw_alert(ticker: str, parts: list, message: str = "") -> Optional[di
     }
 
 
-def _parse_dvw_alert(ticker: str, parts: list, message: str = "") -> Optional[dict]:
+def _parse_dvw_alert(ticker: str, parts: list[str], message: str = "") -> Optional[dict[str, Any]]:
     """
     Parse DVW (Daily VWAP 1-3 day) alert.
 
@@ -555,7 +559,9 @@ def _parse_dvw_alert(ticker: str, parts: list, message: str = "") -> Optional[di
     }
 
 
-def _parse_price_alert(ticker: str, parts: list, message: str = "") -> Optional[dict]:
+def _parse_price_alert(
+    ticker: str, parts: list[str], message: str = ""
+) -> Optional[dict[str, Any]]:
     """
     Parse PRICE alert (for trade management).
 
@@ -585,7 +591,9 @@ def _parse_price_alert(ticker: str, parts: list, message: str = "") -> Optional[
     }
 
 
-def _parse_conditions_alert(ticker: str, parts: list, message: str = "") -> Optional[dict]:
+def _parse_conditions_alert(
+    ticker: str, parts: list[str], message: str = ""
+) -> Optional[dict[str, Any]]:
     """
     Parse COND alert (market conditions from conditions-0dte indicator).
 
@@ -637,7 +645,7 @@ def _parse_conditions_alert(ticker: str, parts: list, message: str = "") -> Opti
         return None
 
 
-def parse_trade_alert(message: str) -> dict:
+def parse_trade_alert(message: str) -> dict[str, Any]:
     """
     Parse trade alert from plain text message.
 

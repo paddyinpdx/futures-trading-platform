@@ -83,10 +83,14 @@ See: plans/backtester-event-driven.md for the full design.
 ===============================================================================
 """
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+import pytz
+
 if TYPE_CHECKING:
+    import asyncpg
+
     from schemas.backtest import BacktestRunConfig
 
 
@@ -114,13 +118,13 @@ def is_backtest_running() -> bool:
     return _active_backtest_count > 0
 
 
-def _increment_backtest_count():
+def _increment_backtest_count() -> None:
     """Increment the active backtest counter."""
     global _active_backtest_count
     _active_backtest_count += 1
 
 
-def _decrement_backtest_count():
+def _decrement_backtest_count() -> None:
     """Decrement the active backtest counter."""
     global _active_backtest_count
     _active_backtest_count = max(0, _active_backtest_count - 1)
@@ -180,7 +184,11 @@ def _extract_confidence_from_message(message: str) -> int | None:
     return None
 
 
-def _create_event_stream(prices: list[tuple], alerts: list[dict], tz) -> list[tuple]:
+def _create_event_stream(
+    prices: list[tuple[datetime, float]],
+    alerts: list[dict[str, Any]],
+    tz: pytz.BaseTzInfo,
+) -> list[tuple[datetime, str, Any]]:
     """
     Simple generator that yields events in chronological order.
 
@@ -194,7 +202,7 @@ def _create_event_stream(prices: list[tuple], alerts: list[dict], tz) -> list[tu
     """
 
     # Convert to unified format with timezone
-    def ensure_tz(ts):
+    def ensure_tz(ts: datetime) -> datetime:
         return tz.localize(ts) if ts.tzinfo is None else ts
 
     price_events = [(ensure_tz(ts), "price", price) for ts, price in prices]
@@ -219,7 +227,10 @@ def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]
 
 
 async def run_backtest(
-    run_config: "BacktestRunConfig", db_pool, trading_engine, config: dict[str, Any]
+    run_config: "BacktestRunConfig",
+    db_pool: "asyncpg.Pool[asyncpg.Record]",
+    trading_engine: Any,
+    config: dict[str, Any],
 ) -> dict[str, Any]:
     """
     Run a backtest with validated configuration.
@@ -246,7 +257,10 @@ async def run_backtest(
 
 
 async def _run_backtest_impl(
-    run_config: "BacktestRunConfig", db_pool, trading_engine, config: dict[str, Any]
+    run_config: "BacktestRunConfig",
+    db_pool: "asyncpg.Pool[asyncpg.Record]",
+    trading_engine: Any,
+    config: dict[str, Any],
 ) -> dict[str, Any]:
     """Internal implementation of run_backtest.
 
@@ -282,7 +296,7 @@ async def _run_backtest_impl(
     return {"status": "completed"}
 
 
-def _config_to_params(run_config: "BacktestRunConfig") -> dict:
+def _config_to_params(run_config: "BacktestRunConfig") -> dict[str, Any]:
     """Convert BacktestRunConfig to legacy params dict.
 
     This is a temporary bridge until _run_single_day_impl is refactored
@@ -314,7 +328,10 @@ def _config_to_params(run_config: "BacktestRunConfig") -> dict:
 
 
 async def _run_single_day_impl(
-    params: dict[str, Any], db_pool, trading_engine, config: dict[str, Any]
+    params: dict[str, Any],
+    db_pool: "asyncpg.Pool[asyncpg.Record]",
+    trading_engine: Any,
+    config: dict[str, Any],
 ) -> dict[str, Any]:
     """Run backtest for a single day."""
     date_str = params.get("date", date.today().isoformat())

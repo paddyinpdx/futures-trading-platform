@@ -5,13 +5,34 @@ Handles all database operations for trades (positions).
 """
 
 import json
+from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from typing import List, Optional, Union, cast
 from uuid import UUID
 
-from domain.types import TradeCreateInput, TradeCloseInput, PendingTradeUpdateInput, TradeRow
+from domain.types import (
+    TradeCreateInput,
+    TradeCloseInput,
+    PendingTradeUpdateInput,
+    TradeRow,
+    TradeExitRow,
+)
 from .base import BaseRepository
+
+
+@dataclass
+class PartialExitInput:
+    """Input for creating a partial exit record."""
+
+    trade_id: UUID
+    exit_sequence: int
+    quantity: int
+    exit_price: float
+    exit_reason: str
+    pnl_points: float
+    pnl_dollars: float
+    closed_at: datetime
 
 
 def _normalize_direction(direction: str) -> str:
@@ -712,16 +733,19 @@ class TradeRepository(BaseRepository):
         if isinstance(exit_settings, dict):
             exit_settings = json.dumps(exit_settings)
 
+        quantity = trade_data.get("quantity", 1)
         trade = await self.fetchrow(
             """
             INSERT INTO trades (
                 ticker, trading_account, direction, entry_price, quantity,
+                initial_quantity, remaining_quantity,
                 trade_alert_qualification_id, manual,
                 entry_order_id, live, tags, price_source,
                 config_snapshot, exit_settings, status, opened_at,
                 backtest_run_id, ema_at_open
             ) VALUES (
                 $1, $2, $3, $4, $5,
+                $5, $5,
                 $6, $7,
                 $8, $9, $10, $11,
                 $12, $13, 'open', COALESCE($14, NOW()),
@@ -732,7 +756,7 @@ class TradeRepository(BaseRepository):
             trade_data.get("trading_account"),
             direction,  # Normalized to long/short
             trade_data.get("entry_price"),
-            trade_data.get("quantity", 1),
+            quantity,
             trade_data.get("trade_alert_qualification_id"),
             trade_data.get("manual", False),
             trade_data.get("entry_order_id"),
@@ -773,15 +797,18 @@ class TradeRepository(BaseRepository):
         if isinstance(exit_settings, dict):
             exit_settings = json.dumps(exit_settings)
 
+        quantity = trade_data.get("quantity", 1)
         trade_id = await self.fetchval(
             """
             INSERT INTO trades (
                 trade_alert_qualification_id, ticker, direction, quantity,
+                initial_quantity, remaining_quantity,
                 entry_price, status, limit_price,
                 trading_account, exit_settings, approval_required,
                 opened_at
             ) VALUES (
                 $1, $2, $3, $4,
+                $4, $4,
                 $5, 'pending', $6,
                 $7, $8, $9,
                 COALESCE($10, NOW())
@@ -790,7 +817,7 @@ class TradeRepository(BaseRepository):
             trade_data.get("trade_alert_qualification_id"),
             trade_data.get("ticker"),
             direction,  # Normalized to long/short
-            trade_data.get("quantity", 1),
+            quantity,
             trade_data.get("entry_price"),
             trade_data.get("limit_price"),
             trade_data.get("trading_account"),
@@ -991,3 +1018,130 @@ class TradeRepository(BaseRepository):
         if updated is None:
             return None
         return cast(TradeRow, dict(updated))
+
+    # =========================================================================
+    # Scale-Out / Partial Exit Methods
+    # =========================================================================
+
+    async def create_partial_exit(self, exit_data: PartialExitInput) -> TradeExitRow:
+        """
+        Create a partial exit record in trade_exits table.
+
+        Args:
+            exit_data: PartialExitInput with exit details
+
+        Returns:
+            Created trade_exit record
+        """
+        query = """
+            INSERT INTO trade_exits (
+                trade_id, exit_sequence, quantity, exit_price,
+                exit_reason, pnl_points, pnl_dollars, closed_at
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            RETURNING *
+        """
+        result = await self.fetchrow(
+            query,
+            exit_data.trade_id,
+            exit_data.exit_sequence,
+            exit_data.quantity,
+            Decimal(str(exit_data.exit_price)),
+            exit_data.exit_reason,
+            Decimal(str(exit_data.pnl_points)),
+            Decimal(str(exit_data.pnl_dollars)),
+            exit_data.closed_at,
+        )
+        assert result is not None, "INSERT RETURNING always returns a row"
+        return cast(TradeExitRow, dict(result))
+
+    async def get_next_exit_sequence(self, trade_id: UUID) -> int:
+        """
+        Get the next exit sequence number for a trade.
+
+        Args:
+            trade_id: The trade UUID
+
+        Returns:
+            Next sequence number (1 if no exits yet)
+        """
+        result = await self.fetchval(
+            "SELECT COALESCE(MAX(exit_sequence), 0) + 1 FROM trade_exits WHERE trade_id = $1",
+            trade_id,
+        )
+        return result or 1
+
+    async def update_remaining_quantity(self, trade_id: UUID, quantity: int) -> None:
+        """
+        Update the remaining quantity on a trade after partial exit.
+
+        Args:
+            trade_id: The trade UUID
+            quantity: New remaining quantity
+        """
+        await self.execute(
+            "UPDATE trades SET remaining_quantity = $1 WHERE id = $2",
+            quantity,
+            trade_id,
+        )
+
+    async def set_runner_breakeven(self, trade_id: UUID) -> None:
+        """
+        Mark that runner breakeven has been triggered for a trade.
+
+        Args:
+            trade_id: The trade UUID
+        """
+        await self.execute(
+            "UPDATE trades SET runner_breakeven_triggered = TRUE WHERE id = $1",
+            trade_id,
+        )
+
+    async def get_exits_for_trade(self, trade_id: UUID) -> List[TradeExitRow]:
+        """
+        Get all partial exits for a trade.
+
+        Args:
+            trade_id: The trade UUID
+
+        Returns:
+            List of trade_exit records ordered by sequence
+        """
+        rows = await self.fetch(
+            "SELECT * FROM trade_exits WHERE trade_id = $1 ORDER BY exit_sequence ASC",
+            trade_id,
+        )
+        return [cast(TradeExitRow, dict(row)) for row in rows]
+
+    async def get_trades_with_remaining_quantity(
+        self, ticker: str, account_name: Optional[str] = None
+    ) -> List[TradeRow]:
+        """
+        Get open trades that have remaining quantity for scale-out monitoring.
+
+        Args:
+            ticker: Ticker symbol
+            account_name: Optional account filter
+
+        Returns:
+            List of open trades with remaining_quantity > 0
+        """
+        if account_name:
+            query = """
+                SELECT * FROM trades
+                WHERE status = 'open'
+                AND ticker = $1
+                AND trading_account = $2
+                AND remaining_quantity > 0
+                ORDER BY opened_at ASC
+            """
+            rows = await self.fetch(query, ticker, account_name)
+        else:
+            query = """
+                SELECT * FROM trades
+                WHERE status = 'open'
+                AND ticker = $1
+                AND remaining_quantity > 0
+                ORDER BY opened_at ASC
+            """
+            rows = await self.fetch(query, ticker)
+        return [cast(TradeRow, dict(row)) for row in rows]

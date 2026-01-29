@@ -516,6 +516,19 @@ export function TradingProfiles() {
                       {ALLOWED_TICKERS.map(t => <option key={t} value={t}>{t}</option>)}
                     </select>
                   </div>
+
+                  {/* Level Reversal - MES1 only for now */}
+                  <div className="flex items-center gap-3 ml-4 h-7">
+                    <label className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={getAlertTypeEnabled('level_reversal', false)}
+                        onChange={(e) => updateAlertType('level_reversal', e.target.checked, 'SPX')}
+                        className="h-3.5 w-3.5"
+                      />
+                      MES1 Level Reversal (LVLREV)
+                    </label>
+                  </div>
                 </div>
 
                 {/* Min Qualified Trade Alert Score */}

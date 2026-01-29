@@ -22,7 +22,7 @@ This service provides identical behavior for live trading and backtesting.
 """
 
 import asyncio
-from datetime import date
+from datetime import date, tzinfo
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import pytz
@@ -53,11 +53,11 @@ class PriceService:
 
     def __init__(
         self,
-        get_db_pool: Optional[Callable] = None,
-        get_schwab_client: Optional[Callable] = None,
-        get_trading_engine: Optional[Callable] = None,
-        get_kokoro_tts: Optional[Callable] = None,
-        get_error_service: Optional[Callable] = None,
+        get_db_pool: Optional[Callable[[], Any]] = None,
+        get_schwab_client: Optional[Callable[[], Any]] = None,
+        get_trading_engine: Optional[Callable[[], Any]] = None,
+        get_kokoro_tts: Optional[Callable[[], Any]] = None,
+        get_error_service: Optional[Callable[[], Any]] = None,
     ):
         """
         Initialize price service.
@@ -74,7 +74,7 @@ class PriceService:
         self.get_trading_engine = get_trading_engine
         self.get_kokoro_tts = get_kokoro_tts
         self.get_error_service = get_error_service
-        self._polling_task: Optional[asyncio.Task] = None
+        self._polling_task: Optional[asyncio.Task[None]] = None
 
     async def start_polling(self) -> None:
         """
@@ -174,7 +174,7 @@ class PriceService:
         price: float,
         source: str,
         trigger_trade_monitoring: bool = True,
-    ) -> dict:
+    ) -> Dict[str, Any]:
         """
         Handle price update - triggers all downstream events.
 
@@ -351,7 +351,7 @@ class PriceService:
         self,
         ticker: str,
         target_date: date,
-        tz,
+        tz: tzinfo,
     ) -> List[Dict[str, Any]]:
         """Load historical prices from database."""
         db_pool = self.get_db_pool() if self.get_db_pool is not None else None
@@ -419,11 +419,11 @@ def get_price_service() -> Optional[PriceService]:
 
 
 def init_price_service(
-    get_db_pool: Callable,
-    get_schwab_client: Optional[Callable] = None,
-    get_trading_engine: Optional[Callable] = None,
-    get_kokoro_tts: Optional[Callable] = None,
-    get_error_service: Optional[Callable] = None,
+    get_db_pool: Callable[[], Any],
+    get_schwab_client: Optional[Callable[[], Any]] = None,
+    get_trading_engine: Optional[Callable[[], Any]] = None,
+    get_kokoro_tts: Optional[Callable[[], Any]] = None,
+    get_error_service: Optional[Callable[[], Any]] = None,
 ) -> PriceService:
     """
     Initialize global PriceService instance.

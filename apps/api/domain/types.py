@@ -70,6 +70,25 @@ class TradeRow(TypedDict, total=False):
     quantity: int
     exit_settings: Optional[JsonValue]
     ema_at_open: Optional[Decimal]
+    # Scale-out fields
+    remaining_quantity: int
+    initial_quantity: int
+    runner_breakeven_triggered: bool
+
+
+class TradeExitRow(TypedDict):
+    """Raw database row from trade_exits table (scale-out partial exits)."""
+
+    id: UUID
+    trade_id: UUID
+    exit_sequence: int
+    quantity: int
+    exit_price: Decimal
+    exit_reason: str
+    pnl_points: Decimal
+    pnl_dollars: Decimal
+    closed_at: datetime
+    created_at: datetime
 
 
 class TradeCreateInput(TypedDict, total=False):

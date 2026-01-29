@@ -79,20 +79,20 @@ class TradeAlertQualificationResult:
     raw_score: int
     stop_loss_pct: float
     profit_target_pct: float
-    tags: list = field(default_factory=list)
+    tags: list[str] = field(default_factory=list)
     skip_reason: Optional[str] = None
 
     # Context for analysis
-    nearest_support: Optional[dict] = None
-    nearest_resistance: Optional[dict] = None
+    nearest_support: Optional[dict[str, Any]] = None
+    nearest_resistance: Optional[dict[str, Any]] = None
     confluence_count: int = 0
     directional_bias: Optional[str] = None  # Deprecated, kept for compatibility
-    level_context_breakdown: list = field(default_factory=list)
+    level_context_breakdown: list[dict[str, Any]] = field(default_factory=list)
 
     # Qualification trace for visualization (table format)
-    qualification_trace: Optional[dict] = None
+    qualification_trace: Optional[dict[str, Any]] = None
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "action": self.action,
             "qualified_score": self.qualified_score,
@@ -248,7 +248,7 @@ class TradeAlertQualifier:
         alert: dict[str, Any],
         levels: dict[str, Any],
         current_price: float,
-        fvg_zones: Optional[list] = None,
+        fvg_zones: Optional[list[dict[str, Any]]] = None,
         override_config: Optional[dict[str, Any]] = None,
         market_conditions: Optional[dict[str, Any]] = None,
         level_ticker: Optional[str] = None,
@@ -1103,7 +1103,7 @@ class TradeAlertQualifier:
         levels: dict[str, Any],
         price: float,
         current_time: time,
-    ) -> Optional[dict]:
+    ) -> Optional[dict[str, Any]]:
         """Apply a custom rule from config."""
         condition = rule.get("condition", {})
 

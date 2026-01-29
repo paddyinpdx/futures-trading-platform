@@ -762,6 +762,99 @@ class TradeConfirmationRequiredSubscriber:
 
 
 # =============================================================================
+# Level Touch Subscriber
+# =============================================================================
+
+
+class LevelTouchSubscriber:
+    """
+    Detects level touches on price updates and generates internal trade alerts.
+
+    This subscriber monitors price updates and checks if price has touched any
+    key levels (PrevHigh, PrevLow, etc.) that qualify for the level reversal strategy.
+
+    The generated alerts flow through the normal alert pipeline (qualification,
+    trade decision). Exit behavior comes from the trading profile's settings.
+    """
+
+    def __init__(
+        self,
+        get_db_pool: Callable = None,
+        get_level_touch_config: Callable = None,
+        get_error_service: Callable = None,
+    ):
+        """
+        Initialize level touch subscriber.
+
+        Args:
+            get_db_pool: Function returning database connection pool
+            get_level_touch_config: Function returning LevelTouchConfig
+            get_error_service: Function returning ErrorService
+        """
+        self.get_db_pool = get_db_pool
+        self.get_level_touch_config = get_level_touch_config
+        self.get_error_service = get_error_service
+        # Lazy-loaded detector (needs config from profile)
+        self._detector = None
+
+    async def handle(self, event: PriceUpdatedEvent) -> None:
+        """Handle price update by checking for level touches."""
+        # Skip during backtesting (backtester has its own level touch handling)
+        if event.time_context is not None:
+            return
+
+        # Only check during market hours
+        if not is_market_hours_for_ticker(event.ticker):
+            return
+
+        # Get config from profile (lazy initialization)
+        if self._detector is None:
+            await self._init_detector(event.ticker)
+
+        if self._detector is None:
+            return  # Level touch detection not enabled
+
+        try:
+            await self._detector.handle_price_update(
+                ticker=event.ticker,
+                price=event.price,
+                timestamp=event.timestamp,
+                time_context=event.time_context,
+            )
+        except Exception as e:  # noqa: BLE001 - event handler boundary
+            error_service = self.get_error_service() if self.get_error_service else None
+            if error_service:
+                await error_service.report_error(
+                    exception=e,
+                    context="level_touch_subscriber",
+                    error_code="LEVEL_TOUCH_CHECK_FAILED",
+                    details={"ticker": event.ticker, "price": event.price},
+                )
+            else:
+                log_error(f"Error in level touch detection: {e}")
+
+    async def _init_detector(self, ticker: str) -> None:
+        """Initialize the level touch detector from config."""
+        db_pool = self.get_db_pool() if self.get_db_pool else None
+        if not db_pool:
+            return
+
+        config = self.get_level_touch_config() if self.get_level_touch_config else None
+        if not config or not config.enabled:
+            log_debug("Level touch detection not enabled")
+            return
+
+        from services.level_touch_detector import LevelTouchDetector
+
+        self._detector = LevelTouchDetector(
+            db_pool=db_pool,
+            ticker=ticker,
+            config=config,
+        )
+        log_info(f"Level touch detector initialized for {ticker}")
+
+
+# =============================================================================
 # Registration
 # =============================================================================
 
@@ -773,6 +866,7 @@ def register_subscribers(
     get_kokoro_tts: Callable = None,
     get_profile_config_service: Callable = None,
     get_error_service: Callable = None,
+    get_level_touch_config: Callable = None,
 ) -> None:
     """
     Register all event subscribers.
@@ -784,6 +878,7 @@ def register_subscribers(
         get_kokoro_tts: Function returning TTS instance
         get_profile_config_service: Function returning ProfileConfigService
         get_error_service: Function returning ErrorService for centralized error reporting
+        get_level_touch_config: Function returning LevelTouchConfig for level reversal detection
     """
     # Price event subscribers
     price_updated = PriceUpdatedSubscriber(get_error_service=get_error_service)
@@ -804,6 +899,15 @@ def register_subscribers(
             get_error_service=get_error_service,
         )
         event_bus.subscribe("PriceUpdatedEvent", positions_snapshot.handle)
+
+    # Level touch subscriber (internal alert generation for level reversal strategy)
+    if get_db_pool and get_level_touch_config:
+        level_touch = LevelTouchSubscriber(
+            get_db_pool=get_db_pool,
+            get_level_touch_config=get_level_touch_config,
+            get_error_service=get_error_service,
+        )
+        event_bus.subscribe("PriceUpdatedEvent", level_touch.handle)
 
     # Trade lifecycle event subscribers
     trade_pending = TradePendingSubscriber(
@@ -883,7 +987,7 @@ def register_subscribers(
         "TradeTriggeredEvent, TradeOpenedEvent, TradeClosedEvent, TradeSettingsChangedEvent, "
         "TradeAlertStoredEvent (TTS), TradeAlertQualifiedEvent, TradeAlertDisqualifiedEvent, "
         "ProfileConfigChangedEvent, MarketConditionsChangedEvent, GapDetectedEvent, "
-        "ErrorRaisedEvent, TradeConfirmationRequiredEvent"
+        "ErrorRaisedEvent, TradeConfirmationRequiredEvent, LevelTouchSubscriber"
     )
 
 

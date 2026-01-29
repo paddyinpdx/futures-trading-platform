@@ -451,9 +451,36 @@ async def startup_event():
     # Initialize event bus and register subscribers
     from events import init_event_bus
     from subscribers import register_price_subscribers, register_alert_subscribers
+    from services.level_touch_detector import LevelTouchConfig
 
     event_bus = init_event_bus()
     event_bus.set_db_pool(db_pool)  # Enable event persistence
+
+    def _get_level_touch_config() -> LevelTouchConfig | None:
+        """Get level touch config from active profile."""
+        if not hasattr(app.state, "profile_config_service"):
+            return None
+        pcs = app.state.profile_config_service
+        if not pcs or not pcs._profile_settings:
+            return None
+
+        settings = pcs._profile_settings
+        alert_types = settings.qualification.alert_types
+
+        # Check if level_reversal is enabled
+        if not alert_types.level_reversal.enabled:
+            return None
+
+        # Build config from profile's level_reversal_strategy
+        strategy = settings.level_reversal_strategy
+        return LevelTouchConfig(
+            enabled=True,
+            levels=strategy.levels,
+            min_travel_points=strategy.min_travel_points,
+            touch_threshold_points=strategy.touch_threshold_points,
+            raw_score=strategy.raw_score,
+        )
+
     register_price_subscribers(
         event_bus=event_bus,
         get_trading_engine=_get_trading_engine,
@@ -463,6 +490,7 @@ async def startup_event():
         if hasattr(app.state, "profile_config_service")
         else None,
         get_error_service=_get_error_service,
+        get_level_touch_config=_get_level_touch_config,
     )
 
     # Register alert subscribers for event-driven alert flow

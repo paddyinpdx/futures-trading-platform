@@ -167,7 +167,7 @@ export function Alerts() {
         <Card className="bg-card/50">
           <CardContent className="py-3">
             <div className="flex items-center gap-3 flex-wrap">
-              <span className="text-sm font-medium text-muted-foreground whitespace-nowrap">Submit Manual Alert:</span>
+              <span className="text-sm font-medium text-muted-foreground whitespace-nowrap">Submit Manual REV Alert:</span>
 
               {/* Ticker */}
               <select

@@ -29,6 +29,7 @@ from schemas.trading_profiles import (
     BreakevenSettings,
     EMAExitSettings,
     ExitSettings,
+    ScaleOutSettings,
     TrailingSettings,
 )
 from services.trading.trade_logger import TradeLogger
@@ -67,10 +68,24 @@ class TradeExitDecision:
 
 
 @dataclass
+class ScaleOutExitDecision:
+    """Decision for a single scale-out partial exit."""
+
+    trade_id: UUID
+    trade: dict[str, Any]
+    quantity: int
+    exit_price: float
+    exit_reason: str
+    trigger_runner_be: bool = False
+
+
+@dataclass
 class TradeMonitoringResult:
     """Results from monitoring open trades."""
 
     exits: List[TradeExitDecision] = field(default_factory=list)
+    scale_out_exits: List[ScaleOutExitDecision] = field(default_factory=list)
+    runner_be_triggers: List[UUID] = field(default_factory=list)
     breakeven_triggers: List[UUID] = field(default_factory=list)
     trailing_activations: List[UUID] = field(default_factory=list)
     peak_pnl_updates: List[tuple[UUID, Decimal]] = field(default_factory=list)
@@ -224,6 +239,45 @@ class TradeMonitoringService:
             current_drawdown = float(trade.get("max_drawdown_pct", 0) or 0)
             if pnl_pct < current_drawdown:
                 result.max_drawdown_updates.append((trade["id"], Decimal(str(pnl_pct))))
+
+            # =================================================================
+            # SCALE-OUT EXITS (profile-driven partial exits)
+            # =================================================================
+            # Check if this trade has scale-out settings and remaining quantity
+            remaining_qty = trade.get("remaining_quantity", trade.get("quantity", 1))
+            exit_settings_dict = trade.get("exit_settings")
+            if exit_settings_dict and remaining_qty > 0:
+                if isinstance(exit_settings_dict, str):
+                    exit_settings_dict = json.loads(exit_settings_dict)
+                scale_out = exit_settings_dict.get("scale_out")
+                if scale_out and scale_out.get("enabled"):
+                    try:
+                        scale_out_settings = ScaleOutSettings(**scale_out)
+                        scale_out_exits = self._check_scale_out_exits(
+                            trade=trade,
+                            current_price=current_price,
+                            scale_out_settings=scale_out_settings,
+                        )
+                        for exit_action in scale_out_exits:
+                            result.scale_out_exits.append(
+                                ScaleOutExitDecision(
+                                    trade_id=trade["id"],
+                                    trade=dict(trade),
+                                    quantity=exit_action["quantity"],
+                                    exit_price=exit_action["exit_price"],
+                                    exit_reason=exit_action["exit_reason"],
+                                    trigger_runner_be=exit_action.get("trigger_runner_be", False),
+                                )
+                            )
+                            if exit_action.get("trigger_runner_be"):
+                                result.runner_be_triggers.append(trade["id"])
+                        # If scale-out handled this trade, skip other exit checks
+                        if scale_out_exits:
+                            continue
+                    except Exception as e:  # noqa: BLE001 - scale-out parse failure
+                        log_error(
+                            f"Failed to parse scale_out settings for trade {trade['id']}: {e}"
+                        )
 
             # =================================================================
             # CONDITION-BASED EXITS (new system)
@@ -759,3 +813,88 @@ class TradeMonitoringService:
         """Parse time string (HH:MM) to time object."""
         parts = time_str.split(":")
         return time(int(parts[0]), int(parts[1]))
+
+    def _check_scale_out_exits(
+        self,
+        trade: dict[str, Any],
+        current_price: float,
+        scale_out_settings: ScaleOutSettings,
+    ) -> list[dict[str, Any]]:
+        """
+        Check if any scale-out targets or stops are hit.
+
+        Args:
+            trade: Trade dict with entry_price, direction, remaining_quantity, etc.
+            current_price: Current market price
+            scale_out_settings: ScaleOutSettings from exit_settings
+
+        Returns:
+            List of exit action dicts with quantity, exit_price, exit_reason, trigger_runner_be
+        """
+        if not scale_out_settings.enabled:
+            return []
+
+        exits: list[dict[str, Any]] = []
+        entry_price = float(trade["entry_price"])
+        remaining = trade.get("remaining_quantity", trade.get("quantity", 1))
+        initial = trade.get("initial_quantity", trade.get("quantity", 1))
+        direction = trade.get("direction", "long")
+        runner_be = trade.get("runner_breakeven_triggered", False)
+
+        if remaining <= 0:
+            return []
+
+        # Calculate P&L in points based on direction
+        if direction in ("long", "bullish"):
+            pnl_points = current_price - entry_price
+        else:
+            pnl_points = entry_price - current_price
+
+        # Track how many contracts have been closed already
+        closed_so_far = initial - remaining
+
+        # Check each target in sequence
+        for i, target in enumerate(scale_out_settings.targets):
+            # Calculate cumulative quantity that should be closed by this target
+            target_qty_cumulative = sum(t.quantity for t in scale_out_settings.targets[: i + 1])
+
+            # If we haven't closed enough yet AND we've hit the target price
+            if closed_so_far < target_qty_cumulative and pnl_points >= target.points:
+                # Close the target quantity (or remaining if less)
+                qty_to_close = min(target.quantity, remaining - sum(e["quantity"] for e in exits))
+                if qty_to_close <= 0:
+                    continue
+
+                exit_action: dict[str, Any] = {
+                    "quantity": qty_to_close,
+                    "exit_price": current_price,
+                    "exit_reason": f"target_{i + 1}",
+                    "trigger_runner_be": False,
+                }
+
+                # Check if this target triggers runner BE
+                if (
+                    scale_out_settings.runner_breakeven_trigger is not None
+                    and target.points >= scale_out_settings.runner_breakeven_trigger
+                ):
+                    exit_action["trigger_runner_be"] = True
+
+                exits.append(exit_action)
+                # Update closed_so_far for next iteration
+                closed_so_far += qty_to_close
+
+        # Check stop loss (or BE if triggered)
+        stop_level = 0 if runner_be else -scale_out_settings.stop_loss_points
+        remaining_after_exits = remaining - sum(e["quantity"] for e in exits)
+
+        if pnl_points <= stop_level and remaining_after_exits > 0:
+            exits.append(
+                {
+                    "quantity": remaining_after_exits,
+                    "exit_price": current_price,
+                    "exit_reason": "runner_be_exit" if runner_be else "stop_loss",
+                    "trigger_runner_be": False,
+                }
+            )
+
+        return exits

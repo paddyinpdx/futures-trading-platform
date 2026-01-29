@@ -86,6 +86,7 @@ export interface TradingProfileSettings {
       death_cross?: AlertTypeConfig | boolean
       golden_cross?: AlertTypeConfig | boolean
       orb?: AlertTypeConfig | boolean
+      level_reversal?: AlertTypeConfig | boolean  // Internal level touch alerts
     }
     level_context?: {
       threshold?: number

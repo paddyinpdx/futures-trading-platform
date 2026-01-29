@@ -37,9 +37,14 @@ from domain import Trade, TradeAlert
 from domain.types import TradeCreateInput, TradeRow
 from repositories import Repositories
 from repositories.alerts import AlertRepository
-from repositories.trades import TradeRepository
+from repositories.trades import TradeRepository, PartialExitInput
 from schemas.system_config import SystemConfig
-from schemas.trading_profiles import ExitSettings, PositionSettings, ProfileSettings
+from schemas.trading_profiles import (
+    ExitSettings,
+    PositionSettings,
+    ProfileSettings,
+    ScaleOutSettings,
+)
 from services.profile_config import get_profile_config_service
 from utils.config import TradingConfig
 from utils.instruments import get_contract_multiplier, get_instrument_type
@@ -63,7 +68,7 @@ from .trade_monitoring_service import (
 
 # Type checking imports
 if TYPE_CHECKING:
-    pass
+    from services.error_service import ErrorService
 
 
 # =============================================================================
@@ -75,10 +80,20 @@ if TYPE_CHECKING:
 class PendingTradeDecision:
     """Decision to trigger a pending trade."""
 
-    pending_trade: dict
+    pending_trade: dict[str, Any]
     trigger_price: float
     trade_alert_qualification_id: Optional[UUID] = None
     alert_id: Optional[UUID] = None
+
+
+@dataclass
+class ScaleOutExitAction:
+    """A scale-out exit action to be executed."""
+
+    quantity: int
+    exit_price: float
+    exit_reason: str
+    trigger_runner_be: bool = False
 
 
 class TradeService:
@@ -103,7 +118,7 @@ class TradeService:
         schwab_clients: Optional[dict[str, Any]] = None,
         price_provider: Optional[PriceProvider] = None,
         qualification_config: Optional[dict[str, Any]] = None,
-        error_service=None,
+        error_service: Optional["ErrorService"] = None,
     ):
         """
         Initialize trade service.
@@ -178,7 +193,7 @@ class TradeService:
         existing_alert_id: Optional[str] = None,
         position_config: Optional[PositionSettings] = None,
         profile_name: Optional[str] = None,
-    ) -> dict:
+    ) -> dict[str, Any]:
         """
         Process a trade alert and potentially open a trade.
 
@@ -330,15 +345,15 @@ class TradeService:
         alert_id: UUID,
         alert: dict[str, Any],
         trade_alert_qualification_id: Optional[UUID] = None,
-        qualification_tags: Optional[list] = None,
+        qualification_tags: Optional[list[str]] = None,
         qualification_result: Optional[TradeAlertQualificationResult] = None,
         account_name: Optional[str] = None,
-        time_context=None,
+        time_context: Optional[TimeContext] = None,
         backtest_run_id: Optional[str] = None,
         position_config: Optional[PositionSettings] = None,
         profile_name: Optional[str] = None,
         exit_settings_config: Optional[dict[str, Any]] = None,
-    ) -> dict:
+    ) -> dict[str, Any]:
         """
         Open a trade from an already-qualified alert.
 
@@ -424,7 +439,7 @@ class TradeService:
         existing_alert_id: Optional[str] = None,
         position_config: Optional[PositionSettings] = None,
         profile_name: Optional[str] = None,
-    ) -> dict:
+    ) -> dict[str, Any]:
         """
         Process incoming trade alert and potentially open trade.
 
@@ -661,7 +676,7 @@ class TradeService:
         exit_price: float,
         reason: str,
         closed_at: Optional[datetime] = None,
-        time_context=None,
+        time_context: Optional[TimeContext] = None,
     ) -> TradeRow:
         """
         Close an existing trade.
@@ -767,6 +782,198 @@ class TradeService:
         assert updated is not None, f"close_trade: trade {trade_id} not found after close"
         return updated
 
+    async def partial_close_trade(
+        self,
+        trade_id: UUID,
+        quantity: int,
+        exit_price: float,
+        exit_reason: str,
+        time_context: Optional[TimeContext] = None,
+    ) -> dict:
+        """
+        Close part of a trade (scale-out exit).
+
+        Creates a trade_exits record and updates remaining_quantity on the trade.
+        Does NOT close the trade entirely - that happens when remaining_quantity reaches 0.
+
+        Args:
+            trade_id: ID of trade to partially close
+            quantity: Number of contracts to close
+            exit_price: Price at which this partial exit occurs
+            exit_reason: Reason for exit (target_1, target_2, stop_loss, runner_be_exit)
+            time_context: For backtesting/simulation
+
+        Returns:
+            Dict with exit details and updated trade state
+        """
+        simulation_timestamp = time_context.current_time if time_context else None
+        context_time = simulation_timestamp or datetime.now(pytz.UTC)
+
+        trade = await self.trade_repo.get_trade_by_id(trade_id)
+        if not trade:
+            raise ValueError(f"Trade {trade_id} not found")
+
+        # Get trade details
+        ticker = trade.get("ticker")
+        if not ticker:
+            raise ValueError(f"Trade {trade_id} missing ticker field")
+        direction = trade.get("direction", "long")
+        entry_price = float(trade["entry_price"])
+        remaining = trade.get("remaining_quantity", trade.get("quantity", 1))
+        contract_multiplier = get_contract_multiplier(ticker)
+
+        # Validate quantity
+        if quantity > remaining:
+            raise ValueError(f"Cannot close {quantity} contracts - only {remaining} remaining")
+
+        # Calculate P&L for this partial exit
+        if direction in ("bullish", "long"):
+            pnl_points = exit_price - entry_price
+        else:
+            pnl_points = entry_price - exit_price
+
+        pnl_dollars = pnl_points * contract_multiplier * quantity
+
+        # Get next exit sequence number
+        exit_sequence = await self.trade_repo.get_next_exit_sequence(trade_id)
+
+        # Create partial exit record
+        exit_data = PartialExitInput(
+            trade_id=trade_id,
+            exit_sequence=exit_sequence,
+            quantity=quantity,
+            exit_price=exit_price,
+            exit_reason=exit_reason,
+            pnl_points=pnl_points,
+            pnl_dollars=pnl_dollars,
+            closed_at=context_time,
+        )
+        exit_record = await self.trade_repo.create_partial_exit(exit_data)
+
+        # Update remaining quantity
+        new_remaining = remaining - quantity
+        await self.trade_repo.update_remaining_quantity(trade_id, new_remaining)
+
+        log_info(
+            f"Partial exit: {ticker} {exit_reason} - {quantity} contracts @ ${exit_price:.2f} "
+            f"(P&L: {pnl_points:+.2f} pts, ${pnl_dollars:+.2f}), remaining: {new_remaining}"
+        )
+
+        # Log to trade_logs
+        logger = TradeLogger(Repositories(self.db))
+        await logger.log(
+            trade_id=trade_id,
+            message=f"Partial exit: {exit_reason} - {quantity} @ ${exit_price:.2f} "
+            f"(P&L: {pnl_points:+.2f} pts, ${pnl_dollars:+.2f})",
+            context_time=context_time,
+        )
+
+        # If no remaining quantity, close the trade entirely
+        if new_remaining == 0:
+            await self.close_trade(
+                trade_id=trade_id,
+                exit_price=exit_price,
+                reason="scale_out_complete",
+                time_context=time_context,
+            )
+            log_info(f"Trade {trade_id} fully closed via scale-out")
+
+        return {
+            "exit_record": exit_record,
+            "remaining_quantity": new_remaining,
+            "pnl_points": pnl_points,
+            "pnl_dollars": pnl_dollars,
+            "trade_closed": new_remaining == 0,
+        }
+
+    def check_scale_out_exits(
+        self,
+        trade: dict,
+        current_price: float,
+        scale_out_settings: ScaleOutSettings,
+    ) -> list[ScaleOutExitAction]:
+        """
+        Check if any scale-out targets or stops are hit.
+
+        Reads exit rules from profile's scale_out settings, not hardcoded.
+        Works for ANY trade regardless of alert source.
+
+        Args:
+            trade: Trade dict with entry_price, direction, remaining_quantity, etc.
+            current_price: Current market price
+            scale_out_settings: ScaleOutSettings from profile
+
+        Returns:
+            List of ScaleOutExitAction for exits that should be executed
+        """
+        if not scale_out_settings.enabled:
+            return []
+
+        exits: list[ScaleOutExitAction] = []
+        entry_price = float(trade["entry_price"])
+        remaining = trade.get("remaining_quantity", trade.get("quantity", 1))
+        initial = trade.get("initial_quantity", trade.get("quantity", 1))
+        direction = trade.get("direction", "long")
+        runner_be = trade.get("runner_breakeven_triggered", False)
+
+        if remaining <= 0:
+            return []
+
+        # Calculate P&L in points based on direction
+        if direction in ("long", "bullish"):
+            pnl_points = current_price - entry_price
+        else:
+            pnl_points = entry_price - current_price
+
+        # Track how many contracts have been closed already
+        closed_so_far = initial - remaining
+
+        # Check each target in sequence
+        for i, target in enumerate(scale_out_settings.targets):
+            # Calculate cumulative quantity that should be closed by this target
+            target_qty_cumulative = sum(t.quantity for t in scale_out_settings.targets[: i + 1])
+
+            # If we haven't closed enough yet AND we've hit the target price
+            if closed_so_far < target_qty_cumulative and pnl_points >= target.points:
+                # Close the target quantity (or remaining if less)
+                qty_to_close = min(target.quantity, remaining - len(exits))
+                if qty_to_close <= 0:
+                    continue
+
+                exit_action = ScaleOutExitAction(
+                    quantity=qty_to_close,
+                    exit_price=current_price,
+                    exit_reason=f"target_{i + 1}",
+                    trigger_runner_be=False,
+                )
+
+                # Check if this target triggers runner BE
+                if (
+                    scale_out_settings.runner_breakeven_trigger is not None
+                    and target.points >= scale_out_settings.runner_breakeven_trigger
+                ):
+                    exit_action.trigger_runner_be = True
+
+                exits.append(exit_action)
+                # Update closed_so_far for next iteration
+                closed_so_far += qty_to_close
+
+        # Check stop loss (or BE if triggered)
+        stop_level = 0 if runner_be else -scale_out_settings.stop_loss_points
+        remaining_after_exits = remaining - sum(e.quantity for e in exits)
+
+        if pnl_points <= stop_level and remaining_after_exits > 0:
+            exits.append(
+                ScaleOutExitAction(
+                    quantity=remaining_after_exits,
+                    exit_price=current_price,
+                    exit_reason="runner_be_exit" if runner_be else "stop_loss",
+                    trigger_runner_be=False,
+                )
+            )
+
+        return exits
+
     async def check_exits(
         self,
         ticker: str,
@@ -801,7 +1008,7 @@ class TradeService:
         current_price: float,
         time_context: Optional[TimeContext] = None,
         account_name: Optional[str] = None,
-    ) -> list:
+    ) -> list[TradeRow]:
         """
         Check open trades for exits and apply all resulting changes.
 
@@ -841,6 +1048,22 @@ class TradeService:
         for trade_id in result.breakeven_triggers:
             await self.trade_repo.update_breakeven_triggered(trade_id)
 
+        # Apply runner breakeven triggers (scale-out)
+        for trade_id in result.runner_be_triggers:
+            await self.trade_repo.set_runner_breakeven(trade_id)
+
+        # Execute scale-out partial exits
+        for scale_out_decision in result.scale_out_exits:
+            await self.partial_close_trade(
+                trade_id=scale_out_decision.trade_id,
+                quantity=scale_out_decision.quantity,
+                exit_price=scale_out_decision.exit_price,
+                exit_reason=scale_out_decision.exit_reason,
+                time_context=time_context,
+            )
+            if scale_out_decision.trigger_runner_be:
+                await self.trade_repo.set_runner_breakeven(scale_out_decision.trade_id)
+
         # Execute exit decisions
         closed = []
         for decision in result.exits:
@@ -873,7 +1096,7 @@ class TradeService:
         current_price: float,
         time_context: Optional[TimeContext] = None,
         account_name: Optional[str] = None,
-    ) -> list:
+    ) -> list[TradeRow]:
         """
         Check open trades against current price for stop/target.
 
@@ -1055,7 +1278,7 @@ class TradeService:
 
     async def close_all_eod(
         self, current_price: float, simulation_timestamp: Optional[datetime] = None
-    ) -> list:
+    ) -> list[TradeRow]:
         """
         Close all open trades at end of day (1 min before market close).
 
@@ -1453,6 +1676,19 @@ class TradeService:
             log_info(
                 f"DEBUG: _create_trade: profile={profile_name}, exit_settings_resolved={exit_settings_resolved is not None}"
             )
+        # For LVLREV alerts, inject scale-out exit strategy from level_reversal_strategy
+        alert_source = alert.get("source", "")
+        if alert_source == "LVLREV":
+            lvlrev_scale_out = self._build_lvlrev_scale_out_settings(trade_quantity)
+            if lvlrev_scale_out:
+                if exit_settings_resolved is None:
+                    exit_settings_resolved = {}
+                exit_settings_resolved["scale_out"] = lvlrev_scale_out
+                log_info(
+                    f"LVLREV trade: applied scale-out settings "
+                    f"(qty={trade_quantity}, targets={len(lvlrev_scale_out.get('targets', []))})"
+                )
+
         exit_settings_json = json.dumps(exit_settings_resolved) if exit_settings_resolved else None
 
         # Capture config snapshot for audit trail (exit_settings is the source of truth)
@@ -1595,6 +1831,61 @@ class TradeService:
     # =========================================================================
     # PRIVATE - Helpers
     # =========================================================================
+
+    def _build_lvlrev_scale_out_settings(self, trade_quantity: int) -> dict | None:
+        """
+        Build scale-out settings for LVLREV trades from profile's level_reversal_strategy.
+
+        Converts percentage-based targets to absolute quantities.
+        For single-contract positions, 100% exits at first target (no runner).
+
+        Args:
+            trade_quantity: Number of contracts/shares in the trade
+
+        Returns:
+            Scale-out settings dict ready to be stored in exit_settings, or None
+        """
+        profile_config_service = get_profile_config_service()
+        if not profile_config_service or not profile_config_service._profile_settings:
+            return None
+
+        settings = profile_config_service._profile_settings
+        exit_strategy = settings.level_reversal_strategy.exit_strategy
+
+        # Convert percentage targets to absolute quantities
+        targets = []
+        remaining_qty = trade_quantity
+
+        for target in exit_strategy.targets:
+            # Calculate quantity from percentage
+            qty = max(1, round(trade_quantity * target.quantity_pct / 100))
+
+            # Don't exceed remaining quantity
+            qty = min(qty, remaining_qty)
+            if qty <= 0:
+                break
+
+            targets.append(
+                {
+                    "points": target.points,
+                    "quantity": qty,
+                }
+            )
+            remaining_qty -= qty
+
+            # If single contract, exit 100% at first target
+            if trade_quantity == 1:
+                break
+
+        if not targets:
+            return None
+
+        return {
+            "enabled": True,
+            "targets": targets,
+            "runner_breakeven_trigger": exit_strategy.runner_breakeven_trigger,
+            "stop_loss_points": exit_strategy.stop_loss_points,
+        }
 
     async def _resolve_exit_settings(
         self, entry_price: float, direction: str, profile_name: Optional[str] = None

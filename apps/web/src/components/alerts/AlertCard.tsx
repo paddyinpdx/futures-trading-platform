@@ -93,6 +93,18 @@ export function AlertCard({ alert }: AlertCardProps) {
       }
     }
 
+    // Level Reversal (internal level touch alerts)
+    if (msg.includes('lvlrev|')) {
+      const lvlColor = isBullish
+        ? 'bg-teal-500/20 text-teal-700 dark:text-teal-400 border-teal-500/30'
+        : 'bg-amber-500/20 text-amber-700 dark:text-amber-400 border-amber-500/30'
+      return {
+        badge: { icon: '📍', label: 'Level Rev', color: lvlColor },
+        borderColor: isBullish ? 'border-l-teal-500' : 'border-l-amber-500',
+        bgColor: isBullish ? 'bg-teal-500/5' : 'bg-amber-500/5'
+      }
+    }
+
     // VWAP proximity
     if (msg.includes('vwap')) {
       return {

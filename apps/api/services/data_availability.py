@@ -19,9 +19,12 @@ Usage:
 from dataclasses import dataclass, field
 from datetime import date, time
 from enum import Enum
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 import pytz
+
+if TYPE_CHECKING:
+    import asyncpg
 
 from repositories.alerts import AlertRepository
 from repositories.levels import LevelRepository
@@ -91,10 +94,10 @@ class DataRequirement:
     source: str = ""  # Where this requirement came from (for debugging)
     priority: int = Priority.EXIT_CONDITIONS  # Default to lowest priority
 
-    def __hash__(self):
+    def __hash__(self) -> int:
         return hash((self.data_type, self.ticker, self.name))
 
-    def __eq__(self, other):
+    def __eq__(self, other: object) -> bool:
         if not isinstance(other, DataRequirement):
             return False
         return (
@@ -248,7 +251,7 @@ def extract_requirements_from_profile(
         List of DataRequirement objects (deduplicated, priority-ordered)
     """
     # Use dict to dedupe while preserving priority order
-    requirements: dict[tuple, DataRequirement] = {}
+    requirements: dict[tuple[DataType, str, str | None], DataRequirement] = {}
 
     # Handle both typed ProfileSettings and legacy dicts
     if isinstance(profile_settings, ProfileSettings):
@@ -321,7 +324,7 @@ def extract_requirements_from_profile(
 
 def _extract_from_exit_settings(
     exit_settings: dict[str, Any],
-    requirements: dict[tuple, DataRequirement],
+    requirements: dict[tuple[DataType, str, str | None], DataRequirement],
     source_prefix: str,
     default_ticker: str = "MES1",
 ) -> None:
@@ -395,7 +398,7 @@ def estimate_backfill_time(start_date: date, end_date: date) -> int:
 
 
 async def _get_first_alert_times(
-    db_pool,
+    db_pool: "asyncpg.Pool[asyncpg.Record]",
     start_date: date,
     end_date: date,
     usable_alert_pairs: set[tuple[str, str]],
@@ -426,7 +429,7 @@ async def _get_first_alert_times(
 
 
 async def _fetch_and_backfill_prices_for_range(
-    db_pool,
+    db_pool: "asyncpg.Pool[asyncpg.Record]",
     ticker: str,
     start_date: date,
     end_date: date,
@@ -503,7 +506,7 @@ async def _fetch_and_backfill_prices_for_range(
 
 
 async def _check_level_availability(
-    db_pool,
+    db_pool: "asyncpg.Pool[asyncpg.Record]",
     ticker: str,
     level_name: str,
     start_date: date,
@@ -541,7 +544,7 @@ async def _check_level_availability(
 
 
 async def _check_zone_availability(
-    db_pool,
+    db_pool: "asyncpg.Pool[asyncpg.Record]",
     ticker: str,
     start_date: date,
     end_date: date,
@@ -623,7 +626,7 @@ def _build_usable_alert_pairs(
 
 
 async def _check_trade_alerts_availability(
-    db_pool,
+    db_pool: "asyncpg.Pool[asyncpg.Record]",
     ticker: str,
     start_date: date,
     end_date: date,
@@ -717,7 +720,7 @@ async def _check_trade_alerts_availability(
 
 
 async def check_backtest_requirements(
-    db_pool,
+    db_pool: "asyncpg.Pool[asyncpg.Record]",
     profile_name: str,
     profile_settings: dict[str, Any],
     date_range: tuple[date, date],
@@ -849,11 +852,11 @@ async def check_backtest_requirements(
 
 
 async def get_backtest_trade_alerts(
-    db_pool,
+    db_pool: "asyncpg.Pool[asyncpg.Record]",
     profile_settings: dict[str, Any],
     backtest_date: date,
     tz: pytz.BaseTzInfo,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """
     Get all trade alerts for backtesting on a given date.
 
