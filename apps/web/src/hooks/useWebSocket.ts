@@ -89,19 +89,36 @@ export function useWebSocket() {
         updatePrice(data.ticker, data.price)
       },
 
-      // Position Events
+      // Position Events - MERGE updates into existing state
+      // Per CLAUDE-decisions.md: REST authoritative, WebSocket incremental
       PositionsSnapshotEvent: (data) => {
-        // Update all position data from snapshot
         const positionsStore = usePositionsStore.getState()
-        if (data.open_positions) {
-          positionsStore.setOpenPositions(data.open_positions)
+
+        // Check if this is a lightweight P&L update (has open_positions but no closed_positions)
+        // or a full snapshot (has closed_positions array)
+        const isFullSnapshot = Array.isArray(data.closed_positions)
+
+        if (isFullSnapshot) {
+          // Full snapshot from trade lifecycle events - replace all
+          if (data.open_positions) {
+            positionsStore.setOpenPositions(data.open_positions)
+          }
+          if (data.closed_positions) {
+            positionsStore.setClosedPositions(data.closed_positions)
+          }
+          if (data.pending_orders) {
+            positionsStore.setPendingOrders(data.pending_orders)
+          }
+        } else {
+          // Lightweight P&L update - MERGE into existing positions
+          if (data.open_positions) {
+            data.open_positions.forEach((update: { id: string; current_price?: number; points?: number; pnl_pct?: number; pnl_dollars?: number }) => {
+              positionsStore.updatePosition(update.id, update)
+            })
+          }
         }
-        if (data.closed_positions) {
-          positionsStore.setClosedPositions(data.closed_positions)
-        }
-        if (data.pending_orders) {
-          positionsStore.setPendingOrders(data.pending_orders)
-        }
+
+        // Summary always gets updated
         if (data.summary) {
           positionsStore.setSummary(data.summary)
         }
@@ -115,25 +132,25 @@ export function useWebSocket() {
         }
       },
 
-      // Trade Lifecycle Events
+      // Trade Lifecycle Events - fetch fresh data from REST API (authoritative source)
       TradePendingEvent: (data) => {
         console.log('[App] Trade pending:', data)
-        // Positions snapshot will be sent separately
+        fetchAll()  // REST authoritative - fetch complete data
       },
 
       TradeTriggeredEvent: (data) => {
         console.log('[App] Trade triggered:', data)
-        // Positions snapshot will be sent separately
+        fetchAll()  // REST authoritative - fetch complete data
       },
 
       TradeOpenedEvent: (data) => {
         console.log('[App] Trade opened:', data)
-        // Positions snapshot will be sent separately
+        fetchAll()  // REST authoritative - fetch complete data
       },
 
       TradeClosedEvent: (data) => {
         console.log('[App] Trade closed:', data)
-        // Positions snapshot will be sent separately
+        fetchAll()  // REST authoritative - fetch complete data
       },
 
       TradeSettingsChangedEvent: (data) => {

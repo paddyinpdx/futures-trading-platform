@@ -609,6 +609,33 @@ class TradeRepository(BaseRepository):
         """
         return await self.fetch(query, ticker)
 
+    async def get_closed_trades_count(self, since: datetime) -> int:
+        """Get count of closed trades since a given time."""
+        query = """
+            SELECT COUNT(*) FROM trades
+            WHERE status = 'closed' AND closed_at >= $1
+        """
+        result = await self.fetchval(query, since)
+        return result or 0
+
+    async def get_pending_trades_count(self, since: datetime) -> int:
+        """Get count of pending trades since a given time."""
+        query = """
+            SELECT COUNT(*) FROM trades
+            WHERE status = 'pending' AND opened_at >= $1
+        """
+        result = await self.fetchval(query, since)
+        return result or 0
+
+    async def get_closed_pnl_total(self, since: datetime) -> float:
+        """Get total P&L from closed trades since a given time."""
+        query = """
+            SELECT COALESCE(SUM(pnl_dollars), 0) FROM trades
+            WHERE status = 'closed' AND closed_at >= $1
+        """
+        result = await self.fetchval(query, since)
+        return float(result or 0)
+
     async def update_peak_pnl(self, trade_id: UUID, peak_pnl_pct: Decimal) -> None:
         """
         Update trade's peak P&L percentage.

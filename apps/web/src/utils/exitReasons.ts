@@ -16,6 +16,12 @@ export function formatExitReason(reason: string): string {
     eod_close: 'EOD Close',
     manual: 'Manual',
     direction_change: 'Direction Change',
+    // Scale-out exit reasons
+    target_1: 'Target 1',
+    target_2: 'Target 2',
+    target_3: 'Target 3',
+    runner_be_exit: 'Runner BE Exit',
+    scale_out: 'Scale Out',
   }
   return labels[reason] || reason.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())
 }
@@ -33,6 +39,12 @@ export function getExitReasonColor(reason: string): string {
     eod_close: 'text-muted-foreground',
     direction_change: 'text-muted-foreground',
     manual: 'text-muted-foreground',
+    // Scale-out exit reasons
+    target_1: 'text-green-500',
+    target_2: 'text-green-500',
+    target_3: 'text-green-500',
+    runner_be_exit: 'text-blue-500',
+    scale_out: 'text-green-500',
   }
   return colors[reason] || 'text-muted-foreground'
 }
@@ -50,6 +62,12 @@ export function getExitReasonBadgeColor(reason: string): string {
     eod_close: 'border-gray-500 text-gray-500',
     direction_change: 'border-gray-500 text-gray-500',
     manual: 'border-gray-500 text-gray-500',
+    // Scale-out exit reasons
+    target_1: 'border-green-500 text-green-500',
+    target_2: 'border-green-500 text-green-500',
+    target_3: 'border-green-500 text-green-500',
+    runner_be_exit: 'border-blue-500 text-blue-500',
+    scale_out: 'border-green-500 text-green-500',
   }
   return colors[reason] || 'border-muted-foreground text-muted-foreground'
 }

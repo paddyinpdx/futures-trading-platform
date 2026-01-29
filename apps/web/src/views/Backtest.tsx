@@ -182,8 +182,9 @@ export function Backtest() {
     return getToday()
   }, [])
 
-  // State to hold the current run ID (for profile snapshot tab)
+  // State to hold the current run ID and completed_at (for profile snapshot tab)
   const [currentRunId, setCurrentRunId] = useState<string | null>(null)
+  const [currentRunCompletedAt, setCurrentRunCompletedAt] = useState<string | null>(null)
 
   // Initialize page on mount - always fetch latest completed run
   useEffect(() => {
@@ -198,8 +199,9 @@ export function Backtest() {
         const latestRun = runsResponse.runs[0] as BacktestRun | undefined
 
         if (latestRun) {
-          // Store the run ID for profile snapshot tab
+          // Store the run ID and completed_at for profile snapshot tab
           setCurrentRunId(latestRun.id)
+          setCurrentRunCompletedAt(latestRun.completed_at || null)
 
           // Populate UI state from the run
           setStartDate(latestRun.date_range_start)
@@ -769,6 +771,13 @@ export function Backtest() {
               </Button>
             )}
           </div>
+
+          {/* Run timestamp subtitle */}
+          {currentRunCompletedAt && (
+            <div className="text-xs text-muted-foreground mb-3 -mt-2">
+              For latest backtest run on {new Date(currentRunCompletedAt).toLocaleString()}
+            </div>
+          )}
 
           {/* Profile Snapshot Tab */}
           {resultsTab === 'profile' && (

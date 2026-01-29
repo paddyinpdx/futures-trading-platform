@@ -23,7 +23,7 @@ import json
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, cast
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 from uuid import UUID
 
 import asyncpg
@@ -2158,100 +2158,6 @@ class TradeService:
         else:
             return await self.trade_repo.get_open_trades_non_backtest(today_start=today_start)
 
-    async def get_positions_snapshot(
-        self,
-        open_trades: Optional[list[dict[str, Any]]] = None,
-    ) -> dict[str, Any]:
-        """
-        Get complete positions snapshot for dashboard.
-
-        Args:
-            open_trades: Optional list of open trade dicts. If not provided,
-                         fetches using get_open_trades_filtered() which applies
-                         backtest run filtering.
-
-        Returns:
-            Dict with open_positions, closed_positions, pending_orders, summary
-        """
-        from utils.transformers import (
-            transform_closed_position,
-            transform_target_fields,
-        )
-
-        try:
-            today_start = datetime.now(self.tz).replace(hour=0, minute=0, second=0, microsecond=0)
-            today_date = today_start.date()
-
-            # Fetch open trades if not provided (uses backtest filtering)
-            if open_trades is None:
-                open_trades = await self.get_open_trades_filtered()
-
-            # Calculate open positions with live P&L
-            open_positions = await self._calculate_open_positions(open_trades)
-
-            # Fetch pending orders
-            pending_orders_raw = await self.trade_repo.get_pending_trades(today_start)
-            pending_orders = []
-            for order in pending_orders_raw:
-                pending_orders.append(
-                    {
-                        "id": str(order["id"]),
-                        "opened_at": order["opened_at"].isoformat(),
-                        "ticker": order.get("ticker", "MES1"),
-                        "direction": order.get("direction", "bullish"),
-                        "limit_price": float(order["limit_price"])
-                        if order.get("limit_price")
-                        else 0,
-                        "entry_price_mode": order.get("entry_price_mode", "limit_price"),
-                        "trading_account": order["trading_account"],
-                        "target_mode": order.get("target_mode"),
-                        **transform_target_fields(cast(TradeRow, order)),
-                        "raw_score": int(raw)
-                        if (raw := order.get("raw_score")) is not None
-                        else None,
-                        "qualified_score": int(qual)
-                        if (qual := order.get("qualified_score")) is not None
-                        else None,
-                        "is_live": order.get("live", False),
-                        "approval_required": order.get("approval_required", False),
-                    }
-                )
-
-            # Fetch closed trades using effective state logic
-            # (backtest trades + live trades after backtest completed)
-            closed_trades_raw = await self.repos.get_closed_trades_for_date(today_date, today_start)
-
-            closed_positions = [
-                transform_closed_position(cast(TradeRow, trade)) for trade in closed_trades_raw
-            ]
-            closed_pnl_total = sum(float(trade["pnl_dollars"] or 0) for trade in closed_trades_raw)
-
-            # Calculate summary
-            open_pnl_total = sum(pos["pnl_dollars"] for pos in open_positions)
-            breakeven_count = sum(1 for pos in open_positions if pos.get("breakeven_triggered"))
-            summary = {
-                "open_count": len(open_positions),
-                "closed_count": len(closed_positions),
-                "pending_count": len(pending_orders),
-                "breakeven_count": breakeven_count,
-                "total_pnl_dollars": round(open_pnl_total + closed_pnl_total, 2),
-            }
-
-            # Build ticker_prices with current and previous close
-            ticker_prices = await self._build_ticker_prices(today_date)
-
-            return {
-                "open_positions": open_positions,
-                "closed_positions": closed_positions,
-                "pending_orders": pending_orders,
-                "summary": summary,
-                "ticker_prices": ticker_prices,
-            }
-
-        except Exception as e:
-            log_error(f"Failed to get positions snapshot: {e}")
-            raise
-
     async def _build_ticker_prices(self, today_date: date) -> dict[str, Any]:
         """
         Build ticker_prices dict with current and previous close prices.
@@ -2282,79 +2188,80 @@ class TradeService:
 
         return ticker_prices
 
-    async def _calculate_open_positions(self, trades: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Calculate open positions with live P&L from current prices."""
-        from utils.transformers import format_tags, safe_jsonb, transform_target_fields
+    async def get_positions_pnl_update(self) -> dict[str, Any]:
+        """
+        Get lightweight P&L update for WebSocket broadcast.
 
-        open_positions = []
+        Returns only the frequently-changing fields for each position.
+        Frontend merges these into existing state (REST API is authoritative for structure).
 
-        for trade in trades:
-            instrument_type = trade.get("instrument_type", "future")
-            contract_multiplier = trade.get("contract_multiplier", 1)
-            quantity = trade.get("quantity", 1)
+        Per CLAUDE-decisions.md: REST authoritative, WebSocket incremental.
+        """
+        try:
+            today_start = datetime.now(self.tz).replace(hour=0, minute=0, second=0, microsecond=0)
+            today_date = today_start.date()
 
-            # Get prices
-            entry_price = float(trade["entry_price"])
-            ticker = trade.get("ticker", "MES1")
+            # Fetch open trades (uses backtest filtering)
+            open_trades = await self.get_open_trades_filtered()
 
-            # Get current price from provider, fallback to entry price
-            current_price = entry_price
-            if self.price_provider:
-                current_price = await self.price_provider.get_price(ticker) or entry_price
+            # Calculate P&L for each open position
+            open_pnl_updates = []
+            for trade in open_trades:
+                contract_multiplier = trade.get("contract_multiplier", 1)
+                quantity = trade.get("quantity", 1)
+                entry_price = float(trade["entry_price"])
+                ticker = trade.get("ticker", "MES1")
 
-            # P&L calculation
-            price_diff = current_price - entry_price
-            if trade.get("direction") in ("bearish", "short"):
-                price_diff = -price_diff  # Reverse for shorts
+                # Get current price
+                current_price = entry_price
+                if self.price_provider:
+                    current_price = await self.price_provider.get_price(ticker) or entry_price
 
-            pnl_pct = (price_diff / entry_price) * 100 if entry_price else 0
-            pnl_dollars = price_diff * contract_multiplier * quantity
+                # P&L calculation
+                price_diff = current_price - entry_price
+                if trade.get("direction") in ("bearish", "short"):
+                    price_diff = -price_diff
 
-            # Peak/drawdown tracking
-            peak_pnl_pct = float(trade.get("peak_pnl_pct", 0) or 0)
-            max_drawdown_pct = float(trade.get("max_drawdown_pct", 0) or 0)
+                pnl_pct = (price_diff / entry_price) * 100 if entry_price else 0
+                pnl_dollars = price_diff * contract_multiplier * quantity
 
-            if pnl_pct > peak_pnl_pct:
-                peak_pnl_pct = pnl_pct
+                # Only send frequently-changing fields
+                open_pnl_updates.append(
+                    {
+                        "id": str(trade["id"]),
+                        "current_price": current_price,
+                        "points": round(price_diff, 2),
+                        "pnl_pct": round(pnl_pct, 2),
+                        "pnl_dollars": round(pnl_dollars, 2),
+                    }
+                )
 
-            peak_pnl_dollars = (peak_pnl_pct / 100) * entry_price * contract_multiplier
-            max_drawdown_dollars = (max_drawdown_pct / 100) * entry_price * contract_multiplier
+            # Closed positions P&L doesn't change, just send count
+            closed_count = await self.trade_repo.get_closed_trades_count(today_start)
 
-            open_positions.append(
-                {
-                    "id": str(trade["id"]),
-                    "opened_at": trade["opened_at"].isoformat(),
-                    "ticker": ticker,
-                    "trading_account": trade["trading_account"],
-                    "direction": trade.get("direction", "bullish"),
-                    "entry_price": entry_price,
-                    "current_price": current_price,
-                    "points": round(price_diff, 2),
-                    "pnl_pct": round(pnl_pct, 2),
-                    "pnl_dollars": round(pnl_dollars, 2),
-                    "peak_pnl_pct": round(peak_pnl_pct, 2),
-                    "peak_pnl_dollars": round(peak_pnl_dollars, 2),
-                    "max_drawdown_pct": round(max_drawdown_pct, 2),
-                    "max_drawdown_dollars": round(max_drawdown_dollars, 2),
-                    "breakeven_triggered": trade.get("breakeven_triggered", False),
-                    "management_mode": trade.get("management_mode"),
-                    "is_live": trade.get("live", False),
-                    "tags": format_tags(trade.get("tags")),
-                    "manual": trade.get("manual", False),
-                    "raw_confidence": int(raw)
-                    if (raw := trade.get("raw_score")) is not None
-                    else None,
-                    "qualified_confidence": int(qual)
-                    if (qual := trade.get("qualified_score")) is not None
-                    else None,
-                    "qualification_details": safe_jsonb(trade.get("qualification_details")),
-                    "alert_source": trade.get("alert_source"),
-                    "price_source": trade.get("price_source", "live"),
-                    "instrument_type": instrument_type,
-                    "contract_multiplier": contract_multiplier,
-                    "quantity": quantity,
-                    **transform_target_fields(cast(TradeRow, trade)),
-                }
-            )
+            # Pending orders count
+            pending_count = await self.trade_repo.get_pending_trades_count(today_start)
 
-        return open_positions
+            # Calculate totals for summary
+            open_pnl_total = sum(pos["pnl_dollars"] for pos in open_pnl_updates)
+            closed_pnl_total = await self.trade_repo.get_closed_pnl_total(today_start)
+
+            # Build ticker_prices
+            ticker_prices = await self._build_ticker_prices(today_date)
+
+            return {
+                "open_positions": open_pnl_updates,  # Lightweight, for merging
+                "closed_count": closed_count,
+                "pending_count": pending_count,
+                "summary": {
+                    "open_count": len(open_pnl_updates),
+                    "closed_count": closed_count,
+                    "pending_count": pending_count,
+                    "total_pnl_dollars": round(open_pnl_total + closed_pnl_total, 2),
+                },
+                "ticker_prices": ticker_prices,
+            }
+
+        except Exception as e:
+            log_error(f"Failed to get positions P&L update: {e}")
+            raise

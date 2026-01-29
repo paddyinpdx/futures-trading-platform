@@ -1,3 +1,14 @@
+/** A single partial exit in a scale-out sequence */
+export interface PartialExit {
+  sequence: number
+  quantity: number
+  exit_price: number
+  exit_reason: string
+  points: number
+  pnl_dollars: number
+  closed_at: string
+}
+
 export interface Position {
   id: string
   opened_at: string
@@ -38,6 +49,13 @@ export interface Position {
   price_stop_loss?: number | null
   breakeven_mode: 'price_pct' | 'price_level'
   price_breakeven?: number | null
+  // Scale-out fields
+  initial_quantity?: number
+  remaining_quantity?: number
+  runner_breakeven_triggered?: boolean
+  partial_exits?: PartialExit[]  // For open trades with partial closes
+  realized_pnl_dollars?: number  // Sum of P&L from partial exits
+  exits?: PartialExit[]          // For closed trades (all exits)
 }
 
 export interface PositionsPnL {

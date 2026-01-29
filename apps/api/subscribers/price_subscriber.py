@@ -60,16 +60,15 @@ if TYPE_CHECKING:
 # =============================================================================
 
 
-async def broadcast_positions_snapshot(
-    get_db_pool: Callable,
+async def broadcast_positions_pnl_update(
     get_trading_engine: Callable,
 ) -> None:
     """
-    Shared helper to broadcast positions snapshot to frontend.
+    Broadcast lightweight P&L update to frontend.
 
-    Used by multiple subscribers to ensure consistent behavior.
-    Uses TradeService.get_positions_snapshot() which automatically
-    applies backtest run filtering for open trades.
+    Per CLAUDE-decisions.md: REST authoritative, WebSocket incremental.
+    Only sends frequently-changing fields (price, P&L). Frontend merges
+    into existing state. Structure comes from REST API.
     """
     if should_suppress_broadcast():
         return
@@ -79,9 +78,8 @@ async def broadcast_positions_snapshot(
     if not trading_engine:
         return
 
-    # TradeService has get_positions_snapshot() method
-    snapshot = await trading_engine.get_positions_snapshot()
-    await send_to_frontend("PositionsSnapshotEvent", snapshot)
+    pnl_update = await trading_engine.get_positions_pnl_update()
+    await send_to_frontend("PositionsSnapshotEvent", pnl_update)
 
 
 # =============================================================================
@@ -204,7 +202,7 @@ class TradeMonitoringSubscriber:
 
 
 class PositionsSnapshotSubscriber:
-    """Broadcasts positions snapshot on price updates for live P&L display."""
+    """Broadcasts lightweight P&L updates on price changes for live display."""
 
     def __init__(
         self,
@@ -217,23 +215,25 @@ class PositionsSnapshotSubscriber:
         self.get_error_service = get_error_service
 
     async def handle(self, event: PriceUpdatedEvent) -> None:
-        """Broadcast positions snapshot on price update (skip during backtest)."""
+        """Broadcast P&L update on price change (skip during backtest)."""
         if event.time_context is not None:
             return
 
         try:
-            await broadcast_positions_snapshot(self.get_db_pool, self.get_trading_engine)
+            # Use lightweight P&L update for periodic broadcasts
+            # Full snapshots only sent on trade lifecycle events
+            await broadcast_positions_pnl_update(self.get_trading_engine)
         except Exception as e:  # noqa: BLE001 - event handler boundary
             error_service = self.get_error_service() if self.get_error_service else None
             if error_service:
                 await error_service.report_error(
                     exception=e,
-                    context="positions_snapshot",
-                    error_code="POSITIONS_BROADCAST_FAILED",
+                    context="positions_pnl_update",
+                    error_code="POSITIONS_PNL_BROADCAST_FAILED",
                     details={"ticker": event.ticker},
                 )
             else:
-                log_error(f"Failed to broadcast positions snapshot: {e}")
+                log_error(f"Failed to broadcast positions P&L update: {e}")
 
 
 # =============================================================================
@@ -257,7 +257,7 @@ class TradePendingSubscriber:
         self.get_error_service = get_error_service
 
     async def handle(self, event: TradePendingEvent) -> None:
-        """Handle pending trade: broadcast and announce."""
+        """Handle pending trade: broadcast event (frontend fetches fresh data)."""
         if event.time_context is not None:
             return
 
@@ -266,7 +266,7 @@ class TradePendingSubscriber:
         try:
             if not should_suppress_broadcast():
                 await send_to_frontend("TradePendingEvent", serialize_for_json(event.trade))
-                await broadcast_positions_snapshot(self.get_db_pool, self.get_trading_engine)
+                # No snapshot - frontend calls fetchAll() on trade events (REST authoritative)
 
             if kokoro_tts:
                 trade = event.trade
@@ -335,7 +335,7 @@ class TradeTriggeredSubscriber:
 
 
 class TradeOpenedSubscriber:
-    """Handles TradeOpenedEvent: WebSocket broadcast, positions snapshot, and TTS."""
+    """Handles TradeOpenedEvent: WebSocket broadcast and TTS."""
 
     def __init__(
         self,
@@ -350,7 +350,7 @@ class TradeOpenedSubscriber:
         self.get_error_service = get_error_service
 
     async def handle(self, event: TradeOpenedEvent) -> None:
-        """Handle opened trade: broadcast, snapshot, and announce."""
+        """Handle opened trade: broadcast event (frontend fetches fresh data)."""
         if event.time_context is not None:
             return
 
@@ -359,7 +359,7 @@ class TradeOpenedSubscriber:
         try:
             if not should_suppress_broadcast():
                 await send_to_frontend("TradeOpenedEvent", serialize_for_json(event.trade))
-                await broadcast_positions_snapshot(self.get_db_pool, self.get_trading_engine)
+                # No snapshot - frontend calls fetchAll() on trade events (REST authoritative)
 
             if kokoro_tts:
                 msg = format_trade_open_for_tts(event.trade)
@@ -381,7 +381,7 @@ class TradeOpenedSubscriber:
 
 
 class TradeClosedSubscriber:
-    """Handles TradeClosedEvent: WebSocket broadcast, positions snapshot, and TTS."""
+    """Handles TradeClosedEvent: WebSocket broadcast and TTS."""
 
     def __init__(
         self,
@@ -396,7 +396,7 @@ class TradeClosedSubscriber:
         self.get_error_service = get_error_service
 
     async def handle(self, event: TradeClosedEvent) -> None:
-        """Handle closed trade: broadcast, snapshot, and announce."""
+        """Handle closed trade: broadcast event (frontend fetches fresh data)."""
         if event.time_context is not None:
             return
 
@@ -405,7 +405,7 @@ class TradeClosedSubscriber:
         try:
             if not should_suppress_broadcast():
                 await send_to_frontend("TradeClosedEvent", serialize_for_json(event.trade))
-                await broadcast_positions_snapshot(self.get_db_pool, self.get_trading_engine)
+                # No snapshot - frontend calls fetchAll() on trade events (REST authoritative)
 
             if kokoro_tts:
                 msg = format_trade_close_for_tts(event.trade)

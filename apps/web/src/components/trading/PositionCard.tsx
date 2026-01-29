@@ -8,10 +8,20 @@ import { PriceTargetEditor } from './PriceTargetEditor'
 import { TradeLogsDialog } from './TradeLogsDialog'
 import { PriceAge } from '@/components/common/PriceAge'
 import { formatPrice } from '@/lib/utils'
-import { formatExitReason } from '@/utils/exitReasons'
-import type { Position } from '@/api/types'
+import { formatExitReason, getExitReasonColor } from '@/utils/exitReasons'
+import type { Position, PartialExit } from '@/api/types'
 import { api } from '@/api/client'
 import { FileText } from 'lucide-react'
+
+// Check if trade has scale-out data
+function isScaleOutTrade(position: Position): boolean {
+  const hasPartialExits = (position.partial_exits?.length ?? 0) > 0
+  const hasMultipleExits = (position.exits?.length ?? 0) > 1
+  const hasRemainingDiff = position.initial_quantity !== undefined &&
+                           position.remaining_quantity !== undefined &&
+                           position.initial_quantity !== position.remaining_quantity
+  return hasPartialExits || hasMultipleExits || hasRemainingDiff
+}
 
 // Calculate points difference based on direction
 function calculatePoints(entryPrice: number, exitPrice: number, direction: string): number {
@@ -89,7 +99,14 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
         <div className="flex flex-col gap-1">
           <CardTitle className="text-sm font-medium flex items-center gap-2">
             <span>{position.ticker}</span>
-            <span className="text-muted-foreground">×{position.quantity}</span>
+            {/* Show position fraction for scale-out trades, otherwise just quantity */}
+            {isScaleOutTrade(position) && !isClosed ? (
+              <span className="text-muted-foreground">
+                {position.remaining_quantity ?? position.quantity}/{position.initial_quantity ?? position.quantity}
+              </span>
+            ) : (
+              <span className="text-muted-foreground">×{position.initial_quantity ?? position.quantity}</span>
+            )}
             <span className={direction === 'long' ? 'text-green-500' : 'text-red-500'}>
               {direction === 'long' ? 'LONG' : 'SHORT'}
             </span>
@@ -141,6 +158,11 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
               BE
             </span>
           )}
+          {position.runner_breakeven_triggered && (
+            <span className="text-xs px-2 py-0.5 rounded-full bg-purple-500/10 text-purple-500 border border-purple-500/20" title="Runner breakeven triggered">
+              Runner BE
+            </span>
+          )}
           <DirectionBadge direction={direction} />
         </div>
       </CardHeader>
@@ -180,6 +202,81 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
               </span>
             </div>
           </div>
+
+          {/* Scale-out: Partial Exits for open trades */}
+          {!isClosed && isScaleOutTrade(position) && position.partial_exits && position.partial_exits.length > 0 && (
+            <div className="border-t pt-2">
+              <div className="text-xs text-muted-foreground mb-1">Partial Exits</div>
+              <div className="space-y-1">
+                {position.partial_exits.map((exit: PartialExit) => (
+                  <div key={exit.sequence} className="flex items-center justify-between text-xs">
+                    <div className="flex items-center gap-2">
+                      <span className="text-muted-foreground">{exit.quantity}×</span>
+                      <span>${formatPrice(exit.exit_price)}</span>
+                      <span className={getExitReasonColor(exit.exit_reason)}>
+                        {formatExitReason(exit.exit_reason)}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className={exit.points >= 0 ? 'text-green-500' : 'text-red-500'}>
+                        {exit.points >= 0 ? '+' : ''}{exit.points.toFixed(1)} pts
+                      </span>
+                      <span className={exit.pnl_dollars >= 0 ? 'text-green-500' : 'text-red-500'}>
+                        {exit.pnl_dollars >= 0 ? '+' : ''}${exit.pnl_dollars.toFixed(2)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {/* Split P&L: Realized + Unrealized */}
+              {position.realized_pnl_dollars !== undefined && (
+                <div className="mt-2 pt-2 border-t border-dashed text-xs space-y-1">
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Realized:</span>
+                    <span className={position.realized_pnl_dollars >= 0 ? 'text-green-500/80' : 'text-red-500/80'}>
+                      {position.realized_pnl_dollars >= 0 ? '+' : ''}${position.realized_pnl_dollars.toFixed(2)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Unrealized:</span>
+                    <span className={(position.pnl_dollars - position.realized_pnl_dollars) >= 0 ? 'text-green-500' : 'text-red-500'}>
+                      {(position.pnl_dollars - position.realized_pnl_dollars) >= 0 ? '+' : ''}${(position.pnl_dollars - position.realized_pnl_dollars).toFixed(2)}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Scale-out: Exits breakdown for closed trades */}
+          {isClosed && position.exits && position.exits.length > 1 && (
+            <div className="border-t pt-2">
+              <div className="text-xs text-muted-foreground mb-1">
+                {position.initial_quantity ?? position.quantity} contracts, {position.exits.length} exits
+              </div>
+              <div className="space-y-1">
+                {position.exits.map((exit: PartialExit) => (
+                  <div key={exit.sequence} className="flex items-center justify-between text-xs">
+                    <div className="flex items-center gap-2">
+                      <span className="text-muted-foreground">{exit.quantity}×</span>
+                      <span>${formatPrice(exit.exit_price)}</span>
+                      <span className={getExitReasonColor(exit.exit_reason)}>
+                        {formatExitReason(exit.exit_reason)}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className={exit.points >= 0 ? 'text-green-500' : 'text-red-500'}>
+                        {exit.points >= 0 ? '+' : ''}{exit.points.toFixed(1)} pts
+                      </span>
+                      <span className={exit.pnl_dollars >= 0 ? 'text-green-500' : 'text-red-500'}>
+                        {exit.pnl_dollars >= 0 ? '+' : ''}${exit.pnl_dollars.toFixed(2)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-2 text-sm">
             {/* Row 1: Trade Alert */}

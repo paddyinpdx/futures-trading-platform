@@ -84,6 +84,26 @@ export function TradingProfiles() {
       migrated = true
     }
 
+    // Initialize scale_out with defaults if not present
+    // Default: 100% @ +20pts, 0% @ second target (effectively single exit)
+    if (!settings.management?.exit_settings?.scale_out) {
+      settings.management = {
+        ...settings.management,
+        exit_settings: {
+          ...settings.management?.exit_settings,
+          scale_out: {
+            enabled: true,
+            targets: [
+              { points: 20, quantity_pct: 100 },
+              { points: 30, quantity_pct: 0 },
+            ],
+            runner_breakeven_trigger: null,
+          },
+        },
+      }
+      migrated = true
+    }
+
     setEditedSettings(settings)
     setRestrictions(profile.settings.management?.restrictions || [])
     setHasChanges(migrated) // Mark dirty if settings were migrated
@@ -517,7 +537,7 @@ export function TradingProfiles() {
                     </select>
                   </div>
 
-                  {/* Level Reversal - MES1 only for now */}
+                  {/* MES Prior RTH High/Low Scalp (internal level touch alerts) */}
                   <div className="flex items-center gap-3 ml-4 h-7">
                     <label className="flex items-center gap-2 text-sm">
                       <input
@@ -526,7 +546,7 @@ export function TradingProfiles() {
                         onChange={(e) => updateAlertType('level_reversal', e.target.checked, 'SPX')}
                         className="h-3.5 w-3.5"
                       />
-                      MES1 Level Reversal (LVLREV)
+                      MES Prior RTH High/Low Scalp (HLS)
                     </label>
                   </div>
                 </div>
@@ -707,22 +727,149 @@ export function TradingProfiles() {
                   )}
                 </div>
 
-                {/* Take Profit */}
-                <UnifiedExitConditionEditor
-                  label="Take Profit"
-                  labelColor="text-green-600"
-                  condition={editedSettings.management.exit_settings?.take_profit}
-                  onChange={(c) =>
-                    updateManagement({
-                      exit_settings: {
-                        ...editedSettings.management.exit_settings,
-                        take_profit: c,
-                      },
-                    })
-                  }
-                  defaultPoints={20}
-                  showPctFromEntry
-                />
+                {/* Tiered Profit Taking (Scale-Out) */}
+                <div className="py-2">
+                  <div className="flex items-center gap-2 mb-2">
+                    <span className="text-sm font-medium text-green-600 w-24">Take Profit</span>
+                    <span className="text-xs text-muted-foreground">
+                      (tiered exits - second row 0% = single exit)
+                    </span>
+                  </div>
+
+                  {/* Target 1 */}
+                  <div className="flex items-center gap-2 ml-4 mb-1">
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      value={editedSettings.management.exit_settings?.scale_out?.targets?.[0]?.quantity_pct ?? 100}
+                      onChange={(e) => {
+                        const pct = Math.min(100, Math.max(0, parseInt(e.target.value) || 0))
+                        const currentScaleOut = editedSettings.management.exit_settings?.scale_out
+                        const targets = [...(currentScaleOut?.targets || [])]
+                        if (targets.length === 0) {
+                          targets.push({ points: 20, quantity_pct: pct })
+                        } else {
+                          targets[0] = { ...targets[0], quantity_pct: pct }
+                        }
+                        updateManagement({
+                          exit_settings: {
+                            ...editedSettings.management.exit_settings,
+                            scale_out: {
+                              ...currentScaleOut,
+                              enabled: true,
+                              targets,
+                            },
+                          },
+                        })
+                      }}
+                      className="w-16 h-7 text-sm px-2 rounded border bg-background"
+                    />
+                    <span className="text-sm text-muted-foreground">% @</span>
+                    <input
+                      type="number"
+                      min="1"
+                      value={editedSettings.management.exit_settings?.scale_out?.targets?.[0]?.points ?? 20}
+                      onChange={(e) => {
+                        const points = Math.max(1, parseFloat(e.target.value) || 1)
+                        const currentScaleOut = editedSettings.management.exit_settings?.scale_out
+                        const targets = [...(currentScaleOut?.targets || [])]
+                        if (targets.length === 0) {
+                          targets.push({ points, quantity_pct: 100 })
+                        } else {
+                          targets[0] = { ...targets[0], points }
+                        }
+                        updateManagement({
+                          exit_settings: {
+                            ...editedSettings.management.exit_settings,
+                            scale_out: {
+                              ...currentScaleOut,
+                              enabled: true,
+                              targets,
+                            },
+                          },
+                        })
+                      }}
+                      className="w-16 h-7 text-sm px-2 rounded border bg-background"
+                    />
+                    <span className="text-sm text-muted-foreground">pts</span>
+                  </div>
+
+                  {/* Target 2 */}
+                  <div className="flex items-center gap-2 ml-4 mb-2">
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      value={editedSettings.management.exit_settings?.scale_out?.targets?.[1]?.quantity_pct ?? 0}
+                      onChange={(e) => {
+                        const pct = Math.min(100, Math.max(0, parseInt(e.target.value) || 0))
+                        const currentScaleOut = editedSettings.management.exit_settings?.scale_out
+                        const targets = [...(currentScaleOut?.targets || [])]
+                        // Ensure target 1 exists
+                        if (targets.length === 0) {
+                          targets.push({ points: 20, quantity_pct: 100 })
+                        }
+                        // Set or update target 2
+                        if (targets.length === 1) {
+                          targets.push({ points: 30, quantity_pct: pct })
+                        } else {
+                          targets[1] = { ...targets[1], quantity_pct: pct }
+                        }
+                        updateManagement({
+                          exit_settings: {
+                            ...editedSettings.management.exit_settings,
+                            scale_out: {
+                              ...currentScaleOut,
+                              enabled: true,
+                              targets,
+                            },
+                          },
+                        })
+                      }}
+                      className="w-16 h-7 text-sm px-2 rounded border bg-background"
+                    />
+                    <span className="text-sm text-muted-foreground">% @</span>
+                    <input
+                      type="number"
+                      min="1"
+                      value={editedSettings.management.exit_settings?.scale_out?.targets?.[1]?.points ?? 30}
+                      onChange={(e) => {
+                        const points = Math.max(1, parseFloat(e.target.value) || 1)
+                        const currentScaleOut = editedSettings.management.exit_settings?.scale_out
+                        const targets = [...(currentScaleOut?.targets || [])]
+                        // Ensure target 1 exists
+                        if (targets.length === 0) {
+                          targets.push({ points: 20, quantity_pct: 100 })
+                        }
+                        // Set or update target 2
+                        if (targets.length === 1) {
+                          targets.push({ points, quantity_pct: 0 })
+                        } else {
+                          targets[1] = { ...targets[1], points }
+                        }
+                        updateManagement({
+                          exit_settings: {
+                            ...editedSettings.management.exit_settings,
+                            scale_out: {
+                              ...currentScaleOut,
+                              enabled: true,
+                              targets,
+                            },
+                          },
+                        })
+                      }}
+                      className="w-16 h-7 text-sm px-2 rounded border bg-background"
+                      disabled={(editedSettings.management.exit_settings?.scale_out?.targets?.[1]?.quantity_pct ?? 0) === 0}
+                    />
+                    <span className="text-sm text-muted-foreground">pts</span>
+                  </div>
+
+                  {/* Note about MES Prior RTH High/Low Scalp */}
+                  <div className="ml-4 text-xs text-muted-foreground/70 italic">
+                    Note: Does not apply to MES Prior RTH High/Low Scalp (HLS) — those use backtest-optimized settings.
+                  </div>
+                </div>
 
                 {/* Loss of 5m 8 EMA */}
                 <div className="flex items-center gap-3 py-2">
