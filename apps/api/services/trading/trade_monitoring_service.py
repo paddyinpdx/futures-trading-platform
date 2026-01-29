@@ -18,12 +18,13 @@ import json
 from dataclasses import dataclass, field
 from datetime import datetime, time
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, List, Optional
+from typing import TYPE_CHECKING, Any, List, Optional, cast
 from uuid import UUID
 
 import pytz
 
 from context import TimeContext
+from domain.types import TradeRow
 from repositories import Repositories
 from schemas.trading_profiles import (
     BreakevenSettings,
@@ -249,10 +250,14 @@ class TradeMonitoringService:
             if exit_settings_dict and remaining_qty > 0:
                 if isinstance(exit_settings_dict, str):
                     exit_settings_dict = json.loads(exit_settings_dict)
+                # JSONB is typed as JsonValue but we know it's a dict after deserialization
+                if not isinstance(exit_settings_dict, dict):
+                    continue
                 scale_out = exit_settings_dict.get("scale_out")
-                if scale_out and scale_out.get("enabled"):
+                if scale_out and isinstance(scale_out, dict) and scale_out.get("enabled"):
                     try:
-                        scale_out_settings = ScaleOutSettings(**scale_out)
+                        # Cast JSONB nested dict to dict[str, Any] for Pydantic
+                        scale_out_settings = ScaleOutSettings(**cast(dict[str, Any], scale_out))
                         scale_out_exits = self._check_scale_out_exits(
                             trade=trade,
                             current_price=current_price,
@@ -287,8 +292,12 @@ class TradeMonitoringService:
                 # Handle JSON string from database (asyncpg may return string for JSONB)
                 if isinstance(exit_settings_dict, str):
                     exit_settings_dict = json.loads(exit_settings_dict)
+                # JSONB is typed as JsonValue but we know it's a dict after deserialization
+                if not isinstance(exit_settings_dict, dict):
+                    continue
                 try:
-                    exit_settings = ExitSettings(**exit_settings_dict)
+                    # Cast JSONB dict to dict[str, Any] for Pydantic
+                    exit_settings = ExitSettings(**cast(dict[str, Any], exit_settings_dict))
                 except Exception as e:  # noqa: BLE001 - exit settings parse failure
                     if self.error_service:
                         from services.error_service import ErrorSeverity
@@ -528,10 +537,11 @@ class TradeMonitoringService:
                                     time_context,
                                 )
 
-                                # Get trade's EMA state
-                                ema_at_open = trade.get("ema_at_open")
-                                if ema_at_open is not None:
-                                    ema_at_open = float(ema_at_open)
+                                # Get trade's EMA state (convert Decimal to float)
+                                ema_at_open_raw = trade.get("ema_at_open")
+                                ema_at_open: float | None = (
+                                    float(ema_at_open_raw) if ema_at_open_raw is not None else None
+                                )
                                 ema_reclaimed = trade.get("ema_reclaimed", False)
                                 ema_reclaim_start = trade.get("ema_reclaim_start")
 
@@ -816,7 +826,7 @@ class TradeMonitoringService:
 
     def _check_scale_out_exits(
         self,
-        trade: dict[str, Any],
+        trade: TradeRow,
         current_price: float,
         scale_out_settings: ScaleOutSettings,
     ) -> list[dict[str, Any]]:
