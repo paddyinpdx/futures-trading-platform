@@ -32,7 +32,7 @@ async def get_errors(
         description="Group identical errors and return count (default True)",
     ),
     repos: Repositories = Depends(get_repositories),
-) -> ErrorsListResponse:
+):
     """
     Get recent errors from the system.
 

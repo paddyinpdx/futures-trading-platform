@@ -13,7 +13,7 @@ router = APIRouter(prefix="/accounts", tags=["Accounts"])
 
 
 @router.get("", response_model=AccountsResponse, summary="Accounts")
-async def get_accounts(engine=Depends(get_trading_engine)) -> AccountsResponse:
+async def get_accounts(engine=Depends(get_trading_engine)):
     """List of available trading accounts."""
     return {
         "accounts": engine.trading_config.list_accounts(),

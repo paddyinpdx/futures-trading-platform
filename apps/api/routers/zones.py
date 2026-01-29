@@ -20,7 +20,7 @@ async def get_current_zones(
     start_date: str = Query(default=None, description="Start date (YYYY-MM-DD) in PT"),
     end_date: str = Query(default=None, description="End date (YYYY-MM-DD) in PT"),
     repos: Repositories = Depends(get_repositories),
-) -> ZonesResponse:
+):
     """Zones for a given ticker that haven't been invalidated."""
     parsed_start = parse_date_param(start_date, "start_date")
     parsed_end = parse_date_param(end_date, "end_date")

@@ -30,7 +30,7 @@ async def get_gap_history(
     end_date: str = Query(default=None, description="End date (YYYY-MM-DD) in PT"),
     limit: int = Query(default=30, ge=1, le=365, description="Maximum gaps to return"),
     repos: Repositories = Depends(get_repositories),
-) -> GapHistoryResponse:
+):
     """Gap history for a given ticker, optionally filtered by date range."""
     parsed_start = parse_date_param(start_date, "start_date")
     parsed_end = parse_date_param(end_date, "end_date")

@@ -60,7 +60,7 @@ async def announcement_scheduler(voice_config: dict[str, Any], get_kokoro_tts):
         f"{len(holidays)} holidays, {len(early_close)} early close days"
     )
 
-    played_today = set()
+    played_today: set[int] = set()
 
     while True:
         now = datetime.now(pytz.timezone("America/Los_Angeles"))

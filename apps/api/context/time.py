@@ -58,7 +58,7 @@ class TimeContext:
         if not self.ticker:
             raise ValueError("ticker is required for TimeContext")
 
-    def get_price(self, ticker: str = None) -> Optional[float]:
+    def get_price(self, ticker: Optional[str] = None) -> Optional[float]:
         """
         Get the most recent price at or before current simulation time.
 
@@ -82,7 +82,7 @@ class TimeContext:
                 break
         return price
 
-    def get_price_at(self, ts: datetime, ticker: str = None) -> Optional[float]:
+    def get_price_at(self, ts: datetime, ticker: Optional[str] = None) -> Optional[float]:
         """
         Get the most recent price at or before a specific timestamp.
 

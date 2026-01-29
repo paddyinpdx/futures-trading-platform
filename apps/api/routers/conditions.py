@@ -20,7 +20,7 @@ async def get_conditions(
     ticker: str = Query(..., description="Ticker symbol (e.g., SPX, MES1, SPY)"),
     limit: int = Query(default=100, ge=1, le=1000, description="Maximum conditions to return"),
     repos: Repositories = Depends(get_repositories),
-) -> ConditionsResponse:
+):
     """Market conditions for a given ticker."""
     ticker = normalize_ticker(ticker)
     conditions = await repos.conditions.get_conditions(ticker, limit)
@@ -31,7 +31,7 @@ async def get_conditions(
 @router.get(
     "/thresholds", response_model=ConditionsCriteriaResponse, summary="Condition Thresholds"
 )
-async def get_conditions_criteria() -> ConditionsCriteriaResponse:
+async def get_conditions_criteria():
     """
     Threshold values for classifying market conditions.
 

@@ -36,12 +36,12 @@ async def get_current_levels(
         default=None, alias="date", description="Filter to levels from specific date"
     ),
     repos: Repositories = Depends(get_repositories),
-) -> LevelsResponse:
+):
     """Most recent value for each level for a given ticker.
 
     If date is provided, returns levels from that specific date.
     Otherwise returns the overall most recent levels.
     """
     levels = await repos.levels.get_current_levels(ticker, target_date)
-    items = [_add_icons(level) for level in levels]
+    items = [_add_icons(dict(level)) for level in levels]
     return {"items": items, "count": len(items)}
