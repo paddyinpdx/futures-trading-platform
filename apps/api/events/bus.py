@@ -67,6 +67,7 @@ class EventBus:
         self._subscribers: Dict[str, List[Callable]] = {}
         self._db_pool = None
         self._event_repo = None
+        self._error_service = None
         self._redis_enabled = os.environ.get("REDIS_URL") is not None
 
     def set_db_pool(self, db_pool) -> None:
@@ -75,6 +76,10 @@ class EventBus:
 
         self._db_pool = db_pool
         self._event_repo = EventRepository(db_pool)
+
+    def set_error_service(self, error_service) -> None:
+        """Set the error service for reporting handler failures."""
+        self._error_service = error_service
 
     def _extract_event_timestamp(self, event: Any) -> Any:
         """
@@ -184,6 +189,20 @@ class EventBus:
                 if isinstance(result, Exception):
                     handler_name = handlers[i].__name__ if i < len(handlers) else "unknown"
                     log_error(f"Handler {handler_name} failed: {result}")
+                    # Report to ErrorService so it appears on the Errors page
+                    if self._error_service:
+                        try:
+                            await self._error_service.report_error(
+                                exception=result,
+                                context="event_bus",
+                                error_code="EVENT_HANDLER_FAILED",
+                                details={
+                                    "handler": handler_name,
+                                    "event_type": event_type,
+                                },
+                            )
+                        except Exception:  # noqa: BLE001 - don't fail on error reporting
+                            pass
 
     async def _publish_to_redis(self, event_type: str, data: Any, payload: dict[str, Any]):
         """

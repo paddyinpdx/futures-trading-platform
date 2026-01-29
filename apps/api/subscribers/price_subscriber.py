@@ -780,7 +780,7 @@ class LevelTouchSubscriber:
     def __init__(
         self,
         get_db_pool: Callable = None,
-        get_level_touch_config: Callable = None,
+        get_profile_config_service: Callable = None,
         get_error_service: Callable = None,
     ):
         """
@@ -788,14 +788,16 @@ class LevelTouchSubscriber:
 
         Args:
             get_db_pool: Function returning database connection pool
-            get_level_touch_config: Function returning LevelTouchConfig
+            get_profile_config_service: Function returning ProfileConfigService
             get_error_service: Function returning ErrorService
         """
         self.get_db_pool = get_db_pool
-        self.get_level_touch_config = get_level_touch_config
+        self.get_profile_config_service = get_profile_config_service
         self.get_error_service = get_error_service
         # Lazy-loaded detector (needs config from profile)
         self._detector = None
+        # Track if we've already logged "not enabled" to avoid spam
+        self._logged_not_enabled = False
 
     async def handle(self, event: PriceUpdatedEvent) -> None:
         """Handle price update by checking for level touches."""
@@ -834,17 +836,48 @@ class LevelTouchSubscriber:
                 log_error(f"Error in level touch detection: {e}")
 
     async def _init_detector(self, ticker: str) -> None:
-        """Initialize the level touch detector from config."""
+        """Initialize the level touch detector from profile config."""
+        from services.level_touch_detector import LevelTouchConfig, LevelTouchDetector
+
         db_pool = self.get_db_pool() if self.get_db_pool else None
         if not db_pool:
             return
 
-        config = self.get_level_touch_config() if self.get_level_touch_config else None
-        if not config or not config.enabled:
-            log_debug("Level touch detection not enabled")
+        # Get profile config service and fetch settings asynchronously
+        profile_config_service = (
+            self.get_profile_config_service() if self.get_profile_config_service else None
+        )
+        if not profile_config_service:
+            if not self._logged_not_enabled:
+                log_debug("Level touch detection: no profile config service")
+                self._logged_not_enabled = True
             return
 
-        from services.level_touch_detector import LevelTouchDetector
+        try:
+            settings = await profile_config_service.get_profile_settings()
+        except Exception as e:  # noqa: BLE001 - profile may not be configured
+            if not self._logged_not_enabled:
+                log_debug(f"Level touch detection: failed to get profile settings: {e}")
+                self._logged_not_enabled = True
+            return
+
+        # Check if level_reversal is enabled in the profile
+        alert_types = settings.qualification.alert_types
+        if not alert_types.level_reversal.enabled:
+            if not self._logged_not_enabled:
+                log_debug("Level touch detection not enabled in profile")
+                self._logged_not_enabled = True
+            return
+
+        # Build config from profile's level_reversal_strategy
+        strategy = settings.level_reversal_strategy
+        config = LevelTouchConfig(
+            enabled=True,
+            levels=strategy.levels,
+            min_travel_points=strategy.min_travel_points,
+            touch_threshold_points=strategy.touch_threshold_points,
+            raw_score=strategy.raw_score,
+        )
 
         self._detector = LevelTouchDetector(
             db_pool=db_pool,
@@ -866,7 +899,6 @@ def register_subscribers(
     get_kokoro_tts: Callable = None,
     get_profile_config_service: Callable = None,
     get_error_service: Callable = None,
-    get_level_touch_config: Callable = None,
 ) -> None:
     """
     Register all event subscribers.
@@ -878,7 +910,6 @@ def register_subscribers(
         get_kokoro_tts: Function returning TTS instance
         get_profile_config_service: Function returning ProfileConfigService
         get_error_service: Function returning ErrorService for centralized error reporting
-        get_level_touch_config: Function returning LevelTouchConfig for level reversal detection
     """
     # Price event subscribers
     price_updated = PriceUpdatedSubscriber(get_error_service=get_error_service)
@@ -901,10 +932,10 @@ def register_subscribers(
         event_bus.subscribe("PriceUpdatedEvent", positions_snapshot.handle)
 
     # Level touch subscriber (internal alert generation for level reversal strategy)
-    if get_db_pool and get_level_touch_config:
+    if get_db_pool and get_profile_config_service:
         level_touch = LevelTouchSubscriber(
             get_db_pool=get_db_pool,
-            get_level_touch_config=get_level_touch_config,
+            get_profile_config_service=get_profile_config_service,
             get_error_service=get_error_service,
         )
         event_bus.subscribe("PriceUpdatedEvent", level_touch.handle)
