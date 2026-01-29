@@ -128,7 +128,6 @@ module = [
     "brokers.*",
     "events.*",
     "context.*",
-    "core.*",
 ]
 ignore_errors = true
 
