@@ -25,8 +25,9 @@ Usage:
 """
 
 import asyncio
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Any, Callable, Optional, cast
 
+from domain.types import JsonValue
 from services.broadcaster import send_to_frontend, should_suppress_broadcast
 from events import (
     ErrorRaisedEvent,
@@ -52,7 +53,7 @@ from utils.transformers import serialize_for_json
 from utils.tts_formatters import format_trade_close_for_tts, format_trade_open_for_tts
 
 if TYPE_CHECKING:
-    pass
+    from services.level_touch_detector import LevelTouchDetector
 
 
 # =============================================================================
@@ -61,7 +62,7 @@ if TYPE_CHECKING:
 
 
 async def broadcast_positions_pnl_update(
-    get_trading_engine: Callable,
+    get_trading_engine: Callable[..., Any],
 ) -> None:
     """
     Broadcast lightweight P&L update to frontend.
@@ -73,7 +74,7 @@ async def broadcast_positions_pnl_update(
     if should_suppress_broadcast():
         return
 
-    trading_engine = get_trading_engine() if get_trading_engine else None
+    trading_engine = get_trading_engine() if get_trading_engine is not None else None
 
     if not trading_engine:
         return
@@ -90,7 +91,7 @@ async def broadcast_positions_pnl_update(
 class PriceUpdatedSubscriber:
     """Broadcasts price updates to WebSocket clients."""
 
-    def __init__(self, get_error_service: Callable = None):
+    def __init__(self, get_error_service: Optional[Callable[..., Any]] = None):
         self.get_error_service = get_error_service
 
     async def handle(self, event: PriceUpdatedEvent) -> None:
@@ -112,7 +113,7 @@ class PriceUpdatedSubscriber:
                 },
             )
         except Exception as e:  # noqa: BLE001 - event handler boundary
-            error_service = self.get_error_service() if self.get_error_service else None
+            error_service = self.get_error_service() if self.get_error_service is not None else None
             if error_service:
                 await error_service.report_warning(
                     exception=e,
@@ -129,9 +130,9 @@ class TradeMonitoringSubscriber:
 
     def __init__(
         self,
-        get_trading_engine: Callable,
-        get_kokoro_tts: Callable = None,
-        get_error_service: Callable = None,
+        get_trading_engine: Callable[..., Any],
+        get_kokoro_tts: Optional[Callable[..., Any]] = None,
+        get_error_service: Optional[Callable[..., Any]] = None,
     ):
         self.get_trading_engine = get_trading_engine
         self.get_kokoro_tts = get_kokoro_tts
@@ -139,7 +140,7 @@ class TradeMonitoringSubscriber:
 
     async def handle(self, event: PriceUpdatedEvent) -> None:
         """Check trades on price update (if market hours or backtesting)."""
-        trading_engine = self.get_trading_engine() if self.get_trading_engine else None
+        trading_engine = self.get_trading_engine() if self.get_trading_engine is not None else None
         if not trading_engine:
             return
 
@@ -151,9 +152,11 @@ class TradeMonitoringSubscriber:
 
         # Skip TTS during backtesting
         kokoro_tts = (
-            None if is_backtest else (self.get_kokoro_tts() if self.get_kokoro_tts else None)
+            None
+            if is_backtest
+            else (self.get_kokoro_tts() if self.get_kokoro_tts is not None else None)
         )
-        closed_trades = []
+        closed_trades: list[Any] = []
 
         try:
             # Trigger pending limit orders that hit their price
@@ -189,7 +192,7 @@ class TradeMonitoringSubscriber:
                         )
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
-            error_service = self.get_error_service() if self.get_error_service else None
+            error_service = self.get_error_service() if self.get_error_service is not None else None
             if error_service:
                 await error_service.report_critical(
                     exception=e,
@@ -206,9 +209,9 @@ class PositionsSnapshotSubscriber:
 
     def __init__(
         self,
-        get_db_pool: Callable,
-        get_trading_engine: Callable,
-        get_error_service: Callable = None,
+        get_db_pool: Callable[..., Any],
+        get_trading_engine: Callable[..., Any],
+        get_error_service: Optional[Callable[..., Any]] = None,
     ):
         self.get_db_pool = get_db_pool
         self.get_trading_engine = get_trading_engine
@@ -224,7 +227,7 @@ class PositionsSnapshotSubscriber:
             # Full snapshots only sent on trade lifecycle events
             await broadcast_positions_pnl_update(self.get_trading_engine)
         except Exception as e:  # noqa: BLE001 - event handler boundary
-            error_service = self.get_error_service() if self.get_error_service else None
+            error_service = self.get_error_service() if self.get_error_service is not None else None
             if error_service:
                 await error_service.report_error(
                     exception=e,
@@ -246,10 +249,10 @@ class TradePendingSubscriber:
 
     def __init__(
         self,
-        get_db_pool: Callable = None,
-        get_trading_engine: Callable = None,
-        get_kokoro_tts: Callable = None,
-        get_error_service: Callable = None,
+        get_db_pool: Optional[Callable[..., Any]] = None,
+        get_trading_engine: Optional[Callable[..., Any]] = None,
+        get_kokoro_tts: Optional[Callable[..., Any]] = None,
+        get_error_service: Optional[Callable[..., Any]] = None,
     ):
         self.get_db_pool = get_db_pool
         self.get_trading_engine = get_trading_engine
@@ -261,7 +264,7 @@ class TradePendingSubscriber:
         if event.time_context is not None:
             return
 
-        kokoro_tts = self.get_kokoro_tts() if self.get_kokoro_tts else None
+        kokoro_tts = self.get_kokoro_tts() if self.get_kokoro_tts is not None else None
 
         try:
             if not should_suppress_broadcast():
@@ -279,7 +282,7 @@ class TradePendingSubscriber:
                 log_info(f"TTS: {msg}", "⏳")
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
-            error_service = self.get_error_service() if self.get_error_service else None
+            error_service = self.get_error_service() if self.get_error_service is not None else None
             if error_service:
                 await error_service.report_error(
                     exception=e,
@@ -296,9 +299,9 @@ class TradeTriggeredSubscriber:
 
     def __init__(
         self,
-        get_db_pool: Callable = None,
-        get_kokoro_tts: Callable = None,
-        get_error_service: Callable = None,
+        get_db_pool: Optional[Callable[..., Any]] = None,
+        get_kokoro_tts: Optional[Callable[..., Any]] = None,
+        get_error_service: Optional[Callable[..., Any]] = None,
     ):
         self.get_db_pool = get_db_pool
         self.get_kokoro_tts = get_kokoro_tts
@@ -309,20 +312,20 @@ class TradeTriggeredSubscriber:
         if event.time_context is not None:
             return
 
-        kokoro_tts = self.get_kokoro_tts() if self.get_kokoro_tts else None
+        kokoro_tts = self.get_kokoro_tts() if self.get_kokoro_tts is not None else None
 
         try:
             if not should_suppress_broadcast():
                 await send_to_frontend("TradeTriggeredEvent", serialize_for_json(event.trade))
 
             if kokoro_tts:
-                msg = format_trade_open_for_tts(event.trade)
+                msg = format_trade_open_for_tts(dict(event.trade))
                 voice = select_voice(msg)
                 asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, "⚡"))
                 log_info(f"TTS: Pending order triggered - {msg}", "⚡")
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
-            error_service = self.get_error_service() if self.get_error_service else None
+            error_service = self.get_error_service() if self.get_error_service is not None else None
             if error_service:
                 await error_service.report_error(
                     exception=e,
@@ -339,10 +342,10 @@ class TradeOpenedSubscriber:
 
     def __init__(
         self,
-        get_db_pool: Callable = None,
-        get_trading_engine: Callable = None,
-        get_kokoro_tts: Callable = None,
-        get_error_service: Callable = None,
+        get_db_pool: Optional[Callable[..., Any]] = None,
+        get_trading_engine: Optional[Callable[..., Any]] = None,
+        get_kokoro_tts: Optional[Callable[..., Any]] = None,
+        get_error_service: Optional[Callable[..., Any]] = None,
     ):
         self.get_db_pool = get_db_pool
         self.get_trading_engine = get_trading_engine
@@ -354,7 +357,7 @@ class TradeOpenedSubscriber:
         if event.time_context is not None:
             return
 
-        kokoro_tts = self.get_kokoro_tts() if self.get_kokoro_tts else None
+        kokoro_tts = self.get_kokoro_tts() if self.get_kokoro_tts is not None else None
 
         try:
             if not should_suppress_broadcast():
@@ -362,13 +365,13 @@ class TradeOpenedSubscriber:
                 # No snapshot - frontend calls fetchAll() on trade events (REST authoritative)
 
             if kokoro_tts:
-                msg = format_trade_open_for_tts(event.trade)
+                msg = format_trade_open_for_tts(dict(event.trade))
                 voice = select_voice(msg)
                 asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, "🎯"))
                 log_info(f"TTS: Trade opened - {msg}", "🎯")
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
-            error_service = self.get_error_service() if self.get_error_service else None
+            error_service = self.get_error_service() if self.get_error_service is not None else None
             if error_service:
                 await error_service.report_error(
                     exception=e,
@@ -385,10 +388,10 @@ class TradeClosedSubscriber:
 
     def __init__(
         self,
-        get_db_pool: Callable = None,
-        get_trading_engine: Callable = None,
-        get_kokoro_tts: Callable = None,
-        get_error_service: Callable = None,
+        get_db_pool: Optional[Callable[..., Any]] = None,
+        get_trading_engine: Optional[Callable[..., Any]] = None,
+        get_kokoro_tts: Optional[Callable[..., Any]] = None,
+        get_error_service: Optional[Callable[..., Any]] = None,
     ):
         self.get_db_pool = get_db_pool
         self.get_trading_engine = get_trading_engine
@@ -400,7 +403,7 @@ class TradeClosedSubscriber:
         if event.time_context is not None:
             return
 
-        kokoro_tts = self.get_kokoro_tts() if self.get_kokoro_tts else None
+        kokoro_tts = self.get_kokoro_tts() if self.get_kokoro_tts is not None else None
 
         try:
             if not should_suppress_broadcast():
@@ -408,14 +411,14 @@ class TradeClosedSubscriber:
                 # No snapshot - frontend calls fetchAll() on trade events (REST authoritative)
 
             if kokoro_tts:
-                msg = format_trade_close_for_tts(event.trade)
+                msg = format_trade_close_for_tts(dict(event.trade))
                 voice = select_voice(msg)
                 icons = select_icons(msg)
                 asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, icons))
                 log_info(f"TTS: Trade closed - {msg}", icons)
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
-            error_service = self.get_error_service() if self.get_error_service else None
+            error_service = self.get_error_service() if self.get_error_service is not None else None
             if error_service:
                 await error_service.report_error(
                     exception=e,
@@ -430,7 +433,7 @@ class TradeClosedSubscriber:
 class TradeSettingsChangedSubscriber:
     """Handles TradeSettingsChangedEvent: WebSocket broadcast only (no TTS for settings changes)."""
 
-    def __init__(self, get_error_service: Callable = None):
+    def __init__(self, get_error_service: Optional[Callable[..., Any]] = None):
         self.get_error_service = get_error_service
 
     async def handle(self, event: TradeSettingsChangedEvent) -> None:
@@ -439,7 +442,7 @@ class TradeSettingsChangedSubscriber:
             if not should_suppress_broadcast():
                 await send_to_frontend("TradeSettingsChangedEvent", serialize_for_json(event.trade))
         except Exception as e:  # noqa: BLE001 - event handler boundary
-            error_service = self.get_error_service() if self.get_error_service else None
+            error_service = self.get_error_service() if self.get_error_service is not None else None
             if error_service:
                 await error_service.report_warning(
                     exception=e,
@@ -459,7 +462,7 @@ class TradeSettingsChangedSubscriber:
 class TradeAlertQualifiedSubscriber:
     """Forwards qualified trade alert events to frontend."""
 
-    def __init__(self, get_error_service: Callable = None):
+    def __init__(self, get_error_service: Optional[Callable[..., Any]] = None):
         self.get_error_service = get_error_service
 
     async def handle(self, event: TradeAlertQualifiedEvent) -> None:
@@ -482,13 +485,13 @@ class TradeAlertQualifiedSubscriber:
                     "icons": event.icons,
                     "timestamp": event.timestamp.isoformat(),
                     "qualification_details": event.qualification_details,
-                    "qualification_tags": event.qualification_tags,
+                    "qualification_tags": cast(list[JsonValue], event.qualification_tags),
                     "trade_opened": event.trade_opened,
                     "trade_id": event.trade_id,
                 },
             )
         except Exception as e:  # noqa: BLE001 - event handler boundary
-            error_service = self.get_error_service() if self.get_error_service else None
+            error_service = self.get_error_service() if self.get_error_service is not None else None
             if error_service:
                 await error_service.report_error(
                     exception=e,
@@ -503,7 +506,7 @@ class TradeAlertQualifiedSubscriber:
 class TradeAlertDisqualifiedSubscriber:
     """Forwards disqualified trade alert events to frontend."""
 
-    def __init__(self, get_error_service: Callable = None):
+    def __init__(self, get_error_service: Optional[Callable[..., Any]] = None):
         self.get_error_service = get_error_service
 
     async def handle(self, event: TradeAlertDisqualifiedEvent) -> None:
@@ -530,7 +533,7 @@ class TradeAlertDisqualifiedSubscriber:
                 },
             )
         except Exception as e:  # noqa: BLE001 - event handler boundary
-            error_service = self.get_error_service() if self.get_error_service else None
+            error_service = self.get_error_service() if self.get_error_service is not None else None
             if error_service:
                 await error_service.report_error(
                     exception=e,
@@ -545,7 +548,11 @@ class TradeAlertDisqualifiedSubscriber:
 class TradeAlertTTSSubscriber:
     """Announces trade alerts via TTS when they are stored."""
 
-    def __init__(self, get_kokoro_tts: Callable = None, get_error_service: Callable = None):
+    def __init__(
+        self,
+        get_kokoro_tts: Optional[Callable[..., Any]] = None,
+        get_error_service: Optional[Callable[..., Any]] = None,
+    ):
         self.get_kokoro_tts = get_kokoro_tts
         self.get_error_service = get_error_service
 
@@ -555,7 +562,7 @@ class TradeAlertTTSSubscriber:
         if event.time_context is not None:
             return
 
-        kokoro_tts = self.get_kokoro_tts() if self.get_kokoro_tts else None
+        kokoro_tts = self.get_kokoro_tts() if self.get_kokoro_tts is not None else None
         if not kokoro_tts:
             return
 
@@ -568,7 +575,7 @@ class TradeAlertTTSSubscriber:
             asyncio.create_task(process_and_broadcast_alert(kokoro_tts, message, voice, icons))
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
-            error_service = self.get_error_service() if self.get_error_service else None
+            error_service = self.get_error_service() if self.get_error_service is not None else None
             if error_service:
                 await error_service.report_warning(
                     exception=e,
@@ -590,9 +597,9 @@ class ProfileConfigChangedSubscriber:
 
     def __init__(
         self,
-        get_profile_config_service: Callable = None,
-        get_kokoro_tts: Callable = None,
-        get_error_service: Callable = None,
+        get_profile_config_service: Optional[Callable[..., Any]] = None,
+        get_kokoro_tts: Optional[Callable[..., Any]] = None,
+        get_error_service: Optional[Callable[..., Any]] = None,
     ):
         self.get_profile_config_service = get_profile_config_service
         self.get_kokoro_tts = get_kokoro_tts
@@ -601,9 +608,11 @@ class ProfileConfigChangedSubscriber:
     async def handle(self, event: ProfileConfigChangedEvent) -> None:
         """Handle profile config changes: reload config and announce via TTS."""
         profile_config = (
-            self.get_profile_config_service() if self.get_profile_config_service else None
+            self.get_profile_config_service()
+            if self.get_profile_config_service is not None
+            else None
         )
-        kokoro_tts = self.get_kokoro_tts() if self.get_kokoro_tts else None
+        kokoro_tts = self.get_kokoro_tts() if self.get_kokoro_tts is not None else None
 
         try:
             if profile_config:
@@ -618,7 +627,7 @@ class ProfileConfigChangedSubscriber:
                 log_info(f"TTS: {msg}", "⚙️")
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
-            error_service = self.get_error_service() if self.get_error_service else None
+            error_service = self.get_error_service() if self.get_error_service is not None else None
             if error_service:
                 await error_service.report_warning(
                     exception=e,
@@ -638,7 +647,7 @@ class ProfileConfigChangedSubscriber:
 class MarketConditionsChangedSubscriber:
     """Broadcasts market conditions updates to WebSocket clients."""
 
-    def __init__(self, get_error_service: Callable = None):
+    def __init__(self, get_error_service: Optional[Callable[..., Any]] = None):
         self.get_error_service = get_error_service
 
     async def handle(self, event: MarketConditionsChangedEvent) -> None:
@@ -653,7 +662,7 @@ class MarketConditionsChangedSubscriber:
             }
             await send_to_frontend("MarketConditionsChangedEvent", conditions_data)
         except Exception as e:  # noqa: BLE001 - event handler boundary
-            error_service = self.get_error_service() if self.get_error_service else None
+            error_service = self.get_error_service() if self.get_error_service is not None else None
             if error_service:
                 await error_service.report_warning(
                     exception=e,
@@ -668,7 +677,7 @@ class MarketConditionsChangedSubscriber:
 class GapDetectedSubscriber:
     """Forwards gap detection events to frontend."""
 
-    def __init__(self, get_error_service: Callable = None):
+    def __init__(self, get_error_service: Optional[Callable[..., Any]] = None):
         self.get_error_service = get_error_service
 
     async def handle(self, event: GapDetectedEvent) -> None:
@@ -689,7 +698,7 @@ class GapDetectedSubscriber:
                 },
             )
         except Exception as e:  # noqa: BLE001 - event handler boundary
-            error_service = self.get_error_service() if self.get_error_service else None
+            error_service = self.get_error_service() if self.get_error_service is not None else None
             if error_service:
                 await error_service.report_warning(
                     exception=e,
@@ -752,7 +761,7 @@ class TradeConfirmationRequiredSubscriber:
                     "alert_id": event.alert_id,
                     "alert": event.alert,
                     "qualified_score": event.qualified_score,
-                    "qualification_tags": event.qualification_tags,
+                    "qualification_tags": cast(list[JsonValue], event.qualification_tags),
                     "reason": event.reason,
                     "timestamp": event.timestamp.isoformat(),
                 },
@@ -779,9 +788,9 @@ class LevelTouchSubscriber:
 
     def __init__(
         self,
-        get_db_pool: Callable = None,
-        get_profile_config_service: Callable = None,
-        get_error_service: Callable = None,
+        get_db_pool: Optional[Callable[..., Any]] = None,
+        get_profile_config_service: Optional[Callable[..., Any]] = None,
+        get_error_service: Optional[Callable[..., Any]] = None,
     ):
         """
         Initialize level touch subscriber.
@@ -795,7 +804,7 @@ class LevelTouchSubscriber:
         self.get_profile_config_service = get_profile_config_service
         self.get_error_service = get_error_service
         # Lazy-loaded detector (needs config from profile)
-        self._detector = None
+        self._detector: Optional["LevelTouchDetector"] = None
         # Track if we've already logged "not enabled" to avoid spam
         self._logged_not_enabled = False
 
@@ -824,7 +833,7 @@ class LevelTouchSubscriber:
                 time_context=event.time_context,
             )
         except Exception as e:  # noqa: BLE001 - event handler boundary
-            error_service = self.get_error_service() if self.get_error_service else None
+            error_service = self.get_error_service() if self.get_error_service is not None else None
             if error_service:
                 await error_service.report_error(
                     exception=e,
@@ -839,13 +848,15 @@ class LevelTouchSubscriber:
         """Initialize the level touch detector from profile config."""
         from services.level_touch_detector import LevelTouchConfig, LevelTouchDetector
 
-        db_pool = self.get_db_pool() if self.get_db_pool else None
+        db_pool = self.get_db_pool() if self.get_db_pool is not None else None
         if not db_pool:
             return
 
         # Get profile config service and fetch settings asynchronously
         profile_config_service = (
-            self.get_profile_config_service() if self.get_profile_config_service else None
+            self.get_profile_config_service()
+            if self.get_profile_config_service is not None
+            else None
         )
         if not profile_config_service:
             if not self._logged_not_enabled:
@@ -894,11 +905,11 @@ class LevelTouchSubscriber:
 
 def register_subscribers(
     event_bus: EventBus,
-    get_trading_engine: Callable = None,
-    get_db_pool: Callable = None,
-    get_kokoro_tts: Callable = None,
-    get_profile_config_service: Callable = None,
-    get_error_service: Callable = None,
+    get_trading_engine: Optional[Callable[..., Any]] = None,
+    get_db_pool: Optional[Callable[..., Any]] = None,
+    get_kokoro_tts: Optional[Callable[..., Any]] = None,
+    get_profile_config_service: Optional[Callable[..., Any]] = None,
+    get_error_service: Optional[Callable[..., Any]] = None,
 ) -> None:
     """
     Register all event subscribers.
@@ -915,7 +926,7 @@ def register_subscribers(
     price_updated = PriceUpdatedSubscriber(get_error_service=get_error_service)
     event_bus.subscribe("PriceUpdatedEvent", price_updated.handle)
 
-    if get_trading_engine:
+    if get_trading_engine is not None:
         monitoring = TradeMonitoringSubscriber(
             get_trading_engine=get_trading_engine,
             get_kokoro_tts=get_kokoro_tts,
@@ -976,7 +987,7 @@ def register_subscribers(
     event_bus.subscribe("TradeSettingsChangedEvent", trade_updated.handle)
 
     # Alert event subscribers - TTS announcement
-    if get_kokoro_tts:
+    if get_kokoro_tts is not None:
         alert_tts = TradeAlertTTSSubscriber(
             get_kokoro_tts=get_kokoro_tts,
             get_error_service=get_error_service,

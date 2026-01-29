@@ -119,6 +119,7 @@ disallow_any_generics = false
 # Ignore pre-existing issues (to be fixed incrementally)
 # Note: routers.trading was fixed and removed from ignore list on 2026-01-29
 # Note: brokers.* was fixed and removed from ignore list on 2026-01-29
+# Note: subscribers.* removal in progress - fixing alert_subscriber.py first
 [[tool.mypy.overrides]]
 module = [
     "utils.*",  # utils has many pre-existing issues
@@ -133,7 +134,6 @@ module = [
     "routers.accounts",
     "routers.alerts",
     "schedulers.*",
-    "subscribers.*",
     "consumers.*",
     "events.*",
     "context.*",
