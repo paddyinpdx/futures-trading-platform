@@ -7,11 +7,18 @@ price levels, zones, and gaps.
 
 from datetime import date, time
 from decimal import Decimal
-from typing import Any, List, Optional
+from typing import Any, Optional, cast
 from uuid import UUID
 
 import pytz
 
+from domain.types import (
+    LevelAlertRow,
+    QualificationStatsDict,
+    TradeAlertForBacktest,
+    TradeAlertGroupedRow,
+    TradeAlertWithQualification,
+)
 from utils.logger import log_debug, log_info
 
 from .base import BaseRepository
@@ -26,7 +33,7 @@ class AlertRepository(BaseRepository):
         end_date: Optional[date] = None,
         limit: int = 100,
         offset: int = 0,
-    ) -> List[dict]:
+    ) -> list[TradeAlertWithQualification]:
         """
         Get trade alerts with optional date filtering.
         Includes confidence/qualification data if available.
@@ -151,13 +158,13 @@ class AlertRepository(BaseRepository):
         """
 
         params.extend([limit, offset])
-        return await self.fetch(query, *params)
+        return cast(list[TradeAlertWithQualification], await self.fetch(query, *params))
 
     async def get_trade_alerts_for_backtest(
         self,
         backtest_date: date,
         tz: pytz.BaseTzInfo,
-    ) -> List[dict]:
+    ) -> list[TradeAlertForBacktest]:
         """
         Get all trade alerts for backtesting on a given date.
 
@@ -184,7 +191,7 @@ class AlertRepository(BaseRepository):
             ORDER BY a.created_at
         """
 
-        return await self.fetch(query, str(tz), backtest_date)
+        return cast(list[TradeAlertForBacktest], await self.fetch(query, str(tz), backtest_date))
 
     async def get_level_alerts(
         self,
@@ -192,7 +199,7 @@ class AlertRepository(BaseRepository):
         end_date: Optional[date] = None,
         limit: int = 100,
         offset: int = 0,
-    ) -> List[dict]:
+    ) -> list[LevelAlertRow]:
         """
         Get level alerts (informational proximity alerts).
 
@@ -232,7 +239,7 @@ class AlertRepository(BaseRepository):
         """
 
         params.extend([limit, offset])
-        return await self.fetch(query, *params)
+        return cast(list[LevelAlertRow], await self.fetch(query, *params))
 
     async def get_alert_by_id(self, alert_id: UUID) -> Optional[dict]:
         """
@@ -589,7 +596,9 @@ class AlertRepository(BaseRepository):
         """Alias for get_qualification_score for backward compatibility."""
         return await self.get_qualification_score(trade_alert_qualification_id)
 
-    async def get_qualification_stats_for_run(self, run_id: UUID, day_start, day_end) -> dict:
+    async def get_qualification_stats_for_run(
+        self, run_id: UUID, day_start, day_end
+    ) -> QualificationStatsDict:
         """
         Get alert qualification statistics for a backtest run.
 
@@ -619,13 +628,13 @@ class AlertRepository(BaseRepository):
             day_start,
             day_end,
         )
-        return {
-            "alerts_total": row["total"] if row else 0,
-            "alerts_traded": row["traded"] if row else 0,
-            "alerts_skipped": row["skipped"] if row else 0,
-        }
+        return QualificationStatsDict(
+            alerts_total=row["total"] if row else 0,
+            alerts_traded=row["traded"] if row else 0,
+            alerts_skipped=row["skipped"] if row else 0,
+        )
 
-    async def get_qualification_stats_for_day(self, day_start, day_end) -> dict:
+    async def get_qualification_stats_for_day(self, day_start, day_end) -> QualificationStatsDict:
         """
         Get alert qualification statistics for live/sim trading (no backtest).
 
@@ -653,11 +662,11 @@ class AlertRepository(BaseRepository):
             day_start,
             day_end,
         )
-        return {
-            "alerts_total": row["total"] if row else 0,
-            "alerts_traded": row["traded"] if row else 0,
-            "alerts_skipped": row["skipped"] if row else 0,
-        }
+        return QualificationStatsDict(
+            alerts_total=row["total"] if row else 0,
+            alerts_traded=row["traded"] if row else 0,
+            alerts_skipped=row["skipped"] if row else 0,
+        )
 
     async def store_level(
         self,
@@ -761,7 +770,7 @@ class AlertRepository(BaseRepository):
             tv_alert_message,
         )
 
-    async def check_zone_fills(self, ticker: str, price: float) -> List[dict]:
+    async def check_zone_fills(self, ticker: str, price: float) -> list[dict]:
         """
         Check if price has tapped any open zones and mark them filled.
 
@@ -832,7 +841,7 @@ class AlertRepository(BaseRepository):
             f"Gap detected: {ticker} gap {direction} {distance:.2f} pts, fill @ {fill_price:.2f}"
         )
 
-    async def check_gap_fill(self, ticker: str, price: float) -> List[dict]:
+    async def check_gap_fill(self, ticker: str, price: float) -> list[dict]:
         """
         Check if price has filled any open gaps and mark them filled.
 
@@ -1257,7 +1266,7 @@ class AlertRepository(BaseRepository):
         self,
         start_date: date,
         end_date: date,
-    ) -> list[dict]:
+    ) -> list[TradeAlertGroupedRow]:
         """
         Get trade alerts grouped by ticker and source.
 
@@ -1268,18 +1277,21 @@ class AlertRepository(BaseRepository):
         Returns:
             List of dicts with ticker, source, count
         """
-        return await self.fetch(
-            """
-            SELECT ticker, source, COUNT(*) as count
-            FROM trade_alerts
-            WHERE DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $1
-              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $2
-              AND direction IS NOT NULL
-            GROUP BY ticker, source
-            ORDER BY ticker, source
-            """,
-            start_date,
-            end_date,
+        return cast(
+            list[TradeAlertGroupedRow],
+            await self.fetch(
+                """
+                SELECT ticker, source, COUNT(*) as count
+                FROM trade_alerts
+                WHERE DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $1
+                  AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $2
+                  AND direction IS NOT NULL
+                GROUP BY ticker, source
+                ORDER BY ticker, source
+                """,
+                start_date,
+                end_date,
+            ),
         )
 
     async def count_days_with_usable_alerts(

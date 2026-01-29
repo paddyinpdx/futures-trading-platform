@@ -217,11 +217,11 @@ class TradeAlertQualificationRow(TypedDict, total=False):
 
 
 class TradeAlertWithQualification(TypedDict, total=False):
-    """Trade alert joined with its qualification data."""
+    """Trade alert joined with its qualification data (from get_trade_alerts)."""
 
     # From trade_alerts
     id: UUID
-    created_at: datetime
+    timestamp: datetime  # Aliased from created_at
     ticker: str
     source: str
     direction: str
@@ -230,14 +230,62 @@ class TradeAlertWithQualification(TypedDict, total=False):
     icons: Optional[str]
 
     # From trade_alert_qualifications (joined)
+    trade_alert_qualification_id: Optional[UUID]  # Aliased from eq.id
     raw_score: Optional[int]
     qualified_score: Optional[int]
-    confidence_level: Optional[str]  # "excellent", "good", "poor"
     qualification_details: Optional[JsonValue]
+    qualification_trace: Optional[JsonValue]
     trade_skip_reason: Optional[str]
-    has_trade: bool
-    traded: bool  # Alias for has_trade
+    backtest_run_id: Optional[UUID]
+
+    # Computed fields (EXISTS checks)
     trade_approval_required: bool
+    traded: bool
+
+
+class TradeAlertForBacktest(TypedDict, total=False):
+    """Trade alert data for backtesting (from get_trade_alerts_for_backtest)."""
+
+    id: UUID
+    ticker: str
+    direction: str
+    price: Decimal
+    source: str
+    tv_alert_message: str
+    timestamp: datetime  # Aliased from created_at
+    stored_confidence: Optional[int]  # From qualification join
+
+
+class LevelAlertRow(TypedDict, total=False):
+    """Raw database row from level_alerts table."""
+
+    id: UUID
+    timestamp: datetime  # Aliased from created_at
+    ticker: str
+    source: str
+    level_name: str
+    level_price: Decimal
+    current_price: Decimal
+    distance: Decimal
+    proximity_type: str
+    tv_alert_message: str
+    icons: Optional[str]
+
+
+class QualificationStatsDict(TypedDict):
+    """Qualification statistics for a day or backtest run."""
+
+    alerts_total: int
+    alerts_traded: int
+    alerts_skipped: int
+
+
+class TradeAlertGroupedRow(TypedDict):
+    """Trade alert count grouped by ticker and source."""
+
+    ticker: str
+    source: str
+    count: int
 
 
 # =============================================================================
