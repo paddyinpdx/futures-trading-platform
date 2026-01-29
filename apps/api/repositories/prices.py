@@ -9,6 +9,7 @@ from typing import Any, Optional
 
 import asyncpg
 
+from domain.types import PriceTimestampRow, RecentPriceRow, ReferencePriceRow
 from .base import BaseRepository
 
 
@@ -156,7 +157,9 @@ class PriceRepository(BaseRepository):
             log_error(f"Failed to insert price into DB: {ticker} @ {price} - {e}")
             return False
 
-    async def get_recent_price(self, ticker: str, max_age_seconds: int = 60) -> Optional[dict]:
+    async def get_recent_price(
+        self, ticker: str, max_age_seconds: int = 60
+    ) -> Optional[RecentPriceRow]:
         """
         Get most recent price within time window.
 
@@ -165,7 +168,7 @@ class PriceRepository(BaseRepository):
             max_age_seconds: Maximum age in seconds (default 60)
 
         Returns:
-            Price dict with price and created_at, or None if none within window
+            RecentPriceRow with price and created_at, or None if none within window
         """
         ticker = self.normalize_ticker(ticker)
 
@@ -182,12 +185,12 @@ class PriceRepository(BaseRepository):
         )
 
         if row:
-            return {"price": float(row["price"]), "created_at": row["created_at"]}
+            return RecentPriceRow(price=float(row["price"]), created_at=row["created_at"])
         return None
 
     async def get_prices_for_date(
         self, ticker: str, target_date: date, timezone: str = "America/Los_Angeles"
-    ) -> list[dict[str, datetime | float]]:
+    ) -> list[PriceTimestampRow]:
         """
         Get all prices for a specific date.
 
@@ -199,7 +202,7 @@ class PriceRepository(BaseRepository):
             timezone: Timezone for date comparison
 
         Returns:
-            List of dicts with 'timestamp' (datetime) and 'price' (float)
+            List of PriceTimestampRow with timestamp and price
         """
         ticker = self.normalize_ticker(ticker)
 
@@ -217,7 +220,9 @@ class PriceRepository(BaseRepository):
             target_date,
         )
 
-        return [{"timestamp": row["timestamp"], "price": float(row["price"])} for row in rows]
+        return [
+            PriceTimestampRow(timestamp=row["timestamp"], price=float(row["price"])) for row in rows
+        ]
 
     async def insert_bulk_prices(  # type: ignore[explicit-any]  # External API data
         self,
@@ -299,7 +304,7 @@ class PriceRepository(BaseRepository):
 
     async def get_reference_price_for_date(
         self, ticker: str, source: str, target_date: date
-    ) -> Optional[dict]:
+    ) -> Optional[ReferencePriceRow]:
         """
         Get reference price (e.g., previous close) for a specific date.
 
@@ -311,7 +316,7 @@ class PriceRepository(BaseRepository):
             target_date: Date to check for reference price
 
         Returns:
-            Dict with price, created_at, source, or None if not found
+            ReferencePriceRow with price, created_at, source, or None if not found
         """
         ticker = self.normalize_ticker(ticker)
 
@@ -330,11 +335,11 @@ class PriceRepository(BaseRepository):
         )
 
         if row:
-            return {
-                "price": float(row["price"]),
-                "created_at": row["created_at"],
-                "source": row["source"],
-            }
+            return ReferencePriceRow(
+                price=float(row["price"]),
+                created_at=row["created_at"],
+                source=row["source"],
+            )
         return None
 
     async def get_prices_for_date_with_source(

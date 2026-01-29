@@ -428,6 +428,28 @@ class PriceDict(TypedDict):
     source: str
 
 
+class RecentPriceRow(TypedDict):
+    """Partial price row for recent price queries."""
+
+    price: float
+    created_at: datetime
+
+
+class PriceTimestampRow(TypedDict):
+    """Partial price row for date-based queries."""
+
+    timestamp: datetime
+    price: float
+
+
+class ReferencePriceRow(TypedDict):
+    """Partial price row for reference price queries."""
+
+    price: float
+    created_at: datetime
+    source: str
+
+
 # =============================================================================
 # Trading Profile TypedDicts
 # =============================================================================
