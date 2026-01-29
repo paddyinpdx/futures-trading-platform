@@ -408,7 +408,8 @@ class TradeAlertProcessingService:
                 ts = dt_parser.parse(alert["timestamp"])
                 if ts.tzinfo is None:
                     ts = self.tz.localize(ts)
-                return ts.astimezone(self.tz).time()
+                result_time: time = ts.astimezone(self.tz).time()
+                return result_time
             except Exception:  # noqa: BLE001 - fallback to None if parsing fails
                 pass
         elif simulation_timestamp:
@@ -426,7 +427,8 @@ class TradeAlertProcessingService:
                 ts = dt_parser.parse(alert["timestamp"])
                 if ts.tzinfo is None:
                     ts = self.tz.localize(ts)
-                return ts.astimezone(self.tz)
+                result_dt: datetime = ts.astimezone(self.tz)
+                return result_dt
             except Exception:  # noqa: BLE001 - fallback to None if parsing fails
                 pass
         elif simulation_timestamp:
