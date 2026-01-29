@@ -88,7 +88,8 @@ async def check_market_status(
     """
     if date is None:
         # Return current market status
-        return get_market_status(ticker)
+        status = get_market_status(ticker)
+        return MarketStatusResponse(**status)
 
     # Check specific date
     from datetime import datetime as dt
@@ -400,7 +401,7 @@ async def get_pending_trades(
     today_start = datetime.now(engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
     pending_raw = await repos.trades.get_pending_trades(today_start=today_start)
     pending = [transform_pending_trade(p) for p in pending_raw]
-    return {"pending_trades": pending, "count": len(pending)}
+    return PendingTradesResponse(pending_trades=pending, count=len(pending))
 
 
 @router.post("/{trade_id}/cancel", response_model=CancelTradeResponse)
@@ -414,7 +415,7 @@ async def cancel_pending_trade(
     await repos.trades.cancel_trade(trade_uuid)
 
     log_info(f"Cancelled pending {trade['direction']} order at ${float(trade['limit_price']):.2f}")
-    return {"status": "ok", "message": "Pending order cancelled"}
+    return CancelTradeResponse(status="ok", message="Pending order cancelled")
 
 
 def _get_exit_setting_price(trade: dict[str, Any], setting_path: str) -> Optional[float]:
@@ -478,18 +479,19 @@ async def update_trade_price_profit_target(
     )
 
     # Publish trade update event (triggers WebSocket broadcast)
-    await get_event_bus().publish(
-        "TradeSettingsChangedEvent",
-        TradeSettingsChangedEvent(trade=dict(updated), timestamp=datetime.now(pytz.UTC)),
-    )
+    if updated:
+        await get_event_bus().publish(
+            "TradeSettingsChangedEvent",
+            TradeSettingsChangedEvent(trade=dict(updated), timestamp=datetime.now(pytz.UTC)),
+        )
 
     log_info(f"Trade {trade_id} price profit target set to {body.price_profit_target}")
-    return {
-        "status": "ok",
-        "trade_id": trade_id,
-        "previous": old_value,
-        "new_value": float(body.price_profit_target),
-    }
+    return TradeUpdateResponse(
+        status="ok",
+        trade_id=trade_id,
+        previous=old_value,
+        new_value=float(body.price_profit_target),
+    )
 
 
 @router.patch(
@@ -516,18 +518,19 @@ async def update_trade_price_stop_loss(
     )
 
     # Publish trade update event (triggers WebSocket broadcast)
-    await get_event_bus().publish(
-        "TradeSettingsChangedEvent",
-        TradeSettingsChangedEvent(trade=dict(updated), timestamp=datetime.now(pytz.UTC)),
-    )
+    if updated:
+        await get_event_bus().publish(
+            "TradeSettingsChangedEvent",
+            TradeSettingsChangedEvent(trade=dict(updated), timestamp=datetime.now(pytz.UTC)),
+        )
 
     log_info(f"Trade {trade_id} price stop loss set to {body.price_stop_loss}")
-    return {
-        "status": "ok",
-        "trade_id": trade_id,
-        "previous": old_value,
-        "new_value": float(body.price_stop_loss),
-    }
+    return TradeUpdateResponse(
+        status="ok",
+        trade_id=trade_id,
+        previous=old_value,
+        new_value=float(body.price_stop_loss),
+    )
 
 
 # --- Advanced Trade Operations (TTS + Broadcast) ---
@@ -540,33 +543,38 @@ async def update_pending_trade(
     repos: Repositories = Depends(get_repositories),
 ):
     """Update a pending limit order."""
+    from schemas.trading import PendingTradeUpdateInput
+
     trade_uuid = parse_uuid(trade_id, "trade_id")
     await get_trade_or_error(repos, trade_uuid, required_status="pending")
 
-    # Build updates dict for repository method
-    updates = {}
+    # Build updates for repository method
+    updates = PendingTradeUpdateInput(
+        direction=body.direction,
+        limit_price=body.limit_price,
+        entry_price=body.limit_price,  # Also update entry_price for pending orders
+        price_stop_loss=body.price_stop_loss,
+        price_profit_target=body.price_profit_target,
+        price_breakeven=body.price_breakeven,
+    )
 
-    if body.direction is not None:
-        updates["direction"] = body.direction
-
-    if body.limit_price is not None:
-        updates["limit_price"] = body.limit_price
-        # Also update entry_price for pending orders
-        updates["entry_price"] = body.limit_price
-
-    if body.price_stop_loss is not None:
-        updates["price_stop_loss"] = body.price_stop_loss
-
-    if body.price_profit_target is not None:
-        updates["price_profit_target"] = body.price_profit_target
-
-    if body.price_breakeven is not None:
-        updates["price_breakeven"] = body.price_breakeven
-
-    if not updates:
+    # Check if any updates provided
+    has_updates = any(
+        [
+            body.direction is not None,
+            body.limit_price is not None,
+            body.price_stop_loss is not None,
+            body.price_profit_target is not None,
+            body.price_breakeven is not None,
+        ]
+    )
+    if not has_updates:
         raise ValidationError("No updates provided", code="NO_UPDATES")
 
     updated_trade = await repos.trades.update_pending_trade_fields(trade_uuid, updates)
+
+    if not updated_trade:
+        raise TradeNotFoundError(trade_uuid)
 
     log_info(f"Updated pending order: limit=${float(updated_trade['limit_price']):.2f}")
 
