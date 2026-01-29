@@ -16,6 +16,7 @@ from utils.transformers import (
     safe_int,
     safe_round,
     transform_pending_trade,
+    transform_target_fields,
 )
 
 
@@ -244,3 +245,152 @@ class TestTransformPendingTrade:
         trade["direction"] = "long"
         result = transform_pending_trade(trade)
         assert result["direction"] == "long"
+
+
+class TestTransformTargetFields:
+    """Tests for transform_target_fields - extracts stop/target from exit_settings."""
+
+    def test_extracts_from_static_price_format(self):
+        """Should extract from standard stop_loss.static_price format."""
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "stop_loss": {"static_price": 5990.0},
+                "take_profit": {"static_price": 6020.0},
+            },
+        }
+        result = transform_target_fields(trade)
+
+        assert result["price_stop_loss"] == 5990.0
+        assert result["price_profit_target"] == 6020.0
+
+    def test_extracts_from_scale_out_long(self):
+        """Should compute prices from scale_out settings for long trades."""
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "scale_out": {
+                    "enabled": True,
+                    "targets": [{"points": 10, "quantity": 5}],
+                    "stop_loss_points": 10,
+                }
+            },
+        }
+        result = transform_target_fields(trade)
+
+        # Long: target = entry + points, stop = entry - points
+        assert result["price_profit_target"] == 6010.0  # 6000 + 10
+        assert result["price_stop_loss"] == 5990.0  # 6000 - 10
+
+    def test_extracts_from_scale_out_short(self):
+        """Should compute prices from scale_out settings for short trades."""
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "short",
+            "exit_settings": {
+                "scale_out": {
+                    "enabled": True,
+                    "targets": [{"points": 10, "quantity": 5}],
+                    "stop_loss_points": 10,
+                }
+            },
+        }
+        result = transform_target_fields(trade)
+
+        # Short: target = entry - points, stop = entry + points
+        assert result["price_profit_target"] == 5990.0  # 6000 - 10
+        assert result["price_stop_loss"] == 6010.0  # 6000 + 10
+
+    def test_extracts_from_scale_out_bearish(self):
+        """Should handle bearish direction same as short."""
+        trade = {
+            "entry_price": Decimal("6982.19"),
+            "direction": "bearish",
+            "exit_settings": {
+                "scale_out": {
+                    "enabled": True,
+                    "targets": [{"points": 20, "quantity": 5}],
+                    "stop_loss_points": 10,
+                }
+            },
+        }
+        result = transform_target_fields(trade)
+
+        # Bearish (short): target = entry - points, stop = entry + points
+        assert result["price_profit_target"] == 6962.19  # 6982.19 - 20
+        assert result["price_stop_loss"] == 6992.19  # 6982.19 + 10
+
+    def test_static_price_takes_precedence_over_scale_out(self):
+        """Should use static_price if both formats present."""
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "stop_loss": {"static_price": 5985.0},
+                "take_profit": {"static_price": 6030.0},
+                "scale_out": {
+                    "enabled": True,
+                    "targets": [{"points": 10, "quantity": 5}],
+                    "stop_loss_points": 10,
+                },
+            },
+        }
+        result = transform_target_fields(trade)
+
+        # Static prices should take precedence
+        assert result["price_stop_loss"] == 5985.0
+        assert result["price_profit_target"] == 6030.0
+
+    def test_disabled_scale_out_not_used(self):
+        """Should not extract from scale_out if enabled=False."""
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "scale_out": {
+                    "enabled": False,
+                    "targets": [{"points": 10, "quantity": 5}],
+                    "stop_loss_points": 10,
+                }
+            },
+        }
+        result = transform_target_fields(trade)
+
+        assert result["price_stop_loss"] is None
+        assert result["price_profit_target"] is None
+
+    def test_handles_json_string_exit_settings(self):
+        """Should handle exit_settings as JSON string."""
+        import json
+
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": json.dumps(
+                {
+                    "scale_out": {
+                        "enabled": True,
+                        "targets": [{"points": 10, "quantity": 5}],
+                        "stop_loss_points": 10,
+                    }
+                }
+            ),
+        }
+        result = transform_target_fields(trade)
+
+        assert result["price_profit_target"] == 6010.0
+        assert result["price_stop_loss"] == 5990.0
+
+    def test_handles_empty_exit_settings(self):
+        """Should return None when exit_settings is empty."""
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": None,
+        }
+        result = transform_target_fields(trade)
+
+        assert result["price_stop_loss"] is None
+        assert result["price_profit_target"] is None
