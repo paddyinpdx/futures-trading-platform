@@ -61,9 +61,10 @@ def _serialize_for_redis(data: Any) -> str:
     return json.dumps(data, default=str)
 
 
-def _deserialize_from_redis(data: str) -> dict:
+def _deserialize_from_redis(data: str) -> dict[str, Any]:
     """Deserialize data from Redis storage."""
-    return json.loads(data)
+    result: dict[str, Any] = json.loads(data)
+    return result
 
 
 class RedisEventBus:
@@ -181,7 +182,7 @@ class RedisEventBus:
             # Add to stream with auto-generated ID
             message_id = await self._redis.xadd(stream, {"data": payload})
             log_debug(f"Published to stream {stream}: {message_id}")
-            return message_id
+            return str(message_id) if message_id else None
         except Exception as e:  # noqa: BLE001 - Redis stream publish failure
             log_error(f"Failed to publish to stream {stream}: {e}")
             return None
@@ -246,6 +247,10 @@ class RedisEventBus:
         """Internal consumer loop for stream processing."""
         while not self._shutdown:
             try:
+                if self._redis is None:
+                    await asyncio.sleep(1)
+                    continue
+
                 # Read new messages
                 messages = await self._redis.xreadgroup(
                     groupname=group,
@@ -273,7 +278,8 @@ class RedisEventBus:
                                     log_error(f"Stream handler error: {e}")
 
                             # Acknowledge message
-                            await self._redis.xack(stream_name, group, message_id)
+                            if self._redis:
+                                await self._redis.xack(stream_name, group, message_id)
                             log_debug(f"Processed and acked message {message_id}")
                         except Exception as e:  # noqa: BLE001 - message processing boundary
                             log_error(f"Error processing message {message_id}: {e}")
@@ -319,7 +325,7 @@ class RedisEventBus:
             payload = _serialize_for_redis(data)
             count = await self._redis.publish(channel, payload)
             log_debug(f"Published to channel {channel}: {count} receivers")
-            return count
+            return int(count) if count else 0
         except Exception as e:  # noqa: BLE001 - Redis publish failure
             log_error(f"Failed to publish to channel {channel}: {e}")
             return 0

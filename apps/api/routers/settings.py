@@ -25,21 +25,22 @@ async def is_approval_required(repos=None) -> bool:
     """
     if repos is None:
         return False
-    return await repos.system_settings.get_bool("require_approval_always", default=False)
+    result = await repos.system_settings.get_bool("require_approval_always", default=False)
+    return bool(result)
 
 
 @router.get("/require-approval", response_model=RequireApprovalResponse, summary="Require Approval")
-async def get_require_approval(repos=Depends(get_repositories)) -> RequireApprovalResponse:
+async def get_require_approval(repos=Depends(get_repositories)):
     """Current state of the require approval setting."""
     enabled = await repos.system_settings.get_bool("require_approval_always", default=False)
-    return {"require_approval": enabled}
+    return {"require_approval": bool(enabled)}
 
 
 @router.patch("/require-approval", response_model=RequireApprovalResponse)
 async def set_require_approval(
     body: RequireApprovalUpdate,
     repos=Depends(get_repositories),
-) -> RequireApprovalResponse:
+):
     """Toggle the require approval setting. Persists to database."""
     await repos.system_settings.set("require_approval_always", body.enabled)
     log_info(f"Require approval setting changed to: {body.enabled}")

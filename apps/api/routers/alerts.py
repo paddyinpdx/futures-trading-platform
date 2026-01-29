@@ -146,21 +146,21 @@ async def get_alerts(
     start_date: str = Query(default=None, description="Filter from this date (YYYY-MM-DD) in PT"),
     end_date: str = Query(default=None, description="Filter to this date (YYYY-MM-DD) in PT"),
     repos: Repositories = Depends(get_repositories),
-) -> AlertsResponse:
+):
     """Recent alerts with optional filtering by type and date range."""
     parsed_start = parse_date_param(start_date, "start_date")
     parsed_end = parse_date_param(end_date, "end_date")
 
     if alert_type == "level":
-        alerts = await repos.alerts.get_level_alerts(
+        level_alerts = await repos.alerts.get_level_alerts(
             start_date=parsed_start, end_date=parsed_end, limit=limit, offset=offset
         )
-        items = [_format_level_alert(a) for a in alerts]
+        items = [_format_level_alert(dict(a)) for a in level_alerts]
     else:
-        alerts = await repos.alerts.get_trade_alerts(
+        trade_alerts = await repos.alerts.get_trade_alerts(
             start_date=parsed_start, end_date=parsed_end, limit=limit, offset=offset
         )
-        items = [_format_trade_alert(a) for a in alerts]
+        items = [_format_trade_alert(dict(a)) for a in trade_alerts]
 
     return {"items": items, "count": len(items), "limit": limit, "offset": offset}
 
