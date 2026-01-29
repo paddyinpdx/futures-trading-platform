@@ -74,7 +74,7 @@ forbidden_modules = [
 # Run with: python3 -m mypy domain/ schemas/ utils/transformers.py utils/stats.py
 
 [tool.mypy]
-python_version = "3.12"
+python_version = "3.13"
 warn_return_any = true
 warn_unused_ignores = true
 show_error_codes = true
