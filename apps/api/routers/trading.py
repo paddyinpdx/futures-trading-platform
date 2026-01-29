@@ -233,9 +233,14 @@ async def get_open_trades(
 
     Returns today's open trades with calculated P&L based on current prices.
     Prices are delivered via WebSocket - not included in this response.
+    Includes scale-out data (partial exits, remaining quantity) when applicable.
     """
     from utils.instruments import get_contract_multiplier
-    from utils.transformers import transform_base_trade_fields, transform_target_fields
+    from utils.transformers import (
+        transform_base_trade_fields,
+        transform_scale_out_fields,
+        transform_target_fields,
+    )
 
     today_start = datetime.now(engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
     today_date = today_start.date()
@@ -254,6 +259,10 @@ async def get_open_trades(
     else:
         trades = await repos.trades.get_open_trades_non_backtest(today_start=today_start)
 
+    # Batch fetch partial exits for all trades
+    trade_ids = [trade["id"] for trade in trades]
+    exits_by_trade = await repos.trades.get_exits_for_trades(trade_ids)
+
     result_trades = []
     total_pnl_pct = 0.0
     total_pnl_dollars = 0.0
@@ -269,18 +278,28 @@ async def get_open_trades(
             or entry_price
         )
 
-        # P&L calculation
+        # P&L calculation (for remaining contracts)
+        remaining_qty = trade.get("remaining_quantity") or trade.get("quantity", 1)
         pnl_pct = ((ticker_current_price - entry_price) / entry_price) * 100 if entry_price else 0
         if trade.get("direction") == "short":
             pnl_pct = -pnl_pct
 
         contract_multiplier = get_contract_multiplier(ticker)
-        pnl_dollars = (ticker_current_price - entry_price) * contract_multiplier
+        # Unrealized P&L is for remaining contracts only
+        unrealized_pnl_dollars = (
+            (ticker_current_price - entry_price) * contract_multiplier * remaining_qty
+        )
         if trade.get("direction") == "short":
-            pnl_dollars = -pnl_dollars
+            unrealized_pnl_dollars = -unrealized_pnl_dollars
 
+        # Get partial exits and calculate realized P&L
+        partial_exits = exits_by_trade.get(trade["id"], [])
+        realized_pnl_dollars = sum(float(e["pnl_dollars"]) for e in partial_exits)
+
+        # Total P&L = realized + unrealized
+        total_trade_pnl = realized_pnl_dollars + unrealized_pnl_dollars
         total_pnl_pct += pnl_pct
-        total_pnl_dollars += pnl_dollars
+        total_pnl_dollars += total_trade_pnl
 
         # Peak/drawdown
         peak_pnl_pct = float(trade.get("peak_pnl_pct", 0) or 0)
@@ -296,12 +315,15 @@ async def get_open_trades(
         position["price_updated_at"] = datetime.now(pytz.UTC).isoformat()
         position["current_price"] = round(ticker_current_price, 2)
         position["pnl_pct"] = round(pnl_pct)
-        position["pnl_dollars"] = round(pnl_dollars, 2)
+        position["pnl_dollars"] = round(unrealized_pnl_dollars, 2)
         position["peak_pnl_pct"] = round(peak_pnl_pct)
         position["peak_pnl_dollars"] = round(peak_pnl_dollars, 2)
         position["max_drawdown_pct"] = round(max_drawdown_pct)
         position["max_drawdown_dollars"] = round(max_drawdown_dollars, 2)
         position.update(transform_target_fields(trade))
+
+        # Add scale-out fields
+        position.update(transform_scale_out_fields(trade, partial_exits))
 
         result_trades.append(position)
 
@@ -328,8 +350,9 @@ async def get_closed_trades(
     Returns closed trades for the specified date (defaults to today).
     Uses latest backtest run logic: if a backtest exists for the date,
     shows only trades from that run.
+    Includes scale-out exit breakdown when applicable.
     """
-    from utils.transformers import transform_closed_position
+    from utils.transformers import transform_closed_position, transform_partial_exit
 
     if date:
         try:
@@ -347,7 +370,22 @@ async def get_closed_trades(
 
     date_start = target_date.replace(hour=0, minute=0, second=0, microsecond=0)
     closed_trades = await repos.get_closed_trades_for_date(target_date.date(), date_start)
-    trades = [transform_closed_position(trade) for trade in closed_trades]
+
+    # Batch fetch exits for all trades
+    trade_ids = [trade["id"] for trade in closed_trades]
+    exits_by_trade = await repos.trades.get_exits_for_trades(trade_ids)
+
+    trades = []
+    for trade in closed_trades:
+        result = transform_closed_position(trade)
+
+        # Add exits if this was a scale-out trade
+        exits = exits_by_trade.get(trade["id"], [])
+        if exits:
+            result["initial_quantity"] = trade.get("initial_quantity") or trade.get("quantity", 1)
+            result["exits"] = [transform_partial_exit(e) for e in exits]
+
+        trades.append(result)
 
     return ClosedTradesResponse(trades=trades, count=len(trades))
 

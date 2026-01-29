@@ -1,0 +1,258 @@
+@startuml Scale-Out Tiered Exit Flow
+!theme plain
+skinparam backgroundColor #FEFEFE
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+skinparam maxMessageSize 200
+
+title Scale-Out (Tiered Exit) Trade Flow
+
+actor "TradingView\nor HLS Detector" as Source
+participant "AlertService" as Alerts
+participant "TradeService" as TS
+participant "ProfileConfigService" as Profile
+participant "TradeRepository" as TradeRepo
+database "trades table" as TradesDB
+database "trade_exits table" as ExitsDB
+
+participant "EventBus" as Events
+participant "TradeMonitoringSubscriber" as MonSub
+participant "TradeMonitoringService" as MonService
+participant "TradeLogger" as Logger
+
+== Phase 1: Trade Creation with Scale-Out Settings ==
+
+Source -> Alerts: store_trade_alert()
+Alerts -> Events: publish(TradeAlertStoredEvent)
+Events -> TS: handle_new_alert(alert)
+
+note over TS
+  Alert qualifies for trade
+  (score >= threshold)
+end note
+
+TS -> TS: open_trade(alert, profile)
+
+group Get Position Size & Exit Settings
+    TS -> Profile: get_position_settings()
+    Profile --> TS: PositionSettings\n(ticker="MES1", quantity=10)
+
+    TS -> Profile: get_exit_settings()
+    Profile --> TS: ExitSettings with scale_out:\n  enabled: true\n  targets: [{points:10, qty_pct:50}, {points:20, qty_pct:50}]\n  runner_breakeven_trigger: 20\n  stop_loss_points: 10
+end
+
+group Convert Percentages to Absolute Quantities
+    TS -> TS: _resolve_exit_settings(\n  entry_price, direction,\n  trade_quantity=10)
+
+    TS -> TS: _convert_scale_out_to_absolute(\n  scale_out, trade_quantity=10)
+
+    note right of TS
+      50% of 10 = 5 contracts
+
+      Result:
+      targets: [
+        {points: 10, quantity: 5},
+        {points: 20, quantity: 5}
+      ]
+      runner_breakeven_trigger: 20
+      stop_loss_points: 10
+    end note
+end
+
+alt HLS (High-Low Scalp) Alert Source
+    TS -> TS: alert.source == "HLS"?
+    TS -> TS: _build_hls_scale_out_settings()
+    note right of TS
+      Override with backtest-optimized
+      settings from level_reversal_strategy
+    end note
+end
+
+TS -> TradeRepo: create_trade(trade_data)
+note right of TS
+  trade_data includes:
+  - quantity: 10
+  - initial_quantity: 10
+  - remaining_quantity: 10
+  - exit_settings: JSON with scale_out
+  - runner_breakeven_triggered: false
+end note
+
+TradeRepo -> TradesDB: INSERT INTO trades
+TradesDB --> TradeRepo: trade row
+TradeRepo --> TS: trade
+TS -> Events: publish(TradeOpenedEvent)
+
+== Phase 2: Price Updates Trigger Exit Monitoring ==
+
+loop Every 5 seconds (price update)
+    Events -> MonSub: PriceUpdatedEvent(ticker, price)
+
+    MonSub -> TS: check_open_trades(\n  ticker, current_price,\n  time_context)
+
+    TS -> TS: check_and_apply_exits()
+    TS -> MonService: check_exits(ticker, price)
+
+    MonService -> TradeRepo: get_open_trades_by_ticker()
+    TradeRepo --> MonService: [trade with remaining_qty > 0]
+
+    group Check Scale-Out Exits for Each Trade
+        MonService -> MonService: Parse exit_settings JSON
+        MonService -> MonService: ScaleOutSettings(**scale_out)
+
+        MonService -> MonService: _check_scale_out_exits(\n  trade, current_price,\n  scale_out_settings)
+
+        note over MonService
+          Calculate P&L in points:
+          - Long: pnl_points = current_price - entry_price
+          - Short: pnl_points = entry_price - current_price
+
+          Check targets in sequence:
+          - target_1: +10 pts, close 5 contracts
+          - target_2: +20 pts, close 5 contracts
+
+          Check stop/BE:
+          - If runner_be_triggered: stop at entry (0 pts)
+          - Else: stop at -10 pts
+        end note
+
+        MonService --> MonService: scale_out_exits[]
+    end
+
+    MonService --> TS: TradeMonitoringResult\n  scale_out_exits: [...]\n  runner_be_triggers: [...]
+end
+
+== Phase 3: First Target Hit (+10 points) ==
+
+note over MonService
+  Current price = entry + 10
+  pnl_points = 10
+  Target 1 (10 pts) HIT
+end note
+
+MonService -> MonService: _check_scale_out_exits()
+note right of MonService
+  Returns:
+  [{
+    quantity: 5,
+    exit_price: current_price,
+    exit_reason: "target_1",
+    trigger_runner_be: false
+  }]
+end note
+
+MonService --> TS: result.scale_out_exits = [ScaleOutExitDecision]
+
+TS -> TS: partial_close_trade(\n  trade_id, quantity=5,\n  exit_price, "target_1")
+
+group Execute Partial Exit
+    TS -> TradeRepo: get_next_exit_sequence(trade_id)
+    TradeRepo --> TS: 1
+
+    TS -> TS: Calculate P&L:\n  pnl_points = +10\n  pnl_dollars = 10 * $5 * 5 = $250
+
+    TS -> TradeRepo: create_partial_exit(exit_data)
+    TradeRepo -> ExitsDB: INSERT INTO trade_exits\n  (trade_id, exit_sequence=1,\n   quantity=5, exit_price,\n   exit_reason="target_1",\n   pnl_points, pnl_dollars)
+
+    TS -> TradeRepo: update_remaining_quantity(\n  trade_id, new_remaining=5)
+    TradeRepo -> TradesDB: UPDATE trades SET\n  remaining_quantity = 5
+
+    TS -> Logger: log("Partial exit: target_1 -\n  5 contracts @ $X")
+end
+
+note over TradesDB
+  Trade state after target_1:
+  - initial_quantity: 10
+  - remaining_quantity: 5
+  - runner_breakeven_triggered: false
+end note
+
+== Phase 4: Second Target Hit (+20 points) - Triggers Runner BE ==
+
+note over MonService
+  Current price = entry + 20
+  pnl_points = 20
+  Target 2 (20 pts) HIT
+  runner_breakeven_trigger = 20 ACTIVATED
+end note
+
+MonService -> MonService: _check_scale_out_exits()
+note right of MonService
+  Returns:
+  [{
+    quantity: 5,
+    exit_price: current_price,
+    exit_reason: "target_2",
+    trigger_runner_be: TRUE
+  }]
+end note
+
+TS -> TS: partial_close_trade(\n  trade_id, quantity=5,\n  exit_price, "target_2")
+
+group Execute Partial Exit
+    TS -> TradeRepo: create_partial_exit(...)
+    TradeRepo -> ExitsDB: INSERT INTO trade_exits\n  (exit_sequence=2,\n   exit_reason="target_2", ...)
+
+    TS -> TradeRepo: update_remaining_quantity(\n  trade_id, new_remaining=0)
+end
+
+TS -> TradeRepo: set_runner_breakeven(trade_id)
+TradeRepo -> TradesDB: UPDATE trades SET\n  runner_breakeven_triggered = true
+
+note over TradesDB
+  Trade fully closed via scale_out_complete
+  (remaining_quantity = 0)
+end note
+
+TS -> TS: close_trade(trade_id,\n  exit_price, "scale_out_complete")
+TS -> TradeRepo: close_trade()
+TradeRepo -> TradesDB: UPDATE trades SET\n  status='closed', closed_at=now()
+
+TS -> Events: publish(TradeClosedEvent)
+
+== Alternative: Stop Loss Hit Before Targets ==
+
+note over MonService #FFE0E0
+  If price drops to entry - 10 pts
+  before hitting targets
+end note
+
+MonService -> MonService: _check_scale_out_exits()
+note right of MonService #FFE0E0
+  pnl_points = -10
+  stop_level = -10 (not BE)
+
+  Returns:
+  [{
+    quantity: remaining_qty,
+    exit_price: current_price,
+    exit_reason: "stop_loss",
+    trigger_runner_be: false
+  }]
+end note
+
+TS -> TS: partial_close_trade(\n  trade_id, remaining_qty,\n  exit_price, "stop_loss")
+
+== Alternative: Runner BE Exit ==
+
+note over MonService #E0FFE0
+  After target_2 triggered runner_be:
+  If price returns to entry (0 pts profit)
+end note
+
+MonService -> MonService: _check_scale_out_exits()
+note right of MonService #E0FFE0
+  runner_be = true
+  stop_level = 0 (breakeven)
+  pnl_points = 0
+
+  Returns:
+  [{
+    quantity: remaining_qty,
+    exit_price: current_price,
+    exit_reason: "runner_be_exit",
+    trigger_runner_be: false
+  }]
+end note
+
+@enduml

@@ -91,6 +91,28 @@ class TradeExitRow(TypedDict):
     created_at: datetime
 
 
+class PartialExitDict(TypedDict):
+    """Transformed partial exit for API response."""
+
+    sequence: int
+    quantity: int
+    exit_price: float
+    exit_reason: str
+    points: float
+    pnl_dollars: float
+    closed_at: str  # ISO format
+
+
+class ScaleOutFieldsDict(TypedDict, total=False):
+    """Scale-out fields added to trade responses."""
+
+    initial_quantity: int
+    remaining_quantity: int
+    runner_breakeven_triggered: bool
+    partial_exits: list["PartialExitDict"]
+    realized_pnl_dollars: float
+
+
 class TradeCreateInput(TypedDict, total=False):
     """Input data for creating a new trade."""
 

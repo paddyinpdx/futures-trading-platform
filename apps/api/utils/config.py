@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import os
 import re
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union, cast
 
-import yaml
+import yaml  # type: ignore[import-untyped]
 
 from utils.logger import log_info, log_warning
 
@@ -29,7 +29,7 @@ def load_config() -> dict[str, Any]:
             with open(path) as f:
                 config = yaml.safe_load(f)
                 log_info(f"Loaded config from {path}")
-                return config
+                return cast(dict[str, Any], config or {})
     log_warning("No config file found, using defaults")
     return {"trading": {}}
 
@@ -63,7 +63,7 @@ class AccountConfig:
         """
         return not self.is_demo() and self.enabled and self.account_hash is not None
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f"<AccountConfig name={self.name} type={self.type} demo={self.is_demo()}>"
 
 
@@ -78,23 +78,29 @@ class TradingConfig:
             config: SystemConfig model or legacy dict from system.yml
         """
         self.accounts: Dict[str, AccountConfig] = {}
+        self.ticker_config: dict[str, Any] = {}
+        self.allowed_tickers: List[str] = []
+        self.active_account_name: str = ""
 
         # Support both typed SystemConfig and legacy dict
         if hasattr(config, "ticker_config"):
             # SystemConfig - use typed attribute access
-            self._init_from_system_config(config)
+            from schemas.system_config import SystemConfig
+
+            self._init_from_system_config(cast(SystemConfig, config))
         else:
             # Legacy dict - use .get() access
+            assert isinstance(config, dict)
             self._init_from_dict(config)
 
     def _init_from_system_config(self, config: "SystemConfig") -> None:
         """Initialize from typed SystemConfig model."""
         # Convert ticker_config dict of TickerConfig models to plain dict
-        self.ticker_config: dict[str, Any] = {
+        self.ticker_config = {
             ticker: tc.model_dump() for ticker, tc in config.ticker_config.items()
         }
-        self.allowed_tickers: List[str] = config.allowed_tickers
-        self.active_account_name: str = config.active_account
+        self.allowed_tickers = list(config.allowed_tickers)
+        self.active_account_name = config.active_account
 
         # Parse accounts from typed AccountConfig models
         if not config.accounts:
@@ -124,8 +130,8 @@ class TradingConfig:
 
     def _init_from_dict(self, config_dict: dict[str, Any]) -> None:
         """Initialize from legacy dict (backward compatibility)."""
-        self.ticker_config: dict[str, Any] = config_dict.get("ticker_config", {})
-        self.allowed_tickers: List[str] = config_dict.get("allowed_tickers", ["SPX"])
+        self.ticker_config = config_dict.get("ticker_config", {})
+        self.allowed_tickers = config_dict.get("allowed_tickers", ["SPX"])
 
         # Parse accounts section - accounts MUST be explicitly configured
         accounts_list = config_dict.get("accounts", [])
@@ -141,7 +147,7 @@ class TradingConfig:
                 "No active_account configured in system.yml. "
                 "Set 'active_account' to one of your configured account names."
             )
-        self.active_account_name: str = config_dict["active_account"]
+        self.active_account_name = str(config_dict["active_account"])
 
         for acc in accounts_list:
             account = AccountConfig(
@@ -180,8 +186,8 @@ class TradingConfig:
         Returns:
             Schwab API symbol ($SPX, SPY, etc.)
         """
-        symbol = self.ticker_config.get(ticker, {}).get("symbol", ticker)
-        return symbol
+        ticker_cfg = self.ticker_config.get(ticker, {})
+        return str(ticker_cfg.get("symbol", ticker)) if isinstance(ticker_cfg, dict) else ticker
 
     def get_ticker_strike_width(self, ticker: str) -> int:
         """
@@ -193,7 +199,8 @@ class TradingConfig:
         Returns:
             Strike width in points (5 for SPX, 1 for SPY)
         """
-        return self.ticker_config.get(ticker, {}).get("strike_width", 5)
+        ticker_cfg = self.ticker_config.get(ticker, {})
+        return int(ticker_cfg.get("strike_width", 5)) if isinstance(ticker_cfg, dict) else 5
 
     def get_ticker_option_prefix(self, ticker: str) -> str:
         """
@@ -205,7 +212,10 @@ class TradingConfig:
         Returns:
             Option prefix (SPXW, SPY, etc.)
         """
-        return self.ticker_config.get(ticker, {}).get("option_prefix", ticker)
+        ticker_cfg = self.ticker_config.get(ticker, {})
+        return (
+            str(ticker_cfg.get("option_prefix", ticker)) if isinstance(ticker_cfg, dict) else ticker
+        )
 
     @staticmethod
     def _resolve_env(value: Optional[str]) -> Optional[str]:

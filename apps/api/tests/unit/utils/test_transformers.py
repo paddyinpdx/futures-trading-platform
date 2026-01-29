@@ -15,7 +15,9 @@ from utils.transformers import (
     safe_float,
     safe_int,
     safe_round,
+    transform_partial_exit,
     transform_pending_trade,
+    transform_scale_out_fields,
     transform_target_fields,
 )
 
@@ -266,7 +268,7 @@ class TestTransformTargetFields:
         assert result["price_profit_target"] == 6020.0
 
     def test_extracts_from_scale_out_long(self):
-        """Should compute prices from scale_out settings for long trades."""
+        """Should compute profit target from scale_out targets for long trades."""
         trade = {
             "entry_price": Decimal("6000.00"),
             "direction": "long",
@@ -274,18 +276,18 @@ class TestTransformTargetFields:
                 "scale_out": {
                     "enabled": True,
                     "targets": [{"points": 10, "quantity": 5}],
-                    "stop_loss_points": 10,
                 }
             },
         }
         result = transform_target_fields(trade)
 
-        # Long: target = entry + points, stop = entry - points
+        # Long: target = entry + points
         assert result["price_profit_target"] == 6010.0  # 6000 + 10
-        assert result["price_stop_loss"] == 5990.0  # 6000 - 10
+        # Stop loss comes from main stop_loss setting, not scale_out
+        assert result["price_stop_loss"] is None
 
     def test_extracts_from_scale_out_short(self):
-        """Should compute prices from scale_out settings for short trades."""
+        """Should compute profit target from scale_out for short trades."""
         trade = {
             "entry_price": Decimal("6000.00"),
             "direction": "short",
@@ -293,15 +295,15 @@ class TestTransformTargetFields:
                 "scale_out": {
                     "enabled": True,
                     "targets": [{"points": 10, "quantity": 5}],
-                    "stop_loss_points": 10,
                 }
             },
         }
         result = transform_target_fields(trade)
 
-        # Short: target = entry - points, stop = entry + points
+        # Short: target = entry - points
         assert result["price_profit_target"] == 5990.0  # 6000 - 10
-        assert result["price_stop_loss"] == 6010.0  # 6000 + 10
+        # Stop loss comes from main stop_loss setting, not scale_out
+        assert result["price_stop_loss"] is None
 
     def test_extracts_from_scale_out_bearish(self):
         """Should handle bearish direction same as short."""
@@ -312,15 +314,15 @@ class TestTransformTargetFields:
                 "scale_out": {
                     "enabled": True,
                     "targets": [{"points": 20, "quantity": 5}],
-                    "stop_loss_points": 10,
                 }
             },
         }
         result = transform_target_fields(trade)
 
-        # Bearish (short): target = entry - points, stop = entry + points
+        # Bearish (short): target = entry - points
         assert result["price_profit_target"] == 6962.19  # 6982.19 - 20
-        assert result["price_stop_loss"] == 6992.19  # 6982.19 + 10
+        # Stop loss comes from main stop_loss setting, not scale_out
+        assert result["price_stop_loss"] is None
 
     def test_static_price_takes_precedence_over_scale_out(self):
         """Should use static_price if both formats present."""
@@ -333,7 +335,6 @@ class TestTransformTargetFields:
                 "scale_out": {
                     "enabled": True,
                     "targets": [{"points": 10, "quantity": 5}],
-                    "stop_loss_points": 10,
                 },
             },
         }
@@ -352,7 +353,6 @@ class TestTransformTargetFields:
                 "scale_out": {
                     "enabled": False,
                     "targets": [{"points": 10, "quantity": 5}],
-                    "stop_loss_points": 10,
                 }
             },
         }
@@ -373,7 +373,6 @@ class TestTransformTargetFields:
                     "scale_out": {
                         "enabled": True,
                         "targets": [{"points": 10, "quantity": 5}],
-                        "stop_loss_points": 10,
                     }
                 }
             ),
@@ -381,7 +380,8 @@ class TestTransformTargetFields:
         result = transform_target_fields(trade)
 
         assert result["price_profit_target"] == 6010.0
-        assert result["price_stop_loss"] == 5990.0
+        # Stop loss comes from main stop_loss setting, not scale_out
+        assert result["price_stop_loss"] is None
 
     def test_handles_empty_exit_settings(self):
         """Should return None when exit_settings is empty."""
@@ -394,3 +394,217 @@ class TestTransformTargetFields:
 
         assert result["price_stop_loss"] is None
         assert result["price_profit_target"] is None
+
+
+class TestTransformPartialExit:
+    """Tests for transform_partial_exit function."""
+
+    @pytest.fixture
+    def sample_exit_row(self):
+        """Sample trade_exits row from database."""
+        from uuid import uuid4
+
+        return {
+            "id": uuid4(),
+            "trade_id": uuid4(),
+            "exit_sequence": 1,
+            "quantity": 5,
+            "exit_price": Decimal("6010.25"),
+            "exit_reason": "target_1",
+            "pnl_points": Decimal("10.25"),
+            "pnl_dollars": Decimal("256.25"),
+            "closed_at": datetime(2026, 1, 29, 10, 15, 0, tzinfo=pytz.UTC),
+            "created_at": datetime(2026, 1, 29, 10, 15, 0, tzinfo=pytz.UTC),
+        }
+
+    def test_transforms_all_fields(self, sample_exit_row):
+        """Should transform all fields correctly."""
+        result = transform_partial_exit(sample_exit_row)
+
+        assert result["sequence"] == 1
+        assert result["quantity"] == 5
+        assert result["exit_price"] == 6010.25
+        assert result["exit_reason"] == "target_1"
+        assert result["points"] == 10.25
+        assert result["pnl_dollars"] == 256.25
+        assert "2026-01-29" in result["closed_at"]
+
+    def test_converts_decimal_to_float(self, sample_exit_row):
+        """Should convert Decimal fields to float."""
+        result = transform_partial_exit(sample_exit_row)
+
+        assert isinstance(result["exit_price"], float)
+        assert isinstance(result["points"], float)
+        assert isinstance(result["pnl_dollars"], float)
+
+    def test_converts_datetime_to_iso(self, sample_exit_row):
+        """Should convert closed_at to ISO string."""
+        result = transform_partial_exit(sample_exit_row)
+
+        assert isinstance(result["closed_at"], str)
+        assert "T" in result["closed_at"]  # ISO format has T separator
+
+    def test_returns_typed_dict(self, sample_exit_row):
+        """Should return dict with expected keys."""
+        result = transform_partial_exit(sample_exit_row)
+
+        expected_keys = {
+            "sequence",
+            "quantity",
+            "exit_price",
+            "exit_reason",
+            "points",
+            "pnl_dollars",
+            "closed_at",
+        }
+        assert set(result.keys()) == expected_keys
+
+
+class TestTransformScaleOutFields:
+    """Tests for transform_scale_out_fields function."""
+
+    @pytest.fixture
+    def sample_trade(self):
+        """Sample trade row with scale-out fields."""
+        from uuid import uuid4
+
+        return {
+            "id": uuid4(),
+            "quantity": 10,
+            "initial_quantity": 10,
+            "remaining_quantity": 5,
+            "runner_breakeven_triggered": True,
+        }
+
+    @pytest.fixture
+    def sample_exits(self):
+        """Sample partial exits."""
+        from uuid import uuid4
+
+        trade_id = uuid4()
+        return [
+            {
+                "id": uuid4(),
+                "trade_id": trade_id,
+                "exit_sequence": 1,
+                "quantity": 5,
+                "exit_price": Decimal("6010.25"),
+                "exit_reason": "target_1",
+                "pnl_points": Decimal("10.25"),
+                "pnl_dollars": Decimal("256.25"),
+                "closed_at": datetime(2026, 1, 29, 10, 15, 0, tzinfo=pytz.UTC),
+                "created_at": datetime(2026, 1, 29, 10, 15, 0, tzinfo=pytz.UTC),
+            }
+        ]
+
+    def test_transforms_basic_fields(self, sample_trade):
+        """Should include initial_quantity, remaining_quantity, runner_breakeven_triggered."""
+        result = transform_scale_out_fields(sample_trade)
+
+        assert result["initial_quantity"] == 10
+        assert result["remaining_quantity"] == 5
+        assert result["runner_breakeven_triggered"] is True
+
+    def test_includes_partial_exits_when_provided(self, sample_trade, sample_exits):
+        """Should include partial_exits and realized_pnl_dollars when exits provided."""
+        result = transform_scale_out_fields(sample_trade, sample_exits)
+
+        assert "partial_exits" in result
+        assert len(result["partial_exits"]) == 1
+        assert result["partial_exits"][0]["sequence"] == 1
+        assert result["realized_pnl_dollars"] == 256.25
+
+    def test_no_partial_exits_when_none(self, sample_trade):
+        """Should not include partial_exits when None provided."""
+        result = transform_scale_out_fields(sample_trade, None)
+
+        assert "partial_exits" not in result
+        assert "realized_pnl_dollars" not in result
+
+    def test_calculates_realized_pnl_sum(self, sample_trade):
+        """Should sum pnl_dollars from all exits."""
+        from uuid import uuid4
+
+        trade_id = uuid4()
+        exits = [
+            {
+                "id": uuid4(),
+                "trade_id": trade_id,
+                "exit_sequence": 1,
+                "quantity": 3,
+                "exit_price": Decimal("6010.00"),
+                "exit_reason": "target_1",
+                "pnl_points": Decimal("10.00"),
+                "pnl_dollars": Decimal("150.00"),
+                "closed_at": datetime.now(pytz.UTC),
+                "created_at": datetime.now(pytz.UTC),
+            },
+            {
+                "id": uuid4(),
+                "trade_id": trade_id,
+                "exit_sequence": 2,
+                "quantity": 3,
+                "exit_price": Decimal("6020.00"),
+                "exit_reason": "target_2",
+                "pnl_points": Decimal("20.00"),
+                "pnl_dollars": Decimal("300.00"),
+                "closed_at": datetime.now(pytz.UTC),
+                "created_at": datetime.now(pytz.UTC),
+            },
+        ]
+
+        result = transform_scale_out_fields(sample_trade, exits)
+
+        assert result["realized_pnl_dollars"] == 450.00
+
+    def test_falls_back_to_quantity_when_missing(self):
+        """Should use quantity if initial/remaining not set."""
+        trade = {"quantity": 10}
+
+        result = transform_scale_out_fields(trade)
+
+        assert result["initial_quantity"] == 10
+        assert result["remaining_quantity"] == 10
+
+    def test_runner_breakeven_defaults_to_false(self):
+        """Should default runner_breakeven_triggered to False."""
+        trade = {"quantity": 10}
+
+        result = transform_scale_out_fields(trade)
+
+        assert result["runner_breakeven_triggered"] is False
+
+
+class TestTransformPendingTradeScaleOut:
+    """Tests for initial_quantity in transform_pending_trade."""
+
+    def test_includes_initial_quantity(self):
+        """Should include initial_quantity in output."""
+        trade = {
+            "id": "test-id",
+            "opened_at": datetime.now(pytz.UTC),
+            "ticker": "MES1",
+            "trading_account": "Test",
+            "status": "pending",
+            "quantity": 10,
+            "initial_quantity": 10,
+        }
+
+        result = transform_pending_trade(trade)
+
+        assert result["initial_quantity"] == 10
+
+    def test_initial_quantity_falls_back_to_quantity(self):
+        """Should use quantity if initial_quantity not set."""
+        trade = {
+            "id": "test-id",
+            "opened_at": datetime.now(pytz.UTC),
+            "ticker": "MES1",
+            "trading_account": "Test",
+            "status": "pending",
+            "quantity": 5,
+        }
+
+        result = transform_pending_trade(trade)
+
+        assert result["initial_quantity"] == 5

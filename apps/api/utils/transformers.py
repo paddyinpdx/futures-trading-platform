@@ -11,7 +11,7 @@ from decimal import Decimal
 from typing import Any, Optional, cast
 from uuid import UUID
 
-from domain.types import TradeRow
+from domain.types import PartialExitDict, ScaleOutFieldsDict, TradeExitRow, TradeRow
 
 
 def serialize_for_json(obj: Any) -> Any:
@@ -166,6 +166,48 @@ def get_confidence_level(score: Optional[int]) -> Optional[str]:
     return "poor"
 
 
+def transform_partial_exit(exit_row: TradeExitRow) -> PartialExitDict:
+    """Transform a trade_exits row to API response format.
+
+    Pure function: TradeExitRow -> PartialExitDict
+    """
+    return {
+        "sequence": exit_row["exit_sequence"],
+        "quantity": exit_row["quantity"],
+        "exit_price": float(exit_row["exit_price"]),
+        "exit_reason": exit_row["exit_reason"],
+        "points": float(exit_row["pnl_points"]),
+        "pnl_dollars": float(exit_row["pnl_dollars"]),
+        "closed_at": exit_row["closed_at"].isoformat(),
+    }
+
+
+def transform_scale_out_fields(
+    trade: TradeRow,
+    partial_exits: list[TradeExitRow] | None = None,
+) -> ScaleOutFieldsDict:
+    """Transform scale-out related fields for API response.
+
+    Pure function: (TradeRow, list[TradeExitRow]) -> ScaleOutFieldsDict
+    Works for both open and closed trades.
+    """
+    initial_qty = trade.get("initial_quantity") or trade.get("quantity", 1)
+    remaining_qty = trade.get("remaining_quantity") or initial_qty
+
+    result: ScaleOutFieldsDict = {
+        "initial_quantity": initial_qty,
+        "remaining_quantity": remaining_qty,
+        "runner_breakeven_triggered": trade.get("runner_breakeven_triggered", False),
+    }
+
+    if partial_exits:
+        transformed = [transform_partial_exit(e) for e in partial_exits]
+        result["partial_exits"] = transformed
+        result["realized_pnl_dollars"] = sum(e["pnl_dollars"] for e in transformed)
+
+    return result
+
+
 def transform_base_trade_fields(trade: TradeRow) -> dict[str, Any]:
     """
     Transform common trade fields shared by all endpoints.
@@ -196,6 +238,7 @@ def transform_base_trade_fields(trade: TradeRow) -> dict[str, Any]:
         "instrument_type": get_instrument_type(ticker),
         "contract_multiplier": get_contract_multiplier(ticker),
         "quantity": trade.get("quantity", 1),
+        "initial_quantity": trade.get("initial_quantity") or trade.get("quantity", 1),
     }
 
 
@@ -213,8 +256,10 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
     """Transform profit target and stop loss fields.
 
     Extracts stop/target from exit_settings JSONB column.
-    Supports both standard format (stop_loss.static_price) and
-    scale-out format (scale_out.stop_loss_points + targets).
+    Supports standard format (stop_loss.static_price, take_profit.static_price)
+    and scale-out format (targets for profit taking).
+
+    Note: Stop loss is always from the main stop_loss setting, not scale_out.
     """
     price_stop_loss = None
     price_profit_target = None
@@ -249,35 +294,25 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
                 breakeven_mode = breakeven.get("mode", "price_pct")
                 price_breakeven = safe_float(breakeven.get("static_price"))
 
-            # If no static prices found, check for scale-out settings
+            # If no static profit target found, check for scale-out targets
             # Scale-out stores relative points, so we compute from entry_price
-            if price_stop_loss is None or price_profit_target is None:
+            if price_profit_target is None:
                 scale_out = exit_settings.get("scale_out")
                 if scale_out and isinstance(scale_out, dict) and scale_out.get("enabled"):
                     entry_price = safe_float(trade.get("entry_price"))
                     direction = trade.get("direction", "long")
                     is_long = direction in ("long", "bullish")
 
-                    # Compute stop loss from scale_out.stop_loss_points
-                    if price_stop_loss is None:
-                        stop_points = safe_float(scale_out.get("stop_loss_points"))
-                        if stop_points and entry_price:
-                            if is_long:
-                                price_stop_loss = entry_price - stop_points
-                            else:
-                                price_stop_loss = entry_price + stop_points
-
                     # Compute first target from scale_out.targets[0].points
-                    if price_profit_target is None:
-                        targets = scale_out.get("targets", [])
-                        if targets and isinstance(targets, list) and len(targets) > 0:
-                            first_target = cast(dict[str, Any], targets[0])
-                            first_target_points = safe_float(first_target.get("points"))
-                            if first_target_points and entry_price:
-                                if is_long:
-                                    price_profit_target = entry_price + first_target_points
-                                else:
-                                    price_profit_target = entry_price - first_target_points
+                    targets = scale_out.get("targets", [])
+                    if targets and isinstance(targets, list) and len(targets) > 0:
+                        first_target = cast(dict[str, Any], targets[0])
+                        first_target_points = safe_float(first_target.get("points"))
+                        if first_target_points and entry_price:
+                            if is_long:
+                                price_profit_target = entry_price + first_target_points
+                            else:
+                                price_profit_target = entry_price - first_target_points
 
     return {
         "profit_target": None,  # Legacy field removed
@@ -388,6 +423,7 @@ def transform_pending_trade(trade: TradeRow) -> dict[str, Any]:
         "direction": get_direction(trade),
         "status": trade.get("status", "pending"),
         "quantity": trade.get("quantity", 1),
+        "initial_quantity": trade.get("initial_quantity") or trade.get("quantity", 1),
         # Price fields - convert Decimal to float
         "limit_price": safe_float(trade.get("limit_price")),
         "price_profit_target": safe_float(trade.get("price_profit_target")),

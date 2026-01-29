@@ -352,6 +352,35 @@ class ConfirmTradeResponse(BaseModel):
         }
 
 
+# --- Scale-Out Models ---
+
+
+class PartialExitItem(BaseModel):
+    """A single partial exit in a scale-out sequence."""
+
+    sequence: int = Field(description="Exit sequence number (1, 2, 3...)")
+    quantity: int = Field(description="Contracts closed in this exit")
+    exit_price: float = Field(description="Exit price")
+    exit_reason: str = Field(description="Exit reason (target_1, target_2, stop_loss, etc)")
+    points: float = Field(description="Points P&L for this exit")
+    pnl_dollars: float = Field(description="Dollar P&L for this exit")
+    closed_at: str = Field(description="ISO timestamp when exit occurred")
+
+    class Config:
+        extra = "forbid"
+        json_schema_extra = {
+            "example": {
+                "sequence": 1,
+                "quantity": 5,
+                "exit_price": 6010.25,
+                "exit_reason": "target_1",
+                "points": 10.25,
+                "pnl_dollars": 256.25,
+                "closed_at": "2026-01-29T10:15:00Z",
+            }
+        }
+
+
 # --- Trade List Responses ---
 
 
@@ -457,6 +486,7 @@ class PendingTradeItem(BaseModel):
     direction: str = Field(description="Trade direction (long/short)")
     status: str = Field(description="Trade status (pending)")
     quantity: int = Field(default=1, description="Number of contracts/shares")
+    initial_quantity: Optional[int] = Field(default=None, description="Original position size")
     limit_price: Optional[float] = Field(default=None, description="Limit entry price")
     price_profit_target: Optional[float] = Field(default=None, description="Profit target price")
     price_stop_loss: Optional[float] = Field(default=None, description="Stop loss price")
@@ -481,7 +511,8 @@ class PendingTradesResponse(BaseModel):
                         "ticker": "MES1",
                         "direction": "long",
                         "status": "pending",
-                        "quantity": 1,
+                        "quantity": 10,
+                        "initial_quantity": 10,
                         "limit_price": 6050.00,
                         "price_profit_target": 6070.00,
                         "price_stop_loss": 6040.00,
@@ -603,15 +634,31 @@ class OpenTradesResponse(BaseModel):
                         "id": "550e8400-e29b-41d4-a716-446655440000",
                         "ticker": "MES1",
                         "direction": "long",
-                        "entry_price": 6050.00,
-                        "current_price": 6055.00,
-                        "pnl_dollars": 25.00,
-                        "pnl_pct": 0.08,
+                        "entry_price": 6000.00,
+                        "current_price": 6015.25,
+                        "quantity": 10,
+                        "initial_quantity": 10,
+                        "remaining_quantity": 5,
+                        "runner_breakeven_triggered": True,
+                        "partial_exits": [
+                            {
+                                "sequence": 1,
+                                "quantity": 5,
+                                "exit_price": 6010.25,
+                                "exit_reason": "target_1",
+                                "points": 10.25,
+                                "pnl_dollars": 256.25,
+                                "closed_at": "2026-01-29T10:15:00Z",
+                            }
+                        ],
+                        "realized_pnl_dollars": 256.25,
+                        "pnl_dollars": 381.25,
+                        "pnl_pct": 0.25,
                     }
                 ],
                 "count": 1,
-                "total_pnl_pct": 0.08,
-                "total_pnl_dollars": 25.00,
+                "total_pnl_pct": 0.25,
+                "total_pnl_dollars": 637.50,
             }
         }
 
@@ -637,10 +684,32 @@ class ClosedTradesResponse(BaseModel):
                         "id": "550e8400-e29b-41d4-a716-446655440001",
                         "ticker": "MES1",
                         "direction": "long",
-                        "entry_price": 6050.00,
-                        "exit_price": 6055.00,
-                        "pnl_dollars": 25.00,
-                        "exit_reason": "target",
+                        "entry_price": 6000.00,
+                        "exit_price": 6020.50,
+                        "quantity": 10,
+                        "initial_quantity": 10,
+                        "pnl_dollars": 637.50,
+                        "exit_reason": "scale_out",
+                        "exits": [
+                            {
+                                "sequence": 1,
+                                "quantity": 5,
+                                "exit_price": 6010.25,
+                                "exit_reason": "target_1",
+                                "points": 10.25,
+                                "pnl_dollars": 256.25,
+                                "closed_at": "2026-01-29T10:15:00Z",
+                            },
+                            {
+                                "sequence": 2,
+                                "quantity": 5,
+                                "exit_price": 6020.50,
+                                "exit_reason": "target_2",
+                                "points": 20.50,
+                                "pnl_dollars": 381.25,
+                                "closed_at": "2026-01-29T10:45:00Z",
+                            },
+                        ],
                     }
                 ],
                 "count": 1,
@@ -785,6 +854,19 @@ class OpenPosition(BaseModel):
     # Position config
     quantity: int = Field(default=1, description="Number of contracts/shares")
 
+    # Scale-out fields
+    initial_quantity: Optional[int] = Field(default=None, description="Original position size")
+    remaining_quantity: Optional[int] = Field(default=None, description="Contracts still open")
+    runner_breakeven_triggered: Optional[bool] = Field(
+        default=False, description="Whether runner breakeven was triggered"
+    )
+    partial_exits: Optional[list["PartialExitItem"]] = Field(
+        default=None, description="Partial exits taken (scale-out)"
+    )
+    realized_pnl_dollars: Optional[float] = Field(
+        default=None, description="Realized P&L from partial exits"
+    )
+
     # Entry data
     entry_price: Optional[float] = Field(default=None, description="Entry price")
 
@@ -792,12 +874,12 @@ class OpenPosition(BaseModel):
     current_price: Optional[float] = Field(default=None, description="Current price")
     price_updated_at: Optional[str] = Field(default=None, description="When price was last updated")
 
-    # P&L
+    # P&L (unrealized for remaining contracts)
     points: Optional[float] = Field(
         default=None, description="Points change from entry (direction-aware: positive = profit)"
     )
-    pnl_pct: Optional[float] = Field(default=None, description="P&L percentage")
-    pnl_dollars: Optional[float] = Field(default=None, description="P&L in dollars")
+    pnl_pct: Optional[float] = Field(default=None, description="Unrealized P&L percentage")
+    pnl_dollars: Optional[float] = Field(default=None, description="Unrealized P&L in dollars")
     peak_pnl_pct: Optional[float] = Field(default=None, description="Peak P&L percentage")
     peak_pnl_dollars: Optional[float] = Field(default=None, description="Peak P&L in dollars")
     max_drawdown_pct: Optional[float] = Field(default=None, description="Max drawdown percentage")
@@ -860,6 +942,12 @@ class ClosedPosition(BaseModel):
 
     # Position config
     quantity: int = Field(default=1, description="Number of contracts/shares")
+
+    # Scale-out fields
+    initial_quantity: Optional[int] = Field(default=None, description="Original position size")
+    exits: Optional[list["PartialExitItem"]] = Field(
+        default=None, description="All exits for scale-out trades"
+    )
 
     # Entry data
     entry_price: Optional[float] = Field(default=None, description="Entry price")
@@ -1216,6 +1304,8 @@ class RequireApprovalResponse(BaseModel):
 
 
 # Rebuild models with forward references
+OpenPosition.model_rebuild()
+ClosedPosition.model_rebuild()
 OpenPositionsResponse.model_rebuild()
 ClosedPositionsResponse.model_rebuild()
 PositionHistoryResponse.model_rebuild()

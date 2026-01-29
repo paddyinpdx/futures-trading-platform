@@ -8,7 +8,7 @@ import json
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
-from typing import List, Optional, Union, cast
+from typing import Dict, List, Optional, Union, cast
 from uuid import UUID
 
 from domain.types import (
@@ -1111,6 +1111,34 @@ class TradeRepository(BaseRepository):
             trade_id,
         )
         return [cast(TradeExitRow, dict(row)) for row in rows]
+
+    async def get_exits_for_trades(self, trade_ids: List[UUID]) -> Dict[UUID, List[TradeExitRow]]:
+        """
+        Get all partial exits for multiple trades in one query.
+
+        Args:
+            trade_ids: List of trade UUIDs to fetch exits for
+
+        Returns:
+            Dict mapping trade_id -> list of TradeExitRow (typed)
+        """
+        if not trade_ids:
+            return {}
+
+        rows = await self.fetch(
+            """
+            SELECT * FROM trade_exits
+            WHERE trade_id = ANY($1)
+            ORDER BY trade_id, exit_sequence ASC
+            """,
+            trade_ids,
+        )
+
+        result: Dict[UUID, List[TradeExitRow]] = {tid: [] for tid in trade_ids}
+        for row in rows:
+            result[row["trade_id"]].append(cast(TradeExitRow, dict(row)))
+
+        return result
 
     async def get_trades_with_remaining_quantity(
         self, ticker: str, account_name: Optional[str] = None

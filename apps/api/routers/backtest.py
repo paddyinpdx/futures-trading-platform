@@ -5,7 +5,7 @@ Handles backtesting operations for historical trading analysis.
 """
 
 import time
-from typing import Any
+from typing import Any, cast
 from datetime import date as dt_date
 from uuid import UUID
 
@@ -48,11 +48,15 @@ async def run_backtest(
     # Validate all requirements are met (raises 422 if not)
     _validate_backtest_request(body, run_config, resolved_profile_name)
 
+    # After validation, profile name is guaranteed to be set
+    assert resolved_profile_name is not None  # Validated above
+
     # Determine date range (validation ensures at least one is set)
     if body.date_range:
         date_start = body.date_range.start
         date_end = body.date_range.end
     else:
+        assert body.date is not None  # Validated above
         date_start = body.date
         date_end = body.date
 
@@ -189,14 +193,16 @@ async def _build_run_config(
     Returns:
         Tuple of (run_config dict, resolved profile name or None)
     """
-    run_config = {}
-    resolved_profile_name = None
+    run_config: dict[str, Any] = {}
+    resolved_profile_name: str | None = None
 
     # Start with profile settings if specified
     if body.profile_name:
         profile = await repos.trading_profiles.get_by_name(body.profile_name)
         if profile:
-            run_config = profile["settings"].copy()
+            settings = profile.get("settings")
+            if isinstance(settings, dict):
+                run_config = dict(settings)
             resolved_profile_name = body.profile_name
     else:
         # Use active profile from config service
@@ -204,8 +210,10 @@ async def _build_run_config(
         if config_service:
             active_profile = await config_service.get_active_profile()
             if active_profile:
-                run_config = active_profile["settings"].copy()
-                resolved_profile_name = active_profile.get("name")
+                settings = active_profile.get("settings")
+                if isinstance(settings, dict):
+                    run_config = dict(settings)
+                resolved_profile_name = cast(str | None, active_profile.get("name"))
 
     # Apply settings_override if provided
     if body.settings_override:
@@ -341,10 +349,13 @@ async def check_availability(
         raise HTTPException(status_code=404, detail=f"Profile '{profile_name}' not found")
 
     # Run DA check
+    profile_settings = profile.get("settings")
+    if not isinstance(profile_settings, dict):
+        raise HTTPException(status_code=500, detail="Profile settings malformed")
     da_report = await check_backtest_requirements(
         db_pool=db,
         profile_name=profile_name,
-        profile_settings=profile["settings"],
+        profile_settings=profile_settings,
         date_range=(parsed_start, parsed_end),
     )
 
