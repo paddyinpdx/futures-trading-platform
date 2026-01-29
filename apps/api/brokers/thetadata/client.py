@@ -85,7 +85,7 @@ class ThetaDataClient:
         date_str = target_date.strftime("%Y%m%d")
 
         url = f"{self.base_url}/v2/hist/index/price"
-        params = {
+        params: dict[str, str | int] = {
             "root": ticker,
             "start_date": date_str,
             "end_date": date_str,

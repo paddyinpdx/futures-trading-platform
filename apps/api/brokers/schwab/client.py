@@ -10,9 +10,10 @@ Uses schwab-py library for all API interactions.
 
 import os
 from dataclasses import dataclass
-from typing import Dict, List, Optional
+from typing import Any, Optional
 
 from schwab import auth, client
+from schwab.client import Client
 from utils.logger import log_debug, log_error, log_warning, log_info
 
 
@@ -38,10 +39,10 @@ class SchwabClient:
     def __init__(
         self,
         token_path: str = "./data/schwab_tokens.json",
-        api_key: str = None,
-        app_secret: str = None,
-        callback_url: str = None,
-        account_hash: str = None,
+        api_key: Optional[str] = None,
+        app_secret: Optional[str] = None,
+        callback_url: Optional[str] = None,
+        account_hash: Optional[str] = None,
     ):
         """
         Initialize Schwab client.
@@ -61,9 +62,9 @@ class SchwabClient:
         )
         self.account_hash = account_hash  # CHANGED: No longer fallback to env var
 
-        self._client = None
-        self._underlying_price_cache = {}  # Per-symbol price cache
-        self._token_mtime = None  # Track token file modification time
+        self._client: Optional[Client] = None
+        self._underlying_price_cache: dict[str, float] = {}  # Per-symbol price cache
+        self._token_mtime: Optional[float] = None  # Track token file modification time
 
     def reload_client(self):
         """Force reload of Schwab client (e.g., after token refresh)."""
@@ -116,6 +117,7 @@ class SchwabClient:
             Current price as float, or None if unavailable
         """
         self._ensure_client()
+        assert self._client is not None  # Guaranteed by _ensure_client()
 
         try:
             # Use get_quotes (plural) for futures symbols with /
@@ -182,7 +184,7 @@ class SchwabClient:
             # No cache, re-raise so caller can report to ErrorService
             raise
 
-    def get_underlying_open_price(self, symbol: str) -> float:
+    def get_underlying_open_price(self, symbol: str) -> Optional[float]:
         """
         Get opening price of underlying (SPX) for the current day.
         This should only be called once per day and cached.
@@ -194,6 +196,7 @@ class SchwabClient:
             Opening price as float, or None if unavailable
         """
         self._ensure_client()
+        assert self._client is not None  # Guaranteed by _ensure_client()
 
         try:
             response = self._client.get_quote(symbol)
@@ -245,6 +248,7 @@ class SchwabClient:
             OrderResult with current status
         """
         self._ensure_client()
+        assert self._client is not None  # Guaranteed by _ensure_client()
 
         if not self.account_hash:
             raise ValueError("SCHWAB_ACCOUNT_HASH not set")
@@ -295,6 +299,7 @@ class SchwabClient:
             True if cancelled successfully
         """
         self._ensure_client()
+        assert self._client is not None  # Guaranteed by _ensure_client()
 
         if not self.account_hash:
             raise ValueError("SCHWAB_ACCOUNT_HASH not set")
@@ -313,7 +318,7 @@ class SchwabClient:
             log_error(f"Error cancelling order: {e}")
             return False
 
-    def get_positions(self) -> List[Dict]:
+    def get_positions(self) -> list[dict[str, Any]]:
         """
         Get current positions in account.
 
@@ -321,6 +326,7 @@ class SchwabClient:
             List of position dicts
         """
         self._ensure_client()
+        assert self._client is not None  # Guaranteed by _ensure_client()
 
         if not self.account_hash:
             raise ValueError("SCHWAB_ACCOUNT_HASH not set")
@@ -330,8 +336,10 @@ class SchwabClient:
                 self.account_hash, fields=client.Client.Account.Fields.POSITIONS
             )
 
-            account_data = response.json()
-            positions = account_data.get("securitiesAccount", {}).get("positions", [])
+            account_data: dict[str, Any] = response.json()  # External API response
+            positions: list[dict[str, Any]] = account_data.get("securitiesAccount", {}).get(
+                "positions", []
+            )
 
             return positions
 
@@ -343,11 +351,11 @@ class SchwabClient:
     # HELPERS
     # =========================================================================
 
-    def _extract_order_id_from_response(self, response) -> str:
+    def _extract_order_id_from_response(self, response: Any) -> str:  # External API response
         """Extract order ID from place_order response."""
         try:
             # Order ID is in Location header
-            location = response.headers.get("Location", "")
+            location: str = response.headers.get("Location", "")
             if location:
                 # Format: .../accounts/{hash}/orders/{orderId}
                 parts = location.split("/")

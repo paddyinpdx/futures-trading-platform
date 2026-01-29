@@ -174,7 +174,7 @@ class BrokerInterface(ABC):
         order_id: str,
         new_stop_price: Optional[float] = None,
         new_limit_price: Optional[float] = None,
-        account_hash: str = None,
+        account_hash: Optional[str] = None,
     ) -> OrderResult:
         """
         Replace/modify an existing order (for breakeven/trailing stops).
@@ -252,7 +252,7 @@ class SimulatedBroker(BrokerInterface):
         order_id: str,
         new_stop_price: Optional[float] = None,
         new_limit_price: Optional[float] = None,
-        account_hash: str = None,
+        account_hash: Optional[str] = None,
     ) -> OrderResult:
         raise NotImplementedError("Simulated broker doesn't have real orders")
 

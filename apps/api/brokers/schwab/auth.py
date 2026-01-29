@@ -15,7 +15,7 @@ import json
 import os
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, cast
 
 import pytz
 import requests
@@ -53,7 +53,7 @@ def load_tokens() -> Optional[dict[str, Any]]:
         path = Path(TOKEN_FILE)
         if path.exists():
             with open(path, "r") as f:
-                return json.load(f)
+                return cast(dict[str, Any], json.load(f))  # JSON file format
     except (OSError, json.JSONDecodeError) as e:
         log_error(f"Failed to load tokens: {e}")
     return None
@@ -99,23 +99,26 @@ def get_access_token() -> Optional[str]:
         return None
 
     # Extract OAuth data from wrapped format
-    tokens = token_file.get("token", {})
+    tokens: dict[str, Any] = token_file.get("token", {})
 
     # Check if expired
     expires_at = token_file.get("expires_at")
     if expires_at:
-        exp_time = datetime.fromisoformat(expires_at)
+        exp_time = datetime.fromisoformat(str(expires_at))
         # Ensure timezone-aware comparison
         now = datetime.now(pytz.UTC) if exp_time.tzinfo else datetime.now()
         if now > exp_time - timedelta(minutes=5):
             # Refresh needed
             log_info("Access token expired, refreshing...")
-            new_tokens = refresh_tokens(tokens.get("refresh_token"))
+            new_tokens = refresh_tokens(str(tokens.get("refresh_token", "")))
             if new_tokens:
-                return new_tokens.get("token", {}).get("access_token")
+                inner_tokens: dict[str, Any] = new_tokens.get("token", {})
+                access_token = inner_tokens.get("access_token")
+                return str(access_token) if access_token else None
             return None
 
-    return tokens.get("access_token")
+    access_token = tokens.get("access_token")
+    return str(access_token) if access_token else None
 
 
 def refresh_tokens(refresh_token: str) -> Optional[dict[str, Any]]:
@@ -142,7 +145,7 @@ def refresh_tokens(refresh_token: str) -> Optional[dict[str, Any]]:
             notify("Schwab token refresh failed, re-authentication required")
             return None
 
-        tokens = response.json()
+        tokens: dict[str, Any] = cast(dict[str, Any], response.json())  # External API
         save_tokens(tokens)
         log_info("Tokens refreshed successfully")
         return tokens
