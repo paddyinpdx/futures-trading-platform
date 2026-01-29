@@ -17,16 +17,18 @@ from .base import BaseRepository
 class BacktestRunRepository(BaseRepository):
     """Repository for backtest run operations."""
 
-    def _parse_run(self, row: Optional[dict]) -> Optional[dict]:
+    def _parse_run(self, row: Optional[BacktestRunRow]) -> Optional[BacktestRunRow]:
         """Parse JSONB fields from string to dict."""
         if row is None:
             return None
+        row_dict = dict(row)
         for field in ("config_snapshot", "data_availability"):
-            if row.get(field) and isinstance(row[field], str):
-                row[field] = json.loads(row[field])
-        return row
+            value = row_dict.get(field)
+            if value and isinstance(value, str):
+                row_dict[field] = json.loads(value)
+        return cast(BacktestRunRow, row_dict)
 
-    def _parse_runs(self, rows: list[dict]) -> list[dict]:
+    def _parse_runs(self, rows: list[BacktestRunRow]) -> list[BacktestRunRow]:
         """Parse JSONB fields for multiple rows."""
         return [r for r in (self._parse_run(row) for row in rows) if r is not None]
 
@@ -35,7 +37,7 @@ class BacktestRunRepository(BaseRepository):
         limit: int = 50,
         offset: int = 0,
         status: Optional[str] = None,
-    ) -> list[dict]:
+    ) -> list[BacktestRunRow]:
         """
         Get backtest runs ordered by most recent first.
 
@@ -68,9 +70,9 @@ class BacktestRunRepository(BaseRepository):
         """
         params.extend([limit, offset])
         rows = await self.fetch(query, *params)
-        return self._parse_runs(rows)
+        return self._parse_runs(cast(list[BacktestRunRow], rows))
 
-    async def get_by_id(self, run_id: UUID) -> Optional[dict]:
+    async def get_by_id(self, run_id: UUID) -> Optional[BacktestRunRow]:
         """Get a backtest run by ID."""
         query = """
             SELECT id, profile_name, config_snapshot,
@@ -82,9 +84,9 @@ class BacktestRunRepository(BaseRepository):
             WHERE id = $1
         """
         row = await self.fetchrow(query, run_id)
-        return self._parse_run(row)
+        return self._parse_run(cast(BacktestRunRow, row) if row else None)
 
-    async def get_latest_for_date(self, target_date: date) -> Optional[dict]:
+    async def get_latest_for_date(self, target_date: date) -> Optional[BacktestRunRow]:
         """
         Get the most recent completed backtest run that includes a specific date.
 
@@ -97,7 +99,7 @@ class BacktestRunRepository(BaseRepository):
             target_date: The date to find runs for
 
         Returns:
-            Latest run dict or None if no runs include that date
+            Latest BacktestRunRow or None if no runs include that date
         """
         query = """
             SELECT id, profile_name, config_snapshot,
@@ -113,7 +115,7 @@ class BacktestRunRepository(BaseRepository):
             LIMIT 1
         """
         row = await self.fetchrow(query, target_date)
-        return self._parse_run(row)
+        return self._parse_run(cast(BacktestRunRow, row) if row else None)
 
     async def create(  # type: ignore[explicit-any]  # JSONB config input
         self,
@@ -164,11 +166,11 @@ class BacktestRunRepository(BaseRepository):
             profile_name,
             json.dumps(data_availability) if data_availability else None,
         )
-        parsed = self._parse_run(row)
+        parsed = self._parse_run(cast(BacktestRunRow, row) if row else None)
         assert parsed is not None  # INSERT RETURNING always returns a row
-        return cast(BacktestRunRow, parsed)
+        return parsed
 
-    async def complete(self, run_id: UUID) -> Optional[dict]:
+    async def complete(self, run_id: UUID) -> Optional[BacktestRunRow]:
         """
         Mark a run as completed.
 
@@ -178,7 +180,7 @@ class BacktestRunRepository(BaseRepository):
             run_id: Run ID to update
 
         Returns:
-            Updated run record or None if not found
+            Updated BacktestRunRow or None if not found
         """
         query = """
             UPDATE backtest_runs
@@ -192,9 +194,9 @@ class BacktestRunRepository(BaseRepository):
                       data_availability
         """
         row = await self.fetchrow(query, run_id)
-        return self._parse_run(row)
+        return self._parse_run(cast(BacktestRunRow, row) if row else None)
 
-    async def fail(self, run_id: UUID, error_message: str) -> Optional[dict]:
+    async def fail(self, run_id: UUID, error_message: str) -> Optional[BacktestRunRow]:
         """
         Mark a run as failed with an error message.
 
@@ -203,7 +205,7 @@ class BacktestRunRepository(BaseRepository):
             error_message: Description of the failure
 
         Returns:
-            Updated run record or None if not found
+            Updated BacktestRunRow or None if not found
         """
         query = """
             UPDATE backtest_runs
@@ -218,9 +220,9 @@ class BacktestRunRepository(BaseRepository):
                       data_availability
         """
         row = await self.fetchrow(query, run_id, error_message)
-        return self._parse_run(row)
+        return self._parse_run(cast(BacktestRunRow, row) if row else None)
 
-    async def cancel(self, run_id: UUID) -> Optional[dict]:
+    async def cancel(self, run_id: UUID) -> Optional[BacktestRunRow]:
         """
         Mark a run as cancelled.
 
@@ -228,7 +230,7 @@ class BacktestRunRepository(BaseRepository):
             run_id: Run ID to cancel
 
         Returns:
-            Updated run record or None if not found
+            Updated BacktestRunRow or None if not found
         """
         query = """
             UPDATE backtest_runs
@@ -242,4 +244,4 @@ class BacktestRunRepository(BaseRepository):
                       data_availability
         """
         row = await self.fetchrow(query, run_id)
-        return self._parse_run(row)
+        return self._parse_run(cast(BacktestRunRow, row) if row else None)
