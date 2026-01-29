@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Optional
 
 import pytz
 
+from domain.types import PriceTimestampRow
 from repositories.prices import PriceRepository
 
 if TYPE_CHECKING:
@@ -250,8 +251,10 @@ async def _persist_prices(
     if not prices:
         return 0
 
-    # Convert tuples to dicts for repository method
-    price_dicts = [{"timestamp": ts, "price": price} for ts, price in prices]
+    # Convert tuples to TypedDicts for repository method
+    price_dicts: list[PriceTimestampRow] = [
+        PriceTimestampRow(timestamp=ts, price=price) for ts, price in prices
+    ]
 
     price_repo = PriceRepository(db_pool)
     inserted = await price_repo.insert_bulk_prices(ticker, price_dicts, source)

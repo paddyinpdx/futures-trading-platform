@@ -5,7 +5,7 @@ Handles all database operations for underlying prices.
 """
 
 from datetime import date, datetime
-from typing import Any, Optional
+from typing import Optional
 
 import asyncpg
 
@@ -224,10 +224,10 @@ class PriceRepository(BaseRepository):
             PriceTimestampRow(timestamp=row["timestamp"], price=float(row["price"])) for row in rows
         ]
 
-    async def insert_bulk_prices(  # type: ignore[explicit-any]  # External API data
+    async def insert_bulk_prices(
         self,
         ticker: str,
-        prices: list[dict[str, Any]],
+        prices: list[PriceTimestampRow],
         source: str = "THETADATA",
     ) -> int:
         """
