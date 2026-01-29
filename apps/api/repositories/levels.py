@@ -7,7 +7,13 @@ Handles all database operations for levels (static and dynamic price levels).
 from datetime import date, datetime
 from typing import List, Optional, cast
 
-from domain.types import LevelRow
+from domain.types import (
+    LevelAtTimeRow,
+    LevelLookupDict,
+    LevelNearPriceRow,
+    LevelRow,
+    LevelSummaryRow,
+)
 from .base import BaseRepository
 
 
@@ -68,7 +74,7 @@ class LevelRepository(BaseRepository):
 
     async def get_current_levels(
         self, ticker: str, target_date: Optional[date] = None
-    ) -> List[dict]:
+    ) -> List[LevelSummaryRow]:
         """
         Get the most recent value for each level for a given ticker.
         Returns one row per level name with the latest timestamp.
@@ -80,7 +86,7 @@ class LevelRepository(BaseRepository):
                          If None, returns the overall most recent values.
 
         Returns:
-            List of level dicts with name, display_name, price, source, created_at
+            List of LevelSummaryRow with name, display_name, price, source, timestamp
         """
         ticker = self.normalize_ticker(ticker)
 
@@ -98,7 +104,7 @@ class LevelRepository(BaseRepository):
                   AND created_at::date = $2
                 ORDER BY name, created_at DESC
             """
-            return await self.fetch(query, ticker, target_date)
+            return cast(List[LevelSummaryRow], await self.fetch(query, ticker, target_date))
         else:
             # Get overall most recent level per name
             query = """
@@ -112,7 +118,7 @@ class LevelRepository(BaseRepository):
                 WHERE ticker = $1
                 ORDER BY name, created_at DESC
             """
-            return await self.fetch(query, ticker)
+            return cast(List[LevelSummaryRow], await self.fetch(query, ticker))
 
     async def get_level_by_name(self, ticker: str, name: str) -> Optional[LevelRow]:
         """
@@ -141,7 +147,7 @@ class LevelRepository(BaseRepository):
 
     async def get_levels_near_price(
         self, ticker: str, price: float, threshold: float = 5.0
-    ) -> List[dict]:
+    ) -> List[LevelNearPriceRow]:
         """
         Get levels within a threshold distance from a given price.
         Useful for signal qualification.
@@ -152,7 +158,7 @@ class LevelRepository(BaseRepository):
             threshold: Maximum distance in points
 
         Returns:
-            List of nearby levels with distance included
+            List of LevelNearPriceRow with distance included
         """
         ticker = self.normalize_ticker(ticker)
 
@@ -175,7 +181,7 @@ class LevelRepository(BaseRepository):
             WHERE ABS(price - $2) <= $3
             ORDER BY distance ASC
         """
-        return await self.fetch(query, ticker, price, threshold)
+        return cast(List[LevelNearPriceRow], await self.fetch(query, ticker, price, threshold))
 
     async def get_at_time(
         self,
@@ -183,7 +189,7 @@ class LevelRepository(BaseRepository):
         level_name: str,
         as_of_time: datetime,
         window_start: Optional[datetime] = None,
-    ) -> Optional[dict]:
+    ) -> Optional[LevelAtTimeRow]:
         """
         Get level at a specific time with optional window constraint.
 
@@ -194,7 +200,7 @@ class LevelRepository(BaseRepository):
             window_start: Optional minimum timestamp (for freshness constraint)
 
         Returns:
-            Level dict with name, price, created_at, or None if not found
+            LevelAtTimeRow with name, price, created_at, or None if not found
         """
         ticker = self.normalize_ticker(ticker)
 
@@ -230,9 +236,9 @@ class LevelRepository(BaseRepository):
                 as_of_time,
             )
 
-        return dict(row) if row else None
+        return cast(LevelAtTimeRow, row) if row else None
 
-    async def get_levels_at_time(self, ticker: str, as_of_time: datetime) -> list[dict]:
+    async def get_levels_at_time(self, ticker: str, as_of_time: datetime) -> list[LevelAtTimeRow]:
         """
         Get all levels as they existed at a specific timestamp.
 
@@ -244,7 +250,7 @@ class LevelRepository(BaseRepository):
             as_of_time: Get levels as of this time
 
         Returns:
-            List of level dicts with name, price, display_name
+            List of LevelAtTimeRow with name, price, display_name
         """
         ticker = self.normalize_ticker(ticker)
 
@@ -258,11 +264,11 @@ class LevelRepository(BaseRepository):
             ticker,
             as_of_time,
         )
-        return [dict(row) for row in rows]
+        return [cast(LevelAtTimeRow, row) for row in rows]
 
     async def get_levels_as_dict(
         self, ticker: str, as_of_time: Optional[datetime] = None
-    ) -> dict[str, dict]:
+    ) -> dict[str, LevelLookupDict]:
         """
         Get levels as a dictionary keyed by level name.
 
@@ -273,7 +279,7 @@ class LevelRepository(BaseRepository):
             as_of_time: Optional timestamp for historical lookup
 
         Returns:
-            Dict mapping level name to {price, display_name, created_at, ticker}
+            Dict mapping level name to LevelLookupDict
         """
         ticker = self.normalize_ticker(ticker)
 
@@ -300,12 +306,12 @@ class LevelRepository(BaseRepository):
             )
 
         return {
-            row["name"]: {
-                "price": float(row["price"]),
-                "display_name": row["display_name"] or row["name"],
-                "created_at": row["created_at"],
-                "ticker": ticker,
-            }
+            row["name"]: LevelLookupDict(
+                price=float(row["price"]),
+                display_name=row["display_name"] or row["name"],
+                created_at=row["created_at"],
+                ticker=ticker,
+            )
             for row in rows
         }
 

@@ -270,6 +270,45 @@ class LevelDict(TypedDict, total=False):
     icons: Optional[str]  # Computed based on level type
 
 
+class LevelSummaryRow(TypedDict):
+    """Partial level row for summary queries (get_current_levels)."""
+
+    name: str
+    display_name: Optional[str]
+    price: Decimal
+    source: Optional[str]
+    timestamp: datetime  # Aliased from created_at
+
+
+class LevelNearPriceRow(TypedDict):
+    """Level with distance from a reference price."""
+
+    name: str
+    display_name: Optional[str]
+    price: Decimal
+    source: Optional[str]
+    timestamp: datetime
+    distance: Decimal
+
+
+class LevelAtTimeRow(TypedDict, total=False):
+    """Partial level row for time-based queries."""
+
+    name: str
+    price: Decimal
+    display_name: Optional[str]
+    created_at: datetime
+
+
+class LevelLookupDict(TypedDict):
+    """Level data in dict-keyed format for lookups."""
+
+    price: float
+    display_name: str
+    created_at: datetime
+    ticker: str
+
+
 # =============================================================================
 # Zone TypedDicts
 # =============================================================================
