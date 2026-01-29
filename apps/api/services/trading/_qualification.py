@@ -8,8 +8,8 @@ to adjust confidence, modify trade parameters, and filter trades.
 """
 
 from dataclasses import dataclass, field
-from datetime import datetime, time
-from typing import Any, Optional
+from datetime import datetime, time, tzinfo
+from typing import Any, Callable, Optional
 
 import pytz
 
@@ -211,7 +211,7 @@ class TradeAlertQualifier:
         "1m200SMA": 0.5,
     }
 
-    def __init__(self, config: dict[str, Any], tz: pytz.timezone):
+    def __init__(self, config: dict[str, Any], tz: tzinfo):
         """
         Initialize qualification engine.
 
@@ -228,14 +228,17 @@ class TradeAlertQualifier:
 
         log_info("TradeAlertQualifier initialized: all alerts will be qualified")
 
-    def _parse_time_rules(self, rules: list) -> list:
+    def _parse_time_rules(self, rules: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Parse time range strings into time objects."""
-        parsed = []
+        parsed: list[dict[str, Any]] = []
         for rule in rules:
             if "time_range" in rule.get("condition", {}):
                 start_str, end_str = rule["condition"]["time_range"]
-                start = time(*map(int, start_str.split(":")))
-                end = time(*map(int, end_str.split(":")))
+                # Parse HH:MM format
+                start_h, start_m = (int(x) for x in start_str.split(":"))
+                end_h, end_m = (int(x) for x in end_str.split(":"))
+                start = time(start_h, start_m)
+                end = time(end_h, end_m)
                 rule["condition"]["_parsed_time_range"] = (start, end)
             parsed.append(rule)
         return parsed
@@ -245,12 +248,12 @@ class TradeAlertQualifier:
         alert: dict[str, Any],
         levels: dict[str, Any],
         current_price: float,
-        fvg_zones: list = None,
-        override_config: dict[str, Any] = None,
-        market_conditions: dict[str, Any] = None,
-        level_ticker: str = None,
-        get_price_func: callable = None,
-        alert_time: datetime = None,
+        fvg_zones: Optional[list] = None,
+        override_config: Optional[dict[str, Any]] = None,
+        market_conditions: Optional[dict[str, Any]] = None,
+        level_ticker: Optional[str] = None,
+        get_price_func: Optional[Callable[..., Any]] = None,
+        alert_time: Optional[datetime] = None,
     ) -> TradeAlertQualificationResult:
         """
         Process a trade alert through the trade alert qualification pipeline.
@@ -346,12 +349,12 @@ class TradeAlertQualifier:
         max_distance = proximity_config.get("max_distance", C.PROXIMITY_MAX_DISTANCE)
 
         # Helper to get level info for traceability
-        def get_level_info(name: str) -> tuple:
+        def get_level_info(name: str) -> tuple[str, str, Any]:
             """Returns (display_name, ticker, created_at) for a level."""
             level_data = levels.get(name)
             if isinstance(level_data, dict):
-                display_name = level_data.get("display_name", name)
-                ticker = level_data.get("ticker", level_ticker or "Unknown")
+                display_name: str = level_data.get("display_name", name)
+                ticker: str = level_data.get("ticker", level_ticker or "Unknown")
                 created_at = level_data.get("created_at")
                 return display_name, ticker, created_at
             return name, level_ticker or "Unknown", None
@@ -1068,7 +1071,9 @@ class TradeAlertQualifier:
                 count += 1
         return count
 
-    def _check_fvg_zones(self, price: float, direction: str, fvg_zones: list) -> Optional[dict]:
+    def _check_fvg_zones(
+        self, price: float, direction: str, fvg_zones: list[dict[str, Any]]
+    ) -> Optional[dict[str, Any]]:
         """
         Check if price is in a favorable FVG zone.
 

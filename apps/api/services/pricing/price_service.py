@@ -41,14 +41,14 @@ class PriceService:
 
     def __init__(
         self,
-        get_db_pool: Callable,
-        get_schwab_client: Callable = None,
+        get_db_pool: Optional[Callable] = None,
+        get_schwab_client: Optional[Callable] = None,
     ):
         """
         Initialize price service.
 
         Args:
-            get_db_pool: Function that returns database connection pool
+            get_db_pool: Function that returns database connection pool (optional)
             get_schwab_client: Function that returns Schwab client (optional)
         """
         self.get_db_pool = get_db_pool
@@ -57,7 +57,7 @@ class PriceService:
     async def get_price(
         self,
         ticker: str,
-        at: datetime = None,
+        at: Optional[datetime] = None,
     ) -> tuple[Optional[float], Optional[str]]:
         """
         Get price for ticker.
@@ -80,7 +80,7 @@ class PriceService:
         self,
         ticker: str,
         target_date: date,
-        interval_ms: int = None,
+        interval_ms: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
         """
         Get all prices for a date (for backtesting).
@@ -199,7 +199,7 @@ class PriceService:
 
     async def _get_db_price(self, ticker: str, at: datetime) -> Optional[float]:
         """Get price from database at or near timestamp."""
-        db_pool = self.get_db_pool() if self.get_db_pool else None
+        db_pool = self.get_db_pool() if self.get_db_pool is not None else None
         if not db_pool:
             return None
 
@@ -233,7 +233,7 @@ class PriceService:
 
             # Find price nearest to requested timestamp
             nearest = min(prices, key=lambda p: abs((p["timestamp"] - at).total_seconds()))
-            return nearest["price"]
+            return float(nearest["price"])
 
         except Exception as e:  # noqa: BLE001 - ThetaData API failure
             log_error(f"ThetaData price fetch failed for {ticker} at {at}: {e}")
@@ -248,7 +248,7 @@ class PriceService:
         source: str,
     ) -> None:
         """Store a single price to database."""
-        db_pool = self.get_db_pool() if self.get_db_pool else None
+        db_pool = self.get_db_pool() if self.get_db_pool is not None else None
         if not db_pool:
             return
 
@@ -265,7 +265,7 @@ class PriceService:
         tz,
     ) -> List[Dict[str, Any]]:
         """Load all historical prices for a date from database."""
-        db_pool = self.get_db_pool() if self.get_db_pool else None
+        db_pool = self.get_db_pool() if self.get_db_pool is not None else None
         if not db_pool:
             return []
 
@@ -307,7 +307,7 @@ class PriceService:
         prices: List[Dict[str, Any]],
     ) -> None:
         """Store fetched historical prices to database for future use."""
-        db_pool = self.get_db_pool() if self.get_db_pool else None
+        db_pool = self.get_db_pool() if self.get_db_pool is not None else None
         if not db_pool or not prices:
             return
 
@@ -331,7 +331,7 @@ def get_price_service() -> Optional[PriceService]:
 
 def init_price_service(
     get_db_pool: Callable,
-    get_schwab_client: Callable = None,
+    get_schwab_client: Optional[Callable] = None,
 ) -> PriceService:
     """
     Initialize global PriceService instance.

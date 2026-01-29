@@ -62,9 +62,9 @@ class TradeAlertProcessingResult:
     qualification_result: Optional[TradeAlertQualificationResult] = None
     alert: Optional[dict] = None  # Original alert data (for confirmation flow)
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary for API response."""
-        result = {"action": self.action}
+        result: dict[str, Any] = {"action": self.action}
         if self.alert_id:
             result["alert_id"] = str(self.alert_id)
         if self.trade_alert_qualification_id:
@@ -99,8 +99,8 @@ class TradeAlertProcessingService:
         self,
         db_pool: asyncpg.Pool,
         system_config: "SystemConfig",
-        price_provider: PriceProvider = None,
-        qualification_config: dict[str, Any] = None,
+        price_provider: Optional[PriceProvider] = None,
+        qualification_config: Optional[dict[str, Any]] = None,
     ):
         """
         Initialize alert processing service.
@@ -172,12 +172,12 @@ class TradeAlertProcessingService:
         """Trading is always enabled (config option removed)."""
         return True
 
-    def is_market_hours(self, check_time: time = None) -> bool:
+    def is_market_hours(self, check_time: Optional[time] = None) -> bool:
         """Check if within market hours."""
         current = check_time if check_time else self._current_time()
         return self.market_open <= current < self.market_close
 
-    def is_past_last_entry(self, check_time: time = None) -> bool:
+    def is_past_last_entry(self, check_time: Optional[time] = None) -> bool:
         """Check if past last entry time (no new trades)."""
         current = check_time if check_time else self._current_time()
         return current >= self.last_entry_time
@@ -187,7 +187,7 @@ class TradeAlertProcessingService:
         alert: dict[str, Any],
         time_context: TimeContext,
         require_approval: bool = False,
-        existing_alert_id: str = None,
+        existing_alert_id: Optional[str] = None,
     ) -> TradeAlertProcessingResult:
         """
         Process incoming trade alert and determine action.
@@ -397,7 +397,7 @@ class TradeAlertProcessingService:
         )
 
     def _get_check_time(
-        self, alert: dict[str, Any], simulation_timestamp: datetime = None
+        self, alert: dict[str, Any], simulation_timestamp: Optional[datetime] = None
     ) -> Optional[time]:
         """Extract time to use for market hours check."""
         if alert.get("timestamp"):
@@ -415,7 +415,7 @@ class TradeAlertProcessingService:
         return None
 
     def _get_check_datetime(
-        self, alert: dict[str, Any], simulation_timestamp: datetime = None
+        self, alert: dict[str, Any], simulation_timestamp: Optional[datetime] = None
     ) -> Optional[datetime]:
         """Extract full datetime for market hours check (includes weekday info)."""
         if alert.get("timestamp"):
@@ -436,7 +436,7 @@ class TradeAlertProcessingService:
         self,
         alert: dict[str, Any],
         raw_score: int,
-        time_context: TimeContext = None,
+        time_context: Optional[TimeContext] = None,
     ) -> TradeAlertQualificationResult:
         """Run alert through qualification pipeline."""
         ticker = alert.get("ticker", "SPX")
@@ -510,7 +510,7 @@ class TradeAlertProcessingService:
         distance: float,
         proximity_type: str,
         tv_alert_message: str,
-        icons: str = None,
+        icons: Optional[str] = None,
     ) -> UUID:
         """Store a level alert."""
         return await self.alert_repo.store_level_alert(
@@ -534,9 +534,9 @@ class TradeAlertProcessingService:
         ticker: str,
         name: str,
         price: float,
-        source: str = None,
-        display_name: str = None,
-        tv_alert_message: str = None,
+        source: Optional[str] = None,
+        display_name: Optional[str] = None,
+        tv_alert_message: Optional[str] = None,
     ):
         """Store a key level."""
         return await self.alert_repo.store_level(
@@ -549,8 +549,8 @@ class TradeAlertProcessingService:
         zone_type: str,
         top: float,
         bottom: float,
-        source: str = None,
-        tv_alert_message: str = None,
+        source: Optional[str] = None,
+        tv_alert_message: Optional[str] = None,
     ):
         """Store a zone (FVG, etc.)."""
         return await self.alert_repo.store_zone(
@@ -567,7 +567,7 @@ class TradeAlertProcessingService:
         distance: float,
         direction: str,
         fill_price: float,
-        tv_alert_message: str = None,
+        tv_alert_message: Optional[str] = None,
     ):
         """Store a gap."""
         return await self.alert_repo.store_gap(

@@ -78,11 +78,12 @@ class TradeCreateInput(TypedDict, total=False):
     ticker: str
     direction: str
     entry_price: Decimal
-    trading_account: str
+    trading_account: Optional[str]  # Optional for pending trades
     quantity: int
     live: bool
     price_source: str
     manual: bool
+    tags: str  # Comma-separated tags
     limit_price: Optional[Decimal]
     exit_settings: Optional[JsonValue]
     trade_alert_qualification_id: Optional[UUID]
@@ -90,9 +91,10 @@ class TradeCreateInput(TypedDict, total=False):
     approval_required: bool
     config_snapshot: Optional[JsonValue]
     opened_at: Optional[datetime]  # For backtests
+    ema_at_open: Optional[Decimal]  # EMA price at trade entry for exit tracking
 
 
-class TradeCloseInput(TypedDict):
+class TradeCloseInput(TypedDict, total=False):
     """Input data for closing a trade."""
 
     exit_price: Decimal
@@ -100,6 +102,8 @@ class TradeCloseInput(TypedDict):
     pnl_pct: Decimal
     pnl_dollars: Decimal
     closed_at: Optional[datetime]  # For backtests
+    max_drawdown_pct: Decimal  # Optional - updated on close
+    peak_pnl_pct: Decimal  # Optional - updated on close
 
 
 class TradeUpdateInput(TypedDict, total=False):
@@ -301,12 +305,12 @@ class BacktestRunRow(TypedDict, total=False):
 class ErrorPayload(TypedDict, total=False):
     """Payload for error events stored in events table."""
 
-    error_code: str
+    error_code: Optional[str]
     message: str
     context: str
     severity: str  # "critical", "error", "warning"
     details: Optional[JsonValue]
-    stack_trace: Optional[str]
+    traceback: Optional[str]
 
 
 class EventRow(TypedDict, total=False):

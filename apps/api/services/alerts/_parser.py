@@ -153,7 +153,7 @@ def is_level_alert(message: str) -> bool:
     return True
 
 
-def parse_level_alert(message: str, level_names: dict[str, Any] = None) -> Optional[dict]:
+def parse_level_alert(message: str, level_names: Optional[dict[str, Any]] = None) -> Optional[dict]:
     """
     Parse pipe-delimited level alert.
 
@@ -255,12 +255,12 @@ def _parse_level_alert(
     ticker: str,
     data_parts: list[str],
     level_names: dict[str, Any],
-    source: str = None,
+    source: Optional[str] = None,
 ) -> dict[str, Any]:
     """Parse KDL or MPL level alert (batch key:value format)."""
-    levels = {}
-    current_price = None
-    gap_metadata = {}
+    levels: dict[str, Any] = {}
+    current_price: Optional[float] = None
+    gap_metadata: dict[str, Any] = {}
 
     for part in data_parts:
         if ":" not in part:
@@ -654,7 +654,7 @@ def parse_trade_alert(message: str) -> dict:
     Returns:
         Parsed trade alert dict with raw_score (not confidence)
     """
-    result = {
+    result: dict[str, Any] = {
         "type": "trade_alert",
         "message": message,
         "ticker": None,

@@ -531,15 +531,20 @@ async def is_condition_met(
         return False
 
     # Get current price for watched ticker
-    current_price = current_prices.get(condition.watch_ticker)
+    watch_ticker = condition.watch_ticker
+    if watch_ticker is None:
+        log_debug("Condition has no watch_ticker set")
+        return False
+
+    current_price = current_prices.get(watch_ticker)
     if current_price is None:
-        log_debug(f"No price available for {condition.watch_ticker}")
+        log_debug(f"No price available for {watch_ticker}")
         return False
 
     # === Market condition trigger ===
     if condition.condition_name:
         current_condition = await repos.conditions.get_condition(
-            condition.watch_ticker,
+            watch_ticker,
             condition.condition_name,
             as_of_time,
         )
@@ -548,7 +553,7 @@ async def is_condition_met(
     # === Zone-based trigger (demand/supply zones) ===
     if condition.zone_type:
         zone = await repos.zones.get_closest_zone(
-            condition.watch_ticker,
+            watch_ticker,
             condition.zone_type,
             current_price,
             as_of_time,
@@ -588,12 +593,12 @@ async def is_condition_met(
 
     if condition.level_name:
         level = await repos.levels.get_level_price(
-            condition.watch_ticker,
+            watch_ticker,
             condition.level_name,
             as_of_time,
         )
         if level is None:
-            log_debug(f"Level {condition.level_name} not found for {condition.watch_ticker}")
+            log_debug(f"Level {condition.level_name} not found for {watch_ticker}")
             return False
         # Apply level offset if specified (e.g., "5 pts below 8EMA")
         if condition.level_offset is not None:

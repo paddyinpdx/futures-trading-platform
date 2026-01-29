@@ -7,6 +7,7 @@ Handles storage, broadcasting, and triggering trade monitoring.
 
 import asyncio
 from datetime import datetime
+from typing import Any
 
 import pytz
 
@@ -95,9 +96,11 @@ async def process_price_update(
                 # Fallback: Broadcast error event directly
                 try:
                     error_event = ErrorRaisedEvent(
-                        error_type="DB_POOL_NULL",
                         message="Database connection pool is not available. Prices are not being stored.",
+                        timestamp=datetime.now(pytz.UTC),
+                        context="price_processor",
                         severity="critical",
+                        error_code="DB_POOL_NULL",
                     )
                     await get_event_bus().publish("ErrorRaisedEvent", error_event)
                 except Exception:  # noqa: BLE001 - event publish fallback
@@ -119,7 +122,7 @@ async def process_price_update(
     # 3. Trigger trade monitoring (if market hours for this ticker)
     if trading_engine and is_market_hours_for_ticker(ticker):
         result["trades_checked"] = True
-        closed_trades = []
+        closed_trades: list[dict[str, Any]] = []
 
         try:
             # Check pending limit orders
@@ -134,7 +137,7 @@ async def process_price_update(
                         "⚡",
                     )
                     if kokoro_tts:
-                        msg = await format_trade_open_for_tts(trade, db_pool)
+                        msg = format_trade_open_for_tts(trade)
                         voice = select_voice(msg)
                         asyncio.create_task(
                             process_and_broadcast_alert(kokoro_tts, msg, voice, "⚡")

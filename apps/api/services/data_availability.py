@@ -285,10 +285,10 @@ def extract_requirements_from_profile(
     # --- Priority 3: Exit conditions (levels/zones only, not prices) ---
     if exit_settings:
         # Convert to dict for _extract_from_exit_settings (handles both typed and dict)
-        if isinstance(profile_settings, ProfileSettings):
-            exit_dict = exit_settings.model_dump()
-        else:
+        if isinstance(exit_settings, dict):
             exit_dict = exit_settings
+        else:
+            exit_dict = exit_settings.model_dump()
         _extract_from_exit_settings(
             exit_dict, requirements, "exit_settings", default_ticker=position_ticker
         )
@@ -806,6 +806,8 @@ async def check_backtest_requirements(
             price_days_processed += trading_days
 
         elif req.data_type == DataType.LEVELS:
+            # Level requirements must have a name
+            assert req.name is not None, f"Level requirement missing name: {req}"
             result = await _check_level_availability(
                 db_pool, req.ticker, req.name, start_date, end_date
             )

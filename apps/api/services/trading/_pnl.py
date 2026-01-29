@@ -38,14 +38,14 @@ def calculate_pnl(
         return pnl, pnl_pct, pnl_dollars
     else:
         # For backtesting - use float for performance
-        entry = float(entry_price)
-        exit_val = float(exit_price)
+        entry_f = float(entry_price)
+        exit_f = float(exit_price)
 
-        pnl = exit_val - entry
-        pnl_pct = (pnl / entry * 100) if entry > 0 else 0.0
-        pnl_dollars = pnl * 100
+        pnl_f = exit_f - entry_f
+        pnl_pct_f = (pnl_f / entry_f * 100) if entry_f > 0 else 0.0
+        pnl_dollars_f = pnl_f * 100
 
-        return pnl, pnl_pct, pnl_dollars
+        return pnl_f, pnl_pct_f, pnl_dollars_f
 
 
 def calculate_pnl_pct(

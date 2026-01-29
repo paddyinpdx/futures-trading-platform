@@ -48,19 +48,21 @@ async def get_current_spx_price(db_pool: asyncpg.Pool, trading_engine: object) -
         return price
 
     # Final fallback to Schwab API if no database data
-    if trading_engine and trading_engine.schwab_clients:
-        schwab_client = next(iter(trading_engine.schwab_clients.values()))
-        try:
-            schwab_price: Optional[float] = schwab_client.get_underlying_price("$SPX")
-            if schwab_price is not None:
-                return schwab_price
-        except Exception as e:  # noqa: BLE001 - schwab-py library exceptions vary
-            log_error(f"Failed to get underlying price from Schwab: {e}")
+    if trading_engine and hasattr(trading_engine, "schwab_clients"):
+        schwab_clients = trading_engine.schwab_clients
+        if schwab_clients:
+            schwab_client = next(iter(schwab_clients.values()))
+            try:
+                schwab_price: Optional[float] = schwab_client.get_underlying_price("$SPX")
+                if schwab_price is not None:
+                    return schwab_price
+            except Exception as e:  # noqa: BLE001 - schwab-py library exceptions vary
+                log_error(f"Failed to get underlying price from Schwab: {e}")
 
     raise ValueError("No SPX price data available")
 
 
-def get_spx_open_price(  # type: ignore[misc]  # Engine type
+def get_spx_open_price(
     trading_engine: Any,
 ) -> Optional[float]:
     """

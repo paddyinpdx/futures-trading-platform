@@ -142,8 +142,8 @@ class TradeMonitoringService:
         self,
         ticker: str,
         current_price: float,
-        time_context: TimeContext = None,
-        account_name: str = None,
+        time_context: Optional[TimeContext] = None,
+        account_name: Optional[str] = None,
     ) -> TradeMonitoringResult:
         """
         Check all open trades for exit conditions.
@@ -166,6 +166,8 @@ class TradeMonitoringService:
         if time_context is None:
             time_context = TimeContext(ticker=ticker, current_time=datetime.now(self.tz))
         current_timestamp = time_context.current_time
+        # Context time should always be set (either from time_context or from live trading)
+        assert current_timestamp is not None, "current_timestamp must be set"
 
         log_debug(
             f"check_exits: ticker={ticker}, price={current_price}, "
@@ -675,7 +677,7 @@ class TradeMonitoringService:
         ticker: str,
         timeframe: str,
         period: int,
-        time_context: TimeContext = None,
+        time_context: Optional[TimeContext] = None,
     ) -> Optional[float]:
         """
         Get current EMA level from database or time context.

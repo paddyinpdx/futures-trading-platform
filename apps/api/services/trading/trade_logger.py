@@ -10,6 +10,8 @@ from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
+import pytz
+
 from repositories import Repositories
 
 
@@ -40,7 +42,7 @@ class TradeLogger:
         self,
         trade_id: UUID,
         message: str,
-        context_time: datetime,
+        context_time: Optional[datetime] = None,
     ) -> Optional[UUID]:
         """
         Log a trade event.
@@ -48,15 +50,16 @@ class TradeLogger:
         Args:
             trade_id: ID of the trade
             message: Log message describing the event
-            context_time: The logical time of the event (backtests use historical time)
+            context_time: The logical time of the event (defaults to now for live trading)
 
         Returns:
             UUID of the log entry, or None on failure
         """
+        effective_time = context_time or datetime.now(pytz.UTC)
         return await self.repos.trade_logs.insert(
             trade_id=trade_id,
             log=message,
-            context_time_at=context_time,
+            context_time_at=effective_time,
         )
 
     async def log_qualification_summary(
@@ -68,7 +71,7 @@ class TradeLogger:
         raw_score: int,
         qualified_score: int,
         tags: list[str],
-        context_time: datetime,
+        context_time: Optional[datetime] = None,
         nearest_support: Optional[dict] = None,
         nearest_resistance: Optional[dict] = None,
     ) -> Optional[UUID]:
@@ -135,7 +138,7 @@ class TradeLogger:
         entry_price: float,
         stop_price: Optional[float],
         target_price: Optional[float],
-        context_time: datetime,
+        context_time: Optional[datetime] = None,
     ) -> Optional[UUID]:
         """Log trade opening with entry details."""
         parts = [f"OPENED: {ticker} {direction} @ ${entry_price:.2f}"]
@@ -150,9 +153,9 @@ class TradeLogger:
         trade_id: UUID,
         pnl_pct: float,
         lock_pct: float,
-        context_time: datetime,
-        trigger_type: str = None,
-        trigger_value: float = None,
+        context_time: Optional[datetime] = None,
+        trigger_type: Optional[str] = None,
+        trigger_value: Optional[float] = None,
     ) -> Optional[UUID]:
         """Log when breakeven is triggered (stop moved to entry)."""
         if trigger_type == "points" and trigger_value is not None:
@@ -169,8 +172,8 @@ class TradeLogger:
         ema_price: float,
         current_price: float,
         direction: str,
-        context_time: datetime,
-        note: str = None,
+        context_time: Optional[datetime] = None,
+        note: Optional[str] = None,
     ) -> Optional[UUID]:
         """Log EMA level being tracked for exit monitoring."""
         # Determine if price is above/below EMA
@@ -188,7 +191,7 @@ class TradeLogger:
         ema_price: float,
         entry_price: float,
         direction: str,
-        context_time: datetime,
+        context_time: Optional[datetime] = None,
     ) -> Optional[UUID]:
         """Log the initial EMA state at trade open (whether trade has or needs to reclaim EMA)."""
         is_long = direction in ("long", "bullish")
@@ -213,12 +216,14 @@ class TradeLogger:
     async def log_ema_reclaim_started(
         self,
         trade_id: UUID,
-        ema_price: float,
+        ema_price: Optional[float],
         current_price: float,
         direction: str,
-        context_time: datetime,
+        context_time: Optional[datetime] = None,
     ) -> Optional[UUID]:
         """Log when price crosses to right side and reclaim window starts."""
+        if ema_price is None:
+            return None  # Can't log without EMA price
         is_long = direction in ("long", "bullish")
         side = "above" if is_long else "below"
         return await self.log(
@@ -232,7 +237,7 @@ class TradeLogger:
         trade_id: UUID,
         elapsed_minutes: float,
         reclaim_minutes: int,
-        context_time: datetime,
+        context_time: Optional[datetime] = None,
     ) -> Optional[UUID]:
         """Log when EMA is successfully reclaimed after holding right side."""
         return await self.log(
@@ -244,12 +249,14 @@ class TradeLogger:
     async def log_ema_reclaim_failed(
         self,
         trade_id: UUID,
-        ema_price: float,
+        ema_price: Optional[float],
         current_price: float,
         direction: str,
-        context_time: datetime,
+        context_time: Optional[datetime] = None,
     ) -> Optional[UUID]:
         """Log when reclaim attempt failed (crossed back to wrong side)."""
+        if ema_price is None:
+            return None  # Can't log without EMA price
         is_long = direction in ("long", "bullish")
         side = "below" if is_long else "above"
         return await self.log(
@@ -261,13 +268,15 @@ class TradeLogger:
     async def log_ema_lost(
         self,
         trade_id: UUID,
-        ema_price: float,
+        ema_price: Optional[float],
         current_price: float,
         loss_buffer: float,
         direction: str,
-        context_time: datetime,
+        context_time: Optional[datetime] = None,
     ) -> Optional[UUID]:
         """Log when EMA is lost (price crosses buffer past EMA)."""
+        if ema_price is None:
+            return None  # Can't log without EMA price
         is_long = direction in ("long", "bullish")
         loss_threshold = ema_price - loss_buffer if is_long else ema_price + loss_buffer
         return await self.log(
@@ -282,7 +291,7 @@ class TradeLogger:
         pnl_pct: float,
         activation_pct: float,
         trail_pct: float,
-        context_time: datetime,
+        context_time: Optional[datetime] = None,
     ) -> Optional[UUID]:
         """Log when trailing stop mode becomes active."""
         return await self.log(
@@ -296,7 +305,7 @@ class TradeLogger:
         trade_id: UUID,
         old_price: Optional[float],
         new_price: float,
-        context_time: datetime,
+        context_time: Optional[datetime] = None,
     ) -> Optional[UUID]:
         """Log when user manually edits stop loss."""
         old_str = f"${old_price:.2f}" if old_price else "None"
@@ -311,7 +320,7 @@ class TradeLogger:
         trade_id: UUID,
         old_price: Optional[float],
         new_price: float,
-        context_time: datetime,
+        context_time: Optional[datetime] = None,
     ) -> Optional[UUID]:
         """Log when user manually edits profit target."""
         old_str = f"${old_price:.2f}" if old_price else "None"
@@ -326,7 +335,7 @@ class TradeLogger:
         trade_id: UUID,
         reason: str,
         exit_price: float,
-        context_time: datetime,
+        context_time: Optional[datetime] = None,
     ) -> Optional[UUID]:
         """Log that an exit condition was triggered."""
         return await self.log(
@@ -341,7 +350,7 @@ class TradeLogger:
         exit_price: float,
         exit_reason: str,
         pnl_pct: float,
-        context_time: datetime,
+        context_time: Optional[datetime] = None,
     ) -> Optional[UUID]:
         """Log trade closing with P&L."""
         return await self.log(

@@ -198,7 +198,7 @@ class ConditionsRepository(BaseRepository):
         """
         from datetime import timedelta
 
-        import pytz  # type: ignore[import-untyped]
+        import pytz
 
         now = datetime.now(pytz.UTC)
         staleness_cutoff = now - timedelta(minutes=max_age_minutes)

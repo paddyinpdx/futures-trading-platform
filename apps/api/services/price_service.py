@@ -53,11 +53,11 @@ class PriceService:
 
     def __init__(
         self,
-        get_db_pool: Callable,
-        get_schwab_client: Callable = None,
-        get_trading_engine: Callable = None,
-        get_kokoro_tts: Callable = None,
-        get_error_service: Callable = None,
+        get_db_pool: Optional[Callable] = None,
+        get_schwab_client: Optional[Callable] = None,
+        get_trading_engine: Optional[Callable] = None,
+        get_kokoro_tts: Optional[Callable] = None,
+        get_error_service: Optional[Callable] = None,
     ):
         """
         Initialize price service.
@@ -194,7 +194,7 @@ class PriceService:
         """
         from services.price_processor import process_price_update
 
-        db_pool = self.get_db_pool() if self.get_db_pool else None
+        db_pool = self.get_db_pool() if self.get_db_pool is not None else None
         trading_engine = (
             self.get_trading_engine()
             if self.get_trading_engine and trigger_trade_monitoring
@@ -217,7 +217,7 @@ class PriceService:
         self,
         ticker: str,
         target_date: date,
-        interval_ms: int = None,
+        interval_ms: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
         """
         Get historical prices for backtesting.
@@ -262,7 +262,7 @@ class PriceService:
 
     async def _get_db_price(self, ticker: str) -> Optional[float]:
         """Get most recent price from database."""
-        db_pool = self.get_db_pool() if self.get_db_pool else None
+        db_pool = self.get_db_pool() if self.get_db_pool is not None else None
         if not db_pool:
             return None
 
@@ -270,7 +270,7 @@ class PriceService:
             price_repo = PriceRepository(db_pool)
             result = await price_repo.get_recent_price(ticker, max_age_seconds=10)
             if result:
-                return result["price"]
+                return float(result["price"])
         except Exception as e:  # noqa: BLE001 - DB lookup failure
             log_error(f"DB price lookup failed for {ticker}: {e}")
 
@@ -291,7 +291,8 @@ class PriceService:
             return None
 
         # Let exceptions propagate to caller for proper async error handling
-        return schwab_client.get_underlying_price(schwab_symbol)
+        price = schwab_client.get_underlying_price(schwab_symbol)
+        return float(price) if price is not None else None
 
     async def _get_thetadata_price(self, ticker: str) -> Optional[float]:
         """
@@ -353,7 +354,7 @@ class PriceService:
         tz,
     ) -> List[Dict[str, Any]]:
         """Load historical prices from database."""
-        db_pool = self.get_db_pool() if self.get_db_pool else None
+        db_pool = self.get_db_pool() if self.get_db_pool is not None else None
         if not db_pool:
             return []
 
@@ -395,7 +396,7 @@ class PriceService:
         prices: List[Dict[str, Any]],
     ) -> None:
         """Store fetched historical prices to database for future use."""
-        db_pool = self.get_db_pool() if self.get_db_pool else None
+        db_pool = self.get_db_pool() if self.get_db_pool is not None else None
         if not db_pool or not prices:
             return
 
@@ -419,10 +420,10 @@ def get_price_service() -> Optional[PriceService]:
 
 def init_price_service(
     get_db_pool: Callable,
-    get_schwab_client: Callable = None,
-    get_trading_engine: Callable = None,
-    get_kokoro_tts: Callable = None,
-    get_error_service: Callable = None,
+    get_schwab_client: Optional[Callable] = None,
+    get_trading_engine: Optional[Callable] = None,
+    get_kokoro_tts: Optional[Callable] = None,
+    get_error_service: Optional[Callable] = None,
 ) -> PriceService:
     """
     Initialize global PriceService instance.

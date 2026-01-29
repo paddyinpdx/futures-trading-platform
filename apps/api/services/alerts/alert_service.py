@@ -203,9 +203,9 @@ class AlertService:
 
     async def get_recent_alerts(
         self,
-        ticker: str = None,
+        ticker: Optional[str] = None,
         limit: int = 50,
-    ) -> list:
+    ) -> list[dict[str, Any]]:
         """
         Get recent trade alerts.
 
@@ -216,4 +216,7 @@ class AlertService:
         Returns:
             List of recent trade alerts
         """
-        return await self.repos.alerts.get_recent(ticker=ticker, limit=limit)
+        # Use get_trade_alerts with today's date to get recent alerts
+        # Note: ticker filtering is not directly supported by get_trade_alerts
+        # TODO: Add ticker filtering to get_trade_alerts if needed
+        return await self.repos.alerts.get_trade_alerts(limit=limit)

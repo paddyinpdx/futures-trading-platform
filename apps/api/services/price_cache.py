@@ -5,11 +5,29 @@ Manages SPX reference price cache (previous close for gap calculations).
 This module is a pure cache utility - no database access.
 """
 
-from domain.types import JsonValue
+from datetime import date, datetime
+from typing import Optional, TypedDict
+
 from utils.logger import log_info
 
 
-def create_spx_price_cache() -> dict[str, JsonValue]:
+class SpxPriceCache(TypedDict, total=False):
+    """SPX reference price cache structure."""
+
+    price: Optional[float]
+    date: Optional[date]
+    timestamp: Optional[datetime]
+
+
+class PriceDataInput(TypedDict):
+    """Input data for updating price cache."""
+
+    price: float
+    created_at: datetime
+    source: str
+
+
+def create_spx_price_cache() -> SpxPriceCache:
     """
     Create the initial SPX reference price cache structure.
 
@@ -20,8 +38,8 @@ def create_spx_price_cache() -> dict[str, JsonValue]:
 
 
 def update_spx_price_cache(
-    spx_price_cache: dict[str, JsonValue],
-    price_data: dict[str, JsonValue] | None,
+    spx_price_cache: SpxPriceCache,
+    price_data: Optional[PriceDataInput],
 ) -> None:
     """
     Update SPX reference price cache with data from caller.

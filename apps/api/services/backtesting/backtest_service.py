@@ -381,7 +381,8 @@ async def _run_single_day_impl(
         if trade_alert.get("stored_confidence") is not None:
             trade_alert["confidence"] = trade_alert["stored_confidence"]
         else:
-            parsed_conf = _extract_confidence_from_message(trade_alert.get("tv_alert_message"))
+            tv_message = trade_alert.get("tv_alert_message")
+            parsed_conf = _extract_confidence_from_message(tv_message) if tv_message else None
             trade_alert["confidence"] = parsed_conf if parsed_conf else 50
         trade_alerts.append(trade_alert)
 
@@ -546,7 +547,7 @@ async def _run_single_day_impl(
         published = await alert_service.publish_historical_alert(
             alert_id=trade_alert_id,
             time_context=time_context,
-            backtest_run_id=backtest_run_id,
+            backtest_run_id=backtest_run_id or "",
         )
 
         if not published:
@@ -572,7 +573,8 @@ async def _run_single_day_impl(
     # If cancelled, clean up and return early with partial results
     # =======================================================================
     if cancelled:
-        clear_cancelled(backtest_run_id)
+        if backtest_run_id:
+            clear_cancelled(backtest_run_id)
         return {
             "status": "cancelled",
             "date": date_str,

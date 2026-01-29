@@ -21,7 +21,7 @@ from typing import Any, Optional
 import asyncpg
 from pydantic import ValidationError
 
-from domain.types import SystemConfigDict
+from domain.types import SystemConfigDict, TradingProfileRow
 
 from repositories.trading_profiles import TradingProfileRepository
 from schemas.trading_profiles import (
@@ -98,12 +98,12 @@ class ProfileConfigService:
                 f"Invalid {context} settings: {', '.join(errors)}", errors=errors
             ) from e
 
-    async def load_active_profile(self) -> Optional[dict]:
+    async def load_active_profile(self) -> Optional[TradingProfileRow]:
         """
         Load the active profile from database (for startup logging only).
 
         Returns:
-            Active profile dict or None if no active profile
+            Active profile or None if no active profile
         """
         profile = await self._profile_repo.get_active()
 
@@ -114,16 +114,16 @@ class ProfileConfigService:
 
         return profile
 
-    async def _get_active_profile(self) -> Optional[dict]:
+    async def _get_active_profile(self) -> Optional[TradingProfileRow]:
         """Fetch fresh active profile from database."""
         return await self._profile_repo.get_active()
 
-    async def get_active_profile(self) -> Optional[dict]:
+    async def get_active_profile(self) -> Optional[TradingProfileRow]:
         """
-        Get the active profile dict (raw, for callers needing name/settings).
+        Get the active profile (raw, for callers needing name/settings).
 
         Returns:
-            Profile dict with name, settings, is_active etc., or None
+            Profile with name, settings, is_active etc., or None
         """
         return await self._get_active_profile()
 
@@ -141,7 +141,11 @@ class ProfileConfigService:
         if not profile:
             raise ProfileValidationError("No active trading profile found")
 
-        return self._validate_settings(profile["settings"], f"profile '{profile['name']}'")
+        settings = profile["settings"]
+        if not isinstance(settings, dict):
+            raise ProfileValidationError(f"Profile '{profile['name']}' has invalid settings type")
+
+        return self._validate_settings(settings, f"profile '{profile['name']}'")
 
     def validate_snapshot(self, config_snapshot: dict[str, Any]) -> ProfileSettings:
         """

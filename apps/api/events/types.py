@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, List, Optional
 
+from domain.types import TradeRow
+
 if TYPE_CHECKING:
     from context import TimeContext
 
@@ -88,7 +90,7 @@ class TradeTriggeredEvent:
         - TTS announcement
     """
 
-    trade: dict  # Full trade data
+    trade: TradeRow  # Full trade data
     timestamp: datetime
     time_context: Optional["TimeContext"] = None
     backtest_run_id: Optional[str] = None
@@ -131,7 +133,7 @@ class TradeClosedEvent:
         - Backtester (result collection)
     """
 
-    trade: dict  # Full trade data including exit info
+    trade: TradeRow  # Full trade data including exit info
     exit_reason: str  # "stop_loss", "profit_target", "manual", "eod", etc.
     timestamp: datetime
     time_context: Optional["TimeContext"] = None

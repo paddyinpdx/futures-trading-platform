@@ -10,7 +10,7 @@ from decimal import Decimal
 from typing import Any, List, Optional
 from uuid import UUID
 
-import pytz  # type: ignore[import-untyped]
+import pytz
 
 from utils.logger import log_debug, log_info
 
