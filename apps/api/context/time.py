@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional
 
+from domain.types import LevelLookupDict
+
 
 @dataclass
 class TimeContext:
@@ -152,7 +154,7 @@ class TimeContext:
                 level_price = float(level["price"])
         return level_price
 
-    def get_levels(self, ticker: str) -> dict[str, dict]:
+    def get_levels(self, ticker: str) -> dict[str, LevelLookupDict]:
         """
         Get all levels as a dictionary at current simulation time.
 
@@ -160,7 +162,7 @@ class TimeContext:
             ticker: Ticker symbol
 
         Returns:
-            Dict mapping level name to {price, display_name, created_at, ticker}
+            Dict mapping level name to LevelLookupDict
         """
         if ticker != self.ticker:
             return {}
@@ -169,18 +171,18 @@ class TimeContext:
             return {}
 
         # Get most recent value for each level name
-        result = {}
+        result: dict[str, LevelLookupDict] = {}
         for level in self.levels:
             if level["timestamp"] <= self.current_time:
-                result[level["name"]] = {
-                    "price": float(level["price"]),
-                    "display_name": level.get("display_name", level["name"]),
-                    "created_at": level["timestamp"],
-                    "ticker": ticker,
-                }
+                result[level["name"]] = LevelLookupDict(
+                    price=float(level["price"]),
+                    display_name=level.get("display_name", level["name"]),
+                    created_at=level["timestamp"],
+                    ticker=ticker,
+                )
         return result
 
-    def get_levels_at(self, ts: datetime, ticker: str) -> dict[str, dict]:
+    def get_levels_at(self, ts: datetime, ticker: str) -> dict[str, LevelLookupDict]:
         """
         Get all levels as a dictionary at a specific timestamp.
 
@@ -189,7 +191,7 @@ class TimeContext:
             ticker: Ticker symbol
 
         Returns:
-            Dict mapping level name to {price, display_name, created_at, ticker}
+            Dict mapping level name to LevelLookupDict
         """
         if ticker != self.ticker:
             return {}
@@ -197,15 +199,15 @@ class TimeContext:
         if not self.levels:
             return {}
 
-        result = {}
+        result: dict[str, LevelLookupDict] = {}
         for level in self.levels:
             if level["timestamp"] <= ts:
-                result[level["name"]] = {
-                    "price": float(level["price"]),
-                    "display_name": level.get("display_name", level["name"]),
-                    "created_at": level["timestamp"],
-                    "ticker": ticker,
-                }
+                result[level["name"]] = LevelLookupDict(
+                    price=float(level["price"]),
+                    display_name=level.get("display_name", level["name"]),
+                    created_at=level["timestamp"],
+                    ticker=ticker,
+                )
         return result
 
     def get_active_zones(self, ticker: str) -> list[dict]:

@@ -28,6 +28,7 @@ import pytz
 # Note: Alert dicts here are parsed alerts with variable structure (not DB rows)
 
 from context import TimeContext
+from domain.types import LevelLookupDict
 
 # Backward compatibility alias
 TimeContext = TimeContext
@@ -443,6 +444,9 @@ class TradeAlertProcessingService:
         current_price = float(alert.get("price", 0))
 
         # Get context data - use time_context if provided (backtesting/simulation)
+        # Tech debt: Consider standardizing timestamp column names (created_at vs timestamp)
+        levels: dict[str, LevelLookupDict]
+        market_conditions: Any  # Union of ConditionAtTimeRow and dict from TimeContext
         if time_context:
             levels = time_context.get_levels(ticker)
             fvg_zones = time_context.get_active_zones(ticker)
