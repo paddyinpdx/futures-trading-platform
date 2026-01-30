@@ -497,18 +497,27 @@ class TradeItem(BaseModel):
 
 
 class PendingTradeItem(BaseModel):
-    """A pending trade/limit order."""
+    """A pending trade/limit order (active or cancelled)."""
 
     id: Any = Field(description="Trade UUID")
     ticker: str = Field(description="Ticker symbol")
     direction: str = Field(description="Trade direction (long/short)")
-    status: str = Field(description="Trade status (pending)")
+    status: str = Field(description="Trade status (pending or closed)")
     quantity: int = Field(default=1, description="Number of contracts/shares")
     initial_quantity: Optional[int] = Field(default=None, description="Original position size")
     limit_price: Optional[float] = Field(default=None, description="Limit entry price")
     price_profit_target: Optional[float] = Field(default=None, description="Profit target price")
     price_stop_loss: Optional[float] = Field(default=None, description="Stop loss price")
-    created_at: Any = Field(description="When order was created")
+    opened_at: Any = Field(description="When order was created")
+    exit_reason: Optional[str] = Field(
+        default=None,
+        description="Why pending order was cancelled: 'cancelled' (manual), "
+        "'eod_pending' (market closed), 'invalidated' (setup invalidated)",
+    )
+    exit_settings: Optional[dict[str, Any]] = Field(
+        default=None,
+        description="Exit settings including scale_out targets",
+    )
 
     class Config:
         extra = "forbid"

@@ -8,6 +8,7 @@ export interface PendingOrder {
   opened_at: string
   ticker: string
   direction: string
+  status: 'pending' | 'closed'
   limit_price: number
   entry_price_mode: string
   trading_account?: string
@@ -18,6 +19,16 @@ export interface PendingOrder {
   price_breakeven?: number
   is_live?: boolean
   approval_required?: boolean
+  /** Why pending order was cancelled (null if still active) */
+  exit_reason?: 'cancelled' | 'eod_pending' | 'invalidated' | null
+  /** Exit settings including scale-out targets */
+  exit_settings?: {
+    scale_out?: {
+      enabled: boolean
+      targets: Array<{ points: number; quantity: number }>
+      stop_loss_points?: number
+    }
+  } | null
 }
 
 interface PositionsStore {

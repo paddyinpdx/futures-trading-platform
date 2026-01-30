@@ -182,12 +182,11 @@ class TestTransformPendingTrade:
         assert isinstance(result["id"], str)
 
     def test_converts_datetime_to_iso_string(self, sample_pending_trade):
-        """Should convert opened_at to created_at as ISO format string."""
+        """Should convert opened_at to ISO format string."""
         result = transform_pending_trade(sample_pending_trade)
 
-        # Output field is created_at (derived from opened_at)
-        assert "2026-01-08" in result["created_at"]
-        assert isinstance(result["created_at"], str)
+        assert "2026-01-08" in result["opened_at"]
+        assert isinstance(result["opened_at"], str)
 
     def test_includes_all_expected_fields(self, sample_pending_trade):
         """Should include all expected fields in output."""
@@ -203,7 +202,9 @@ class TestTransformPendingTrade:
             "limit_price",
             "price_profit_target",
             "price_stop_loss",
-            "created_at",  # Derived from opened_at
+            "opened_at",
+            "exit_reason",
+            "exit_settings",
         ]
         for field in expected_fields:
             assert field in result, f"Missing field: {field}"

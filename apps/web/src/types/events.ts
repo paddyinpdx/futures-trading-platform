@@ -132,6 +132,7 @@ export interface PendingOrder {
   opened_at: string
   ticker: string
   direction: 'bullish' | 'bearish' | 'long' | 'short'
+  status: 'pending' | 'closed'
   limit_price: number
   entry_price_mode: string
   trading_account: string
@@ -144,6 +145,8 @@ export interface PendingOrder {
   qualified_score: number | null
   is_live: boolean
   approval_required: boolean
+  /** Why pending order was cancelled (null if still active) */
+  exit_reason: 'cancelled' | 'eod_pending' | 'invalidated' | null
 }
 
 export interface PositionsSummary {

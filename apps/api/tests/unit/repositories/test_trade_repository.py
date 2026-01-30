@@ -185,6 +185,82 @@ class TestGetPendingTrades:
         assert trades[0]["status"] == "pending"
         assert trades[0]["limit_price"] is not None
 
+    @pytest.mark.asyncio
+    async def test_returns_cancelled_pending_orders(self, db):
+        """Should return cancelled pending orders (status=closed with limit_price)."""
+        repo = TradeRepository(db)
+
+        # Create an active pending order
+        active_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trades (id, ticker, trading_account, direction,
+                entry_price, status, opened_at, limit_price)
+            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 'pending', NOW(), 6000.00)
+        """,
+            active_id,
+        )
+
+        # Create a cancelled pending order (eod_pending)
+        eod_cancelled_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trades (id, ticker, trading_account, direction,
+                entry_price, status, opened_at, limit_price, exit_reason, closed_at)
+            VALUES ($1, 'MES1', 'Test', 'short', 6050.00, 'closed', NOW(), 6050.00, 'eod_pending', NOW())
+        """,
+            eod_cancelled_id,
+        )
+
+        # Create an invalidated pending order
+        invalidated_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trades (id, ticker, trading_account, direction,
+                entry_price, status, opened_at, limit_price, exit_reason, closed_at)
+            VALUES ($1, 'MES1', 'Test', 'long', 6020.00, 'closed', NOW(), 6020.00, 'invalidated', NOW())
+        """,
+            invalidated_id,
+        )
+
+        # Create a normal closed trade (should NOT be returned - no limit_price)
+        normal_closed_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trades (id, ticker, trading_account, direction,
+                entry_price, status, opened_at, exit_reason, closed_at, exit_price)
+            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 'closed', NOW(), 'target', NOW(), 6030.00)
+        """,
+            normal_closed_id,
+        )
+
+        trades = await repo.get_pending_trades()
+
+        # Should return 3: active, eod_pending, invalidated
+        assert len(trades) == 3
+        trade_ids = {t["id"] for t in trades}
+        assert active_id in trade_ids
+        assert eod_cancelled_id in trade_ids
+        assert invalidated_id in trade_ids
+        assert normal_closed_id not in trade_ids  # Normal closed trade excluded
+
+    @pytest.mark.asyncio
+    async def test_excludes_regular_closed_trades(self, db):
+        """Should NOT return regular closed trades (those without limit_price or wrong exit_reason)."""
+        repo = TradeRepository(db)
+
+        # Create a regular closed trade with exit_reason='target' (not a cancelled pending)
+        await db.execute("""
+            INSERT INTO trades (ticker, trading_account, direction,
+                entry_price, status, opened_at, exit_reason, closed_at, exit_price, limit_price)
+            VALUES ('MES1', 'Test', 'long', 6000.00, 'closed', NOW(), 'target', NOW(), 6030.00, 6000.00)
+        """)
+
+        trades = await repo.get_pending_trades()
+
+        # Should return 0 - the 'target' exit_reason excludes it even though limit_price is set
+        assert len(trades) == 0
+
 
 class TestGetClosedTradesToday:
     """Tests for get_closed_trades_today method."""
@@ -400,8 +476,8 @@ class TestCancelTrade:
     """Tests for cancel_trade method."""
 
     @pytest.mark.asyncio
-    async def test_cancels_pending_trade(self, db_with_trades):
-        """Should mark a pending trade as cancelled."""
+    async def test_cancels_pending_trade_default_reason(self, db_with_trades):
+        """Should mark a pending trade as cancelled with default exit_reason."""
         repo = TradeRepository(db_with_trades)
 
         # Get pending trade
@@ -419,6 +495,56 @@ class TestCancelTrade:
         )
         assert updated["status"] == "closed"
         assert updated["exit_reason"] == "cancelled"
+        assert updated["closed_at"] is not None
+
+    @pytest.mark.asyncio
+    async def test_cancels_pending_trade_eod_reason(self, db):
+        """Should mark a pending trade as cancelled with eod_pending exit_reason."""
+        repo = TradeRepository(db)
+
+        # Create a pending trade
+        row = await db.fetchrow("""
+            INSERT INTO trades (ticker, trading_account, direction,
+                entry_price, status, opened_at, limit_price)
+            VALUES ('MES1', 'Test', 'long', 6000.00, 'pending', NOW(), 6000.00)
+            RETURNING id
+        """)
+
+        result = await repo.cancel_trade(row["id"], exit_reason="eod_pending")
+
+        assert result == "UPDATE 1"
+
+        # Verify database state
+        updated = await db.fetchrow(
+            "SELECT status, exit_reason, closed_at FROM trades WHERE id = $1", row["id"]
+        )
+        assert updated["status"] == "closed"
+        assert updated["exit_reason"] == "eod_pending"
+        assert updated["closed_at"] is not None
+
+    @pytest.mark.asyncio
+    async def test_cancels_pending_trade_invalidated_reason(self, db):
+        """Should mark a pending trade as invalidated (FVGREV pivot violated)."""
+        repo = TradeRepository(db)
+
+        # Create a pending trade with cancel_pending_price (FVGREV style)
+        row = await db.fetchrow("""
+            INSERT INTO trades (ticker, trading_account, direction,
+                entry_price, status, opened_at, limit_price, cancel_pending_price)
+            VALUES ('MES1', 'Test', 'long', 6010.00, 'pending', NOW(), 6010.00, 6000.00)
+            RETURNING id
+        """)
+
+        result = await repo.cancel_trade(row["id"], exit_reason="invalidated")
+
+        assert result == "UPDATE 1"
+
+        # Verify database state
+        updated = await db.fetchrow(
+            "SELECT status, exit_reason, closed_at FROM trades WHERE id = $1", row["id"]
+        )
+        assert updated["status"] == "closed"
+        assert updated["exit_reason"] == "invalidated"
         assert updated["closed_at"] is not None
 
 

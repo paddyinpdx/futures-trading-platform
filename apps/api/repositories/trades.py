@@ -251,17 +251,32 @@ class TradeRepository(BaseRepository):
 
     async def get_pending_trades(self, today_start: Optional[datetime] = None) -> List[TradeRow]:
         """
-        Get pending limit orders with confidence data.
+        Get pending limit orders with confidence data, including cancelled ones.
+
+        Returns both active pending orders AND cancelled pending orders (those that
+        were cancelled manually, at EOD, or invalidated by price movement).
 
         Args:
             today_start: If provided, only returns pending trades created on or after this time.
                         Used by dashboard to show only current day's pending orders.
 
         Returns:
-            List of pending trade rows
+            List of pending trade rows (active and cancelled)
+        """
+        # Include: active pending orders + cancelled pending orders (identified by limit_price)
+        # Cancelled pending orders have exit_reason in ('cancelled', 'eod_pending', 'invalidated')
+        pending_filter = """
+            (
+                t.status = 'pending'
+                OR (
+                    t.status = 'closed'
+                    AND t.limit_price IS NOT NULL
+                    AND t.exit_reason IN ('cancelled', 'eod_pending', 'invalidated')
+                )
+            )
         """
         if today_start:
-            query = """
+            query = f"""
                 SELECT
                     t.*,
                     c.raw_score,
@@ -271,12 +286,12 @@ class TradeRepository(BaseRepository):
                 FROM trades t
                 LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
                 LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
-                WHERE t.status = 'pending' AND t.opened_at >= $1
+                WHERE {pending_filter} AND t.opened_at >= $1
                 ORDER BY t.opened_at ASC
             """
             return cast(List[TradeRow], await self.fetch(query, today_start))
         else:
-            query = """
+            query = f"""
                 SELECT
                     t.*,
                     c.raw_score,
@@ -286,7 +301,7 @@ class TradeRepository(BaseRepository):
                 FROM trades t
                 LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
                 LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
-                WHERE t.status = 'pending'
+                WHERE {pending_filter}
                 ORDER BY t.opened_at ASC
             """
             return cast(List[TradeRow], await self.fetch(query))
@@ -448,22 +463,26 @@ class TradeRepository(BaseRepository):
         """
         return cast(List[TradeRow], await self.fetch(query, day_start, day_end, created_after))
 
-    async def cancel_trade(self, trade_id: UUID) -> str:
+    async def cancel_trade(self, trade_id: UUID, exit_reason: str = "cancelled") -> str:
         """
         Cancel a pending trade.
 
         Args:
             trade_id: The trade UUID
+            exit_reason: Why the pending order was cancelled. Values:
+                - 'cancelled': Manual cancellation by user (default)
+                - 'eod_pending': Market closed, order was still open
+                - 'invalidated': Trade engine criteria met (e.g., FVGREV pivot violated)
 
         Returns:
             Command result string (e.g., 'UPDATE 1')
         """
         query = """
             UPDATE trades
-            SET status = 'closed', exit_reason = 'cancelled', closed_at = NOW()
+            SET status = 'closed', exit_reason = $2, closed_at = NOW()
             WHERE id = $1
         """
-        return await self.execute(query, trade_id)
+        return await self.execute(query, trade_id, exit_reason)
 
     async def update_trade_scale_out_targets(
         self, trade_id: UUID, targets: list[dict]

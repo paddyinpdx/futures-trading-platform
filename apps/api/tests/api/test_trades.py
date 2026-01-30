@@ -187,11 +187,44 @@ class TestPendingTradesDataTypes:
             "price_profit_target",
             "price_stop_loss",
             "created_at",
+            "exit_reason",  # Added for cancelled pending orders
         ]
 
         for trade in data.get("pending_trades", []):
             for field in expected_fields:
                 assert field in trade, f"Missing field '{field}' in pending trade response"
+
+    @pytest.mark.asyncio
+    async def test_get_pending_trades_exit_reason_for_cancelled(self, client):
+        """GET trades/pending - cancelled pending orders should have exit_reason.
+
+        This test verifies that:
+        - Active pending orders have exit_reason=null
+        - Cancelled pending orders have exit_reason set to one of:
+          'cancelled', 'eod_pending', or 'invalidated'
+        """
+        response = await client.get("trades/pending")
+
+        assert response.status_code == 200
+        data = response.json()
+
+        valid_exit_reasons = {"cancelled", "eod_pending", "invalidated", None}
+
+        for trade in data.get("pending_trades", []):
+            exit_reason = trade.get("exit_reason")
+            assert exit_reason in valid_exit_reasons, (
+                f"Invalid exit_reason '{exit_reason}', expected one of {valid_exit_reasons}"
+            )
+
+            # If status is 'pending', exit_reason should be None
+            if trade.get("status") == "pending":
+                assert exit_reason is None, "Active pending order should have exit_reason=null"
+
+            # If status is 'closed', exit_reason should be set
+            if trade.get("status") == "closed":
+                assert exit_reason is not None, (
+                    "Cancelled pending order should have exit_reason set"
+                )
 
 
 class TestManualTradeLimitOrders:

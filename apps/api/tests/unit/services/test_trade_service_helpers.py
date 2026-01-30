@@ -936,6 +936,95 @@ class TestCloseAllEod:
         assert result == []
         service.close_trade.assert_not_called()
 
+    @pytest.mark.asyncio
+    async def test_close_all_eod_cancels_pending_orders(
+        self, mock_db_pool, mock_system_config, mock_repos
+    ):
+        """EOD close should also cancel all pending orders with eod_pending reason."""
+        # No open trades
+        mock_repos.trades.get_all_open_trades = AsyncMock(return_value=[])
+
+        # Two pending orders
+        pending_orders = [
+            {"id": uuid4(), "status": "pending", "ticker": "MES1", "direction": "long"},
+            {"id": uuid4(), "status": "pending", "ticker": "MNQ1", "direction": "short"},
+        ]
+        mock_repos.trades.get_pending_trades = AsyncMock(return_value=pending_orders)
+        mock_repos.trades.cancel_trade = AsyncMock()
+
+        from services.trading.trade_service import TradeService
+
+        service = TradeService(mock_db_pool, mock_system_config)
+        service.repos = mock_repos
+        service.trade_repo = mock_repos.trades
+
+        await service.close_all_eod(current_price=6950.0)
+
+        # Should have cancelled both pending orders with 'eod_pending' reason
+        assert mock_repos.trades.cancel_trade.call_count == 2
+        calls = mock_repos.trades.cancel_trade.call_args_list
+        for call in calls:
+            assert call.kwargs["exit_reason"] == "eod_pending"
+
+    @pytest.mark.asyncio
+    async def test_close_all_eod_skips_already_cancelled_pending(
+        self, mock_db_pool, mock_system_config, mock_repos
+    ):
+        """EOD close should skip pending orders that are already cancelled (status=closed)."""
+        mock_repos.trades.get_all_open_trades = AsyncMock(return_value=[])
+
+        # Mix of active and already-cancelled pending orders
+        pending_orders = [
+            {"id": uuid4(), "status": "pending", "ticker": "MES1"},  # Active
+            {"id": uuid4(), "status": "closed", "ticker": "MES1"},  # Already cancelled
+        ]
+        mock_repos.trades.get_pending_trades = AsyncMock(return_value=pending_orders)
+        mock_repos.trades.cancel_trade = AsyncMock()
+
+        from services.trading.trade_service import TradeService
+
+        service = TradeService(mock_db_pool, mock_system_config)
+        service.repos = mock_repos
+        service.trade_repo = mock_repos.trades
+
+        await service.close_all_eod(current_price=6950.0)
+
+        # Should only cancel the active one
+        assert mock_repos.trades.cancel_trade.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_close_all_eod_handles_both_open_and_pending(
+        self, mock_db_pool, mock_system_config, mock_repos, mock_price_provider
+    ):
+        """EOD close should handle both open trades and pending orders."""
+        open_trade = {
+            "id": uuid4(),
+            "ticker": "MES1",
+            "direction": "long",
+            "entry_price": Decimal("6950.00"),
+            "status": "open",
+        }
+        mock_repos.trades.get_all_open_trades = AsyncMock(return_value=[open_trade])
+
+        pending_order = {"id": uuid4(), "status": "pending", "ticker": "MES1"}
+        mock_repos.trades.get_pending_trades = AsyncMock(return_value=[pending_order])
+        mock_repos.trades.cancel_trade = AsyncMock()
+
+        from services.trading.trade_service import TradeService
+
+        service = TradeService(mock_db_pool, mock_system_config)
+        service.repos = mock_repos
+        service.trade_repo = mock_repos.trades
+        service.price_provider = mock_price_provider
+
+        service.close_trade = AsyncMock(return_value=open_trade)
+
+        await service.close_all_eod(current_price=6950.0)
+
+        # Should close the open trade and cancel the pending order
+        service.close_trade.assert_called_once()
+        mock_repos.trades.cancel_trade.assert_called_once()
+
 
 # =============================================================================
 # Test: open_trade_from_qualified_alert

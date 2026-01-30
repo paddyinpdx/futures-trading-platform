@@ -1160,11 +1160,15 @@ class TradeService:
         time_context: Optional["TimeContext"] = None,
     ) -> None:
         """
-        Trigger pending limit orders when their limit price is reached.
+        Check pending limit orders for triggering or invalidation.
 
-        Converts pending orders to open trades when price conditions are met:
-        - Bullish/long: triggers when price drops to/below limit (buy the dip)
-        - Bearish/short: triggers when price rises to/above limit (sell the rally)
+        For each pending order, checks two conditions:
+        1. Invalidation: If cancel_pending_price is set and violated, cancel the order
+           - Bullish: invalidate if price drops below cancel_pending_price
+           - Bearish: invalidate if price rises above cancel_pending_price
+        2. Triggering: If limit price is reached, convert to open trade
+           - Bullish: trigger when price drops to/below limit (buy the dip)
+           - Bearish: trigger when price rises to/above limit (sell the rally)
 
         Publishes TradeTriggeredEvent for each triggered trade (for TTS announcements).
 
@@ -1179,10 +1183,33 @@ class TradeService:
             return
 
         decisions = []
+        invalidations = []
 
         for pending in pending_trades:
             limit_price = float(pending.get("limit_price") or pending.get("entry_price", 0))
             direction = pending.get("direction", "bullish")
+            cancel_price = pending.get("cancel_pending_price")
+
+            # First check for invalidation (e.g., FVGREV pivot violated)
+            # cancel_pending_price is the extreme that invalidates the setup
+            if cancel_price is not None:
+                cancel_price_float = float(cancel_price)
+                should_invalidate = False
+
+                # For bullish: invalidate if price drops below the extreme (pivot low broken)
+                if direction in ("bullish", "long") and current_price < cancel_price_float:
+                    should_invalidate = True
+                # For bearish: invalidate if price rises above the extreme (pivot high broken)
+                elif direction in ("bearish", "short") and current_price > cancel_price_float:
+                    should_invalidate = True
+
+                if should_invalidate:
+                    invalidations.append(pending)
+                    log_info(
+                        f"Pending {direction} order invalidated: "
+                        f"price ${current_price:.2f} violated cancel_pending_price ${cancel_price_float:.2f}"
+                    )
+                    continue  # Don't check for triggering if invalidated
 
             # Check if limit is reached based on direction
             # For bullish: trigger when price drops to/below limit (buy on dip)
@@ -1206,6 +1233,10 @@ class TradeService:
                 log_info(
                     f"Pending {direction} order triggered: limit ${limit_price} hit at ${current_price}"
                 )
+
+        # Handle invalidations first
+        for pending in invalidations:
+            await self.trade_repo.cancel_trade(pending["id"], exit_reason="invalidated")
 
         if not decisions:
             return
@@ -1319,17 +1350,22 @@ class TradeService:
         self, current_price: float, simulation_timestamp: Optional[datetime] = None
     ) -> list[TradeRow]:
         """
-        Close all open trades at end of day (1 min before market close).
+        Close all open trades and cancel all pending orders at end of day.
+
+        Called 1 minute before market close. Handles:
+        - Open trades: closed with exit_reason='eod_close'
+        - Pending orders: cancelled with exit_reason='eod_pending'
 
         Args:
             current_price: Current price for exit
             simulation_timestamp: Timestamp for historical simulation
 
         Returns:
-            List of closed trades
+            List of closed trades (not including cancelled pending orders)
         """
         closed_trades = []
 
+        # 1. Close all open trades
         open_trades = await self.trade_repo.get_all_open_trades()
 
         for trade in open_trades:
@@ -1358,6 +1394,19 @@ class TradeService:
 
         if closed_trades:
             log_info(f"EOD close: Closed {len(closed_trades)} positions")
+
+        # 2. Cancel all pending orders
+        pending_orders = await self.trade_repo.get_pending_trades()
+        cancelled_count = 0
+        for pending in pending_orders:
+            # Skip already-cancelled orders (status='closed')
+            if pending.get("status") == "closed":
+                continue
+            await self.trade_repo.cancel_trade(pending["id"], exit_reason="eod_pending")
+            cancelled_count += 1
+
+        if cancelled_count > 0:
+            log_info(f"EOD close: Cancelled {cancelled_count} pending orders")
 
         return closed_trades
 

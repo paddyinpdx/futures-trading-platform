@@ -451,8 +451,11 @@ def transform_pending_trade(trade: TradeRow) -> dict[str, Any]:
         "limit_price": safe_float(trade.get("limit_price")),
         "price_profit_target": safe_float(trade.get("price_profit_target")),
         "price_stop_loss": safe_float(trade.get("price_stop_loss")),
-        # Use opened_at as created_at for pending trades
-        "created_at": trade["opened_at"].isoformat(),
+        "opened_at": trade["opened_at"].isoformat() if trade.get("opened_at") else None,
+        # Cancellation reason (None for active pending orders)
+        "exit_reason": trade.get("exit_reason"),
+        # Exit settings for scale-out targets display
+        "exit_settings": safe_jsonb(trade.get("exit_settings")),
     }
 
 
