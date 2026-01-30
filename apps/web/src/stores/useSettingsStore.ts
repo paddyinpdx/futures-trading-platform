@@ -57,11 +57,10 @@ export const useSettingsStore = create<SettingsStore>()(
           alertSettings: { ...state.alertSettings, [key]: value },
         })),
 
-      resetToDefaults: () =>
-        set({ alertSettings: defaultSettings }),
+      resetToDefaults: () => set({ alertSettings: defaultSettings }),
     }),
     {
       name: 'keryx-settings',
-    }
-  )
+    },
+  ),
 )

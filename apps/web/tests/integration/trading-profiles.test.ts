@@ -2,14 +2,16 @@
  * Integration tests for trading profiles API
  * Tests hit the real test backend at localhost:8100
  */
-import { describe, it, expect, beforeAll } from 'vitest'
-import { TEST_API_BASE, checkTestBackend } from '../utils'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { checkTestBackend, TEST_API_BASE } from '../utils'
 
 describe('Trading Profiles API', () => {
   beforeAll(async () => {
     const isAvailable = await checkTestBackend()
     if (!isAvailable) {
-      throw new Error('Test backend not available. Start it with: docker-compose -f docker-compose.test.yml up -d')
+      throw new Error(
+        'Test backend not available. Start it with: docker-compose -f docker-compose.test.yml up -d',
+      )
     }
   })
 

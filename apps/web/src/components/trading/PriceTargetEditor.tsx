@@ -1,10 +1,10 @@
-import { useState, useEffect } from 'react'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Button } from '@/components/ui/button'
 import { api } from '@/api/client'
 import type { Level } from '@/api/types'
 import type { Zone } from '@/api/types'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Check } from 'lucide-react'
+import { useEffect, useState } from 'react'
 
 interface PriceTargetEditorProps {
   isOpen: boolean
@@ -87,7 +87,7 @@ export function PriceTargetEditor({
     try {
       const [levelsData, zonesData] = await Promise.all([
         api.getLevels(),
-        api.getZones()
+        api.getZones(),
       ])
       setLevels(levelsData)
       setZones(zonesData)
@@ -230,23 +230,22 @@ export function PriceTargetEditor({
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="max-w-3xl max-h-[85vh] overflow-hidden flex flex-col">
+      <DialogContent className='max-w-3xl max-h-[85vh] overflow-hidden flex flex-col'>
         <DialogHeader>
-          <DialogTitle className="text-xl">
+          <DialogTitle className='text-xl'>
             {mode === 'target' ? 'Set Profit Target' : 'Set Stop Loss'}
           </DialogTitle>
-          <div className="text-sm text-muted-foreground mt-2">
-            Current Price: <span className="font-semibold">${livePrice.toFixed(2)}</span>
+          <div className='text-sm text-muted-foreground mt-2'>
+            Current Price: <span className='font-semibold'>${livePrice.toFixed(2)}</span>
           </div>
         </DialogHeader>
 
-        <div className="flex-1 overflow-y-auto space-y-4">
-
+        <div className='flex-1 overflow-y-auto space-y-4'>
           {/* Levels Section */}
           {relevantLevels.length > 0 && (
             <div>
-              <h3 className="text-sm font-semibold mb-3">Levels ({relevantLevels.length})</h3>
-              <div className="space-y-2 max-h-[360px] overflow-y-auto">
+              <h3 className='text-sm font-semibold mb-3'>Levels ({relevantLevels.length})</h3>
+              <div className='space-y-2 max-h-[360px] overflow-y-auto'>
                 {relevantLevels.slice(0, 6).map((level) => {
                   const isSelected = selectedValue === level.price
                   const distance = level.price - livePrice
@@ -267,17 +266,20 @@ export function PriceTargetEditor({
                           : 'border-border hover:bg-muted/50'
                       }`}
                     >
-                      <div className="flex items-center gap-3">
-                        {isSelected && <Check size={18} className="text-primary" />}
-                        <div className="text-left">
-                          <div className="font-medium">{level.display_name || level.name}</div>
-                          <div className="text-xs text-muted-foreground">{level.source}</div>
+                      <div className='flex items-center gap-3'>
+                        {isSelected && <Check size={18} className='text-primary' />}
+                        <div className='text-left'>
+                          <div className='font-medium'>{level.display_name || level.name}</div>
+                          <div className='text-xs text-muted-foreground'>{level.source}</div>
                         </div>
                       </div>
-                      <div className="text-right">
-                        <div className="font-semibold text-lg">${level.price.toFixed(2)}</div>
-                        <div className={`text-xs ${distance > 0 ? 'text-green-600' : 'text-red-600'}`}>
-                          {distance > 0 ? '+' : ''}{distance.toFixed(1)} pts
+                      <div className='text-right'>
+                        <div className='font-semibold text-lg'>${level.price.toFixed(2)}</div>
+                        <div
+                          className={`text-xs ${distance > 0 ? 'text-green-600' : 'text-red-600'}`}
+                        >
+                          {distance > 0 ? '+' : ''}
+                          {distance.toFixed(1)} pts
                         </div>
                       </div>
                     </button>
@@ -290,8 +292,8 @@ export function PriceTargetEditor({
           {/* Zones Section */}
           {relevantZones.length > 0 && (
             <div>
-              <h3 className="text-sm font-semibold mb-3">Zones ({relevantZones.length})</h3>
-              <div className="space-y-2 max-h-[360px] overflow-y-auto">
+              <h3 className='text-sm font-semibold mb-3'>Zones ({relevantZones.length})</h3>
+              <div className='space-y-2 max-h-[360px] overflow-y-auto'>
                 {relevantZones.slice(0, 6).map((zone) => {
                   const relevantPrice = mode === 'target'
                     ? (direction === 'long' ? zone.bottom : zone.top)
@@ -315,19 +317,22 @@ export function PriceTargetEditor({
                           : 'border-border hover:bg-muted/50'
                       }`}
                     >
-                      <div className="flex items-center gap-3">
-                        {isSelected && <Check size={18} className="text-primary" />}
-                        <div className="text-left">
-                          <div className="font-medium capitalize">{zone.direction} Zone</div>
-                          <div className="text-xs text-muted-foreground">
+                      <div className='flex items-center gap-3'>
+                        {isSelected && <Check size={18} className='text-primary' />}
+                        <div className='text-left'>
+                          <div className='font-medium capitalize'>{zone.direction} Zone</div>
+                          <div className='text-xs text-muted-foreground'>
                             ${zone.top.toFixed(2)} - ${zone.bottom.toFixed(2)}
                           </div>
                         </div>
                       </div>
-                      <div className="text-right">
-                        <div className="font-semibold text-lg">${relevantPrice.toFixed(2)}</div>
-                        <div className={`text-xs ${distance > 0 ? 'text-green-600' : 'text-red-600'}`}>
-                          {distance > 0 ? '+' : ''}{distance.toFixed(1)} pts
+                      <div className='text-right'>
+                        <div className='font-semibold text-lg'>${relevantPrice.toFixed(2)}</div>
+                        <div
+                          className={`text-xs ${distance > 0 ? 'text-green-600' : 'text-red-600'}`}
+                        >
+                          {distance > 0 ? '+' : ''}
+                          {distance.toFixed(1)} pts
                         </div>
                       </div>
                     </button>
@@ -338,57 +343,61 @@ export function PriceTargetEditor({
           )}
 
           {/* Custom Price Entry */}
-          <div className="border rounded-lg p-4 bg-card">
-            <label className="text-sm font-semibold mb-2 block">Custom {mode === 'target' ? 'Target' : 'Stop'}</label>
-            <div className="flex gap-2 items-center">
+          <div className='border rounded-lg p-4 bg-card'>
+            <label className='text-sm font-semibold mb-2 block'>
+              Custom {mode === 'target' ? 'Target' : 'Stop'}
+            </label>
+            <div className='flex gap-2 items-center'>
               <input
-                type="number"
-                step="0.25"
+                type='number'
+                step='0.25'
                 value={customPrice}
                 onChange={(e) => setCustomPrice(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleCustomSubmit()}
-                className="w-32 px-3 py-2 border border-border rounded-md bg-background"
+                className='w-32 px-3 py-2 border border-border rounded-md bg-background'
               />
               <Button
                 onClick={handleCustomSubmit}
                 disabled={!customPrice}
-                className="h-10 bg-blue-500 hover:bg-blue-600 text-white"
+                className='h-10 bg-blue-500 hover:bg-blue-600 text-white'
               >
                 Use
               </Button>
             </div>
             {selectedValue !== null && customPrice && parseFloat(customPrice) === selectedValue && (
-              <div className="mt-2 text-sm text-green-600 flex items-center gap-1">
+              <div className='mt-2 text-sm text-green-600 flex items-center gap-1'>
                 <Check size={16} /> Selected: ${selectedValue.toFixed(2)}
               </div>
             )}
           </div>
 
           {loading && (
-            <div className="text-center text-muted-foreground py-8">Loading levels and zones...</div>
+            <div className='text-center text-muted-foreground py-8'>
+              Loading levels and zones...
+            </div>
           )}
 
           {!loading && relevantLevels.length === 0 && relevantZones.length === 0 && (
-            <div className="text-center text-muted-foreground py-8">
+            <div className='text-center text-muted-foreground py-8'>
               No relevant levels or zones available. Use custom price entry below.
             </div>
           )}
         </div>
 
         {/* Actions */}
-        <div className="flex gap-2 pt-4 border-t mt-4">
+        <div className='flex gap-2 pt-4 border-t mt-4'>
           {mode === 'target' && currentTarget && (
             <Button
-              variant="outline"
+              variant='outline'
               onClick={handleRemoveTarget}
               disabled={saving}
-              className="text-red-500 hover:text-red-600"
+              className='text-red-500 hover:text-red-600'
             >
               Remove Target
             </Button>
           )}
-          <div className="flex-1" />
-          <Button variant="outline" onClick={onClose} disabled={saving}>
+          <div className='flex-1' />
+          <Button variant='outline' onClick={onClose} disabled={saving}>
             Cancel
           </Button>
           <Button

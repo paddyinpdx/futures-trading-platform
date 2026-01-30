@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
-import { useSystemStore } from '@/stores/useSystemStore'
 import { api } from '@/api/client'
 import { cn } from '@/lib/utils'
+import { useSystemStore } from '@/stores/useSystemStore'
+import { useEffect, useState } from 'react'
 
 export function ConnectionStatus() {
   const { connected } = useSystemStore()
@@ -37,38 +37,38 @@ export function ConnectionStatus() {
   }, [])
 
   return (
-    <div className="flex items-center gap-4">
+    <div className='flex items-center gap-4'>
       {/* API Connection */}
-      <div className="flex items-center gap-2">
+      <div className='flex items-center gap-2'>
         <div
           className={cn(
             'h-2 w-2 rounded-full',
-            connected ? 'bg-success animate-pulse' : 'bg-destructive'
+            connected ? 'bg-success animate-pulse' : 'bg-destructive',
           )}
         />
-        <span className="text-xs text-muted-foreground">API</span>
+        <span className='text-xs text-muted-foreground'>API</span>
       </div>
 
       {/* Webhook Connection */}
-      <div className="flex items-center gap-2">
+      <div className='flex items-center gap-2'>
         <div
           className={cn(
             'h-2 w-2 rounded-full',
-            webhookConnected ? 'bg-success animate-pulse' : 'bg-destructive'
+            webhookConnected ? 'bg-success animate-pulse' : 'bg-destructive',
           )}
         />
-        <span className="text-xs text-muted-foreground">Webhook</span>
+        <span className='text-xs text-muted-foreground'>Webhook</span>
       </div>
 
       {/* Schwab Connection */}
-      <div className="flex items-center gap-2">
+      <div className='flex items-center gap-2'>
         <div
           className={cn(
             'h-2 w-2 rounded-full',
-            schwabConnected ? 'bg-success animate-pulse' : 'bg-destructive'
+            schwabConnected ? 'bg-success animate-pulse' : 'bg-destructive',
           )}
         />
-        <span className="text-xs text-muted-foreground">Schwab</span>
+        <span className='text-xs text-muted-foreground'>Schwab</span>
       </div>
     </div>
   )

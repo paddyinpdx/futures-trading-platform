@@ -2,9 +2,9 @@
  * Error state tests using MSW
  * These tests mock API failures to verify error handling in the UI
  */
-import { describe, it, expect, beforeEach } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { createNotFoundHandler, createServerErrorHandler } from '../mocks/error-handlers'
 import { server } from '../mocks/server'
-import { createServerErrorHandler, createNotFoundHandler } from '../mocks/error-handlers'
 
 describe('Error State Handling', () => {
   beforeEach(() => {

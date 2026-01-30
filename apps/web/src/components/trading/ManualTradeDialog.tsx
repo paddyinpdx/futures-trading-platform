@@ -1,8 +1,15 @@
-import { useState, useEffect } from 'react'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
-import { Button } from '@/components/ui/button'
-import { useSystemStore } from '@/stores/useSystemStore'
 import { api } from '@/api/client'
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { useSystemStore } from '@/stores/useSystemStore'
+import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
 interface PendingOrderValues {
@@ -172,7 +179,9 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
           price_breakeven: priceBreakeven ? parseFloat(priceBreakeven) : undefined,
         })
         toast.success(
-          `${direction === 'long' ? 'Long' : 'Short'} position opened on ${ticker} at $${price.toFixed(2)}`
+          `${direction === 'long' ? 'Long' : 'Short'} position opened on ${ticker} at $${
+            price.toFixed(2)
+          }`,
         )
       }
       onOpenChange(false)
@@ -185,7 +194,10 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
       setPriceBreakeven('')
       setLimitPrice('')
     } catch (error) {
-      console.error(editingOrder ? 'Failed to update pending order:' : 'Failed to open manual trade:', error)
+      console.error(
+        editingOrder ? 'Failed to update pending order:' : 'Failed to open manual trade:',
+        error,
+      )
       toast.error(editingOrder ? 'Failed to update order' : 'Failed to open trade')
     } finally {
       setSubmitting(false)
@@ -211,48 +223,60 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
           <DialogHeader>
             <DialogTitle>{editingOrder ? 'Confirm Changes' : 'Confirm Trade'}</DialogTitle>
             <DialogDescription>
-              {editingOrder ? 'Review your changes before saving' : 'Review your order before submitting'}
+              {editingOrder
+                ? 'Review your changes before saving'
+                : 'Review your order before submitting'}
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4 py-4">
-            <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-md p-4">
-              <div className="text-sm font-semibold text-yellow-600 mb-2">Order Preview</div>
-              <div className="space-y-2 text-sm">
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Account</span>
-                  <span className="font-medium">{account}</span>
+          <div className='space-y-4 py-4'>
+            <div className='bg-yellow-500/10 border border-yellow-500/30 rounded-md p-4'>
+              <div className='text-sm font-semibold text-yellow-600 mb-2'>Order Preview</div>
+              <div className='space-y-2 text-sm'>
+                <div className='flex justify-between'>
+                  <span className='text-muted-foreground'>Account</span>
+                  <span className='font-medium'>{account}</span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Ticker</span>
-                  <span className="font-mono font-medium">{ticker}</span>
+                <div className='flex justify-between'>
+                  <span className='text-muted-foreground'>Ticker</span>
+                  <span className='font-mono font-medium'>{ticker}</span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Direction</span>
-                  <span className={`font-medium ${direction === 'long' ? 'text-green-500' : 'text-red-500'}`}>
+                <div className='flex justify-between'>
+                  <span className='text-muted-foreground'>Direction</span>
+                  <span
+                    className={`font-medium ${
+                      direction === 'long' ? 'text-green-500' : 'text-red-500'
+                    }`}
+                  >
                     {direction === 'long' ? 'LONG' : 'SHORT'}
                   </span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Limit Price</span>
-                  <span className="font-mono font-medium">${price.toFixed(2)}</span>
+                <div className='flex justify-between'>
+                  <span className='text-muted-foreground'>Limit Price</span>
+                  <span className='font-mono font-medium'>${price.toFixed(2)}</span>
                 </div>
                 {priceStopLoss && (
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Stop Loss</span>
-                    <span className="font-mono font-medium text-red-500">${parseFloat(priceStopLoss).toFixed(2)}</span>
+                  <div className='flex justify-between'>
+                    <span className='text-muted-foreground'>Stop Loss</span>
+                    <span className='font-mono font-medium text-red-500'>
+                      ${parseFloat(priceStopLoss).toFixed(2)}
+                    </span>
                   </div>
                 )}
                 {priceProfitTarget && (
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Profit Target</span>
-                    <span className="font-mono font-medium text-green-500">${parseFloat(priceProfitTarget).toFixed(2)}</span>
+                  <div className='flex justify-between'>
+                    <span className='text-muted-foreground'>Profit Target</span>
+                    <span className='font-mono font-medium text-green-500'>
+                      ${parseFloat(priceProfitTarget).toFixed(2)}
+                    </span>
                   </div>
                 )}
                 {priceBreakeven && (
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Breakeven</span>
-                    <span className="font-mono font-medium text-blue-500">${parseFloat(priceBreakeven).toFixed(2)}</span>
+                  <div className='flex justify-between'>
+                    <span className='text-muted-foreground'>Breakeven</span>
+                    <span className='font-mono font-medium text-blue-500'>
+                      ${parseFloat(priceBreakeven).toFixed(2)}
+                    </span>
                   </div>
                 )}
               </div>
@@ -261,7 +285,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
 
           <DialogFooter>
             <Button
-              variant="outline"
+              variant='outline'
               onClick={() => setShowConfirmation(false)}
               disabled={submitting}
             >
@@ -270,7 +294,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
             <Button
               onClick={handleFinalConfirm}
               disabled={submitting}
-              className="bg-green-600 hover:bg-green-700 text-white"
+              className='bg-green-600 hover:bg-green-700 text-white'
             >
               {submitting ? 'Submitting...' : 'Confirm & Submit'}
             </Button>
@@ -285,22 +309,22 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{editingOrder ? 'Edit Pending Order' : 'Open Manual Trade'}</DialogTitle>
-          <div className="flex items-center gap-2 mt-1">
-            <span className="text-xs px-2 py-0.5 rounded-full border bg-muted">
+          <div className='flex items-center gap-2 mt-1'>
+            <span className='text-xs px-2 py-0.5 rounded-full border bg-muted'>
               {ticker}: ${currentPrice?.toFixed(2) ?? '—'}
             </span>
           </div>
         </DialogHeader>
 
-        <div className="space-y-6 py-4">
+        <div className='space-y-6 py-4'>
           {/* Ticker Selection */}
           <div>
-            <label className="text-sm font-medium mb-2 block">Ticker</label>
-            <div className="grid grid-cols-4 gap-2">
+            <label className='text-sm font-medium mb-2 block'>Ticker</label>
+            <div className='grid grid-cols-4 gap-2'>
               {SUPPORTED_TICKERS.map((t) => (
                 <button
                   key={t}
-                  type="button"
+                  type='button'
                   onClick={() => setTicker(t)}
                   className={`py-2 px-3 rounded-md border-2 font-medium transition-all text-sm ${
                     ticker === t
@@ -312,18 +336,18 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
                 </button>
               ))}
             </div>
-            <div className="text-xs text-muted-foreground mt-1">
+            <div className='text-xs text-muted-foreground mt-1'>
               {ticker.startsWith('M') ? 'Micro E-mini Future' : 'ETF'}
             </div>
           </div>
 
           {/* Account Selection */}
           <div>
-            <label className="text-sm font-medium mb-2 block">Account</label>
+            <label className='text-sm font-medium mb-2 block'>Account</label>
             <select
               value={account}
               onChange={(e) => setAccount(e.target.value)}
-              className="w-full px-3 py-2 bg-background border rounded-md text-sm"
+              className='w-full px-3 py-2 bg-background border rounded-md text-sm'
               disabled={loadingAccounts}
             >
               {accounts.map((acc) => (
@@ -334,7 +358,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
               ))}
             </select>
             {accounts.find((a) => a.name === account)?.is_demo && (
-              <div className="text-xs text-yellow-600 mt-1">
+              <div className='text-xs text-yellow-600 mt-1'>
                 Demo account: uses real pricing but NEVER places real orders
               </div>
             )}
@@ -342,10 +366,10 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
 
           {/* Direction Selection */}
           <div>
-            <label className="text-sm font-medium mb-2 block">Direction</label>
-            <div className="grid grid-cols-2 gap-2">
+            <label className='text-sm font-medium mb-2 block'>Direction</label>
+            <div className='grid grid-cols-2 gap-2'>
               <button
-                type="button"
+                type='button'
                 onClick={() => setDirection('long')}
                 className={`py-3 px-4 rounded-md border-2 font-medium transition-all ${
                   direction === 'long'
@@ -356,7 +380,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
                 Long (Bullish)
               </button>
               <button
-                type="button"
+                type='button'
                 onClick={() => setDirection('short')}
                 className={`py-3 px-4 rounded-md border-2 font-medium transition-all ${
                   direction === 'short'
@@ -371,85 +395,81 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
 
           {/* Entry Price */}
           <div>
-            <label className="text-sm font-medium mb-2 block">Limit Price</label>
-            <div className="flex items-center gap-2">
-              <span className="text-sm">$</span>
+            <label className='text-sm font-medium mb-2 block'>Limit Price</label>
+            <div className='flex items-center gap-2'>
+              <span className='text-sm'>$</span>
               <input
-                type="number"
-                step="0.25"
+                type='number'
+                step='0.25'
                 value={limitPrice}
                 onChange={(e) => setLimitPrice(e.target.value)}
                 placeholder={currentPrice ? `Current: ${currentPrice.toFixed(2)}` : 'Enter price'}
-                className="flex-1 px-3 py-2 bg-background border rounded-md text-sm font-mono"
+                className='flex-1 px-3 py-2 bg-background border rounded-md text-sm font-mono'
               />
             </div>
-            <div className="text-xs text-muted-foreground mt-1">
+            <div className='text-xs text-muted-foreground mt-1'>
               Order will be placed as a limit order at this price
             </div>
           </div>
 
           {/* Price Management */}
-          <div className="space-y-4 border-t pt-4">
-            <div className="text-sm font-medium">Exit Settings</div>
+          <div className='space-y-4 border-t pt-4'>
+            <div className='text-sm font-medium'>Exit Settings</div>
 
             {/* Stop Loss */}
             <div>
-              <label className="text-sm text-muted-foreground mb-1 block">
-                Stop Loss <span className="text-xs">(optional)</span>
+              <label className='text-sm text-muted-foreground mb-1 block'>
+                Stop Loss <span className='text-xs'>(optional)</span>
               </label>
-              <div className="flex items-center gap-2">
-                <span className="text-sm">$</span>
+              <div className='flex items-center gap-2'>
+                <span className='text-sm'>$</span>
                 <input
-                  type="number"
-                  step="0.25"
+                  type='number'
+                  step='0.25'
                   value={priceStopLoss}
                   onChange={(e) => setPriceStopLoss(e.target.value)}
-                  placeholder={
-                    direction === 'long'
-                      ? 'Below entry (e.g., entry - 10)'
-                      : 'Above entry (e.g., entry + 10)'
-                  }
-                  className="flex-1 px-3 py-2 border rounded font-mono text-sm"
+                  placeholder={direction === 'long'
+                    ? 'Below entry (e.g., entry - 10)'
+                    : 'Above entry (e.g., entry + 10)'}
+                  className='flex-1 px-3 py-2 border rounded font-mono text-sm'
                 />
               </div>
             </div>
 
             {/* Profit Target */}
             <div>
-              <label className="text-sm text-muted-foreground mb-1 block">
-                Profit Target <span className="text-xs">(optional)</span>
+              <label className='text-sm text-muted-foreground mb-1 block'>
+                Profit Target <span className='text-xs'>(optional)</span>
               </label>
-              <div className="flex items-center gap-2">
-                <span className="text-sm">$</span>
+              <div className='flex items-center gap-2'>
+                <span className='text-sm'>$</span>
                 <input
-                  type="number"
-                  step="0.25"
+                  type='number'
+                  step='0.25'
                   value={priceProfitTarget}
                   onChange={(e) => setPriceProfitTarget(e.target.value)}
-                  placeholder={
-                    direction === 'long'
-                      ? 'Above entry (e.g., entry + 25)'
-                      : 'Below entry (e.g., entry - 25)'
-                  }
-                  className="flex-1 px-3 py-2 border rounded font-mono text-sm"
+                  placeholder={direction === 'long'
+                    ? 'Above entry (e.g., entry + 25)'
+                    : 'Below entry (e.g., entry - 25)'}
+                  className='flex-1 px-3 py-2 border rounded font-mono text-sm'
                 />
               </div>
             </div>
 
             {/* Breakeven */}
             <div>
-              <label className="text-sm text-muted-foreground mb-1 block">
-                Breakeven Trigger <span className="text-xs">(optional)</span>
+              <label className='text-sm text-muted-foreground mb-1 block'>
+                Breakeven Trigger <span className='text-xs'>(optional)</span>
               </label>
-              <div className="flex items-center gap-2">
-                <span className="text-sm">$</span>
+              <div className='flex items-center gap-2'>
+                <span className='text-sm'>$</span>
                 <input
-                  type="number"
-                  step="0.25"
+                  type='number'
+                  step='0.25'
                   value={priceBreakeven}
                   onChange={(e) => setPriceBreakeven(e.target.value)}
-                  placeholder="Move stop to entry when price reaches this level"
-                  className="flex-1 px-3 py-2 border rounded font-mono text-sm"
+                  placeholder='Move stop to entry when price reaches this level'
+                  className='flex-1 px-3 py-2 border rounded font-mono text-sm'
                 />
               </div>
             </div>
@@ -457,10 +477,10 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
             {/* Quick Presets */}
             {limitPrice && (
               <div>
-                <label className="text-xs text-muted-foreground mb-2 block">Quick Set:</label>
-                <div className="grid grid-cols-3 gap-2">
+                <label className='text-xs text-muted-foreground mb-2 block'>Quick Set:</label>
+                <div className='grid grid-cols-3 gap-2'>
                   <button
-                    type="button"
+                    type='button'
                     onClick={() => {
                       const price = parseFloat(limitPrice)
                       if (price) {
@@ -469,12 +489,12 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
                         setPriceStopLoss((price - (15 * dir)).toFixed(2))
                       }
                     }}
-                    className="px-2 py-1 text-xs border rounded hover:bg-muted"
+                    className='px-2 py-1 text-xs border rounded hover:bg-muted'
                   >
                     +25 / -15
                   </button>
                   <button
-                    type="button"
+                    type='button'
                     onClick={() => {
                       const price = parseFloat(limitPrice)
                       if (price) {
@@ -483,12 +503,12 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
                         setPriceStopLoss((price - (25 * dir)).toFixed(2))
                       }
                     }}
-                    className="px-2 py-1 text-xs border rounded hover:bg-muted"
+                    className='px-2 py-1 text-xs border rounded hover:bg-muted'
                   >
                     +50 / -25
                   </button>
                   <button
-                    type="button"
+                    type='button'
                     onClick={() => {
                       const price = parseFloat(limitPrice)
                       if (price) {
@@ -497,7 +517,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
                         setPriceStopLoss((price - (30 * dir)).toFixed(2))
                       }
                     }}
-                    className="px-2 py-1 text-xs border rounded hover:bg-muted"
+                    className='px-2 py-1 text-xs border rounded hover:bg-muted'
                   >
                     Runner -30
                   </button>
@@ -507,18 +527,22 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
           </div>
 
           {/* Trade Summary */}
-          <div className="bg-muted rounded-md p-4 space-y-2 text-sm">
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">Ticker</span>
-              <span className="font-medium">{ticker}</span>
+          <div className='bg-muted rounded-md p-4 space-y-2 text-sm'>
+            <div className='flex justify-between'>
+              <span className='text-muted-foreground'>Ticker</span>
+              <span className='font-medium'>{ticker}</span>
             </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">Current Price</span>
-              <span className="font-medium">${currentPrice?.toFixed(2) ?? '—'}</span>
+            <div className='flex justify-between'>
+              <span className='text-muted-foreground'>Current Price</span>
+              <span className='font-medium'>${currentPrice?.toFixed(2) ?? '—'}</span>
             </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">Direction</span>
-              <span className={`font-medium ${direction === 'long' ? 'text-green-500' : 'text-red-500'}`}>
+            <div className='flex justify-between'>
+              <span className='text-muted-foreground'>Direction</span>
+              <span
+                className={`font-medium ${
+                  direction === 'long' ? 'text-green-500' : 'text-red-500'
+                }`}
+              >
                 {direction === 'long' ? 'Long' : 'Short'}
               </span>
             </div>
@@ -527,7 +551,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
 
         <DialogFooter>
           <Button
-            variant="outline"
+            variant='outline'
             onClick={() => handleDialogClose(false)}
             disabled={submitting}
           >
@@ -536,7 +560,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
           <Button
             onClick={handleInitialSubmit}
             disabled={!limitPrice || submitting}
-            className="bg-green-600 hover:bg-green-700 text-white"
+            className='bg-green-600 hover:bg-green-700 text-white'
           >
             Review Order
           </Button>

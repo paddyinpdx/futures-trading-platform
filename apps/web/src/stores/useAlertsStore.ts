@@ -1,6 +1,6 @@
-import { create } from 'zustand'
-import type { Alert } from '@/api/types'
 import { api } from '@/api/client'
+import type { Alert } from '@/api/types'
+import { create } from 'zustand'
 
 interface AlertsStore {
   alerts: Alert[]
@@ -95,7 +95,7 @@ export const useAlertsStore = create<AlertsStore>((set, get) => ({
       }
 
       return {
-        alerts: [alert, ...state.alerts]
+        alerts: [alert, ...state.alerts],
       }
     })
   },
@@ -108,9 +108,9 @@ export const useAlertsStore = create<AlertsStore>((set, get) => ({
     const { alerts } = get()
     // Only count tradeable alerts (with confidence > 0)
     return alerts.filter((alert) =>
-      isToday(alert.timestamp) &&
-      alert.confidence != null &&
-      alert.confidence > 0
+      isToday(alert.timestamp)
+      && alert.confidence != null
+      && alert.confidence > 0
     ).length
   },
 }))

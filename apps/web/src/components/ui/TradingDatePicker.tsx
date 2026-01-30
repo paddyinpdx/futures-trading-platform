@@ -1,11 +1,20 @@
-import { useState, useEffect, useCallback } from 'react'
-import { format, parse, isWeekend, startOfMonth, endOfMonth, eachDayOfInterval, isBefore, isAfter } from 'date-fns'
+import { api } from '@/api/client'
+import { cn } from '@/lib/utils'
+import {
+  eachDayOfInterval,
+  endOfMonth,
+  format,
+  isAfter,
+  isBefore,
+  isWeekend,
+  parse,
+  startOfMonth,
+} from 'date-fns'
 import { CalendarIcon } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { Button } from './button'
 import { Calendar } from './calendar'
 import { Popover, PopoverContent, PopoverTrigger } from './popover'
-import { Button } from './button'
-import { cn } from '@/lib/utils'
-import { api } from '@/api/client'
 
 interface TradingDatePickerProps {
   value: string // YYYY-MM-DD format
@@ -108,7 +117,7 @@ export function TradingDatePicker({
           } catch {
             // Ignore errors - treat as open day
           }
-        })
+        }),
       )
 
       if (!cancelled) {
@@ -170,26 +179,26 @@ export function TradingDatePicker({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
-          variant="outline"
+          variant='outline'
           disabled={disabled}
           className={cn(
-            "w-40 justify-start text-left font-normal",
-            !value && "text-muted-foreground",
-            className
+            'w-40 justify-start text-left font-normal',
+            !value && 'text-muted-foreground',
+            className,
           )}
         >
-          <CalendarIcon className="mr-2 h-4 w-4" />
+          <CalendarIcon className='mr-2 h-4 w-4' />
           {value ? format(selectedDate!, 'MM/dd/yyyy') : <span>Pick a date</span>}
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-auto p-0 bg-zinc-900 border-zinc-700" align="start">
+      <PopoverContent className='w-auto p-0 bg-zinc-900 border-zinc-700' align='start'>
         {loadingHolidays && (
-          <div className="absolute inset-0 bg-zinc-900/80 flex items-center justify-center z-10 rounded-md">
-            <span className="text-sm text-muted-foreground">Loading...</span>
+          <div className='absolute inset-0 bg-zinc-900/80 flex items-center justify-center z-10 rounded-md'>
+            <span className='text-sm text-muted-foreground'>Loading...</span>
           </div>
         )}
         <Calendar
-          mode="single"
+          mode='single'
           selected={selectedDate}
           onSelect={handleSelect}
           month={currentMonth}

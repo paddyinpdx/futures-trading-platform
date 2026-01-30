@@ -13,7 +13,7 @@ export interface PartialExit {
 export interface ScaleOutTarget {
   points: number
   quantity: number
-  price: number  // Computed absolute price for display
+  price: number // Computed absolute price for display
 }
 
 export interface Position {
@@ -60,10 +60,10 @@ export interface Position {
   initial_quantity?: number
   remaining_quantity?: number
   runner_breakeven_triggered?: boolean
-  partial_exits?: PartialExit[]  // For open trades with partial closes
-  realized_pnl_dollars?: number  // Sum of P&L from partial exits
-  exits?: PartialExit[]          // For closed trades (all exits)
-  scale_out_targets?: ScaleOutTarget[]  // Tiered take profit targets
+  partial_exits?: PartialExit[] // For open trades with partial closes
+  realized_pnl_dollars?: number // Sum of P&L from partial exits
+  exits?: PartialExit[] // For closed trades (all exits)
+  scale_out_targets?: ScaleOutTarget[] // Tiered take profit targets
 }
 
 export interface PositionsPnL {

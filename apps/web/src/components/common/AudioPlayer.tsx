@@ -1,7 +1,7 @@
-import { useState, useEffect } from 'react'
 import { audioService } from '@/services/audio'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { XCircle } from 'lucide-react'
+import { useEffect, useState } from 'react'
 
 export function AudioPlayer() {
   const { audioEnabled, setAudioEnabled } = useSystemStore()
@@ -40,17 +40,17 @@ export function AudioPlayer() {
 
   if (audioEnabled) {
     return (
-      <div className="flex items-center gap-2">
+      <div className='flex items-center gap-2'>
         <button
           onClick={handleDisable}
-          className="text-xs text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
+          className='text-xs text-muted-foreground hover:text-foreground cursor-pointer transition-colors'
         >
           🔊 Audio On
         </button>
         {queueLength > 0 && (
           <button
             onClick={handleClearQueue}
-            className="flex items-center gap-1 text-xs font-medium text-destructive hover:text-destructive/80 cursor-pointer transition-colors"
+            className='flex items-center gap-1 text-xs font-medium text-destructive hover:text-destructive/80 cursor-pointer transition-colors'
             title={`Clear ${queueLength} queued alert${queueLength > 1 ? 's' : ''}`}
           >
             <XCircle size={14} />
@@ -65,7 +65,7 @@ export function AudioPlayer() {
     <button
       onClick={handleEnable}
       disabled={enabling}
-      className="text-xs font-bold text-destructive hover:text-destructive/80 cursor-pointer transition-colors disabled:opacity-50"
+      className='text-xs font-bold text-destructive hover:text-destructive/80 cursor-pointer transition-colors disabled:opacity-50'
     >
       {enabling ? 'Enabling...' : '🔇 Enable Audio'}
     </button>

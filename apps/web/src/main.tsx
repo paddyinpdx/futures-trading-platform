@@ -15,7 +15,7 @@ function Root() {
     <>
       <App />
       <Toaster
-        position="top-center"
+        position='top-center'
         richColors
         toastOptions={{
           style: {

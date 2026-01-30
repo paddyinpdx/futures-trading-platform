@@ -43,50 +43,49 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
     <>
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-black/50 z-40"
+        className='fixed inset-0 bg-black/50 z-40'
         onClick={onClose}
       />
 
       {/* Modal */}
-      <div className="fixed right-0 top-0 h-full w-96 bg-card border-l shadow-lg z-50 overflow-y-auto">
-        <div className="p-6">
+      <div className='fixed right-0 top-0 h-full w-96 bg-card border-l shadow-lg z-50 overflow-y-auto'>
+        <div className='p-6'>
           {/* Header */}
-          <div className="flex items-center justify-between mb-6">
-            <h2 className="text-xl font-bold">Settings</h2>
+          <div className='flex items-center justify-between mb-6'>
+            <h2 className='text-xl font-bold'>Settings</h2>
             <button
               onClick={onClose}
-              className="text-muted-foreground hover:text-foreground"
+              className='text-muted-foreground hover:text-foreground'
             >
               <X size={20} />
             </button>
           </div>
 
           {/* Settings Groups */}
-          <div className="space-y-6">
+          <div className='space-y-6'>
             {settingsGroups.map((group) => (
               <div key={group.title}>
-                <h3 className="text-sm font-semibold mb-3 text-muted-foreground">
+                <h3 className='text-sm font-semibold mb-3 text-muted-foreground'>
                   {group.title}
                 </h3>
-                <div className="space-y-2">
+                <div className='space-y-2'>
                   {group.settings.map((setting) => (
                     <label
                       key={setting.key}
-                      className="flex items-center justify-between py-2 cursor-pointer hover:bg-accent/50 px-2 rounded"
+                      className='flex items-center justify-between py-2 cursor-pointer hover:bg-accent/50 px-2 rounded'
                     >
-                      <span className="text-sm">
+                      <span className='text-sm'>
                         {setting.label}
                       </span>
                       <input
-                        type="checkbox"
+                        type='checkbox'
                         checked={alertSettings[setting.key as keyof typeof alertSettings]}
                         onChange={(e) =>
                           updateAlertSetting(
                             setting.key as keyof typeof alertSettings,
-                            e.target.checked
-                          )
-                        }
-                        className="w-4 h-4"
+                            e.target.checked,
+                          )}
+                        className='w-4 h-4'
                       />
                     </label>
                   ))}
@@ -98,7 +97,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
           {/* Reset Button */}
           <button
             onClick={resetToDefaults}
-            className="mt-6 w-full py-2 px-4 bg-destructive/10 text-destructive hover:bg-destructive/20 rounded text-sm font-medium"
+            className='mt-6 w-full py-2 px-4 bg-destructive/10 text-destructive hover:bg-destructive/20 rounded text-sm font-medium'
           >
             Reset to Defaults
           </button>

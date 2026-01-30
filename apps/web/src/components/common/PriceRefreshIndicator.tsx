@@ -37,29 +37,29 @@ export function PriceRefreshIndicator({ refreshInterval = 30 }: PriceRefreshIndi
   const strokeDashoffset = circumference - (progress / 100) * circumference
 
   return (
-    <svg width="16" height="16" className="inline-block ml-1.5">
+    <svg width='16' height='16' className='inline-block ml-1.5'>
       {/* Background circle */}
       <circle
-        cx="8"
-        cy="8"
+        cx='8'
+        cy='8'
         r={radius}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        className="text-muted-foreground opacity-20"
+        fill='none'
+        stroke='currentColor'
+        strokeWidth='2'
+        className='text-muted-foreground opacity-20'
       />
       {/* Progress circle */}
       <circle
-        cx="8"
-        cy="8"
+        cx='8'
+        cy='8'
         r={radius}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
+        fill='none'
+        stroke='currentColor'
+        strokeWidth='2'
         strokeDasharray={circumference}
         strokeDashoffset={strokeDashoffset}
-        strokeLinecap="round"
-        className="text-primary transition-all duration-100"
+        strokeLinecap='round'
+        className='text-primary transition-all duration-100'
         style={{
           transform: 'rotate(-90deg)',
           transformOrigin: '50% 50%',

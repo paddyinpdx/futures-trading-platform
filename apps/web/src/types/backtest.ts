@@ -15,7 +15,10 @@ export interface BacktestResults {
   alerts_processed?: number
   alerts_skipped?: number
   tag_analysis?: Record<string, { count: number; wins: number; total_pnl: number }>
-  time_of_day_analysis?: Record<string, { count: number; wins: number; win_rate: number; total_pnl: number; avg_pnl: number }>
+  time_of_day_analysis?: Record<
+    string,
+    { count: number; wins: number; win_rate: number; total_pnl: number; avg_pnl: number }
+  >
   daily_results?: Array<{ date: string; trades: number; pnl: number; win_rate: number }>
 }
 

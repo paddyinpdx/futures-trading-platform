@@ -2,14 +2,16 @@
  * Integration tests for Backtester API and UI simplification
  * Tests verify the simplified date configuration and profile selection
  */
-import { describe, it, expect, beforeAll } from 'vitest'
-import { TEST_API_BASE, checkTestBackend } from '../utils'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { checkTestBackend, TEST_API_BASE } from '../utils'
 
 describe('Backtester API', () => {
   beforeAll(async () => {
     const isAvailable = await checkTestBackend()
     if (!isAvailable) {
-      throw new Error('Test backend not available. Start it with: docker-compose -f docker-compose.test.yml up -d')
+      throw new Error(
+        'Test backend not available. Start it with: docker-compose -f docker-compose.test.yml up -d',
+      )
     }
   })
 
@@ -53,7 +55,9 @@ describe('Backtester API', () => {
   describe('Data Availability (Check Availability)', () => {
     it('should check data availability for a profile and date', async () => {
       // Use a date that should have data in seed
-      const response = await fetch(`${TEST_API_BASE}/backtest/check-availability?profile_name=DEFAULT&start_date=2026-01-09`)
+      const response = await fetch(
+        `${TEST_API_BASE}/backtest/check-availability?profile_name=DEFAULT&start_date=2026-01-09`,
+      )
       expect(response.ok).toBe(true)
 
       const data = await response.json()
@@ -71,7 +75,9 @@ describe('Backtester API', () => {
 
     it('should require profile_name parameter', async () => {
       // Missing profile_name should return 422
-      const response = await fetch(`${TEST_API_BASE}/backtest/check-availability?start_date=2026-01-09`)
+      const response = await fetch(
+        `${TEST_API_BASE}/backtest/check-availability?start_date=2026-01-09`,
+      )
       expect(response.status).toBe(422)
     })
   })
@@ -86,7 +92,7 @@ describe('Backtester API', () => {
       const response = await fetch(`${TEST_API_BASE}/backtest`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(requestBody)
+        body: JSON.stringify(requestBody),
       })
       expect(response.ok).toBe(true)
 
@@ -100,7 +106,7 @@ describe('Backtester API', () => {
       const requestBody = {
         date_range: {
           start: '2026-01-08',
-          end: '2026-01-09'
+          end: '2026-01-09',
         },
         profile_name: 'DEFAULT',
       }
@@ -108,7 +114,7 @@ describe('Backtester API', () => {
       const response = await fetch(`${TEST_API_BASE}/backtest`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(requestBody)
+        body: JSON.stringify(requestBody),
       })
       expect(response.ok).toBe(true)
 
@@ -128,7 +134,7 @@ describe('Backtester API', () => {
       const response = await fetch(`${TEST_API_BASE}/backtest`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(requestBody)
+        body: JSON.stringify(requestBody),
       })
       expect(response.ok).toBe(true)
 
@@ -146,7 +152,7 @@ describe('Backtester API', () => {
       const response = await fetch(`${TEST_API_BASE}/backtest`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(requestBody)
+        body: JSON.stringify(requestBody),
       })
       expect(response.ok).toBe(true)
 
@@ -168,7 +174,7 @@ describe('Backtester API', () => {
       const response = await fetch(`${TEST_API_BASE}/backtest`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(requestBody)
+        body: JSON.stringify(requestBody),
       })
 
       // Should succeed with default profile
@@ -184,7 +190,7 @@ describe('Backtester API', () => {
       const response = await fetch(`${TEST_API_BASE}/backtest`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(requestBody)
+        body: JSON.stringify(requestBody),
       })
 
       // Should return 422 validation error
@@ -200,7 +206,7 @@ describe('Backtester API', () => {
       const response = await fetch(`${TEST_API_BASE}/backtest`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(requestBody)
+        body: JSON.stringify(requestBody),
       })
 
       // API validates profile exists and returns 422 validation error

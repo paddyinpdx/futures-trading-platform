@@ -1,5 +1,5 @@
-import { create } from 'zustand'
 import type { ErrorSeverity } from '@/types/events'
+import { create } from 'zustand'
 
 export interface ServerError {
   id?: string // Database ID for API-persisted errors
@@ -32,9 +32,9 @@ export const useErrorStore = create<ErrorStore>((set, get) => ({
       // Deduplicate: find existing error with same message+context+severity
       const existingIndex = state.errors.findIndex(
         (e) =>
-          e.message === error.message &&
-          e.context === error.context &&
-          e.severity === error.severity
+          e.message === error.message
+          && e.context === error.context
+          && e.severity === error.severity,
       )
 
       if (existingIndex >= 0) {

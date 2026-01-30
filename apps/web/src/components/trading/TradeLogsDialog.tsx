@@ -1,7 +1,7 @@
-import { useState, useEffect, useCallback } from 'react'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/api/client'
-import { Copy, Check } from 'lucide-react'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Check, Copy } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
 
 interface TradeLog {
   id: string
@@ -90,72 +90,74 @@ export function TradeLogsDialog({ isOpen, onClose, tradeId, ticker }: TradeLogsD
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-2xl max-h-[80vh] overflow-hidden flex flex-col">
+      <DialogContent className='max-w-2xl max-h-[80vh] overflow-hidden flex flex-col'>
         <DialogHeader>
           <DialogTitle>Trade Log - {ticker}</DialogTitle>
         </DialogHeader>
 
-        <div className="flex-1 overflow-y-auto">
-          {loading ? (
-            <div className="flex items-center justify-center py-8">
-              <span className="text-muted-foreground">Loading logs...</span>
-            </div>
-          ) : error ? (
-            <div className="flex items-center justify-center py-8">
-              <span className="text-red-500">{error}</span>
-            </div>
-          ) : logs.length === 0 ? (
-            <div className="flex items-center justify-center py-8">
-              <span className="text-muted-foreground">No logs found for this trade</span>
-            </div>
-          ) : (
-            <div className="space-y-2 font-mono text-sm">
-              {logs.map((log) => (
-                <div key={log.id} className="flex gap-3 py-1 border-b border-border/50">
-                  <span className="text-muted-foreground whitespace-nowrap">
-                    {formatLogTime(log.context_time_at)}
-                  </span>
-                  <span className={getLogStyle(log.log)}>{log.log}</span>
-                </div>
-              ))}
-            </div>
-          )}
+        <div className='flex-1 overflow-y-auto'>
+          {loading
+            ? (
+              <div className='flex items-center justify-center py-8'>
+                <span className='text-muted-foreground'>Loading logs...</span>
+              </div>
+            )
+            : error
+            ? (
+              <div className='flex items-center justify-center py-8'>
+                <span className='text-red-500'>{error}</span>
+              </div>
+            )
+            : logs.length === 0
+            ? (
+              <div className='flex items-center justify-center py-8'>
+                <span className='text-muted-foreground'>No logs found for this trade</span>
+              </div>
+            )
+            : (
+              <div className='space-y-2 font-mono text-sm'>
+                {logs.map((log) => (
+                  <div key={log.id} className='flex gap-3 py-1 border-b border-border/50'>
+                    <span className='text-muted-foreground whitespace-nowrap'>
+                      {formatLogTime(log.context_time_at)}
+                    </span>
+                    <span className={getLogStyle(log.log)}>{log.log}</span>
+                  </div>
+                ))}
+              </div>
+            )}
         </div>
 
-        <div className="text-xs text-muted-foreground pt-2 border-t space-y-1">
-          <div className="flex items-center gap-2">
+        <div className='text-xs text-muted-foreground pt-2 border-t space-y-1'>
+          <div className='flex items-center gap-2'>
             <span>Trade ID:</span>
             <button
               onClick={() => copyToClipboard(tradeId, 'trade')}
-              className="font-mono text-foreground hover:text-primary flex items-center gap-1 cursor-pointer"
-              title="Click to copy"
+              className='font-mono text-foreground hover:text-primary flex items-center gap-1 cursor-pointer'
+              title='Click to copy'
             >
               {tradeId}
-              {copiedId === 'trade' ? (
-                <Check className="w-3 h-3 text-green-500" />
-              ) : (
-                <Copy className="w-3 h-3 opacity-50" />
-              )}
+              {copiedId === 'trade'
+                ? <Check className='w-3 h-3 text-green-500' />
+                : <Copy className='w-3 h-3 opacity-50' />}
             </button>
           </div>
-          <div className="flex items-center gap-2">
+          <div className='flex items-center gap-2'>
             <span>Backtest Run ID:</span>
-            {backtestRunId ? (
-              <button
-                onClick={() => copyToClipboard(backtestRunId, 'backtest')}
-                className="font-mono text-foreground hover:text-primary flex items-center gap-1 cursor-pointer"
-                title="Click to copy"
-              >
-                {backtestRunId}
-                {copiedId === 'backtest' ? (
-                  <Check className="w-3 h-3 text-green-500" />
-                ) : (
-                  <Copy className="w-3 h-3 opacity-50" />
-                )}
-              </button>
-            ) : (
-              <span className="text-muted-foreground/50">N/A</span>
-            )}
+            {backtestRunId
+              ? (
+                <button
+                  onClick={() => copyToClipboard(backtestRunId, 'backtest')}
+                  className='font-mono text-foreground hover:text-primary flex items-center gap-1 cursor-pointer'
+                  title='Click to copy'
+                >
+                  {backtestRunId}
+                  {copiedId === 'backtest'
+                    ? <Check className='w-3 h-3 text-green-500' />
+                    : <Copy className='w-3 h-3 opacity-50' />}
+                </button>
+              )
+              : <span className='text-muted-foreground/50'>N/A</span>}
           </div>
         </div>
       </DialogContent>

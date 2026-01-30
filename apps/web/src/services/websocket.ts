@@ -13,10 +13,10 @@
  *
  * @see {@link @/types/events.ts} for event type definitions
  */
-import type { WebSocketMessage, WebSocketMessageHandlers, AudioMessage } from '@/types/events'
+import type { AudioMessage, WebSocketMessage, WebSocketMessageHandlers } from '@/types/events'
 
 // Re-export types for consumers
-export type { WebSocketMessage, WebSocketMessageHandlers as MessageHandlers, AudioMessage }
+export type { AudioMessage, WebSocketMessage, WebSocketMessageHandlers as MessageHandlers }
 
 export class WebSocketService {
   private ws: WebSocket | null = null
@@ -126,7 +126,10 @@ export class WebSocketService {
   private attemptReconnect() {
     // Don't reconnect if we already have an active/connecting WebSocket
     // This prevents duplicate connections from stale onclose events
-    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+    if (
+      this.ws
+      && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)
+    ) {
       console.log('[WS] Skipping reconnect - already connected/connecting')
       return
     }
@@ -134,7 +137,7 @@ export class WebSocketService {
     // Calculate delay with exponential backoff, capped at maxReconnectDelay
     const delay = Math.min(
       this.reconnectDelay * Math.pow(2, this.reconnectAttempts),
-      this.maxReconnectDelay
+      this.maxReconnectDelay,
     )
 
     console.log(`[WS] Reconnecting in ${delay}ms... (attempt ${this.reconnectAttempts + 1})`)
@@ -143,7 +146,10 @@ export class WebSocketService {
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null
       // Double-check we still need to reconnect
-      if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+      if (
+        this.ws
+        && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)
+      ) {
         console.log('[WS] Skipping reconnect - already connected/connecting')
         return
       }

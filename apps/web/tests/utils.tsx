@@ -1,7 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
 import { render, type RenderOptions } from '@testing-library/react'
-import { BrowserRouter } from 'react-router-dom'
 import type { ReactElement, ReactNode } from 'react'
+import { BrowserRouter } from 'react-router-dom'
 
 // Test API URL - must match docker-compose.test.yml
 export const TEST_API_BASE = 'http://localhost:8100'

@@ -1,8 +1,17 @@
-import { create } from 'zustand'
-import type { MarketStatus } from '@/api/types'
 import { api } from '@/api/client'
+import type { MarketStatus } from '@/api/types'
+import { create } from 'zustand'
 
-type TabType = 'dashboard' | 'alerts' | 'levels' | 'zones' | 'gaps' | 'conditions' | 'backtest' | 'profiles' | 'errors'
+type TabType =
+  | 'dashboard'
+  | 'alerts'
+  | 'levels'
+  | 'zones'
+  | 'gaps'
+  | 'conditions'
+  | 'backtest'
+  | 'profiles'
+  | 'errors'
 
 // Get today's date in YYYY-MM-DD format (local timezone)
 const getTodayDate = (): string => {
@@ -49,7 +58,7 @@ interface SystemStore {
   gaps: Gap[]
   activeProfileName: string | null
   hasRestrictions: boolean
-  globalDate: string  // YYYY-MM-DD format, used by tabs that show historical data
+  globalDate: string // YYYY-MM-DD format, used by tabs that show historical data
 
   // Market status - SINGLE SOURCE OF TRUTH for market open/closed
   marketStatus: MarketStatus | null
@@ -58,11 +67,20 @@ interface SystemStore {
   historicalPrices: HistoricalPrices
   historicalPnL: number | null
   historicalPoints: number | null
-  backtestProfileName: string | null  // Profile used for current backtest context
+  backtestProfileName: string | null // Profile used for current backtest context
 
   setConnected: (connected: boolean) => void
-  updatePrice: (ticker: string, price: number, openPrice?: number, openPriceTimestamp?: string) => void
-  updateTickerPrices: (tickerPrices: { [key: string]: { current: number | null, reference: number | null, reference_type: string } }) => void
+  updatePrice: (
+    ticker: string,
+    price: number,
+    openPrice?: number,
+    openPriceTimestamp?: string,
+  ) => void
+  updateTickerPrices: (
+    tickerPrices: {
+      [key: string]: { current: number | null; reference: number | null; reference_type: string }
+    },
+  ) => void
   setAudioEnabled: (enabled: boolean) => void
   setActiveTab: (tab: TabType) => void
   setMockTime: (enabled: boolean, time: string | null) => void
@@ -127,13 +145,14 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
         openPrice: openPrice !== undefined ? openPrice : state.openPrice,
         openPriceTimestamp: openPriceTimestamp !== undefined
           ? new Date(openPriceTimestamp)
-          : state.openPriceTimestamp
+          : state.openPriceTimestamp,
       }))
     }
 
     // ALSO update tickerPrices so header reflects real-time WebSocket updates
     set((state) => {
-      const existingData = state.tickerPrices[ticker] || { current: null, reference: null, referenceType: '', timestamp: null }
+      const existingData = state.tickerPrices[ticker]
+        || { current: null, reference: null, referenceType: '', timestamp: null }
 
       return {
         tickerPrices: {
@@ -142,9 +161,9 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
             current: price,
             reference: openPrice !== undefined ? openPrice : existingData.reference,
             referenceType: openPrice !== undefined ? 'open' : existingData.referenceType,
-            timestamp: now
-          }
-        }
+            timestamp: now,
+          },
+        },
       }
     })
   },
@@ -158,7 +177,7 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
         current: data.current,
         reference: data.reference,
         referenceType: data.reference_type,
-        timestamp: now
+        timestamp: now,
       }
     })
 
@@ -232,9 +251,9 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
     set({
       globalDate: date,
       backtestProfileName: profileName ?? null,
-      historicalPrices: {},  // Will be fetched by Header
-      historicalPnL: pnl ?? null,   // Use provided P&L or fetch later
-      historicalPoints: null,  // Will be fetched by Header
+      historicalPrices: {}, // Will be fetched by Header
+      historicalPnL: pnl ?? null, // Use provided P&L or fetch later
+      historicalPoints: null, // Will be fetched by Header
     })
   },
 

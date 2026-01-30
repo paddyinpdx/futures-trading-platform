@@ -1,5 +1,5 @@
-import { configService, log } from './config'
 import { useSettingsStore } from '@/stores/useSettingsStore'
+import { configService, log } from './config'
 
 function shouldPlayAlert(alertText: string): boolean {
   const settings = useSettingsStore.getState().alertSettings
@@ -44,8 +44,10 @@ function shouldPlayAlert(alertText: string): boolean {
     return settings.rth_levels
   }
   // MA filtering - use word boundaries to avoid false positives (e.g., "manual")
-  if (text.match(/\b(sma|ema|moving average|simple moving|exponential moving)\b/) ||
-      text.match(/\b\d+\s*ma\b/)) { // e.g., "20 MA", "50MA"
+  if (
+    text.match(/\b(sma|ema|moving average|simple moving|exponential moving)\b/)
+    || text.match(/\b\d+\s*ma\b/)
+  ) { // e.g., "20 MA", "50MA"
     return settings.ma_levels
   }
 

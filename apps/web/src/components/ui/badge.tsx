@@ -16,7 +16,7 @@ export function Badge({ children, variant = 'default', className }: BadgeProps) 
           'bg-secondary text-secondary-foreground': variant === 'secondary',
           'bg-destructive text-destructive-foreground': variant === 'destructive',
         },
-        className
+        className,
       )}
     >
       {children}

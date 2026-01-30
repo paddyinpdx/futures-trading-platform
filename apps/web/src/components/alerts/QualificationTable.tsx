@@ -1,4 +1,3 @@
-import { cn } from '@/lib/utils'
 import {
   Dialog,
   DialogContent,
@@ -6,6 +5,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { cn } from '@/lib/utils'
 
 interface QualificationStep {
   check: string
@@ -57,7 +57,7 @@ export function QualificationTable({ trace, isOpen, onClose, ticker }: Qualifica
   if (!trace?.signal || !trace?.result || !trace?.steps) {
     return (
       <Dialog open={isOpen} onOpenChange={onClose}>
-        <DialogContent className="max-w-md">
+        <DialogContent className='max-w-md'>
           <DialogHeader>
             <DialogTitle>Trade Alert Qualification</DialogTitle>
             <DialogDescription>
@@ -91,18 +91,18 @@ export function QualificationTable({ trace, isOpen, onClose, ticker }: Qualifica
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="max-w-4xl max-h-[80vh] overflow-y-auto">
+      <DialogContent className='max-w-4xl max-h-[80vh] overflow-y-auto'>
         <DialogHeader>
           <DialogTitle>Trade Alert Qualification</DialogTitle>
           <DialogDescription>
             {ticker && (
               <span>
                 {ticker} - {trace.signal.direction.toUpperCase()} Trade Alert
-                <span className="ml-3">
+                <span className='ml-3'>
                   {trace.signal.original_confidence} &rarr; {trace.result.final_confidence} (
                   <span
                     className={cn(
-                      totalChange > 0 ? 'text-green-500' : totalChange < 0 ? 'text-red-500' : ''
+                      totalChange > 0 ? 'text-green-500' : totalChange < 0 ? 'text-red-500' : '',
                     )}
                   >
                     {trace.result.change}
@@ -114,66 +114,68 @@ export function QualificationTable({ trace, isOpen, onClose, ticker }: Qualifica
           </DialogDescription>
         </DialogHeader>
 
-        <div className="py-2">
-          <table className="w-full text-sm">
+        <div className='py-2'>
+          <table className='w-full text-sm'>
             <thead>
-              <tr className="border-b">
-                <th className="text-left py-2 px-3 font-semibold text-muted-foreground">Check</th>
-                <th className="text-left py-2 px-3 font-semibold text-muted-foreground">Against</th>
-                <th className="text-left py-2 px-3 font-semibold text-muted-foreground">
+              <tr className='border-b'>
+                <th className='text-left py-2 px-3 font-semibold text-muted-foreground'>Check</th>
+                <th className='text-left py-2 px-3 font-semibold text-muted-foreground'>Against</th>
+                <th className='text-left py-2 px-3 font-semibold text-muted-foreground'>
                   Reported At
                 </th>
-                <th className="text-left py-2 px-3 font-semibold text-muted-foreground">Effect</th>
-                <th className="text-right py-2 px-3 font-semibold text-muted-foreground">Score</th>
+                <th className='text-left py-2 px-3 font-semibold text-muted-foreground'>Effect</th>
+                <th className='text-right py-2 px-3 font-semibold text-muted-foreground'>Score</th>
               </tr>
             </thead>
             <tbody>
               {trace.steps.map((step, idx) => (
-                <tr key={idx} className="border-b border-border/50 hover:bg-muted/30">
-                  <td className="py-2 px-3">{step.check}</td>
-                  <td className="py-2 px-3 text-muted-foreground font-mono text-xs">
+                <tr key={idx} className='border-b border-border/50 hover:bg-muted/30'>
+                  <td className='py-2 px-3'>{step.check}</td>
+                  <td className='py-2 px-3 text-muted-foreground font-mono text-xs'>
                     {step.against || '-'}
                   </td>
-                  <td className="py-2 px-3 text-muted-foreground font-mono text-xs">
+                  <td className='py-2 px-3 text-muted-foreground font-mono text-xs'>
                     {formatReportedAt(step.reported_at)}
                   </td>
                   <td className={cn('py-2 px-3', getEffectColor(step.effect))}>{step.effect}</td>
-                  <td className="py-2 px-3 text-right font-mono">{step.score_after}</td>
+                  <td className='py-2 px-3 text-right font-mono'>{step.score_after}</td>
                 </tr>
               ))}
             </tbody>
             <tfoot>
-              <tr className="bg-muted/50 font-semibold">
-                <td className="py-2 px-3">
+              <tr className='bg-muted/50 font-semibold'>
+                <td className='py-2 px-3'>
                   Result:{' '}
                   <span
                     className={cn(
                       trace.result.action === 'trade' || trace.result.action === 'qualified'
                         ? 'text-green-600 dark:text-green-400'
-                        : 'text-red-600 dark:text-red-400'
+                        : 'text-red-600 dark:text-red-400',
                     )}
                   >
                     {/* Display consistent terminology regardless of old/new format */}
-                    {trace.result.action === 'trade' ? 'QUALIFIED' :
-                     trace.result.action === 'skip' ? 'DISQUALIFIED' :
-                     trace.result.action.toUpperCase()}
+                    {trace.result.action === 'trade'
+                      ? 'QUALIFIED'
+                      : trace.result.action === 'skip'
+                      ? 'DISQUALIFIED'
+                      : trace.result.action.toUpperCase()}
                   </span>
                 </td>
-                <td className="py-2 px-3"></td>
-                <td className="py-2 px-3"></td>
+                <td className='py-2 px-3'></td>
+                <td className='py-2 px-3'></td>
                 <td
                   className={cn(
                     'py-2 px-3',
                     totalChange > 0
                       ? 'text-green-600 dark:text-green-400'
                       : totalChange < 0
-                        ? 'text-red-600 dark:text-red-400'
-                        : ''
+                      ? 'text-red-600 dark:text-red-400'
+                      : '',
                   )}
                 >
                   {trace.result.change}
                 </td>
-                <td className="py-2 px-3 text-right font-mono">{trace.result.final_confidence}</td>
+                <td className='py-2 px-3 text-right font-mono'>{trace.result.final_confidence}</td>
               </tr>
             </tfoot>
           </table>

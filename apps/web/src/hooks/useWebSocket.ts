@@ -1,15 +1,15 @@
-import { useEffect } from 'react'
-import { toast } from 'sonner'
-import { wsService } from '@/services/websocket'
+import { api } from '@/api/client'
 import { audioService } from '@/services/audio'
 import { configService, log } from '@/services/config'
 import { schedulerService } from '@/services/scheduler'
-import { api } from '@/api/client'
-import { usePositionsStore } from '@/stores/usePositionsStore'
+import { wsService } from '@/services/websocket'
 import { useAlertsStore } from '@/stores/useAlertsStore'
-import { useSystemStore } from '@/stores/useSystemStore'
 import { useErrorStore } from '@/stores/useErrorStore'
 import { usePendingTradeStore } from '@/stores/usePendingTradeStore'
+import { usePositionsStore } from '@/stores/usePositionsStore'
+import { useSystemStore } from '@/stores/useSystemStore'
+import { useEffect } from 'react'
+import { toast } from 'sonner'
 
 export function useWebSocket() {
   const { updatePosition, fetchAll } = usePositionsStore()
@@ -123,9 +123,20 @@ export function useWebSocket() {
         } else {
           // Lightweight P&L update - MERGE into existing positions
           if (data.open_positions) {
-            data.open_positions.forEach((update: { id: string; current_price?: number; points?: number; pnl_pct?: number; pnl_dollars?: number; price_updated_at?: string }) => {
-              positionsStore.updatePosition(update.id, update)
-            })
+            data.open_positions.forEach(
+              (
+                update: {
+                  id: string
+                  current_price?: number
+                  points?: number
+                  pnl_pct?: number
+                  pnl_dollars?: number
+                  price_updated_at?: string
+                },
+              ) => {
+                positionsStore.updatePosition(update.id, update)
+              },
+            )
           }
         }
 
@@ -146,22 +157,22 @@ export function useWebSocket() {
       // Trade Lifecycle Events - fetch fresh data from REST API (authoritative source)
       TradePendingEvent: (data) => {
         console.log('[App] Trade pending:', data)
-        fetchAll()  // REST authoritative - fetch complete data
+        fetchAll() // REST authoritative - fetch complete data
       },
 
       TradeTriggeredEvent: (data) => {
         console.log('[App] Trade triggered:', data)
-        fetchAll()  // REST authoritative - fetch complete data
+        fetchAll() // REST authoritative - fetch complete data
       },
 
       TradeOpenedEvent: (data) => {
         console.log('[App] Trade opened:', data)
-        fetchAll()  // REST authoritative - fetch complete data
+        fetchAll() // REST authoritative - fetch complete data
       },
 
       TradeClosedEvent: (data) => {
         console.log('[App] Trade closed:', data)
-        fetchAll()  // REST authoritative - fetch complete data
+        fetchAll() // REST authoritative - fetch complete data
       },
 
       TradeSettingsChangedEvent: (data) => {
@@ -194,7 +205,12 @@ export function useWebSocket() {
       },
 
       TradeAlertDisqualifiedEvent: (data) => {
-        console.log('[App] Trade alert disqualified:', data.message, '-', data.disqualification_reason)
+        console.log(
+          '[App] Trade alert disqualified:',
+          data.message,
+          '-',
+          data.disqualification_reason,
+        )
         addAlert({
           id: data.alert_id,
           ticker: data.ticker,

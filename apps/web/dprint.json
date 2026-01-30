@@ -1,0 +1,17 @@
+{
+  "typescript": {
+    "semiColons": "asi",
+    "quoteStyle": "preferSingle",
+    "trailingCommas": "onlyMultiLine",
+    "useTabs": false,
+    "indentWidth": 2,
+    "lineWidth": 100
+  },
+  "json": {},
+  "includes": ["src/**/*.{ts,tsx}", "tests/**/*.{ts,tsx}"],
+  "excludes": ["node_modules", "dist"],
+  "plugins": [
+    "https://plugins.dprint.dev/typescript-0.95.13.wasm",
+    "https://plugins.dprint.dev/json-0.19.4.wasm"
+  ]
+}

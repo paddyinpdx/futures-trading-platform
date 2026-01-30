@@ -49,6 +49,6 @@ export const useAlertsFiltersStore = create<AlertsFiltersStore>()(
     }),
     {
       name: 'keryx-alerts-filters',
-    }
-  )
+    },
+  ),
 )

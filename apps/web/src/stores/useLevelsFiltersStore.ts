@@ -66,6 +66,6 @@ export const useLevelsFiltersStore = create<LevelsFiltersStore>()(
     }),
     {
       name: 'keryx-levels-filters',
-    }
-  )
+    },
+  ),
 )

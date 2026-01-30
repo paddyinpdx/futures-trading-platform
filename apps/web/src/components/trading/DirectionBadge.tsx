@@ -13,7 +13,7 @@ export function DirectionBadge({ direction, className }: DirectionBadgeProps) {
         direction === 'long'
           ? 'bg-success/20 text-success'
           : 'bg-destructive/20 text-destructive',
-        className
+        className,
       )}
     >
       {direction === 'long' ? '🐂 Bull' : '🐻 Bear'}

@@ -113,7 +113,7 @@ class ConfigService {
         const [startH, startM] = item.start.split(':').map(Number)
         const [endH, endM] = item.end.split(':').map(Number)
         const days = (item.days || ['mon', 'tue', 'wed', 'thu', 'fri']).map(
-          (d: string) => DAY_MAP[d.toLowerCase()]
+          (d: string) => DAY_MAP[d.toLowerCase()],
         )
 
         config.quietPeriods.push({
@@ -127,7 +127,7 @@ class ConfigService {
       for (const item of raw.announcements || []) {
         const [hour, minute] = item.time.split(':').map(Number)
         const days = (item.days || ['mon', 'tue', 'wed', 'thu', 'fri']).map(
-          (d: string) => DAY_MAP[d.toLowerCase()]
+          (d: string) => DAY_MAP[d.toLowerCase()],
         )
 
         config.announcements.push({
@@ -153,9 +153,9 @@ class ConfigService {
       this.config = config
 
       log(
-        `Config loaded: ${config.announcements.length} announcements, ` +
-          `${config.holidays.size} holidays, ${config.earlyClose.size} early close days, ` +
-          `${config.quietPeriods.length} quiet periods`
+        `Config loaded: ${config.announcements.length} announcements, `
+          + `${config.holidays.size} holidays, ${config.earlyClose.size} early close days, `
+          + `${config.quietPeriods.length} quiet periods`,
       )
 
       // Log quiet periods
@@ -163,8 +163,12 @@ class ConfigService {
         const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
         const dayStr = period.days.map((d) => days[d]).join(', ')
         log(
-          `  Quiet period: ${String(period.start.hour).padStart(2, '0')}:${String(period.start.minute).padStart(2, '0')} - ` +
-            `${String(period.end.hour).padStart(2, '0')}:${String(period.end.minute).padStart(2, '0')} [${dayStr}]`
+          `  Quiet period: ${String(period.start.hour).padStart(2, '0')}:${
+            String(period.start.minute).padStart(2, '0')
+          } - `
+            + `${String(period.end.hour).padStart(2, '0')}:${
+              String(period.end.minute).padStart(2, '0')
+            } [${dayStr}]`,
         )
       }
 
@@ -239,8 +243,7 @@ class ConfigService {
     if (!this.config?.alertsStartTime) return false
 
     const currentMinutes = now.getHours() * 60 + now.getMinutes()
-    const startMinutes =
-      this.config.alertsStartTime.hour * 60 + this.config.alertsStartTime.minute
+    const startMinutes = this.config.alertsStartTime.hour * 60 + this.config.alertsStartTime.minute
 
     return currentMinutes < startMinutes
   }
@@ -250,17 +253,17 @@ class ConfigService {
 
     // Always allow trade notifications
     if (
-      alertText.toLowerCase().includes('opened') ||
-      alertText.toLowerCase().includes('closed') ||
-      alertText.toLowerCase().includes('trade')
+      alertText.toLowerCase().includes('opened')
+      || alertText.toLowerCase().includes('closed')
+      || alertText.toLowerCase().includes('trade')
     ) {
       return false
     }
 
     // Always allow REV reversals
     if (
-      alertText.toLowerCase().includes('rev') ||
-      alertText.toLowerCase().includes('reversal')
+      alertText.toLowerCase().includes('rev')
+      || alertText.toLowerCase().includes('reversal')
     ) {
       return false
     }

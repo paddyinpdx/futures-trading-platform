@@ -1,4 +1,4 @@
-import { formatPercent, formatCurrency } from '@/lib/utils'
+import { formatCurrency, formatPercent } from '@/lib/utils'
 import { cn } from '@/lib/utils'
 
 interface PnLDisplayProps {
@@ -16,7 +16,7 @@ export function PnLDisplay({ value, type, className }: PnLDisplayProps) {
       className={cn(
         'font-semibold',
         isPositive ? 'text-success' : 'text-destructive',
-        className
+        className,
       )}
     >
       {formatted}

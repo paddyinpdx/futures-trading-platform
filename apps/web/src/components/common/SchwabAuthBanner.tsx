@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
-import { Button } from '@/components/ui/button'
 import { api } from '@/api/client'
+import { Button } from '@/components/ui/button'
+import { useEffect, useState } from 'react'
 
 interface SchwabStatus {
   authenticated: boolean
@@ -41,7 +41,9 @@ export function SchwabAuthBanner() {
 
   const handleReAuth = () => {
     if (!status?.credentials_configured) {
-      alert('Schwab API credentials are not configured.\n\nPlease set the following environment variables:\n- SCHWAB_CLIENT_ID\n- SCHWAB_CLIENT_SECRET\n- SCHWAB_CALLBACK_URL\n\nThen restart the service.')
+      alert(
+        'Schwab API credentials are not configured.\n\nPlease set the following environment variables:\n- SCHWAB_CLIENT_ID\n- SCHWAB_CLIENT_SECRET\n- SCHWAB_CALLBACK_URL\n\nThen restart the service.',
+      )
       return
     }
 
@@ -84,20 +86,21 @@ export function SchwabAuthBanner() {
     : 'Re-Authenticate Now'
 
   return (
-    <div className="bg-red-600 text-white px-6 py-3 flex items-center justify-between shadow-lg border-b-2 border-red-700">
-      <div className="flex items-center gap-3">
-        <span className="text-2xl">⚠️</span>
+    <div className='bg-red-600 text-white px-6 py-3 flex items-center justify-between shadow-lg border-b-2 border-red-700'>
+      <div className='flex items-center gap-3'>
+        <span className='text-2xl'>⚠️</span>
         <div>
-          <div className="font-bold text-lg">{title}</div>
-          <div className="text-sm text-red-100">
-            {status?.message || 'Your Schwab API token is missing or expired. Trading is paused until you re-authenticate.'}
+          <div className='font-bold text-lg'>{title}</div>
+          <div className='text-sm text-red-100'>
+            {status?.message
+              || 'Your Schwab API token is missing or expired. Trading is paused until you re-authenticate.'}
           </div>
         </div>
       </div>
       <Button
         onClick={handleReAuth}
-        className="bg-white text-red-600 hover:bg-red-50 font-semibold whitespace-nowrap"
-        size="lg"
+        className='bg-white text-red-600 hover:bg-red-50 font-semibold whitespace-nowrap'
+        size='lg'
       >
         {buttonText}
       </Button>

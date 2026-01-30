@@ -1,8 +1,14 @@
-import { useState, useRef } from 'react'
-import { Upload, X, FileText, CheckCircle, AlertCircle } from 'lucide-react'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
-import { Button } from '@/components/ui/button'
 import { api } from '@/api/client'
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { AlertCircle, CheckCircle, FileText, Upload, X } from 'lucide-react'
+import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 type DataType = 'trade_alerts' | 'levels' | 'zones' | 'conditions' | 'level_alerts'
@@ -112,113 +118,118 @@ export function UploadModal({ open, onOpenChange, dataType, onSuccess }: UploadM
       dataTransfer.items.add(droppedFile)
       if (fileInputRef.current) {
         fileInputRef.current.files = dataTransfer.files
-        handleFileSelect({ target: { files: dataTransfer.files } } as React.ChangeEvent<HTMLInputElement>)
+        handleFileSelect(
+          { target: { files: dataTransfer.files } } as React.ChangeEvent<HTMLInputElement>,
+        )
       }
     }
   }
 
   return (
     <Dialog open={open} onOpenChange={handleClose}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className='max-w-2xl'>
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Upload className="w-5 h-5" />
+          <DialogTitle className='flex items-center gap-2'>
+            <Upload className='w-5 h-5' />
             Upload {dataTypeLabels[dataType]}
           </DialogTitle>
         </DialogHeader>
 
-        <div className="space-y-4">
+        <div className='space-y-4'>
           {/* File Drop Zone */}
           {!result && (
             <div
-              className="border-2 border-dashed rounded-lg p-8 text-center cursor-pointer hover:border-primary/50 transition-colors"
+              className='border-2 border-dashed rounded-lg p-8 text-center cursor-pointer hover:border-primary/50 transition-colors'
               onClick={() => fileInputRef.current?.click()}
               onDragOver={(e) => e.preventDefault()}
               onDrop={handleDrop}
             >
               <input
                 ref={fileInputRef}
-                type="file"
-                accept=".csv"
-                className="hidden"
+                type='file'
+                accept='.csv'
+                className='hidden'
                 onChange={handleFileSelect}
               />
-              {file ? (
-                <div className="flex items-center justify-center gap-2 text-muted-foreground">
-                  <FileText className="w-5 h-5" />
-                  <span>{file.name}</span>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      reset()
-                    }}
-                    className="ml-2 text-red-500 hover:text-red-700"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              ) : (
-                <div className="text-muted-foreground">
-                  <Upload className="w-8 h-8 mx-auto mb-2 opacity-50" />
-                  <p>Drop a CSV file here or click to browse</p>
-                  <p className="text-xs mt-1">TradingView Pine Logs format</p>
-                </div>
-              )}
+              {file
+                ? (
+                  <div className='flex items-center justify-center gap-2 text-muted-foreground'>
+                    <FileText className='w-5 h-5' />
+                    <span>{file.name}</span>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        reset()
+                      }}
+                      className='ml-2 text-red-500 hover:text-red-700'
+                    >
+                      <X className='w-4 h-4' />
+                    </button>
+                  </div>
+                )
+                : (
+                  <div className='text-muted-foreground'>
+                    <Upload className='w-8 h-8 mx-auto mb-2 opacity-50' />
+                    <p>Drop a CSV file here or click to browse</p>
+                    <p className='text-xs mt-1'>TradingView Pine Logs format</p>
+                  </div>
+                )}
             </div>
           )}
 
           {/* Loading */}
           {loading && (
-            <div className="text-center py-4 text-muted-foreground">
+            <div className='text-center py-4 text-muted-foreground'>
               Processing...
             </div>
           )}
 
           {/* Error */}
           {error && (
-            <div className="bg-red-500/10 border border-red-500/30 rounded-lg p-4 text-red-500 flex items-start gap-2">
-              <AlertCircle className="w-5 h-5 mt-0.5 flex-shrink-0" />
+            <div className='bg-red-500/10 border border-red-500/30 rounded-lg p-4 text-red-500 flex items-start gap-2'>
+              <AlertCircle className='w-5 h-5 mt-0.5 flex-shrink-0' />
               <span>{error}</span>
             </div>
           )}
 
           {/* Preview */}
           {preview && !result && (
-            <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-4 text-sm">
+            <div className='space-y-4'>
+              <div className='grid grid-cols-2 gap-4 text-sm'>
                 <div>
-                  <span className="text-muted-foreground">Total rows:</span>
-                  <span className="ml-2 font-medium">{preview.total_rows}</span>
+                  <span className='text-muted-foreground'>Total rows:</span>
+                  <span className='ml-2 font-medium'>{preview.total_rows}</span>
                 </div>
                 <div>
-                  <span className="text-muted-foreground">Date range:</span>
-                  <span className="ml-2 font-medium">
+                  <span className='text-muted-foreground'>Date range:</span>
+                  <span className='ml-2 font-medium'>
                     {preview.date_range.start} to {preview.date_range.end}
                   </span>
                 </div>
               </div>
 
               {/* Sample rows table */}
-              <div className="border rounded-lg overflow-hidden">
-                <div className="bg-muted px-3 py-2 text-xs font-medium text-muted-foreground">
+              <div className='border rounded-lg overflow-hidden'>
+                <div className='bg-muted px-3 py-2 text-xs font-medium text-muted-foreground'>
                   Preview (first {Math.min(10, preview.sample_rows.length)} rows)
                 </div>
-                <div className="max-h-48 overflow-auto">
-                  <table className="w-full text-xs">
-                    <thead className="bg-muted/50 sticky top-0">
+                <div className='max-h-48 overflow-auto'>
+                  <table className='w-full text-xs'>
+                    <thead className='bg-muted/50 sticky top-0'>
                       <tr>
-                        {preview.sample_rows[0] && Object.keys(preview.sample_rows[0]).map((key) => (
-                          <th key={key} className="px-2 py-1 text-left font-medium">
-                            {key}
-                          </th>
-                        ))}
+                        {preview.sample_rows[0]
+                          && Object.keys(preview.sample_rows[0]).map((key) => (
+                            <th key={key} className='px-2 py-1 text-left font-medium'>
+                              {key}
+                            </th>
+                          ))}
                       </tr>
                     </thead>
                     <tbody>
                       {preview.sample_rows.map((row, i) => (
-                        <tr key={i} className="border-t">
+                        <tr key={i} className='border-t'>
                           {Object.values(row).map((val, j) => (
-                            <td key={j} className="px-2 py-1 truncate max-w-[150px]">
+                            <td key={j} className='px-2 py-1 truncate max-w-[150px]'>
                               {val}
                             </td>
                           ))}
@@ -233,30 +244,30 @@ export function UploadModal({ open, onOpenChange, dataType, onSuccess }: UploadM
 
           {/* Result */}
           {result && (
-            <div className="bg-green-500/10 border border-green-500/30 rounded-lg p-4 space-y-2">
-              <div className="flex items-center gap-2 text-green-600 font-medium">
-                <CheckCircle className="w-5 h-5" />
+            <div className='bg-green-500/10 border border-green-500/30 rounded-lg p-4 space-y-2'>
+              <div className='flex items-center gap-2 text-green-600 font-medium'>
+                <CheckCircle className='w-5 h-5' />
                 Upload Complete
               </div>
-              <div className="grid grid-cols-2 gap-2 text-sm">
+              <div className='grid grid-cols-2 gap-2 text-sm'>
                 <div>
-                  <span className="text-muted-foreground">Inserted:</span>
-                  <span className="ml-2 font-medium text-green-600">{result.inserted}</span>
+                  <span className='text-muted-foreground'>Inserted:</span>
+                  <span className='ml-2 font-medium text-green-600'>{result.inserted}</span>
                 </div>
                 <div>
-                  <span className="text-muted-foreground">Duplicates skipped:</span>
-                  <span className="ml-2 font-medium">{result.skipped_duplicates}</span>
+                  <span className='text-muted-foreground'>Duplicates skipped:</span>
+                  <span className='ml-2 font-medium'>{result.skipped_duplicates}</span>
                 </div>
                 {result.skipped_zero_price > 0 && (
                   <div>
-                    <span className="text-muted-foreground">Zero-price skipped:</span>
-                    <span className="ml-2 font-medium">{result.skipped_zero_price}</span>
+                    <span className='text-muted-foreground'>Zero-price skipped:</span>
+                    <span className='ml-2 font-medium'>{result.skipped_zero_price}</span>
                   </div>
                 )}
                 {result.errors > 0 && (
                   <div>
-                    <span className="text-muted-foreground">Parse errors:</span>
-                    <span className="ml-2 font-medium text-red-500">{result.errors}</span>
+                    <span className='text-muted-foreground'>Parse errors:</span>
+                    <span className='ml-2 font-medium text-red-500'>{result.errors}</span>
                   </div>
                 )}
               </div>
@@ -265,11 +276,9 @@ export function UploadModal({ open, onOpenChange, dataType, onSuccess }: UploadM
         </div>
 
         <DialogFooter>
-          {result ? (
-            <Button onClick={handleClose}>Done</Button>
-          ) : (
+          {result ? <Button onClick={handleClose}>Done</Button> : (
             <>
-              <Button variant="outline" onClick={handleClose}>
+              <Button variant='outline' onClick={handleClose}>
                 Cancel
               </Button>
               <Button

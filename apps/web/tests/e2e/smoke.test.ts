@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 
 /**
  * Smoke tests - verify critical paths work
@@ -65,7 +65,9 @@ test.describe('Alerts View', () => {
     await page.waitForLoadState('networkidle')
 
     // Try to navigate to alerts view
-    const alertsLink = page.locator('a[href*="alert"], a:has-text("Alerts"), button:has-text("Alerts")').first()
+    const alertsLink = page.locator(
+      'a[href*="alert"], a:has-text("Alerts"), button:has-text("Alerts")',
+    ).first()
 
     if (await alertsLink.isVisible()) {
       await alertsLink.click()

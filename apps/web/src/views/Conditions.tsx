@@ -1,15 +1,24 @@
-import { useEffect, useState } from 'react'
-import { Card, CardContent } from '@/components/ui/card'
-import { Button } from '@/components/ui/button'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
-import { useSystemStore } from '@/stores/useSystemStore'
 import { api } from '@/api/client'
 import type { Condition } from '@/api/types'
-import { cn, formatDateForTitle } from '@/lib/utils'
-import { X, Info, Star, Upload } from 'lucide-react'
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as ChartTooltip, Legend, ResponsiveContainer } from 'recharts'
 import { UploadModal } from '@/components/common/UploadModal'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent } from '@/components/ui/card'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import { cn, formatDateForTitle } from '@/lib/utils'
+import { useSystemStore } from '@/stores/useSystemStore'
+import { Info, Star, Upload, X } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import {
+  CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip as ChartTooltip,
+  XAxis,
+  YAxis,
+} from 'recharts'
 
 interface ConditionsCriteria {
   volatility: { min_percentile: number; excellent_threshold: number }
@@ -30,7 +39,7 @@ export function Conditions() {
     opinion: true,
     overextension: true,
     deviation: true,
-    timeMultiplier: true
+    timeMultiplier: true,
   })
 
   // Fetch criteria once on mount
@@ -68,9 +77,9 @@ export function Conditions() {
     const itemDate = new Date(timestamp)
     const selectedDate = new Date(globalDate + 'T12:00:00') // Add time to avoid timezone issues
     return (
-      itemDate.getDate() === selectedDate.getDate() &&
-      itemDate.getMonth() === selectedDate.getMonth() &&
-      itemDate.getFullYear() === selectedDate.getFullYear()
+      itemDate.getDate() === selectedDate.getDate()
+      && itemDate.getMonth() === selectedDate.getMonth()
+      && itemDate.getFullYear() === selectedDate.getFullYear()
     )
   }
 
@@ -134,8 +143,12 @@ export function Conditions() {
 
   const getSessionTooltip = (progress: number | null): string => {
     if (progress === null) return 'Outside regular trading hours (9:30 AM - 4:00 PM ET)'
-    if (progress < 15) return `${progress}% through session. Opening period: Initial balance forming, often choppy with higher volatility. Time multiplier: 1.2x boost.`
-    if (progress < 70) return `${progress}% through session. Mid-day period: Lunch doldrums, typically lower volume and activity. Time multiplier: 0.6x penalty during 12:00-1:30 PM ET.`
+    if (progress < 15) {
+      return `${progress}% through session. Opening period: Initial balance forming, often choppy with higher volatility. Time multiplier: 1.2x boost.`
+    }
+    if (progress < 70) {
+      return `${progress}% through session. Mid-day period: Lunch doldrums, typically lower volume and activity. Time multiplier: 0.6x penalty during 12:00-1:30 PM ET.`
+    }
     return `${progress}% through session. Power hour approaching/active: Increased activity, institutional flows, theta decay acceleration for 0DTE. Time multiplier: 1.3x boost after 3:00 PM ET.`
   }
 
@@ -158,8 +171,8 @@ export function Conditions() {
     if (!structure || !momentum) return false
     // TrendingUp + BullDecel = uptrend fading (reversal setup)
     // TrendingDn + BearDecel = downtrend fading (reversal setup)
-    return (structure === 'TrendingUp' && momentum === 'BullDecel') ||
-           (structure === 'TrendingDn' && momentum === 'BearDecel')
+    return (structure === 'TrendingUp' && momentum === 'BullDecel')
+      || (structure === 'TrendingDn' && momentum === 'BearDecel')
   }
 
   const getPriceStructureTooltip = (structure: string, momentum: string | null): string => {
@@ -185,7 +198,9 @@ export function Conditions() {
 
   // Custom dot renderer for chart lines - shows star when condition is "good for trading"
   const renderCustomDot = (checkFn: (value: number) => boolean, color: string) => {
-    return (props: { cx: number; cy: number; value: number; payload?: Record<string, unknown> }) => {
+    return (
+      props: { cx: number; cy: number; value: number; payload?: Record<string, unknown> },
+    ) => {
       const { cx, cy } = props
       const value = props.value
       const isGood = checkFn(value)
@@ -209,8 +224,8 @@ export function Conditions() {
         return (
           <polygon
             points={points.join(' ')}
-            fill="#FBBF24"
-            stroke="#F59E0B"
+            fill='#FBBF24'
+            stroke='#F59E0B'
             strokeWidth={1}
           />
         )
@@ -224,7 +239,7 @@ export function Conditions() {
   const handleLegendClick = (dataKey: string) => {
     setVisibleLines(prev => ({
       ...prev,
-      [dataKey]: !prev[dataKey as keyof typeof prev]
+      [dataKey]: !prev[dataKey as keyof typeof prev],
     }))
   }
 
@@ -236,11 +251,10 @@ export function Conditions() {
     // Filter by search text
     if (searchText) {
       const searchLower = searchText.toLowerCase()
-      const matchesSearch =
-        condition.ticker?.toLowerCase().includes(searchLower) ||
-        condition.momentum_state?.toLowerCase().includes(searchLower) ||
-        condition.price_structure?.toLowerCase().includes(searchLower) ||
-        condition.source?.toLowerCase().includes(searchLower)
+      const matchesSearch = condition.ticker?.toLowerCase().includes(searchLower)
+        || condition.momentum_state?.toLowerCase().includes(searchLower)
+        || condition.price_structure?.toLowerCase().includes(searchLower)
+        || condition.source?.toLowerCase().includes(searchLower)
       return matchesSearch
     }
 
@@ -253,7 +267,7 @@ export function Conditions() {
       hour: 'numeric',
       minute: '2-digit',
       month: 'short',
-      day: 'numeric'
+      day: 'numeric',
     }),
     fullTimestamp: condition.timestamp,
     opinion: condition.opinion_score,
@@ -263,29 +277,31 @@ export function Conditions() {
     timeMultiplier: condition.time_multiplier || 1.0,
     ticker: condition.ticker,
     momentum: condition.momentum_state,
-    structure: condition.price_structure
+    structure: condition.price_structure,
   })).reverse() // Reverse so oldest is first (left to right on chart)
 
   return (
-    <div className="space-y-4">
+    <div className='space-y-4'>
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className='flex items-center justify-between'>
         <div>
-          <h2 className="text-2xl font-bold">Conditions for {formatDateForTitle(globalDate)}</h2>
-          <p className="text-sm text-muted-foreground mt-1">Market conditions from the 5m MES1 chart</p>
+          <h2 className='text-2xl font-bold'>Conditions for {formatDateForTitle(globalDate)}</h2>
+          <p className='text-sm text-muted-foreground mt-1'>
+            Market conditions from the 5m MES1 chart
+          </p>
         </div>
         <Button
-          variant="outline"
-          size="sm"
+          variant='outline'
+          size='sm'
           onClick={() => setShowUpload(true)}
-          title="Upload CSV"
+          title='Upload CSV'
         >
-          <Upload className="w-4 h-4" />
+          <Upload className='w-4 h-4' />
         </Button>
       </div>
 
       {/* View Tabs */}
-      <div className="flex items-center justify-end">
+      <div className='flex items-center justify-end'>
         <Tabs>
           <TabsList>
             <TabsTrigger
@@ -306,334 +322,370 @@ export function Conditions() {
 
       {/* Filters - only show in Data view */}
       {activeView === 'data' && (
-        <div className="flex items-center gap-4 flex-wrap">
+        <div className='flex items-center gap-4 flex-wrap'>
           {/* Text Filter */}
-          <div className="relative w-64">
+          <div className='relative w-64'>
             <input
-              type="text"
-              placeholder="Filter by text..."
+              type='text'
+              placeholder='Filter by text...'
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
-              className="px-3 py-2 pr-8 bg-card border border-border rounded-md text-sm w-full"
+              className='px-3 py-2 pr-8 bg-card border border-border rounded-md text-sm w-full'
             />
             {searchText && (
               <button
                 onClick={() => setSearchText('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 hover:bg-muted rounded transition-colors"
-                aria-label="Clear search"
+                className='absolute right-2 top-1/2 -translate-y-1/2 p-1 hover:bg-muted rounded transition-colors'
+                aria-label='Clear search'
               >
-                <X className="w-4 h-4 text-muted-foreground hover:text-foreground" />
+                <X className='w-4 h-4 text-muted-foreground hover:text-foreground' />
               </button>
             )}
           </div>
         </div>
       )}
 
-      {loading && conditions.length === 0 ? (
-        <Card>
-          <CardContent className="flex items-center justify-center h-32">
-            <p className="text-muted-foreground">Loading conditions...</p>
-          </CardContent>
-        </Card>
-      ) : filteredConditions.length === 0 ? (
-        <Card>
-          <CardContent className="flex flex-col items-center justify-center h-40 gap-2">
-            <p className="text-lg text-muted-foreground text-center">
-              No conditions match your filters
-            </p>
-          </CardContent>
-        </Card>
-      ) : activeView === 'chart' ? (
-        <Card>
-          <CardContent className="pt-6">
-            <ResponsiveContainer width="100%" height={500}>
-              <LineChart data={chartData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#374151" />
-                <XAxis
-                  dataKey="timestamp"
-                  stroke="#9CA3AF"
-                  style={{ fontSize: '12px' }}
-                />
-                <YAxis stroke="#9CA3AF" style={{ fontSize: '12px' }} />
-                <ChartTooltip
-                  contentStyle={{
-                    backgroundColor: '#1F2937',
-                    border: '1px solid #374151',
-                    borderRadius: '6px',
-                    color: '#F3F4F6'
-                  }}
-                  labelStyle={{ color: '#9CA3AF', marginBottom: '8px' }}
-                />
-                <Legend
-                  wrapperStyle={{ paddingTop: '20px' }}
-                  onClick={(e) => {
-                    if (e.dataKey) {
-                      handleLegendClick(e.dataKey)
-                    }
-                  }}
-                  formatter={(value, entry: { dataKey?: string }) => {
-                    const dataKey = entry.dataKey
-                    const isVisible = visibleLines[dataKey as keyof typeof visibleLines]
-                    return (
-                      <span style={{
-                        opacity: isVisible ? 1 : 0.3,
-                        cursor: 'pointer'
-                      }}>
-                        {value}
-                      </span>
-                    )
-                  }}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="opinion"
-                  stroke="#10B981"
-                  strokeWidth={2}
-                  dot={{ r: 3 }}
-                  name="Opinion Score"
-                  hide={!visibleLines.opinion}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="overextension"
-                  stroke="#A855F7"
-                  strokeWidth={2}
-                  dot={renderCustomDot((val) => criteria ? val >= criteria.overextension.high_threshold : false, '#A855F7')}
-                  name="Overextension"
-                  hide={!visibleLines.overextension}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="deviation"
-                  stroke="#06B6D4"
-                  strokeWidth={2}
-                  dot={renderCustomDot((val) => criteria ? val >= criteria.price_deviation.significant_threshold : false, '#06B6D4')}
-                  name="Price Deviation"
-                  hide={!visibleLines.deviation}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="timeMultiplier"
-                  stroke="#FBBF24"
-                  strokeWidth={2}
-                  dot={{ r: 3 }}
-                  name="Time Multiplier"
-                  hide={!visibleLines.timeMultiplier}
-                />
-              </LineChart>
-            </ResponsiveContainer>
-
-            {/* Volatility Chart - Separate due to different scale (0-100) */}
-            <div className="mt-6">
-              <h3 className="text-lg font-semibold mb-3">Volatility Percentile</h3>
-              <ResponsiveContainer width="100%" height={300}>
+      {loading && conditions.length === 0
+        ? (
+          <Card>
+            <CardContent className='flex items-center justify-center h-32'>
+              <p className='text-muted-foreground'>Loading conditions...</p>
+            </CardContent>
+          </Card>
+        )
+        : filteredConditions.length === 0
+        ? (
+          <Card>
+            <CardContent className='flex flex-col items-center justify-center h-40 gap-2'>
+              <p className='text-lg text-muted-foreground text-center'>
+                No conditions match your filters
+              </p>
+            </CardContent>
+          </Card>
+        )
+        : activeView === 'chart'
+        ? (
+          <Card>
+            <CardContent className='pt-6'>
+              <ResponsiveContainer width='100%' height={500}>
                 <LineChart data={chartData}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#374151" />
+                  <CartesianGrid strokeDasharray='3 3' stroke='#374151' />
                   <XAxis
-                    dataKey="timestamp"
-                    stroke="#9CA3AF"
+                    dataKey='timestamp'
+                    stroke='#9CA3AF'
                     style={{ fontSize: '12px' }}
                   />
-                  <YAxis stroke="#9CA3AF" style={{ fontSize: '12px' }} domain={[0, 100]} />
+                  <YAxis stroke='#9CA3AF' style={{ fontSize: '12px' }} />
                   <ChartTooltip
                     contentStyle={{
                       backgroundColor: '#1F2937',
                       border: '1px solid #374151',
                       borderRadius: '6px',
-                      color: '#F3F4F6'
+                      color: '#F3F4F6',
                     }}
                     labelStyle={{ color: '#9CA3AF', marginBottom: '8px' }}
                   />
+                  <Legend
+                    wrapperStyle={{ paddingTop: '20px' }}
+                    onClick={(e) => {
+                      if (e.dataKey) {
+                        handleLegendClick(e.dataKey)
+                      }
+                    }}
+                    formatter={(value, entry: { dataKey?: string }) => {
+                      const dataKey = entry.dataKey
+                      const isVisible = visibleLines[dataKey as keyof typeof visibleLines]
+                      return (
+                        <span
+                          style={{
+                            opacity: isVisible ? 1 : 0.3,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {value}
+                        </span>
+                      )
+                    }}
+                  />
                   <Line
-                    type="monotone"
-                    dataKey="volatility"
-                    stroke="#F97316"
+                    type='monotone'
+                    dataKey='opinion'
+                    stroke='#10B981'
                     strokeWidth={2}
-                    dot={renderCustomDot((val) => criteria ? val >= criteria.volatility.excellent_threshold : false, '#F97316')}
-                    name="Volatility %"
+                    dot={{ r: 3 }}
+                    name='Opinion Score'
+                    hide={!visibleLines.opinion}
+                  />
+                  <Line
+                    type='monotone'
+                    dataKey='overextension'
+                    stroke='#A855F7'
+                    strokeWidth={2}
+                    dot={renderCustomDot(
+                      (val) => criteria ? val >= criteria.overextension.high_threshold : false,
+                      '#A855F7',
+                    )}
+                    name='Overextension'
+                    hide={!visibleLines.overextension}
+                  />
+                  <Line
+                    type='monotone'
+                    dataKey='deviation'
+                    stroke='#06B6D4'
+                    strokeWidth={2}
+                    dot={renderCustomDot(
+                      (val) =>
+                        criteria ? val >= criteria.price_deviation.significant_threshold : false,
+                      '#06B6D4',
+                    )}
+                    name='Price Deviation'
+                    hide={!visibleLines.deviation}
+                  />
+                  <Line
+                    type='monotone'
+                    dataKey='timeMultiplier'
+                    stroke='#FBBF24'
+                    strokeWidth={2}
+                    dot={{ r: 3 }}
+                    name='Time Multiplier'
+                    hide={!visibleLines.timeMultiplier}
                   />
                 </LineChart>
               </ResponsiveContainer>
-            </div>
-          </CardContent>
-        </Card>
-      ) : (
-        <div className="space-y-2">
-          {filteredConditions.map((condition) => {
-            const { dateStr, timeStr } = formatTimestamp(condition.timestamp)
 
-            return (
-              <div
-                key={`${condition.id}-${condition.timestamp}`}
-                className={cn(
-                  "flex items-center gap-3 px-3 py-2.5 bg-card border-l-4 border-y border-r rounded-md text-sm hover:bg-accent transition-all",
-                  "border-l-indigo-500 bg-indigo-500/5"
-                )}
-              >
-                {/* DateTime */}
-                <span className="text-xs text-muted-foreground font-mono whitespace-nowrap">
-                  {dateStr} {timeStr}
-                </span>
-
-                {/* Ticker Badge */}
-                <span className={cn(
-                  "px-2 py-0.5 rounded-md border text-xs font-bold whitespace-nowrap",
-                  getTickerStyle(condition.ticker)
-                )}>
-                  {condition.ticker}
-                </span>
-
-                {/* Opinion Score */}
-                <span className={cn(
-                  "px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border",
-                  getOpinionColor(condition.opinion_score)
-                )}>
-                  Overall Score: {condition.opinion_score.toFixed(1)}
-                </span>
-
-                {/* Momentum State */}
-                {condition.momentum_state && (
-                  <TooltipProvider>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <span className={cn(
-                          "px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border flex items-center gap-1 cursor-pointer",
-                          getMomentumColor(condition.momentum_state)
-                        )}>
-                          {condition.momentum_state}
-                          <Info className="w-3 h-3" />
-                        </span>
-                      </TooltipTrigger>
-                      <TooltipContent className="bg-blue-600 text-white border-blue-700">
-                        <p className="max-w-xs">{getMomentumTooltip(condition.momentum_state)}</p>
-                      </TooltipContent>
-                    </Tooltip>
-                  </TooltipProvider>
-                )}
-
-                {/* Price Structure - positioned next to momentum */}
-                {condition.price_structure && (
-                  <TooltipProvider>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <span className="px-2.5 py-1 rounded-full bg-blue-500/20 border border-blue-500/30 text-xs font-bold whitespace-nowrap text-blue-300 flex items-center gap-1 cursor-pointer">
-                          {condition.price_structure}
-                          {isReversalSetup(condition.price_structure, condition.momentum_state) && (
-                            <Star className="w-3 h-3 fill-yellow-400 text-yellow-400" />
-                          )}
-                          <Info className="w-3 h-3" />
-                        </span>
-                      </TooltipTrigger>
-                      <TooltipContent className="bg-blue-600 text-white border-blue-700">
-                        <p className="max-w-xs">{getPriceStructureTooltip(condition.price_structure, condition.momentum_state)}</p>
-                      </TooltipContent>
-                    </Tooltip>
-                  </TooltipProvider>
-                )}
-
-                {/* Overextension */}
-                {condition.overextension !== null && (
-                  <TooltipProvider>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <span className="px-2.5 py-1 rounded-full bg-purple-500/20 border border-purple-500/30 text-xs font-mono font-bold whitespace-nowrap text-purple-300 flex items-center gap-1 cursor-pointer">
-                          Overextension: {condition.overextension.toFixed(1)}
-                          {isOverextensionGoodForTrading(condition.overextension) && (
-                            <Star className="w-3 h-3 fill-yellow-400 text-yellow-400" />
-                          )}
-                          <Info className="w-3 h-3" />
-                        </span>
-                      </TooltipTrigger>
-                      <TooltipContent className="bg-blue-600 text-white border-blue-700">
-                        <p className="max-w-xs">
-                          EMA distance in ATR units. Higher values indicate more stretched conditions (rubber band effect).
-                          {criteria && ` ≥${criteria.overextension.high_threshold} is good for reversals.`}
-                        </p>
-                      </TooltipContent>
-                    </Tooltip>
-                  </TooltipProvider>
-                )}
-
-                {/* Volatility Percentile */}
-                {condition.volatility_percentile !== null && (
-                  <TooltipProvider>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <span className="px-2.5 py-1 rounded-full bg-orange-500/20 border border-orange-500/30 text-xs font-mono font-bold whitespace-nowrap text-orange-300 flex items-center gap-1 cursor-pointer">
-                          Volatility: {condition.volatility_percentile}%
-                          {isVolatilityGoodForTrading(condition.volatility_percentile) && (
-                            <Star className="w-3 h-3 fill-yellow-400 text-yellow-400" />
-                          )}
-                          <Info className="w-3 h-3" />
-                        </span>
-                      </TooltipTrigger>
-                      <TooltipContent className="bg-blue-600 text-white border-blue-700">
-                        <p className="max-w-xs">
-                          ATR percentile ranking (0-100%). Higher volatility needed for 0DTE to pay.
-                          {criteria && ` ≥${criteria.volatility.excellent_threshold}% is excellent, <${criteria.volatility.min_percentile}% blocks trades.`}
-                        </p>
-                      </TooltipContent>
-                    </Tooltip>
-                  </TooltipProvider>
-                )}
-
-                {/* Price Deviation */}
-                {condition.price_deviation !== null && (
-                  <TooltipProvider>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <span className="px-2.5 py-1 rounded-full bg-cyan-500/20 border border-cyan-500/30 text-xs font-mono font-bold whitespace-nowrap text-cyan-300 flex items-center gap-1 cursor-pointer">
-                          Price Deviation: {condition.price_deviation.toFixed(1)}
-                          {isPriceDeviationGoodForTrading(condition.price_deviation) && (
-                            <Star className="w-3 h-3 fill-yellow-400 text-yellow-400" />
-                          )}
-                          <Info className="w-3 h-3" />
-                        </span>
-                      </TooltipTrigger>
-                      <TooltipContent className="bg-blue-600 text-white border-blue-700">
-                        <p className="max-w-xs">
-                          Price distance from fast EMA in ATR units. Shows how far price has strayed from mean.
-                          {criteria && ` ≥${criteria.price_deviation.significant_threshold} suggests snap-back potential.`}
-                        </p>
-                      </TooltipContent>
-                    </Tooltip>
-                  </TooltipProvider>
-                )}
-
-                {/* Volume Surge */}
-                {condition.volume_surge && (
-                  <span className="px-2.5 py-1 rounded-full bg-pink-500/20 border border-pink-500/30 text-xs font-bold whitespace-nowrap text-pink-300">
-                    📈 Vol Surge
-                  </span>
-                )}
-
-                {/* Session Progress */}
-                {condition.session_progress !== null && (
-                  <TooltipProvider>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <span className="text-xs text-muted-foreground font-mono ml-auto flex items-center gap-1 cursor-pointer">
-                          {getSessionLabel(condition.session_progress)}
-                          <Info className="w-3 h-3" />
-                        </span>
-                      </TooltipTrigger>
-                      <TooltipContent className="bg-blue-600 text-white border-blue-700">
-                        <p className="max-w-xs">{getSessionTooltip(condition.session_progress)}</p>
-                      </TooltipContent>
-                    </Tooltip>
-                  </TooltipProvider>
-                )}
+              {/* Volatility Chart - Separate due to different scale (0-100) */}
+              <div className='mt-6'>
+                <h3 className='text-lg font-semibold mb-3'>Volatility Percentile</h3>
+                <ResponsiveContainer width='100%' height={300}>
+                  <LineChart data={chartData}>
+                    <CartesianGrid strokeDasharray='3 3' stroke='#374151' />
+                    <XAxis
+                      dataKey='timestamp'
+                      stroke='#9CA3AF'
+                      style={{ fontSize: '12px' }}
+                    />
+                    <YAxis stroke='#9CA3AF' style={{ fontSize: '12px' }} domain={[0, 100]} />
+                    <ChartTooltip
+                      contentStyle={{
+                        backgroundColor: '#1F2937',
+                        border: '1px solid #374151',
+                        borderRadius: '6px',
+                        color: '#F3F4F6',
+                      }}
+                      labelStyle={{ color: '#9CA3AF', marginBottom: '8px' }}
+                    />
+                    <Line
+                      type='monotone'
+                      dataKey='volatility'
+                      stroke='#F97316'
+                      strokeWidth={2}
+                      dot={renderCustomDot(
+                        (val) => criteria ? val >= criteria.volatility.excellent_threshold : false,
+                        '#F97316',
+                      )}
+                      name='Volatility %'
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
               </div>
-            )
-          })}
-        </div>
-      )}
+            </CardContent>
+          </Card>
+        )
+        : (
+          <div className='space-y-2'>
+            {filteredConditions.map((condition) => {
+              const { dateStr, timeStr } = formatTimestamp(condition.timestamp)
+
+              return (
+                <div
+                  key={`${condition.id}-${condition.timestamp}`}
+                  className={cn(
+                    'flex items-center gap-3 px-3 py-2.5 bg-card border-l-4 border-y border-r rounded-md text-sm hover:bg-accent transition-all',
+                    'border-l-indigo-500 bg-indigo-500/5',
+                  )}
+                >
+                  {/* DateTime */}
+                  <span className='text-xs text-muted-foreground font-mono whitespace-nowrap'>
+                    {dateStr} {timeStr}
+                  </span>
+
+                  {/* Ticker Badge */}
+                  <span
+                    className={cn(
+                      'px-2 py-0.5 rounded-md border text-xs font-bold whitespace-nowrap',
+                      getTickerStyle(condition.ticker),
+                    )}
+                  >
+                    {condition.ticker}
+                  </span>
+
+                  {/* Opinion Score */}
+                  <span
+                    className={cn(
+                      'px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border',
+                      getOpinionColor(condition.opinion_score),
+                    )}
+                  >
+                    Overall Score: {condition.opinion_score.toFixed(1)}
+                  </span>
+
+                  {/* Momentum State */}
+                  {condition.momentum_state && (
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span
+                            className={cn(
+                              'px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border flex items-center gap-1 cursor-pointer',
+                              getMomentumColor(condition.momentum_state),
+                            )}
+                          >
+                            {condition.momentum_state}
+                            <Info className='w-3 h-3' />
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent className='bg-blue-600 text-white border-blue-700'>
+                          <p className='max-w-xs'>{getMomentumTooltip(condition.momentum_state)}</p>
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+                  )}
+
+                  {/* Price Structure - positioned next to momentum */}
+                  {condition.price_structure && (
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className='px-2.5 py-1 rounded-full bg-blue-500/20 border border-blue-500/30 text-xs font-bold whitespace-nowrap text-blue-300 flex items-center gap-1 cursor-pointer'>
+                            {condition.price_structure}
+                            {isReversalSetup(condition.price_structure, condition.momentum_state)
+                              && <Star className='w-3 h-3 fill-yellow-400 text-yellow-400' />}
+                            <Info className='w-3 h-3' />
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent className='bg-blue-600 text-white border-blue-700'>
+                          <p className='max-w-xs'>
+                            {getPriceStructureTooltip(
+                              condition.price_structure,
+                              condition.momentum_state,
+                            )}
+                          </p>
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+                  )}
+
+                  {/* Overextension */}
+                  {condition.overextension !== null && (
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className='px-2.5 py-1 rounded-full bg-purple-500/20 border border-purple-500/30 text-xs font-mono font-bold whitespace-nowrap text-purple-300 flex items-center gap-1 cursor-pointer'>
+                            Overextension: {condition.overextension.toFixed(1)}
+                            {isOverextensionGoodForTrading(condition.overextension) && (
+                              <Star className='w-3 h-3 fill-yellow-400 text-yellow-400' />
+                            )}
+                            <Info className='w-3 h-3' />
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent className='bg-blue-600 text-white border-blue-700'>
+                          <p className='max-w-xs'>
+                            EMA distance in ATR units. Higher values indicate more stretched
+                            conditions (rubber band effect).
+                            {criteria
+                              && ` ≥${criteria.overextension.high_threshold} is good for reversals.`}
+                          </p>
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+                  )}
+
+                  {/* Volatility Percentile */}
+                  {condition.volatility_percentile !== null && (
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className='px-2.5 py-1 rounded-full bg-orange-500/20 border border-orange-500/30 text-xs font-mono font-bold whitespace-nowrap text-orange-300 flex items-center gap-1 cursor-pointer'>
+                            Volatility: {condition.volatility_percentile}%
+                            {isVolatilityGoodForTrading(condition.volatility_percentile) && (
+                              <Star className='w-3 h-3 fill-yellow-400 text-yellow-400' />
+                            )}
+                            <Info className='w-3 h-3' />
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent className='bg-blue-600 text-white border-blue-700'>
+                          <p className='max-w-xs'>
+                            ATR percentile ranking (0-100%). Higher volatility needed for 0DTE to
+                            pay.
+                            {criteria
+                              && ` ≥${criteria.volatility.excellent_threshold}% is excellent, <${criteria.volatility.min_percentile}% blocks trades.`}
+                          </p>
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+                  )}
+
+                  {/* Price Deviation */}
+                  {condition.price_deviation !== null && (
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className='px-2.5 py-1 rounded-full bg-cyan-500/20 border border-cyan-500/30 text-xs font-mono font-bold whitespace-nowrap text-cyan-300 flex items-center gap-1 cursor-pointer'>
+                            Price Deviation: {condition.price_deviation.toFixed(1)}
+                            {isPriceDeviationGoodForTrading(condition.price_deviation) && (
+                              <Star className='w-3 h-3 fill-yellow-400 text-yellow-400' />
+                            )}
+                            <Info className='w-3 h-3' />
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent className='bg-blue-600 text-white border-blue-700'>
+                          <p className='max-w-xs'>
+                            Price distance from fast EMA in ATR units. Shows how far price has
+                            strayed from mean.
+                            {criteria
+                              && ` ≥${criteria.price_deviation.significant_threshold} suggests snap-back potential.`}
+                          </p>
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+                  )}
+
+                  {/* Volume Surge */}
+                  {condition.volume_surge && (
+                    <span className='px-2.5 py-1 rounded-full bg-pink-500/20 border border-pink-500/30 text-xs font-bold whitespace-nowrap text-pink-300'>
+                      📈 Vol Surge
+                    </span>
+                  )}
+
+                  {/* Session Progress */}
+                  {condition.session_progress !== null && (
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className='text-xs text-muted-foreground font-mono ml-auto flex items-center gap-1 cursor-pointer'>
+                            {getSessionLabel(condition.session_progress)}
+                            <Info className='w-3 h-3' />
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent className='bg-blue-600 text-white border-blue-700'>
+                          <p className='max-w-xs'>
+                            {getSessionTooltip(condition.session_progress)}
+                          </p>
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
 
       {/* Upload Modal */}
       <UploadModal
         open={showUpload}
         onOpenChange={setShowUpload}
-        dataType="conditions"
+        dataType='conditions'
         onSuccess={(dateRange) => {
           // Set the date picker to the start of the uploaded range
           setGlobalDate(dateRange.start)

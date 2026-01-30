@@ -1,6 +1,6 @@
-import { create } from 'zustand'
-import type { Position, PositionsPnL } from '@/api/types'
 import { api } from '@/api/client'
+import type { Position, PositionsPnL } from '@/api/types'
+import { create } from 'zustand'
 import { useSystemStore } from './useSystemStore'
 
 export interface PendingOrder {
@@ -62,7 +62,8 @@ export const usePositionsStore = create<PositionsStore>((set) => ({
   fetchOpenPositions: async () => {
     set({ loading: true, error: null })
     try {
-      const { positions, current_price, open_price, open_price_timestamp, ticker_prices } = await api.getOpenPositions()
+      const { positions, current_price, open_price, open_price_timestamp, ticker_prices } =
+        await api.getOpenPositions()
       set({ openPositions: positions, loading: false })
       // Update system store with current SPX price and opening price
       if (current_price) {
@@ -70,7 +71,7 @@ export const usePositionsStore = create<PositionsStore>((set) => ({
           'SPX',
           current_price,
           open_price ?? undefined,
-          open_price_timestamp ?? undefined
+          open_price_timestamp ?? undefined,
         )
       }
       // Update ticker prices for all three tickers
@@ -112,18 +113,19 @@ export const usePositionsStore = create<PositionsStore>((set) => ({
   fetchAll: async () => {
     set({ loading: true, error: null })
     try {
-      const [openPositionsData, closedPositionsData, pendingOrdersData, summary] = await Promise.all([
-        api.getOpenPositions(),
-        api.getClosedPositions(),
-        api.getPendingOrders(),
-        api.getPositionsSummary(),
-      ])
+      const [openPositionsData, closedPositionsData, pendingOrdersData, summary] = await Promise
+        .all([
+          api.getOpenPositions(),
+          api.getClosedPositions(),
+          api.getPendingOrders(),
+          api.getPositionsSummary(),
+        ])
       set({
         openPositions: openPositionsData.positions,
         closedPositions: closedPositionsData,
         pendingOrders: pendingOrdersData.pending_trades,
         summary,
-        loading: false
+        loading: false,
       })
       // Update system store with current SPX price and opening price
       if (openPositionsData.current_price) {
@@ -131,7 +133,7 @@ export const usePositionsStore = create<PositionsStore>((set) => ({
           'SPX',
           openPositionsData.current_price,
           openPositionsData.open_price ?? undefined,
-          openPositionsData.open_price_timestamp ?? undefined
+          openPositionsData.open_price_timestamp ?? undefined,
         )
       }
       // Update ticker prices for all three tickers
@@ -145,9 +147,7 @@ export const usePositionsStore = create<PositionsStore>((set) => ({
 
   updatePosition: (id, updates) => {
     set((state) => ({
-      openPositions: state.openPositions.map((p) =>
-        p.id === id ? { ...p, ...updates } : p
-      ),
+      openPositions: state.openPositions.map((p) => p.id === id ? { ...p, ...updates } : p),
     }))
   },
 

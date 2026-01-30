@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { cleanup } from '@testing-library/react'
-import { afterEach, beforeAll, afterAll } from 'vitest'
+import { afterAll, afterEach, beforeAll } from 'vitest'
 import { server } from './mocks/server'
 
 // Test backend URL - matches docker-compose.test.yml

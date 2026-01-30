@@ -1,5 +1,5 @@
-import { configService, log } from './config'
 import { useAnnouncementStore } from '@/stores/useAnnouncementStore'
+import { configService, log } from './config'
 
 class SchedulerService {
   private playedToday = new Set<number>()
@@ -19,9 +19,9 @@ class SchedulerService {
     }
 
     log(
-      `Scheduler: Loaded ${config.announcements.length} announcements, ` +
-        `${config.holidays.size} holidays, ${config.earlyClose.size} early close days, ` +
-        `${config.quietPeriods.length} quiet periods`
+      `Scheduler: Loaded ${config.announcements.length} announcements, `
+        + `${config.holidays.size} holidays, ${config.earlyClose.size} early close days, `
+        + `${config.quietPeriods.length} quiet periods`,
     )
 
     // Log announcement details
@@ -33,7 +33,9 @@ class SchedulerService {
       if (item.skipEarlyClose) flags.push('skip early close')
       if (item.earlyCloseOnly) flags.push('early close only')
       const flagStr = flags.length > 0 ? ` (${flags.join(', ')})` : ''
-      const timeStr = `${String(item.time.hour).padStart(2, '0')}:${String(item.time.minute).padStart(2, '0')}`
+      const timeStr = `${String(item.time.hour).padStart(2, '0')}:${
+        String(item.time.minute).padStart(2, '0')
+      }`
       log(`  • ${timeStr} [${dayStr}]${flagStr} - ${item.message.substring(0, 30)}...`)
     }
 
@@ -71,9 +73,9 @@ class SchedulerService {
       const item = config.announcements[i]
 
       if (
-        currentHour === item.time.hour &&
-        currentMinute === item.time.minute &&
-        !this.playedToday.has(i)
+        currentHour === item.time.hour
+        && currentMinute === item.time.minute
+        && !this.playedToday.has(i)
       ) {
         if (configService.shouldAnnounce(item, now)) {
           log('🔔 Triggering scheduled announcement...')

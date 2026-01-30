@@ -1,15 +1,15 @@
-import { useEffect, useState, useCallback, useRef } from 'react'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Button } from '@/components/ui/button'
-import { ConfirmDialog } from '@/components/ui/confirm-dialog'
-import { PositionCard } from '@/components/trading/PositionCard'
-import { PendingOrderCard } from '@/components/trading/PendingOrderCard'
-import { PnLDisplay } from '@/components/trading/PnLDisplay'
-import { usePositionsStore, type PendingOrder } from '@/stores/usePositionsStore'
-import { useSystemStore } from '@/stores/useSystemStore'
-import { formatExitReason, getExitReasonColor } from '@/utils/exitReasons'
 import { api } from '@/api/client'
 import type { Position } from '@/api/types'
+import { PendingOrderCard } from '@/components/trading/PendingOrderCard'
+import { PnLDisplay } from '@/components/trading/PnLDisplay'
+import { PositionCard } from '@/components/trading/PositionCard'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { type PendingOrder, usePositionsStore } from '@/stores/usePositionsStore'
+import { useSystemStore } from '@/stores/useSystemStore'
+import { formatExitReason, getExitReasonColor } from '@/utils/exitReasons'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 // Shared stats interface - same data for today and historical
 interface TradeStats {
@@ -27,7 +27,8 @@ interface DashboardProps {
 }
 
 export function Dashboard({ onEditPendingOrder }: DashboardProps) {
-  const { openPositions, closedPositions, pendingOrders, summary, loading, fetchAll } = usePositionsStore()
+  const { openPositions, closedPositions, pendingOrders, summary, loading, fetchAll } =
+    usePositionsStore()
   const { globalDate, isGlobalDateToday } = useSystemStore()
   const [showCloseAllConfirm, setShowCloseAllConfirm] = useState(false)
   const [closingAll, setClosingAll] = useState(false)
@@ -140,8 +141,8 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <p className="text-muted-foreground">Loading positions...</p>
+      <div className='flex items-center justify-center h-64'>
+        <p className='text-muted-foreground'>Loading positions...</p>
       </div>
     )
   }
@@ -153,46 +154,48 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   const displayedClosedPositions = isToday ? closedPositions : historicalPositions
 
   return (
-    <div className="space-y-6">
+    <div className='space-y-6'>
       {/* Stats Row - Consistent format for today and historical */}
-      <div className="grid gap-4 md:grid-cols-5">
+      <div className='grid gap-4 md:grid-cols-5'>
         <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Total Trades</CardTitle>
+          <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
+            <CardTitle className='text-sm font-medium'>Total Trades</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">
+            <div className='text-2xl font-bold'>
               {stats?.total_trades ?? 0}
             </div>
           </CardContent>
         </Card>
 
         <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Win / Loss</CardTitle>
+          <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
+            <CardTitle className='text-sm font-medium'>Win / Loss</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">
+            <div className='text-2xl font-bold'>
               {stats ? `${stats.wins}W / ${stats.losses}L / ${breakevens}BE` : '0W / 0L / 0BE'}
             </div>
           </CardContent>
         </Card>
 
         <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Total Points</CardTitle>
+          <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
+            <CardTitle className='text-sm font-medium'>Total Points</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">
+            <div className='text-2xl font-bold'>
               {/* Use positions store summary for today (real-time via WebSocket), stats for historical */}
               {isToday && summary?.total_points !== undefined && (
                 <span className={summary.total_points >= 0 ? 'text-green-500' : 'text-red-500'}>
-                  {summary.total_points >= 0 ? '+' : ''}{summary.total_points.toFixed(2)}
+                  {summary.total_points >= 0 ? '+' : ''}
+                  {summary.total_points.toFixed(2)}
                 </span>
               )}
               {!isToday && stats && (
                 <span className={stats.total_points >= 0 ? 'text-green-500' : 'text-red-500'}>
-                  {stats.total_points >= 0 ? '+' : ''}{stats.total_points.toFixed(2)}
+                  {stats.total_points >= 0 ? '+' : ''}
+                  {stats.total_points.toFixed(2)}
                 </span>
               )}
             </div>
@@ -200,24 +203,26 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         </Card>
 
         <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Total P&L</CardTitle>
+          <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
+            <CardTitle className='text-sm font-medium'>Total P&L</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">
+            <div className='text-2xl font-bold'>
               {/* Use positions store summary for today (real-time via WebSocket), stats for historical */}
-              {isToday && summary && <PnLDisplay value={summary.total_pnl_dollars} type="currency" />}
-              {!isToday && stats && <PnLDisplay value={stats.total_pnl_dollars} type="currency" />}
+              {isToday && summary && (
+                <PnLDisplay value={summary.total_pnl_dollars} type='currency' />
+              )}
+              {!isToday && stats && <PnLDisplay value={stats.total_pnl_dollars} type='currency' />}
             </div>
           </CardContent>
         </Card>
 
         <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Win Rate</CardTitle>
+          <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
+            <CardTitle className='text-sm font-medium'>Win Rate</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">
+            <div className='text-2xl font-bold'>
               {stats ? `${stats.win_rate.toFixed(0)}%` : '0%'}
             </div>
           </CardContent>
@@ -227,9 +232,9 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
       {/* Exit Breakdown - show when there are closed positions */}
       {stats?.exit_breakdown && Object.keys(stats.exit_breakdown).length > 0 && (
         <Card>
-          <CardContent className="py-4">
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-              <span className="font-semibold">Exit Breakdown</span>
+          <CardContent className='py-4'>
+            <div className='flex flex-wrap items-center gap-x-6 gap-y-2'>
+              <span className='font-semibold'>Exit Breakdown</span>
               {Object.entries(stats.exit_breakdown)
                 .sort(([, a], [, b]) => b - a)
                 .map(([reason, count]) => (
@@ -245,36 +250,38 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
       {/* Pending Orders Grid - only show for today */}
       {isToday && (
         <div>
-          <h2 className="text-2xl font-bold mb-4">Pending Orders</h2>
-          {pendingOrders.length === 0 ? (
-            <Card>
-              <CardContent className="flex items-center justify-center h-32">
-                <p className="text-muted-foreground">No pending orders</p>
-              </CardContent>
-            </Card>
-          ) : (
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-              {pendingOrders.map((order) => (
-                <PendingOrderCard
-                  key={order.id}
-                  order={order}
-                  onCancel={fetchAll}
-                  onEdit={onEditPendingOrder}
-                />
-              ))}
-            </div>
-          )}
+          <h2 className='text-2xl font-bold mb-4'>Pending Orders</h2>
+          {pendingOrders.length === 0
+            ? (
+              <Card>
+                <CardContent className='flex items-center justify-center h-32'>
+                  <p className='text-muted-foreground'>No pending orders</p>
+                </CardContent>
+              </Card>
+            )
+            : (
+              <div className='grid gap-4 md:grid-cols-2 lg:grid-cols-3'>
+                {pendingOrders.map((order) => (
+                  <PendingOrderCard
+                    key={order.id}
+                    order={order}
+                    onCancel={fetchAll}
+                    onEdit={onEditPendingOrder}
+                  />
+                ))}
+              </div>
+            )}
         </div>
       )}
 
       {/* Open Positions Grid - only show for today */}
       {isToday && (
         <div>
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-2xl font-bold">Open Positions</h2>
+          <div className='flex items-center justify-between mb-4'>
+            <h2 className='text-2xl font-bold'>Open Positions</h2>
             {openPositions.length > 0 && (
               <Button
-                variant="destructive"
+                variant='destructive'
                 onClick={() => setShowCloseAllConfirm(true)}
               >
                 Close All
@@ -282,61 +289,69 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
             )}
           </div>
 
-          {openPositions.length === 0 ? (
-            <Card>
-              <CardContent className="flex items-center justify-center h-32">
-                <p className="text-muted-foreground">No open positions</p>
-              </CardContent>
-            </Card>
-          ) : (
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-              {openPositions.map((position) => (
-                <PositionCard
-                  key={position.id}
-                  position={position}
-                  onClose={fetchAll}
-                />
-              ))}
-            </div>
-          )}
+          {openPositions.length === 0
+            ? (
+              <Card>
+                <CardContent className='flex items-center justify-center h-32'>
+                  <p className='text-muted-foreground'>No open positions</p>
+                </CardContent>
+              </Card>
+            )
+            : (
+              <div className='grid gap-4 md:grid-cols-2 lg:grid-cols-3'>
+                {openPositions.map((position) => (
+                  <PositionCard
+                    key={position.id}
+                    position={position}
+                    onClose={fetchAll}
+                  />
+                ))}
+              </div>
+            )}
         </div>
       )}
 
       {/* Closed/Historical Positions Grid */}
-      {displayedClosedPositions.length > 0 ? (
-        <div>
-          <h2 className="text-2xl font-bold mb-4">
-            {isToday ? 'Closed Positions' : 'Trades'}
-          </h2>
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {displayedClosedPositions.map((position) => (
-              <PositionCard
-                key={position.id}
-                position={position}
-                isClosed={true}
-              />
-            ))}
+      {displayedClosedPositions.length > 0
+        ? (
+          <div>
+            <h2 className='text-2xl font-bold mb-4'>
+              {isToday ? 'Closed Positions' : 'Trades'}
+            </h2>
+            <div className='grid gap-4 md:grid-cols-2 lg:grid-cols-3'>
+              {displayedClosedPositions.map((position) => (
+                <PositionCard
+                  key={position.id}
+                  position={position}
+                  isClosed={true}
+                />
+              ))}
+            </div>
           </div>
-        </div>
-      ) : !isToday && (
-        <div>
-          <h2 className="text-2xl font-bold mb-4">Trades</h2>
-          <Card>
-            <CardContent className="flex items-center justify-center h-32">
-              <p className="text-muted-foreground">No trades found for this date</p>
-            </CardContent>
-          </Card>
-        </div>
-      )}
+        )
+        : !isToday && (
+          <div>
+            <h2 className='text-2xl font-bold mb-4'>Trades</h2>
+            <Card>
+              <CardContent className='flex items-center justify-center h-32'>
+                <p className='text-muted-foreground'>No trades found for this date</p>
+              </CardContent>
+            </Card>
+          </div>
+        )}
 
       <ConfirmDialog
         open={showCloseAllConfirm}
         onOpenChange={setShowCloseAllConfirm}
-        title="Close All Positions"
-        description={`Are you sure you want to close all ${openPositions.length} open position${openPositions.length !== 1 ? 's' : ''}? This action cannot be undone.`}
-        confirmText={`Close ${openPositions.length} Position${openPositions.length !== 1 ? 's' : ''}`}
-        cancelText="Cancel"
-        variant="destructive"
+        title='Close All Positions'
+        description={`Are you sure you want to close all ${openPositions.length} open position${
+          openPositions.length !== 1 ? 's' : ''
+        }? This action cannot be undone.`}
+        confirmText={`Close ${openPositions.length} Position${
+          openPositions.length !== 1 ? 's' : ''
+        }`}
+        cancelText='Cancel'
+        variant='destructive'
         onConfirm={handleCloseAll}
         loading={closingAll}
       />

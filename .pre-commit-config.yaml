@@ -52,13 +52,13 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
-      # Run all tests (unit + API + webhook)
+      # Run all tests (unit + API + webhook + frontend)
       - id: pytest
-        name: pytest (unit + API + webhook tests)
+        name: pytest (unit + API + webhook + frontend tests)
         entry: scripts/pre-commit/run-tests.sh
         language: script
-        types: [python]
-        files: ^apps/(api|webhook|shared)/
+        types_or: [python, ts, tsx]
+        files: ^apps/(api|webhook|shared|web)/
         pass_filenames: false
         stages: [pre-commit]
 
@@ -107,15 +107,25 @@ repos:
         language: pygrep
         files: pyproject.toml
 
-      # Frontend linting - disabled until pre-existing lint errors are fixed
-      # - id: frontend-lint
-      #   name: frontend lint (ESLint)
-      #   entry: bash -c 'cd apps/web && npm run lint'
-      #   language: system
-      #   types_or: [javascript, jsx, ts, tsx]
-      #   files: ^apps/web/
-      #   pass_filenames: false
-      #   stages: [pre-commit]
+      # Frontend linting
+      - id: frontend-lint
+        name: frontend lint (ESLint)
+        entry: bash -c 'cd apps/web && npm run lint'
+        language: system
+        types_or: [javascript, jsx, ts, tsx]
+        files: ^apps/web/
+        pass_filenames: false
+        stages: [pre-commit]
 
-      # Frontend tests are now run by run-tests.sh (along with backend tests)
+      # Frontend formatting
+      - id: frontend-format
+        name: frontend format (dprint)
+        entry: bash -c 'cd apps/web && npm run format'
+        language: system
+        types_or: [javascript, jsx, ts, tsx]
+        files: ^apps/web/
+        pass_filenames: false
+        stages: [pre-commit]
+
+      # Frontend tests are run by run-tests.sh (along with backend tests)
       # This ensures the test backend is available when frontend integration tests run

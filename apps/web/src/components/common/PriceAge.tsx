@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react'
 import { AlertTriangle } from 'lucide-react'
+import { useEffect, useState } from 'react'
 
 interface PriceAgeProps {
   /** ISO timestamp string or Date object */
@@ -54,7 +54,7 @@ export function PriceAge({
         isStale ? 'text-red-500 font-medium' : 'text-muted-foreground/60'
       } ${className}`}
     >
-      {showIcon && isStale && <AlertTriangle className="w-3 h-3" />}
+      {showIcon && isStale && <AlertTriangle className='w-3 h-3' />}
       {formatAge(age)}
     </span>
   )

@@ -1,5 +1,22 @@
-import type { Position, PositionsPnL, Trade, Alert, Level, Condition, SystemStatus, MarketStatus, TradingProfile, TradingProfileCreate, TradingProfileUpdate, TradingProfileDuplicate, BacktestRun, BacktestRunListResponse, BacktestRequest, DataAvailabilityResponse } from './types'
 import { toast } from 'sonner'
+import type {
+  Alert,
+  BacktestRequest,
+  BacktestRun,
+  BacktestRunListResponse,
+  Condition,
+  DataAvailabilityResponse,
+  Level,
+  MarketStatus,
+  Position,
+  PositionsPnL,
+  SystemStatus,
+  Trade,
+  TradingProfile,
+  TradingProfileCreate,
+  TradingProfileDuplicate,
+  TradingProfileUpdate,
+} from './types'
 
 class KeryxAPI {
   private baseURL: string
@@ -52,38 +69,40 @@ class KeryxAPI {
   }
 
   // Check if a specific date is a trading day
-  async isDateTradingDay(date: string, ticker: string): Promise<{ is_closed: boolean; is_trading_day: boolean; reason: string | null }> {
+  async isDateTradingDay(
+    date: string,
+    ticker: string,
+  ): Promise<{ is_closed: boolean; is_trading_day: boolean; reason: string | null }> {
     return this.request(`/trades/market-status?date=${date}&ticker=${ticker}`)
   }
 
-
   // Positions
   async getOpenPositions(): Promise<{
-    positions: Position[],
-    current_price: number,
-    open_price: number | null,
-    open_price_timestamp: string | null,
+    positions: Position[]
+    current_price: number
+    open_price: number | null
+    open_price_timestamp: string | null
     ticker_prices?: {
       [key: string]: {
-        current: number | null,
-        reference: number | null,
+        current: number | null
+        reference: number | null
         reference_type: string
       }
     }
   }> {
     const response = await this.request<{
-      positions: Position[],
-      current_price: number,
-      open_price: number | null,
-      open_price_timestamp: string | null,
-      price_time: string,
-      open_positions: number,
-      total_pnl_pct: number,
-      total_pnl_dollars: number,
+      positions: Position[]
+      current_price: number
+      open_price: number | null
+      open_price_timestamp: string | null
+      price_time: string
+      open_positions: number
+      total_pnl_pct: number
+      total_pnl_dollars: number
       ticker_prices?: {
         [key: string]: {
-          current: number | null,
-          reference: number | null,
+          current: number | null
+          reference: number | null
           reference_type: string
         }
       }
@@ -93,7 +112,7 @@ class KeryxAPI {
       current_price: 0, // Prices now come via WebSocket
       open_price: null,
       open_price_timestamp: null,
-      ticker_prices: {} // Prices now come via WebSocket
+      ticker_prices: {}, // Prices now come via WebSocket
     }
   }
 
@@ -122,7 +141,7 @@ class KeryxAPI {
       closed_count: stats.total_trades,
       breakeven_count: stats.breakeven_count,
       total_pnl_dollars: stats.total_pnl_dollars,
-      exit_breakdown: stats.exit_breakdown
+      exit_breakdown: stats.exit_breakdown,
     }
   }
 
@@ -155,7 +174,10 @@ class KeryxAPI {
     profit_factor: number
     exit_breakdown: Record<string, number>
     tag_analysis: Record<string, { count: number; wins: number; total_pnl: number }>
-    time_of_day_analysis: Record<string, { count: number; wins: number; win_rate: number; total_pnl: number; avg_pnl: number }>
+    time_of_day_analysis: Record<
+      string,
+      { count: number; wins: number; win_rate: number; total_pnl: number; avg_pnl: number }
+    >
     // Alert stats (added for backtest view)
     alerts_total: number
     alerts_traded: number
@@ -177,7 +199,11 @@ class KeryxAPI {
   }
 
   async closeAllTrades(): Promise<{ count: number }> {
-    const result = await this.request<{ count: number }>('/trades/close-all', { method: 'POST' }, true)
+    const result = await this.request<{ count: number }>(
+      '/trades/close-all',
+      { method: 'POST' },
+      true,
+    )
     toast.success(`Closed ${result.count || 0} trade(s)`)
     return result
   }
@@ -226,7 +252,7 @@ class KeryxAPI {
   }): Promise<void> {
     await this.request(`/trades/${tradeId}/pending`, {
       method: 'PATCH',
-      body: JSON.stringify(updates)
+      body: JSON.stringify(updates),
     }, true)
   }
 
@@ -305,22 +331,39 @@ class KeryxAPI {
   }
 
   // Schwab Auth
-  async getSchwabStatus(): Promise<{ authenticated: boolean; credentials_configured?: boolean; expired?: boolean; message?: string }> {
+  async getSchwabStatus(): Promise<
+    {
+      authenticated: boolean
+      credentials_configured?: boolean
+      expired?: boolean
+      message?: string
+    }
+  > {
     return this.request('/schwab/status')
   }
 
-  async getSchwabHealth(): Promise<{ status: string; authenticated: boolean; api_connected: boolean; spx_price?: number; message: string }> {
+  async getSchwabHealth(): Promise<
+    {
+      status: string
+      authenticated: boolean
+      api_connected: boolean
+      spx_price?: number
+      message: string
+    }
+  > {
     return this.request('/schwab/health')
   }
 
   // Gaps
-  async getCurrentGap(ticker: string): Promise<{
-    ticker: string
-    distance: number
-    direction: string
-    fill_price: number
-    created_at: string
-  } | null> {
+  async getCurrentGap(ticker: string): Promise<
+    {
+      ticker: string
+      distance: number
+      direction: string
+      fill_price: number
+      created_at: string
+    } | null
+  > {
     return this.request(`/gaps/current?ticker=${ticker}`)
   }
 
@@ -345,7 +388,13 @@ class KeryxAPI {
   }
 
   // Alerts
-  async getAlerts(limit = 100, offset = 0, alertType?: string, startDate?: string, endDate?: string): Promise<Alert[]> {
+  async getAlerts(
+    limit = 100,
+    offset = 0,
+    alertType?: string,
+    startDate?: string,
+    endDate?: string,
+  ): Promise<Alert[]> {
     let path = `/alerts?limit=${limit}&offset=${offset}`
     if (alertType) {
       path += `&alert_type=${alertType}`
@@ -356,7 +405,7 @@ class KeryxAPI {
     if (endDate) {
       path += `&end_date=${endDate}`
     }
-    const response = await this.request<{ items: Alert[], count: number }>(path)
+    const response = await this.request<{ items: Alert[]; count: number }>(path)
     return response.items
   }
 
@@ -366,7 +415,7 @@ class KeryxAPI {
     if (date) {
       path += `&date=${date}`
     }
-    const response = await this.request<{ items: Level[], count: number }>(path)
+    const response = await this.request<{ items: Level[]; count: number }>(path)
     return response.items
   }
 
@@ -378,12 +427,14 @@ class KeryxAPI {
     if (endDate) {
       path += `&end_date=${endDate}`
     }
-    const response = await this.request<{ items: Zone[], count: number }>(path)
+    const response = await this.request<{ items: Zone[]; count: number }>(path)
     return response.items
   }
 
   async getConditions(ticker: string, limit = 100): Promise<Condition[]> {
-    const response = await this.request<{ items: Condition[], count: number }>(`/conditions/current?ticker=${ticker}&limit=${limit}`)
+    const response = await this.request<{ items: Condition[]; count: number }>(
+      `/conditions/current?ticker=${ticker}&limit=${limit}`,
+    )
     return response.items
   }
 
@@ -414,7 +465,11 @@ class KeryxAPI {
    * Check data availability for a backtest BEFORE running it.
    * Returns profile-aware validation with detailed requirements.
    */
-  async checkAvailability(profileName: string, startDate: string, endDate?: string): Promise<DataAvailabilityResponse> {
+  async checkAvailability(
+    profileName: string,
+    startDate: string,
+    endDate?: string,
+  ): Promise<DataAvailabilityResponse> {
     const params = new URLSearchParams({
       profile_name: profileName,
       start_date: startDate,
@@ -440,7 +495,7 @@ class KeryxAPI {
     pattern: string
     confidence: number
     price: number
-    timestamp?: string  // ISO format timestamp for historical alerts
+    timestamp?: string // ISO format timestamp for historical alerts
   }): Promise<{ status: string }> {
     const { ticker, direction, pattern, confidence, price, timestamp } = params
     const message = `REVM|${ticker}|${direction}|${pattern} (${confidence}%)|${price}`
@@ -488,10 +543,14 @@ class KeryxAPI {
   }
 
   async updateTradingProfile(name: string, updates: TradingProfileUpdate): Promise<TradingProfile> {
-    const result = await this.request<TradingProfile>(`/trading-profiles/${encodeURIComponent(name)}`, {
-      method: 'PATCH',
-      body: JSON.stringify(updates),
-    }, true)
+    const result = await this.request<TradingProfile>(
+      `/trading-profiles/${encodeURIComponent(name)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(updates),
+      },
+      true,
+    )
     toast.success(`Profile "${name}" updated`)
     return result
   }
@@ -504,18 +563,29 @@ class KeryxAPI {
   }
 
   async activateTradingProfile(name: string): Promise<TradingProfile> {
-    const result = await this.request<TradingProfile>(`/trading-profiles/${encodeURIComponent(name)}/activate`, {
-      method: 'POST',
-    }, true)
+    const result = await this.request<TradingProfile>(
+      `/trading-profiles/${encodeURIComponent(name)}/activate`,
+      {
+        method: 'POST',
+      },
+      true,
+    )
     toast.success(`Profile "${name}" activated for live trading`)
     return result
   }
 
-  async duplicateTradingProfile(name: string, duplicate: TradingProfileDuplicate): Promise<TradingProfile> {
-    const result = await this.request<TradingProfile>(`/trading-profiles/${encodeURIComponent(name)}/duplicate`, {
-      method: 'POST',
-      body: JSON.stringify(duplicate),
-    }, true)
+  async duplicateTradingProfile(
+    name: string,
+    duplicate: TradingProfileDuplicate,
+  ): Promise<TradingProfile> {
+    const result = await this.request<TradingProfile>(
+      `/trading-profiles/${encodeURIComponent(name)}/duplicate`,
+      {
+        method: 'POST',
+        body: JSON.stringify(duplicate),
+      },
+      true,
+    )
     toast.success(`Profile "${duplicate.new_name}" created from "${name}"`)
     return result
   }
