@@ -777,11 +777,13 @@ export function TradingProfiles() {
                     <input
                       type="number"
                       min="0"
-                      max={editedSettings.position?.quantity || 1}
+                      max={(editedSettings.position?.quantity || 1) - (editedSettings.management.exit_settings?.scale_out?.targets?.[1]?.quantity ?? 0)}
                       value={Number(editedSettings.management.exit_settings?.scale_out?.targets?.[0]?.quantity ?? editedSettings.position?.quantity ?? 1)}
                       onChange={(e) => {
                         const positionQty = editedSettings.position?.quantity || 1
-                        const qty = Math.min(positionQty, Math.max(0, parseInt(e.target.value) || 0))
+                        const target2Qty = editedSettings.management.exit_settings?.scale_out?.targets?.[1]?.quantity ?? 0
+                        const maxQty = positionQty - target2Qty
+                        const qty = Math.min(maxQty, Math.max(0, parseInt(e.target.value) || 0))
                         const currentScaleOut = editedSettings.management.exit_settings?.scale_out
                         const targets = [...(currentScaleOut?.targets || [])]
                         if (targets.length === 0) {
@@ -833,11 +835,13 @@ export function TradingProfiles() {
                     <input
                       type="number"
                       min="0"
-                      max={editedSettings.position?.quantity || 1}
+                      max={(editedSettings.position?.quantity || 1) - (editedSettings.management.exit_settings?.scale_out?.targets?.[0]?.quantity ?? 0)}
                       value={Number(editedSettings.management.exit_settings?.scale_out?.targets?.[1]?.quantity ?? 0)}
                       onChange={(e) => {
                         const positionQty = editedSettings.position?.quantity || 1
-                        const qty = Math.min(positionQty, Math.max(0, parseInt(e.target.value) || 0))
+                        const target1Qty = editedSettings.management.exit_settings?.scale_out?.targets?.[0]?.quantity ?? 0
+                        const maxQty = positionQty - target1Qty
+                        const qty = Math.min(maxQty, Math.max(0, parseInt(e.target.value) || 0))
                         const currentScaleOut = editedSettings.management.exit_settings?.scale_out
                         const targets = [...(currentScaleOut?.targets || [])]
                         // Ensure target 1 exists
