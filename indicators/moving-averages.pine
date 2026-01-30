@@ -25,6 +25,8 @@ csv_log_levels = use_csv_logging and csv_content == "All Except MAC"
 
 var input_show_1m_50sma = input.bool(false, "Show 1m 50 SMA")
 var slope_sensitivity = input.float(defval=0.05, title="Slope Sensitivity (for flat)", minval=0.0)
+enableMacLogging = input.bool(false, "Debug MAC Logging", group="Settings",
+    tooltip="Enable to see detailed logs for MAC cross detection in Pine Logs")
 
 var sma_1m_50_color = color.new(color.aqua, 0)
 var ema_5m_8_color = color.new(color.green, 0)
@@ -114,38 +116,55 @@ if show_5m_mas
 
 // Configuration for cross filtering
 var int MIN_CROSS_SPACING = 5          // Min bars since last opposite cross
-var int SLOPE_LOOKBACK = 5             // Bars to calculate slope over
-var float MIN_SLOPE_DIFF = 0.3         // Min difference in EMA slopes (pts/bar)
-var float MIN_SEPARATION = 1.0         // Min pts EMAs must separate by after cross
-var int SEPARATION_BARS = 3            // Bars to wait for separation confirmation
+var float MIN_SEPARATION = 0.5         // Min pts EMAs must separate by to confirm cross
 
 // Track last cross bar indices
 var bar_index_last_golden_cross = 0
 var bar_index_last_death_cross = 0
 
-// Calculate slopes for cross angle filter
-slope_8 = (ema_5m_8 - ema_5m_8[SLOPE_LOOKBACK]) / SLOPE_LOOKBACK
-slope_21 = (ema_5m_21 - ema_5m_21[SLOPE_LOOKBACK]) / SLOPE_LOOKBACK
-slope_diff = math.abs(slope_8 - slope_21)
+// EMA separation - signed (positive = 8EMA above 21EMA, negative = 8EMA below)
+ema_separation_signed = ema_5m_8 - ema_5m_21
+ema_separation_signed_prev = ema_5m_8[1] - ema_5m_21[1]
 
-// Current EMA separation (for logging/debugging)
-ema_separation = math.abs(ema_5m_8 - ema_5m_21)
-
-// Detect raw crosses
+// Detect raw crosses (for spacing filter tracking only)
 golden_cross_raw = ta.crossover(ema_5m_8, ema_5m_21)
 death_cross_raw = ta.crossunder(ema_5m_8, ema_5m_21)
 
-// Apply filters
-// Filter 1: Min spacing since last opposite cross (anti-whipsaw)
+// CONFIRMED cross detection - fires when EMAs have SEPARATED, not just touched
+// Death Cross confirmed: 8EMA is now MIN_SEPARATION pts BELOW 21EMA, and wasn't before
+death_cross_confirmed = ema_separation_signed <= -MIN_SEPARATION and ema_separation_signed_prev > -MIN_SEPARATION
+
+// Golden Cross confirmed: 8EMA is now MIN_SEPARATION pts ABOVE 21EMA, and wasn't before
+golden_cross_confirmed = ema_separation_signed >= MIN_SEPARATION and ema_separation_signed_prev < MIN_SEPARATION
+
+// Apply spacing filter (anti-whipsaw)
 golden_cross_spacing_ok = (bar_index - bar_index_last_death_cross) >= MIN_CROSS_SPACING
 death_cross_spacing_ok = (bar_index - bar_index_last_golden_cross) >= MIN_CROSS_SPACING
 
-// Filter 2: Cross angle - EMAs must not be parallel (spaghetti filter)
-cross_angle_ok = slope_diff >= MIN_SLOPE_DIFF
+// Combined: confirmed separation + spacing filter
+golden_cross = golden_cross_confirmed and golden_cross_spacing_ok
+death_cross = death_cross_confirmed and death_cross_spacing_ok
 
-// Combined filters for qualified crosses
-golden_cross = golden_cross_raw and golden_cross_spacing_ok and cross_angle_ok
-death_cross = death_cross_raw and death_cross_spacing_ok and cross_angle_ok
+// Debug logging for MAC cross detection
+// Log when EMAs separate enough to potentially trigger (or when raw cross happens)
+if enableMacLogging and (golden_cross_confirmed or death_cross_confirmed or golden_cross_raw or death_cross_raw)
+    isConfirmedCross = golden_cross_confirmed or death_cross_confirmed
+    crossType = (golden_cross_confirmed or golden_cross_raw) ? "GOLDEN" : "DEATH"
+    confirmed = golden_cross_confirmed or death_cross_confirmed
+    qualified = (golden_cross_confirmed and golden_cross) or (death_cross_confirmed and death_cross)
+    spacingOk = (golden_cross_confirmed or golden_cross_raw) ? golden_cross_spacing_ok : death_cross_spacing_ok
+    barsSinceOpposite = (golden_cross_confirmed or golden_cross_raw) ? (bar_index - bar_index_last_death_cross) : (bar_index - bar_index_last_golden_cross)
+
+    eventType = isConfirmedCross ? "CONFIRMED" : "RAW CROSS"
+    log.info("=== MAC " + crossType + " " + eventType + " @ " + str.format_time(time, "HH:mm") + " ===")
+    log.info("  8EMA: " + str.tostring(ema_5m_8, "#.##") + " | 21EMA: " + str.tostring(ema_5m_21, "#.##"))
+    log.info("  Separation: " + str.tostring(ema_separation_signed, "#.##") + " pts (need " + str.tostring(MIN_SEPARATION) + " to confirm)")
+    log.info("  Prev separation: " + str.tostring(ema_separation_signed_prev, "#.##") + " pts")
+    if isConfirmedCross
+        log.info("  Filter - Spacing: " + (spacingOk ? "✅" : "❌") + " bars_since=" + str.tostring(barsSinceOpposite) + " (need " + str.tostring(MIN_CROSS_SPACING) + ")")
+        log.info("  RESULT: " + (qualified ? "✅ ALERT FIRED" : "❌ FILTERED"))
+    else
+        log.info("  (Raw cross detected - waiting for separation confirmation)")
 
 // Update tracking and send alerts
 if golden_cross_raw

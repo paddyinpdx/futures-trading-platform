@@ -29,6 +29,7 @@ from events import (
     get_event_bus,
 )
 from repositories.backtest_runs import BacktestRunRepository
+from repositories.prices import PriceRepository
 from schemas.trading_profiles import ExitSettings, PositionSettings, ProfileSettings
 from services.data_availability import _build_usable_alert_pairs
 from services.profile_config import ProfileValidationError
@@ -726,6 +727,48 @@ class TradeOpeningSubscriber:
                     "reason": "past_last_entry_time",
                     "trade": None,
                 }
+
+        # Check MAC price movement (only for MAC alerts)
+        # If price has moved against the intended direction since the cross, block the trade
+        if event.source == "MAC":
+            alert_price = event.price
+            # Get current price: from time_context (backtest) or database (live)
+            if effective_time_context:
+                current_price = effective_time_context.get_price(ticker)
+            elif db_pool:
+                price_repo = PriceRepository(db_pool)
+                current_price = await price_repo.get_ticker_price(ticker)
+            else:
+                current_price = None
+
+            if current_price is not None and alert_price is not None:
+                direction = event.direction.lower() if event.direction else ""
+                # Bearish (Death Cross): block if price >= alert price (didn't drop)
+                # Bullish (Golden Cross): block if price <= alert price (didn't rise)
+                if direction == "bearish" and current_price >= alert_price:
+                    reason = f"mac_price_moved_up_bearish:{alert_price:.2f}->{current_price:.2f}"
+                    log_info(
+                        f"MAC alert {event.alert_id} blocked: bearish but price moved up "
+                        f"({alert_price:.2f} -> {current_price:.2f})"
+                    )
+                    await set_skip_reason(reason)
+                    return {
+                        "action": "skip",
+                        "reason": reason,
+                        "trade": None,
+                    }
+                elif direction == "bullish" and current_price <= alert_price:
+                    reason = f"mac_price_moved_down_bullish:{alert_price:.2f}->{current_price:.2f}"
+                    log_info(
+                        f"MAC alert {event.alert_id} blocked: bullish but price moved down "
+                        f"({alert_price:.2f} -> {current_price:.2f})"
+                    )
+                    await set_skip_reason(reason)
+                    return {
+                        "action": "skip",
+                        "reason": reason,
+                        "trade": None,
+                    }
 
         # All checks passed - open the trade
         try:
