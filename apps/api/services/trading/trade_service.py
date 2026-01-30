@@ -2042,23 +2042,38 @@ class TradeService:
             return resolved
 
         # Convert points_from_entry to static_price
-        # Direction matters: for SHORT, price going UP is a loss, so negate points
+        # Direction and exit type both matter:
+        #   Bullish stop: below entry (entry - points)
+        #   Bullish target: above entry (entry + points)
+        #   Bearish stop: above entry (entry + points)
+        #   Bearish target: below entry (entry - points)
         if condition.get("points_from_entry") is not None:
             points = condition["points_from_entry"]
-            if direction in ("bearish", "short"):
-                points = -points
-            resolved["static_price"] = entry_price + points
+            is_bullish = direction in ("bullish", "long")
+            if is_stop:
+                resolved["static_price"] = (
+                    entry_price - points if is_bullish else entry_price + points
+                )
+            else:
+                resolved["static_price"] = (
+                    entry_price + points if is_bullish else entry_price - points
+                )
             # Remove relative field after conversion
             resolved.pop("points_from_entry", None)
             return resolved
 
-        # Convert pct_from_entry to static_price
-        # Direction matters: for SHORT, price going UP is a loss, so negate pct
+        # Convert pct_from_entry to static_price (same direction logic as points)
         if condition.get("pct_from_entry") is not None:
             pct = condition["pct_from_entry"]
-            if direction in ("bearish", "short"):
-                pct = -pct
-            resolved["static_price"] = entry_price * (1 + pct / 100)
+            is_bullish = direction in ("bullish", "long")
+            if is_stop:
+                resolved["static_price"] = (
+                    entry_price * (1 - pct / 100) if is_bullish else entry_price * (1 + pct / 100)
+                )
+            else:
+                resolved["static_price"] = (
+                    entry_price * (1 + pct / 100) if is_bullish else entry_price * (1 - pct / 100)
+                )
             # Remove relative field after conversion
             resolved.pop("pct_from_entry", None)
             return resolved
