@@ -17,7 +17,7 @@ from typing import Optional
 from domain.types import LevelLookupDict
 
 
-@dataclass
+@dataclass(kw_only=True)
 class TimeContext:
     """
     Provides time-aware data lookups for trading operations.
@@ -42,8 +42,8 @@ class TimeContext:
         context.current_time = simulation_timestamp  # Update as backtest progresses
     """
 
-    # Ticker for this context (REQUIRED - no defaults per architecture rules)
-    ticker: str = ""  # Empty string sentinel - must be set by caller
+    # Ticker for this context (REQUIRED - no default, enforced by type system)
+    ticker: str
 
     # Current time (updated as simulation progresses, or set once for live)
     current_time: Optional[datetime] = None
@@ -53,10 +53,6 @@ class TimeContext:
     levels: list[dict] = field(default_factory=list)
     zones: list[dict] = field(default_factory=list)
     market_conditions: list[dict] = field(default_factory=list)
-
-    def __post_init__(self):
-        if not self.ticker:
-            raise ValueError("ticker is required for TimeContext")
 
     def get_price(self, ticker: Optional[str] = None) -> Optional[float]:
         """

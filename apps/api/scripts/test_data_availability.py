@@ -48,7 +48,7 @@ async def test_with_ticker(ticker: str, start: date, end: date) -> None:
     }
 
     # Estimate time
-    est_seconds = estimate_backfill_time(start, end)
+    est_seconds = estimate_backfill_time(start, end, ticker)
     print(f"\nChecking {ticker} from {start} to {end}")
     print(f"Estimated time: ~{est_seconds} seconds\n")
 
@@ -107,7 +107,11 @@ async def test_with_profile(profile_name: str, start: date, end: date) -> None:
         )
 
         # Estimate time
-        est_seconds = estimate_backfill_time(start, end)
+        profile_ticker = profile_settings.get("position", {}).get("ticker")
+        if not profile_ticker:
+            print(f"Profile '{profile_name}' has no ticker configured")
+            return
+        est_seconds = estimate_backfill_time(start, end, profile_ticker)
         print(f"\nChecking profile '{profile_name}' from {start} to {end}")
         print(f"Estimated time: ~{est_seconds} seconds\n")
 

@@ -50,10 +50,10 @@ class TestHistoricalTimeContext:
         assert context.current_time == t2
 
     def test_ticker_is_required(self):
-        """Context raises error if ticker not provided."""
+        """Context raises TypeError if ticker not provided (enforced by type system)."""
         import pytest
 
-        with pytest.raises(ValueError, match="ticker is required"):
+        with pytest.raises(TypeError, match="missing 1 required keyword-only argument: 'ticker'"):
             HistoricalTimeContext()
 
 

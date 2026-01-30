@@ -441,3 +441,259 @@ class TestEmaExitPriorityOverBreakeven:
 
         assert len(result.exits) == 1
         assert result.exits[0].reason == "breakeven_exit"
+
+
+# =============================================================================
+# Test: SHORT Direction EMA Exit (NEW - addressing test coverage gap)
+# =============================================================================
+
+
+class TestShortEmaExitWithEma:
+    """
+    Test EMA exit for SHORT trades that HAVE the EMA (opened below EMA).
+
+    For shorts:
+    - Right side = below EMA
+    - Wrong side = above EMA
+    - Loss trigger = price rises above EMA + buffer
+    """
+
+    @pytest.fixture
+    def trade_with_ema_short(self):
+        """Create a SHORT trade that HAS the EMA (opened below EMA)."""
+        return {
+            "id": uuid4(),
+            "ticker": "MES1",
+            "direction": "short",
+            "entry_price": Decimal("6945.00"),  # Opened below EMA
+            "ema_at_open": Decimal("6950.00"),  # EMA was at 6950 (entry < ema_at_open)
+            "status": "open",
+            "breakeven_triggered": False,
+            "ema_reclaimed": False,
+            "ema_reclaim_start": None,
+            "peak_pnl_pct": Decimal("0"),
+            "max_drawdown_pct": Decimal("0"),
+            "exit_settings": {
+                "stop_loss": {
+                    "watch_ticker": "MES1",
+                    "points_from_entry": -15,
+                    "zone_above": 0,
+                    "zone_below": 0,
+                },
+                "ema_exit": {
+                    "enabled": True,
+                    "timeframe": "5m",
+                    "period": 8,
+                    "reclaim_minutes": 10,
+                    "loss_buffer_points": 3.0,
+                },
+            },
+        }
+
+    @pytest.mark.asyncio
+    async def test_short_below_ema_no_exit(
+        self, monitoring_service, mock_repos, trade_with_ema_short
+    ):
+        """Short trade below EMA should not trigger exit."""
+        trade = trade_with_ema_short
+        mock_repos.trades.get_open_trades_by_ticker.return_value = [trade]
+        # Mock EMA level lookup (live mode uses database)
+        mock_repos.levels.get_level_by_name.return_value = {"price": 6950.0}
+
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        mock_time_context = MagicMock()
+        mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
+        mock_time_context.levels = None  # Live mode
+
+        current_price = 6940.0  # Well below EMA (good for short)
+
+        with patch.object(monitoring_service, "_ema_initial_logged", set()):
+            result = await monitoring_service.check_exits(
+                ticker="MES1",
+                current_price=current_price,
+                time_context=mock_time_context,
+            )
+
+        assert len(result.exits) == 0
+
+    @pytest.mark.asyncio
+    async def test_short_slightly_above_ema_no_exit(
+        self, monitoring_service, mock_repos, trade_with_ema_short
+    ):
+        """Short trade slightly above EMA (within buffer) should not exit."""
+        trade = trade_with_ema_short
+        mock_repos.trades.get_open_trades_by_ticker.return_value = [trade]
+        mock_repos.levels.get_level_by_name.return_value = {"price": 6950.0}
+
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        mock_time_context = MagicMock()
+        mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
+        mock_time_context.levels = None
+
+        current_price = 6952.0  # 2 pts above EMA (within 3pt buffer)
+
+        with patch.object(monitoring_service, "_ema_initial_logged", set()):
+            result = await monitoring_service.check_exits(
+                ticker="MES1",
+                current_price=current_price,
+                time_context=mock_time_context,
+            )
+
+        assert len(result.exits) == 0
+
+    @pytest.mark.asyncio
+    async def test_short_above_buffer_triggers_exit(
+        self, monitoring_service, mock_repos, trade_with_ema_short
+    ):
+        """Short trade crossing above EMA + buffer should trigger EMA exit."""
+        trade = trade_with_ema_short
+        mock_repos.trades.get_open_trades_by_ticker.return_value = [trade]
+        mock_repos.levels.get_level_by_name.return_value = {"price": 6950.0}
+
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        mock_time_context = MagicMock()
+        mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
+        mock_time_context.levels = None
+
+        current_price = 6954.0  # 4 pts above EMA (beyond 3pt buffer)
+
+        with patch.object(monitoring_service, "_ema_initial_logged", set()):
+            result = await monitoring_service.check_exits(
+                ticker="MES1",
+                current_price=current_price,
+                time_context=mock_time_context,
+            )
+
+        assert len(result.exits) == 1
+        assert result.exits[0].reason == "lost_ema"
+
+
+class TestShortEmaExitNeedsReclaim:
+    """
+    Test EMA exit for SHORT trades that NEED to reclaim (opened above EMA).
+
+    For shorts opening above EMA:
+    - Need to reclaim by crossing below EMA
+    - Reclaim confirmed after holding below for reclaim_minutes
+    - Reclaim fails if price rises back above EMA during window
+    """
+
+    @pytest.fixture
+    def trade_needs_reclaim_short(self):
+        """Create a SHORT trade that NEEDS to reclaim (opened above EMA)."""
+        return {
+            "id": uuid4(),
+            "ticker": "MES1",
+            "direction": "short",
+            "entry_price": Decimal("6955.00"),  # Opened above EMA
+            "ema_at_open": Decimal("6950.00"),  # EMA was at 6950 (entry > ema_at_open)
+            "status": "open",
+            "breakeven_triggered": False,
+            "ema_reclaimed": False,
+            "ema_reclaim_start": None,
+            "peak_pnl_pct": Decimal("0"),
+            "max_drawdown_pct": Decimal("0"),
+            "exit_settings": {
+                "stop_loss": {
+                    "watch_ticker": "MES1",
+                    "points_from_entry": -15,
+                    "zone_above": 0,
+                    "zone_below": 0,
+                },
+                "ema_exit": {
+                    "enabled": True,
+                    "timeframe": "5m",
+                    "period": 8,
+                    "reclaim_minutes": 10,
+                    "loss_buffer_points": 3.0,
+                },
+            },
+        }
+
+    @pytest.mark.asyncio
+    async def test_short_crosses_below_starts_reclaim_window(
+        self, monitoring_service, mock_repos, trade_needs_reclaim_short
+    ):
+        """Short trade crossing below EMA should start reclaim window."""
+        trade = trade_needs_reclaim_short
+        mock_repos.trades.get_open_trades_by_ticker.return_value = [trade]
+        mock_repos.levels.get_level_by_name.return_value = {"price": 6950.0}
+
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        mock_time_context = MagicMock()
+        mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
+        mock_time_context.levels = None
+
+        current_price = 6945.0  # Crossed below EMA (right side for short)
+
+        with patch.object(monitoring_service, "_ema_initial_logged", set()):
+            result = await monitoring_service.check_exits(
+                ticker="MES1",
+                current_price=current_price,
+                time_context=mock_time_context,
+            )
+
+        assert len(result.exits) == 0
+        mock_repos.trades.start_ema_reclaim_window.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_short_held_below_confirms_reclaim(
+        self, monitoring_service, mock_repos, trade_needs_reclaim_short
+    ):
+        """Short trade held below EMA for reclaim_minutes should confirm reclaim."""
+        trade = trade_needs_reclaim_short
+        pt_tz = pytz.timezone("America/Los_Angeles")
+
+        # Set reclaim window started 11 minutes ago (window is 10 min)
+        reclaim_start = pt_tz.localize(datetime(2026, 1, 23, 9, 49, 0))
+        trade["ema_reclaim_start"] = reclaim_start
+
+        mock_repos.trades.get_open_trades_by_ticker.return_value = [trade]
+        mock_repos.levels.get_level_by_name.return_value = {"price": 6950.0}
+
+        mock_time_context = MagicMock()
+        mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
+        mock_time_context.levels = None
+
+        current_price = 6945.0  # Still below EMA (right side for short)
+
+        with patch.object(monitoring_service, "_ema_initial_logged", set()):
+            result = await monitoring_service.check_exits(
+                ticker="MES1",
+                current_price=current_price,
+                time_context=mock_time_context,
+            )
+
+        assert len(result.exits) == 0
+        mock_repos.trades.mark_ema_reclaimed.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_short_drops_back_fails_reclaim(
+        self, monitoring_service, mock_repos, trade_needs_reclaim_short
+    ):
+        """Short trade rising back above EMA during reclaim window should fail."""
+        trade = trade_needs_reclaim_short
+        pt_tz = pytz.timezone("America/Los_Angeles")
+
+        # Set reclaim window started 5 minutes ago (still within window)
+        reclaim_start = pt_tz.localize(datetime(2026, 1, 23, 9, 55, 0))
+        trade["ema_reclaim_start"] = reclaim_start
+
+        mock_repos.trades.get_open_trades_by_ticker.return_value = [trade]
+        mock_repos.levels.get_level_by_name.return_value = {"price": 6950.0}
+
+        mock_time_context = MagicMock()
+        mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
+        mock_time_context.levels = None
+
+        current_price = 6952.0  # Rose back above EMA (wrong side for short)
+
+        with patch.object(monitoring_service, "_ema_initial_logged", set()):
+            result = await monitoring_service.check_exits(
+                ticker="MES1",
+                current_price=current_price,
+                time_context=mock_time_context,
+            )
+
+        assert len(result.exits) == 0
+        mock_repos.trades.clear_ema_reclaim_start.assert_called_once()

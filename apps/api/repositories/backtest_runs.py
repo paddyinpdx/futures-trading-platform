@@ -122,7 +122,7 @@ class BacktestRunRepository(BaseRepository):
         config_snapshot: dict[str, Any],
         date_range_start: date,
         date_range_end: date,
-        ticker: str = "MES1",
+        ticker: str,
         quantity: int = 1,
         profile_name: Optional[str] = None,
         data_availability: Optional[dict] = None,

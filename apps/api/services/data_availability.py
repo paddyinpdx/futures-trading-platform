@@ -376,7 +376,7 @@ def _extract_from_exit_settings(
         # data checking - they use the position ticker's price which is always checked
 
 
-def _count_trading_days(start_date: date, end_date: date, ticker: str = "SPX") -> int:
+def _count_trading_days(start_date: date, end_date: date, ticker: str) -> int:
     """
     Count trading days (excluding weekends and holidays) in a date range.
 
@@ -393,9 +393,9 @@ def _count_trading_days(start_date: date, end_date: date, ticker: str = "SPX") -
     return len(get_trading_days(start_date, end_date, ticker))
 
 
-def estimate_backfill_time(start_date: date, end_date: date) -> int:
+def estimate_backfill_time(start_date: date, end_date: date, ticker: str) -> int:
     """Estimate seconds needed to backfill price data for a date range."""
-    trading_days = _count_trading_days(start_date, end_date)
+    trading_days = _count_trading_days(start_date, end_date, ticker)
     return trading_days * BACKFILL_SECONDS_PER_DAY
 
 

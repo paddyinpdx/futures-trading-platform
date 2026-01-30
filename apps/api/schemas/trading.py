@@ -39,7 +39,7 @@ class ManualTradeRequest(BaseModel):
     Price targets are always resolved at entry time.
     """
 
-    ticker: str = "MES1"
+    ticker: str
     account: Optional[str] = None
     direction: Literal["long", "short"]
     price: float

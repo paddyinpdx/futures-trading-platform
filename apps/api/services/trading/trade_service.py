@@ -508,7 +508,7 @@ class TradeService:
             if config_service:
                 position_config = await config_service.get_position_settings()
             else:
-                position_config = PositionSettings(ticker="SPX", quantity=1)
+                raise ValueError("position_config required when profile config service unavailable")
 
         # Determine account
         is_backtest = account_name == "Backtest"
@@ -1315,7 +1315,7 @@ class TradeService:
             # Create historical context if simulation_timestamp provided
             time_context = None
             if simulation_timestamp:
-                time_context = TimeContext(current_time=simulation_timestamp)
+                time_context = TimeContext(ticker=ticker, current_time=simulation_timestamp)
 
             result = await self.close_trade(
                 trade["id"], exit_price, "eod_close", time_context=time_context
@@ -1596,7 +1596,7 @@ class TradeService:
             if config_service:
                 position_config = await config_service.get_position_settings()
             else:
-                position_config = PositionSettings(ticker="MES1", quantity=1)
+                raise ValueError("position_config required when profile config service unavailable")
 
         # Determine account
         is_backtest = account_name == "Backtest"
