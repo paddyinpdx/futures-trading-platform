@@ -10,10 +10,36 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from utils.instruments import get_valid_tickers
 
 
-class PriceProfitTargetUpdate(BaseModel):
-    """Update price-based profit target."""
+class ScaleOutTargetInput(BaseModel):
+    """A single tiered take profit target."""
 
-    price_profit_target: Decimal
+    points: float = Field(description="Points offset from entry price")
+    quantity: int = Field(description="Number of contracts to exit at this target")
+
+
+class PriceProfitTargetUpdate(BaseModel):
+    """Update take profit settings.
+
+    Provide EITHER:
+    - price_profit_target: Set a single static price target (disables tiered exits)
+    - scale_out_targets: Set tiered take profit targets (points-based)
+    """
+
+    price_profit_target: Optional[Decimal] = Field(
+        default=None, description="Static price target (mutually exclusive with scale_out_targets)"
+    )
+    scale_out_targets: Optional[list[ScaleOutTargetInput]] = Field(
+        default=None, description="Tiered targets with points and quantity"
+    )
+
+    @model_validator(mode="after")
+    def validate_mutual_exclusivity(self) -> "PriceProfitTargetUpdate":
+        """Ensure only one type of target is provided."""
+        if self.price_profit_target is not None and self.scale_out_targets is not None:
+            raise ValueError("Cannot set both price_profit_target and scale_out_targets")
+        if self.price_profit_target is None and self.scale_out_targets is None:
+            raise ValueError("Must provide either price_profit_target or scale_out_targets")
+        return self
 
 
 class PriceStopLossUpdate(BaseModel):

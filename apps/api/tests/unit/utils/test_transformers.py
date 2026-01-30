@@ -252,20 +252,20 @@ class TestTransformPendingTrade:
 class TestTransformTargetFields:
     """Tests for transform_target_fields - extracts stop/target from exit_settings."""
 
-    def test_extracts_from_static_price_format(self):
-        """Should extract from standard stop_loss.static_price format."""
+    def test_extracts_stop_loss_from_static_price_format(self):
+        """Should extract stop_loss from standard stop_loss.static_price format."""
         trade = {
             "entry_price": Decimal("6000.00"),
             "direction": "long",
             "exit_settings": {
                 "stop_loss": {"static_price": 5990.0},
-                "take_profit": {"static_price": 6020.0},
             },
         }
         result = transform_target_fields(trade)
 
         assert result["price_stop_loss"] == 5990.0
-        assert result["price_profit_target"] == 6020.0
+        # No profit target without scale_out
+        assert result["price_profit_target"] is None
 
     def test_extracts_from_scale_out_long(self):
         """Should compute profit target from scale_out targets for long trades."""
@@ -324,14 +324,13 @@ class TestTransformTargetFields:
         # Stop loss comes from main stop_loss setting, not scale_out
         assert result["price_stop_loss"] is None
 
-    def test_static_price_takes_precedence_over_scale_out(self):
-        """Should use static_price if both formats present."""
+    def test_stop_loss_with_scale_out_targets(self):
+        """Should use stop_loss for stop and scale_out for profit targets."""
         trade = {
             "entry_price": Decimal("6000.00"),
             "direction": "long",
             "exit_settings": {
                 "stop_loss": {"static_price": 5985.0},
-                "take_profit": {"static_price": 6030.0},
                 "scale_out": {
                     "enabled": True,
                     "targets": [{"points": 10, "quantity": 5}],
@@ -340,9 +339,10 @@ class TestTransformTargetFields:
         }
         result = transform_target_fields(trade)
 
-        # Static prices should take precedence
+        # Stop loss from stop_loss setting
         assert result["price_stop_loss"] == 5985.0
-        assert result["price_profit_target"] == 6030.0
+        # Profit target from scale_out
+        assert result["price_profit_target"] == 6010.0
 
     def test_disabled_scale_out_not_used(self):
         """Should not extract from scale_out if enabled=False."""

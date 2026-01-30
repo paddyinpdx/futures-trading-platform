@@ -265,7 +265,7 @@ class TestPartialCloseTrade:
             trade_id=sample_trade["id"],
             quantity=2,  # All remaining
             exit_price=6960.0,
-            exit_reason="scale_out_complete",
+            exit_reason="stop_loss",  # Use actual exit reason, not "scale_out_complete"
             time_context=None,
         )
 

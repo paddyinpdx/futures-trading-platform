@@ -184,9 +184,15 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">
-              {stats && (
+              {/* Use positions store summary for today (real-time via WebSocket), stats for historical */}
+              {isToday && summary?.total_points !== undefined && (
+                <span className={summary.total_points >= 0 ? 'text-green-500' : 'text-red-500'}>
+                  {summary.total_points >= 0 ? '+' : ''}{summary.total_points.toFixed(2)}
+                </span>
+              )}
+              {!isToday && stats && (
                 <span className={stats.total_points >= 0 ? 'text-green-500' : 'text-red-500'}>
-                  {stats.total_points >= 0 ? '+' : ''}{stats.total_points.toFixed(1)}
+                  {stats.total_points >= 0 ? '+' : ''}{stats.total_points.toFixed(2)}
                 </span>
               )}
             </div>

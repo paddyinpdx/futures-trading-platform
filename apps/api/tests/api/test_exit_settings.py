@@ -44,21 +44,20 @@ class TestProfileWithExitSettings:
 
     @pytest.mark.asyncio
     async def test_create_profile_with_static_price_exits(self, client):
-        """Create a profile with static price exit conditions."""
+        """Create a profile with static price stop_loss and scale_out targets."""
         profile_data = make_profile_with_exits(
             "test_static_exits",
             exit_settings={
-                "take_profit": {
-                    "watch_ticker": "SPX",
-                    "static_price": 6100.0,
-                    "zone_above": 5.0,
-                    "zone_below": 5.0,
-                },
                 "stop_loss": {
                     "watch_ticker": "SPX",
                     "static_price": 5900.0,
                     "zone_above": 3.0,
                     "zone_below": 3.0,
+                },
+                "scale_out": {
+                    "enabled": True,
+                    "targets": [{"points": 10.0, "quantity": 5}, {"points": 20.0, "quantity": 5}],
+                    "stop_loss_points": 10.0,
                 },
             },
         )
@@ -75,8 +74,10 @@ class TestProfileWithExitSettings:
         assert "exit_settings" in data["settings"]["management"]
 
         exit_settings = data["settings"]["management"]["exit_settings"]
-        assert exit_settings["take_profit"]["static_price"] == 6100.0
         assert exit_settings["stop_loss"]["static_price"] == 5900.0
+        assert exit_settings["scale_out"]["enabled"] is True
+        assert len(exit_settings["scale_out"]["targets"]) == 2
+        assert exit_settings["scale_out"]["targets"][0]["points"] == 10.0
 
         # Cleanup
         await client.delete("/trading-profiles/test_static_exits")
@@ -87,17 +88,16 @@ class TestProfileWithExitSettings:
         profile_data = make_profile_with_exits(
             "test_entry_relative",
             exit_settings={
-                "take_profit": {
-                    "watch_ticker": "SPX",
-                    "points_from_entry": 20.0,
-                    "zone_above": 2.0,
-                    "zone_below": 2.0,
-                },
                 "stop_loss": {
                     "watch_ticker": "SPX",
                     "points_from_entry": -15.0,
                     "zone_above": 2.0,
                     "zone_below": 2.0,
+                },
+                "scale_out": {
+                    "enabled": True,
+                    "targets": [{"points": 20.0, "quantity": 10}],
+                    "stop_loss_points": 15.0,
                 },
                 "breakeven": {
                     "enabled": True,
@@ -116,8 +116,8 @@ class TestProfileWithExitSettings:
         data = response.json()
         exit_settings = data["settings"]["management"]["exit_settings"]
 
-        assert exit_settings["take_profit"]["points_from_entry"] == 20.0
         assert exit_settings["stop_loss"]["points_from_entry"] == -15.0
+        assert exit_settings["scale_out"]["targets"][0]["points"] == 20.0
         assert exit_settings["breakeven"]["enabled"] is True
 
         # Cleanup
@@ -125,22 +125,20 @@ class TestProfileWithExitSettings:
 
     @pytest.mark.asyncio
     async def test_create_profile_with_level_based_exits(self, client):
-        """Create a profile with dynamic level-based exit conditions."""
+        """Create a profile with dynamic level-based stop_loss."""
         profile_data = make_profile_with_exits(
             "test_level_exits",
             exit_settings={
-                "take_profit": {
-                    "watch_ticker": "SPX",
-                    "level_name": "2d_vwap",
-                    "zone_above": 5.0,
-                    "zone_below": 5.0,
-                },
                 "stop_loss": {
                     "watch_ticker": "SPX",
                     "level_name": "5m8EMA",
                     "zone_above": 2.0,
                     "zone_below": 5.0,
                     "trigger_on": "close",
+                },
+                "scale_out": {
+                    "enabled": True,
+                    "targets": [{"points": 15.0, "quantity": 10}],
                 },
             },
         )
@@ -154,28 +152,26 @@ class TestProfileWithExitSettings:
         data = response.json()
         exit_settings = data["settings"]["management"]["exit_settings"]
 
-        assert exit_settings["take_profit"]["level_name"] == "2d_vwap"
         assert exit_settings["stop_loss"]["level_name"] == "5m8EMA"
         assert exit_settings["stop_loss"]["trigger_on"] == "close"
+        assert exit_settings["scale_out"]["enabled"] is True
 
         # Cleanup
         await client.delete("/trading-profiles/test_level_exits")
 
     @pytest.mark.asyncio
     async def test_create_profile_with_cross_ticker_exits(self, client):
-        """Create a profile with cross-ticker exit conditions."""
+        """Create a profile with cross-ticker stop_loss condition."""
         profile_data = make_profile_with_exits(
             "test_cross_ticker",
             exit_settings={
-                "take_profit": {
-                    "watch_ticker": "MNQ1",  # Watch NQ while trading ES
-                    "level_name": "2d_vwap",
-                    "zone_above": 50.0,
-                    "zone_below": 50.0,
-                },
                 "stop_loss": {
-                    "watch_ticker": "MES1",  # Watch ES directly
-                    "static_price": 5900.0,
+                    "watch_ticker": "MNQ1",  # Watch NQ while trading ES
+                    "static_price": 21500.0,
+                },
+                "scale_out": {
+                    "enabled": True,
+                    "targets": [{"points": 20.0, "quantity": 10}],
                 },
             },
         )
@@ -189,8 +185,8 @@ class TestProfileWithExitSettings:
         data = response.json()
         exit_settings = data["settings"]["management"]["exit_settings"]
 
-        assert exit_settings["take_profit"]["watch_ticker"] == "MNQ1"
-        assert exit_settings["stop_loss"]["watch_ticker"] == "MES1"
+        assert exit_settings["stop_loss"]["watch_ticker"] == "MNQ1"
+        assert exit_settings["scale_out"]["enabled"] is True
 
         # Cleanup
         await client.delete("/trading-profiles/test_cross_ticker")
@@ -232,9 +228,9 @@ class TestProfileWithExitSettings:
             "test_update_exits",
             exit_settings={
                 "stop_loss": {"points_from_entry": -10},
-                "take_profit": {
-                    "watch_ticker": "SPX",
-                    "static_price": 6100.0,
+                "scale_out": {
+                    "enabled": True,
+                    "targets": [{"points": 15.0, "quantity": 10}],
                 },
             },
         )
@@ -253,15 +249,13 @@ class TestProfileWithExitSettings:
                 "management": {
                     "max_open_trades": 3,
                     "exit_settings": {
-                        "take_profit": {
-                            "watch_ticker": "SPX",
-                            "static_price": 6200.0,  # Changed
-                            "zone_above": 10.0,
-                            "zone_below": 10.0,
-                        },
                         "stop_loss": {
                             "watch_ticker": "SPX",
-                            "points_from_entry": -20.0,  # Added
+                            "points_from_entry": -20.0,  # Changed
+                        },
+                        "scale_out": {
+                            "enabled": True,
+                            "targets": [{"points": 25.0, "quantity": 10}],  # Changed
                         },
                     },
                 },
@@ -274,8 +268,8 @@ class TestProfileWithExitSettings:
         data = response.json()
         exit_settings = data["settings"]["management"]["exit_settings"]
 
-        assert exit_settings["take_profit"]["static_price"] == 6200.0
         assert exit_settings["stop_loss"]["points_from_entry"] == -20.0
+        assert exit_settings["scale_out"]["targets"][0]["points"] == 25.0
 
         # Cleanup
         await client.delete("/trading-profiles/test_update_exits")
@@ -290,11 +284,10 @@ class TestProfileExitSettingsValidation:
         profile_data = make_profile_with_exits(
             "test_invalid_zone",
             exit_settings={
-                "stop_loss": {"points_from_entry": -10},
-                "take_profit": {
+                "stop_loss": {
                     "watch_ticker": "SPX",
-                    "static_price": 6100.0,
-                    "zone_above": -5.0,  # Invalid
+                    "static_price": 5900.0,
+                    "zone_above": -5.0,  # Invalid - negative zone
                 },
             },
         )
@@ -309,11 +302,10 @@ class TestProfileExitSettingsValidation:
         profile_data = make_profile_with_exits(
             "test_invalid_trigger",
             exit_settings={
-                "stop_loss": {"points_from_entry": -10},
-                "take_profit": {
+                "stop_loss": {
                     "watch_ticker": "SPX",
-                    "static_price": 6100.0,
-                    "trigger_on": "invalid",  # Invalid
+                    "static_price": 5900.0,
+                    "trigger_on": "invalid",  # Invalid trigger_on value
                 },
             },
         )
@@ -405,17 +397,15 @@ class TestExitSettingsIntegration:
             min_qualified_trade_alert_score=68,
             max_open_trades=2,
             exit_settings={
-                "take_profit": {
-                    "watch_ticker": "SPX",
-                    "points_from_entry": 15.0,
-                    "zone_above": 3.0,
-                    "zone_below": 3.0,
-                },
                 "stop_loss": {
                     "watch_ticker": "SPX",
                     "points_from_entry": -12.0,
                     "zone_above": 2.0,
                     "zone_below": 2.0,
+                },
+                "scale_out": {
+                    "enabled": True,
+                    "targets": [{"points": 15.0, "quantity": 10}],
                 },
                 "breakeven": {
                     "enabled": True,
@@ -445,8 +435,8 @@ class TestExitSettingsIntegration:
         assert data["settings"]["management"]["exit_settings"] is not None
 
         exit_settings = data["settings"]["management"]["exit_settings"]
-        assert exit_settings["take_profit"]["points_from_entry"] == 15.0
         assert exit_settings["stop_loss"]["points_from_entry"] == -12.0
+        assert exit_settings["scale_out"]["targets"][0]["points"] == 15.0
 
         # Reactivate DEFAULT and cleanup
         await client.post("/trading-profiles/DEFAULT/activate")
@@ -458,12 +448,13 @@ class TestExitSettingsIntegration:
         original_data = make_profile_with_exits(
             "test_original_exits",
             exit_settings={
-                "stop_loss": {"points_from_entry": -10},
-                "take_profit": {
+                "stop_loss": {
                     "watch_ticker": "MES1",
-                    "level_name": "prior_rth_high",
-                    "zone_above": 5.0,
-                    "zone_below": 5.0,
+                    "points_from_entry": -10,
+                },
+                "scale_out": {
+                    "enabled": True,
+                    "targets": [{"points": 15.0, "quantity": 5}, {"points": 25.0, "quantity": 5}],
                 },
             },
         )
@@ -487,8 +478,10 @@ class TestExitSettingsIntegration:
         assert data["name"] == "test_duplicated_exits"
 
         exit_settings = data["settings"]["management"]["exit_settings"]
-        assert exit_settings["take_profit"]["level_name"] == "prior_rth_high"
-        assert exit_settings["take_profit"]["watch_ticker"] == "MES1"
+        assert exit_settings["stop_loss"]["watch_ticker"] == "MES1"
+        assert exit_settings["scale_out"]["enabled"] is True
+        assert len(exit_settings["scale_out"]["targets"]) == 2
+        assert exit_settings["scale_out"]["targets"][0]["points"] == 15.0
 
         # Cleanup
         await client.delete("/trading-profiles/test_original_exits")

@@ -42,7 +42,6 @@ from ._exit_rules import (
     check_breakeven,
     check_ema_exit,
     check_stop_loss,
-    check_take_profit,
     check_trailing_stop,
 )
 
@@ -346,33 +345,8 @@ class TradeMonitoringService:
                             )
                             continue
 
-                    # Check take_profit with new focused function
-                    if exit_settings.take_profit:
-                        profit_result = check_take_profit(
-                            condition=exit_settings.take_profit,
-                            current_price=current_price,
-                            entry_price=entry_price,
-                            direction=direction,
-                        )
-                        if profit_result.triggered:
-                            # Use target level as exit price (simulates broker limit order fill)
-                            target_exit_price = profit_result.exit_price or current_price
-                            log_info(f"Take profit triggered at {target_exit_price}")
-                            await trade_logger.log_exit_triggered(
-                                trade_id=trade["id"],
-                                reason="take_profit",
-                                exit_price=target_exit_price,
-                                context_time=context_time,
-                            )
-                            result.exits.append(
-                                TradeExitDecision(
-                                    trade_id=trade["id"],
-                                    trade=dict(trade),
-                                    reason="take_profit",
-                                    exit_underlying=Decimal(str(target_exit_price)),
-                                )
-                            )
-                            continue
+                    # Note: take_profit has been removed - profit targets use scale_out.targets
+                    # (handled separately via scale_out exit checking)
 
                     # Check breakeven TRIGGER (just to record that breakeven activated)
                     # Note: breakeven EXIT is checked AFTER EMA exit below

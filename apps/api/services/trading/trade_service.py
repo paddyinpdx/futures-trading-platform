@@ -721,7 +721,11 @@ class TradeService:
         entry_price = float(trade["entry_price"])
         exit_price_float = float(exit_price)
         direction = trade.get("direction", "bullish")
-        quantity = trade.get("quantity", 1)
+        # Use remaining_quantity for trades with partial exits, fall back to quantity
+        # IMPORTANT: Use explicit None check because 0 is a valid remaining_quantity
+        # (when partial_close_trade closes all remaining and calls close_trade)
+        remaining_qty = trade.get("remaining_quantity")
+        quantity = remaining_qty if remaining_qty is not None else trade.get("quantity", 1)
 
         # Calculate P&L based on direction
         if direction in ("bullish", "long"):
@@ -729,8 +733,37 @@ class TradeService:
         else:
             raw_pnl = entry_price - exit_price_float
 
-        pnl_pct = Decimal(str((raw_pnl / entry_price) * 100))
-        pnl_dollars = Decimal(str(raw_pnl * contract_multiplier * quantity))
+        # P&L for the final exit (remaining contracts only)
+        final_exit_pnl_dollars = Decimal(str(raw_pnl * contract_multiplier * quantity))
+
+        # Get P&L from any partial exits and add to total
+        partial_exits_pnl = await self.trade_repo.get_partial_exits_pnl(trade_id)
+        pnl_dollars = final_exit_pnl_dollars + Decimal(str(partial_exits_pnl))
+
+        # Record the final exit in trade_exits table (if there are contracts to close)
+        # This ensures ALL exits appear in the exits breakdown, not just scale-out exits
+        if quantity > 0:
+            exit_sequence = await self.trade_repo.get_next_exit_sequence(trade_id)
+            context_time = simulation_timestamp or datetime.now(pytz.UTC)
+            exit_data = PartialExitInput(
+                trade_id=trade_id,
+                exit_sequence=exit_sequence,
+                quantity=quantity,
+                exit_price=exit_price_float,
+                exit_reason=reason,
+                pnl_points=raw_pnl,
+                pnl_dollars=float(final_exit_pnl_dollars),
+                closed_at=context_time,
+            )
+            await self.trade_repo.create_partial_exit(exit_data)
+
+        # Calculate overall P&L percentage based on initial quantity
+        init_qty = trade.get("initial_quantity")
+        initial_quantity = init_qty if init_qty is not None else trade.get("quantity", 1)
+        total_value = entry_price * contract_multiplier * initial_quantity
+        pnl_pct = (
+            Decimal(str((float(pnl_dollars) / total_value) * 100)) if total_value else Decimal("0")
+        )
 
         # Update max drawdown if final P&L is worse than previous drawdown
         current_drawdown = float(trade.get("max_drawdown_pct") or 0)
@@ -870,13 +903,14 @@ class TradeService:
 
         # If no remaining quantity, close the trade entirely
         if new_remaining == 0:
+            # Use the actual exit reason (stop_loss, target_X, etc.) not generic "scale_out_complete"
             await self.close_trade(
                 trade_id=trade_id,
                 exit_price=exit_price,
-                reason="scale_out_complete",
+                reason=exit_reason,
                 time_context=time_context,
             )
-            log_info(f"Trade {trade_id} fully closed via scale-out")
+            log_info(f"Trade {trade_id} fully closed via {exit_reason}")
 
         return {
             "exit_record": exit_record,
@@ -1931,12 +1965,6 @@ class TradeService:
             exit_settings.stop_loss.model_dump(), entry_price, direction, is_stop=True
         )
 
-        # Resolve take_profit condition (optional)
-        if exit_settings.take_profit:
-            resolved["take_profit"] = self._resolve_exit_condition(
-                exit_settings.take_profit.model_dump(), entry_price, direction, is_stop=False
-            )
-
         # Copy breakeven, trailing, ema_exit as-is (no resolution needed)
         if exit_settings.breakeven:
             resolved["breakeven"] = exit_settings.breakeven.model_dump()
@@ -1946,6 +1974,10 @@ class TradeService:
 
         if exit_settings.ema_exit:
             resolved["ema_exit"] = exit_settings.ema_exit.model_dump()
+
+        # Copy scale_out as-is (no resolution needed - uses points, not prices)
+        if exit_settings.scale_out:
+            resolved["scale_out"] = exit_settings.scale_out.model_dump()
 
         return resolved if resolved else None
 
@@ -1977,28 +2009,19 @@ class TradeService:
             resolved["stop_loss"] = self._resolve_exit_condition(
                 exit_settings.stop_loss.model_dump(), entry_price, direction, is_stop=True
             )
-            if exit_settings.take_profit:
-                resolved["take_profit"] = self._resolve_exit_condition(
-                    exit_settings.take_profit.model_dump(),
-                    entry_price,
-                    direction,
-                    is_stop=False,
-                )
             if exit_settings.breakeven:
                 resolved["breakeven"] = exit_settings.breakeven.model_dump()
             if exit_settings.trailing:
                 resolved["trailing"] = exit_settings.trailing.model_dump()
             if exit_settings.ema_exit:
                 resolved["ema_exit"] = exit_settings.ema_exit.model_dump()
+            if exit_settings.scale_out:
+                resolved["scale_out"] = exit_settings.scale_out.model_dump()
         else:
             # Legacy dict - use .get() for backward compatibility
             if exit_settings.get("stop_loss"):
                 resolved["stop_loss"] = self._resolve_exit_condition(
                     exit_settings["stop_loss"], entry_price, direction, is_stop=True
-                )
-            if exit_settings.get("take_profit"):
-                resolved["take_profit"] = self._resolve_exit_condition(
-                    exit_settings["take_profit"], entry_price, direction, is_stop=False
                 )
             if exit_settings.get("breakeven"):
                 resolved["breakeven"] = exit_settings["breakeven"]
@@ -2006,6 +2029,8 @@ class TradeService:
                 resolved["trailing"] = exit_settings["trailing"]
             if exit_settings.get("ema_exit"):
                 resolved["ema_exit"] = exit_settings["ema_exit"]
+            if exit_settings.get("scale_out"):
+                resolved["scale_out"] = exit_settings["scale_out"]
             # Legacy breakeven_trigger only in dict format
             if exit_settings.get("breakeven_trigger"):
                 resolved["breakeven_trigger"] = self._resolve_exit_condition(
@@ -2060,22 +2085,6 @@ class TradeService:
                 )
             # Remove relative field after conversion
             resolved.pop("points_from_entry", None)
-            return resolved
-
-        # Convert pct_from_entry to static_price (same direction logic as points)
-        if condition.get("pct_from_entry") is not None:
-            pct = condition["pct_from_entry"]
-            is_bullish = direction in ("bullish", "long")
-            if is_stop:
-                resolved["static_price"] = (
-                    entry_price * (1 - pct / 100) if is_bullish else entry_price * (1 + pct / 100)
-                )
-            else:
-                resolved["static_price"] = (
-                    entry_price * (1 + pct / 100) if is_bullish else entry_price * (1 - pct / 100)
-                )
-            # Remove relative field after conversion
-            resolved.pop("pct_from_entry", None)
             return resolved
 
         return resolved
@@ -2238,8 +2247,10 @@ class TradeService:
                 # contract_multiplier defaults to 1 for non-futures
                 mult = get_futures_multiplier(ticker)
                 contract_multiplier: float = float(mult) if mult else 1.0
-                qty = trade.get("quantity")
-                quantity: int = qty if qty is not None else 1
+                # Use remaining_quantity for trades with partial exits (scale-out)
+                # Use explicit None check because 0 is valid (all contracts exited)
+                remaining = trade.get("remaining_quantity")
+                quantity: int = remaining if remaining is not None else (trade.get("quantity") or 1)
                 entry_price = float(trade["entry_price"])
 
                 # Get current price
@@ -2263,18 +2274,34 @@ class TradeService:
                         "points": round(price_diff, 2),
                         "pnl_pct": round(pnl_pct, 2),
                         "pnl_dollars": round(pnl_dollars, 2),
+                        "price_updated_at": datetime.now(pytz.UTC).isoformat(),
                     }
                 )
 
-            # Closed positions P&L doesn't change, just send count
-            closed_count = await self.trade_repo.get_closed_trades_count(today_start)
+            # Get closed trades using Effective State logic (matches REST endpoint)
+            # This properly filters by latest backtest run, avoiding P&L from old runs
+            closed_trades = await self.repos.get_closed_trades_for_date(today_date, today_start)
+            closed_count = len(closed_trades)
+
+            # Sum P&L and points from the properly filtered closed trades
+            closed_pnl_total = sum(float(trade.get("pnl_dollars") or 0) for trade in closed_trades)
+
+            def calc_closed_points(trade_row: TradeRow) -> float:
+                entry = float(trade_row.get("entry_price") or 0)
+                exit_price = float(trade_row.get("exit_price") or 0)
+                if not entry or not exit_price:
+                    return 0.0
+                diff = exit_price - entry
+                return -diff if trade_row.get("direction") in ("short", "bearish") else diff
+
+            closed_points_total = sum(calc_closed_points(t) for t in closed_trades)
 
             # Pending orders count
             pending_count = await self.trade_repo.get_pending_trades_count(today_start)
 
             # Calculate totals for summary
             open_pnl_total = sum(pos["pnl_dollars"] for pos in open_pnl_updates)
-            closed_pnl_total = await self.trade_repo.get_closed_pnl_total(today_start)
+            open_points_total = sum(pos["points"] for pos in open_pnl_updates)
 
             # Build ticker_prices
             ticker_prices = await self._build_ticker_prices(today_date)
@@ -2288,10 +2315,11 @@ class TradeService:
                     "closed_count": closed_count,
                     "pending_count": pending_count,
                     "total_pnl_dollars": round(open_pnl_total + closed_pnl_total, 2),
+                    "total_points": round(open_points_total + closed_points_total, 2),
                 },
                 "ticker_prices": ticker_prices,
             }
 
         except Exception as e:
-            log_error(f"Failed to get positions P&L update: {e}")
+            log_error(f"Failed to get positions P&L update: {type(e).__name__}: {e}")
             raise

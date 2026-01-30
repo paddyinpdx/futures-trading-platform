@@ -422,17 +422,18 @@ class TestCancelTrade:
         assert updated["closed_at"] is not None
 
 
-class TestUpdateTradePriceProfitTarget:
-    """Tests for update_trade_price_profit_target method."""
+class TestUpdateTradeScaleOutTargets:
+    """Tests for update_trade_scale_out_targets method."""
 
     @pytest.mark.asyncio
-    async def test_updates_price_profit_target(self, db_with_trades):
-        """Should update price profit target in exit_settings JSONB."""
+    async def test_updates_scale_out_targets(self, db_with_trades):
+        """Should update scale_out targets in exit_settings JSONB."""
         repo = TradeRepository(db_with_trades)
 
         row = await db_with_trades.fetchrow("SELECT id FROM trades WHERE status = 'open' LIMIT 1")
 
-        updated = await repo.update_trade_price_profit_target(row["id"], Decimal("6100.00"))
+        targets = [{"points": 10.0, "quantity": 5}, {"points": 20.0, "quantity": 5}]
+        updated = await repo.update_trade_scale_out_targets(row["id"], targets)
 
         assert updated is not None
         # Verify exit_settings JSONB was updated
@@ -441,7 +442,8 @@ class TestUpdateTradePriceProfitTarget:
         exit_settings = updated["exit_settings"]
         if isinstance(exit_settings, str):
             exit_settings = json.loads(exit_settings)
-        assert exit_settings["take_profit"]["static_price"] == 6100.00
+        assert exit_settings["scale_out"]["enabled"] is True
+        assert exit_settings["scale_out"]["targets"] == targets
 
 
 class TestUpdateTradePriceStopLoss:

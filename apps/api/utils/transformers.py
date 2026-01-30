@@ -8,7 +8,7 @@ field handling and null-safe conversions.
 import json
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, Optional, cast
+from typing import Any, Optional
 from uuid import UUID
 
 from domain.types import PartialExitDict, ScaleOutFieldsDict, TradeExitRow, TradeRow
@@ -256,15 +256,16 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
     """Transform profit target and stop loss fields.
 
     Extracts stop/target from exit_settings JSONB column.
-    Supports standard format (stop_loss.static_price, take_profit.static_price)
-    and scale-out format (targets for profit taking).
+    - Stop loss: from stop_loss.static_price
+    - Profit targets: from scale_out.targets (the only mechanism for profit targets)
 
-    Note: Stop loss is always from the main stop_loss setting, not scale_out.
+    Note: take_profit.static_price has been removed. All profit targets use scale_out.
     """
     price_stop_loss = None
     price_profit_target = None
     breakeven_mode = None
     price_breakeven = None
+    scale_out_targets = None
 
     exit_settings = trade.get("exit_settings")
     if exit_settings:
@@ -283,36 +284,41 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
             if stop_loss and isinstance(stop_loss, dict):
                 price_stop_loss = safe_float(stop_loss.get("static_price"))
 
-            # Extract take_profit.static_price
-            take_profit = exit_settings.get("take_profit")
-            if take_profit and isinstance(take_profit, dict):
-                price_profit_target = safe_float(take_profit.get("static_price"))
-
             # Extract breakeven settings
             breakeven = exit_settings.get("breakeven")
             if breakeven and isinstance(breakeven, dict):
                 breakeven_mode = breakeven.get("mode", "price_pct")
                 price_breakeven = safe_float(breakeven.get("static_price"))
 
-            # If no static profit target found, check for scale-out targets
-            # Scale-out stores relative points, so we compute from entry_price
-            if price_profit_target is None:
-                scale_out = exit_settings.get("scale_out")
-                if scale_out and isinstance(scale_out, dict) and scale_out.get("enabled"):
-                    entry_price = safe_float(trade.get("entry_price"))
-                    direction = trade.get("direction", "long")
-                    is_long = direction in ("long", "bullish")
+            # Extract profit targets from scale_out.targets (the only mechanism)
+            scale_out = exit_settings.get("scale_out")
+            if scale_out and isinstance(scale_out, dict) and scale_out.get("enabled"):
+                entry_price = safe_float(trade.get("entry_price"))
+                direction = trade.get("direction", "long")
+                is_long = direction in ("long", "bullish")
 
-                    # Compute first target from scale_out.targets[0].points
-                    targets = scale_out.get("targets", [])
-                    if targets and isinstance(targets, list) and len(targets) > 0:
-                        first_target = cast(dict[str, Any], targets[0])
-                        first_target_points = safe_float(first_target.get("points"))
-                        if first_target_points and entry_price:
-                            if is_long:
-                                price_profit_target = entry_price + first_target_points
-                            else:
-                                price_profit_target = entry_price - first_target_points
+                targets = scale_out.get("targets", [])
+                if targets and isinstance(targets, list):
+                    # Build scale_out_targets for multi-tier display
+                    scale_out_targets = []
+                    for target in targets:
+                        if isinstance(target, dict):
+                            points = safe_float(target.get("points"))
+                            qty_raw = target.get("quantity", 0)
+                            qty = int(qty_raw) if isinstance(qty_raw, (int, float)) else 0
+                            if qty > 0 and points and entry_price:
+                                price = entry_price + points if is_long else entry_price - points
+                                scale_out_targets.append(
+                                    {
+                                        "points": points,
+                                        "quantity": qty,
+                                        "price": round(price, 2),
+                                    }
+                                )
+
+                    # Set price_profit_target from first target for backward compatibility
+                    if scale_out_targets:
+                        price_profit_target = scale_out_targets[0]["price"]
 
     return {
         "profit_target": None,  # Legacy field removed
@@ -321,6 +327,7 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
         "price_stop_loss": price_stop_loss,
         "breakeven_mode": breakeven_mode,
         "price_breakeven": price_breakeven,
+        "scale_out_targets": scale_out_targets,  # Full tiered targets for display
     }
 
 
@@ -341,17 +348,26 @@ def calculate_points(entry_price: float, compare_price: float, direction: str) -
     return round(points, 2)
 
 
-def transform_pnl_from_trade(trade: TradeRow) -> dict[str, Any]:
+def transform_pnl_from_trade(
+    trade: TradeRow, exits: list[TradeExitRow] | None = None
+) -> dict[str, Any]:
     """Transform P&L fields from stored trade values (for closed trades).
 
     Uses 2 decimal places for pnl_pct to accurately represent small percentage
     changes for futures trades (e.g., 0.08% on a 5-point move).
+
+    For scale-out trades with multiple exits, sums the points from each exit
+    (e.g., +5.8 pts + +10.0 pts = +15.8 pts total).
     """
-    # Calculate points from entry/exit prices
-    entry_price = float(trade.get("entry_price") or 0)
-    exit_price = float(trade.get("exit_price") or entry_price)
-    direction = trade.get("direction", "long")
-    points = calculate_points(entry_price, exit_price, direction)
+    # If exits provided, sum the points from all exits
+    if exits and len(exits) > 0:
+        points = round(sum(float(e.get("pnl_points") or 0) for e in exits), 2)
+    else:
+        # Fallback to entry/exit calculation for single-exit trades
+        entry_price = float(trade.get("entry_price") or 0)
+        exit_price = float(trade.get("exit_price") or entry_price)
+        direction = trade.get("direction", "long")
+        points = calculate_points(entry_price, exit_price, direction)
 
     return {
         "points": points,
@@ -362,15 +378,22 @@ def transform_pnl_from_trade(trade: TradeRow) -> dict[str, Any]:
     }
 
 
-def transform_closed_position(trade: TradeRow) -> dict[str, Any]:
+def transform_closed_position(
+    trade: TradeRow, exits: list[TradeExitRow] | None = None
+) -> dict[str, Any]:
     """
     Transform a closed trade record to API response format.
 
     Use for /positions/closed endpoint.
+
+    Args:
+        trade: Trade record from database
+        exits: Optional list of exit records for scale-out trades.
+               When provided, points are summed from all exits.
     """
     result = transform_base_trade_fields(trade)
     result.update(transform_exit_fields(trade))
-    result.update(transform_pnl_from_trade(trade))
+    result.update(transform_pnl_from_trade(trade, exits))
     result.update(transform_target_fields(trade))
     return result
 

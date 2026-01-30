@@ -416,48 +416,17 @@ class TestMissingPrice:
 
 
 class TestCheckExitConditions:
-    """Test the full exit condition evaluation."""
+    """Test the full exit condition evaluation.
 
-    @pytest.mark.asyncio
-    async def test_take_profit_triggered(self, mock_repos):
-        """Take profit condition should trigger and return correct reason."""
-        exit_settings = ExitSettings(
-            take_profit=ExitCondition(
-                watch_ticker="SPX",
-                static_price=6020.0,
-                zone_above=5.0,
-                zone_below=5.0,
-            ),
-            stop_loss=ExitCondition(
-                watch_ticker="SPX",
-                static_price=5980.0,
-                zone_above=5.0,
-                zone_below=5.0,
-            ),
-        )
-        prices = {"SPX": 6018.0}  # At take profit level
-
-        result = await check_condition_based_exits(
-            exit_settings=exit_settings,
-            current_prices=prices,
-            entry_price=6000.0,
-            repos=mock_repos,
-        )
-
-        assert result.triggered is True
-        assert result.reason == "take_profit"
-        assert "6020.0" in result.details
+    Note: take_profit as a separate ExitCondition has been removed.
+    Profit targets are now handled via scale_out.targets.
+    These tests focus on stop_loss condition checking.
+    """
 
     @pytest.mark.asyncio
     async def test_stop_loss_triggered(self, mock_repos):
-        """Stop loss condition should trigger when take profit not hit."""
+        """Stop loss condition should trigger when price hits stop level."""
         exit_settings = ExitSettings(
-            take_profit=ExitCondition(
-                watch_ticker="SPX",
-                static_price=6020.0,
-                zone_above=5.0,
-                zone_below=5.0,
-            ),
             stop_loss=ExitCondition(
                 watch_ticker="SPX",
                 static_price=5980.0,
@@ -478,45 +447,9 @@ class TestCheckExitConditions:
         assert result.reason == "stop_loss"
 
     @pytest.mark.asyncio
-    async def test_take_profit_priority_over_stop(self, mock_repos):
-        """When both conditions met, take profit should have priority."""
-        # Overlapping zones where both could trigger
-        exit_settings = ExitSettings(
-            take_profit=ExitCondition(
-                watch_ticker="SPX",
-                static_price=6000.0,
-                zone_above=10.0,
-                zone_below=10.0,
-            ),
-            stop_loss=ExitCondition(
-                watch_ticker="SPX",
-                static_price=6000.0,
-                zone_above=10.0,
-                zone_below=10.0,
-            ),
-        )
-        prices = {"SPX": 6000.0}
-
-        result = await check_condition_based_exits(
-            exit_settings=exit_settings,
-            current_prices=prices,
-            entry_price=5950.0,
-            repos=mock_repos,
-        )
-
-        assert result.triggered is True
-        assert result.reason == "take_profit"  # TP wins
-
-    @pytest.mark.asyncio
     async def test_no_conditions_triggered(self, mock_repos):
-        """No trigger when price doesn't meet any condition."""
+        """No trigger when price doesn't meet stop loss condition."""
         exit_settings = ExitSettings(
-            take_profit=ExitCondition(
-                watch_ticker="SPX",
-                static_price=6050.0,
-                zone_above=5.0,
-                zone_below=5.0,
-            ),
             stop_loss=ExitCondition(
                 watch_ticker="SPX",
                 static_price=5950.0,
@@ -524,7 +457,7 @@ class TestCheckExitConditions:
                 zone_below=5.0,
             ),
         )
-        prices = {"SPX": 6000.0}  # Between TP and SL
+        prices = {"SPX": 6000.0}  # Above stop loss
 
         result = await check_condition_based_exits(
             exit_settings=exit_settings,
@@ -538,17 +471,9 @@ class TestCheckExitConditions:
 
     @pytest.mark.asyncio
     async def test_no_trigger_when_no_conditions(self, mock_repos, required_stop_loss):
-        """Should not trigger when price is not at any exit condition."""
-        exit_settings = ExitSettings(
-            stop_loss=required_stop_loss,
-            take_profit=ExitCondition(
-                watch_ticker="SPX",
-                static_price=6050.0,
-                zone_above=5.0,
-                zone_below=5.0,
-            ),
-        )
-        prices = {"SPX": 6020.0}  # Not at take profit or stop loss
+        """Should not trigger when price is not at stop loss."""
+        exit_settings = ExitSettings(stop_loss=required_stop_loss)
+        prices = {"SPX": 6020.0}  # Not at stop loss
 
         result = await check_condition_based_exits(
             exit_settings=exit_settings,
@@ -582,38 +507,12 @@ class TestCheckExitConditions:
 
 
 class TestResolveEntryRelativeConditions:
-    """Test resolution of entry-relative conditions to static prices."""
+    """Test resolution of entry-relative conditions to static prices.
 
-    @pytest.fixture
-    def base_stop_loss(self):
-        """Base stop loss for tests that focus on take_profit."""
-        return ExitCondition(
-            watch_ticker="SPX",
-            points_from_entry=-50.0,
-            zone_above=2.0,
-            zone_below=2.0,
-        )
-
-    def test_resolves_take_profit(self, base_stop_loss):
-        """Take profit points_from_entry should convert to static_price."""
-        exit_settings = ExitSettings(
-            stop_loss=base_stop_loss,
-            take_profit=ExitCondition(
-                watch_ticker="SPX",
-                points_from_entry=20.0,
-                zone_above=5.0,
-                zone_below=5.0,
-            ),
-        )
-
-        resolved = resolve_entry_relative_conditions(
-            exit_settings=exit_settings,
-            entry_price=6000.0,
-            trade_ticker="SPX",
-        )
-
-        assert resolved.take_profit.static_price == 6020.0
-        assert resolved.take_profit.points_from_entry is None
+    Note: take_profit as a separate ExitCondition has been removed.
+    Profit targets are now handled via scale_out.targets.
+    These tests focus on stop_loss resolution only.
+    """
 
     def test_resolves_stop_loss(self):
         """Stop loss points_from_entry should convert to static_price."""
@@ -635,65 +534,12 @@ class TestResolveEntryRelativeConditions:
         assert resolved.stop_loss.static_price == 5985.0
         assert resolved.stop_loss.points_from_entry is None
 
-    def test_resolves_both_stop_and_take_profit(self):
-        """Both stop loss and take profit should be resolved."""
-        exit_settings = ExitSettings(
-            take_profit=ExitCondition(
-                watch_ticker="SPX",
-                points_from_entry=20.0,
-                zone_above=5.0,
-                zone_below=5.0,
-            ),
-            stop_loss=ExitCondition(
-                watch_ticker="SPX",
-                points_from_entry=-10.0,
-                zone_above=2.0,
-                zone_below=2.0,
-            ),
-        )
-
-        resolved = resolve_entry_relative_conditions(
-            exit_settings=exit_settings,
-            entry_price=6000.0,
-            trade_ticker="SPX",
-        )
-
-        assert resolved.take_profit.static_price == 6020.0
-        assert resolved.stop_loss.static_price == 5990.0
-
-    def test_leaves_non_relative_unchanged(self, base_stop_loss):
+    def test_leaves_static_stop_loss_unchanged(self):
         """Static price conditions should not be modified."""
         exit_settings = ExitSettings(
-            stop_loss=base_stop_loss,
-            take_profit=ExitCondition(
-                watch_ticker="SPX",
-                static_price=6030.0,
-                zone_above=5.0,
-                zone_below=5.0,
-            ),
-        )
-
-        resolved = resolve_entry_relative_conditions(
-            exit_settings=exit_settings,
-            entry_price=6000.0,
-            trade_ticker="SPX",
-        )
-
-        assert resolved.take_profit.static_price == 6030.0
-        assert resolved.take_profit.points_from_entry is None
-
-    def test_resolves_all_conditions(self):
-        """All entry-relative conditions should be resolved."""
-        exit_settings = ExitSettings(
-            take_profit=ExitCondition(
-                watch_ticker="SPX",
-                points_from_entry=25.0,
-                zone_above=5.0,
-                zone_below=5.0,
-            ),
             stop_loss=ExitCondition(
                 watch_ticker="SPX",
-                points_from_entry=-10.0,
+                static_price=5970.0,
                 zone_above=5.0,
                 zone_below=5.0,
             ),
@@ -705,8 +551,8 @@ class TestResolveEntryRelativeConditions:
             trade_ticker="SPX",
         )
 
-        assert resolved.take_profit.static_price == 6025.0
-        assert resolved.stop_loss.static_price == 5990.0
+        assert resolved.stop_loss.static_price == 5970.0
+        assert resolved.stop_loss.points_from_entry is None
 
     def test_short_direction_stop_loss(self):
         """For SHORT, stop loss at -10 points means 10 ABOVE entry (price going up is loss)."""
@@ -730,76 +576,6 @@ class TestResolveEntryRelativeConditions:
         assert resolved.stop_loss.static_price == 6010.0
         assert resolved.stop_loss.points_from_entry is None
 
-    def test_short_direction_take_profit(self, base_stop_loss):
-        """For SHORT, take profit at +20 points means 20 BELOW entry (price going down is profit)."""
-        exit_settings = ExitSettings(
-            stop_loss=base_stop_loss,
-            take_profit=ExitCondition(
-                watch_ticker="SPX",
-                points_from_entry=20.0,  # 20 points of profit
-                zone_above=5.0,
-                zone_below=5.0,
-            ),
-        )
-
-        resolved = resolve_entry_relative_conditions(
-            exit_settings=exit_settings,
-            entry_price=6000.0,
-            trade_ticker="SPX",
-            direction="short",
-        )
-
-        # For SHORT: +20 points profit = target 20 BELOW entry = 5980
-        assert resolved.take_profit.static_price == 5980.0
-        assert resolved.take_profit.points_from_entry is None
-
-    def test_short_direction_both_conditions(self):
-        """Both stop and take profit should be inverted for SHORT direction."""
-        exit_settings = ExitSettings(
-            take_profit=ExitCondition(
-                watch_ticker="SPX",
-                points_from_entry=20.0,
-                zone_above=5.0,
-                zone_below=5.0,
-            ),
-            stop_loss=ExitCondition(
-                watch_ticker="SPX",
-                points_from_entry=-10.0,
-                zone_above=2.0,
-                zone_below=2.0,
-            ),
-        )
-
-        resolved = resolve_entry_relative_conditions(
-            exit_settings=exit_settings,
-            entry_price=6000.0,
-            trade_ticker="SPX",
-            direction="bearish",  # Test alternative name
-        )
-
-        # For SHORT/BEARISH:
-        # Take profit +20 points = 20 BELOW entry = 5980
-        # Stop loss -10 points = 10 ABOVE entry = 6010
-        assert resolved.take_profit.static_price == 5980.0
-        assert resolved.stop_loss.static_price == 6010.0
-
-    def test_long_direction_explicit(self):
-        """Long direction should work the same as before (positive means above)."""
-        exit_settings = ExitSettings(
-            take_profit=ExitCondition(
-                watch_ticker="SPX",
-                points_from_entry=20.0,
-                zone_above=5.0,
-                zone_below=5.0,
-            ),
-            stop_loss=ExitCondition(
-                watch_ticker="SPX",
-                points_from_entry=-10.0,
-                zone_above=2.0,
-                zone_below=2.0,
-            ),
-        )
-
         resolved = resolve_entry_relative_conditions(
             exit_settings=exit_settings,
             entry_price=6000.0,
@@ -807,11 +583,9 @@ class TestResolveEntryRelativeConditions:
             direction="long",
         )
 
-        # For LONG: standard behavior
-        # Take profit +20 points = 20 ABOVE entry = 6020
-        # Stop loss -10 points = 10 BELOW entry = 5990
-        assert resolved.take_profit.static_price == 6020.0
+        # For LONG: -10 points = 10 BELOW entry = 5990
         assert resolved.stop_loss.static_price == 5990.0
+        assert resolved.stop_loss.points_from_entry is None
 
 
 # =============================================================================

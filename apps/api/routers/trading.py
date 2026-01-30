@@ -387,10 +387,11 @@ async def get_closed_trades(
 
     trades = []
     for trade in closed_trades:
-        result = transform_closed_position(trade)
-
-        # Add exits if this was a scale-out trade
+        # Get exits first so we can pass them to transform for correct points summation
         exits = exits_by_trade.get(trade["id"], [])
+        result = transform_closed_position(trade, exits)
+
+        # Add exits breakdown to response if this was a scale-out trade
         if exits:
             result["initial_quantity"] = trade.get("initial_quantity") or trade.get("quantity", 1)
             result["exits"] = [transform_partial_exit(e) for e in exits]
@@ -471,22 +472,60 @@ def _get_exit_setting_price(trade: TradeRow, setting_path: str) -> Optional[floa
 async def update_trade_price_profit_target(
     trade_id: str, body: PriceProfitTargetUpdate, repos: Repositories = Depends(get_repositories)
 ) -> TradeUpdateResponse:
-    """Update price-based profit target. Body: {"price_profit_target": 6050.00}"""
+    """
+    Update profit targets using scale_out.targets.
+
+    Body options:
+    - {"price_profit_target": 6050.00} - Single price target (converted to scale_out)
+    - {"scale_out_targets": [{"points": 10, "quantity": 5}, {"points": 20, "quantity": 5}]}
+    """
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
 
-    old_value = _get_exit_setting_price(trade, "take_profit.static_price")
+    entry_price = float(trade.get("entry_price") or 0)
+    direction = trade.get("direction", "long")
+    remaining_qty = trade.get("remaining_quantity") or trade.get("quantity", 1)
+    is_long = direction in ("long", "bullish")
 
-    updated = await repos.trades.update_trade_price_profit_target(
-        trade_uuid, body.price_profit_target
-    )
+    # Get old value for logging (from first scale_out target if exists)
+    old_value = None
+    import json
+
+    exit_settings = trade.get("exit_settings")
+    if exit_settings:
+        if isinstance(exit_settings, str):
+            try:
+                exit_settings = json.loads(exit_settings)
+            except json.JSONDecodeError:
+                exit_settings = {}
+        scale_out = exit_settings.get("scale_out", {})
+        targets = scale_out.get("targets", [])
+        if targets and entry_price:
+            first_points = targets[0].get("points", 0)
+            old_value = entry_price + first_points if is_long else entry_price - first_points
+
+    # Build scale_out targets
+    if body.scale_out_targets is not None:
+        # Use provided tiered targets directly
+        targets = [{"points": t.points, "quantity": t.quantity} for t in body.scale_out_targets]
+        new_value = body.scale_out_targets[0].points if body.scale_out_targets else 0
+        new_value_display = f"{len(body.scale_out_targets)} tiered targets"
+    else:
+        # Convert single price target to scale_out format
+        target_price = float(body.price_profit_target)  # type: ignore[arg-type]
+        points = target_price - entry_price if is_long else entry_price - target_price
+        targets = [{"points": round(points, 2), "quantity": remaining_qty}]
+        new_value = target_price
+        new_value_display = str(target_price)
+
+    updated = await repos.trades.update_trade_scale_out_targets(trade_uuid, targets)
 
     # Log the manual edit to trade_logs
     logger = TradeLogger(repos)
     await logger.log_target_edited(
         trade_id=trade_uuid,
         old_price=old_value,
-        new_price=float(body.price_profit_target),
+        new_price=new_value if isinstance(new_value, (int, float)) else targets[0]["points"],
         context_time=datetime.now(pytz.UTC),
     )
 
@@ -497,12 +536,12 @@ async def update_trade_price_profit_target(
             TradeSettingsChangedEvent(trade=dict(updated), timestamp=datetime.now(pytz.UTC)),
         )
 
-    log_info(f"Trade {trade_id} price profit target set to {body.price_profit_target}")
+    log_info(f"Trade {trade_id} profit targets updated: {new_value_display}")
     return TradeUpdateResponse(
         status="ok",
         trade_id=trade_id,
         previous=old_value,
-        new_value=float(body.price_profit_target),
+        new_value=new_value if isinstance(new_value, (int, float)) else None,
     )
 
 

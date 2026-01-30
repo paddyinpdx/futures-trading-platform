@@ -77,16 +77,17 @@ export function TradingProfiles() {
       migrated = true
     }
 
-    // Initialize scale_out with defaults if not present
-    // Default: full position @ +20pts, 0 @ second target (effectively single exit)
+    // Initialize scale_out with defaults if not present, or migrate enabled field
     const positionQty = settings.position?.quantity || 1
-    if (!settings.management?.exit_settings?.scale_out) {
+    const existingScaleOut = settings.management?.exit_settings?.scale_out
+    if (!existingScaleOut) {
+      // No scale_out at all - create with enabled: false (user must enable)
       settings.management = {
         ...settings.management,
         exit_settings: {
           ...settings.management?.exit_settings,
           scale_out: {
-            enabled: true,
+            enabled: false,
             targets: [
               { points: 20, quantity: positionQty },
               { points: 30, quantity: 0 },
@@ -95,6 +96,10 @@ export function TradingProfiles() {
           },
         },
       }
+      migrated = true
+    } else if (existingScaleOut.enabled === undefined) {
+      // scale_out exists but no enabled field - default to true for backwards compat
+      settings.management.exit_settings.scale_out.enabled = existingScaleOut.targets?.length > 0
       migrated = true
     }
     // Migrate old quantity_pct to quantity if needed
@@ -129,13 +134,26 @@ export function TradingProfiles() {
   const handleSave = async () => {
     if (!selectedProfile || !editedSettings) return
 
+    // Validate scale_out quantities sum to position quantity
+    const scaleOut = editedSettings.management?.exit_settings?.scale_out
+    if (scaleOut?.enabled) {
+      const positionQty = editedSettings.position?.quantity || 1
+      const totalScaleOutQty = (scaleOut.targets || []).reduce(
+        (sum: number, t: { quantity?: number }) => sum + (t.quantity || 0),
+        0
+      )
+      if (totalScaleOutQty !== positionQty) {
+        toast.error(
+          `Take Profit quantities (${totalScaleOutQty}) must equal position quantity (${positionQty})`
+        )
+        return
+      }
+    }
+
     try {
       // Strip instrument_type from position - it's derived from ticker on the backend
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const { instrument_type, ...positionWithoutType } = (editedSettings.position || {}) as Record<string, unknown>
-
-      // scale_out targets already use quantity (absolute contracts)
-      const scaleOut = editedSettings.management?.exit_settings?.scale_out
 
       const settingsToSave = {
         ...editedSettings,
@@ -431,8 +449,8 @@ export function TradingProfiles() {
                     max={100}
                   />
                 </div>
-                <div className="flex flex-col">
-                  <Label>Max Open</Label>
+                <div className="flex items-center gap-2">
+                  <Label>Max Open Positions:</Label>
                   <input
                     type="number"
                     value={editedSettings.management.max_open_trades || 3}
@@ -765,13 +783,42 @@ export function TradingProfiles() {
 
                 {/* Tiered Profit Taking (Scale-Out) */}
                 <div className="py-2">
-                  <div className="flex items-center gap-2 mb-2">
+                  <div className="flex items-center gap-3 mb-2">
+                    <input
+                      type="checkbox"
+                      checked={editedSettings.management.exit_settings?.scale_out?.enabled ?? false}
+                      onChange={(e) => {
+                        const currentScaleOut = editedSettings.management.exit_settings?.scale_out
+                        const positionQty = editedSettings.position?.quantity || 1
+                        updateManagement({
+                          exit_settings: {
+                            ...editedSettings.management.exit_settings,
+                            scale_out: e.target.checked
+                              ? {
+                                  enabled: true,
+                                  targets: currentScaleOut?.targets || [
+                                    { points: 20, quantity: positionQty },
+                                    { points: 30, quantity: 0 },
+                                  ],
+                                  runner_breakeven_trigger: currentScaleOut?.runner_breakeven_trigger ?? null,
+                                }
+                              : {
+                                  ...currentScaleOut,
+                                  enabled: false,
+                                },
+                          },
+                        })
+                      }}
+                      className="h-4 w-4"
+                    />
                     <span className="text-sm font-medium text-green-600 w-24">Take Profit</span>
                     <span className="text-xs text-muted-foreground">
                       (tiered exits - second row 0 = single exit)
                     </span>
                   </div>
 
+                  {editedSettings.management.exit_settings?.scale_out?.enabled && (
+                  <>
                   {/* Target 1 */}
                   <div className="flex items-center gap-2 ml-4 mb-1">
                     <input
@@ -899,10 +946,27 @@ export function TradingProfiles() {
                     <span className="text-sm text-muted-foreground">pts</span>
                   </div>
 
+                  {/* Validation warning */}
+                  {(() => {
+                    const positionQty = editedSettings.position?.quantity || 1
+                    const targets = editedSettings.management.exit_settings?.scale_out?.targets || []
+                    const totalQty = targets.reduce((sum: number, t: { quantity?: number }) => sum + (t.quantity || 0), 0)
+                    if (totalQty !== positionQty) {
+                      return (
+                        <div className="ml-4 text-xs text-red-500 font-medium">
+                          ⚠ Quantities must equal position size ({totalQty} ≠ {positionQty})
+                        </div>
+                      )
+                    }
+                    return null
+                  })()}
+
                   {/* Note about MES Prior RTH High/Low Scalp */}
                   <div className="ml-4 text-xs text-muted-foreground/70 italic">
                     Note: Does not apply to MES Prior RTH High/Low Scalp (HLS) — those use backtest-optimized settings.
                   </div>
+                  </>
+                  )}
                 </div>
 
                 {/* Loss of 5m 8 EMA */}

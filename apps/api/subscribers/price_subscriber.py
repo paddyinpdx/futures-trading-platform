@@ -63,6 +63,7 @@ if TYPE_CHECKING:
 
 async def broadcast_positions_pnl_update(
     get_trading_engine: Callable[..., Any],
+    ticker: str = "unknown",
 ) -> None:
     """
     Broadcast lightweight P&L update to frontend.
@@ -72,14 +73,25 @@ async def broadcast_positions_pnl_update(
     into existing state. Structure comes from REST API.
     """
     if should_suppress_broadcast():
+        log_debug(f"[PNL_BROADCAST] Suppressed for ticker={ticker}")
         return
 
     trading_engine = get_trading_engine() if get_trading_engine is not None else None
 
     if not trading_engine:
+        log_debug(f"[PNL_BROADCAST] No trading engine for ticker={ticker}")
         return
 
     pnl_update = await trading_engine.get_positions_pnl_update()
+    open_count = len(pnl_update.get("open_positions", []))
+
+    # Debug logging to trace P&L update issues (visible when LOG_LEVEL=DEBUG)
+    if open_count > 0:
+        log_debug(
+            f"[PNL_BROADCAST] {ticker}: open={open_count}, "
+            f"pnl=${pnl_update.get('summary', {}).get('total_pnl_dollars', 0):.2f}"
+        )
+
     await send_to_frontend("PositionsSnapshotEvent", pnl_update)
 
 
@@ -225,8 +237,9 @@ class PositionsSnapshotSubscriber:
         try:
             # Use lightweight P&L update for periodic broadcasts
             # Full snapshots only sent on trade lifecycle events
-            await broadcast_positions_pnl_update(self.get_trading_engine)
+            await broadcast_positions_pnl_update(self.get_trading_engine, ticker=event.ticker)
         except Exception as e:  # noqa: BLE001 - event handler boundary
+            log_error(f"[POSITIONS_SNAPSHOT] EXCEPTION for {event.ticker}: {type(e).__name__}: {e}")
             error_service = self.get_error_service() if self.get_error_service is not None else None
             if error_service:
                 await error_service.report_error(

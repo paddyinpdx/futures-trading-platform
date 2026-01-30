@@ -465,11 +465,6 @@ class ExitCondition(BaseModel):
         None, description="Points offset from entry (positive for profit, negative for loss)"
     )
 
-    # Percentage from entry price
-    pct_from_entry: Optional[float] = Field(
-        None, description="Percentage offset from entry (positive for profit, negative for loss)"
-    )
-
     # Market condition trigger
     condition_name: Optional[str] = Field(
         None, description="Market condition field (e.g., 'momentum_state')"
@@ -520,26 +515,34 @@ class ExitSettings(BaseModel):
     Exit configuration for a trade or profile.
 
     All exit conditions in one place with 1:1 mapping to UI controls and monitoring functions:
-    - stop_loss: ExitCondition → check_stop_loss() - REQUIRED (unless scale_out enabled)
-    - take_profit: ExitCondition → check_take_profit()
+    - stop_loss: ExitCondition → check_stop_loss() - REQUIRED
+    - scale_out: ScaleOutSettings → check_scale_out_exits() - REQUIRED for profit targets
     - breakeven: BreakevenSettings → check_breakeven()
     - trailing: TrailingSettings → check_trailing_stop()
     - ema_exit: EMAExitSettings → check_ema_exit()
-    - scale_out: ScaleOutSettings → check_scale_out_exits() (profile-driven partial exits)
+
+    Note: take_profit as a separate ExitCondition has been removed. All profit targets
+    use scale_out.targets. A "single target" is just [{points: X, quantity: ALL}].
     """
 
-    # Condition-based exits (price/level targets)
+    # Stop loss condition
     stop_loss: ExitCondition = Field(
         ..., description="Condition that triggers stop-loss exit - REQUIRED"
     )
-    take_profit: Optional[ExitCondition] = Field(
-        None, description="Condition that triggers profit-taking exit"
+
+    # Scale-out exits (THE mechanism for profit targets)
+    scale_out: Optional[ScaleOutSettings] = Field(
+        None,
+        description="Scale-out configuration for profit targets. "
+        "A single target is just one entry with full quantity.",
     )
 
-    # Percentage-based exits
+    # Breakeven
     breakeven: Optional[BreakevenSettings] = Field(
-        None, description="Move stop to breakeven after reaching trigger % profit"
+        None, description="Move stop to breakeven after reaching trigger profit"
     )
+
+    # Trailing stop
     trailing: Optional[TrailingSettings] = Field(
         None, description="Trail stop behind peak P&L after trigger % reached"
     )
@@ -547,13 +550,6 @@ class ExitSettings(BaseModel):
     # EMA-based exit
     ema_exit: Optional[EMAExitSettings] = Field(
         None, description="Exit when price crosses EMA against position direction"
-    )
-
-    # Scale-out exits (profile-driven partial exits)
-    scale_out: Optional[ScaleOutSettings] = Field(
-        None,
-        description="Scale-out configuration for partial exits at multiple targets. "
-        "When enabled, overrides single take_profit with multi-target exits.",
     )
 
 

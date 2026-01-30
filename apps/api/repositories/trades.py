@@ -465,31 +465,35 @@ class TradeRepository(BaseRepository):
         """
         return await self.execute(query, trade_id)
 
-    async def update_trade_price_profit_target(
-        self, trade_id: UUID, price_profit_target: Decimal
+    async def update_trade_scale_out_targets(
+        self, trade_id: UUID, targets: list[dict]
     ) -> Optional[TradeRow]:
         """
-        Update a trade's price-based profit target in exit_settings JSONB.
+        Update a trade's scale_out targets in exit_settings JSONB.
 
         Args:
             trade_id: The trade UUID
-            price_profit_target: New profit target price
+            targets: List of target dicts with {points, quantity}
 
         Returns:
             Updated trade row
         """
-        # Update the take_profit.static_price in exit_settings JSONB
+        import json
+
+        # Build the scale_out structure
+        scale_out = {"enabled": True, "targets": targets}
+
         query = """
             UPDATE trades
             SET exit_settings = jsonb_set(
                 COALESCE(exit_settings, '{}'),
-                '{take_profit,static_price}',
-                to_jsonb($1::numeric)
+                '{scale_out}',
+                $1::jsonb
             )
             WHERE id = $2
             RETURNING *
         """
-        row = await self.fetchrow(query, price_profit_target, trade_id)
+        row = await self.fetchrow(query, json.dumps(scale_out), trade_id)
         return cast(TradeRow, row) if row else None
 
     async def update_trade_price_stop_loss(
@@ -631,15 +635,6 @@ class TradeRepository(BaseRepository):
         """
         result = await self.fetchval(query, since)
         return result or 0
-
-    async def get_closed_pnl_total(self, since: datetime) -> float:
-        """Get total P&L from closed trades since a given time."""
-        query = """
-            SELECT COALESCE(SUM(pnl_dollars), 0) FROM trades
-            WHERE status = 'closed' AND closed_at >= $1
-        """
-        result = await self.fetchval(query, since)
-        return float(result or 0)
 
     async def update_peak_pnl(self, trade_id: UUID, peak_pnl_pct: Decimal) -> None:
         """
@@ -1148,6 +1143,22 @@ class TradeRepository(BaseRepository):
             trade_id,
         )
         return [cast(TradeExitRow, dict(row)) for row in rows]
+
+    async def get_partial_exits_pnl(self, trade_id: UUID) -> float:
+        """
+        Get total P&L from all partial exits for a trade.
+
+        Args:
+            trade_id: The trade UUID
+
+        Returns:
+            Sum of pnl_dollars from all partial exits, or 0 if none
+        """
+        result = await self.fetchval(
+            "SELECT COALESCE(SUM(pnl_dollars), 0) FROM trade_exits WHERE trade_id = $1",
+            trade_id,
+        )
+        return float(result or 0)
 
     async def get_exits_for_trades(self, trade_ids: List[UUID]) -> Dict[UUID, List[TradeExitRow]]:
         """

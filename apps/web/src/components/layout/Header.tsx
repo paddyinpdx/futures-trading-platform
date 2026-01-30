@@ -20,7 +20,7 @@ const formatDate = (dateStr: string): string => {
 export function Header() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const { summary, fetchAll } = usePositionsStore()
-  const { tickerPrices, globalDate, isHistoricalMode, historicalPnL, setHistoricalPnL } = useSystemStore()
+  const { tickerPrices, globalDate, isHistoricalMode, historicalPnL, setHistoricalPnL, historicalPoints, setHistoricalPoints } = useSystemStore()
   const isHistorical = isHistoricalMode()
 
   useEffect(() => {
@@ -29,17 +29,24 @@ export function Header() {
     fetchAll()
   }, [fetchAll])
 
-  // Fetch historical P&L when in historical mode (only if not already set from backtest)
+  // Fetch historical P&L and points when in historical mode (only if not already set from backtest)
   useEffect(() => {
     if (isHistorical && historicalPnL === null) {
       api.getHistoricalSummary(globalDate)
-        .then(data => setHistoricalPnL(data.total_pnl_dollars))
-        .catch(() => setHistoricalPnL(null))
+        .then(data => {
+          setHistoricalPnL(data.total_pnl_dollars)
+          setHistoricalPoints(data.total_points)
+        })
+        .catch(() => {
+          setHistoricalPnL(null)
+          setHistoricalPoints(null)
+        })
     }
-  }, [isHistorical, globalDate, historicalPnL, setHistoricalPnL])
+  }, [isHistorical, globalDate, historicalPnL, setHistoricalPnL, setHistoricalPoints])
 
-  // Determine which P&L value to show
+  // Determine which P&L and points values to show
   const displayPnL = isHistorical ? historicalPnL : summary?.total_pnl_dollars
+  const displayPoints = isHistorical ? historicalPoints : summary?.total_points
   const pnlLabel = isHistorical ? `P&L for ${formatDate(globalDate)}` : "Today's P&L"
 
   return (
@@ -92,10 +99,18 @@ export function Header() {
         <div className="ml-auto flex items-center space-x-6">
           <div className="flex items-center space-x-6">
             {(summary || displayPnL !== undefined) && (
-              <div className="flex flex-col items-end">
+              <div className="flex flex-col items-center">
                 <span className="text-xs text-muted-foreground">{pnlLabel}</span>
-                <div className="text-lg font-bold">
+                <div className="flex items-baseline gap-2 text-lg font-semibold">
                   <PnLDisplay value={displayPnL ?? 0} type="currency" />
+                  {displayPoints !== undefined && displayPoints !== null && (
+                    <>
+                      <span className="text-muted-foreground font-normal">/</span>
+                      <span className={displayPoints >= 0 ? 'text-success' : 'text-destructive'}>
+                        {displayPoints >= 0 ? '+' : ''}{displayPoints.toFixed(2)} pts
+                      </span>
+                    </>
+                  )}
                 </div>
               </div>
             )}

@@ -229,6 +229,60 @@ async def db_pool():
     await pool.close()
 
 
+@pytest.fixture
+async def system_config(db_pool):
+    """
+    Load real SystemConfig for integration tests.
+
+    Loads from the project's config/system.yml, adjusted for test paths.
+    Uses db_pool for any database-backed settings.
+    """
+    import yaml
+    from pathlib import Path
+
+    from constants import MARKET_CLOSE, MARKET_OPEN, TIMEZONE
+    from schemas.system_config import SystemConfig, AccountConfig
+
+    # Find config file relative to project root (tests run from apps/api/)
+    config_paths = [
+        Path(__file__).parent.parent.parent.parent / "config" / "system.yml",  # From tests/
+        Path("../../config/system.yml"),  # Relative fallback
+    ]
+
+    yaml_config = {}
+    for path in config_paths:
+        if path.exists():
+            with open(path) as f:
+                full_config = yaml.safe_load(f)
+                yaml_config = full_config.get("trading", {})
+            break
+
+    # Build accounts list
+    accounts = []
+    for acc in yaml_config.get("accounts", []):
+        accounts.append(
+            AccountConfig(
+                name=acc["name"],
+                type=acc["type"],
+                credentials=acc.get("credentials"),
+            )
+        )
+
+    # If no accounts found, create a test account
+    if not accounts:
+        accounts = [AccountConfig(name="Test", type="paper")]
+
+    return SystemConfig(
+        timezone=TIMEZONE,
+        market_open=MARKET_OPEN,
+        market_close=MARKET_CLOSE,
+        accounts=accounts,
+        active_account=yaml_config.get("active_account", "Test"),
+        live_trading=False,  # Always False for tests
+        announce_trades=False,  # No TTS in tests
+    )
+
+
 # ============= Test Data Helpers =============
 
 

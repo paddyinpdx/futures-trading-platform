@@ -20,6 +20,8 @@ from schemas.trading_profiles import (
     EMAExitSettings,
     ExitCondition,
     ExitSettings,
+    ScaleOutSettings,
+    ScaleOutTarget,
     TrailingSettings,
 )
 
@@ -119,30 +121,6 @@ class TestResolveExitSettingsFromConfig:
         assert "stop_loss" in result
         assert result["stop_loss"]["static_price"] == 110.0  # Above entry for bearish
 
-    def test_typed_exit_settings_with_take_profit(self, resolver):
-        """Test typed ExitSettings with both stop loss and take profit."""
-        exit_settings = ExitSettings(
-            stop_loss=ExitCondition(points_from_entry=10.0),
-            take_profit=ExitCondition(points_from_entry=20.0),
-        )
-
-        result = resolver(exit_settings, entry_price=100.0, direction="bullish")
-
-        assert result["stop_loss"]["static_price"] == 90.0  # Below entry
-        assert result["take_profit"]["static_price"] == 120.0  # Above entry
-
-    def test_typed_exit_settings_bearish_with_take_profit(self, resolver):
-        """Test bearish trade with both stop and target."""
-        exit_settings = ExitSettings(
-            stop_loss=ExitCondition(points_from_entry=10.0),
-            take_profit=ExitCondition(points_from_entry=20.0),
-        )
-
-        result = resolver(exit_settings, entry_price=100.0, direction="bearish")
-
-        assert result["stop_loss"]["static_price"] == 110.0  # Above entry for bearish
-        assert result["take_profit"]["static_price"] == 80.0  # Below entry for bearish
-
     def test_typed_exit_settings_with_breakeven(self, resolver):
         """Test typed ExitSettings with breakeven settings (passed through)."""
         exit_settings = ExitSettings(
@@ -199,11 +177,36 @@ class TestResolveExitSettingsFromConfig:
         assert result["ema_exit"]["timeframe"] == "5m"
         assert result["ema_exit"]["period"] == 8
 
+    def test_typed_exit_settings_with_scale_out(self, resolver):
+        """Test typed ExitSettings with scale_out (passed through, no resolution needed)."""
+        exit_settings = ExitSettings(
+            stop_loss=ExitCondition(points_from_entry=10.0),
+            scale_out=ScaleOutSettings(
+                enabled=True,
+                targets=[
+                    ScaleOutTarget(points=5.0, quantity=5),
+                    ScaleOutTarget(points=20.0, quantity=5),
+                ],
+                runner_breakeven_trigger=20.0,
+                stop_loss_points=10.0,
+            ),
+        )
+
+        result = resolver(exit_settings, entry_price=100.0, direction="bullish")
+
+        assert "scale_out" in result
+        assert result["scale_out"]["enabled"] is True
+        assert len(result["scale_out"]["targets"]) == 2
+        assert result["scale_out"]["targets"][0]["points"] == 5.0
+        assert result["scale_out"]["targets"][0]["quantity"] == 5
+        assert result["scale_out"]["targets"][1]["points"] == 20.0
+        assert result["scale_out"]["runner_breakeven_trigger"] == 20.0
+        assert result["scale_out"]["stop_loss_points"] == 10.0
+
     def test_typed_exit_settings_all_options(self, resolver):
         """Test typed ExitSettings with all options set."""
         exit_settings = ExitSettings(
             stop_loss=ExitCondition(points_from_entry=10.0),
-            take_profit=ExitCondition(points_from_entry=20.0),
             breakeven=BreakevenSettings(
                 enabled=True,
                 trigger_type="points",
@@ -221,15 +224,23 @@ class TestResolveExitSettingsFromConfig:
                 reclaim_minutes=10,
                 loss_buffer_points=3.0,
             ),
+            scale_out=ScaleOutSettings(
+                enabled=True,
+                targets=[
+                    ScaleOutTarget(points=5.0, quantity=5),
+                    ScaleOutTarget(points=20.0, quantity=5),
+                ],
+                stop_loss_points=10.0,
+            ),
         )
 
         result = resolver(exit_settings, entry_price=100.0, direction="bullish")
 
         assert "stop_loss" in result
-        assert "take_profit" in result
         assert "breakeven" in result
         assert "trailing" in result
         assert "ema_exit" in result
+        assert "scale_out" in result
 
     # =========================================================================
     # LEGACY DICT FORMAT TESTS
@@ -255,18 +266,6 @@ class TestResolveExitSettingsFromConfig:
         result = resolver(exit_settings, entry_price=100.0, direction="bearish")
 
         assert result["stop_loss"]["static_price"] == 110.0
-
-    def test_legacy_dict_with_take_profit(self, resolver):
-        """Test legacy dict with both stop and target."""
-        exit_settings = {
-            "stop_loss": {"points_from_entry": 10.0},
-            "take_profit": {"points_from_entry": 20.0},
-        }
-
-        result = resolver(exit_settings, entry_price=100.0, direction="bullish")
-
-        assert result["stop_loss"]["static_price"] == 90.0
-        assert result["take_profit"]["static_price"] == 120.0
 
     def test_legacy_dict_with_breakeven(self, resolver):
         """Test legacy dict with breakeven (passed through as-is)."""
@@ -313,6 +312,28 @@ class TestResolveExitSettingsFromConfig:
         result = resolver(exit_settings, entry_price=100.0, direction="bullish")
 
         assert result["ema_exit"]["enabled"] is True
+
+    def test_legacy_dict_with_scale_out(self, resolver):
+        """Test legacy dict with scale_out (passed through as-is)."""
+        exit_settings = {
+            "stop_loss": {"points_from_entry": 10.0},
+            "scale_out": {
+                "enabled": True,
+                "targets": [
+                    {"points": 5.0, "quantity": 5},
+                    {"points": 20.0, "quantity": 5},
+                ],
+                "runner_breakeven_trigger": 20.0,
+                "stop_loss_points": 10.0,
+            },
+        }
+
+        result = resolver(exit_settings, entry_price=100.0, direction="bullish")
+
+        assert "scale_out" in result
+        assert result["scale_out"]["enabled"] is True
+        assert len(result["scale_out"]["targets"]) == 2
+        assert result["scale_out"]["targets"][0]["points"] == 5.0
 
     def test_legacy_dict_with_breakeven_trigger(self, resolver):
         """Test legacy dict with old-style breakeven_trigger (resolved like a target)."""
@@ -453,7 +474,6 @@ class TestResolveExitSettings:
                     "max_open_trades": 3,
                     "exit_settings": {
                         "stop_loss": {"points_from_entry": 10.0},
-                        "take_profit": {"points_from_entry": 20.0},
                     },
                 },
             },
@@ -472,7 +492,6 @@ class TestResolveExitSettings:
 
         assert result is not None
         assert result["stop_loss"]["static_price"] == 90.0
-        assert result["take_profit"]["static_price"] == 120.0
         mock_repos.trading_profiles.get_by_name.assert_called_once_with("test-profile")
 
     @pytest.mark.asyncio
@@ -555,7 +574,6 @@ class TestResolveExitSettings:
                     "max_open_trades": 3,
                     "exit_settings": {
                         "stop_loss": {"points_from_entry": 10.0},
-                        "take_profit": {"points_from_entry": 20.0},
                     },
                 },
             },
@@ -571,9 +589,8 @@ class TestResolveExitSettings:
             profile_name="test-profile",
         )
 
-        # Bearish: stop above entry, target below entry
+        # Bearish: stop above entry
         assert result["stop_loss"]["static_price"] == 110.0
-        assert result["take_profit"]["static_price"] == 80.0
 
     @pytest.mark.asyncio
     async def test_profile_with_all_exit_types(self, mock_trade_service, mock_repos):
@@ -589,7 +606,6 @@ class TestResolveExitSettings:
                     "max_open_trades": 3,
                     "exit_settings": {
                         "stop_loss": {"points_from_entry": 10.0},
-                        "take_profit": {"points_from_entry": 20.0},
                         "breakeven": {
                             "enabled": True,
                             "trigger_type": "points",
@@ -607,6 +623,15 @@ class TestResolveExitSettings:
                             "reclaim_minutes": 10,
                             "loss_buffer_points": 3.0,
                         },
+                        "scale_out": {
+                            "enabled": True,
+                            "targets": [
+                                {"points": 5.0, "quantity": 5},
+                                {"points": 20.0, "quantity": 5},
+                            ],
+                            "runner_breakeven_trigger": 20.0,
+                            "stop_loss_points": 10.0,
+                        },
                     },
                 },
             },
@@ -623,12 +648,14 @@ class TestResolveExitSettings:
         )
 
         assert "stop_loss" in result
-        assert "take_profit" in result
         assert "breakeven" in result
         assert "trailing" in result
         assert "ema_exit" in result
+        assert "scale_out" in result
 
         # Verify non-price settings are passed through
         assert result["breakeven"]["enabled"] is True
         assert result["trailing"]["trigger_pct"] == 30.0
         assert result["ema_exit"]["timeframe"] == "5m"
+        assert result["scale_out"]["enabled"] is True
+        assert len(result["scale_out"]["targets"]) == 2

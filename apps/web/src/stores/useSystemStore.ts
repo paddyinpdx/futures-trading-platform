@@ -57,6 +57,7 @@ interface SystemStore {
   // Historical mode state
   historicalPrices: HistoricalPrices
   historicalPnL: number | null
+  historicalPoints: number | null
   backtestProfileName: string | null  // Profile used for current backtest context
 
   setConnected: (connected: boolean) => void
@@ -78,6 +79,7 @@ interface SystemStore {
   // Historical mode actions
   setHistoricalPrices: (prices: HistoricalPrices) => void
   setHistoricalPnL: (pnl: number | null) => void
+  setHistoricalPoints: (points: number | null) => void
   setBacktestProfile: (profileName: string | null) => void
   enterHistoricalMode: (date: string, profileName?: string, pnl?: number) => void
   returnToLive: () => void
@@ -106,6 +108,7 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
   // Historical mode state
   historicalPrices: {},
   historicalPnL: null,
+  historicalPoints: null,
   backtestProfileName: null,
 
   setConnected: (connected) => {
@@ -217,6 +220,10 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
     set({ historicalPnL: pnl })
   },
 
+  setHistoricalPoints: (points) => {
+    set({ historicalPoints: points })
+  },
+
   setBacktestProfile: (profileName) => {
     set({ backtestProfileName: profileName })
   },
@@ -227,6 +234,7 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
       backtestProfileName: profileName ?? null,
       historicalPrices: {},  // Will be fetched by Header
       historicalPnL: pnl ?? null,   // Use provided P&L or fetch later
+      historicalPoints: null,  // Will be fetched by Header
     })
   },
 
@@ -236,6 +244,7 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
       backtestProfileName: null,
       historicalPrices: {},
       historicalPnL: null,
+      historicalPoints: null,
     })
   },
 

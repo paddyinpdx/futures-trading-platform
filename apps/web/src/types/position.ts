@@ -9,6 +9,13 @@ export interface PartialExit {
   closed_at: string
 }
 
+/** A tiered take profit target for scale-out trades */
+export interface ScaleOutTarget {
+  points: number
+  quantity: number
+  price: number  // Computed absolute price for display
+}
+
 export interface Position {
   id: string
   opened_at: string
@@ -56,6 +63,7 @@ export interface Position {
   partial_exits?: PartialExit[]  // For open trades with partial closes
   realized_pnl_dollars?: number  // Sum of P&L from partial exits
   exits?: PartialExit[]          // For closed trades (all exits)
+  scale_out_targets?: ScaleOutTarget[]  // Tiered take profit targets
 }
 
 export interface PositionsPnL {
@@ -63,5 +71,6 @@ export interface PositionsPnL {
   closed_count: number
   breakeven_count: number
   total_pnl_dollars: number
+  total_points?: number
   exit_breakdown: Record<string, number>
 }

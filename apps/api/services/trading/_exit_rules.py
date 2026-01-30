@@ -481,12 +481,6 @@ def _resolve_condition_price(
             points = -points
         return entry_price + points
 
-    if condition.pct_from_entry is not None:
-        pct = condition.pct_from_entry
-        if is_short:
-            pct = -pct
-        return entry_price * (1 + pct / 100)
-
     # Level-based or zone-based conditions need async resolution
     if condition.level_name is not None:
         return None  # Requires database lookup
@@ -656,25 +650,6 @@ async def check_condition_based_exits(
     Returns:
         ExitConditionResult with triggered status and reason
     """
-    # Check take profit
-    if exit_settings.take_profit:
-        if await is_condition_met(
-            exit_settings.take_profit,
-            current_prices,
-            entry_price,
-            repos,
-            is_candle_close,
-            as_of_time,
-            direction,
-        ):
-            tp = exit_settings.take_profit
-            details = _describe_condition(tp, "take profit")
-            return ExitConditionResult(
-                triggered=True,
-                reason="take_profit",
-                details=details,
-            )
-
     # Check stop loss
     if exit_settings.stop_loss:
         if await is_condition_met(
@@ -846,14 +821,13 @@ async def filter_invalidated_conditions(
     filtered = copy.deepcopy(exit_settings)
 
     # Check each condition for invalidation
-    for field in ["take_profit", "stop_loss"]:
-        condition = getattr(filtered, field)
-        if condition:
-            if await is_condition_invalidated(
-                condition, entry_price, trade_ticker, repos, direction
-            ):
-                setattr(filtered, field, None)
-                log_debug(f"Filtered out {field} due to invalidation zone")
+    # Only check stop_loss - take_profit has been removed (use scale_out.targets instead)
+    if filtered.stop_loss:
+        if await is_condition_invalidated(
+            filtered.stop_loss, entry_price, trade_ticker, repos, direction
+        ):
+            filtered.stop_loss = None
+            log_debug("Filtered out stop_loss due to invalidation zone")
 
     return filtered
 
@@ -886,15 +860,15 @@ def resolve_entry_relative_conditions(
     # Direction matters: for SHORT, price going UP is a loss, so negate the offset
     is_short = direction in ("short", "bearish")
 
-    for field in ["take_profit", "stop_loss"]:
-        condition = getattr(resolved, field)
-        if condition and condition.points_from_entry is not None:
-            # Convert to static price
-            original_points = condition.points_from_entry
-            points = -original_points if is_short else original_points
-            resolved_price = entry_price + points
-            condition.static_price = resolved_price
-            condition.points_from_entry = None
-            log_debug(f"Resolved {field}: {original_points} pts -> {resolved_price}")
+    # Only resolve stop_loss - take_profit has been removed (use scale_out.targets instead)
+    condition = resolved.stop_loss
+    if condition and condition.points_from_entry is not None:
+        # Convert to static price
+        original_points = condition.points_from_entry
+        points = -original_points if is_short else original_points
+        resolved_price = entry_price + points
+        condition.static_price = resolved_price
+        condition.points_from_entry = None
+        log_debug(f"Resolved stop_loss: {original_points} pts -> {resolved_price}")
 
     return resolved

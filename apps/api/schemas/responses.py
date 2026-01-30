@@ -381,6 +381,24 @@ class PartialExitItem(BaseModel):
         }
 
 
+class ScaleOutTargetItem(BaseModel):
+    """A tiered take profit target for scale-out trades."""
+
+    points: float = Field(description="Points offset from entry")
+    quantity: int = Field(description="Contracts to exit at this target")
+    price: float = Field(description="Computed target price")
+
+    class Config:
+        extra = "forbid"
+        json_schema_extra = {
+            "example": {
+                "points": 5.0,
+                "quantity": 3,
+                "price": 6055.00,
+            }
+        }
+
+
 # --- Trade List Responses ---
 
 
@@ -897,6 +915,9 @@ class OpenPosition(BaseModel):
     price_stop_loss: Optional[float] = Field(default=None, description="Stop loss price")
     breakeven_mode: Optional[str] = Field(default=None, description="Breakeven mode")
     price_breakeven: Optional[float] = Field(default=None, description="Breakeven price")
+    scale_out_targets: Optional[list["ScaleOutTargetItem"]] = Field(
+        default=None, description="Tiered take profit targets"
+    )
 
     # Trade metadata
     breakeven_triggered: Optional[bool] = Field(
@@ -984,6 +1005,9 @@ class ClosedPosition(BaseModel):
     price_stop_loss: Optional[float] = Field(default=None, description="Stop loss price")
     breakeven_mode: Optional[str] = Field(default=None, description="Breakeven mode")
     price_breakeven: Optional[float] = Field(default=None, description="Breakeven price")
+    scale_out_targets: Optional[list["ScaleOutTargetItem"]] = Field(
+        default=None, description="Tiered take profit targets"
+    )
 
     # Trade metadata
     breakeven_triggered: Optional[bool] = Field(

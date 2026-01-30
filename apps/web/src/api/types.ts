@@ -1,4 +1,4 @@
-export type { Position, PositionsPnL, PartialExit } from '../types/position'
+export type { Position, PositionsPnL, PartialExit, ScaleOutTarget } from '../types/position'
 export type { Trade } from '../types/trade'
 export type { Alert } from '../types/alert'
 export type { Level } from '../types/level'

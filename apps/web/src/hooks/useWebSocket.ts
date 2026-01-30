@@ -98,6 +98,17 @@ export function useWebSocket() {
         // or a full snapshot (has closed_positions array)
         const isFullSnapshot = Array.isArray(data.closed_positions)
 
+        // Debug logging to trace P&L update issues
+        // Enable with: localStorage.setItem('debug_websocket', 'true')
+        if (data.open_positions?.length > 0 && localStorage.getItem('debug_websocket') === 'true') {
+          console.log('[WS] PositionsSnapshotEvent received:', {
+            type: isFullSnapshot ? 'full' : 'lightweight',
+            openPositions: data.open_positions.length,
+            summary: data.summary,
+            timestamp: new Date().toISOString(),
+          })
+        }
+
         if (isFullSnapshot) {
           // Full snapshot from trade lifecycle events - replace all
           if (data.open_positions) {
@@ -112,7 +123,7 @@ export function useWebSocket() {
         } else {
           // Lightweight P&L update - MERGE into existing positions
           if (data.open_positions) {
-            data.open_positions.forEach((update: { id: string; current_price?: number; points?: number; pnl_pct?: number; pnl_dollars?: number }) => {
+            data.open_positions.forEach((update: { id: string; current_price?: number; points?: number; pnl_pct?: number; pnl_dollars?: number; price_updated_at?: string }) => {
               positionsStore.updatePosition(update.id, update)
             })
           }
