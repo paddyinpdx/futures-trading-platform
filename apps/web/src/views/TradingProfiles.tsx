@@ -78,7 +78,8 @@ export function TradingProfiles() {
     }
 
     // Initialize scale_out with defaults if not present
-    // Default: 100% @ +20pts, 0% @ second target (effectively single exit)
+    // Default: full position @ +20pts, 0 @ second target (effectively single exit)
+    const positionQty = settings.position?.quantity || 1
     if (!settings.management?.exit_settings?.scale_out) {
       settings.management = {
         ...settings.management,
@@ -87,13 +88,24 @@ export function TradingProfiles() {
           scale_out: {
             enabled: true,
             targets: [
-              { points: 20, quantity_pct: 100 },
-              { points: 30, quantity_pct: 0 },
+              { points: 20, quantity: positionQty },
+              { points: 30, quantity: 0 },
             ],
             runner_breakeven_trigger: null,
           },
         },
       }
+      migrated = true
+    }
+    // Migrate old quantity_pct to quantity if needed
+    const scaleOutTargets = settings.management?.exit_settings?.scale_out?.targets
+    if (scaleOutTargets?.some((t: { quantity_pct?: number }) => 'quantity_pct' in t)) {
+      settings.management.exit_settings.scale_out.targets = scaleOutTargets.map(
+        (t: { points: number; quantity_pct?: number; quantity?: number }) => ({
+          points: t.points,
+          quantity: t.quantity ?? Math.round(positionQty * (t.quantity_pct || 0) / 100),
+        })
+      )
       migrated = true
     }
 
@@ -122,16 +134,8 @@ export function TradingProfiles() {
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const { instrument_type, ...positionWithoutType } = (editedSettings.position || {}) as Record<string, unknown>
 
-      // Convert scale_out targets from quantity_pct (UI) to quantity (API)
-      const positionQty = editedSettings.position?.quantity || 1
+      // scale_out targets already use quantity (absolute contracts)
       const scaleOut = editedSettings.management?.exit_settings?.scale_out
-      const convertedScaleOut = scaleOut ? {
-        ...scaleOut,
-        targets: scaleOut.targets?.map((t: { points: number; quantity_pct: number }) => ({
-          points: t.points,
-          quantity: Math.max(1, Math.round(positionQty * t.quantity_pct / 100)),
-        })).filter((t: { quantity: number }) => t.quantity > 0) || [],
-      } : undefined
 
       const settingsToSave = {
         ...editedSettings,
@@ -141,7 +145,7 @@ export function TradingProfiles() {
           restrictions,
           exit_settings: {
             ...editedSettings.management?.exit_settings,
-            scale_out: convertedScaleOut,
+            scale_out: scaleOut,
           },
         },
       }
@@ -764,7 +768,7 @@ export function TradingProfiles() {
                   <div className="flex items-center gap-2 mb-2">
                     <span className="text-sm font-medium text-green-600 w-24">Take Profit</span>
                     <span className="text-xs text-muted-foreground">
-                      (tiered exits - second row 0% = single exit)
+                      (tiered exits - second row 0 = single exit)
                     </span>
                   </div>
 
@@ -773,31 +777,31 @@ export function TradingProfiles() {
                     <input
                       type="number"
                       min="0"
-                      max="100"
-                      value={editedSettings.management.exit_settings?.scale_out?.targets?.[0]?.quantity_pct ?? 100}
+                      max={editedSettings.position?.quantity || 1}
+                      value={editedSettings.management.exit_settings?.scale_out?.targets?.[0]?.quantity ?? editedSettings.position?.quantity ?? 1}
                       onChange={(e) => {
-                        const pct = Math.min(100, Math.max(0, parseInt(e.target.value) || 0))
+                        const positionQty = editedSettings.position?.quantity || 1
+                        const qty = Math.min(positionQty, Math.max(0, parseInt(e.target.value) || 0))
                         const currentScaleOut = editedSettings.management.exit_settings?.scale_out
                         const targets = [...(currentScaleOut?.targets || [])]
                         if (targets.length === 0) {
-                          targets.push({ points: 20, quantity_pct: pct })
+                          targets.push({ points: 20, quantity: qty })
                         } else {
-                          targets[0] = { ...targets[0], quantity_pct: pct }
+                          targets[0] = { ...targets[0], quantity: qty }
                         }
                         updateManagement({
                           exit_settings: {
                             ...editedSettings.management.exit_settings,
-                            scale_out: {
-                              ...currentScaleOut,
-                              enabled: true,
-                              targets,
-                            },
+                            scale_out: { ...currentScaleOut, enabled: true, targets },
                           },
                         })
                       }}
-                      className="w-16 h-7 text-sm px-2 rounded border bg-background"
+                      className="w-14 h-7 text-sm px-2 rounded border bg-background"
                     />
-                    <span className="text-sm text-muted-foreground">% @</span>
+                    <span className="text-xs text-muted-foreground w-12">
+                      ({Math.round(((editedSettings.management.exit_settings?.scale_out?.targets?.[0]?.quantity ?? editedSettings.position?.quantity ?? 1) / (editedSettings.position?.quantity || 1)) * 100)}%)
+                    </span>
+                    <span className="text-sm text-muted-foreground">@</span>
                     <input
                       type="number"
                       min="1"
@@ -806,19 +810,16 @@ export function TradingProfiles() {
                         const points = Math.max(1, parseFloat(e.target.value) || 1)
                         const currentScaleOut = editedSettings.management.exit_settings?.scale_out
                         const targets = [...(currentScaleOut?.targets || [])]
+                        const positionQty = editedSettings.position?.quantity || 1
                         if (targets.length === 0) {
-                          targets.push({ points, quantity_pct: 100 })
+                          targets.push({ points, quantity: positionQty })
                         } else {
                           targets[0] = { ...targets[0], points }
                         }
                         updateManagement({
                           exit_settings: {
                             ...editedSettings.management.exit_settings,
-                            scale_out: {
-                              ...currentScaleOut,
-                              enabled: true,
-                              targets,
-                            },
+                            scale_out: { ...currentScaleOut, enabled: true, targets },
                           },
                         })
                       }}
@@ -832,36 +833,36 @@ export function TradingProfiles() {
                     <input
                       type="number"
                       min="0"
-                      max="100"
-                      value={editedSettings.management.exit_settings?.scale_out?.targets?.[1]?.quantity_pct ?? 0}
+                      max={editedSettings.position?.quantity || 1}
+                      value={editedSettings.management.exit_settings?.scale_out?.targets?.[1]?.quantity ?? 0}
                       onChange={(e) => {
-                        const pct = Math.min(100, Math.max(0, parseInt(e.target.value) || 0))
+                        const positionQty = editedSettings.position?.quantity || 1
+                        const qty = Math.min(positionQty, Math.max(0, parseInt(e.target.value) || 0))
                         const currentScaleOut = editedSettings.management.exit_settings?.scale_out
                         const targets = [...(currentScaleOut?.targets || [])]
                         // Ensure target 1 exists
                         if (targets.length === 0) {
-                          targets.push({ points: 20, quantity_pct: 100 })
+                          targets.push({ points: 20, quantity: positionQty })
                         }
                         // Set or update target 2
                         if (targets.length === 1) {
-                          targets.push({ points: 30, quantity_pct: pct })
+                          targets.push({ points: 30, quantity: qty })
                         } else {
-                          targets[1] = { ...targets[1], quantity_pct: pct }
+                          targets[1] = { ...targets[1], quantity: qty }
                         }
                         updateManagement({
                           exit_settings: {
                             ...editedSettings.management.exit_settings,
-                            scale_out: {
-                              ...currentScaleOut,
-                              enabled: true,
-                              targets,
-                            },
+                            scale_out: { ...currentScaleOut, enabled: true, targets },
                           },
                         })
                       }}
-                      className="w-16 h-7 text-sm px-2 rounded border bg-background"
+                      className="w-14 h-7 text-sm px-2 rounded border bg-background"
                     />
-                    <span className="text-sm text-muted-foreground">% @</span>
+                    <span className="text-xs text-muted-foreground w-12">
+                      ({Math.round(((editedSettings.management.exit_settings?.scale_out?.targets?.[1]?.quantity ?? 0) / (editedSettings.position?.quantity || 1)) * 100)}%)
+                    </span>
+                    <span className="text-sm text-muted-foreground">@</span>
                     <input
                       type="number"
                       min="1"
@@ -870,29 +871,26 @@ export function TradingProfiles() {
                         const points = Math.max(1, parseFloat(e.target.value) || 1)
                         const currentScaleOut = editedSettings.management.exit_settings?.scale_out
                         const targets = [...(currentScaleOut?.targets || [])]
+                        const positionQty = editedSettings.position?.quantity || 1
                         // Ensure target 1 exists
                         if (targets.length === 0) {
-                          targets.push({ points: 20, quantity_pct: 100 })
+                          targets.push({ points: 20, quantity: positionQty })
                         }
                         // Set or update target 2
                         if (targets.length === 1) {
-                          targets.push({ points, quantity_pct: 0 })
+                          targets.push({ points, quantity: 0 })
                         } else {
                           targets[1] = { ...targets[1], points }
                         }
                         updateManagement({
                           exit_settings: {
                             ...editedSettings.management.exit_settings,
-                            scale_out: {
-                              ...currentScaleOut,
-                              enabled: true,
-                              targets,
-                            },
+                            scale_out: { ...currentScaleOut, enabled: true, targets },
                           },
                         })
                       }}
                       className="w-16 h-7 text-sm px-2 rounded border bg-background"
-                      disabled={(editedSettings.management.exit_settings?.scale_out?.targets?.[1]?.quantity_pct ?? 0) === 0}
+                      disabled={(editedSettings.management.exit_settings?.scale_out?.targets?.[1]?.quantity ?? 0) === 0}
                     />
                     <span className="text-sm text-muted-foreground">pts</span>
                   </div>
