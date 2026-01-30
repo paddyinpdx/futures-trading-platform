@@ -229,10 +229,15 @@ class TestScaleOutTarget:
         with pytest.raises(ValidationError):
             ScaleOutTarget(points=0.5, quantity=5)  # < 1
 
-    def test_quantity_must_be_positive(self):
-        """Quantity must be >= 1."""
+    def test_quantity_cannot_be_negative(self):
+        """Quantity must be >= 0."""
         with pytest.raises(ValidationError):
-            ScaleOutTarget(points=10.0, quantity=0)  # < 1
+            ScaleOutTarget(points=10.0, quantity=-1)
+
+    def test_quantity_zero_allowed(self):
+        """Quantity=0 is allowed (means skip this target)."""
+        target = ScaleOutTarget(points=10.0, quantity=0)
+        assert target.quantity == 0
 
     def test_points_as_int(self):
         """Integer points should be converted to float."""

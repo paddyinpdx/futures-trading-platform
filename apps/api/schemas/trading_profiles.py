@@ -319,7 +319,7 @@ class ScaleOutTarget(BaseModel):
     """Single exit target in a scale-out sequence."""
 
     points: float = Field(..., ge=1, description="Target in points from entry")
-    quantity: int = Field(..., ge=1, description="Contracts to close at this target")
+    quantity: int = Field(..., ge=0, description="Contracts to close at this target (0 = skip)")
 
 
 class ScaleOutSettings(BaseModel):
