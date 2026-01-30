@@ -349,11 +349,17 @@ class AlertRepository(BaseRepository):
             return existing["id"], False
 
         # No recent duplicate found, insert new trade alert
+        # Get metadata (FVGREV alerts include cancel_pending_price, zone_low, zone_high)
+        import json
+
+        metadata = alert.get("metadata")
+        metadata_json = json.dumps(metadata) if metadata else None
+
         if custom_timestamp:
             row = await self.fetchrow(
                 """
-                INSERT INTO trade_alerts (created_at, ticker, source, direction, price, tv_alert_message, icons)
-                VALUES ($1, $2, $3, $4, $5, $6, $7)
+                INSERT INTO trade_alerts (created_at, ticker, source, direction, price, tv_alert_message, icons, metadata)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                 RETURNING id
             """,
                 custom_timestamp,
@@ -363,12 +369,13 @@ class AlertRepository(BaseRepository):
                 price,
                 message,
                 alert.get("icons"),
+                metadata_json,
             )
         else:
             row = await self.fetchrow(
                 """
-                INSERT INTO trade_alerts (ticker, source, direction, price, tv_alert_message, icons)
-                VALUES ($1, $2, $3, $4, $5, $6)
+                INSERT INTO trade_alerts (ticker, source, direction, price, tv_alert_message, icons, metadata)
+                VALUES ($1, $2, $3, $4, $5, $6, $7)
                 RETURNING id
             """,
                 ticker,
@@ -377,6 +384,7 @@ class AlertRepository(BaseRepository):
                 price,
                 message,
                 alert.get("icons"),
+                metadata_json,
             )
         assert row is not None  # INSERT RETURNING always returns a row
         return UUID(str(row["id"])), True

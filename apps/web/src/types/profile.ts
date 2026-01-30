@@ -1,10 +1,7 @@
 // Trading Profile Types
 
-export type InstrumentType = 'future' | 'stock'
-
 export interface PositionSettings {
   ticker: string                              // 'SPY', 'QQQ', 'MES1', 'MNQ1'
-  instrument_type: InstrumentType             // 'future' or 'stock'
   quantity: number                            // Number of contracts/shares
 }
 
@@ -87,6 +84,7 @@ export interface TradingProfileSettings {
       golden_cross?: AlertTypeConfig | boolean
       orb?: AlertTypeConfig | boolean
       level_reversal?: AlertTypeConfig | boolean  // Internal level touch alerts
+      fvg_reversal?: AlertTypeConfig | boolean  // FVG zone reversal alerts
     }
     level_context?: {
       threshold?: number

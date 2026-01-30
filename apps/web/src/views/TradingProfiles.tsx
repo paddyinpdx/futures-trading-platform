@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { api } from '@/api/client'
-import type { TradingProfile, TradingProfileSettings, RestrictionCriterion, ExitCondition, InstrumentType } from '@/api/types'
+import type { TradingProfile, TradingProfileSettings, RestrictionCriterion, ExitCondition } from '@/api/types'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -11,12 +11,6 @@ import { toast } from 'sonner'
 
 // Supported tickers for position and alert watching
 const ALLOWED_TICKERS = ['SPX', 'MES1']
-
-// Helper to derive instrument type from ticker
-function getInstrumentTypeFromTicker(ticker: string): InstrumentType {
-  if (ticker === 'MES1' || ticker === 'MNQ1') return 'future'
-  return 'stock'  // SPX, SPY, QQQ, etc.
-}
 
 export function TradingProfiles() {
   const [profiles, setProfiles] = useState<TradingProfile[]>([])
@@ -63,7 +57,6 @@ export function TradingProfiles() {
 
     if (settings.position?.ticker && !ALLOWED_TICKERS.includes(settings.position.ticker)) {
       settings.position.ticker = 'SPX'
-      settings.position.instrument_type = 'stock'
       migrated = true
     }
     // Also migrate exit_settings watch_ticker
@@ -125,11 +118,31 @@ export function TradingProfiles() {
     if (!selectedProfile || !editedSettings) return
 
     try {
+      // Strip instrument_type from position - it's derived from ticker on the backend
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      const { instrument_type, ...positionWithoutType } = (editedSettings.position || {}) as Record<string, unknown>
+
+      // Convert scale_out targets from quantity_pct (UI) to quantity (API)
+      const positionQty = editedSettings.position?.quantity || 1
+      const scaleOut = editedSettings.management?.exit_settings?.scale_out
+      const convertedScaleOut = scaleOut ? {
+        ...scaleOut,
+        targets: scaleOut.targets?.map((t: { points: number; quantity_pct: number }) => ({
+          points: t.points,
+          quantity: Math.max(1, Math.round(positionQty * t.quantity_pct / 100)),
+        })).filter((t: { quantity: number }) => t.quantity > 0) || [],
+      } : undefined
+
       const settingsToSave = {
         ...editedSettings,
+        position: positionWithoutType,
         management: {
           ...editedSettings.management,
           restrictions,
+          exit_settings: {
+            ...editedSettings.management?.exit_settings,
+            scale_out: convertedScaleOut,
+          },
         },
       }
       const updated = await api.updateTradingProfile(selectedProfile.name, {
@@ -386,7 +399,6 @@ export function TradingProfiles() {
                       updateSettings({
                         position: {
                           ticker,
-                          instrument_type: getInstrumentTypeFromTicker(ticker),
                           quantity: editedSettings.position?.quantity || 1,
                         },
                       })
@@ -405,9 +417,7 @@ export function TradingProfiles() {
                     onChange={(e) =>
                       updateSettings({
                         position: {
-                          ...editedSettings.position!,
                           ticker: currentTicker,
-                          instrument_type: getInstrumentTypeFromTicker(currentTicker),
                           quantity: parseInt(e.target.value) || 1,
                         },
                       })
@@ -548,6 +558,28 @@ export function TradingProfiles() {
                       />
                       MES Prior RTH High/Low Scalp (HLS)
                     </label>
+                  </div>
+
+                  {/* FVG Reversal */}
+                  <div className="flex items-center gap-3 ml-4">
+                    <label className="flex items-center gap-2 text-sm w-64">
+                      <input
+                        type="checkbox"
+                        checked={getAlertTypeEnabled('fvg_reversal', false)}
+                        onChange={(e) => updateAlertType('fvg_reversal', e.target.checked, getAlertTypeTicker('fvg_reversal'))}
+                        className="h-3.5 w-3.5"
+                      />
+                      FVG Reversal (FVGREV)
+                    </label>
+                    <span className="text-sm text-muted-foreground">for</span>
+                    <select
+                      value={getAlertTypeTicker('fvg_reversal')}
+                      onChange={(e) => updateAlertType('fvg_reversal', getAlertTypeEnabled('fvg_reversal'), e.target.value)}
+                      disabled={!getAlertTypeEnabled('fvg_reversal', false)}
+                      className="px-2 py-1 border rounded bg-background text-sm disabled:opacity-50"
+                    >
+                      {ALLOWED_TICKERS.map(t => <option key={t} value={t}>{t}</option>)}
+                    </select>
                   </div>
                 </div>
 

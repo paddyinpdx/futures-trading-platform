@@ -569,5 +569,6 @@ class TestBuildUsableAlertPairs:
         assert ("REVM", "SPX") in pairs  # REVM is also enabled when reversals enabled
         assert ("MAC", "MES1") in pairs
         assert ("ORB", "SPX") in pairs
-        # REV, REVM, MAC, ORB (MAC appears once for both death/golden)
-        assert len(pairs) == 4
+        assert ("FVGREV", "MES1") in pairs  # FVGREV uses position ticker
+        # REV, REVM, MAC, ORB, FVGREV (MAC appears once for both death/golden)
+        assert len(pairs) == 5

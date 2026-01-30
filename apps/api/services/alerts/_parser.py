@@ -143,6 +143,7 @@ def is_level_alert(message: str) -> bool:
         "REVM",  # Manual reversal signals from UI
         "MAC",  # MA Cross signals (golden/death crosses)
         "ORB",  # Opening Range Breakout signals
+        "FVGREV",  # FVG Reversal signals (demand/supply zone reversals)
     }
 
     # If from a trade alert source, route to trade handler
@@ -649,12 +650,16 @@ def parse_trade_alert(message: str) -> dict[str, Any]:
     """
     Parse trade alert from plain text message.
 
-    Supports two formats:
+    Supports formats:
     1. Pipe-delimited REV format: "REV|TICKER|DIRECTION|PATTERN|RAW_SCORE|PRICE"
        - Example: "REV|SPX|bullish|Consolidation Breakout|65|6935.88"
     2. Pipe-delimited MAC format: "MAC|TICKER|DIRECTION|PATTERN|PRICE"
        - Example: "MAC|SPX|bullish|Golden Cross|6935.88"
        - MAC alerts have no raw_score (assigned default in handler)
+    3. Pipe-delimited FVGREV format: "FVGREV|TICKER|DIRECTION|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH"
+       - Example: "FVGREV|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900"
+       - FVGREV alerts get raw_score=100 (high probability setups)
+       - Includes metadata with cancel_pending_price, zone_low, zone_high
 
     Args:
         message: Raw alert message
@@ -724,6 +729,27 @@ def parse_trade_alert(message: str) -> dict[str, Any]:
                     result["price"] = float(parts[4])
                 except (ValueError, TypeError):
                     pass
+                return result  # Fully parsed, no need for fallback parsing
+
+            elif result["source"] == "FVGREV" and len(parts) >= 8:
+                # FVGREV format: FVGREV|TICKER|DIRECTION|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH
+                # Example: FVGREV|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900
+                result["direction"] = parts[2].lower()
+                result["pattern_type"] = parts[4]  # Reason text
+                result["raw_score"] = 100  # High-probability setups get max score
+                try:
+                    result["price"] = float(parts[3])  # Entry price
+                except (ValueError, TypeError):
+                    pass
+                # Store FVGREV-specific data in metadata
+                try:
+                    result["metadata"] = {
+                        "cancel_pending_price": float(parts[5]),  # Extreme (stop reference)
+                        "zone_low": float(parts[6]),
+                        "zone_high": float(parts[7]),
+                    }
+                except (ValueError, TypeError):
+                    log_warning(f"FVGREV parse error: could not parse zone data from {parts}")
                 return result  # Fully parsed, no need for fallback parsing
 
             # Fallback for other pipe-delimited formats

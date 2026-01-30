@@ -28,6 +28,7 @@ from .trade_monitoring_service import (
     TradeMonitoringResult,
     TradeExitDecision,
 )
+from ._entry_logic import calculate_fvgrev_entry, FVGRevEntryResult
 
 # Alias for future rename
 TradeManagementService = TradeService
@@ -38,4 +39,6 @@ __all__ = [
     "TradeMonitoringService",
     "TradeMonitoringResult",
     "TradeExitDecision",
+    "calculate_fvgrev_entry",
+    "FVGRevEntryResult",
 ]

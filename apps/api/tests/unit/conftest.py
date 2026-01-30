@@ -140,7 +140,7 @@ def postgres_container():
     Start a PostgreSQL container for the test session.
     The container is shared across all tests for speed.
     """
-    with PostgresContainer("postgres:18") as postgres:
+    with PostgresContainer("postgres:16") as postgres:
         # Initialize schema synchronously
         host = postgres.get_container_host_ip()
         port = postgres.get_exposed_port(5432)

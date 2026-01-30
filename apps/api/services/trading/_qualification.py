@@ -750,6 +750,59 @@ class TradeAlertQualifier:
                 "N/A (no active zones)",
             )
 
+        # === Stage 4b: FVGREV zone depth bonus ===
+        # For FVGREV alerts, add bonus if price hasn't penetrated too deeply into the zone
+        alert_source = alert.get("source", "")
+        if alert_source == "FVGREV" and alert.get("metadata"):
+            metadata = alert["metadata"]
+            zone_low = metadata.get("zone_low")
+            zone_high = metadata.get("zone_high")
+            alert_price = alert.get("price")
+
+            if zone_low is not None and zone_high is not None and alert_price is not None:
+                zone_height = zone_high - zone_low
+                if zone_height > 0:
+                    # Calculate penetration percentage based on direction
+                    # Bullish: demand zone, penetration is from zone_high downward
+                    # Bearish: supply zone, penetration is from zone_low upward
+                    if direction == "bullish":
+                        penetration = zone_high - alert_price
+                    else:  # bearish
+                        penetration = alert_price - zone_low
+
+                    penetration_pct = (penetration / zone_height) * 100
+                    penetration_pct = max(0, min(100, penetration_pct))  # Clamp to 0-100
+
+                    fvgrev_config = config.get("fvgrev", {})
+                    depth_threshold = fvgrev_config.get("zone_depth_threshold_pct", 50)
+                    depth_bonus = fvgrev_config.get("zone_depth_bonus", 10)
+
+                    if penetration_pct <= depth_threshold:
+                        score += depth_bonus
+                        tags.append(f"fvgrev_shallow:{penetration_pct:.0f}%:+{depth_bonus}")
+                        trace.add_step(
+                            "FVGREV Zone Depth",
+                            f"+{depth_bonus} (shallow {penetration_pct:.0f}% penetration)",
+                            depth_bonus,
+                            against=f"{level_ticker or 'Unknown'}:FVGREV_zone",
+                        )
+                    else:
+                        trace.add_step(
+                            "FVGREV Zone Depth",
+                            f"No bonus ({penetration_pct:.0f}% > {depth_threshold}% threshold)",
+                            against=f"{level_ticker or 'Unknown'}:FVGREV_zone",
+                        )
+                else:
+                    trace.add_step(
+                        "FVGREV Zone Depth",
+                        "N/A (invalid zone height)",
+                    )
+            else:
+                trace.add_step(
+                    "FVGREV Zone Depth",
+                    "N/A (missing zone data)",
+                )
+
         # === Stage 5: Record alert time (no multiplier applied) ===
         # Time-based multipliers were removed as market conditions from TradingView
         # already capture volatility and session patterns.

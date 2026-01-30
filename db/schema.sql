@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict ohzg9xdnzP2goiGE5hbNLHg0beqtwpfYnf8WoRE43ffxCRhDR6bdyTjp6I4j5ce
+\restrict e7c85Qht9HcIHTeZbzhL2hfO3tWvwCGutBHwzg1I6mf0q1J3sW1F5iL5sJdM5vc
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -494,7 +494,9 @@ CREATE TABLE public.trade_alerts (
     direction character varying(10) NOT NULL,
     price numeric(10,2) NOT NULL,
     tv_alert_message text NOT NULL,
-    icons character varying(10)
+    icons character varying(10),
+    internal_source character varying(50),
+    metadata jsonb
 );
 
 
@@ -505,6 +507,82 @@ ALTER TABLE public.trade_alerts OWNER TO keryx;
 --
 
 COMMENT ON TABLE public.trade_alerts IS 'Actionable trade signals from indicators (reversals, future strategies)';
+
+
+--
+-- Name: COLUMN trade_alerts.internal_source; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trade_alerts.internal_source IS 'For internally generated alerts: level_reversal, etc. NULL = from TradingView';
+
+
+--
+-- Name: COLUMN trade_alerts.metadata; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trade_alerts.metadata IS 'Alert-specific metadata (FVGREV: cancel_pending_price, zone_low, zone_high)';
+
+
+--
+-- Name: trade_exits; Type: TABLE; Schema: public; Owner: keryx
+--
+
+CREATE TABLE public.trade_exits (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    trade_id uuid NOT NULL,
+    exit_sequence integer NOT NULL,
+    quantity integer NOT NULL,
+    exit_price numeric(10,2) NOT NULL,
+    exit_reason character varying(50) NOT NULL,
+    pnl_points numeric(10,2) NOT NULL,
+    pnl_dollars numeric(10,2) NOT NULL,
+    closed_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now()
+);
+
+
+ALTER TABLE public.trade_exits OWNER TO keryx;
+
+--
+-- Name: TABLE trade_exits; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON TABLE public.trade_exits IS 'Tracks individual partial exits for scale-out trading strategies';
+
+
+--
+-- Name: COLUMN trade_exits.exit_sequence; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trade_exits.exit_sequence IS 'Order of this exit (1 = first target, 2 = second, etc.)';
+
+
+--
+-- Name: COLUMN trade_exits.exit_reason; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trade_exits.exit_reason IS 'Why this exit triggered: target_1, target_2, stop_loss, runner_be_exit, etc.';
+
+
+--
+-- Name: COLUMN trade_exits.pnl_points; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trade_exits.pnl_points IS 'P&L in points for this partial exit';
+
+
+--
+-- Name: COLUMN trade_exits.pnl_dollars; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trade_exits.pnl_dollars IS 'P&L in dollars for this partial exit (quantity * multiplier * points)';
+
+
+--
+-- Name: COLUMN trade_exits.closed_at; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trade_exits.closed_at IS 'When this partial exit occurred';
 
 
 --
@@ -571,7 +649,12 @@ CREATE TABLE public.trades (
     quantity integer DEFAULT 1 NOT NULL,
     exit_settings jsonb,
     ema_at_open numeric(10,2),
+    remaining_quantity integer DEFAULT 1 NOT NULL,
+    initial_quantity integer DEFAULT 1 NOT NULL,
+    runner_breakeven_triggered boolean DEFAULT false NOT NULL,
+    cancel_pending_price numeric(10,2),
     CONSTRAINT check_direction CHECK (((direction)::text = ANY ((ARRAY['long'::character varying, 'short'::character varying])::text[]))),
+    CONSTRAINT check_remaining_quantity CHECK (((remaining_quantity >= 0) AND (remaining_quantity <= initial_quantity))),
     CONSTRAINT trades_status_check CHECK (((status)::text = ANY ((ARRAY['open'::character varying, 'closed'::character varying, 'pending'::character varying])::text[])))
 );
 
@@ -789,6 +872,34 @@ COMMENT ON COLUMN public.trades.ema_at_open IS 'The 5m 8 EMA price at trade entr
 
 
 --
+-- Name: COLUMN trades.remaining_quantity; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.remaining_quantity IS 'Contracts still open (decreases with each partial exit)';
+
+
+--
+-- Name: COLUMN trades.initial_quantity; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.initial_quantity IS 'Original number of contracts at trade open (immutable)';
+
+
+--
+-- Name: COLUMN trades.runner_breakeven_triggered; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.runner_breakeven_triggered IS 'True once runner BE is triggered (remaining contracts have stop at entry)';
+
+
+--
+-- Name: COLUMN trades.cancel_pending_price; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.cancel_pending_price IS 'Price that invalidates pending order (FVGREV extreme)';
+
+
+--
 -- Name: trading_profiles; Type: TABLE; Schema: public; Owner: keryx
 --
 
@@ -978,6 +1089,14 @@ ALTER TABLE ONLY public.trade_alert_qualifications
 
 ALTER TABLE ONLY public.trade_alerts
     ADD CONSTRAINT trade_alerts_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: trade_exits trade_exits_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.trade_exits
+    ADD CONSTRAINT trade_exits_pkey PRIMARY KEY (id);
 
 
 --
@@ -1253,6 +1372,13 @@ CREATE UNIQUE INDEX idx_trade_alerts_backfill_unique ON public.trade_alerts USIN
 
 
 --
+-- Name: idx_trade_alerts_internal_source; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trade_alerts_internal_source ON public.trade_alerts USING btree (internal_source) WHERE (internal_source IS NOT NULL);
+
+
+--
 -- Name: idx_trade_alerts_ticker_time; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1264,6 +1390,13 @@ CREATE INDEX idx_trade_alerts_ticker_time ON public.trade_alerts USING btree (ti
 --
 
 CREATE INDEX idx_trade_alerts_timestamp ON public.trade_alerts USING btree (created_at DESC);
+
+
+--
+-- Name: idx_trade_exits_trade_id; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trade_exits_trade_id ON public.trade_exits USING btree (trade_id);
 
 
 --
@@ -1389,6 +1522,14 @@ ALTER TABLE ONLY public.trade_alert_qualifications
 
 
 --
+-- Name: trade_exits trade_exits_trade_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.trade_exits
+    ADD CONSTRAINT trade_exits_trade_id_fkey FOREIGN KEY (trade_id) REFERENCES public.trades(id) ON DELETE CASCADE;
+
+
+--
 -- Name: trade_logs trade_logs_trade_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -1416,5 +1557,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict ohzg9xdnzP2goiGE5hbNLHg0beqtwpfYnf8WoRE43ffxCRhDR6bdyTjp6I4j5ce
+\unrestrict e7c85Qht9HcIHTeZbzhL2hfO3tWvwCGutBHwzg1I6mf0q1J3sW1F5iL5sJdM5vc
 

@@ -40,6 +40,7 @@ SOURCE_TO_TYPE: dict[str, DataType] = {
     "REVM": "trade_alerts",
     "MAC": "trade_alerts",
     "ORB": "trade_alerts",
+    "FVGREV": "trade_alerts",
     # Levels
     "MA": "levels",
     "KDL": "levels",
@@ -276,6 +277,18 @@ def parse_row_by_type(row: dict[str, Any], data_type: DataType) -> Optional[dict
                     price = Decimal(alert_parts[4])
                 except (InvalidOperation, ValueError) as e:
                     raise ValueError(f"Invalid number: {e}")
+            elif source == "FVGREV":
+                # FVGREV format: FVGREV|TICKER|DIRECTION|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH (8 parts)
+                if len(alert_parts) < 8:
+                    raise ValueError(f"FVGREV alert needs 8 fields: {tv_alert_message}")
+                try:
+                    price = Decimal(alert_parts[3])  # Entry price
+                except InvalidOperation as e:
+                    raise ValueError(f"Invalid price: {e}")
+                pattern = alert_parts[4]  # Reason text
+                raw_score = 100  # FVGREV always uses 100 (high-probability setups)
+                # Note: extreme, zone_low, zone_high are stored in tv_alert_message
+                # and will be parsed by the alert parser when the backtest runs
             else:
                 if len(alert_parts) < 6:
                     raise ValueError(f"REV alert needs at least 6 fields: {tv_alert_message}")

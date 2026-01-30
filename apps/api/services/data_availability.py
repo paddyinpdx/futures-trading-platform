@@ -46,6 +46,7 @@ ALERT_TYPE_TO_SOURCES = {
     "death_cross": ["MAC"],
     "golden_cross": ["MAC"],
     "orb": ["ORB"],
+    "fvg_reversal": ["FVGREV"],
 }
 
 # Progress callback type: (message: str, percent_complete: int) -> None

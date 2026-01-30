@@ -181,6 +181,10 @@ def _extract_confidence_from_message(message: str) -> int | None:
     if source == "MAC":
         return 100  # MAC alerts always use 100
 
+    # FVGREV format: FVGREV|TICKER|DIRECTION|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH (no raw_score in message)
+    if source == "FVGREV":
+        return 100  # FVGREV alerts always use 100 (high probability setups)
+
     return None
 
 

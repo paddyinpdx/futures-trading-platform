@@ -70,6 +70,7 @@ class TradeRow(TypedDict, total=False):
     quantity: int
     exit_settings: Optional[JsonValue]
     ema_at_open: Optional[Decimal]
+    cancel_pending_price: Optional[Decimal]  # FVGREV: price that invalidates pending order
     # Scale-out fields
     remaining_quantity: int
     initial_quantity: int
@@ -147,6 +148,7 @@ class TradeCreateInput(TypedDict, total=False):
     config_snapshot: Optional[JsonValue]
     opened_at: Optional[datetime]  # For backtests
     ema_at_open: Optional[Decimal]  # EMA price at trade entry for exit tracking
+    cancel_pending_price: Optional[Decimal]  # FVGREV: price that invalidates pending order
 
 
 class TradeCloseInput(TypedDict, total=False):
@@ -189,17 +191,26 @@ class PendingTradeUpdateInput(TypedDict, total=False):
 # =============================================================================
 
 
-class TradeAlertRow(TypedDict):
+class FVGRevAlertMetadata(TypedDict):
+    """Metadata for FVGREV trade alerts."""
+
+    cancel_pending_price: float  # Extreme low/high that invalidates setup
+    zone_low: float  # FVG zone lower boundary
+    zone_high: float  # FVG zone upper boundary
+
+
+class TradeAlertRow(TypedDict, total=False):
     """Raw database row from trade_alerts table."""
 
     id: UUID
     created_at: datetime
     ticker: str
-    source: str  # "REV", "MAC", "ORB", etc.
+    source: str  # "REV", "MAC", "ORB", "FVGREV", etc.
     direction: str  # "bullish" or "bearish"
     price: Decimal
     tv_alert_message: str
     icons: Optional[str]
+    metadata: Optional[FVGRevAlertMetadata]  # FVGREV-specific data
 
 
 class TradeAlertQualificationRow(TypedDict, total=False):
@@ -228,6 +239,7 @@ class TradeAlertWithQualification(TypedDict, total=False):
     price: Decimal
     tv_alert_message: str
     icons: Optional[str]
+    metadata: Optional[FVGRevAlertMetadata]  # FVGREV-specific data
 
     # From trade_alert_qualifications (joined)
     trade_alert_qualification_id: Optional[UUID]  # Aliased from eq.id
