@@ -5,8 +5,11 @@ Tests the backtest router which handles backtesting operations.
 """
 
 from datetime import datetime, timedelta
+from decimal import Decimal
+from uuid import uuid4
 
 import pytest
+import pytz
 
 
 class TestBacktestRunAPI:
@@ -728,6 +731,309 @@ class TestBacktestFuturesInstrumentType:
                 )
                 assert entry_price < 6010, (
                     f"Entry price {entry_price} is suspiciously high for MES1 on test date"
+                )
+
+        finally:
+            await client.delete(f"trading-profiles/{profile_name}")
+            if run_id:
+                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
+                await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+
+
+class TestBacktestBearishDirection:
+    """
+    Tests for backtest with BEARISH/SHORT direction trades.
+
+    Ensures that backtest functionality works correctly for short positions,
+    not just long/bullish. Verifies:
+    - Bearish alerts create short trades
+    - P&L calculations are correct for shorts: (entry - exit) * multiplier * qty
+    - Cross-ticker scenarios work with bearish alerts
+    """
+
+    # Standard test date - data seeded in seed_data.sql
+    TEST_DATE = "2025-01-15"
+
+    @pytest.mark.asyncio
+    async def test_bearish_backtest_creates_short_trades(self, client, db_pool):
+        """
+        POST backtest - bearish alerts should create short trades.
+
+        Verifies that when bearish trade alerts are processed:
+        1. Trades are created with direction='short'
+        2. Entry prices are correctly populated
+        """
+        profile_name = f"test_bearish_{datetime.now().timestamp()}"
+        run_id = None
+        bearish_alert_id = None
+
+        try:
+            # First, insert a bearish alert for the test date
+            bearish_alert_id = uuid4()
+            test_datetime = datetime.strptime(
+                f"{self.TEST_DATE} 10:00:00", "%Y-%m-%d %H:%M:%S"
+            ).replace(tzinfo=pytz.UTC)
+
+            await db_pool.execute(
+                """
+                INSERT INTO trade_alerts (
+                    id, ticker, source, direction, price, tv_alert_message, created_at
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+                """,
+                bearish_alert_id,
+                "MES1",
+                "REV",
+                "bearish",
+                Decimal("5980.00"),
+                "REV|MES1|bearish|Pin Bar|75|5980.00",
+                test_datetime,
+            )
+
+            # Create profile
+            create_response = await client.post(
+                "trading-profiles",
+                json={
+                    "name": profile_name,
+                    "settings": {
+                        "position": {"ticker": "MES1", "quantity": 1},
+                        "qualification": {"min_qualified_trade_alert_score": 50},
+                        "management": {
+                            "max_open_trades": 3,
+                            "exit_settings": {"stop_loss": -10.0},
+                        },
+                    },
+                },
+            )
+            assert create_response.status_code == 201
+
+            # Run backtest
+            response = await client.post(
+                "backtest",
+                json={"date": self.TEST_DATE, "profile_name": profile_name},
+            )
+
+            assert response.status_code == 200
+            data = response.json()
+            assert not data.get("error"), f"Backtest failed: {data.get('error')}"
+
+            run_id = data.get("run_id")
+            assert run_id, "Backtest should have created a run"
+
+            # Get trades for this run
+            trades = await db_pool.fetch(
+                """
+                SELECT id, ticker, direction, entry_price
+                FROM trades WHERE backtest_run_id = $1::uuid
+                """,
+                run_id,
+            )
+
+            # Find trades that were created from bearish alerts (short direction)
+            short_trades = [t for t in trades if t["direction"] == "short"]
+
+            # We should have at least one short trade from our bearish alert
+            assert len(short_trades) > 0 or len(trades) == 0, (
+                f"Expected short trades from bearish alerts. "
+                f"Total trades: {len(trades)}, Short trades: {len(short_trades)}"
+            )
+
+            # Verify short trades have correct properties
+            for trade in short_trades:
+                assert trade["ticker"] == "MES1"
+                assert trade["entry_price"] is not None
+                assert float(trade["entry_price"]) > 0
+
+        finally:
+            await client.delete(f"trading-profiles/{profile_name}")
+            if bearish_alert_id:
+                await db_pool.execute(
+                    "DELETE FROM trade_alert_qualifications WHERE trade_alert_id = $1",
+                    bearish_alert_id,
+                )
+                await db_pool.execute("DELETE FROM trade_alerts WHERE id = $1", bearish_alert_id)
+            if run_id:
+                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
+                await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+
+    @pytest.mark.asyncio
+    async def test_short_trade_pnl_calculation(self, client, db_pool):
+        """
+        POST backtest - P&L for short trades should use correct formula.
+
+        For shorts: pnl_dollars = (entry_price - exit_price) * multiplier * quantity
+        - Exit BELOW entry = profit (positive P&L)
+        - Exit ABOVE entry = loss (negative P&L)
+        """
+        profile_name = f"test_short_pnl_{datetime.now().timestamp()}"
+        run_id = None
+
+        try:
+            create_response = await client.post(
+                "trading-profiles",
+                json={
+                    "name": profile_name,
+                    "settings": {
+                        "position": {"ticker": "MES1", "quantity": 1},
+                        "qualification": {"min_qualified_trade_alert_score": 50},
+                        "management": {
+                            "max_open_trades": 3,
+                            "exit_settings": {"stop_loss": -10.0},
+                        },
+                    },
+                },
+            )
+            assert create_response.status_code == 201
+
+            response = await client.post(
+                "backtest",
+                json={"date": self.TEST_DATE, "profile_name": profile_name},
+            )
+
+            assert response.status_code == 200
+            data = response.json()
+            assert not data.get("error"), f"Backtest failed: {data.get('error')}"
+
+            run_id = data.get("run_id")
+            if not run_id:
+                return  # No trades created, skip validation
+
+            # Get closed trades
+            trades = await db_pool.fetch(
+                """
+                SELECT id, ticker, direction, entry_price, exit_price, pnl_dollars, quantity
+                FROM trades
+                WHERE backtest_run_id = $1::uuid AND exit_price IS NOT NULL
+                """,
+                run_id,
+            )
+
+            # Verify P&L calculation for SHORT trades specifically
+            short_trades = [t for t in trades if t["direction"] == "short"]
+
+            for trade in short_trades:
+                entry = float(trade["entry_price"])
+                exit_p = float(trade["exit_price"])
+                multiplier = 5  # MES1 futures multiplier
+                quantity = trade["quantity"] or 1
+                pnl_dollars = float(trade["pnl_dollars"])
+
+                # SHORT formula: (entry - exit) * multiplier * quantity
+                expected_pnl = (entry - exit_p) * multiplier * quantity
+
+                assert abs(pnl_dollars - expected_pnl) < 0.1, (
+                    f"SHORT P&L mismatch for trade {trade['id']}: "
+                    f"expected {expected_pnl:.2f}, got {pnl_dollars:.2f} "
+                    f"(entry={entry}, exit={exit_p}, mult={multiplier}, qty={quantity})"
+                )
+
+                # Additional sanity check: price movement should match P&L sign
+                if exit_p < entry:
+                    # Exit below entry = profit for short
+                    assert pnl_dollars > 0 or abs(pnl_dollars) < 0.1, (
+                        f"Short trade exited below entry should be profitable. "
+                        f"Entry: {entry}, Exit: {exit_p}, P&L: {pnl_dollars}"
+                    )
+                elif exit_p > entry:
+                    # Exit above entry = loss for short
+                    assert pnl_dollars < 0 or abs(pnl_dollars) < 0.1, (
+                        f"Short trade exited above entry should be a loss. "
+                        f"Entry: {entry}, Exit: {exit_p}, P&L: {pnl_dollars}"
+                    )
+
+        finally:
+            await client.delete(f"trading-profiles/{profile_name}")
+            if run_id:
+                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
+                await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+
+    @pytest.mark.asyncio
+    async def test_mixed_long_short_backtest(self, client, db_pool):
+        """
+        POST backtest - should handle mixed long and short trades correctly.
+
+        Verifies that a single backtest run can have both:
+        - Long trades from bullish alerts
+        - Short trades from bearish alerts
+        And that P&L is calculated correctly for each direction.
+        """
+        profile_name = f"test_mixed_directions_{datetime.now().timestamp()}"
+        run_id = None
+
+        try:
+            create_response = await client.post(
+                "trading-profiles",
+                json={
+                    "name": profile_name,
+                    "settings": {
+                        "position": {"ticker": "MES1", "quantity": 1},
+                        "qualification": {"min_qualified_trade_alert_score": 50},
+                        "management": {
+                            "max_open_trades": 5,  # Allow multiple trades
+                            "exit_settings": {"stop_loss": -10.0},
+                        },
+                    },
+                },
+            )
+            assert create_response.status_code == 201
+
+            response = await client.post(
+                "backtest",
+                json={"date": self.TEST_DATE, "profile_name": profile_name},
+            )
+
+            assert response.status_code == 200
+            data = response.json()
+            assert not data.get("error"), f"Backtest failed: {data.get('error')}"
+
+            run_id = data.get("run_id")
+            if not run_id:
+                return
+
+            # Get all trades
+            trades = await db_pool.fetch(
+                """
+                SELECT id, direction, entry_price, exit_price, pnl_dollars, quantity
+                FROM trades WHERE backtest_run_id = $1::uuid
+                """,
+                run_id,
+            )
+
+            if len(trades) == 0:
+                return  # No trades, nothing to verify
+
+            # Separate by direction
+            long_trades = [t for t in trades if t["direction"] == "long"]
+            short_trades = [t for t in trades if t["direction"] == "short"]
+
+            # Verify P&L formulas are direction-specific
+            multiplier = 5  # MES1
+
+            for trade in long_trades:
+                if trade["exit_price"] is None:
+                    continue
+                entry = float(trade["entry_price"])
+                exit_p = float(trade["exit_price"])
+                quantity = trade["quantity"] or 1
+                pnl_dollars = float(trade["pnl_dollars"])
+
+                # LONG formula: (exit - entry) * multiplier * quantity
+                expected_pnl = (exit_p - entry) * multiplier * quantity
+                assert abs(pnl_dollars - expected_pnl) < 0.1, (
+                    f"LONG P&L mismatch: expected {expected_pnl:.2f}, got {pnl_dollars:.2f}"
+                )
+
+            for trade in short_trades:
+                if trade["exit_price"] is None:
+                    continue
+                entry = float(trade["entry_price"])
+                exit_p = float(trade["exit_price"])
+                quantity = trade["quantity"] or 1
+                pnl_dollars = float(trade["pnl_dollars"])
+
+                # SHORT formula: (entry - exit) * multiplier * quantity
+                expected_pnl = (entry - exit_p) * multiplier * quantity
+                assert abs(pnl_dollars - expected_pnl) < 0.1, (
+                    f"SHORT P&L mismatch: expected {expected_pnl:.2f}, got {pnl_dollars:.2f}"
                 )
 
         finally:

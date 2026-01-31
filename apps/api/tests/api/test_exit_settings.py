@@ -392,3 +392,243 @@ class TestExitSettingsIntegration:
         # Cleanup
         await client.delete("/trading-profiles/test_original_exits")
         await client.delete("/trading-profiles/test_duplicated_exits")
+
+
+# =============================================================================
+# Short Position Exit Settings Tests
+# =============================================================================
+
+
+class TestShortPositionExitSettings:
+    """
+    Tests for exit_settings with SHORT/bearish positions.
+
+    Ensures that exit settings work correctly for short trades, not just long.
+    For shorts:
+    - stop_loss: -10.0 means stop 10 points ABOVE entry (against the trade)
+    - Breakeven trigger moves stop to entry when profitable
+    - Scale-out targets are hit when price moves DOWN (profit for short)
+    """
+
+    @pytest.mark.asyncio
+    async def test_create_profile_for_short_trading(self, client):
+        """Create a profile with exit_settings suitable for short trading."""
+        profile_data = make_profile_with_exits(
+            "test_short_exits",
+            exit_settings={
+                "stop_loss": -10.0,  # 10 points against the trade (above entry for shorts)
+                "scale_out": {
+                    "enabled": True,
+                    "targets": [
+                        {"points": 10.0, "quantity": 5},  # 10 pts profit (below entry for short)
+                        {"points": 20.0, "quantity": 5},
+                    ],
+                    "stop_loss_points": 10.0,
+                },
+                "breakeven": {
+                    "enabled": True,
+                    "trigger_type": "points",
+                    "trigger_value": 15.0,  # Move to breakeven at 15 pts profit
+                },
+            },
+        )
+
+        await client.delete("/trading-profiles/test_short_exits")
+
+        response = await client.post("/trading-profiles", json=profile_data)
+        assert response.status_code in [200, 201], f"Failed: {response.text}"
+
+        data = response.json()
+        exit_settings = data["settings"]["management"]["exit_settings"]
+
+        # Verify settings are stored correctly
+        assert exit_settings["stop_loss"] == -10.0
+        assert exit_settings["scale_out"]["enabled"] is True
+        assert exit_settings["breakeven"]["enabled"] is True
+
+        await client.delete("/trading-profiles/test_short_exits")
+
+    @pytest.mark.asyncio
+    async def test_short_profile_with_trailing_stop(self, client):
+        """Create a short trading profile with trailing stop.
+
+        For shorts, trailing stop follows price DOWN and triggers on reversal UP.
+        """
+        profile_data = make_profile_with_exits(
+            "test_short_trailing",
+            exit_settings={
+                "stop_loss": -15.0,
+                "trailing": {
+                    "enabled": True,
+                    "trigger_pct": 25.0,  # Trigger after 25% of target reached
+                    "trail_pct": 10.0,  # Trail by 10%
+                },
+            },
+        )
+
+        await client.delete("/trading-profiles/test_short_trailing")
+
+        response = await client.post("/trading-profiles", json=profile_data)
+        assert response.status_code in [200, 201], f"Failed: {response.text}"
+
+        data = response.json()
+        exit_settings = data["settings"]["management"]["exit_settings"]
+
+        assert exit_settings["trailing"]["enabled"] is True
+        assert exit_settings["trailing"]["trigger_pct"] == 25.0
+        assert exit_settings["trailing"]["trail_pct"] == 10.0
+
+        await client.delete("/trading-profiles/test_short_trailing")
+
+    @pytest.mark.asyncio
+    async def test_short_profile_with_ema_exit(self, client):
+        """Create a short trading profile with EMA exit.
+
+        For shorts, EMA exit triggers when price RECLAIMS the EMA from below.
+        """
+        profile_data = make_profile_with_exits(
+            "test_short_ema",
+            exit_settings={
+                "stop_loss": -10.0,
+                "ema_exit": {
+                    "enabled": True,
+                    "timeframe": "5m",
+                    "period": 8,
+                    "reclaim_minutes": 10,
+                    "loss_buffer_points": 3.0,
+                },
+            },
+        )
+
+        await client.delete("/trading-profiles/test_short_ema")
+
+        response = await client.post("/trading-profiles", json=profile_data)
+        assert response.status_code in [200, 201], f"Failed: {response.text}"
+
+        data = response.json()
+        exit_settings = data["settings"]["management"]["exit_settings"]
+
+        assert exit_settings["ema_exit"]["enabled"] is True
+        assert exit_settings["ema_exit"]["period"] == 8
+        assert exit_settings["ema_exit"]["loss_buffer_points"] == 3.0
+
+        await client.delete("/trading-profiles/test_short_ema")
+
+    @pytest.mark.asyncio
+    async def test_short_profile_full_exit_strategy(self, client):
+        """Create a complete short trading profile with all exit types.
+
+        This tests the full workflow for a short trading strategy.
+        """
+        profile_data = make_profile_with_exits(
+            "test_short_full_strategy",
+            exit_settings={
+                "stop_loss": -12.0,  # 12 pts above entry
+                "scale_out": {
+                    "enabled": True,
+                    "targets": [
+                        {"points": 8.0, "quantity": 3},
+                        {"points": 16.0, "quantity": 3},
+                        {"points": 24.0, "quantity": 4},
+                    ],
+                    "runner_breakeven_trigger": 16.0,
+                    "stop_loss_points": 12.0,
+                },
+                "breakeven": {
+                    "enabled": True,
+                    "trigger_type": "points",
+                    "trigger_value": 12.0,
+                },
+                "trailing": {
+                    "enabled": True,
+                    "trigger_pct": 40.0,
+                    "trail_pct": 15.0,
+                },
+                "ema_exit": {
+                    "enabled": True,
+                    "timeframe": "5m",
+                    "period": 21,
+                    "reclaim_minutes": 5,
+                },
+            },
+        )
+
+        await client.delete("/trading-profiles/test_short_full_strategy")
+
+        response = await client.post("/trading-profiles", json=profile_data)
+        assert response.status_code in [200, 201], f"Failed: {response.text}"
+
+        data = response.json()
+        exit_settings = data["settings"]["management"]["exit_settings"]
+
+        # Verify all exit types are present
+        assert exit_settings["stop_loss"] == -12.0
+        assert exit_settings["scale_out"]["enabled"] is True
+        assert len(exit_settings["scale_out"]["targets"]) == 3
+        assert exit_settings["breakeven"]["enabled"] is True
+        assert exit_settings["trailing"]["enabled"] is True
+        assert exit_settings["ema_exit"]["enabled"] is True
+
+        # Cleanup
+        await client.delete("/trading-profiles/test_short_full_strategy")
+
+    @pytest.mark.asyncio
+    async def test_update_profile_from_long_to_short_style(self, client):
+        """Update a profile's exit settings - adjusting for short trading style."""
+        # Create with long-style settings
+        create_data = make_profile_with_exits(
+            "test_long_to_short",
+            exit_settings={
+                "stop_loss": -10.0,
+                "scale_out": {
+                    "enabled": True,
+                    "targets": [{"points": 15.0, "quantity": 10}],
+                },
+            },
+        )
+
+        await client.delete("/trading-profiles/test_long_to_short")
+
+        response = await client.post("/trading-profiles", json=create_data)
+        assert response.status_code in [200, 201]
+
+        # Update with short-style settings (tighter stops, different targets)
+        update_data = {
+            "settings": {
+                "position": {"ticker": "MES1", "quantity": 1},
+                "qualification": {"min_qualified_trade_alert_score": 65},
+                "management": {
+                    "max_open_trades": 3,
+                    "exit_settings": {
+                        "stop_loss": -8.0,  # Tighter stop for shorts
+                        "scale_out": {
+                            "enabled": True,
+                            "targets": [
+                                {"points": 8.0, "quantity": 5},
+                                {"points": 12.0, "quantity": 5},
+                            ],
+                            "stop_loss_points": 8.0,
+                        },
+                        "breakeven": {
+                            "enabled": True,
+                            "trigger_type": "points",
+                            "trigger_value": 10.0,
+                        },
+                    },
+                },
+            },
+        }
+
+        response = await client.patch("/trading-profiles/test_long_to_short", json=update_data)
+        assert response.status_code in [200, 201]
+
+        data = response.json()
+        exit_settings = data["settings"]["management"]["exit_settings"]
+
+        # Verify updated settings
+        assert exit_settings["stop_loss"] == -8.0
+        assert len(exit_settings["scale_out"]["targets"]) == 2
+        assert exit_settings["scale_out"]["targets"][0]["points"] == 8.0
+        assert exit_settings["breakeven"]["enabled"] is True
+
+        await client.delete("/trading-profiles/test_long_to_short")
