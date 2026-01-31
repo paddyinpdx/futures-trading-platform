@@ -78,7 +78,7 @@ router = APIRouter(prefix="/trades", tags=["Trades"])
     summary="Check Market Status",
 )
 async def check_market_status(
-    ticker: str = Query(..., description="Ticker symbol (e.g., SPX, MES1, SPY)"),
+    ticker: str = Query(..., description="Ticker symbol (e.g., MES1, MNQ1)"),
     date: Optional[str] = Query(default=None, description="Date in YYYY-MM-DD format"),
 ) -> MarketStatusResponse | MarketDateCheckResponse:
     """

@@ -17,7 +17,7 @@ router = APIRouter(prefix="/conditions", tags=["Conditions"])
 
 @router.get("/current", response_model=ConditionsResponse, summary="List Conditions")
 async def get_conditions(
-    ticker: str = Query(..., description="Ticker symbol (e.g., SPX, MES1, SPY)"),
+    ticker: str = Query(..., description="Ticker symbol (e.g., MES1, MNQ1)"),
     limit: int = Query(default=100, ge=1, le=1000, description="Maximum conditions to return"),
     repos: Repositories = Depends(get_repositories),
 ):

@@ -10,7 +10,6 @@ export type { Condition } from '../types/condition'
 export type { Level } from '../types/level'
 export type { PartialExit, Position, PositionsPnL, ScaleOutTarget } from '../types/position'
 export type {
-  ExitCondition,
   ExitSettings,
   PositionSettings,
   RestrictionCriterion,

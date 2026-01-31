@@ -29,7 +29,7 @@ interface ManualTradeDialogProps {
   editingOrder?: PendingOrderValues | null
 }
 
-const SUPPORTED_TICKERS = ['MES1', 'MNQ1', 'SPY', 'QQQ'] as const
+const SUPPORTED_TICKERS = ['MES1', 'MNQ1'] as const
 type SupportedTicker = typeof SUPPORTED_TICKERS[number]
 
 interface Account {
