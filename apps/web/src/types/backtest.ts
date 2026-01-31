@@ -74,6 +74,8 @@ export interface DataRequirement {
   expected: number
   priority: string
   details: string
+  /** Max distance (points) for zones to be considered relevant (only on zones requirement) */
+  proximity_threshold?: number
 }
 
 export interface DataAvailabilityResponse {

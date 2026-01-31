@@ -182,7 +182,7 @@ class TestProfileSettingsIntegration:
     def test_backward_compat_full_profile(self):
         """Profile with old boolean alert_types format should still work."""
         settings = ProfileSettings(
-            position={"ticker": "SPX", "quantity": 1},
+            position={"ticker": "MES1", "quantity": 1},
             qualification={
                 "min_qualified_trade_alert_score": 70,
                 "alert_types": {

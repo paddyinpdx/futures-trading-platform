@@ -121,8 +121,9 @@ def time_context():
     """Return a TimeContext for testing (current_time=None for live-mode behavior).
 
     When current_time=None, the service falls back to _now() which tests can patch.
+    Uses MES1 as position ticker (SPX not allowed - can only trade futures).
     """
-    return TimeContext(ticker="SPX", current_time=None)
+    return TimeContext(ticker="MES1", current_time=None)
 
 
 @pytest.fixture

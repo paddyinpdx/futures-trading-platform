@@ -1,6 +1,7 @@
 import { toast } from 'sonner'
 import type {
   Alert,
+  AlertsHealth,
   BacktestRequest,
   BacktestRun,
   BacktestRunListResponse,
@@ -407,6 +408,10 @@ class KeryxAPI {
     }
     const response = await this.request<{ items: Alert[]; count: number }>(path)
     return response.items
+  }
+
+  async getAlertsQualDataAvailability(): Promise<AlertsHealth> {
+    return this.request('/alerts/check-qual-data')
   }
 
   // Levels

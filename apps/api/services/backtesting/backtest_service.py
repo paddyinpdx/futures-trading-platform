@@ -368,7 +368,9 @@ async def _run_single_day_impl(
     # INSTRUMENT MAPPING: Determine signal source and trade ticker
     # Allows trading MES1 futures using SPX signals (same family)
     # =======================================================================
-    trade_ticker = params.get("ticker", "SPX")
+    trade_ticker = params.get("ticker")
+    if not trade_ticker:
+        raise ValueError("Backtest params missing required 'ticker' field")
     # Derive instrument_type from ticker - TradeManager handles this internally,
     # but we need it here for logging and futures multiplier validation
     instrument_type = get_instrument_type(trade_ticker)

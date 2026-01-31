@@ -4,7 +4,7 @@ Conditions Repository
 Handles all database operations for market conditions.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Optional, cast
 
 from domain.types import ConditionAtTimeRow, ConditionSummaryRow
@@ -324,3 +324,74 @@ class ConditionsRepository(BaseRepository):
         )
 
         return row["id"] if row else 0
+
+    async def count_days_with_conditions(
+        self, ticker: str, start_date: "date", end_date: "date"
+    ) -> int:
+        """
+        Count distinct days that have conditions data for a ticker.
+
+        Used by data availability checks to verify conditions coverage.
+
+        Args:
+            ticker: Ticker symbol
+            start_date: Start of date range (inclusive)
+            end_date: End of date range (inclusive)
+
+        Returns:
+            Number of distinct days with conditions data
+        """
+        ticker = self.normalize_ticker(ticker)
+
+        # SPX falls back to MES1
+        tickers = f"('{ticker}')"
+        if ticker == "SPX":
+            tickers = "('SPX', 'MES1')"
+
+        # Count distinct days with data
+        row = await self.fetchrow(
+            f"""
+            SELECT COUNT(DISTINCT DATE(created_at AT TIME ZONE 'America/Los_Angeles')) as day_count
+            FROM conditions
+            WHERE ticker IN {tickers}
+              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $1
+              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $2
+            """,
+            start_date,
+            end_date,
+        )
+
+        return row["day_count"] if row else 0
+
+    async def has_conditions_for_date(self, ticker: str, check_date: "date") -> bool:
+        """
+        Check if conditions data exists for a specific date.
+
+        Used by check_day() for backtest data availability checks.
+
+        Args:
+            ticker: Ticker symbol
+            check_date: The date to check
+
+        Returns:
+            True if conditions exist for that date
+        """
+        ticker = self.normalize_ticker(ticker)
+
+        # SPX falls back to MES1
+        tickers = f"('{ticker}')"
+        if ticker == "SPX":
+            tickers = "('SPX', 'MES1')"
+
+        row = await self.fetchrow(
+            f"""
+            SELECT EXISTS (
+                SELECT 1 FROM conditions
+                WHERE ticker IN {tickers}
+                  AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $1
+            ) as exists
+            """,
+            check_date,
+        )
+
+        return row["exists"] if row else False

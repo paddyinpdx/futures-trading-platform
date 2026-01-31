@@ -2009,10 +2009,11 @@ class TradeService:
 
         resolved = {}
 
-        # Resolve stop_loss condition (required in ExitSettings)
-        resolved["stop_loss"] = self._resolve_exit_condition(
-            exit_settings.stop_loss.model_dump(), entry_price, direction, is_stop=True
-        )
+        # Resolve stop_loss condition (if present)
+        if exit_settings.stop_loss:
+            resolved["stop_loss"] = self._resolve_exit_condition(
+                exit_settings.stop_loss.model_dump(), entry_price, direction, is_stop=True
+            )
 
         # Copy breakeven, trailing, ema_exit as-is (no resolution needed)
         if exit_settings.breakeven:
@@ -2055,9 +2056,10 @@ class TradeService:
         # Handle both typed ExitSettings and legacy dicts
         if isinstance(exit_settings, ExitSettings):
             # Typed model - use attribute access
-            resolved["stop_loss"] = self._resolve_exit_condition(
-                exit_settings.stop_loss.model_dump(), entry_price, direction, is_stop=True
-            )
+            if exit_settings.stop_loss:
+                resolved["stop_loss"] = self._resolve_exit_condition(
+                    exit_settings.stop_loss.model_dump(), entry_price, direction, is_stop=True
+                )
             if exit_settings.breakeven:
                 resolved["breakeven"] = exit_settings.breakeven.model_dump()
             if exit_settings.trailing:
@@ -2290,7 +2292,10 @@ class TradeService:
             open_pnl_updates: list[dict[str, Any]] = []
             for trade in open_trades:
                 # Get ticker and trade parameters
-                ticker = trade.get("ticker", "MES1")
+                ticker = trade.get("ticker")
+                if not ticker:
+                    log_error(f"Trade {trade.get('id')} missing ticker, skipping P&L update")
+                    continue
                 from utils.instruments import get_futures_multiplier
 
                 # contract_multiplier defaults to 1 for non-futures

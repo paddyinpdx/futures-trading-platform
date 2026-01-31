@@ -248,7 +248,17 @@ class TradeAlertProcessingService:
         qualification_result = None
 
         if raw_score > 0:
-            qualification_result = await self._qualify_alert(alert, raw_score, time_context)
+            # Use position ticker from time_context for all qualification context
+            # The alert ticker is just the trigger source; qualification uses position ticker's
+            # levels, zones, conditions, and current price
+            from utils.instruments import validate_position_ticker
+
+            position_ticker = time_context.ticker
+            validate_position_ticker(position_ticker)  # Ensures MES1 or MNQ1
+
+            qualification_result = await self._qualify_alert(
+                alert, raw_score, position_ticker, time_context
+            )
 
             # Store qualification record (ALWAYS, regardless of execution decisions)
             trade_alert_qualification_id = await self.alert_repo.store_confidence(
@@ -439,26 +449,52 @@ class TradeAlertProcessingService:
         self,
         alert: dict[str, Any],
         raw_score: int,
+        position_ticker: str,
         time_context: Optional[TimeContext] = None,
     ) -> TradeAlertQualificationResult:
-        """Run alert through qualification pipeline."""
-        ticker = alert.get("ticker", "SPX")
-        current_price = float(alert.get("price", 0))
+        """Run alert through qualification pipeline.
 
-        # Get context data - use time_context if provided (backtesting/simulation)
-        # Tech debt: Consider standardizing timestamp column names (created_at vs timestamp)
+        Args:
+            alert: Trade alert dict with direction, raw_score, etc.
+            raw_score: Raw confidence score from the alert
+            position_ticker: The position ticker to use for all context data
+                (levels, zones, conditions, current price). This is the ticker
+                we're actually trading, not necessarily the alert source ticker.
+            time_context: TimeContext for backtesting (provides historical data)
+
+        Note: The alert's ticker is just the source of the trigger. All qualification
+        context (levels, zones, conditions, price) comes from position_ticker.
+        """
+        alert_ticker = alert.get("ticker")
+        if not alert_ticker:
+            raise ValueError("Trade alert missing required 'ticker' field")
+
+        # All context data comes from position_ticker, not alert ticker
+        # This allows SPX alerts to be qualified against MES1 levels/conditions
         levels: dict[str, LevelLookupDict]
         market_conditions: Any  # Union of ConditionAtTimeRow and dict from TimeContext
         if time_context:
-            levels = time_context.get_levels(ticker)
-            fvg_zones = time_context.get_active_zones(ticker)
-            market_conditions = time_context.get_market_conditions(ticker)
+            levels = time_context.get_levels(position_ticker)
+            fvg_zones = time_context.get_active_zones(position_ticker)
+            market_conditions = time_context.get_market_conditions(position_ticker)
+            # Get current price for position ticker from time context
+            current_price = time_context.get_price(position_ticker)
+            if current_price is None:
+                # Fallback to alert price if position ticker price not available
+                current_price = float(alert.get("price", 0))
         else:
-            # Live mode - query database via repositories
-            levels = await self.level_repo.get_levels_as_dict(ticker)
-            zones = await self.zone_repo.get_current_zones(ticker)
+            # Live mode - query database via repositories using position_ticker
+            levels = await self.level_repo.get_levels_as_dict(position_ticker)
+            zones = await self.zone_repo.get_current_zones(position_ticker)
             fvg_zones = [dict(z) for z in zones]
-            market_conditions = await self.conditions_repo.get_latest(ticker)
+            market_conditions = await self.conditions_repo.get_latest(position_ticker)
+            # Get current price for position ticker
+            current_price = None
+            if self.price_provider:
+                current_price = await self.price_provider.get_price(position_ticker)
+            if current_price is None:
+                # Fallback to alert price if position ticker price not available
+                current_price = float(alert.get("price", 0))
 
         # Create price lookup function
         get_price_func = None
@@ -490,7 +526,7 @@ class TradeAlertProcessingService:
             current_price=current_price,
             fvg_zones=fvg_zones,
             market_conditions=market_conditions,
-            level_ticker=ticker,
+            level_ticker=position_ticker,
             get_price_func=get_price_func,
             alert_time=alert_time,
         )

@@ -19,17 +19,30 @@ class PositionSettings(BaseModel):
     Position configuration - defines WHAT to trade.
 
     This is the key configuration that determines:
-    - Which ticker/instrument to trade
+    - Which ticker/instrument to trade (only MES1 and MNQ1 are allowed)
     - Position sizing (quantity)
 
     Note: instrument_type is derived from ticker via get_instrument_type(),
     not stored in profile.
     """
 
-    ticker: str = Field(..., description="Ticker to trade (SPY, QQQ, MES1, MNQ1) - REQUIRED")
+    ticker: str = Field(..., description="Position ticker to trade (MES1 or MNQ1) - REQUIRED")
     quantity: int = Field(
         ..., ge=1, le=100, description="Number of contracts/shares per trade - REQUIRED"
     )
+
+    @field_validator("ticker")
+    @classmethod
+    def validate_position_ticker(cls, v: str) -> str:
+        """Validate that ticker is an allowed position ticker (MES1 or MNQ1)."""
+        from utils.instruments import ALLOWED_POSITION_TICKERS
+
+        normalized = v.rstrip("!")
+        if normalized not in ALLOWED_POSITION_TICKERS:
+            raise ValueError(
+                f"Invalid position ticker: {v}. Must be one of {ALLOWED_POSITION_TICKERS}"
+            )
+        return normalized  # Return normalized (without !) for consistency
 
 
 # === Nested Settings Models ===
@@ -525,9 +538,9 @@ class ExitSettings(BaseModel):
     use scale_out.targets. A "single target" is just [{points: X, quantity: ALL}].
     """
 
-    # Stop loss condition
-    stop_loss: ExitCondition = Field(
-        ..., description="Condition that triggers stop-loss exit - REQUIRED"
+    # Stop loss condition - Optional to allow filter_invalidated_exits to disable it
+    stop_loss: Optional[ExitCondition] = Field(
+        None, description="Condition that triggers stop-loss exit"
     )
 
     # Scale-out exits (THE mechanism for profit targets)

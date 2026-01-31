@@ -347,3 +347,82 @@ class LevelRepository(BaseRepository):
             end_date,
         )
         return count or 0
+
+    async def count_levels_by_names(
+        self, ticker: str, level_names: list[str], start_date: date, end_date: date
+    ) -> dict[str, int]:
+        """
+        Count distinct days with level data for each level name.
+
+        Used by backtest availability to check multiple levels at once.
+
+        Args:
+            ticker: Ticker symbol
+            level_names: List of level names to check
+            start_date: Start of date range
+            end_date: End of date range
+
+        Returns:
+            Dict mapping level name to number of distinct days with data
+        """
+        if not level_names:
+            return {}
+
+        ticker = self.normalize_ticker(ticker)
+
+        rows = await self.fetch(
+            """
+            SELECT name, COUNT(DISTINCT DATE(created_at AT TIME ZONE 'America/Los_Angeles')) as day_count
+            FROM levels
+            WHERE ticker = $1
+              AND name = ANY($2)
+              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $3
+              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $4
+            GROUP BY name
+            """,
+            ticker,
+            level_names,
+            start_date,
+            end_date,
+        )
+        return {row["name"]: row["day_count"] for row in rows}
+
+    async def get_levels_for_date(
+        self, ticker: str, check_date: date
+    ) -> dict[str, LevelLookupDict]:
+        """
+        Get levels that existed on a specific historical date.
+
+        Returns the most recent value for each level name on that date.
+        Used by check_day() for backtest data availability checks.
+
+        Args:
+            ticker: Ticker symbol
+            check_date: The date to check
+
+        Returns:
+            Dict mapping level name to LevelLookupDict
+        """
+        ticker = self.normalize_ticker(ticker)
+
+        rows = await self.fetch(
+            """
+            SELECT DISTINCT ON (name) name, price, display_name, created_at
+            FROM levels
+            WHERE ticker = $1
+              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $2
+            ORDER BY name, created_at DESC
+            """,
+            ticker,
+            check_date,
+        )
+
+        return {
+            row["name"]: LevelLookupDict(
+                price=float(row["price"]),
+                display_name=row["display_name"] or row["name"],
+                created_at=row["created_at"],
+                ticker=ticker,
+            )
+            for row in rows
+        }

@@ -17,10 +17,10 @@ pydantic = pytest.importorskip(
 )
 
 from services.trading._qualification import (
-    QualificationConstants as C,
     TradeAlertQualificationResult,
     TradeAlertQualifier,
 )
+from services.trading.qualification_constants import C
 
 
 @pytest.fixture

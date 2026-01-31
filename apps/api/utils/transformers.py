@@ -216,7 +216,9 @@ def transform_base_trade_fields(trade: TradeRow) -> dict[str, Any]:
     """
     from utils.instruments import get_contract_multiplier, get_instrument_type
 
-    ticker = trade.get("ticker", "MES1")
+    ticker = trade.get("ticker")
+    if not ticker:
+        raise ValueError(f"Trade {trade.get('id')} missing required 'ticker' field")
 
     return {
         "id": str(trade["id"]),
@@ -440,9 +442,12 @@ def transform_pending_trade(trade: TradeRow) -> dict[str, Any]:
 
     Must match PendingTradeItem schema in schemas/responses.py.
     """
+    ticker = trade.get("ticker")
+    if not ticker:
+        raise ValueError(f"Pending trade {trade.get('id')} missing required 'ticker' field")
     return {
         "id": str(trade["id"]),
-        "ticker": trade.get("ticker", "MES1"),
+        "ticker": ticker,
         "direction": get_direction(trade),
         "status": trade.get("status", "pending"),
         "quantity": trade.get("quantity", 1),

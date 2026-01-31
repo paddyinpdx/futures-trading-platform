@@ -93,6 +93,66 @@ class MarketDateCheckResponse(BaseModel):
         }
 
 
+# --- Alerts Health ---
+
+
+class DataHealthCheck(BaseModel):
+    """Health status for a single data category."""
+
+    status: str = Field(description="Status: 'ok', 'warning', or 'error'")
+    count: Optional[int] = Field(default=None, description="Number of items found")
+    total: Optional[int] = Field(
+        default=None, description="Total items before filtering (for zones)"
+    )
+    expected: Optional[list[str]] = Field(default=None, description="Expected items")
+    missing: Optional[list[str]] = Field(default=None, description="Missing items")
+    threshold: Optional[int] = Field(
+        default=None, description="Distance threshold in points (for zones)"
+    )
+    last_updated: Optional[str] = Field(default=None, description="ISO timestamp of last update")
+    stale_minutes: Optional[int] = Field(
+        default=None, description="Minutes since last update (if stale)"
+    )
+    reason: Optional[str] = Field(default=None, description="Explanation of status")
+
+
+class AlertsHealthResponse(BaseModel):
+    """Response for GET /alerts/check-qual-data endpoint.
+
+    Checks data availability for trade alert qualification:
+    - Levels by source (KDL, MPL, MA)
+    - Market conditions (volatility, momentum)
+    - FVG zones
+    """
+
+    position_ticker: str = Field(description="Position ticker being checked (MES1/MNQ1)")
+    profile: str = Field(description="Active trading profile name")
+    overall_status: str = Field(description="Overall status: 'ok', 'warning', or 'error'")
+    levels: dict[str, DataHealthCheck] = Field(
+        description="Level availability by source (KDL, MPL, MA)"
+    )
+    conditions: DataHealthCheck = Field(description="Market conditions status")
+    zones: DataHealthCheck = Field(description="FVG zones status")
+    warnings: list[str] = Field(description="List of warning messages")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "position_ticker": "MES1",
+                "profile": "aggressive-momentum",
+                "overall_status": "ok",
+                "levels": {
+                    "KDL": {"status": "ok", "count": 5},
+                    "MPL": {"status": "ok", "count": 3},
+                    "MA": {"status": "ok", "count": 6},
+                },
+                "conditions": {"status": "ok", "stale_minutes": 2},
+                "zones": {"status": "ok", "count": 11, "total": 30, "threshold": 300},
+                "warnings": [],
+            }
+        }
+
+
 # --- Common Responses ---
 
 
@@ -543,7 +603,7 @@ class PendingTradesResponse(BaseModel):
                         "limit_price": 6050.00,
                         "price_profit_target": 6070.00,
                         "price_stop_loss": 6040.00,
-                        "created_at": "2026-01-24T09:30:00Z",
+                        "opened_at": "2026-01-24T09:30:00Z",
                     }
                 ],
                 "count": 1,
@@ -681,6 +741,7 @@ class OpenTradesResponse(BaseModel):
                         "realized_pnl_dollars": 256.25,
                         "pnl_dollars": 381.25,
                         "pnl_pct": 0.25,
+                        "opened_at": "2026-01-29T09:35:00Z",
                     }
                 ],
                 "count": 1,
@@ -737,6 +798,7 @@ class ClosedTradesResponse(BaseModel):
                                 "closed_at": "2026-01-29T10:45:00Z",
                             },
                         ],
+                        "opened_at": "2026-01-29T09:30:00Z",
                     }
                 ],
                 "count": 1,

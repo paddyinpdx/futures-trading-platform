@@ -93,6 +93,39 @@ MARKET_HOURS = {
     },
 }
 
+# Allowed position tickers for trading
+# Only micro futures are supported as position tickers.
+# Alert tickers can be different (e.g., SPX alerts can trigger MES1 trades).
+ALLOWED_POSITION_TICKERS = ["MES1", "MNQ1"]
+
+
+def validate_position_ticker(ticker: str) -> None:
+    """
+    Validate that a ticker is an allowed position ticker.
+
+    Only MES1 and MNQ1 are valid position tickers. This simplifies the system:
+    - Static session levels are always available for these futures
+    - Price feeds and conditions data are reliable for micro contracts
+    - Profile validation and health checks only need to handle these tickers
+
+    Args:
+        ticker: Ticker to validate (e.g., "MES1", "MNQ1")
+
+    Raises:
+        ValueError: If ticker is not in ALLOWED_POSITION_TICKERS
+    """
+    normalized = ticker.rstrip("!")
+    if normalized not in ALLOWED_POSITION_TICKERS:
+        raise ValueError(
+            f"Invalid position ticker: {ticker}. Must be one of {ALLOWED_POSITION_TICKERS}"
+        )
+
+
+def is_allowed_position_ticker(ticker: str) -> bool:
+    """Check if a ticker is an allowed position ticker."""
+    normalized = ticker.rstrip("!")
+    return normalized in ALLOWED_POSITION_TICKERS
+
 
 def get_instrument_type(ticker: str) -> str:
     """

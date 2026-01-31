@@ -279,7 +279,9 @@ async def get_open_trades(
 
     for trade in trades:
         entry_price = float(trade["entry_price"])
-        ticker = trade.get("ticker", "MES1")
+        ticker = trade.get("ticker")
+        if not ticker:
+            raise ValueError(f"Trade {trade['id']} missing required 'ticker' field")
 
         # Get current price
         ticker_current_price = (
@@ -830,7 +832,9 @@ async def close_trade_manually(
     trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
 
     # Get current ticker price
-    ticker = trade.get("ticker", "MES1")
+    ticker = trade.get("ticker")
+    if not ticker:
+        raise ValueError(f"Trade {trade_id} missing required 'ticker' field")
     ticker_price = await get_ticker_price(db, ticker)
     if not ticker_price:
         raise QuoteNotAvailableError(symbol=ticker, reason="No price available")
@@ -862,7 +866,10 @@ async def close_all_trades_manually(db=Depends(get_db), engine=Depends(get_tradi
 
     for trade in trades:
         # Get current price for this trade's ticker
-        ticker = trade.get("ticker", "MES1")
+        ticker = trade.get("ticker")
+        if not ticker:
+            log_error(f"Trade {trade['id']} missing ticker, skipping")
+            continue
         ticker_price = await get_ticker_price(db, ticker)
         if not ticker_price:
             log_error(f"Failed to get price for {ticker}, skipping trade {trade['id']}")

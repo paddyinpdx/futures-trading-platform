@@ -277,6 +277,9 @@ class DataRequirementResponse(BaseModel):
     expected: int = Field(default=0, description="Number of data points expected")
     priority: str = Field(description="Trade Alerts, Restrictions, Position, Exit Conditions")
     details: str = Field(default="", description="Human-readable details about availability")
+    proximity_threshold: Optional[int] = Field(
+        default=None, description="Max distance (points) for zones to be considered relevant"
+    )
 
 
 class DataAvailabilityResponse(BaseModel):
@@ -292,13 +295,66 @@ class DataAvailabilityResponse(BaseModel):
         default_factory=list, description="Detailed requirements and their status"
     )
 
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "profile_name": "BACKTEST",
+                "start_date": "2026-01-15",
+                "end_date": "2026-01-20",
+                "can_proceed": True,
+                "has_gaps": False,
+                "summary": "Data Availability Report: BACKTEST\nDate range: 2026-01-15 to 2026-01-20",
+                "requirements": [
+                    {
+                        "data_type": "trade_alerts",
+                        "ticker": "MES1",
+                        "name": None,
+                        "status": "ok",
+                        "coverage_pct": 100.0,
+                        "available": 12,
+                        "expected": 4,
+                        "priority": "Trade Alerts",
+                        "details": "12 usable of 15 total",
+                    },
+                    {
+                        "data_type": "levels",
+                        "ticker": "MES1",
+                        "name": "KDL",
+                        "status": "ok",
+                        "coverage_pct": 100.0,
+                        "available": 5,
+                        "expected": 5,
+                        "priority": "Exit Conditions",
+                        "details": "5/5 levels",
+                    },
+                    {
+                        "data_type": "zones",
+                        "ticker": "MES1",
+                        "name": None,
+                        "status": "ok",
+                        "coverage_pct": 100.0,
+                        "available": 8,
+                        "expected": 25,
+                        "priority": "Exit Conditions",
+                        "details": "8 of 25 zones within 300 pts",
+                        "proximity_threshold": 300,
+                    },
+                ],
+            }
+        }
+
     @classmethod
     def from_report(cls, report: "BacktestAvailabilityReport") -> "DataAvailabilityResponse":
         """Convert from service dataclass to response model."""
-        from services.data_availability import Priority
+        from services.data_availability import DataType, Priority
+        from services.trading.qualification_constants import C
 
         requirements = []
         for r in report.results:
+            # Add proximity_threshold for zones requirements
+            proximity = (
+                C.PROXIMITY_MAX_DISTANCE if r.requirement.data_type == DataType.ZONES else None
+            )
             requirements.append(
                 DataRequirementResponse(
                     data_type=r.requirement.data_type.value,
@@ -310,6 +366,7 @@ class DataAvailabilityResponse(BaseModel):
                     expected=r.expected,
                     priority=Priority.label(r.requirement.priority),
                     details=r.details,
+                    proximity_threshold=proximity,
                 )
             )
 

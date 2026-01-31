@@ -31,3 +31,28 @@ export interface SystemStatus {
   mock_time?: string
   tunnel?: TunnelStatus
 }
+
+/** Health status for a single data category */
+export interface DataHealthCheck {
+  status: 'ok' | 'warning' | 'error'
+  count?: number
+  total?: number
+  expected?: string[]
+  missing?: string[]
+  threshold?: number
+  last_updated?: string
+  stale_minutes?: number
+  reason?: string
+}
+
+/** Response for GET /alerts/check-qual-data endpoint */
+export interface AlertsHealth {
+  position_ticker: string
+  profile: string
+  overall_status: 'ok' | 'warning' | 'error'
+  /** Levels availability by source (KDL, MPL, MA) */
+  levels: Record<string, DataHealthCheck>
+  conditions: DataHealthCheck
+  zones: DataHealthCheck
+  warnings: string[]
+}

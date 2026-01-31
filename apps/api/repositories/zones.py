@@ -271,3 +271,79 @@ class ZoneRepository(BaseRepository):
             end_date,
         )
         return count or 0
+
+    async def get_zones_for_date_range(
+        self, ticker: str, start_date: date, end_date: date
+    ) -> List[ZoneSummaryRow]:
+        """
+        Get active zones in date range with full data for distance filtering.
+
+        Args:
+            ticker: Ticker symbol
+            start_date: Start of date range
+            end_date: End of date range
+
+        Returns:
+            List of ZoneSummaryRow with zone details
+        """
+        ticker = self.normalize_ticker(ticker)
+
+        rows = await self.fetch(
+            """
+            SELECT
+                name as zone_type,
+                name as direction,
+                top_price as top,
+                bottom_price as bottom,
+                created_at as timestamp,
+                'zones' as source
+            FROM zones
+            WHERE ticker = $1
+              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $2
+              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $3
+              AND invalidated_at IS NULL
+            ORDER BY created_at DESC
+            """,
+            ticker,
+            start_date,
+            end_date,
+        )
+        return cast(List[ZoneSummaryRow], rows)
+
+    async def get_zones_for_date(self, ticker: str, check_date: date) -> List[ZoneSummaryRow]:
+        """
+        Get zones that were active on a specific historical date.
+
+        Returns zones that existed (created on or before the date) and were
+        not yet invalidated by end of that date. Used by check_day() for
+        backtest data availability checks.
+
+        Args:
+            ticker: Ticker symbol
+            check_date: The date to check
+
+        Returns:
+            List of ZoneSummaryRow with zone details
+        """
+        ticker = self.normalize_ticker(ticker)
+
+        rows = await self.fetch(
+            """
+            SELECT
+                name as zone_type,
+                name as direction,
+                top_price as top,
+                bottom_price as bottom,
+                created_at as timestamp,
+                'zones' as source
+            FROM zones
+            WHERE ticker = $1
+              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $2
+              AND (invalidated_at IS NULL
+                   OR DATE(invalidated_at AT TIME ZONE 'America/Los_Angeles') > $2)
+            ORDER BY created_at DESC
+            """,
+            ticker,
+            check_date,
+        )
+        return cast(List[ZoneSummaryRow], rows)

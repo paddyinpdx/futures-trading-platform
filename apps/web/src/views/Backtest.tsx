@@ -1078,9 +1078,12 @@ export function Backtest() {
                       <tbody>
                         {availabilityResult.requirements.map((req, idx) => {
                           // Format requirement name
-                          const reqName = req.data_type === 'trade_alerts' ? 'Trade Alerts' :
-                                         req.data_type === 'prices' ? 'Prices' :
-                                         req.data_type.charAt(0).toUpperCase() + req.data_type.slice(1)
+                          const baseType = req.data_type === 'trade_alerts' ? 'Trade Alerts' :
+                                          req.data_type === 'prices' ? 'Prices' :
+                                          req.data_type.charAt(0).toUpperCase() + req.data_type.slice(1)
+                          // For levels with source indicators (KDL, MPL, MA), format as "Levels (KDL)"
+                          const levelSources = ['KDL', 'MPL', 'MA']
+                          const reqName = req.name && levelSources.includes(req.name) ? `${baseType} (${req.name})` : baseType
 
                           // Calculate coverage display for trade alerts
                           const getAlertCoverage = (count: number) => {

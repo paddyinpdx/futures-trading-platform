@@ -13,54 +13,9 @@ from typing import Any, Callable, Optional
 
 import pytz
 
-from utils.trace_builder import QualificationTrace
+from services.trading.qualification_constants import C
 from utils.logger import log_info
-
-
-class QualificationConstants:
-    """Named constants for trade alert qualification thresholds."""
-
-    # === Default Trade Parameters ===
-    DEFAULT_STOP_LOSS_PCT = 30
-    DEFAULT_PROFIT_TARGET_PCT = 50
-
-    # === Stop/Target Clamps ===
-    MIN_STOP_LOSS_PCT = 10
-    MAX_STOP_LOSS_PCT = 50
-    MIN_PROFIT_TARGET_PCT = 20
-    MAX_PROFIT_TARGET_PCT = 100
-
-    # === Level Context Defaults ===
-    # Ticker-aware thresholds (points)
-    LEVEL_CONTEXT_THRESHOLD = {
-        "SPX": 3,
-        "MES1": 3,
-        "MNQ1": 20,
-        "default": 3,
-    }
-    LEVEL_CONTEXT_RESISTANCE_PENALTY = 0.5
-    LEVEL_CONTEXT_MAX_BONUS = 25
-    LEVEL_CONTEXT_MAX_PENALTY = -25
-    DEFAULT_LEVEL_WEIGHT = 1
-
-    # === Proximity Defaults ===
-    PROXIMITY_MAX_DISTANCE = 5
-
-    # === Opinion Thresholds ===
-    OPINION_PRIME_THRESHOLD = 8.0
-    OPINION_DEVELOPING_THRESHOLD = 6.0
-    OPINION_WEAK_THRESHOLD = 4.0
-
-    # === Overextension Thresholds ===
-    OVEREXTENSION_EXTREME = 2.0
-    OVEREXTENSION_HIGH = 1.5
-
-    # === Display Limits ===
-    LEVEL_BREAKDOWN_DISPLAY_LIMIT = 5
-
-
-# Alias for shorter access
-C = QualificationConstants
+from utils.trace_builder import QualificationTrace
 
 
 def _format_time_pt(dt: datetime) -> str:
@@ -123,34 +78,13 @@ class TradeAlertQualifier:
     6. Final gating
     """
 
-    # Level classifications
-    SUPPORT_LEVELS = [
-        "prior_rth_low",
-        "val",
-        "on_low",
-        "rthl",
-        "settlement",
-        "poc",
-        "vpoc_1",
-        "vpoc_2",
-        "vpoc_3",
-        "vpoc_4",
-    ]
+    # Note: Support/resistance is determined dynamically by price position, not by level name.
+    # - Levels BELOW current price act as support
+    # - Levels ABOVE current price act as resistance
+    # The hardcoded SUPPORT_LEVELS and RESISTANCE_LEVELS lists were removed in Jan 2026
+    # because they incorrectly pre-categorized levels that should be classified dynamically.
 
-    RESISTANCE_LEVELS = [
-        "prior_rth_high",
-        "vah",
-        "on_high",
-        "rthh",
-        "settlement",
-        "poc",
-        "vpoc_1",
-        "vpoc_2",
-        "vpoc_3",
-        "vpoc_4",
-    ]
-
-    # Levels that act as both support and resistance (magnets)
+    # Levels that act as both support and resistance (magnets) - price tends to gravitate to these
     MAGNET_LEVELS = ["vwap", "poc", "settlement", "developing_halfback"]
 
     # Default level weights (how "strong" each level is for support/resistance)
@@ -292,6 +226,29 @@ class TradeAlertQualifier:
         # above/below comparisons (e.g., level at 6921.34 appeared above stale cached
         # price 6920.23, but was actually below alert price 6921.50)
         level_price = current_price
+
+        # === Stage 0: Data Requirements Check ===
+        # Log what data is available for qualification (first step in trace)
+        data_status = self._assess_data_completeness(levels, market_conditions, fvg_zones)
+        if data_status["missing"]:
+            trace.add_step(
+                "Data Requirements",
+                f"⚠️ Missing: {', '.join(data_status['missing'])}",
+                against=f"{level_ticker or 'Unknown'}:data",
+            )
+        else:
+            available = []
+            if levels:
+                available.append("levels")
+            if market_conditions:
+                available.append("conditions")
+            if fvg_zones:
+                available.append("zones")
+            trace.add_step(
+                "Data Requirements",
+                f"✓ {', '.join(available) if available else 'minimal'}",
+                against=f"{level_ticker or 'Unknown'}:{','.join(available)}",
+            )
 
         # === Stage 1: Calculate level context (replaces bias + confluence) ===
         level_context = self._calculate_level_context(level_price, levels, direction)
@@ -486,6 +443,96 @@ class TradeAlertQualifier:
                     "Resistance Proximity",
                     "N/A (no resistance levels)",
                 )
+
+        # === Stage 2b: Zone proximity (FVG zones as support/resistance) ===
+        # Zones provide additional support/resistance beyond levels
+        # - Demand zones = support (below price)
+        # - Supply zones = resistance (above price)
+        # - Adjustments weighted by zone depth
+        if fvg_zones:
+            zone_proximity_config = config.get("zone_proximity", {})
+            zone_max_distance = zone_proximity_config.get("max_distance", max_distance)
+
+            nearest_zone_support = self._find_nearest_zone_support(level_price, fvg_zones)
+            nearest_zone_resistance = self._find_nearest_zone_resistance(level_price, fvg_zones)
+
+            zone_ticker = level_ticker or "Unknown"
+
+            if direction == "bullish":
+                # Bullish near demand zone = good
+                if nearest_zone_support and nearest_zone_support["distance"] < zone_max_distance:
+                    base_adj = zone_proximity_config.get("near_zone_support", 12)
+                    depth_weight = self._calculate_zone_weight(nearest_zone_support["depth"])
+                    adj = int(base_adj * depth_weight)
+                    score += adj
+                    tags.append(
+                        f"near_zone_support:{nearest_zone_support['distance']:.1f}:depth={nearest_zone_support['depth']:.1f}:+{adj}"
+                    )
+                    trace.add_step(
+                        "Near Demand Zone",
+                        f"+{adj} ({nearest_zone_support['distance']:.1f} pts away, {nearest_zone_support['depth']:.1f} deep)",
+                        adj,
+                        against=f"{zone_ticker}:demand_zone",
+                        reported_at=nearest_zone_support.get("created_at"),
+                    )
+
+                # Bullish into supply zone = bad
+                if (
+                    nearest_zone_resistance
+                    and nearest_zone_resistance["distance"] < zone_max_distance
+                ):
+                    base_adj = zone_proximity_config.get("into_zone_resistance", -15)
+                    depth_weight = self._calculate_zone_weight(nearest_zone_resistance["depth"])
+                    adj = int(base_adj * depth_weight)
+                    score += adj
+                    tags.append(
+                        f"into_zone_resistance:{nearest_zone_resistance['distance']:.1f}:depth={nearest_zone_resistance['depth']:.1f}:{adj}"
+                    )
+                    trace.add_step(
+                        "Into Supply Zone",
+                        f"{adj} ({nearest_zone_resistance['distance']:.1f} pts away, {nearest_zone_resistance['depth']:.1f} deep)",
+                        adj,
+                        against=f"{zone_ticker}:supply_zone",
+                        reported_at=nearest_zone_resistance.get("created_at"),
+                    )
+
+            elif direction == "bearish":
+                # Bearish near supply zone = good
+                if (
+                    nearest_zone_resistance
+                    and nearest_zone_resistance["distance"] < zone_max_distance
+                ):
+                    base_adj = zone_proximity_config.get("near_zone_resistance", 12)
+                    depth_weight = self._calculate_zone_weight(nearest_zone_resistance["depth"])
+                    adj = int(base_adj * depth_weight)
+                    score += adj
+                    tags.append(
+                        f"near_zone_resistance:{nearest_zone_resistance['distance']:.1f}:depth={nearest_zone_resistance['depth']:.1f}:+{adj}"
+                    )
+                    trace.add_step(
+                        "Near Supply Zone",
+                        f"+{adj} ({nearest_zone_resistance['distance']:.1f} pts away, {nearest_zone_resistance['depth']:.1f} deep)",
+                        adj,
+                        against=f"{zone_ticker}:supply_zone",
+                        reported_at=nearest_zone_resistance.get("created_at"),
+                    )
+
+                # Bearish into demand zone = bad
+                if nearest_zone_support and nearest_zone_support["distance"] < zone_max_distance:
+                    base_adj = zone_proximity_config.get("into_zone_support", -15)
+                    depth_weight = self._calculate_zone_weight(nearest_zone_support["depth"])
+                    adj = int(base_adj * depth_weight)
+                    score += adj
+                    tags.append(
+                        f"into_zone_support:{nearest_zone_support['distance']:.1f}:depth={nearest_zone_support['depth']:.1f}:{adj}"
+                    )
+                    trace.add_step(
+                        "Into Demand Zone",
+                        f"{adj} ({nearest_zone_support['distance']:.1f} pts away, {nearest_zone_support['depth']:.1f} deep)",
+                        adj,
+                        against=f"{zone_ticker}:demand_zone",
+                        reported_at=nearest_zone_support.get("created_at"),
+                    )
 
         # === Stage 3: Market Conditions (if available) ===
         if not market_conditions:
@@ -963,6 +1010,49 @@ class TradeAlertQualifier:
 
         return None
 
+    def _assess_data_completeness(
+        self,
+        levels: dict[str, Any],
+        market_conditions: Optional[dict[str, Any]],
+        fvg_zones: Optional[list[dict[str, Any]]],
+    ) -> dict[str, Any]:
+        """
+        Assess what qualification data is available.
+
+        This is shown as the first step in the qualification trace to help
+        diagnose cases where qualification is degraded due to missing data.
+
+        Returns:
+            Dict with 'missing' list of missing data categories
+        """
+        missing: list[str] = []
+
+        # Check for significant levels (KDL/MPL source)
+        if not levels:
+            missing.append("levels")
+        else:
+            # Check for at least some static session levels
+            static_level_names = [
+                "prior_rth_high",
+                "prior_rth_low",
+                "settlement",
+                "val",
+                "vah",
+                "poc",
+            ]
+            has_static = any(name in levels for name in static_level_names)
+            if not has_static:
+                missing.append("static_levels")
+
+        # Check for market conditions
+        if not market_conditions:
+            missing.append("conditions")
+
+        # Zones are optional - don't mark as missing if not present
+        # They just won't contribute to proximity scoring
+
+        return {"missing": missing}
+
     def _calculate_level_context(
         self, price: float, levels: dict[str, float], direction: str
     ) -> dict[str, Any]:
@@ -1073,29 +1163,25 @@ class TradeAlertQualifier:
         self, price: float, levels: dict[str, Any], level_type: str, direction: str
     ) -> Optional[dict[str, Any]]:
         """
-        Find the nearest support or resistance level.
+        Find the nearest support or resistance level using dynamic classification.
+
+        Support/resistance is determined by price position, not level name:
+        - Support: levels BELOW current price (price is above them)
+        - Resistance: levels ABOVE current price (price is below them)
 
         Args:
             price: Current price
             levels: Levels dict (can be {name: price} or {name: {price, display_name}})
             level_type: "support" or "resistance"
-            direction: Trade direction
+            direction: Trade direction (unused - kept for API compatibility)
 
         Returns:
-            Dict with name, price, distance, side (above/below)
+            Dict with name, price, distance, side (above/below), or None if not found
         """
-        if level_type == "support":
-            level_names = self.SUPPORT_LEVELS
-        else:
-            level_names = self.RESISTANCE_LEVELS
-
         nearest = None
         min_distance = float("inf")
 
-        for name in level_names:
-            level_data = levels.get(name)
-            if not level_data:
-                continue
+        for name, level_data in levels.items():
             # Handle both old format (price directly) and new format (dict with price/display_name)
             if isinstance(level_data, dict):
                 level_price = level_data.get("price")
@@ -1104,6 +1190,16 @@ class TradeAlertQualifier:
             if not level_price:
                 continue
 
+            # Dynamic classification based on price position
+            is_below_price = level_price < price
+            is_above_price = level_price > price
+
+            # Support = levels below price, Resistance = levels above price
+            if level_type == "support" and not is_below_price:
+                continue  # Skip levels that aren't below price (not support)
+            if level_type == "resistance" and not is_above_price:
+                continue  # Skip levels that aren't above price (not resistance)
+
             distance = abs(price - level_price)
             if distance < min_distance:
                 min_distance = distance
@@ -1111,6 +1207,9 @@ class TradeAlertQualifier:
                     "name": name,
                     "price": level_price,
                     "distance": round(distance, 2),
+                    # "side" indicates where PRICE is relative to level
+                    # For support (level below): price is "above" the level
+                    # For resistance (level above): price is "below" the level
                     "side": "above" if price > level_price else "below",
                 }
 
@@ -1123,6 +1222,126 @@ class TradeAlertQualifier:
             if level_price and abs(price - level_price) <= threshold:
                 count += 1
         return count
+
+    def _find_nearest_zone_support(
+        self, price: float, fvg_zones: list[dict[str, Any]]
+    ) -> Optional[dict[str, Any]]:
+        """
+        Find the nearest demand zone below price.
+
+        Demand zones act as support - buyers step in at the top of the zone.
+        Returns the nearest demand zone where top_price < current_price.
+
+        Args:
+            price: Current price
+            fvg_zones: Active FVG zones from database
+
+        Returns:
+            Dict with zone info including depth (top - bottom) for weighting, or None
+        """
+        nearest = None
+        min_distance = float("inf")
+
+        for zone in fvg_zones:
+            if zone.get("filled"):
+                continue
+
+            zone_name = zone.get("direction", zone.get("name", ""))
+            if zone_name != "demand":
+                continue
+
+            zone_top = float(zone.get("top", zone.get("top_price", 0)))
+            zone_bottom = float(zone.get("bottom", zone.get("bottom_price", 0)))
+
+            # Demand zone must be below price to act as support
+            if zone_top >= price:
+                continue
+
+            # Distance to the top of the demand zone (where price would touch first)
+            distance = price - zone_top
+            if distance < min_distance:
+                min_distance = distance
+                depth = zone_top - zone_bottom
+                nearest = {
+                    "name": "demand_zone",
+                    "type": "demand",
+                    "top": zone_top,
+                    "bottom": zone_bottom,
+                    "distance": round(distance, 2),
+                    "depth": round(depth, 2),
+                    "created_at": zone.get("timestamp", zone.get("created_at")),
+                }
+
+        return nearest
+
+    def _find_nearest_zone_resistance(
+        self, price: float, fvg_zones: list[dict[str, Any]]
+    ) -> Optional[dict[str, Any]]:
+        """
+        Find the nearest supply zone above price.
+
+        Supply zones act as resistance - sellers step in at the bottom of the zone.
+        Returns the nearest supply zone where bottom_price > current_price.
+
+        Args:
+            price: Current price
+            fvg_zones: Active FVG zones from database
+
+        Returns:
+            Dict with zone info including depth (top - bottom) for weighting, or None
+        """
+        nearest = None
+        min_distance = float("inf")
+
+        for zone in fvg_zones:
+            if zone.get("filled"):
+                continue
+
+            zone_name = zone.get("direction", zone.get("name", ""))
+            if zone_name != "supply":
+                continue
+
+            zone_top = float(zone.get("top", zone.get("top_price", 0)))
+            zone_bottom = float(zone.get("bottom", zone.get("bottom_price", 0)))
+
+            # Supply zone must be above price to act as resistance
+            if zone_bottom <= price:
+                continue
+
+            # Distance to the bottom of the supply zone (where price would touch first)
+            distance = zone_bottom - price
+            if distance < min_distance:
+                min_distance = distance
+                depth = zone_top - zone_bottom
+                nearest = {
+                    "name": "supply_zone",
+                    "type": "supply",
+                    "top": zone_top,
+                    "bottom": zone_bottom,
+                    "distance": round(distance, 2),
+                    "depth": round(depth, 2),
+                    "created_at": zone.get("timestamp", zone.get("created_at")),
+                }
+
+        return nearest
+
+    def _calculate_zone_weight(self, depth: float, base_weight: float = 1.0) -> float:
+        """
+        Calculate weight for a zone based on its depth.
+
+        Deeper zones = more significant = higher weight.
+        Cap at 2x to prevent extreme adjustments.
+
+        Args:
+            depth: Zone depth in points (top - bottom)
+            base_weight: Base weight to multiply (default 1.0)
+
+        Returns:
+            Weight multiplier (1.0 to 2.0)
+        """
+        # Scale depth: 5 points = 1.0x, 10 points = 2.0x (capped)
+        depth_weight = min(depth / 5.0, 2.0)
+        return max(base_weight, depth_weight)
 
     def _check_fvg_zones(
         self, price: float, direction: str, fvg_zones: list[dict[str, Any]]
@@ -1199,35 +1418,39 @@ class TradeAlertQualifier:
         """
         Check for hard rejection conditions.
 
+        Levels are classified dynamically based on price position:
+        - Levels ABOVE current price act as resistance
+        - Levels BELOW current price act as support
+
         Returns:
             Tuple of (rejection_reason, level_name) or (None, None) if no rejection.
         """
         rejections = config.get("hard_rejections", {})
         direction = alert.get("direction", "")
 
-        # Reject bullish very close to resistance
+        # Reject bullish very close to resistance (levels above price)
         if direction == "bullish":
             reject_distance = rejections.get("bullish_at_resistance_distance", 2)
-            for level_name in self.RESISTANCE_LEVELS:
-                level_data = levels.get(level_name)
+            for level_name, level_data in levels.items():
                 if level_data:
                     level_price = (
                         level_data["price"] if isinstance(level_data, dict) else level_data
                     )
                     distance = level_price - price
+                    # Level is above price (resistance) and very close
                     if 0 < distance < reject_distance:
                         return f"bullish_at_resistance:{level_name}:{distance:.1f}", level_name
 
-        # Reject bearish very close to support
+        # Reject bearish very close to support (levels below price)
         if direction == "bearish":
             reject_distance = rejections.get("bearish_at_support_distance", 2)
-            for level_name in self.SUPPORT_LEVELS:
-                level_data = levels.get(level_name)
+            for level_name, level_data in levels.items():
                 if level_data:
                     level_price = (
                         level_data["price"] if isinstance(level_data, dict) else level_data
                     )
                     distance = price - level_price
+                    # Level is below price (support) and very close
                     if 0 < distance < reject_distance:
                         return f"bearish_at_support:{level_name}:{distance:.1f}", level_name
 

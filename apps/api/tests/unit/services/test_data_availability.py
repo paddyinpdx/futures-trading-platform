@@ -100,10 +100,11 @@ class TestExtractRequirementsFromProfile:
         requirements = extract_requirements_from_profile(base_profile_settings)
 
         level_reqs = [r for r in requirements if r.data_type == DataType.LEVELS]
-        assert len(level_reqs) == 1
-        assert level_reqs[0].name == "5m8EMA"
-        assert level_reqs[0].ticker == "MES1"
-        assert level_reqs[0].priority == Priority.EXIT_CONDITIONS
+        # Check that the EMA exit level is present (other qualification levels may also be extracted)
+        ema_req = next((r for r in level_reqs if r.name == "5m8EMA"), None)
+        assert ema_req is not None, "5m8EMA level requirement should be extracted"
+        assert ema_req.ticker == "MES1"
+        assert ema_req.priority == Priority.EXIT_CONDITIONS
 
     def test_extracts_exit_condition_with_level(self, base_profile_settings):
         """Should extract exit conditions that reference levels."""
@@ -132,8 +133,9 @@ class TestExtractRequirementsFromProfile:
         requirements = extract_requirements_from_profile(base_profile_settings)
 
         zone_reqs = [r for r in requirements if r.data_type == DataType.ZONES]
-        assert len(zone_reqs) == 1
-        assert zone_reqs[0].ticker == "SPX"
+        # Check that the exit condition zone is present (qualification zones may also be extracted)
+        spx_zone_req = next((r for r in zone_reqs if r.ticker == "SPX"), None)
+        assert spx_zone_req is not None, "SPX zone requirement should be extracted"
 
     def test_exit_static_price_does_not_add_price_requirement(self, base_profile_settings):
         """Static price exits should NOT add separate price requirements."""
