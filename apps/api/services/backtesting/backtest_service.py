@@ -100,7 +100,7 @@ import time
 
 from context import load_time_context
 from events import PriceUpdatedEvent, get_event_bus
-from services.alerts import AlertService
+from services.alerts import TradeAlertService
 from services.data_availability import get_backtest_trade_alerts
 from services.trading.trade_logger import (
     disable_batch_mode,
@@ -648,7 +648,7 @@ async def _run_single_day_impl(
             # Publish historical alert - subscribers handle qualification and trade opening
             # This is the same path as live trading, ensuring identical code paths
             timer.start("alert_event")
-            alert_service = AlertService(db_pool)
+            alert_service = TradeAlertService(db_pool)
             published = await alert_service.publish_historical_alert(
                 alert_id=alert_uuid,
                 time_context=time_context,

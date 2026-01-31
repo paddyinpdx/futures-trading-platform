@@ -2,15 +2,21 @@
 Alert Constants - Shared alert type definitions.
 
 Used by both the webhook (for routing) and the API (for parsing).
+
+Alert Categories:
+    - TRADE: Actionable alerts that may trigger trades (REV, REVM, MAC, ORB, FVGREV)
+    - CONTEXT: Market data used for trade qualification (KDL, MPL, MA, etc.)
+    - PROXIMITY: Informational alerts (unknown sources → level_alerts table)
 """
 
-# Trade alert source prefixes - these generate actionable trade signals
-# Routed to alerts:trade Redis stream
-TRADE_ALERT_SOURCES = {"REV", "REVM", "MAC"}
+# Trade alert source prefixes - these generate actionable trade alerts
+# Stored in trade_alerts table, may trigger trades
+TRADE_ALERT_SOURCES = {"REV", "REVM", "MAC", "ORB", "FVGREV"}
 
-# Level alert source prefixes - these are informational/data updates
-# Routed to alerts:level Redis stream
-LEVEL_ALERT_SOURCES = {
+# Context alert source prefixes - these provide market context data
+# Used by TradeAlertQualifier to adjust confidence scores
+# Stored in levels, zones, conditions, gaps tables
+CONTEXT_ALERT_SOURCES = {
     "KDL",  # Key Daily Levels
     "MPL",  # Market Profile Levels
     "FVG",  # Fair Value Gap (single)
@@ -24,18 +30,21 @@ LEVEL_ALERT_SOURCES = {
     "CAG",  # Close and Gap
 }
 
+# Backwards compatibility alias (will be removed in future)
+LEVEL_ALERT_SOURCES = CONTEXT_ALERT_SOURCES
+
 
 def get_alert_type(message: str) -> str:
     """
-    Determine if alert is a trade alert or level alert.
+    Determine the alert category from message content.
 
     Args:
         message: Raw alert message from TradingView
 
     Returns:
-        "trade" for trade alerts (REV, REVM, MAC)
-        "level" for level alerts (KDL, MPL, MA, etc.)
-        "unknown" if cannot determine
+        "trade" for trade alerts (REV, REVM, MAC, ORB, FVGREV)
+        "context" for context alerts (KDL, MPL, MA, etc.)
+        "proximity" for unknown sources
     """
     if "|" not in message:
         # Non-pipe-delimited messages are treated as trade alerts
@@ -44,14 +53,14 @@ def get_alert_type(message: str) -> str:
 
     parts = message.split("|")
     if len(parts) < 2:
-        return "unknown"
+        return "proximity"
 
     source = parts[0].strip().upper()
 
     if source in TRADE_ALERT_SOURCES:
         return "trade"
-    elif source in LEVEL_ALERT_SOURCES:
-        return "level"
+    elif source in CONTEXT_ALERT_SOURCES:
+        return "context"
     else:
-        # Unknown source, default to level to avoid losing data
-        return "level"
+        # Unknown source → proximity alert (informational)
+        return "proximity"

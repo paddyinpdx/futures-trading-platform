@@ -1,22 +1,19 @@
 """
-Alert Service - Public API for alert processing
+Trade Alert Service - Handles TRADE alerts (REV, REVM, MAC, ORB, FVGREV)
 
-Handles incoming alerts from TradingView webhooks:
-- Parse alert messages
-- Classify alert types (trade alerts vs level alerts)
-- Store alerts and levels
-- Publish events for downstream processing
+Stores actionable trade alerts to trade_alerts table and publishes events
+for downstream processing (qualification, trade opening).
 
 Event-Driven Flow:
-    1. Handler calls AlertService.store_trade_alert()
-    2. AlertService stores alert → publishes TradeAlertStoredEvent
+    1. Handler calls TradeAlertService.store_trade_alert()
+    2. TradeAlertService stores alert → publishes TradeAlertStoredEvent
     3. AlertQualifierSubscriber qualifies → publishes TradeAlertQualifiedEvent
     4. TradeOpeningSubscriber checks restrictions → calls TradeManagementService.open_trade()
 
 Usage:
-    from services.alerts import AlertService
+    from services.alerts import TradeAlertService
 
-    alert_service = AlertService(db_pool=db_pool)
+    alert_service = TradeAlertService(db_pool=db_pool)
     alert_id = await alert_service.store_trade_alert(alert_data)
 """
 
@@ -38,9 +35,6 @@ from schemas.alerts import TradeAlertInput
 from services.alerts._parser import parse_trade_alert
 from utils.logger import log_debug, log_info
 
-# Note: AlertService uses repositories directly for storage
-# The parser functions (parse_level_alert, parse_trade_alert) are used by handlers
-
 
 @dataclass
 class AlertResult:
@@ -53,26 +47,25 @@ class AlertResult:
     data: dict[str, Any] = field(default_factory=dict)
 
 
-class AlertService:
+class TradeAlertService:
     """
-    Processes incoming alerts from TradingView webhooks.
+    Handles TRADE alerts (REV, REVM, MAC, ORB, FVGREV).
 
-    Responsibilities:
-    - Parse raw alert messages
-    - Classify alert types
-    - Store to appropriate tables (trade_alerts, levels, zones, conditions)
-    - Publish events for downstream processing (TradeAlertStoredEvent)
+    Stores actionable trade alerts to trade_alerts table and publishes
+    TradeAlertStoredEvent for downstream processing.
 
     Does NOT:
     - Qualify alerts (AlertQualifierSubscriber does this)
     - Open trades (TradeOpeningSubscriber does this)
+    - Handle CONTEXT alerts (ContextAlertService does this)
+    - Handle PROXIMITY alerts (LevelProximityAlertService does this)
 
     Design principle: Parse, store, publish event. Subscribers handle the rest.
     """
 
     def __init__(self, db_pool: asyncpg.Pool, timezone: str = "America/Los_Angeles"):
         """
-        Initialize alert service.
+        Initialize trade alert service.
 
         Args:
             db_pool: Database connection pool

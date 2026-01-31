@@ -1,13 +1,16 @@
 """
 Alert Parser - Private module for parsing TradingView alerts
 
-DO NOT IMPORT DIRECTLY - use AlertService public API instead.
-
 Parses incoming TradingView webhook alerts:
-- Level alerts (pipe-delimited): KDL|..., MPL|..., MA|..., etc.
-- Trade alerts (plain text): Human-readable trade signals
+- Context alerts (pipe-delimited): KDL|..., MPL|..., MA|..., etc.
+- Trade alerts (pipe-delimited): REV|..., MAC|..., etc.
 
-Alert Prefixes:
+Alert Categories:
+- TRADE: REV, REVM, MAC, ORB, FVGREV (actionable, may trigger trades)
+- CONTEXT: KDL, MPL, MA, RVW, DVW, FVG, COND, CAG, PRICE (market data)
+- PROXIMITY: Unknown sources (informational, stored in level_alerts)
+
+Context Alert Prefixes:
 - KDL: Key Daily Levels (prior day OHLC, overnight H/L, etc.)
 - MPL: Market Profile Levels (VAH, VAL, POC, etc.)
 - FVG: Fair Value Gaps (bull/bear zones)
@@ -123,12 +126,16 @@ VALID_TIMEFRAMES = {
 }
 
 
-def is_level_alert(message: str) -> bool:
+def is_context_alert(message: str) -> bool:
     """
-    Check if message is a pipe-delimited level alert (not a trade alert).
+    Check if message is a context alert (market data, not a trade alert).
 
     Trade alerts come from specific indicators designed to generate trade signals.
-    Everything else is a level/informational alert, regardless of content.
+    Context alerts provide market data used for trade qualification.
+
+    Returns:
+        True if this is a context alert (KDL, MPL, MA, etc.)
+        False if this is a trade alert (REV, REVM, MAC, etc.) or unknown
     """
     if "|" not in message:
         return False
@@ -137,7 +144,7 @@ def is_level_alert(message: str) -> bool:
     alert_type = parts[0].strip().upper()
 
     # Whitelist of indicators that generate trade alerts
-    # All other indicators generate level/informational alerts
+    # All other indicators generate context alerts
     trade_alert_sources = {
         "REV",  # Reversal signals from indicator
         "REVM",  # Manual reversal signals from UI
@@ -146,19 +153,28 @@ def is_level_alert(message: str) -> bool:
         "FVGREV",  # FVG Reversal signals (demand/supply zone reversals)
     }
 
-    # If from a trade alert source, route to trade handler
+    # If from a trade alert source, this is NOT a context alert
     if alert_type in trade_alert_sources:
         return False
 
-    # Everything else is a level alert (MA, RVW, DVW, FVG, KDL, MPL, etc.)
+    # Everything else is a context alert (MA, RVW, DVW, FVG, KDL, MPL, etc.)
     return True
 
 
-def parse_level_alert(
+# Backwards compatibility alias (will be removed in future)
+is_level_alert = is_context_alert
+
+
+def parse_context_alert(
     message: str, level_names: Optional[dict[str, Any]] = None
 ) -> Optional[dict[str, Any]]:
     """
-    Parse pipe-delimited level alert.
+    Parse pipe-delimited context alert (market data).
+
+    Context alerts provide market data used for trade alert qualification:
+    - Levels: price levels from various sources
+    - Zones: FVG zones for demand/supply areas
+    - Conditions: market conditions (momentum, volatility, etc.)
 
     Formats:
     - KDL|MES1!|sett:6050|ph:6075|...     (Key Daily Levels)
@@ -182,7 +198,7 @@ def parse_level_alert(
     parts = message.split("|")
 
     if len(parts) < 2:
-        log_warning(f"Skipping invalid level alert format. Message: {message}")
+        log_warning(f"Skipping invalid context alert format. Message: {message}")
         return None
 
     alert_type = parts[0].upper()
@@ -240,7 +256,7 @@ def parse_level_alert(
             result["source"] = "CAG"
 
     else:
-        log_warning(f"Skipping unknown level alert type: {alert_type}. Message: {message}")
+        log_warning(f"Skipping unknown context alert type: {alert_type}. Message: {message}")
         return None
 
     # Extract source override if present in message
@@ -251,6 +267,10 @@ def parse_level_alert(
                 break
 
     return result
+
+
+# Backwards compatibility alias (will be removed in future)
+parse_level_alert = parse_context_alert
 
 
 def _parse_level_alert(

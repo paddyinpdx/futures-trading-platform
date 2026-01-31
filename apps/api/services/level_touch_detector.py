@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 
 from repositories import Repositories
 from schemas.alerts import TradeAlertInput
-from services.alerts import AlertService
+from services.alerts import TradeAlertService
 from utils.logger import log_debug, log_info
 
 
@@ -93,7 +93,7 @@ class LevelTouchDetector:
         self.ticker = ticker
         self.config = config or LevelTouchConfig()
         self.repos = Repositories(db_pool)
-        self.alert_service = AlertService(db_pool)
+        self.alert_service = TradeAlertService(db_pool)
         self.tz = pytz.timezone("America/Los_Angeles")
         self._session: Optional[SessionState] = None
 

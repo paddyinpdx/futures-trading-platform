@@ -132,10 +132,11 @@ class TestAlertRouting:
     """Tests for alert routing logic (mirrored from webhook)."""
 
     # Trade alert sources that go to alerts:trade stream
-    TRADE_ALERT_SOURCES = {"REV", "REVM", "MAC"}
+    TRADE_ALERT_SOURCES = {"REV", "REVM", "MAC", "ORB", "FVGREV"}
 
-    # Level alert sources that go to alerts:level stream
-    LEVEL_ALERT_SOURCES = {
+    # Context alert sources that go to alerts:level stream
+    # Note: CONTEXT_ALERT_SOURCES is the new name, but stream names unchanged
+    CONTEXT_ALERT_SOURCES = {
         "KDL",
         "MPL",
         "FVG",
@@ -159,9 +160,9 @@ class TestAlertRouting:
         source = parts[0].strip().upper()
         if source in self.TRADE_ALERT_SOURCES:
             return "trade"
-        elif source in self.LEVEL_ALERT_SOURCES:
-            return "level"
-        return "level"
+        elif source in self.CONTEXT_ALERT_SOURCES:
+            return "context"
+        return "proximity"
 
     def test_get_alert_type_trade_rev(self):
         """Test trade alert detection for REV source."""
@@ -173,15 +174,15 @@ class TestAlertRouting:
         message = "MAC|SPX|bullish|Golden Cross|6000"
         assert self._get_alert_type(message) == "trade"
 
-    def test_get_alert_type_level_ma(self):
-        """Test level alert detection for MA source."""
+    def test_get_alert_type_context_ma(self):
+        """Test context alert detection for MA source."""
         message = "MA|MES1!|5m8EMA|6048.75"
-        assert self._get_alert_type(message) == "level"
+        assert self._get_alert_type(message) == "context"
 
-    def test_get_alert_type_level_kdl(self):
-        """Test level alert detection for KDL source."""
+    def test_get_alert_type_context_kdl(self):
+        """Test context alert detection for KDL source."""
         message = "KDL|SPX|settlement:6050|prior_high:6075"
-        assert self._get_alert_type(message) == "level"
+        assert self._get_alert_type(message) == "context"
 
     def test_get_alert_type_natural_language(self):
         """Test natural language alert defaults to trade."""

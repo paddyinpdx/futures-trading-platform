@@ -25,7 +25,7 @@ from pydantic import BaseModel
 from context import invalidate_cache_for_date
 from repositories import Repositories
 from schemas.alerts import TradeAlertInput
-from services.alerts import AlertService
+from services.alerts import TradeAlertService
 from utils.dependencies import get_repositories
 from utils.exceptions import ValidationError
 
@@ -666,7 +666,7 @@ async def insert_rows_by_type(
 
     if row_type == "trade_alerts":
         # Use AlertService - same code path as live alerts (DRY)
-        alert_service = AlertService(db_pool=repos.db)
+        alert_service = TradeAlertService(db_pool=repos.db)
         for row in rows:
             if row["price"] <= 0:
                 skipped_zero_price += 1
