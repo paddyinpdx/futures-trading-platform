@@ -493,18 +493,28 @@ async def update_trade_price_profit_target(
     old_value = None
     import json
 
-    exit_settings = trade.get("exit_settings")
-    if exit_settings:
-        if isinstance(exit_settings, str):
+    exit_settings_raw = trade.get("exit_settings")
+    if exit_settings_raw:
+        if isinstance(exit_settings_raw, str):
             try:
-                exit_settings = json.loads(exit_settings)
+                exit_settings_raw = json.loads(exit_settings_raw)
             except json.JSONDecodeError:
-                exit_settings = {}
-        scale_out = exit_settings.get("scale_out", {})
-        targets = scale_out.get("targets", [])
-        if targets and entry_price:
-            first_points = targets[0].get("points", 0)
-            old_value = entry_price + first_points if is_long else entry_price - first_points
+                exit_settings_raw = {}
+        # Type narrow to dict for attribute access
+        if isinstance(exit_settings_raw, dict):
+            scale_out = exit_settings_raw.get("scale_out", {})
+            if isinstance(scale_out, dict):
+                targets_list = scale_out.get("targets", [])
+                if isinstance(targets_list, list) and targets_list and entry_price:
+                    first_target = targets_list[0]
+                    if isinstance(first_target, dict):
+                        points_val = first_target.get("points", 0)
+                        first_points = (
+                            float(points_val) if isinstance(points_val, (int, float)) else 0.0
+                        )
+                        old_value = (
+                            entry_price + first_points if is_long else entry_price - first_points
+                        )
 
     # Build scale_out targets
     if body.scale_out_targets is not None:

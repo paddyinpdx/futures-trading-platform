@@ -2012,7 +2012,7 @@ class TradeService:
         validated = ProfileSettings.model_validate(profile["settings"])
         exit_settings = validated.management.exit_settings
 
-        resolved = {}
+        resolved: dict[str, Any] = {}
 
         # stop_loss is now a simple float - just copy it
         if exit_settings.stop_loss is not None:
@@ -2054,7 +2054,7 @@ class TradeService:
         if not exit_settings:
             return None
 
-        resolved = {}
+        resolved: dict[str, Any] = {}
 
         # Handle both typed ExitSettings and legacy dicts
         if isinstance(exit_settings, ExitSettings):

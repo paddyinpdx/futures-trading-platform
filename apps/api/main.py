@@ -11,8 +11,8 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from kokoro_onnx import Kokoro
-from websockets import WebSocketServerProtocol  # type: ignore[attr-defined]
-from websockets.server import serve as ws_serve  # type: ignore[attr-defined]
+from websockets import WebSocketServerProtocol
+from websockets.server import serve as ws_serve
 
 from brokers.schwab.auth import router as schwab_router
 from brokers.schwab.client import SchwabClient

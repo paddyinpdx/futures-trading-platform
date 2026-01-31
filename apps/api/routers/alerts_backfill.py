@@ -876,7 +876,11 @@ async def commit_csv_upload(
 
     # Invalidate TimeContext cache for affected tickers and dates
     # Historical data is cached - backfill changes it, so invalidate
-    affected_tickers = set(r.get("ticker") for r in all_rows if r.get("ticker"))
+    affected_tickers: set[str] = set()
+    for r in all_rows:
+        ticker = r.get("ticker")
+        if isinstance(ticker, str):
+            affected_tickers.add(ticker)
     affected_dates = set(r["created_at"].date() for r in all_rows)
     for ticker in affected_tickers:
         for d in affected_dates:

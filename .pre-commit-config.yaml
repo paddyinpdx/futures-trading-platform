@@ -21,13 +21,15 @@ repos:
     hooks:
       - id: mypy
         name: mypy (type checking)
-        args: [--config-file=apps/api/pyproject.toml]
-        files: ^apps/api/(domain|schemas|utils/(transformers|stats|tts_formatters)\.py)
+        args: [ --config-file=apps/api/pyproject.toml ]
+        files: ^apps/api/
+        exclude: ^apps/api/(scripts|tests)/
         additional_dependencies:
           - pydantic>=2.0
           - types-pytz
           - types-PyYAML
           - types-python-dateutil
+          - types-requests
 
   # Local hooks for project-specific checks
   - repo: local
