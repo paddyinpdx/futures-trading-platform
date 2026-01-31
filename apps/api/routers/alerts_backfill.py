@@ -22,6 +22,7 @@ from typing import Any, Literal, Optional
 from fastapi import APIRouter, Depends, File, UploadFile
 from pydantic import BaseModel
 
+from context import invalidate_cache_for_date
 from repositories import Repositories
 from schemas.alerts import TradeAlertInput
 from services.alerts import AlertService
@@ -872,6 +873,14 @@ async def commit_csv_upload(
         "start": min(timestamps).strftime("%Y-%m-%d"),
         "end": max(timestamps).strftime("%Y-%m-%d"),
     }
+
+    # Invalidate TimeContext cache for affected tickers and dates
+    # Historical data is cached - backfill changes it, so invalidate
+    affected_tickers = set(r.get("ticker") for r in all_rows if r.get("ticker"))
+    affected_dates = set(r["created_at"].date() for r in all_rows)
+    for ticker in affected_tickers:
+        for d in affected_dates:
+            invalidate_cache_for_date(ticker, d)
 
     # Report detected types in data_type field
     detected_types = list(parsed_rows_by_type.keys())

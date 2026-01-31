@@ -96,12 +96,68 @@ if TYPE_CHECKING:
 
 from uuid import UUID
 
+import time
+
 from context import load_time_context
 from events import PriceUpdatedEvent, get_event_bus
 from services.alerts import AlertService
 from services.data_availability import get_backtest_trade_alerts
+from services.trading.trade_logger import (
+    disable_batch_mode,
+    enable_batch_mode,
+    flush_batch,
+    get_batch_size,
+)
 from utils.instruments import get_futures_multiplier, get_instrument_type
 from utils.logger import log_debug, log_info, log_warning
+
+
+# =============================================================================
+# Backtest Timing Instrumentation
+# =============================================================================
+
+
+class BacktestTimer:
+    """Simple timing instrumentation for backtest performance analysis."""
+
+    def __init__(self) -> None:
+        self.timings: dict[str, float] = {}
+        self.counts: dict[str, int] = {}
+        self._starts: dict[str, float] = {}
+
+    def start(self, name: str) -> None:
+        """Start timing a section."""
+        self._starts[name] = time.perf_counter()
+
+    def stop(self, name: str) -> None:
+        """Stop timing and accumulate."""
+        if name in self._starts:
+            elapsed = time.perf_counter() - self._starts[name]
+            self.timings[name] = self.timings.get(name, 0) + elapsed
+            self.counts[name] = self.counts.get(name, 0) + 1
+            del self._starts[name]
+
+    def log_summary(self, date_str: str) -> None:
+        """Log timing summary with [TIMING] prefix for easy filtering."""
+        total = self.timings.get("total", 0)
+        log_info(f"[TIMING] ======== BACKTEST {date_str} ========")
+        log_info(f"[TIMING] TOTAL: {total:.2f}s")
+
+        # Sort by time descending
+        sorted_timings = sorted(
+            [(k, v) for k, v in self.timings.items() if k != "total"],
+            key=lambda x: x[1],
+            reverse=True,
+        )
+
+        for name, elapsed in sorted_timings:
+            count = self.counts.get(name, 1)
+            pct = (elapsed / total * 100) if total > 0 else 0
+            avg_ms = (elapsed / count * 1000) if count > 0 else 0
+            log_info(
+                f"[TIMING] {name}: {elapsed:.2f}s ({pct:.1f}%) | {count} calls | {avg_ms:.2f}ms/call"
+            )
+
 
 # Constants for backtest
 BACKTEST_ACCOUNT = "Backtest"
@@ -387,8 +443,13 @@ async def _run_single_day_impl(
         + (f" [multiplier: ${futures_multiplier}/pt]" if futures_multiplier else "")
     )
 
+    # Initialize timing instrumentation
+    timer = BacktestTimer()
+    timer.start("total")
+
     # Load trade alerts from database via data_availability service
     # This handles building usable pairs and fetching alerts
+    timer.start("load_alerts")
     raw_trade_alerts = await get_backtest_trade_alerts(
         db_pool=db_pool,
         profile_settings={"position": {"ticker": trade_ticker}, "qualification": qualifier_config},
@@ -409,6 +470,7 @@ async def _run_single_day_impl(
             parsed_conf = _extract_confidence_from_message(tv_message) if tv_message else None
             trade_alert["confidence"] = parsed_conf if parsed_conf else 50
         trade_alerts.append(trade_alert)
+    timer.stop("load_alerts")
 
     # =======================================================================
     # LOAD SIMULATION CONTEXT
@@ -416,12 +478,14 @@ async def _run_single_day_impl(
     # All data (prices, levels, zones) comes from the same ticker (position.ticker).
     # The DA checker handles backfilling from ThetaData if data is missing.
     # =======================================================================
+    timer.start("load_time_context")
     time_context = await load_time_context(
         db_pool,
         backtest_date,
         ticker=trade_ticker,
         tz=tz,
     )
+    timer.stop("load_time_context")
 
     if not time_context.prices:
         return {"error": f"No price data for {trade_ticker} on {date_str}"}
@@ -452,7 +516,9 @@ async def _run_single_day_impl(
     # - If we process all trade alerts first, trades hit max_open and alerts are skipped
     # - But if prices are interleaved, EMA exits free up slots for new trades
     # =======================================================================
+    timer.start("create_event_stream")
     event_stream = _create_event_stream(price_timeline, trade_alerts, tz)
+    timer.stop("create_event_stream")
     log_debug(f"Created event stream with {len(event_stream)} events")
 
     # Track which trade alerts have been processed (to avoid duplicate processing)
@@ -474,9 +540,15 @@ async def _run_single_day_impl(
         first_alert_ts = min(_localize_ts(cast(datetime, a["timestamp"])) for a in trade_alerts)
         log_debug(f"First trade alert at {first_alert_ts}, skipping earlier price events")
 
-    # Track open trade count in memory (updated via DB query after alert processing)
-    open_trade_count = 0
-    last_alert_processed_at = None  # Timestamp of last processed alert
+    # Track whether we've started processing alerts
+    # (used to skip price events before first alert - nothing to monitor yet)
+    has_processed_alerts = False
+
+    # Track last processed price timestamp for downsampling
+    # Price data may be at 1-second intervals (Databento) but we only need 5-second checks
+    last_price_ts: datetime | None = None
+    PRICE_SAMPLE_INTERVAL = timedelta(seconds=5)
+    price_events_skipped = 0
 
     # =======================================================================
     # PROCESS EVENT STREAM
@@ -486,116 +558,123 @@ async def _run_single_day_impl(
     backtest_run_id = params.get("backtest_run_id")
     cancelled = False
 
-    for event_ts, event_type, event_data in event_stream:
-        # Check for cancellation at start of each iteration
-        if backtest_run_id and is_cancelled(backtest_run_id):
-            log_info(f"Backtest {backtest_run_id} cancelled by user")
-            cancelled = True
-            break
+    # Enable batch mode for trade logs (reduces DB writes ~10x)
+    enable_batch_mode()
 
-        ts_tz = event_ts.astimezone(tz) if event_ts.tzinfo else tz.localize(event_ts)
-        current_time = ts_tz.time()
+    try:
+        for event_ts, event_type, event_data in event_stream:
+            # Check for cancellation at start of each iteration
+            if backtest_run_id and is_cancelled(backtest_run_id):
+                log_info(f"Backtest {backtest_run_id} cancelled by user")
+                cancelled = True
+                break
 
-        # Skip events outside market hours
-        if current_time < trading_engine.market_open:
-            continue
+            ts_tz = event_ts.astimezone(tz) if event_ts.tzinfo else tz.localize(event_ts)
+            current_time = ts_tz.time()
 
-        # ===================================================================
-        # PRICE EVENT: Publish PriceUpdatedEvent (event-driven architecture)
-        # Subscribers handle all trade logic: exits, breakeven, trailing, EMA
-        # ===================================================================
-        if event_type == "price":
-            # OPTIMIZATION: Skip price events before first trade alert
-            # No trades can exist yet, so nothing to monitor
-            if first_alert_ts and ts_tz < first_alert_ts:
+            # Skip events outside market hours
+            if current_time < trading_engine.market_open:
                 continue
 
-            # OPTIMIZATION: Skip price events when no trades are open
-            # After processing alerts, we know if trades exist
-            if last_alert_processed_at and open_trade_count == 0:
-                continue
+            # ===================================================================
+            # PRICE EVENT: Publish PriceUpdatedEvent (event-driven architecture)
+            # Subscribers handle all trade logic: exits, breakeven, trailing, EMA
+            # ===================================================================
+            if event_type == "price":
+                # OPTIMIZATION: Skip price events before first trade alert
+                # No trades can exist yet, so nothing to monitor
+                if first_alert_ts and ts_tz < first_alert_ts:
+                    continue
 
-            price = event_data
-            time_context.current_time = ts_tz
+                # OPTIMIZATION: Skip price events until we've processed at least one alert
+                if not has_processed_alerts:
+                    continue
 
-            # Publish price event - TradeMonitoringSubscriber handles exits
-            await get_event_bus().publish(
-                "PriceUpdatedEvent",
-                PriceUpdatedEvent(
-                    ticker=trade_ticker,
-                    price=price,
-                    timestamp=ts_tz,
-                    time_context=time_context,
-                    account_name=BACKTEST_ACCOUNT,
-                    backtest_run_id=backtest_run_id,
-                ),
-            )
+                # OPTIMIZATION: Downsample price events to 5-second intervals
+                # Databento data is 1-second, but we don't need that granularity
+                if last_price_ts is not None:
+                    time_diff = ts_tz - last_price_ts
+                    if time_diff < PRICE_SAMPLE_INTERVAL:
+                        price_events_skipped += 1
+                        continue
+                last_price_ts = ts_tz
 
-            # After publishing, check if any trades closed (updates our count)
-            # Query DB to get current open trade count for this backtest run
-            if backtest_run_id:
-                open_trade_count = await db_pool.fetchval(
-                    """
-                    SELECT COUNT(*) FROM trades
-                    WHERE backtest_run_id = $1 AND status = 'open'
-                    """,
-                    UUID(backtest_run_id),
+                price = event_data
+                time_context.current_time = ts_tz
+
+                # Publish price event - TradeMonitoringSubscriber handles exits
+                timer.start("price_event")
+                await get_event_bus().publish(
+                    "PriceUpdatedEvent",
+                    PriceUpdatedEvent(
+                        ticker=trade_ticker,
+                        price=price,
+                        timestamp=ts_tz,
+                        time_context=time_context,
+                        account_name=BACKTEST_ACCOUNT,
+                        backtest_run_id=backtest_run_id,
+                    ),
                 )
+                timer.stop("price_event")
 
-            continue  # Done with price event
+                continue  # Done with price event
 
-        # ===================================================================
-        # TRADE ALERT EVENT: Publish TradeAlertStoredEvent (event-driven)
-        # AlertQualifierSubscriber handles qualification
-        # TradeOpeningSubscriber handles trade opening
-        # ===================================================================
-        trade_alert = event_data
-        trade_alert_id = trade_alert.get("id")
+            # ===================================================================
+            # TRADE ALERT EVENT: Publish TradeAlertStoredEvent (event-driven)
+            # AlertQualifierSubscriber handles qualification
+            # TradeOpeningSubscriber handles trade opening
+            # ===================================================================
+            trade_alert = event_data
+            trade_alert_id = trade_alert.get("id")
 
-        # Skip if no ID or already processed
-        if not trade_alert_id:
-            log_warning(f"Trade alert missing ID, skipping: {trade_alert}")
-            continue
-        # Cast to UUID after None check
-        alert_uuid = cast(UUID, trade_alert_id)
-        if alert_uuid in processed_alert_ids:
-            continue
-        processed_alert_ids.add(alert_uuid)
+            # Skip if no ID or already processed
+            if not trade_alert_id:
+                log_warning(f"Trade alert missing ID, skipping: {trade_alert}")
+                continue
+            # Cast to UUID after None check
+            alert_uuid = cast(UUID, trade_alert_id)
+            if alert_uuid in processed_alert_ids:
+                continue
+            processed_alert_ids.add(alert_uuid)
 
-        alert_time = ts_tz
+            alert_time = ts_tz
 
-        if current_time >= trading_engine.market_close:
-            continue
+            if current_time >= trading_engine.market_close:
+                continue
 
-        # Update time context for this alert
-        time_context.current_time = alert_time
+            # Update time context for this alert
+            time_context.current_time = alert_time
 
-        # Publish historical alert - subscribers handle qualification and trade opening
-        # This is the same path as live trading, ensuring identical code paths
-        alert_service = AlertService(db_pool)
-        published = await alert_service.publish_historical_alert(
-            alert_id=alert_uuid,
-            time_context=time_context,
-            backtest_run_id=backtest_run_id or "",
-        )
-
-        if not published:
-            log_warning(f"Failed to publish alert {trade_alert_id}")
-
-        # OPTIMIZATION: Update open trade count after alert processing
-        # A trade may have opened, so we need to start monitoring price events
-        last_alert_processed_at = ts_tz
-        if backtest_run_id:
-            open_trade_count = await db_pool.fetchval(
-                """
-                SELECT COUNT(*) FROM trades
-                WHERE backtest_run_id = $1 AND status = 'open'
-                """,
-                UUID(backtest_run_id),
+            # Publish historical alert - subscribers handle qualification and trade opening
+            # This is the same path as live trading, ensuring identical code paths
+            timer.start("alert_event")
+            alert_service = AlertService(db_pool)
+            published = await alert_service.publish_historical_alert(
+                alert_id=alert_uuid,
+                time_context=time_context,
+                backtest_run_id=backtest_run_id or "",
             )
+            timer.stop("alert_event")
 
-        # Note: Qualification results and skipped alerts now collected from DB at end
-        # This simplifies the backtester - it just publishes events and collects results
+            if not published:
+                log_warning(f"Failed to publish alert {trade_alert_id}")
+
+            # Mark that we've processed alerts - price events can now be monitored
+            has_processed_alerts = True
+
+            # Note: Qualification results and skipped alerts now collected from DB at end
+            # This simplifies the backtester - it just publishes events and collects results
+
+    finally:
+        # =======================================================================
+        # CLEANUP: Flush batched trade logs and disable batch mode
+        # =======================================================================
+        timer.start("flush_logs")
+        if get_batch_size() > 0:
+            flushed = await flush_batch(db_pool)
+            log_debug(f"Flushed {flushed} batched trade logs")
+        disable_batch_mode()
+        timer.stop("flush_logs")
 
     # =======================================================================
     # HANDLE CANCELLATION
@@ -604,6 +683,8 @@ async def _run_single_day_impl(
     if cancelled:
         if backtest_run_id:
             clear_cancelled(backtest_run_id)
+        timer.stop("total")
+        timer.log_summary(date_str)
         return {
             "status": "cancelled",
             "date": date_str,
@@ -614,10 +695,12 @@ async def _run_single_day_impl(
         clear_cancelled(backtest_run_id)
 
     # =======================================================================
-    # RETURN MINIMAL INFO
-    # The backtester only orchestrates event replay.
-    # All stats come from /trades/stats endpoint (single source of truth).
+    # LOG TIMING AND RETURN
     # =======================================================================
+    timer.stop("total")
+    timer.log_summary(date_str)
+    log_info(f"[TIMING] price_events_skipped: {price_events_skipped}")
+
     return {
         "status": "completed",
         "date": date_str,

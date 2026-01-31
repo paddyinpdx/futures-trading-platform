@@ -1070,15 +1070,20 @@ class TradeService:
             account_name=account_name,
         )
 
-        # Apply peak P&L updates
-        for trade_id, peak_pnl in result.peak_pnl_updates:
-            await self.trade_repo.update_peak_pnl(trade_id, peak_pnl)
+        # Detect backtest mode - skip intermediate stat updates to reduce DB writes
+        # Final stats are computed at trade close anyway
+        is_backtest = time_context is not None
 
-        # Apply max drawdown updates
-        for trade_id, drawdown in result.max_drawdown_updates:
-            await self.trade_repo.update_max_drawdown(trade_id, drawdown)
+        if not is_backtest:
+            # Apply peak P&L updates (live trading only - intermediate stats matter)
+            for trade_id, peak_pnl in result.peak_pnl_updates:
+                await self.trade_repo.update_peak_pnl(trade_id, peak_pnl)
 
-        # Apply breakeven triggers
+            # Apply max drawdown updates (live trading only)
+            for trade_id, drawdown in result.max_drawdown_updates:
+                await self.trade_repo.update_max_drawdown(trade_id, drawdown)
+
+        # Apply breakeven triggers (needed for both - affects exit logic)
         for trade_id in result.breakeven_triggers:
             await self.trade_repo.update_breakeven_triggered(trade_id)
 

@@ -75,6 +75,38 @@ class TradeLogRepository:
             )
             return cast(list[TradeLogRow], [dict(row) for row in rows])
 
+    async def insert_batch(
+        self,
+        logs: list[tuple[UUID, str, datetime]],
+    ) -> int:
+        """
+        Batch insert multiple trade log entries.
+
+        Args:
+            logs: List of (trade_id, log_message, context_time_at) tuples
+
+        Returns:
+            Number of inserted rows
+        """
+        if not logs:
+            return 0
+
+        try:
+            async with self.db_pool.acquire() as conn:
+                await conn.executemany(
+                    """
+                    INSERT INTO trade_logs (trade_id, log, context_time_at)
+                    VALUES ($1, $2, $3)
+                    """,
+                    logs,
+                )
+                return len(logs)
+        except asyncpg.PostgresError as e:
+            from utils.logger import log_error
+
+            log_error(f"Failed to batch insert {len(logs)} trade logs: {e}")
+            return 0
+
     async def delete_by_trade_id(self, trade_id: UUID) -> int:
         """
         Delete all logs for a trade. Used when cleaning up test data.

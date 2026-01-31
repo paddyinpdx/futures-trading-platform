@@ -8,13 +8,86 @@ operating with historical data (backtesting, replay).
 For live trading, services can create a minimal TimeContext with just
 current_time set. For backtesting, the context is pre-loaded with
 historical prices, levels, zones, and market conditions.
+
+Includes caching for backtest data - historical data is immutable so
+once loaded for a (ticker, date) pair, it's cached in memory.
 """
 
 from dataclasses import dataclass, field
-from datetime import datetime
-from typing import Optional
+from datetime import date, datetime
+from typing import TYPE_CHECKING, Optional
 
 from domain.types import LevelLookupDict
+from utils.logger import log_debug, log_info
+
+if TYPE_CHECKING:
+    import asyncpg
+    import pytz
+
+# =============================================================================
+# TimeContext Cache for Backtesting
+# =============================================================================
+# Historical data is immutable - once we have prices/levels/zones for a date,
+# they never change. Cache them to avoid repeated DB queries.
+
+_time_context_cache: dict[tuple[str, date], "TimeContext"] = {}
+
+
+def invalidate_cache_for_date(ticker: str, target_date: date) -> bool:
+    """
+    Invalidate cached TimeContext for a specific ticker and date.
+
+    Called when historical data is modified (e.g., backfill operations).
+
+    Returns:
+        True if cache entry was found and removed, False otherwise
+    """
+    cache_key = (ticker, target_date)
+    if cache_key in _time_context_cache:
+        del _time_context_cache[cache_key]
+        log_info(f"[CACHE] Invalidated TimeContext cache for {ticker} on {target_date}")
+        return True
+    return False
+
+
+def invalidate_cache_for_ticker(ticker: str) -> int:
+    """
+    Invalidate all cached TimeContexts for a ticker.
+
+    Returns:
+        Number of cache entries removed
+    """
+    keys_to_remove = [k for k in _time_context_cache if k[0] == ticker]
+    for key in keys_to_remove:
+        del _time_context_cache[key]
+    if keys_to_remove:
+        log_info(
+            f"[CACHE] Invalidated {len(keys_to_remove)} TimeContext cache entries for {ticker}"
+        )
+    return len(keys_to_remove)
+
+
+def clear_time_context_cache() -> int:
+    """
+    Clear entire TimeContext cache.
+
+    Returns:
+        Number of cache entries removed
+    """
+    count = len(_time_context_cache)
+    _time_context_cache.clear()
+    if count:
+        log_info(f"[CACHE] Cleared all {count} TimeContext cache entries")
+    return count
+
+
+def get_cache_stats() -> dict:
+    """Get cache statistics."""
+    return {
+        "entries": len(_time_context_cache),
+        "tickers": list(set(k[0] for k in _time_context_cache)),
+        "dates": sorted(set(k[1] for k in _time_context_cache)),
+    }
 
 
 @dataclass(kw_only=True)
@@ -322,13 +395,16 @@ class TimeContext:
 
 
 async def load_time_context(
-    db_pool,
-    backtest_date,
+    db_pool: "asyncpg.Pool[asyncpg.Record]",
+    backtest_date: date,
     ticker: str,
-    tz,
+    tz: "pytz.BaseTzInfo",
 ) -> TimeContext:
     """
     Load all historical data for a backtest date into a TimeContext.
+
+    Uses caching - historical data is immutable, so once loaded for a
+    (ticker, date) pair, it's returned from cache on subsequent calls.
 
     Uses PriceService for price loading (with fallback chain: DB -> ThetaData).
     All data (prices, levels, zones) uses the same ticker from position.ticker.
@@ -342,6 +418,20 @@ async def load_time_context(
     Returns:
         TimeContext with all data pre-loaded
     """
+    # Check cache first - historical data is immutable
+    cache_key = (ticker, backtest_date)
+    if cache_key in _time_context_cache:
+        cached = _time_context_cache[cache_key]
+        log_debug(f"[CACHE] TimeContext cache hit for {ticker} on {backtest_date}")
+        # Return a new instance with same data (current_time will be set by caller)
+        return TimeContext(
+            ticker=cached.ticker,
+            prices=cached.prices,
+            levels=cached.levels,
+            zones=cached.zones,
+            market_conditions=cached.market_conditions,
+        )
+
     from services.price_service import PRICE_INTERVAL_SECONDS, get_price_service
 
     # Use PriceService if available, otherwise fall back to direct loading
@@ -457,13 +547,19 @@ async def load_time_context(
         for row in conditions_raw
     ]
 
-    return TimeContext(
+    context = TimeContext(
         ticker=ticker,
         prices=prices,
         levels=levels,
         zones=zones,
         market_conditions=market_conditions,
     )
+
+    # Cache for future use
+    _time_context_cache[cache_key] = context
+    log_debug(f"[CACHE] Cached TimeContext for {ticker} on {backtest_date}")
+
+    return context
 
 
 async def _load_historical_prices_direct(

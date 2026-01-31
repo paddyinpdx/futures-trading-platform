@@ -3,17 +3,23 @@ Trade Logger Service - Logs trade lifecycle events for debugging.
 
 Provides a simple interface to log events at each step of a trade's lifecycle.
 All logs include the context time (which may be historical for backtests).
+
+Supports batching mode for backtests to reduce database round-trips.
 """
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 from uuid import UUID
 
 import pytz
 
 from domain.types import TradeLogRow
-from repositories import Repositories
+
+if TYPE_CHECKING:
+    import asyncpg
+
+    from repositories import Repositories
 
 
 @dataclass
@@ -23,6 +29,68 @@ class TradeLogEntry:
     trade_id: UUID
     message: str
     context_time: datetime
+
+
+# =============================================================================
+# Batch Mode for Backtests
+# =============================================================================
+
+# Module-level batch accumulator (enabled during backtests)
+_batch_mode_enabled: bool = False
+_batch_logs: list[tuple[UUID, str, datetime]] = []
+
+
+def enable_batch_mode() -> None:
+    """Enable batch mode - logs are accumulated instead of written immediately."""
+    global _batch_mode_enabled, _batch_logs
+    _batch_mode_enabled = True
+    _batch_logs = []
+
+
+def disable_batch_mode() -> None:
+    """Disable batch mode and clear any pending logs."""
+    global _batch_mode_enabled, _batch_logs
+    _batch_mode_enabled = False
+    _batch_logs = []
+
+
+def is_batch_mode() -> bool:
+    """Check if batch mode is enabled."""
+    return _batch_mode_enabled
+
+
+def add_to_batch(trade_id: UUID, message: str, context_time: datetime) -> None:
+    """Add a log entry to the batch (only works in batch mode)."""
+    if _batch_mode_enabled:
+        _batch_logs.append((trade_id, message, context_time))
+
+
+async def flush_batch(db_pool: "asyncpg.Pool[asyncpg.Record]") -> int:
+    """
+    Flush all batched logs to the database.
+
+    Args:
+        db_pool: Database connection pool
+
+    Returns:
+        Number of logs flushed
+    """
+    global _batch_logs
+
+    if not _batch_logs:
+        return 0
+
+    from repositories.trade_logs import TradeLogRepository
+
+    repo = TradeLogRepository(db_pool)
+    count = await repo.insert_batch(_batch_logs)
+    _batch_logs = []
+    return count
+
+
+def get_batch_size() -> int:
+    """Get the number of pending logs in the batch."""
+    return len(_batch_logs)
 
 
 class TradeLogger:
@@ -36,7 +104,7 @@ class TradeLogger:
         await logger.log(trade_id, "Stop loss triggered at $6945.75", context_time)
     """
 
-    def __init__(self, repos: Repositories):
+    def __init__(self, repos: "Repositories"):
         self.repos = repos
 
     async def log(
@@ -48,15 +116,24 @@ class TradeLogger:
         """
         Log a trade event.
 
+        In batch mode (backtests), logs are accumulated and flushed later.
+        In normal mode, logs are written immediately.
+
         Args:
             trade_id: ID of the trade
             message: Log message describing the event
             context_time: The logical time of the event (defaults to now for live trading)
 
         Returns:
-            UUID of the log entry, or None on failure
+            UUID of the log entry, or None in batch mode / on failure
         """
         effective_time = context_time or datetime.now(pytz.UTC)
+
+        # In batch mode, accumulate instead of writing
+        if is_batch_mode():
+            add_to_batch(trade_id, message, effective_time)
+            return None
+
         return await self.repos.trade_logs.insert(
             trade_id=trade_id,
             log=message,

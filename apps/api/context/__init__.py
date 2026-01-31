@@ -5,6 +5,16 @@ Provides context objects used across multiple modules for both live and
 historical trading operations.
 """
 
-from context.time import TimeContext, load_time_context
+from context.time import (
+    TimeContext,
+    invalidate_cache_for_date,
+    invalidate_cache_for_ticker,
+    load_time_context,
+)
 
-__all__ = ["TimeContext", "load_time_context"]
+__all__ = [
+    "TimeContext",
+    "invalidate_cache_for_date",
+    "invalidate_cache_for_ticker",
+    "load_time_context",
+]

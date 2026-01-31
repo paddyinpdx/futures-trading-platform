@@ -212,7 +212,7 @@ class PriceRepository(BaseRepository):
             FROM prices
             WHERE ticker = $1
               AND DATE(created_at AT TIME ZONE $2) = $3
-              AND source IN ('SCHWAB', 'THETADATA')
+              AND source IN ('SCHWAB', 'THETADATA', 'DATABENTO')
             ORDER BY created_at
             """,
             ticker,
@@ -290,7 +290,7 @@ class PriceRepository(BaseRepository):
             FROM prices
             WHERE ticker = $1
               AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') < $2
-              AND source IN ('SCHWAB', 'THETADATA')
+              AND source IN ('SCHWAB', 'THETADATA', 'DATABENTO')
             ORDER BY created_at DESC
             LIMIT 1
             """,

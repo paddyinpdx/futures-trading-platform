@@ -34,9 +34,11 @@ forbidden_modules =
     repositories.levels
 # data_availability and AlertService are service facades that legitimately use repositories
 # Backtester uses these facades rather than repositories directly - correct pattern
+# trade_logger: backtester only uses batch functions, not TradeLogger class (which needs Repositories for type hints)
 ignore_imports =
     services.backtesting.backtest_service -> services.data_availability
     services.backtesting.backtest_service -> services.alerts
+    services.backtesting.backtest_service -> services.trading.trade_logger
 
 # =============================================================================
 # Router/Handler Encapsulation
