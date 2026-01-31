@@ -44,14 +44,9 @@ def system_config():
 
 @pytest.fixture
 def base_exit_settings():
-    """Base exit settings with required stop_loss."""
+    """Base exit settings with required stop_loss (simple float)."""
     return {
-        "stop_loss": {
-            "watch_ticker": "MES1",
-            "points_from_entry": -10,
-            "zone_above": 2.0,
-            "zone_below": 2.0,
-        },
+        "stop_loss": -10.0,  # 10 points against the trade
     }
 
 

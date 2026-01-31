@@ -248,31 +248,13 @@ class TestExtractRequirementsIntegration:
                     {"type": "price", "ticker": "SPX", "operator": "above", "value": 6000},
                     {"type": "time", "operator": "after", "value": "09:30"},
                 ],
-                "exit_on_loss_of_ema": {"ema": 21, "reclaim_minutes": 5},
-                "long_exit_settings": {
-                    "take_profit": {
-                        "watch_ticker": "SPX",
-                        "level_name": "PrevHigh",
-                        "level_offset": -2,
-                    },
-                    "stop_loss": {
-                        "watch_ticker": "MES1",
-                        "points_from_entry": -15,
-                    },
-                    "breakeven_trigger": {
-                        "watch_ticker": "MES1",
-                        "points_from_entry": 10,
-                    },
-                },
-                "short_exit_settings": {
-                    "take_profit": {
-                        "watch_ticker": "SPX",
-                        "zone_type": "supply",
-                        "zone_entry_points": 3,
-                    },
-                    "stop_loss": {
-                        "watch_ticker": "MNQ1",
-                        "static_price": 21000,
+                "exit_settings": {
+                    "stop_loss": -15.0,  # Simple float, points from entry
+                    "ema_exit": {
+                        "enabled": True,
+                        "timeframe": "5m",
+                        "period": 21,
+                        "reclaim_minutes": 5,
                     },
                 },
             },
@@ -280,17 +262,14 @@ class TestExtractRequirementsIntegration:
 
         requirements = extract_requirements_from_profile(profile_settings)
 
-        # Should have multiple requirement types
+        # Should have price requirements for position ticker
         data_types = {r.data_type for r in requirements}
         assert DataType.PRICES in data_types
-        assert DataType.LEVELS in data_types
-        assert DataType.ZONES in data_types
 
-        # Should have multiple tickers
+        # Should have MES1 (position ticker) and SPX (restriction ticker)
         tickers = {r.ticker for r in requirements}
         assert "MES1" in tickers
         assert "SPX" in tickers
-        assert "MNQ1" in tickers
 
         # Should have level names
         level_names = {r.name for r in requirements if r.name}

@@ -100,6 +100,9 @@ VALUES (
         "profit_target_pct": null,
         "stop_loss_pct": 30,
         "max_open_trades": 3,
+        "exit_settings": {
+          "stop_loss": -10.0
+        },
         "breakeven": {
           "enabled": true,
           "trigger_pct": 35,

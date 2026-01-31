@@ -940,6 +940,11 @@ def _extract_from_exit_settings(
         if not condition:
             continue
 
+        # stop_loss is now a simple float (points from entry), not a dict
+        # It doesn't have requirements to extract - skip it
+        if isinstance(condition, int | float):
+            continue
+
         # Default to position ticker if watch_ticker not specified
         watch_ticker = condition.get("watch_ticker") or default_ticker
 

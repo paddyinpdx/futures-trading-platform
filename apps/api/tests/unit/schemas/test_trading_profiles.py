@@ -2,6 +2,9 @@
 Unit tests for trading profile schemas.
 
 Tests schema validation, backward compatibility, and type conversions.
+
+Note: ExitCondition has been removed. stop_loss is now a simple float (points from entry).
+Sign convention: negative = against the trade (loss side), positive = profit protection.
 """
 
 import pytest
@@ -15,7 +18,6 @@ from schemas.trading_profiles import (
     ScaleOutTarget,
     ScaleOutSettings,
     ExitSettings,
-    ExitCondition,
 )
 
 
@@ -164,12 +166,7 @@ class TestProfileSettingsIntegration:
             management={
                 "max_open_trades": 3,
                 "exit_settings": {
-                    "stop_loss": {
-                        "watch_ticker": "MES1",
-                        "points_from_entry": -10,
-                        "zone_above": 2.0,
-                        "zone_below": 2.0,
-                    },
+                    "stop_loss": -10.0,  # Simple float
                 },
             },
         )
@@ -195,12 +192,7 @@ class TestProfileSettingsIntegration:
             management={
                 "max_open_trades": 3,
                 "exit_settings": {
-                    "stop_loss": {
-                        "watch_ticker": "SPX",
-                        "points_from_entry": -10,
-                        "zone_above": 2.0,
-                        "zone_below": 2.0,
-                    },
+                    "stop_loss": -10.0,  # Simple float
                 },
             },
         )
@@ -325,28 +317,19 @@ class TestScaleOutSettings:
 class TestExitSettingsWithScaleOut:
     """Tests for ExitSettings with scale_out."""
 
-    def test_exit_settings_without_scale_out(self):
-        """Exit settings without scale_out should work."""
+    def test_exit_settings_with_float_stop_loss(self):
+        """Exit settings with simple float stop_loss should work."""
         settings = ExitSettings(
-            stop_loss=ExitCondition(
-                watch_ticker="MES1",
-                points_from_entry=-10,
-                zone_above=2.0,
-                zone_below=2.0,
-            ),
+            stop_loss=-10.0,  # Simple float, negative = against trade
         )
 
+        assert settings.stop_loss == -10.0
         assert settings.scale_out is None
 
     def test_exit_settings_with_scale_out(self):
         """Exit settings with scale_out should work."""
         settings = ExitSettings(
-            stop_loss=ExitCondition(
-                watch_ticker="MES1",
-                points_from_entry=-10,
-                zone_above=2.0,
-                zone_below=2.0,
-            ),
+            stop_loss=-10.0,
             scale_out=ScaleOutSettings(
                 enabled=True,
                 targets=[
@@ -365,12 +348,7 @@ class TestExitSettingsWithScaleOut:
     def test_from_nested_dict(self):
         """Should parse full exit settings from nested dict."""
         data = {
-            "stop_loss": {
-                "watch_ticker": "MES1",
-                "points_from_entry": -10,
-                "zone_above": 2.0,
-                "zone_below": 2.0,
-            },
+            "stop_loss": -10.0,  # Simple float
             "scale_out": {
                 "enabled": True,
                 "targets": [
@@ -384,16 +362,14 @@ class TestExitSettingsWithScaleOut:
 
         settings = ExitSettings(**data)
 
+        assert settings.stop_loss == -10.0
         assert settings.scale_out.enabled is True
         assert len(settings.scale_out.targets) == 2
 
     def test_serialization_roundtrip(self):
         """Exit settings with scale_out should serialize and deserialize."""
         original = ExitSettings(
-            stop_loss=ExitCondition(
-                watch_ticker="MES1",
-                points_from_entry=-10,
-            ),
+            stop_loss=-10.0,
             scale_out=ScaleOutSettings(
                 enabled=True,
                 targets=[ScaleOutTarget(points=10.0, quantity=5)],
@@ -407,6 +383,7 @@ class TestExitSettingsWithScaleOut:
         # Deserialize
         restored = ExitSettings(**data)
 
+        assert restored.stop_loss == original.stop_loss
         assert restored.scale_out.enabled == original.scale_out.enabled
         assert restored.scale_out.targets[0].points == original.scale_out.targets[0].points
         assert (
@@ -556,12 +533,7 @@ class TestProfileSettingsWithLevelReversal:
             management={
                 "max_open_trades": 3,
                 "exit_settings": {
-                    "stop_loss": {
-                        "watch_ticker": "MES1",
-                        "points_from_entry": -10,
-                        "zone_above": 2.0,
-                        "zone_below": 2.0,
-                    },
+                    "stop_loss": -10.0,  # Simple float
                 },
             },
         )
@@ -585,12 +557,7 @@ class TestProfileSettingsWithLevelReversal:
             management={
                 "max_open_trades": 3,
                 "exit_settings": {
-                    "stop_loss": {
-                        "watch_ticker": "MES1",
-                        "points_from_entry": -10,
-                        "zone_above": 2.0,
-                        "zone_below": 2.0,
-                    },
+                    "stop_loss": -10.0,  # Simple float
                 },
             },
         )
@@ -615,10 +582,7 @@ class TestProfileSettingsWithLevelReversal:
             management={
                 "max_open_trades": 3,
                 "exit_settings": {
-                    "stop_loss": {
-                        "watch_ticker": "MES1",
-                        "points_from_entry": -10,
-                    },
+                    "stop_loss": -10.0,  # Simple float
                 },
             },
             level_reversal_strategy=LevelReversalStrategySettings(

@@ -1,10 +1,5 @@
 import { api } from '@/api/client'
-import type {
-  ExitCondition,
-  RestrictionCriterion,
-  TradingProfile,
-  TradingProfileSettings,
-} from '@/api/types'
+import type { RestrictionCriterion, TradingProfile, TradingProfileSettings } from '@/api/types'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -69,14 +64,6 @@ export function TradingProfiles() {
 
     if (settings.position?.ticker && !ALLOWED_TICKERS.includes(settings.position.ticker)) {
       settings.position.ticker = 'SPX'
-      migrated = true
-    }
-    // Also migrate exit_settings watch_ticker
-    if (
-      settings.management?.exit_settings?.stop_loss?.watch_ticker
-      && !ALLOWED_TICKERS.includes(settings.management.exit_settings.stop_loss.watch_ticker)
-    ) {
-      settings.management.exit_settings.stop_loss.watch_ticker = 'SPX'
       migrated = true
     }
 
@@ -673,21 +660,43 @@ export function TradingProfiles() {
               {/* Exit Settings */}
               <Section title='Exit Settings'>
                 <div className='space-y-3'>
-                  {/* Stop Loss */}
-                  <UnifiedExitConditionEditor
-                    label='Stop Loss'
-                    labelColor='text-red-600'
-                    condition={editedSettings.management.exit_settings?.stop_loss}
-                    onChange={(c) =>
-                      updateManagement({
-                        exit_settings: {
-                          ...editedSettings.management.exit_settings,
-                          stop_loss: c,
-                        },
-                      })}
-                    defaultPoints={-15}
-                    showPctFromEntry
-                  />
+                  {/* Stop Loss - simple points from entry */}
+                  <div className='flex items-center gap-3 py-2'>
+                    <input
+                      type='checkbox'
+                      checked={editedSettings.management.exit_settings?.stop_loss != null}
+                      onChange={(e) =>
+                        updateManagement({
+                          exit_settings: {
+                            ...editedSettings.management.exit_settings,
+                            stop_loss: e.target.checked ? -10 : undefined,
+                          },
+                        })}
+                      className='h-4 w-4'
+                    />
+                    <span className='text-sm font-medium text-red-600 w-24'>Stop Loss</span>
+
+                    {editedSettings.management.exit_settings?.stop_loss != null && (
+                      <>
+                        <input
+                          type='number'
+                          value={editedSettings.management.exit_settings?.stop_loss ?? -10}
+                          onChange={(e) =>
+                            updateManagement({
+                              exit_settings: {
+                                ...editedSettings.management.exit_settings,
+                                stop_loss: parseFloat(e.target.value) || -10,
+                              },
+                            })}
+                          className='w-20 px-2 py-1.5 border rounded bg-background text-sm'
+                          step='1'
+                        />
+                        <span className='text-sm text-muted-foreground'>
+                          pts from entry (negative = against trade)
+                        </span>
+                      </>
+                    )}
+                  </div>
 
                   {/* Trailing Stop (immediately below Stop Loss, no border) */}
                   <div className='flex items-center gap-3 py-2'>
@@ -1261,137 +1270,6 @@ function RestrictionRow({
       >
         <X size={14} />
       </Button>
-    </div>
-  )
-}
-
-// Unified Exit Condition Editor - simplified for futures trading
-interface UnifiedExitConditionEditorProps {
-  label: string
-  labelColor: string
-  condition?: ExitCondition
-  onChange: (condition: ExitCondition | undefined) => void
-  defaultPoints: number
-  showPctFromEntry?: boolean
-}
-
-function UnifiedExitConditionEditor(
-  { label, labelColor, condition, onChange, defaultPoints, showPctFromEntry }:
-    UnifiedExitConditionEditorProps,
-) {
-  const [enabled, setEnabled] = useState(!!condition)
-
-  useEffect(() => {
-    // Sync local state with prop changes
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setEnabled(!!condition)
-  }, [condition])
-
-  const handleToggle = (checked: boolean) => {
-    setEnabled(checked)
-    if (checked && !condition) {
-      onChange({
-        watch_ticker: 'SPX',
-        points_from_entry: defaultPoints,
-      })
-    } else if (!checked) {
-      onChange(undefined)
-    }
-  }
-
-  // Determine target type from condition
-  // Use != null to check for both null and undefined (API returns null for unused fields)
-  const targetType = condition?.static_price != null
-    ? 'static_price'
-    : condition?.pct_from_entry != null
-    ? 'pct_from_entry'
-    : 'points_from_entry'
-
-  const handleTypeChange = (newType: string) => {
-    if (!condition) return
-    const newCondition: ExitCondition = { watch_ticker: condition.watch_ticker }
-    if (newType === 'static_price') {
-      newCondition.static_price = 6000
-    } else if (newType === 'pct_from_entry') {
-      // Convert points to a sensible default percentage
-      newCondition.pct_from_entry = defaultPoints > 0 ? 50 : -30
-    } else {
-      newCondition.points_from_entry = defaultPoints
-    }
-    onChange(newCondition)
-  }
-
-  const handleValueChange = (value: number) => {
-    if (!condition) return
-    if (targetType === 'static_price') {
-      onChange({
-        ...condition,
-        static_price: value,
-        points_from_entry: undefined,
-        pct_from_entry: undefined,
-      })
-    } else if (targetType === 'pct_from_entry') {
-      onChange({
-        ...condition,
-        pct_from_entry: value,
-        points_from_entry: undefined,
-        static_price: undefined,
-      })
-    } else {
-      onChange({
-        ...condition,
-        points_from_entry: value,
-        static_price: undefined,
-        pct_from_entry: undefined,
-      })
-    }
-  }
-
-  const currentValue = targetType === 'static_price'
-    ? condition?.static_price || 6000
-    : targetType === 'pct_from_entry'
-    ? condition?.pct_from_entry || (defaultPoints > 0 ? 50 : -30)
-    : condition?.points_from_entry || defaultPoints
-
-  return (
-    <div className='flex items-center gap-3 py-2'>
-      <input
-        type='checkbox'
-        checked={enabled}
-        onChange={(e) => handleToggle(e.target.checked)}
-        className='h-4 w-4'
-      />
-      <span className={`text-sm font-medium w-24 ${labelColor}`}>{label}</span>
-
-      {enabled && condition && (
-        <>
-          <select
-            value={targetType}
-            onChange={(e) => handleTypeChange(e.target.value)}
-            className='px-2 py-1.5 border rounded bg-background text-sm'
-          >
-            <option value='points_from_entry'>Points from Entry</option>
-            {showPctFromEntry && <option value='pct_from_entry'>% from Entry</option>}
-            <option value='static_price'>Static Price</option>
-          </select>
-
-          <input
-            type='number'
-            value={currentValue}
-            onChange={(e) => handleValueChange(parseFloat(e.target.value) || 0)}
-            className='w-24 px-2 py-1.5 border rounded bg-background text-sm'
-            step={targetType === 'pct_from_entry' ? '5' : '0.5'}
-          />
-
-          <span className='text-sm text-muted-foreground w-8'>
-            {targetType === 'pct_from_entry'
-              ? '%'
-              : targetType === 'points_from_entry'
-              ? 'pts'
-              : ''}
-          </span>
-        </>
-      )}
     </div>
   )
 }

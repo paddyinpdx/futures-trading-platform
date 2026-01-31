@@ -317,10 +317,10 @@ class TradeMonitoringService:
                     context_time = current_timestamp
                     trade_logger = TradeLogger(self.repos)
 
-                    # Check stop_loss with new focused function
-                    if exit_settings.stop_loss:
+                    # Check stop_loss with simplified float-based function
+                    if exit_settings.stop_loss is not None:
                         stop_result = check_stop_loss(
-                            condition=exit_settings.stop_loss,
+                            stop_loss_points=exit_settings.stop_loss,
                             current_price=current_price,
                             entry_price=entry_price,
                             direction=direction,

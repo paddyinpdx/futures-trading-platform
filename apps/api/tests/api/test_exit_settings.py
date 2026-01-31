@@ -7,6 +7,9 @@ NOTE: This file uses the shared `client` fixture from conftest.py which:
 - Defaults to test API on port 8100 (not production 8000)
 - Can be overridden via KERYX_API_URL environment variable
 - Is automatically wrapped in an async context
+
+With the simplified schema, stop_loss is now a simple float (points from entry).
+Sign convention: negative = against the trade (loss side), positive = profit protection.
 """
 
 from typing import Any, Optional
@@ -28,7 +31,7 @@ def make_profile_with_exits(
             "qualification": {"min_qualified_trade_alert_score": min_qualified_trade_alert_score},
             "management": {
                 "max_open_trades": max_open_trades,
-                "exit_settings": exit_settings or {"stop_loss": {"points_from_entry": -10}},
+                "exit_settings": exit_settings or {"stop_loss": -10},  # Simple float
             },
         },
     }
@@ -43,17 +46,12 @@ class TestProfileWithExitSettings:
     """Test creating and managing profiles with exit_settings."""
 
     @pytest.mark.asyncio
-    async def test_create_profile_with_static_price_exits(self, client):
-        """Create a profile with static price stop_loss and scale_out targets."""
+    async def test_create_profile_with_simple_stop_loss(self, client):
+        """Create a profile with simple stop_loss (float) and scale_out targets."""
         profile_data = make_profile_with_exits(
-            "test_static_exits",
+            "test_simple_stop",
             exit_settings={
-                "stop_loss": {
-                    "watch_ticker": "SPX",
-                    "static_price": 5900.0,
-                    "zone_above": 3.0,
-                    "zone_below": 3.0,
-                },
+                "stop_loss": -10.0,  # 10 points against the trade
                 "scale_out": {
                     "enabled": True,
                     "targets": [{"points": 10.0, "quantity": 5}, {"points": 20.0, "quantity": 5}],
@@ -63,37 +61,32 @@ class TestProfileWithExitSettings:
         )
 
         # Cleanup first in case profile exists from previous run
-        await client.delete("/trading-profiles/test_static_exits")
+        await client.delete("/trading-profiles/test_simple_stop")
 
         # Create profile
         response = await client.post("/trading-profiles", json=profile_data)
         assert response.status_code in [200, 201], f"Failed to create profile: {response.text}"
 
         data = response.json()
-        assert data["name"] == "test_static_exits"
+        assert data["name"] == "test_simple_stop"
         assert "exit_settings" in data["settings"]["management"]
 
         exit_settings = data["settings"]["management"]["exit_settings"]
-        assert exit_settings["stop_loss"]["static_price"] == 5900.0
+        assert exit_settings["stop_loss"] == -10.0
         assert exit_settings["scale_out"]["enabled"] is True
         assert len(exit_settings["scale_out"]["targets"]) == 2
         assert exit_settings["scale_out"]["targets"][0]["points"] == 10.0
 
         # Cleanup
-        await client.delete("/trading-profiles/test_static_exits")
+        await client.delete("/trading-profiles/test_simple_stop")
 
     @pytest.mark.asyncio
-    async def test_create_profile_with_points_from_entry(self, client):
-        """Create a profile with entry-relative exit conditions."""
+    async def test_create_profile_with_breakeven(self, client):
+        """Create a profile with stop_loss and breakeven settings."""
         profile_data = make_profile_with_exits(
-            "test_entry_relative",
+            "test_with_breakeven",
             exit_settings={
-                "stop_loss": {
-                    "watch_ticker": "SPX",
-                    "points_from_entry": -15.0,
-                    "zone_above": 2.0,
-                    "zone_below": 2.0,
-                },
+                "stop_loss": -15.0,  # 15 points against the trade
                 "scale_out": {
                     "enabled": True,
                     "targets": [{"points": 20.0, "quantity": 10}],
@@ -108,7 +101,7 @@ class TestProfileWithExitSettings:
         )
 
         # Cleanup first in case profile exists from previous run
-        await client.delete("/trading-profiles/test_entry_relative")
+        await client.delete("/trading-profiles/test_with_breakeven")
 
         response = await client.post("/trading-profiles", json=profile_data)
         assert response.status_code in [200, 201], f"Failed: {response.text}"
@@ -116,35 +109,30 @@ class TestProfileWithExitSettings:
         data = response.json()
         exit_settings = data["settings"]["management"]["exit_settings"]
 
-        assert exit_settings["stop_loss"]["points_from_entry"] == -15.0
+        assert exit_settings["stop_loss"] == -15.0
         assert exit_settings["scale_out"]["targets"][0]["points"] == 20.0
         assert exit_settings["breakeven"]["enabled"] is True
 
         # Cleanup
-        await client.delete("/trading-profiles/test_entry_relative")
+        await client.delete("/trading-profiles/test_with_breakeven")
 
     @pytest.mark.asyncio
-    async def test_create_profile_with_level_based_exits(self, client):
-        """Create a profile with dynamic level-based stop_loss."""
+    async def test_create_profile_with_trailing(self, client):
+        """Create a profile with trailing stop settings."""
         profile_data = make_profile_with_exits(
-            "test_level_exits",
+            "test_with_trailing",
             exit_settings={
-                "stop_loss": {
-                    "watch_ticker": "SPX",
-                    "level_name": "5m8EMA",
-                    "zone_above": 2.0,
-                    "zone_below": 5.0,
-                    "trigger_on": "close",
-                },
-                "scale_out": {
+                "stop_loss": -10.0,
+                "trailing": {
                     "enabled": True,
-                    "targets": [{"points": 15.0, "quantity": 10}],
+                    "trigger_pct": 30.0,
+                    "trail_pct": 15.0,
                 },
             },
         )
 
         # Cleanup first in case profile exists from previous run
-        await client.delete("/trading-profiles/test_level_exits")
+        await client.delete("/trading-profiles/test_with_trailing")
 
         response = await client.post("/trading-profiles", json=profile_data)
         assert response.status_code in [200, 201], f"Failed: {response.text}"
@@ -152,32 +140,31 @@ class TestProfileWithExitSettings:
         data = response.json()
         exit_settings = data["settings"]["management"]["exit_settings"]
 
-        assert exit_settings["stop_loss"]["level_name"] == "5m8EMA"
-        assert exit_settings["stop_loss"]["trigger_on"] == "close"
-        assert exit_settings["scale_out"]["enabled"] is True
+        assert exit_settings["stop_loss"] == -10.0
+        assert exit_settings["trailing"]["enabled"] is True
+        assert exit_settings["trailing"]["trigger_pct"] == 30.0
 
         # Cleanup
-        await client.delete("/trading-profiles/test_level_exits")
+        await client.delete("/trading-profiles/test_with_trailing")
 
     @pytest.mark.asyncio
-    async def test_create_profile_with_cross_ticker_exits(self, client):
-        """Create a profile with cross-ticker stop_loss condition."""
+    async def test_create_profile_with_ema_exit(self, client):
+        """Create a profile with EMA exit settings."""
         profile_data = make_profile_with_exits(
-            "test_cross_ticker",
+            "test_with_ema",
             exit_settings={
-                "stop_loss": {
-                    "watch_ticker": "MNQ1",  # Watch NQ while trading ES
-                    "static_price": 21500.0,
-                },
-                "scale_out": {
+                "stop_loss": -10.0,
+                "ema_exit": {
                     "enabled": True,
-                    "targets": [{"points": 20.0, "quantity": 10}],
+                    "timeframe": "5m",
+                    "period": 8,
+                    "reclaim_minutes": 10,
                 },
             },
         )
 
         # Cleanup first in case profile exists from previous run
-        await client.delete("/trading-profiles/test_cross_ticker")
+        await client.delete("/trading-profiles/test_with_ema")
 
         response = await client.post("/trading-profiles", json=profile_data)
         assert response.status_code in [200, 201], f"Failed: {response.text}"
@@ -185,40 +172,13 @@ class TestProfileWithExitSettings:
         data = response.json()
         exit_settings = data["settings"]["management"]["exit_settings"]
 
-        assert exit_settings["stop_loss"]["watch_ticker"] == "MNQ1"
-        assert exit_settings["scale_out"]["enabled"] is True
+        assert exit_settings["stop_loss"] == -10.0
+        assert exit_settings["ema_exit"]["enabled"] is True
+        assert exit_settings["ema_exit"]["timeframe"] == "5m"
+        assert exit_settings["ema_exit"]["period"] == 8
 
         # Cleanup
-        await client.delete("/trading-profiles/test_cross_ticker")
-
-    @pytest.mark.asyncio
-    async def test_create_profile_with_market_condition_exit(self, client):
-        """Create a profile with market condition-based exit."""
-        profile_data = make_profile_with_exits(
-            "test_condition_exit",
-            exit_settings={
-                "stop_loss": {
-                    "watch_ticker": "SPX",
-                    "condition_name": "momentum_state",
-                    "condition_value": "bearish",
-                },
-            },
-        )
-
-        # Cleanup first in case profile exists from previous run
-        await client.delete("/trading-profiles/test_condition_exit")
-
-        response = await client.post("/trading-profiles", json=profile_data)
-        assert response.status_code in [200, 201], f"Failed: {response.text}"
-
-        data = response.json()
-        exit_settings = data["settings"]["management"]["exit_settings"]
-
-        assert exit_settings["stop_loss"]["condition_name"] == "momentum_state"
-        assert exit_settings["stop_loss"]["condition_value"] == "bearish"
-
-        # Cleanup
-        await client.delete("/trading-profiles/test_condition_exit")
+        await client.delete("/trading-profiles/test_with_ema")
 
     @pytest.mark.asyncio
     async def test_update_profile_exit_settings(self, client):
@@ -227,7 +187,7 @@ class TestProfileWithExitSettings:
         create_data = make_profile_with_exits(
             "test_update_exits",
             exit_settings={
-                "stop_loss": {"points_from_entry": -10},
+                "stop_loss": -10,
                 "scale_out": {
                     "enabled": True,
                     "targets": [{"points": 15.0, "quantity": 10}],
@@ -249,10 +209,7 @@ class TestProfileWithExitSettings:
                 "management": {
                     "max_open_trades": 3,
                     "exit_settings": {
-                        "stop_loss": {
-                            "watch_ticker": "SPX",
-                            "points_from_entry": -20.0,  # Changed
-                        },
+                        "stop_loss": -20.0,  # Changed
                         "scale_out": {
                             "enabled": True,
                             "targets": [{"points": 25.0, "quantity": 10}],  # Changed
@@ -268,50 +225,11 @@ class TestProfileWithExitSettings:
         data = response.json()
         exit_settings = data["settings"]["management"]["exit_settings"]
 
-        assert exit_settings["stop_loss"]["points_from_entry"] == -20.0
+        assert exit_settings["stop_loss"] == -20.0
         assert exit_settings["scale_out"]["targets"][0]["points"] == 25.0
 
         # Cleanup
         await client.delete("/trading-profiles/test_update_exits")
-
-
-class TestProfileExitSettingsValidation:
-    """Test validation of exit_settings in profiles."""
-
-    @pytest.mark.asyncio
-    async def test_zone_values_must_be_non_negative(self, client):
-        """Zone values cannot be negative."""
-        profile_data = make_profile_with_exits(
-            "test_invalid_zone",
-            exit_settings={
-                "stop_loss": {
-                    "watch_ticker": "SPX",
-                    "static_price": 5900.0,
-                    "zone_above": -5.0,  # Invalid - negative zone
-                },
-            },
-        )
-
-        response = await client.post("/trading-profiles", json=profile_data)
-        # Should fail validation
-        assert response.status_code == 422
-
-    @pytest.mark.asyncio
-    async def test_trigger_on_must_be_valid(self, client):
-        """trigger_on must be 'tick' or 'close'."""
-        profile_data = make_profile_with_exits(
-            "test_invalid_trigger",
-            exit_settings={
-                "stop_loss": {
-                    "watch_ticker": "SPX",
-                    "static_price": 5900.0,
-                    "trigger_on": "invalid",  # Invalid trigger_on value
-                },
-            },
-        )
-
-        response = await client.post("/trading-profiles", json=profile_data)
-        assert response.status_code == 422
 
 
 # =============================================================================
@@ -344,27 +262,23 @@ class TestExitSettingsSchema:
 
     @pytest.mark.asyncio
     async def test_openapi_includes_exit_settings(self, client):
-        """OpenAPI spec includes ExitSettings and ExitCondition schemas."""
+        """OpenAPI spec includes ExitSettings schema (no longer ExitCondition)."""
         response = await client.get("/openapi.json")
         assert response.status_code == 200
 
         openapi = response.json()
         schemas = openapi.get("components", {}).get("schemas", {})
 
-        # Check that our schemas exist
-        assert "ExitCondition" in schemas, "ExitCondition schema missing from OpenAPI"
+        # Check that ExitSettings exists
         assert "ExitSettings" in schemas, "ExitSettings schema missing from OpenAPI"
 
-        # Verify ExitCondition has expected fields
-        exit_condition = schemas["ExitCondition"]
-        props = exit_condition.get("properties", {})
-        assert "watch_ticker" in props
-        assert "level_name" in props
-        assert "static_price" in props
-        assert "points_from_entry" in props
-        assert "zone_above" in props
-        assert "zone_below" in props
-        assert "trigger_on" in props
+        # ExitCondition has been removed - stop_loss is now a simple float
+        # Verify ExitSettings has expected structure
+        exit_settings = schemas["ExitSettings"]
+        props = exit_settings.get("properties", {})
+
+        # stop_loss should be a simple number now
+        assert "stop_loss" in props
 
     @pytest.mark.asyncio
     async def test_profile_schema_includes_exit_settings(self, client):
@@ -397,12 +311,7 @@ class TestExitSettingsIntegration:
             min_qualified_trade_alert_score=68,
             max_open_trades=2,
             exit_settings={
-                "stop_loss": {
-                    "watch_ticker": "SPX",
-                    "points_from_entry": -12.0,
-                    "zone_above": 2.0,
-                    "zone_below": 2.0,
-                },
+                "stop_loss": -12.0,  # Simple float
                 "scale_out": {
                     "enabled": True,
                     "targets": [{"points": 15.0, "quantity": 10}],
@@ -435,7 +344,7 @@ class TestExitSettingsIntegration:
         assert data["settings"]["management"]["exit_settings"] is not None
 
         exit_settings = data["settings"]["management"]["exit_settings"]
-        assert exit_settings["stop_loss"]["points_from_entry"] == -12.0
+        assert exit_settings["stop_loss"] == -12.0
         assert exit_settings["scale_out"]["targets"][0]["points"] == 15.0
 
         # Reactivate DEFAULT and cleanup
@@ -448,10 +357,7 @@ class TestExitSettingsIntegration:
         original_data = make_profile_with_exits(
             "test_original_exits",
             exit_settings={
-                "stop_loss": {
-                    "watch_ticker": "MES1",
-                    "points_from_entry": -10,
-                },
+                "stop_loss": -10.0,
                 "scale_out": {
                     "enabled": True,
                     "targets": [{"points": 15.0, "quantity": 5}, {"points": 25.0, "quantity": 5}],
@@ -478,7 +384,7 @@ class TestExitSettingsIntegration:
         assert data["name"] == "test_duplicated_exits"
 
         exit_settings = data["settings"]["management"]["exit_settings"]
-        assert exit_settings["stop_loss"]["watch_ticker"] == "MES1"
+        assert exit_settings["stop_loss"] == -10.0
         assert exit_settings["scale_out"]["enabled"] is True
         assert len(exit_settings["scale_out"]["targets"]) == 2
         assert exit_settings["scale_out"]["targets"][0]["points"] == 15.0

@@ -1985,18 +1985,18 @@ class TradeService:
         self, entry_price: float, direction: str, profile_name: Optional[str] = None
     ) -> dict[str, Any] | None:
         """
-        Get exit settings from profile and resolve relative conditions to static prices.
+        Get exit settings from profile.
 
-        Converts points_from_entry and pct_from_entry to static_price at trade entry time.
-        This ensures exit conditions are evaluated against the actual entry price.
+        stop_loss is a simple float (points from entry) that doesn't need resolution -
+        the check_stop_loss function handles direction automatically.
 
         Args:
-            entry_price: Trade entry price
-            direction: Trade direction ("bullish" or "bearish")
+            entry_price: Trade entry price (kept for API compatibility)
+            direction: Trade direction (kept for API compatibility)
             profile_name: Profile name to use. If None, uses system default.
 
         Returns:
-            Resolved exit settings dict with static prices, or None if not configured
+            Exit settings dict, or None if not configured
         """
         # Query profile directly - no global singleton
         if profile_name:
@@ -2014,11 +2014,9 @@ class TradeService:
 
         resolved = {}
 
-        # Resolve stop_loss condition (if present)
-        if exit_settings.stop_loss:
-            resolved["stop_loss"] = self._resolve_exit_condition(
-                exit_settings.stop_loss.model_dump(), entry_price, direction, is_stop=True
-            )
+        # stop_loss is now a simple float - just copy it
+        if exit_settings.stop_loss is not None:
+            resolved["stop_loss"] = exit_settings.stop_loss
 
         # Copy breakeven, trailing, ema_exit as-is (no resolution needed)
         if exit_settings.breakeven:
@@ -2040,18 +2038,18 @@ class TradeService:
         self, exit_settings: ExitSettings | dict[str, Any], entry_price: float, direction: str
     ) -> dict[str, Any] | None:
         """
-        Resolve exit settings config to static prices.
+        Get exit settings config for storage.
 
-        This is used for backtests where exit_settings come from config_snapshot.
-        Accepts both typed ExitSettings model and legacy dicts.
+        stop_loss is a simple float (points from entry) that doesn't need resolution -
+        the check_stop_loss function handles direction automatically.
 
         Args:
             exit_settings: ExitSettings model or raw dict (from config_snapshot)
-            entry_price: Trade entry price
-            direction: Trade direction
+            entry_price: Trade entry price (kept for API compatibility)
+            direction: Trade direction (kept for API compatibility)
 
         Returns:
-            Resolved exit settings dict with static prices, or None if empty
+            Exit settings dict, or None if empty
         """
         if not exit_settings:
             return None
@@ -2061,10 +2059,9 @@ class TradeService:
         # Handle both typed ExitSettings and legacy dicts
         if isinstance(exit_settings, ExitSettings):
             # Typed model - use attribute access
-            if exit_settings.stop_loss:
-                resolved["stop_loss"] = self._resolve_exit_condition(
-                    exit_settings.stop_loss.model_dump(), entry_price, direction, is_stop=True
-                )
+            # stop_loss is now a simple float
+            if exit_settings.stop_loss is not None:
+                resolved["stop_loss"] = exit_settings.stop_loss
             if exit_settings.breakeven:
                 resolved["breakeven"] = exit_settings.breakeven.model_dump()
             if exit_settings.trailing:
@@ -2075,10 +2072,17 @@ class TradeService:
                 resolved["scale_out"] = exit_settings.scale_out.model_dump()
         else:
             # Legacy dict - use .get() for backward compatibility
-            if exit_settings.get("stop_loss"):
-                resolved["stop_loss"] = self._resolve_exit_condition(
-                    exit_settings["stop_loss"], entry_price, direction, is_stop=True
-                )
+            # stop_loss could be a float or legacy dict format
+            stop_loss_value = exit_settings.get("stop_loss")
+            if stop_loss_value is not None:
+                # Handle both float and legacy dict format
+                if isinstance(stop_loss_value, (int, float)):
+                    resolved["stop_loss"] = float(stop_loss_value)
+                elif isinstance(stop_loss_value, dict):
+                    # Legacy dict format - extract points_from_entry
+                    points = stop_loss_value.get("points_from_entry")
+                    if points is not None:
+                        resolved["stop_loss"] = float(points)
             if exit_settings.get("breakeven"):
                 resolved["breakeven"] = exit_settings["breakeven"]
             if exit_settings.get("trailing"):
@@ -2087,63 +2091,8 @@ class TradeService:
                 resolved["ema_exit"] = exit_settings["ema_exit"]
             if exit_settings.get("scale_out"):
                 resolved["scale_out"] = exit_settings["scale_out"]
-            # Legacy breakeven_trigger only in dict format
-            if exit_settings.get("breakeven_trigger"):
-                resolved["breakeven_trigger"] = self._resolve_exit_condition(
-                    exit_settings["breakeven_trigger"], entry_price, direction, is_stop=False
-                )
 
         return resolved if resolved else None
-
-    def _resolve_exit_condition(
-        self,
-        condition: dict[str, Any],
-        entry_price: float,
-        direction: str,
-        is_stop: bool,
-    ) -> dict[str, Any]:
-        """
-        Resolve a single exit condition to static price if relative.
-
-        Args:
-            condition: ExitCondition dict
-            entry_price: Trade entry price
-            direction: Trade direction
-            is_stop: True if this is a stop loss (for direction-aware calculation)
-
-        Returns:
-            Resolved condition dict with static_price if converted
-        """
-        resolved = dict(condition)  # Copy to avoid mutating original
-
-        # If already has static_price or level_name, return as-is
-        if condition.get("static_price") is not None:
-            return resolved
-        if condition.get("level_name") is not None:
-            return resolved
-
-        # Convert points_from_entry to static_price
-        # Direction and exit type both matter:
-        #   Bullish stop: below entry (entry - points)
-        #   Bullish target: above entry (entry + points)
-        #   Bearish stop: above entry (entry + points)
-        #   Bearish target: below entry (entry - points)
-        if condition.get("points_from_entry") is not None:
-            points = condition["points_from_entry"]
-            is_bullish = direction in ("bullish", "long")
-            if is_stop:
-                resolved["static_price"] = (
-                    entry_price - points if is_bullish else entry_price + points
-                )
-            else:
-                resolved["static_price"] = (
-                    entry_price + points if is_bullish else entry_price - points
-                )
-            # Remove relative field after conversion
-            resolved.pop("points_from_entry", None)
-            return resolved
-
-        return resolved
 
     def _resolve_ticker(
         self,

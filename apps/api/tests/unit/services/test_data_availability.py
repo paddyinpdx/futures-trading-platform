@@ -36,12 +36,7 @@ def _make_base_profile_settings():
         "management": {
             "max_open_trades": 3,
             "exit_settings": {
-                "stop_loss": {
-                    "watch_ticker": "MES1",
-                    "points_from_entry": -10,
-                    "zone_above": 2.0,
-                    "zone_below": 2.0,
-                },
+                "stop_loss": -10.0,
             },
         },
     }
@@ -106,53 +101,9 @@ class TestExtractRequirementsFromProfile:
         assert ema_req.ticker == "MES1"
         assert ema_req.priority == Priority.EXIT_CONDITIONS
 
-    def test_extracts_exit_condition_with_level(self, base_profile_settings):
-        """Should extract exit conditions that reference levels."""
-        base_profile_settings["management"]["long_exit_settings"] = {
-            "take_profit": {
-                "watch_ticker": "SPX",
-                "level_name": "PrevHigh",
-            }
-        }
-
-        requirements = extract_requirements_from_profile(base_profile_settings)
-
-        level_reqs = [r for r in requirements if r.data_type == DataType.LEVELS]
-        assert any(r.ticker == "SPX" and r.name == "PrevHigh" for r in level_reqs)
-
-    def test_extracts_exit_condition_with_zone(self, base_profile_settings):
-        """Should extract exit conditions that reference zones."""
-        base_profile_settings["management"]["short_exit_settings"] = {
-            "stop_loss": {
-                "watch_ticker": "SPX",
-                "zone_type": "supply",
-                "zone_entry_points": 5,
-            }
-        }
-
-        requirements = extract_requirements_from_profile(base_profile_settings)
-
-        zone_reqs = [r for r in requirements if r.data_type == DataType.ZONES]
-        # Check that the exit condition zone is present (qualification zones may also be extracted)
-        spx_zone_req = next((r for r in zone_reqs if r.ticker == "SPX"), None)
-        assert spx_zone_req is not None, "SPX zone requirement should be extracted"
-
-    def test_exit_static_price_does_not_add_price_requirement(self, base_profile_settings):
-        """Static price exits should NOT add separate price requirements."""
-        base_profile_settings["management"]["long_exit_settings"] = {
-            "stop_loss": {
-                "watch_ticker": "MNQ1",
-                "static_price": 6000.0,
-            }
-        }
-
-        requirements = extract_requirements_from_profile(base_profile_settings)
-
-        # Only MES1 (position ticker) should have a price requirement
-        price_reqs = [r for r in requirements if r.data_type == DataType.PRICES]
-        assert len(price_reqs) == 1
-        assert price_reqs[0].ticker == "MES1"
-        assert not any(r.ticker == "MNQ1" for r in price_reqs)
+    # NOTE: Tests for ExitCondition-based level/zone extraction removed.
+    # stop_loss is now a simple float, not an ExitCondition object.
+    # Level-based and zone-based exit conditions no longer exist.
 
     def test_deduplicates_requirements(self, base_profile_settings):
         """Should not duplicate requirements for the same ticker/type/name."""

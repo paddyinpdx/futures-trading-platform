@@ -5,23 +5,11 @@ export interface PositionSettings {
   quantity: number // Number of contracts/shares
 }
 
-export interface ExitCondition {
-  watch_ticker: string // 'SPX', 'MES1', 'MNQ1', etc.
-  level_name?: string // Dynamic level: '2d_vwap', '5m8EMA', 'prior_rth_low', etc.
-  level_offset?: number // Points offset from level: -5 for "5 below", +3 for "3 above"
-  static_price?: number // Static target price
-  points_from_entry?: number // Points relative to entry
-  pct_from_entry?: number // Percentage relative to entry
-  condition_name?: string // Market condition: 'momentum_state'
-  condition_value?: string // Expected value: 'bearish', 'bullish'
-  zone_type?: 'demand' | 'supply' // Zone-based trigger
-  zone_entry_points?: number // Points into zone to trigger (e.g., 5 = 5pts into zone)
-  zone_above?: number // Points above target for zone tolerance
-  zone_below?: number // Points below target for zone tolerance
-  trigger_on?: 'tick' | 'close' // When to trigger
-  invalidate_zone_above?: number // Skip if entry within N pts above target
-  invalidate_zone_below?: number // Skip if entry within N pts below target
-}
+// Note: ExitCondition has been removed. stop_loss is now a simple number (points from entry).
+// Sign convention:
+// - Negative = against the trade direction (normal stop loss), e.g., -10
+// - Positive = in favor of the trade (profit protection), e.g., +5
+// Direction handling is automatic (code flips for shorts).
 
 // Breakeven settings - move stop to entry when trigger condition met
 export interface BreakevenSettings {
@@ -50,9 +38,8 @@ export interface EMAExitSettings {
 
 // Consolidated exit settings - 1:1 with UI controls
 export interface ExitSettings {
-  // Condition-based exits (price/level targets)
-  stop_loss?: ExitCondition
-  take_profit?: ExitCondition
+  // Stop loss in points from entry (negative = against trade, positive = profit protection)
+  stop_loss?: number
   // Percentage-based exits
   breakeven?: BreakevenSettings
   trailing?: TrailingSettings

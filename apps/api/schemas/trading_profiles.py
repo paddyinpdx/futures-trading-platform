@@ -433,102 +433,12 @@ class RestrictionCriterion(BaseModel):
     )
 
 
-# === Exit Condition Models ===
-
-
-class ExitCondition(BaseModel):
-    """
-    A condition that triggers an exit (take profit, stop loss, or breakeven).
-
-    Exactly ONE of the trigger fields should be set:
-    - level_name: Dynamic level from database (e.g., "2d_vwap", "ONL", "5m21EMA")
-    - static_price: Fixed price value
-    - points_from_entry: Offset from trade entry price
-    - condition_name + condition_value: Market condition trigger
-    - zone_type: Supply/demand zone entry (e.g., "5pts into demand zone")
-
-    The watch_ticker can differ from the trade ticker, enabling cross-ticker exits
-    (e.g., exit MES1 trade when MNQ1 hits VWAP).
-    """
-
-    # Which ticker to monitor (can differ from trade ticker)
-    # Optional - if None, defaults to trade ticker during monitoring
-    watch_ticker: Optional[str] = Field(
-        None, description="Ticker to monitor for this condition (defaults to trade ticker)"
-    )
-
-    # === Trigger Type (mutually exclusive - set ONE) ===
-
-    # Dynamic level from levels table
-    level_name: Optional[str] = Field(
-        None, description="Level name from DB (e.g., '2d_vwap', 'ONL', '5m21EMA')"
-    )
-
-    # Offset from level (used with level_name)
-    level_offset: Optional[float] = Field(
-        None,
-        description="Points offset from level (e.g., -5 for '5 pts below level', +3 for '3 pts above')",
-    )
-
-    # Static price
-    static_price: Optional[float] = Field(None, description="Fixed price target")
-
-    # Relative to entry price
-    points_from_entry: Optional[float] = Field(
-        None, description="Points offset from entry (positive for profit, negative for loss)"
-    )
-
-    # Market condition trigger
-    condition_name: Optional[str] = Field(
-        None, description="Market condition field (e.g., 'momentum_state')"
-    )
-    condition_value: Optional[str] = Field(
-        None, description="Value that triggers exit (e.g., 'bearish')"
-    )
-
-    # === Zone-based trigger ===
-
-    zone_type: Optional[Literal["demand", "supply"]] = Field(
-        None, description="Type of zone to watch for entry ('demand' or 'supply')"
-    )
-    zone_entry_points: Optional[float] = Field(
-        None,
-        description="Points into the zone to trigger (e.g., 5 = trigger when 5pts into the zone)",
-    )
-
-    # === Zone Tolerance (for price-based conditions) ===
-
-    zone_above: float = Field(0, ge=0, description="Points above level still considered a match")
-    zone_below: float = Field(0, ge=0, description="Points below level still considered a match")
-
-    # === Trigger Timing ===
-
-    trigger_on: Literal["tick", "close"] = Field(
-        "tick",
-        description="When to evaluate: 'tick' (any price update) or 'close' (candle close only)",
-    )
-
-    # === Invalidation Zones ===
-    # Skip this condition at trade entry if price is within N points of target
-
-    invalidate_zone_above: Optional[float] = Field(
-        None,
-        ge=0,
-        description="Skip condition if entry price is within N pts ABOVE target level",
-    )
-    invalidate_zone_below: Optional[float] = Field(
-        None,
-        ge=0,
-        description="Skip condition if entry price is within N pts BELOW target level",
-    )
-
-
 class ExitSettings(BaseModel):
     """
     Exit configuration for a trade or profile.
 
     All exit conditions in one place with 1:1 mapping to UI controls and monitoring functions:
-    - stop_loss: ExitCondition → check_stop_loss() - REQUIRED
+    - stop_loss: float → check_stop_loss() - points from entry
     - scale_out: ScaleOutSettings → check_scale_out_exits() - REQUIRED for profit targets
     - breakeven: BreakevenSettings → check_breakeven()
     - trailing: TrailingSettings → check_trailing_stop()
@@ -536,11 +446,22 @@ class ExitSettings(BaseModel):
 
     Note: take_profit as a separate ExitCondition has been removed. All profit targets
     use scale_out.targets. A "single target" is just [{points: X, quantity: ALL}].
+
+    Stop loss sign convention:
+    - Negative = against the trade direction (normal stop loss)
+      e.g., -10 = stop 10 points against the trade
+    - Positive = in favor of the trade (profit protection/breakeven)
+      e.g., +5 = stop 5 points in trade's favor
+
+    Direction handling is automatic: code flips for shorts.
     """
 
-    # Stop loss condition - Optional to allow filter_invalidated_exits to disable it
-    stop_loss: Optional[ExitCondition] = Field(
-        None, description="Condition that triggers stop-loss exit"
+    # Stop loss in points from entry (negative = loss side, positive = profit protection)
+    stop_loss: Optional[float] = Field(
+        None,
+        description="Stop loss in points from entry. Negative = against trade (e.g., -10), "
+        "positive = in trade's favor (e.g., +5 for profit protection). "
+        "Direction handling is automatic.",
     )
 
     # Scale-out exits (THE mechanism for profit targets)
