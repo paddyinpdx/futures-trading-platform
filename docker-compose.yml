@@ -29,24 +29,6 @@ services:
       POSTGRES_PASSWORD: keryx_dev
       POSTGRES_DB: keryx
 
-  theta-data-terminal:
-    build:
-      context: apps/theta-data-terminal
-      dockerfile: Dockerfile
-    container_name: theta-data-terminal
-    ports:
-      - "25510:25510"  # HTTP API
-    environment:
-      - THETADATA_USERNAME=${THETADATA_USERNAME}
-      - THETADATA_PASSWORD=${THETADATA_PASSWORD}
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost:25510/v2/system/mdds-status"]
-      interval: 30s
-      timeout: 10s
-      start_period: 60s
-      retries: 3
-
   api:
     build:
       context: ./apps/api

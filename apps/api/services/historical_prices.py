@@ -4,7 +4,7 @@ Historical Price Service
 Single-responsibility module for fetching historical prices.
 Used by backtester and data availability checker.
 
-Fallback chain: DB → ThetaData
+Prices must be pre-loaded in DB (via Databento or Schwab).
 No implicit ticker mapping - caller specifies exactly what ticker it wants.
 """
 
@@ -52,7 +52,7 @@ class PriceDataResult:
     actual_count: int = 0
     gap_count: int = 0
     gaps: list[PriceGap] = field(default_factory=list)
-    source_breakdown: dict[str, int] = field(default_factory=dict)  # {"DB": N, "THETADATA": M}
+    source_breakdown: dict[str, int] = field(default_factory=dict)  # {"DB": N}
 
     @property
     def coverage_pct(self) -> float:
@@ -203,40 +203,6 @@ async def _fetch_from_db(
     return await price_repo.get_prices_for_date_with_source(ticker, target_date)
 
 
-async def _fetch_from_thetadata(
-    ticker: str,
-    target_date: date,
-) -> list[tuple[datetime, float]]:
-    """
-    Fetch prices from ThetaData for a ticker and date.
-
-    Returns list of (timestamp, price) tuples.
-    """
-    try:
-        from brokers.thetadata.client import get_theta_client
-
-        theta_client = get_theta_client()
-
-        if not await theta_client.health_check():
-            log_warning("ThetaData terminal not available")
-            return []
-
-        log_info(f"Fetching {ticker} prices for {target_date} from ThetaData...")
-
-        # Request at our granularity
-        price_data = await theta_client.get_historical_index_prices(
-            ticker=ticker,
-            target_date=target_date,
-            interval_ms=PRICE_GRANULARITY_SECONDS * 1000,
-        )
-
-        return [(p["timestamp"], p["price"]) for p in price_data]
-
-    except Exception as e:  # noqa: BLE001 - external ThetaData API failure
-        log_warning(f"ThetaData fetch failed for {ticker}: {e}")
-        return []
-
-
 async def _persist_prices(
     db_pool: "asyncpg.Pool[asyncpg.Record]",
     ticker: str,
@@ -274,7 +240,7 @@ async def get_historical_prices(
     """
     Fetch historical prices for a ticker on a specific date.
 
-    Fallback chain: DB → ThetaData
+    Prices must be pre-loaded in DB (via Databento or Schwab).
 
     Returns prices at PRICE_GRANULARITY_SECONDS intervals from
     start_time (or market open) to close, plus gap analysis.
@@ -298,9 +264,9 @@ async def get_historical_prices(
 
     # Track which buckets are covered and price data
     covered_buckets: dict[datetime, tuple[datetime, float, str]] = {}
-    source_counts = {"DB": 0, "THETADATA": 0}
+    source_counts: dict[str, int] = {"DB": 0}
 
-    # Step 1: Fetch from DB
+    # Fetch from DB
     db_prices = await _fetch_from_db(db_pool, ticker, target_date)
     log_debug(f"Found {len(db_prices)} {ticker} prices in DB for {target_date}")
 
@@ -312,34 +278,9 @@ async def get_historical_prices(
                 covered_buckets[bucket] = (ts, price, source)
                 source_counts["DB"] += 1
 
-    # Step 2: Check for gaps
+    # Gap analysis
     covered_set = set(covered_buckets.keys())
-    initial_gaps = _identify_gaps(expected_timestamps, covered_set)
-
-    # Step 3: If gaps exist, try ThetaData
-    if initial_gaps:
-        total_missing = sum(g.missing_points for g in initial_gaps)
-        log_info(
-            f"{ticker} has {len(initial_gaps)} gaps ({total_missing} missing points), "
-            f"trying ThetaData..."
-        )
-
-        theta_prices = await _fetch_from_thetadata(ticker, target_date)
-
-        if theta_prices:
-            # Persist to DB for future use
-            await _persist_prices(db_pool, ticker, theta_prices, "THETADATA")
-
-            # Add to covered buckets
-            for ts, price in theta_prices:
-                bucket = _bucket_timestamp(ts)
-                if bucket in set(expected_timestamps) and bucket not in covered_buckets:
-                    covered_buckets[bucket] = (ts, price, "THETADATA")
-                    source_counts["THETADATA"] += 1
-
-    # Step 4: Final gap analysis
-    covered_set = set(covered_buckets.keys())
-    final_gaps = _identify_gaps(expected_timestamps, covered_set)
+    gaps = _identify_gaps(expected_timestamps, covered_set)
 
     # Build sorted price list
     prices = []
@@ -354,8 +295,8 @@ async def get_historical_prices(
         prices=prices,
         expected_count=expected_count,
         actual_count=len(covered_buckets),
-        gap_count=sum(g.missing_points for g in final_gaps),
-        gaps=final_gaps,
+        gap_count=sum(g.missing_points for g in gaps),
+        gaps=gaps,
         source_breakdown=source_counts,
     )
 
@@ -363,8 +304,7 @@ async def get_historical_prices(
     if result.is_complete:
         log_info(
             f"{ticker} price data complete for {target_date}: "
-            f"{result.actual_count}/{result.expected_count} points "
-            f"(DB: {source_counts['DB']}, ThetaData: {source_counts['THETADATA']})"
+            f"{result.actual_count}/{result.expected_count} points"
         )
     else:
         log_warning(

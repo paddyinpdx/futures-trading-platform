@@ -400,7 +400,7 @@ class TestWompWompMessage:
 
         summary = report.summary
 
-        assert "Womp womp" in summary
+        assert "Missing required price data" in summary
         assert "BADTICKER" in summary
         assert "CANNOT PROCEED" in summary
 
@@ -472,8 +472,7 @@ class TestWompWompMessage:
         summary = report.summary
 
         assert "CAN PROCEED (with gaps)" in summary
-        assert "gaps remain after backfill" in summary
-        assert "Womp womp" not in summary
+        assert "Some data gaps exist" in summary
 
 
 class TestBuildUsableAlertPairs:

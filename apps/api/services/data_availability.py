@@ -4,8 +4,7 @@ Data Availability Service
 Validates that all required data exists before running a backtest.
 Extracts ticker dependencies from trading profiles and checks availability.
 
-This service attempts to FILL gaps via ThetaData, not just report them.
-The final report reflects "best effort" - what's achievable after backfill attempts.
+Price data must be pre-loaded in DB (via Databento or Schwab).
 
 Usage:
     result = await check_backtest_requirements(
@@ -13,7 +12,7 @@ Usage:
         on_progress=lambda msg, pct: print(f"{pct}%: {msg}")
     )
     if not result.can_proceed:
-        print(result.summary)  # Shows what's missing after best effort
+        print(result.summary)  # Shows what's missing
 """
 
 from dataclasses import dataclass, field
@@ -602,9 +601,8 @@ async def check_live_data_health(
 # Backtest Data Availability
 # =============================================================================
 
-# Time estimate for backfilling one day of price data (seconds)
-# ThetaData API typically takes 2-5 seconds per day
-BACKFILL_SECONDS_PER_DAY = 3
+# Time estimate for checking one day of price data (seconds)
+CHECK_SECONDS_PER_DAY = 1
 
 # Mapping from alert type field names to trade alert source codes
 # Some alert types have multiple source codes (e.g., REV and REVM for reversals)
@@ -771,8 +769,7 @@ class BacktestAvailabilityReport:
                 lines.append("Status: CAN PROCEED (with gaps)")
                 lines.append("")
                 lines.append(
-                    "Note: Some data gaps remain after backfill attempts. "
-                    "Backtest will run but results may be incomplete."
+                    "Note: Some data gaps exist. Backtest will run but results may be incomplete."
                 )
             else:
                 lines.append("Status: READY")
@@ -780,9 +777,8 @@ class BacktestAvailabilityReport:
             lines.append("Status: CANNOT PROCEED")
             lines.append("")
             lines.append(
-                "Womp womp. Unable to obtain required price data for this backtest. "
-                "ThetaData may not have historical data for the requested ticker/dates, "
-                "or the service may be unavailable."
+                "Missing required price data for this backtest. "
+                "Ensure prices are loaded via Databento or Schwab."
             )
             # Show which tickers are missing
             missing = [
@@ -996,7 +992,7 @@ def _count_trading_days(start_date: date, end_date: date, ticker: str) -> int:
 def estimate_backfill_time(start_date: date, end_date: date, ticker: str) -> int:
     """Estimate seconds needed to backfill price data for a date range."""
     trading_days = _count_trading_days(start_date, end_date, ticker)
-    return trading_days * BACKFILL_SECONDS_PER_DAY
+    return trading_days * CHECK_SECONDS_PER_DAY
 
 
 async def _get_first_alert_times(
@@ -1030,7 +1026,7 @@ async def _get_first_alert_times(
     )
 
 
-async def _fetch_and_backfill_prices_for_range(
+async def _check_prices_for_range(
     db_pool: "asyncpg.Pool[asyncpg.Record]",
     ticker: str,
     start_date: date,
@@ -1039,14 +1035,13 @@ async def _fetch_and_backfill_prices_for_range(
     first_alert_times: dict[date, time] | None = None,
 ) -> AvailabilityResult:
     """
-    Fetch prices for a date range, attempting to backfill gaps via ThetaData.
+    Check price availability for a date range.
 
-    Uses get_historical_prices() which tries DB first, then ThetaData,
-    and persists any new data for future use.
+    Prices must be pre-loaded in DB (via Databento or Schwab).
 
     Args:
         db_pool: Database connection pool
-        ticker: Ticker to fetch prices for
+        ticker: Ticker to check prices for
         start_date: Start of date range
         end_date: End of date range
         on_progress: Optional progress callback
@@ -1511,9 +1506,9 @@ async def check_backtest_requirements(
     total_price_days = len(price_reqs) * trading_days
 
     if on_progress and total_price_days > 0:
-        est_seconds = total_price_days * BACKFILL_SECONDS_PER_DAY
+        est_seconds = total_price_days * CHECK_SECONDS_PER_DAY
         on_progress(
-            f"Checking {len(requirements)} requirements, ~{est_seconds}s for price backfill",
+            f"Checking {len(requirements)} requirements (~{est_seconds}s)",
             0,
         )
 
@@ -1539,7 +1534,7 @@ async def check_backtest_requirements(
 
                 return price_progress
 
-            result = await _fetch_and_backfill_prices_for_range(
+            result = await _check_prices_for_range(
                 db_pool,
                 req.ticker,
                 start_date,
