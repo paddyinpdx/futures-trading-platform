@@ -166,7 +166,7 @@ class TestProfileSettingsIntegration:
             management={
                 "max_open_trades": 3,
                 "exit_settings": {
-                    "stop_loss": -10.0,  # Simple float
+                    "stop_loss_points": 10.0,  # Points against trade
                 },
             },
         )
@@ -192,7 +192,7 @@ class TestProfileSettingsIntegration:
             management={
                 "max_open_trades": 3,
                 "exit_settings": {
-                    "stop_loss": -10.0,  # Simple float
+                    "stop_loss_points": 10.0,  # Points against trade
                 },
             },
         )
@@ -238,7 +238,7 @@ class TestScaleOutTarget:
 
 
 class TestScaleOutSettings:
-    """Tests for ScaleOutSettings schema."""
+    """Tests for ScaleOutSettings schema (purely for profit targets, no stop_loss)."""
 
     def test_default_disabled(self):
         """Default should be disabled with empty targets."""
@@ -247,7 +247,6 @@ class TestScaleOutSettings:
         assert settings.enabled is False
         assert settings.targets == []
         assert settings.runner_breakeven_trigger is None
-        assert settings.stop_loss_points == 10.0
 
     def test_valid_settings(self):
         """Valid scale-out settings should work."""
@@ -258,7 +257,6 @@ class TestScaleOutSettings:
                 ScaleOutTarget(points=20.0, quantity=5),
             ],
             runner_breakeven_trigger=20.0,
-            stop_loss_points=10.0,
         )
 
         assert settings.enabled is True
@@ -266,15 +264,6 @@ class TestScaleOutSettings:
         assert settings.targets[0].points == 10.0
         assert settings.targets[1].points == 20.0
         assert settings.runner_breakeven_trigger == 20.0
-
-    def test_stop_loss_must_be_positive(self):
-        """Stop loss points must be >= 1."""
-        with pytest.raises(ValidationError):
-            ScaleOutSettings(
-                enabled=True,
-                targets=[],
-                stop_loss_points=0.5,
-            )
 
     def test_runner_be_trigger_optional(self):
         """Runner breakeven trigger can be None."""
@@ -304,7 +293,6 @@ class TestScaleOutSettings:
                 {"points": 20, "quantity": 5},
             ],
             "runner_breakeven_trigger": 20,
-            "stop_loss_points": 15,
         }
 
         settings = ScaleOutSettings(**data)
@@ -318,18 +306,18 @@ class TestExitSettingsWithScaleOut:
     """Tests for ExitSettings with scale_out."""
 
     def test_exit_settings_with_float_stop_loss(self):
-        """Exit settings with simple float stop_loss should work."""
+        """Exit settings with stop_loss_points should work."""
         settings = ExitSettings(
-            stop_loss=-10.0,  # Simple float, negative = against trade
+            stop_loss_points=10.0,  # Always positive, points against trade
         )
 
-        assert settings.stop_loss == -10.0
+        assert settings.stop_loss_points == 10.0
         assert settings.scale_out is None
 
     def test_exit_settings_with_scale_out(self):
         """Exit settings with scale_out should work."""
         settings = ExitSettings(
-            stop_loss=-10.0,
+            stop_loss_points=10.0,
             scale_out=ScaleOutSettings(
                 enabled=True,
                 targets=[
@@ -337,10 +325,10 @@ class TestExitSettingsWithScaleOut:
                     ScaleOutTarget(points=20.0, quantity=5),
                 ],
                 runner_breakeven_trigger=20.0,
-                stop_loss_points=10.0,
             ),
         )
 
+        assert settings.stop_loss_points == 10.0
         assert settings.scale_out is not None
         assert settings.scale_out.enabled is True
         assert len(settings.scale_out.targets) == 2
@@ -348,7 +336,7 @@ class TestExitSettingsWithScaleOut:
     def test_from_nested_dict(self):
         """Should parse full exit settings from nested dict."""
         data = {
-            "stop_loss": -10.0,  # Simple float
+            "stop_loss_points": 10.0,  # Points against trade
             "scale_out": {
                 "enabled": True,
                 "targets": [
@@ -356,20 +344,19 @@ class TestExitSettingsWithScaleOut:
                     {"points": 20, "quantity": 5},
                 ],
                 "runner_breakeven_trigger": 20,
-                "stop_loss_points": 10,
             },
         }
 
         settings = ExitSettings(**data)
 
-        assert settings.stop_loss == -10.0
+        assert settings.stop_loss_points == 10.0
         assert settings.scale_out.enabled is True
         assert len(settings.scale_out.targets) == 2
 
     def test_serialization_roundtrip(self):
         """Exit settings with scale_out should serialize and deserialize."""
         original = ExitSettings(
-            stop_loss=-10.0,
+            stop_loss_points=10.0,
             scale_out=ScaleOutSettings(
                 enabled=True,
                 targets=[ScaleOutTarget(points=10.0, quantity=5)],
@@ -383,7 +370,7 @@ class TestExitSettingsWithScaleOut:
         # Deserialize
         restored = ExitSettings(**data)
 
-        assert restored.stop_loss == original.stop_loss
+        assert restored.stop_loss_points == original.stop_loss_points
         assert restored.scale_out.enabled == original.scale_out.enabled
         assert restored.scale_out.targets[0].points == original.scale_out.targets[0].points
         assert (
@@ -533,7 +520,7 @@ class TestProfileSettingsWithLevelReversal:
             management={
                 "max_open_trades": 3,
                 "exit_settings": {
-                    "stop_loss": -10.0,  # Simple float
+                    "stop_loss_points": 10.0,  # Points against trade
                 },
             },
         )
@@ -557,7 +544,7 @@ class TestProfileSettingsWithLevelReversal:
             management={
                 "max_open_trades": 3,
                 "exit_settings": {
-                    "stop_loss": -10.0,  # Simple float
+                    "stop_loss_points": 10.0,  # Points against trade
                 },
             },
         )
@@ -582,7 +569,7 @@ class TestProfileSettingsWithLevelReversal:
             management={
                 "max_open_trades": 3,
                 "exit_settings": {
-                    "stop_loss": -10.0,  # Simple float
+                    "stop_loss_points": 10.0,  # Points against trade
                 },
             },
             level_reversal_strategy=LevelReversalStrategySettings(

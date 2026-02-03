@@ -176,13 +176,14 @@ class TestBuildLvlrevScaleOutSettings:
             result = await service._build_lvlrev_scale_out_settings(trade_quantity=10)
 
         assert result is not None
-        assert result["enabled"] is True
-        assert len(result["targets"]) == 2
-        assert result["targets"][0]["points"] == 10.0
-        assert result["targets"][0]["quantity"] == 5  # 50% of 10
-        assert result["targets"][1]["points"] == 20.0
-        assert result["targets"][1]["quantity"] == 3  # 30% of 10
-        assert result["runner_breakeven_trigger"] == 15.0
+        # Result now returns {"scale_out": {...}, "stop_loss_points": ...}
+        assert result["scale_out"]["enabled"] is True
+        assert len(result["scale_out"]["targets"]) == 2
+        assert result["scale_out"]["targets"][0]["points"] == 10.0
+        assert result["scale_out"]["targets"][0]["quantity"] == 5  # 50% of 10
+        assert result["scale_out"]["targets"][1]["points"] == 20.0
+        assert result["scale_out"]["targets"][1]["quantity"] == 3  # 30% of 10
+        assert result["scale_out"]["runner_breakeven_trigger"] == 15.0
         assert result["stop_loss_points"] == 10.0
 
     @pytest.mark.asyncio
@@ -216,8 +217,8 @@ class TestBuildLvlrevScaleOutSettings:
 
         assert result is not None
         # Single contract = only 1 target, quantity = 1
-        assert len(result["targets"]) == 1
-        assert result["targets"][0]["quantity"] == 1
+        assert len(result["scale_out"]["targets"]) == 1
+        assert result["scale_out"]["targets"][0]["quantity"] == 1
 
     @pytest.mark.asyncio
     async def test_no_config_service_returns_none(
@@ -266,7 +267,7 @@ class TestBuildLvlrevScaleOutSettings:
         ):
             result = await service._build_lvlrev_scale_out_settings(trade_quantity=2)
 
-        assert result["targets"][0]["quantity"] == 1  # Minimum 1
+        assert result["scale_out"]["targets"][0]["quantity"] == 1  # Minimum 1
 
 
 # =============================================================================

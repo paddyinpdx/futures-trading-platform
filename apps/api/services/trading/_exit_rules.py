@@ -102,7 +102,7 @@ def check_stop_loss(
     Check if stop loss is hit.
 
     Args:
-        stop_loss_points: Points from entry (negative = against trade, positive = profit protection)
+        stop_loss_points: Points against trade (always positive, e.g., 10 = stop 10 pts against)
         current_price: Current price
         entry_price: Trade entry price
         direction: "long"/"bullish" or "short"/"bearish"
@@ -111,32 +111,30 @@ def check_stop_loss(
         StopTargetResult with triggered=True and exit_price=stop_level if hit,
         otherwise triggered=False
 
-    Sign convention:
-        -10 = stop 10 points against the trade direction (normal stop loss)
-        +5 = stop 5 points in the trade's favor (breakeven/profit protection)
-
-    Direction handling is automatic (code flips for shorts).
+    Convention: stop_loss_points is always positive, always means "points against the trade".
+    Direction handling is automatic (code calculates correct stop price for longs/shorts).
     """
     if stop_loss_points is None:
         log_debug("check_stop_loss: stop_loss_points is None")
         return StopTargetResult(triggered=False)
 
     # Calculate stop price based on direction
-    # For longs: stop is entry + points (negative points = below entry)
-    # For shorts: stop is entry - points (negative points = above entry)
-    is_short = direction in ("short", "bearish")
+    # stop_loss_points is always positive, representing distance against the trade
+    # For longs: stop is BELOW entry (entry - points)
+    # For shorts: stop is ABOVE entry (entry + points)
+    is_long = direction in ("long", "bullish")
 
-    if is_short:
-        # Short: price going UP is loss, so negate the offset
+    if is_long:
+        # Long: price going DOWN is loss
         stop_price = entry_price - stop_loss_points
     else:
-        # Long: price going DOWN is loss
+        # Short: price going UP is loss
         stop_price = entry_price + stop_loss_points
 
     # Direction-aware check
     # Long: stop when price falls to/below stop level
     # Short: stop when price rises to/above stop level
-    if direction in ("long", "bullish"):
+    if is_long:
         if current_price <= stop_price:
             log_debug(f"Stop loss hit: price {current_price} <= stop {stop_price}")
             return StopTargetResult(triggered=True, exit_price=stop_price)

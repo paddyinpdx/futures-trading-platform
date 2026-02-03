@@ -318,9 +318,9 @@ class TradeMonitoringService:
                     trade_logger = TradeLogger(self.repos)
 
                     # Check stop_loss with simplified float-based function
-                    if exit_settings.stop_loss is not None:
+                    if exit_settings.stop_loss_points is not None:
                         stop_result = check_stop_loss(
-                            stop_loss_points=exit_settings.stop_loss,
+                            stop_loss_points=exit_settings.stop_loss_points,
                             current_price=current_price,
                             entry_price=entry_price,
                             direction=direction,
@@ -805,7 +805,10 @@ class TradeMonitoringService:
         scale_out_settings: ScaleOutSettings,
     ) -> list[dict[str, Any]]:
         """
-        Check if any scale-out targets or stops are hit.
+        Check if any scale-out profit targets are hit.
+
+        Scale-out is purely for taking profits at multiple levels.
+        Stop loss is handled separately via exit_settings.stop_loss_points.
 
         Args:
             trade: Trade dict with entry_price, direction, remaining_quantity, etc.
@@ -837,7 +840,7 @@ class TradeMonitoringService:
         # Track how many contracts have been closed already
         closed_so_far = initial - remaining
 
-        # Check each target in sequence
+        # Check each profit target in sequence
         for i, target in enumerate(scale_out_settings.targets):
             # Calculate cumulative quantity that should be closed by this target
             target_qty_cumulative = sum(t.quantity for t in scale_out_settings.targets[: i + 1])
@@ -867,18 +870,18 @@ class TradeMonitoringService:
                 # Update closed_so_far for next iteration
                 closed_so_far += qty_to_close
 
-        # Check stop loss (or BE if triggered)
-        stop_level = 0 if runner_be else -scale_out_settings.stop_loss_points
-        remaining_after_exits = remaining - sum(e["quantity"] for e in exits)
-
-        if pnl_points <= stop_level and remaining_after_exits > 0:
-            exits.append(
-                {
-                    "quantity": remaining_after_exits,
-                    "exit_price": current_price,
-                    "exit_reason": "runner_be_exit" if runner_be else "stop_loss",
-                    "trigger_runner_be": False,
-                }
-            )
+        # Check runner BE exit (if runner BE was triggered and price returns to entry)
+        # This is different from stop loss - it's protecting runners at breakeven
+        if runner_be:
+            remaining_after_exits = remaining - sum(e["quantity"] for e in exits)
+            if pnl_points <= 0 and remaining_after_exits > 0:
+                exits.append(
+                    {
+                        "quantity": remaining_after_exits,
+                        "exit_price": current_price,
+                        "exit_reason": "runner_be_exit",
+                        "trigger_runner_be": False,
+                    }
+                )
 
         return exits

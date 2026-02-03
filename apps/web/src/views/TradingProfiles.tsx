@@ -660,40 +660,39 @@ export function TradingProfiles() {
               {/* Exit Settings */}
               <Section title='Exit Settings'>
                 <div className='space-y-3'>
-                  {/* Stop Loss - simple points from entry */}
+                  {/* Stop Loss - points against trade (always positive) */}
                   <div className='flex items-center gap-3 py-2'>
                     <input
                       type='checkbox'
-                      checked={editedSettings.management.exit_settings?.stop_loss != null}
+                      checked={editedSettings.management.exit_settings?.stop_loss_points != null}
                       onChange={(e) =>
                         updateManagement({
                           exit_settings: {
                             ...editedSettings.management.exit_settings,
-                            stop_loss: e.target.checked ? -10 : undefined,
+                            stop_loss_points: e.target.checked ? 10 : undefined,
                           },
                         })}
                       className='h-4 w-4'
                     />
                     <span className='text-sm font-medium text-red-600 w-24'>Stop Loss</span>
 
-                    {editedSettings.management.exit_settings?.stop_loss != null && (
+                    {editedSettings.management.exit_settings?.stop_loss_points != null && (
                       <>
                         <input
                           type='number'
-                          value={editedSettings.management.exit_settings?.stop_loss ?? -10}
+                          value={editedSettings.management.exit_settings?.stop_loss_points ?? 10}
                           onChange={(e) =>
                             updateManagement({
                               exit_settings: {
                                 ...editedSettings.management.exit_settings,
-                                stop_loss: parseFloat(e.target.value) || -10,
+                                stop_loss_points: parseFloat(e.target.value) || 10,
                               },
                             })}
                           className='w-20 px-2 py-1.5 border rounded bg-background text-sm'
                           step='1'
+                          min='0'
                         />
-                        <span className='text-sm text-muted-foreground'>
-                          pts from entry (negative = against trade)
-                        </span>
+                        <span className='text-sm text-muted-foreground'>pts against trade</span>
                       </>
                     )}
                   </div>

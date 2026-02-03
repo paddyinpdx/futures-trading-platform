@@ -3,10 +3,12 @@ Unit tests for scale-out exit logic.
 
 Tests:
 - Target hitting at correct price levels
-- Runner breakeven trigger
-- Stop loss with and without runner BE
+- Runner breakeven trigger (BE moves stop to entry when triggered)
 - Multiple targets in sequence
 - Edge cases (quantity math)
+
+NOTE: Stop loss is now handled separately at the exit_settings level,
+not through scale_out. Scale_out is purely for profit targets.
 """
 
 from decimal import Decimal
@@ -52,7 +54,7 @@ def monitoring_service(mock_db_pool, base_config):
 
 @pytest.fixture
 def scale_out_settings_basic():
-    """Basic scale-out: 5 @ +10, 5 @ +20, stop at -10."""
+    """Basic scale-out: 5 @ +10, 5 @ +20 (no runner BE)."""
     return ScaleOutSettings(
         enabled=True,
         targets=[
@@ -60,7 +62,6 @@ def scale_out_settings_basic():
             ScaleOutTarget(points=20.0, quantity=5),
         ],
         runner_breakeven_trigger=None,
-        stop_loss_points=10.0,
     )
 
 
@@ -74,7 +75,6 @@ def scale_out_settings_with_runner_be():
             ScaleOutTarget(points=20.0, quantity=5),
         ],
         runner_breakeven_trigger=20.0,
-        stop_loss_points=10.0,
     )
 
 
@@ -224,29 +224,12 @@ class TestScaleOutRunnerBreakeven:
 
 
 # =============================================================================
-# Tests: Stop Loss
+# Tests: Runner Breakeven Exit
 # =============================================================================
 
 
-class TestScaleOutStopLoss:
-    """Test stop loss functionality."""
-
-    def test_stop_loss_triggers(
-        self, monitoring_service, scale_out_settings_basic, long_trade_10_contracts
-    ):
-        """Price at stop loss should trigger full exit."""
-        trade = long_trade_10_contracts
-        current_price = 5990.0  # -10 pts = stop loss
-
-        exits = monitoring_service._check_scale_out_exits(
-            trade=trade,
-            current_price=current_price,
-            scale_out_settings=scale_out_settings_basic,
-        )
-
-        assert len(exits) == 1
-        assert exits[0]["exit_reason"] == "stop_loss"
-        assert exits[0]["quantity"] == 10  # All remaining
+class TestRunnerBreakevenExit:
+    """Test runner breakeven exit functionality."""
 
     def test_runner_be_exit_at_breakeven(self, monitoring_service, scale_out_settings_basic):
         """After runner BE triggered, stop at entry (0 pts) should exit."""
@@ -333,22 +316,6 @@ class TestScaleOutShortTrades:
         assert len(exits) == 1
         assert exits[0]["exit_reason"] == "target_1"
         assert exits[0]["quantity"] == 5
-
-    def test_short_stop_loss(
-        self, monitoring_service, scale_out_settings_basic, short_trade_10_contracts
-    ):
-        """Short trade: price up should trigger stop loss."""
-        trade = short_trade_10_contracts
-        current_price = 6010.0  # Entry 6000 + 10 = -10 pts (loss)
-
-        exits = monitoring_service._check_scale_out_exits(
-            trade=trade,
-            current_price=current_price,
-            scale_out_settings=scale_out_settings_basic,
-        )
-
-        assert len(exits) == 1
-        assert exits[0]["exit_reason"] == "stop_loss"
 
 
 # =============================================================================
@@ -497,41 +464,6 @@ class TestScaleOutEdgeCases:
         assert exits[2]["exit_reason"] == "target_3"
         assert sum(e["quantity"] for e in exits) == 6  # 2+2+2
 
-    def test_stop_loss_after_partial_targets(self, monitoring_service):
-        """Stop loss after some targets hit should close remaining."""
-        settings = ScaleOutSettings(
-            enabled=True,
-            targets=[
-                ScaleOutTarget(points=10.0, quantity=5),
-                ScaleOutTarget(points=20.0, quantity=3),
-            ],
-            stop_loss_points=5.0,
-        )
-        # Trade had first target hit, 5 remaining
-        trade = {
-            "id": uuid4(),
-            "ticker": "MES1",
-            "direction": "long",
-            "entry_price": Decimal("6000.00"),
-            "quantity": 10,
-            "initial_quantity": 10,
-            "remaining_quantity": 5,  # 5 left after target_1
-            "runner_breakeven_triggered": False,
-        }
-        # Price drops to stop loss
-        current_price = 5995.0  # -5 pts
-
-        exits = monitoring_service._check_scale_out_exits(
-            trade=trade,
-            current_price=current_price,
-            scale_out_settings=settings,
-        )
-
-        # Should exit all remaining at stop loss
-        assert len(exits) == 1
-        assert exits[0]["exit_reason"] == "stop_loss"
-        assert exits[0]["quantity"] == 5
-
     def test_runner_be_not_triggered_below_threshold(self, monitoring_service):
         """Runner BE should not trigger if target didn't reach threshold."""
         settings = ScaleOutSettings(
@@ -541,7 +473,6 @@ class TestScaleOutEdgeCases:
                 ScaleOutTarget(points=20.0, quantity=3),
             ],
             runner_breakeven_trigger=25.0,  # Higher than target_2
-            stop_loss_points=10.0,
         )
         trade = {
             "id": uuid4(),

@@ -281,10 +281,22 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
                 exit_settings = None
 
         if exit_settings and isinstance(exit_settings, dict):
-            # Extract stop_loss.static_price
-            stop_loss = exit_settings.get("stop_loss")
-            if stop_loss and isinstance(stop_loss, dict):
-                price_stop_loss = safe_float(stop_loss.get("static_price"))
+            # Extract stop_loss_points (new) or stop_loss.static_price (legacy)
+            stop_loss_pts = safe_float(exit_settings.get("stop_loss_points"))
+            if stop_loss_pts is not None:
+                # Convert points to price for display
+                entry_price = safe_float(trade.get("entry_price"))
+                direction = trade.get("direction", "long")
+                if entry_price:
+                    is_long = direction in ("long", "bullish")
+                    price_stop_loss = (
+                        entry_price - stop_loss_pts if is_long else entry_price + stop_loss_pts
+                    )
+            else:
+                # Legacy format: stop_loss.static_price
+                stop_loss = exit_settings.get("stop_loss")
+                if stop_loss and isinstance(stop_loss, dict):
+                    price_stop_loss = safe_float(stop_loss.get("static_price"))
 
             # Extract breakeven settings
             breakeven = exit_settings.get("breakeven")

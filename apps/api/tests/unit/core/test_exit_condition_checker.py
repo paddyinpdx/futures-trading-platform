@@ -34,9 +34,9 @@ class TestCheckStopLossLong:
 
     def test_long_stop_loss_triggered(self):
         """Long stop loss triggers when price falls below stop level."""
-        # Entry at 6000, stop at -10 pts = 5990, current price at 5985 (below stop)
+        # Entry at 6000, stop at 10 pts against = 5990, current price at 5985 (below stop)
         result = check_stop_loss(
-            stop_loss_points=-10.0,
+            stop_loss_points=10.0,
             current_price=5985.0,
             entry_price=6000.0,
             direction="long",
@@ -46,9 +46,9 @@ class TestCheckStopLossLong:
 
     def test_long_stop_loss_not_triggered(self):
         """Long stop loss should NOT trigger when price is above stop level."""
-        # Entry at 6000, stop at -10 pts = 5990, current price at 5995 (above stop)
+        # Entry at 6000, stop at 10 pts against = 5990, current price at 5995 (above stop)
         result = check_stop_loss(
-            stop_loss_points=-10.0,
+            stop_loss_points=10.0,
             current_price=5995.0,
             entry_price=6000.0,
             direction="long",
@@ -57,9 +57,9 @@ class TestCheckStopLossLong:
 
     def test_long_stop_loss_at_exact_level(self):
         """Long stop loss triggers at exact stop level."""
-        # Entry at 6000, stop at -10 pts = 5990, current price exactly at 5990
+        # Entry at 6000, stop at 10 pts against = 5990, current price exactly at 5990
         result = check_stop_loss(
-            stop_loss_points=-10.0,
+            stop_loss_points=10.0,
             current_price=5990.0,
             entry_price=6000.0,
             direction="long",
@@ -70,7 +70,7 @@ class TestCheckStopLossLong:
     def test_bullish_direction_same_as_long(self):
         """'bullish' direction should work same as 'long'."""
         result = check_stop_loss(
-            stop_loss_points=-10.0,
+            stop_loss_points=10.0,
             current_price=5985.0,
             entry_price=6000.0,
             direction="bullish",
@@ -84,10 +84,10 @@ class TestCheckStopLossShort:
 
     def test_short_stop_loss_triggered(self):
         """Short stop loss triggers when price rises above stop level."""
-        # Entry at 6000, stop at -10 pts means 10 ABOVE entry for short = 6010
+        # Entry at 6000, stop at 10 pts against = 6010 for short
         # Current price at 6015 (above stop)
         result = check_stop_loss(
-            stop_loss_points=-10.0,
+            stop_loss_points=10.0,
             current_price=6015.0,
             entry_price=6000.0,
             direction="short",
@@ -99,7 +99,7 @@ class TestCheckStopLossShort:
         """Short stop loss should NOT trigger when price is below stop level."""
         # Entry at 6000, stop at 6010 (for short), current price at 6005 (below stop)
         result = check_stop_loss(
-            stop_loss_points=-10.0,
+            stop_loss_points=10.0,
             current_price=6005.0,
             entry_price=6000.0,
             direction="short",
@@ -110,7 +110,7 @@ class TestCheckStopLossShort:
         """Short stop loss triggers at exact stop level."""
         # Entry at 6000, stop at 6010 (for short), current price exactly at 6010
         result = check_stop_loss(
-            stop_loss_points=-10.0,
+            stop_loss_points=10.0,
             current_price=6010.0,
             entry_price=6000.0,
             direction="short",
@@ -121,7 +121,7 @@ class TestCheckStopLossShort:
     def test_bearish_direction_same_as_short(self):
         """'bearish' direction should work same as 'short'."""
         result = check_stop_loss(
-            stop_loss_points=-10.0,
+            stop_loss_points=10.0,
             current_price=6015.0,
             entry_price=6000.0,
             direction="bearish",
@@ -142,37 +142,6 @@ class TestCheckStopLossNone:
             direction="long",
         )
         assert result.triggered is False
-
-
-class TestCheckStopLossPositive:
-    """Test stop loss with positive points (profit protection/breakeven)."""
-
-    def test_long_positive_stop_triggers_above_entry(self):
-        """Long trade with positive stop (+5) triggers when price falls to entry+5."""
-        # This is for profit protection - stop 5 pts above entry
-        # Entry at 6000, stop at +5 pts = 6005
-        # Price at 6003 - below the 6005 stop, should trigger
-        result = check_stop_loss(
-            stop_loss_points=5.0,
-            current_price=6003.0,
-            entry_price=6000.0,
-            direction="long",
-        )
-        assert result.triggered is True
-        assert result.exit_price == 6005.0
-
-    def test_short_positive_stop_triggers_below_entry(self):
-        """Short trade with positive stop (+5) triggers when price rises to entry-5."""
-        # Entry at 6000, stop at +5 pts = 5995 for short (5 pts in profit direction)
-        # Price at 5997 - above the 5995 stop, should trigger
-        result = check_stop_loss(
-            stop_loss_points=5.0,
-            current_price=5997.0,
-            entry_price=6000.0,
-            direction="short",
-        )
-        assert result.triggered is True
-        assert result.exit_price == 5995.0
 
 
 # =============================================================================

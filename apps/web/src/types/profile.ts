@@ -5,11 +5,9 @@ export interface PositionSettings {
   quantity: number // Number of contracts/shares
 }
 
-// Note: ExitCondition has been removed. stop_loss is now a simple number (points from entry).
-// Sign convention:
-// - Negative = against the trade direction (normal stop loss), e.g., -10
-// - Positive = in favor of the trade (profit protection), e.g., +5
-// Direction handling is automatic (code flips for shorts).
+// stop_loss_points: Always positive, always means "points against the trade".
+// e.g., stop_loss_points: 10 = exit if price moves 10 points against position.
+// Direction handling is automatic (code calculates correct stop price for longs/shorts).
 
 // Breakeven settings - move stop to entry when trigger condition met
 export interface BreakevenSettings {
@@ -38,8 +36,8 @@ export interface EMAExitSettings {
 
 // Consolidated exit settings - 1:1 with UI controls
 export interface ExitSettings {
-  // Stop loss in points from entry (negative = against trade, positive = profit protection)
-  stop_loss?: number
+  // Stop loss in points against the trade (always positive)
+  stop_loss_points?: number
   // Percentage-based exits
   breakeven?: BreakevenSettings
   trailing?: TrailingSettings

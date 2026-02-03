@@ -23,10 +23,11 @@ export interface PendingOrder {
   exit_reason?: 'cancelled' | 'eod_pending' | 'invalidated' | null
   /** Exit settings including scale-out targets */
   exit_settings?: {
+    stop_loss_points?: number
     scale_out?: {
       enabled: boolean
       targets: Array<{ points: number; quantity: number }>
-      stop_loss_points?: number
+      runner_breakeven_trigger?: number | null
     }
   } | null
 }

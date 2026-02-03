@@ -927,10 +927,10 @@ class TradeService:
         scale_out_settings: ScaleOutSettings,
     ) -> list[ScaleOutExitAction]:
         """
-        Check if any scale-out targets or stops are hit.
+        Check if any scale-out profit targets are hit.
 
-        Reads exit rules from profile's scale_out settings, not hardcoded.
-        Works for ANY trade regardless of alert source.
+        Scale-out is purely for taking profits at multiple levels.
+        Stop loss is handled separately via exit_settings.stop_loss_points.
 
         Args:
             trade: Trade dict with entry_price, direction, remaining_quantity, etc.
@@ -962,7 +962,7 @@ class TradeService:
         # Track how many contracts have been closed already
         closed_so_far = initial - remaining
 
-        # Check each target in sequence
+        # Check each profit target in sequence
         for i, target in enumerate(scale_out_settings.targets):
             # Calculate cumulative quantity that should be closed by this target
             target_qty_cumulative = sum(t.quantity for t in scale_out_settings.targets[: i + 1])
@@ -992,19 +992,19 @@ class TradeService:
                 # Update closed_so_far for next iteration
                 closed_so_far += qty_to_close
 
-        # Check stop loss (or BE if triggered)
-        stop_level = 0 if runner_be else -scale_out_settings.stop_loss_points
-        remaining_after_exits = remaining - sum(e.quantity for e in exits)
-
-        if pnl_points <= stop_level and remaining_after_exits > 0:
-            exits.append(
-                ScaleOutExitAction(
-                    quantity=remaining_after_exits,
-                    exit_price=current_price,
-                    exit_reason="runner_be_exit" if runner_be else "stop_loss",
-                    trigger_runner_be=False,
+        # Check runner BE exit (if runner BE was triggered and price returns to entry)
+        # This is different from stop loss - it's protecting runners at breakeven
+        if runner_be:
+            remaining_after_exits = remaining - sum(e.quantity for e in exits)
+            if pnl_points <= 0 and remaining_after_exits > 0:
+                exits.append(
+                    ScaleOutExitAction(
+                        quantity=remaining_after_exits,
+                        exit_price=current_price,
+                        exit_reason="runner_be_exit",
+                        trigger_runner_be=False,
+                    )
                 )
-            )
 
         return exits
 
@@ -1773,14 +1773,17 @@ class TradeService:
         # For LVLREV alerts, inject scale-out exit strategy from level_reversal_strategy
         alert_source = alert.get("source", "")
         if alert_source == "LVLREV":
-            lvlrev_scale_out = await self._build_lvlrev_scale_out_settings(trade_quantity)
-            if lvlrev_scale_out:
+            lvlrev_exit_settings = await self._build_lvlrev_scale_out_settings(trade_quantity)
+            if lvlrev_exit_settings:
                 if exit_settings_resolved is None:
                     exit_settings_resolved = {}
-                exit_settings_resolved["scale_out"] = lvlrev_scale_out
+                exit_settings_resolved["scale_out"] = lvlrev_exit_settings["scale_out"]
+                exit_settings_resolved["stop_loss_points"] = lvlrev_exit_settings[
+                    "stop_loss_points"
+                ]
                 log_info(
                     f"LVLREV trade: applied scale-out settings "
-                    f"(qty={trade_quantity}, targets={len(lvlrev_scale_out.get('targets', []))})"
+                    f"(qty={trade_quantity}, targets={len(lvlrev_exit_settings['scale_out'].get('targets', []))})"
                 )
 
         exit_settings_json = json.dumps(exit_settings_resolved) if exit_settings_resolved else None
@@ -1848,8 +1851,13 @@ class TradeService:
         stop_price = None
         target_price = None
         if exit_settings_resolved:
-            if exit_settings_resolved.get("stop_loss"):
-                stop_price = exit_settings_resolved["stop_loss"].get("static_price")
+            # stop_loss_points is points against trade - compute actual price for logging
+            stop_loss_pts = exit_settings_resolved.get("stop_loss_points")
+            if stop_loss_pts is not None:
+                if direction in ("bullish", "long"):
+                    stop_price = entry_price - stop_loss_pts
+                else:
+                    stop_price = entry_price + stop_loss_pts
             if exit_settings_resolved.get("take_profit"):
                 target_price = exit_settings_resolved["take_profit"].get("static_price")
 
@@ -1975,9 +1983,11 @@ class TradeService:
             return None
 
         return {
-            "enabled": True,
-            "targets": targets,
-            "runner_breakeven_trigger": exit_strategy.runner_breakeven_trigger,
+            "scale_out": {
+                "enabled": True,
+                "targets": targets,
+                "runner_breakeven_trigger": exit_strategy.runner_breakeven_trigger,
+            },
             "stop_loss_points": exit_strategy.stop_loss_points,
         }
 
@@ -2014,9 +2024,9 @@ class TradeService:
 
         resolved: dict[str, Any] = {}
 
-        # stop_loss is now a simple float - just copy it
-        if exit_settings.stop_loss is not None:
-            resolved["stop_loss"] = exit_settings.stop_loss
+        # stop_loss_points is a simple float (points against trade) - just copy it
+        if exit_settings.stop_loss_points is not None:
+            resolved["stop_loss_points"] = exit_settings.stop_loss_points
 
         # Copy breakeven, trailing, ema_exit as-is (no resolution needed)
         if exit_settings.breakeven:
@@ -2059,9 +2069,9 @@ class TradeService:
         # Handle both typed ExitSettings and legacy dicts
         if isinstance(exit_settings, ExitSettings):
             # Typed model - use attribute access
-            # stop_loss is now a simple float
-            if exit_settings.stop_loss is not None:
-                resolved["stop_loss"] = exit_settings.stop_loss
+            # stop_loss_points is a simple float (points against trade)
+            if exit_settings.stop_loss_points is not None:
+                resolved["stop_loss_points"] = exit_settings.stop_loss_points
             if exit_settings.breakeven:
                 resolved["breakeven"] = exit_settings.breakeven.model_dump()
             if exit_settings.trailing:
@@ -2072,17 +2082,20 @@ class TradeService:
                 resolved["scale_out"] = exit_settings.scale_out.model_dump()
         else:
             # Legacy dict - use .get() for backward compatibility
-            # stop_loss could be a float or legacy dict format
-            stop_loss_value = exit_settings.get("stop_loss")
+            # Check for both new (stop_loss_points) and old (stop_loss) field names
+            stop_loss_value = exit_settings.get("stop_loss_points") or exit_settings.get(
+                "stop_loss"
+            )
             if stop_loss_value is not None:
                 # Handle both float and legacy dict format
                 if isinstance(stop_loss_value, (int, float)):
-                    resolved["stop_loss"] = float(stop_loss_value)
+                    resolved["stop_loss_points"] = float(stop_loss_value)
                 elif isinstance(stop_loss_value, dict):
-                    # Legacy dict format - extract points_from_entry
+                    # Legacy dict format - extract points_from_entry and convert to positive
                     points = stop_loss_value.get("points_from_entry")
                     if points is not None:
-                        resolved["stop_loss"] = float(points)
+                        # Convert to positive (new convention: always positive)
+                        resolved["stop_loss_points"] = abs(float(points))
             if exit_settings.get("breakeven"):
                 resolved["breakeven"] = exit_settings["breakeven"]
             if exit_settings.get("trailing"):

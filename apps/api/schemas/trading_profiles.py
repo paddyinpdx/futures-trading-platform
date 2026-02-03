@@ -353,14 +353,14 @@ class ScaleOutTarget(BaseModel):
 
 class ScaleOutSettings(BaseModel):
     """
-    Scale-out exit configuration.
+    Scale-out exit configuration - purely for taking profits at multiple levels.
 
     Enables partial exits at multiple profit targets with optional runner breakeven.
+    Stop loss is configured separately via exit_settings.stop_loss_points.
 
     Example:
         targets: [{points: 10, quantity: 5}, {points: 20, quantity: 5}]
-        runner_breakeven_trigger: 20  # After +20, remaining contracts can't be losers
-        stop_loss_points: 10
+        runner_breakeven_trigger: 20  # After +20, remaining contracts move to BE
     """
 
     enabled: bool = Field(default=False, description="Whether scale-out is enabled")
@@ -372,9 +372,6 @@ class ScaleOutSettings(BaseModel):
         default=None,
         ge=1,
         description="Move remaining contracts to BE after this many points profit. None = no runner BE.",
-    )
-    stop_loss_points: float = Field(
-        default=10.0, ge=1, description="Stop loss in points from entry (for remaining quantity)"
     )
 
 
@@ -438,8 +435,8 @@ class ExitSettings(BaseModel):
     Exit configuration for a trade or profile.
 
     All exit conditions in one place with 1:1 mapping to UI controls and monitoring functions:
-    - stop_loss: float → check_stop_loss() - points from entry
-    - scale_out: ScaleOutSettings → check_scale_out_exits() - REQUIRED for profit targets
+    - stop_loss_points: float → check_stop_loss() - points against trade
+    - scale_out: ScaleOutSettings → check_scale_out_exits() - profit targets only
     - breakeven: BreakevenSettings → check_breakeven()
     - trailing: TrailingSettings → check_trailing_stop()
     - ema_exit: EMAExitSettings → check_ema_exit()
@@ -447,20 +444,17 @@ class ExitSettings(BaseModel):
     Note: take_profit as a separate ExitCondition has been removed. All profit targets
     use scale_out.targets. A "single target" is just [{points: X, quantity: ALL}].
 
-    Stop loss sign convention:
-    - Negative = against the trade direction (normal stop loss)
-      e.g., -10 = stop 10 points against the trade
-    - Positive = in favor of the trade (profit protection/breakeven)
-      e.g., +5 = stop 5 points in trade's favor
-
-    Direction handling is automatic: code flips for shorts.
+    Stop loss convention: Always positive, always means "points against the trade".
+    e.g., stop_loss_points: 10 = exit if trade goes 10 points against you.
+    Direction handling is automatic (code flips for shorts).
     """
 
-    # Stop loss in points from entry (negative = loss side, positive = profit protection)
-    stop_loss: Optional[float] = Field(
+    # Stop loss in points against the trade (always positive)
+    stop_loss_points: Optional[float] = Field(
         None,
-        description="Stop loss in points from entry. Negative = against trade (e.g., -10), "
-        "positive = in trade's favor (e.g., +5 for profit protection). "
+        ge=0,
+        description="Stop loss in points against the trade. Always positive. "
+        "e.g., 10 = exit if price moves 10 points against your position. "
         "Direction handling is automatic.",
     )
 

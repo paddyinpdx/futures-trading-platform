@@ -5,7 +5,7 @@ These functions convert profile exit settings to resolved static prices:
 - _resolve_exit_settings: Fetches profile by name and resolves exit conditions
 - _resolve_exit_settings_from_config: Takes exit settings dict and resolves conditions
 
-With the simplified schema, stop_loss is now a simple float (points from entry).
+The stop_loss_points field is always positive (points against the trade).
 """
 
 from unittest.mock import AsyncMock, MagicMock
@@ -54,33 +54,33 @@ class TestResolveExitSettingsFromConfig:
     def test_typed_exit_settings_stop_loss_bullish(self, resolver):
         """Test typed ExitSettings with stop loss for bullish trade."""
         exit_settings = ExitSettings(
-            stop_loss=-10.0,  # 10 points against the trade
+            stop_loss_points=10.0,  # 10 points against the trade
         )
 
         result = resolver(exit_settings, entry_price=100.0, direction="bullish")
 
         assert result is not None
-        assert "stop_loss" in result
-        # For bullish, -10 means stop 10 points below entry
-        assert result["stop_loss"] == -10.0
+        assert "stop_loss_points" in result
+        # stop_loss_points is always positive (points against trade)
+        assert result["stop_loss_points"] == 10.0
 
     def test_typed_exit_settings_stop_loss_bearish(self, resolver):
         """Test typed ExitSettings with stop loss for bearish trade."""
         exit_settings = ExitSettings(
-            stop_loss=-10.0,  # 10 points against the trade
+            stop_loss_points=10.0,  # 10 points against the trade
         )
 
         result = resolver(exit_settings, entry_price=100.0, direction="bearish")
 
         assert result is not None
-        assert "stop_loss" in result
-        # stop_loss is passed through as-is, direction handling is in check_stop_loss()
-        assert result["stop_loss"] == -10.0
+        assert "stop_loss_points" in result
+        # stop_loss_points is passed through as-is, direction handling is in check_stop_loss()
+        assert result["stop_loss_points"] == 10.0
 
     def test_typed_exit_settings_with_breakeven(self, resolver):
         """Test typed ExitSettings with breakeven settings (passed through)."""
         exit_settings = ExitSettings(
-            stop_loss=-10.0,
+            stop_loss_points=10.0,
             breakeven=BreakevenSettings(
                 enabled=True,
                 trigger_type="points",
@@ -98,7 +98,7 @@ class TestResolveExitSettingsFromConfig:
     def test_typed_exit_settings_with_trailing(self, resolver):
         """Test typed ExitSettings with trailing stop (passed through)."""
         exit_settings = ExitSettings(
-            stop_loss=-10.0,
+            stop_loss_points=10.0,
             trailing=TrailingSettings(
                 enabled=True,
                 trigger_pct=30.0,
@@ -116,7 +116,7 @@ class TestResolveExitSettingsFromConfig:
     def test_typed_exit_settings_with_ema_exit(self, resolver):
         """Test typed ExitSettings with EMA exit (passed through)."""
         exit_settings = ExitSettings(
-            stop_loss=-10.0,
+            stop_loss_points=10.0,
             ema_exit=EMAExitSettings(
                 enabled=True,
                 timeframe="5m",
@@ -136,7 +136,7 @@ class TestResolveExitSettingsFromConfig:
     def test_typed_exit_settings_with_scale_out(self, resolver):
         """Test typed ExitSettings with scale_out (passed through, no resolution needed)."""
         exit_settings = ExitSettings(
-            stop_loss=-10.0,
+            stop_loss_points=10.0,
             scale_out=ScaleOutSettings(
                 enabled=True,
                 targets=[
@@ -144,12 +144,13 @@ class TestResolveExitSettingsFromConfig:
                     ScaleOutTarget(points=20.0, quantity=5),
                 ],
                 runner_breakeven_trigger=20.0,
-                stop_loss_points=10.0,
             ),
         )
 
         result = resolver(exit_settings, entry_price=100.0, direction="bullish")
 
+        assert "stop_loss_points" in result
+        assert result["stop_loss_points"] == 10.0
         assert "scale_out" in result
         assert result["scale_out"]["enabled"] is True
         assert len(result["scale_out"]["targets"]) == 2
@@ -157,12 +158,11 @@ class TestResolveExitSettingsFromConfig:
         assert result["scale_out"]["targets"][0]["quantity"] == 5
         assert result["scale_out"]["targets"][1]["points"] == 20.0
         assert result["scale_out"]["runner_breakeven_trigger"] == 20.0
-        assert result["scale_out"]["stop_loss_points"] == 10.0
 
     def test_typed_exit_settings_all_options(self, resolver):
         """Test typed ExitSettings with all options set."""
         exit_settings = ExitSettings(
-            stop_loss=-10.0,
+            stop_loss_points=10.0,
             breakeven=BreakevenSettings(
                 enabled=True,
                 trigger_type="points",
@@ -186,13 +186,12 @@ class TestResolveExitSettingsFromConfig:
                     ScaleOutTarget(points=5.0, quantity=5),
                     ScaleOutTarget(points=20.0, quantity=5),
                 ],
-                stop_loss_points=10.0,
             ),
         )
 
         result = resolver(exit_settings, entry_price=100.0, direction="bullish")
 
-        assert "stop_loss" in result
+        assert "stop_loss_points" in result
         assert "breakeven" in result
         assert "trailing" in result
         assert "ema_exit" in result
@@ -203,15 +202,15 @@ class TestResolveExitSettingsFromConfig:
     # =========================================================================
 
     def test_legacy_dict_stop_loss_float(self, resolver):
-        """Test legacy dict format with float stop loss."""
+        """Test legacy dict format with float stop loss (new field name)."""
         exit_settings = {
-            "stop_loss": -10.0,
+            "stop_loss_points": 10.0,
         }
 
         result = resolver(exit_settings, entry_price=100.0, direction="bullish")
 
         assert result is not None
-        assert result["stop_loss"] == -10.0
+        assert result["stop_loss_points"] == 10.0
 
     def test_legacy_dict_stop_loss_object_with_points_from_entry(self, resolver):
         """Test legacy dict format with old ExitCondition-style object (backward compat)."""
@@ -221,14 +220,14 @@ class TestResolveExitSettingsFromConfig:
 
         result = resolver(exit_settings, entry_price=100.0, direction="bullish")
 
-        # Should extract points_from_entry value
+        # Should extract points_from_entry value and convert to positive
         assert result is not None
-        assert result["stop_loss"] == -10.0
+        assert result["stop_loss_points"] == 10.0  # Converted to positive
 
     def test_legacy_dict_with_breakeven(self, resolver):
         """Test legacy dict with breakeven (passed through as-is)."""
         exit_settings = {
-            "stop_loss": -10.0,
+            "stop_loss_points": 10.0,
             "breakeven": {
                 "enabled": True,
                 "trigger_type": "points",
@@ -244,7 +243,7 @@ class TestResolveExitSettingsFromConfig:
     def test_legacy_dict_with_trailing(self, resolver):
         """Test legacy dict with trailing stop (passed through as-is)."""
         exit_settings = {
-            "stop_loss": -10.0,
+            "stop_loss_points": 10.0,
             "trailing": {
                 "enabled": True,
                 "trigger_pct": 30.0,
@@ -259,7 +258,7 @@ class TestResolveExitSettingsFromConfig:
     def test_legacy_dict_with_ema_exit(self, resolver):
         """Test legacy dict with EMA exit (passed through as-is)."""
         exit_settings = {
-            "stop_loss": -10.0,
+            "stop_loss_points": 10.0,
             "ema_exit": {
                 "enabled": True,
                 "timeframe": "5m",
@@ -274,7 +273,7 @@ class TestResolveExitSettingsFromConfig:
     def test_legacy_dict_with_scale_out(self, resolver):
         """Test legacy dict with scale_out (passed through as-is)."""
         exit_settings = {
-            "stop_loss": -10.0,
+            "stop_loss_points": 10.0,
             "scale_out": {
                 "enabled": True,
                 "targets": [
@@ -282,12 +281,13 @@ class TestResolveExitSettingsFromConfig:
                     {"points": 20.0, "quantity": 5},
                 ],
                 "runner_breakeven_trigger": 20.0,
-                "stop_loss_points": 10.0,
             },
         }
 
         result = resolver(exit_settings, entry_price=100.0, direction="bullish")
 
+        assert "stop_loss_points" in result
+        assert result["stop_loss_points"] == 10.0
         assert "scale_out" in result
         assert result["scale_out"]["enabled"] is True
         assert len(result["scale_out"]["targets"]) == 2
@@ -332,7 +332,7 @@ class TestResolveExitSettings:
         """Test resolving exit settings from a named profile."""
         from services.trading.trade_service import TradeService
 
-        # Mock profile data with simple float stop_loss
+        # Mock profile data with stop_loss_points
         profile_data = {
             "name": "test-profile",
             "settings": {
@@ -341,7 +341,7 @@ class TestResolveExitSettings:
                 "management": {
                     "max_open_trades": 3,
                     "exit_settings": {
-                        "stop_loss": -10.0,
+                        "stop_loss_points": 10.0,
                     },
                 },
             },
@@ -359,7 +359,7 @@ class TestResolveExitSettings:
         )
 
         assert result is not None
-        assert result["stop_loss"] == -10.0
+        assert result["stop_loss_points"] == 10.0
         mock_repos.trading_profiles.get_by_name.assert_called_once_with("test-profile")
 
     @pytest.mark.asyncio
@@ -375,7 +375,7 @@ class TestResolveExitSettings:
                 "management": {
                     "max_open_trades": 3,
                     "exit_settings": {
-                        "stop_loss": -15.0,
+                        "stop_loss_points": 15.0,
                     },
                 },
             },
@@ -391,7 +391,7 @@ class TestResolveExitSettings:
             profile_name=None,
         )
 
-        assert result["stop_loss"] == -15.0
+        assert result["stop_loss_points"] == 15.0
         mock_repos.trading_profiles.get_system_default.assert_called_once()
 
     @pytest.mark.asyncio
@@ -441,7 +441,7 @@ class TestResolveExitSettings:
                 "management": {
                     "max_open_trades": 3,
                     "exit_settings": {
-                        "stop_loss": -10.0,
+                        "stop_loss_points": 10.0,
                     },
                 },
             },
@@ -457,8 +457,8 @@ class TestResolveExitSettings:
             profile_name="test-profile",
         )
 
-        # stop_loss is passed through; direction handling is in check_stop_loss()
-        assert result["stop_loss"] == -10.0
+        # stop_loss_points is passed through; direction handling is in check_stop_loss()
+        assert result["stop_loss_points"] == 10.0
 
     @pytest.mark.asyncio
     async def test_profile_with_all_exit_types(self, mock_trade_service, mock_repos):
@@ -473,7 +473,7 @@ class TestResolveExitSettings:
                 "management": {
                     "max_open_trades": 3,
                     "exit_settings": {
-                        "stop_loss": -10.0,
+                        "stop_loss_points": 10.0,
                         "breakeven": {
                             "enabled": True,
                             "trigger_type": "points",
@@ -498,7 +498,6 @@ class TestResolveExitSettings:
                                 {"points": 20.0, "quantity": 5},
                             ],
                             "runner_breakeven_trigger": 20.0,
-                            "stop_loss_points": 10.0,
                         },
                     },
                 },
@@ -515,7 +514,7 @@ class TestResolveExitSettings:
             profile_name="full-profile",
         )
 
-        assert "stop_loss" in result
+        assert "stop_loss_points" in result
         assert "breakeven" in result
         assert "trailing" in result
         assert "ema_exit" in result

@@ -326,7 +326,7 @@ class TestBacktestProfileTickerResolution:
                     "qualification": {"min_qualified_trade_alert_score": 65},
                     "management": {
                         "max_open_trades": 3,
-                        "exit_settings": {"stop_loss": -10.0},
+                        "exit_settings": {"stop_loss_points": 10.0},
                     },
                 },
             },
@@ -402,7 +402,7 @@ class TestBacktestFuturesInstrumentType:
                         "qualification": {"min_qualified_trade_alert_score": 50},
                         "management": {
                             "max_open_trades": 3,
-                            "exit_settings": {"stop_loss": -10.0},
+                            "exit_settings": {"stop_loss_points": 10.0},
                         },
                     },
                 },
@@ -503,7 +503,7 @@ class TestBacktestFuturesInstrumentType:
                         "qualification": {"min_qualified_trade_alert_score": 50},
                         "management": {
                             "max_open_trades": 3,
-                            "exit_settings": {"stop_loss": -10.0},
+                            "exit_settings": {"stop_loss_points": 10.0},
                         },
                     },
                 },
@@ -575,7 +575,7 @@ class TestBacktestFuturesInstrumentType:
                         "qualification": {"min_qualified_trade_alert_score": 50},
                         "management": {
                             "max_open_trades": 3,
-                            "exit_settings": {"stop_loss": -10.0},
+                            "exit_settings": {"stop_loss_points": 10.0},
                         },
                     },
                 },
@@ -680,7 +680,7 @@ class TestBacktestFuturesInstrumentType:
                         },
                         "management": {
                             "max_open_trades": 3,
-                            "exit_settings": {"stop_loss": -10.0},
+                            "exit_settings": {"stop_loss_points": 10.0},
                         },
                     },
                 },
@@ -799,7 +799,7 @@ class TestBacktestBearishDirection:
                         "qualification": {"min_qualified_trade_alert_score": 50},
                         "management": {
                             "max_open_trades": 3,
-                            "exit_settings": {"stop_loss": -10.0},
+                            "exit_settings": {"stop_loss_points": 10.0},
                         },
                     },
                 },
@@ -877,7 +877,7 @@ class TestBacktestBearishDirection:
                         "qualification": {"min_qualified_trade_alert_score": 50},
                         "management": {
                             "max_open_trades": 3,
-                            "exit_settings": {"stop_loss": -10.0},
+                            "exit_settings": {"stop_loss_points": 10.0},
                         },
                     },
                 },
@@ -969,7 +969,7 @@ class TestBacktestBearishDirection:
                         "qualification": {"min_qualified_trade_alert_score": 50},
                         "management": {
                             "max_open_trades": 5,  # Allow multiple trades
-                            "exit_settings": {"stop_loss": -10.0},
+                            "exit_settings": {"stop_loss_points": 10.0},
                         },
                     },
                 },
@@ -1229,7 +1229,7 @@ class TestBacktestRunIsolation:
                         "qualification": {"min_qualified_trade_alert_score": 50},
                         "management": {
                             "max_open_trades": 3,
-                            "exit_settings": {"stop_loss": -10.0},
+                            "exit_settings": {"stop_loss_points": 10.0},
                         },
                     },
                 },
@@ -1328,7 +1328,7 @@ class TestBacktestRunIsolation:
                         "qualification": {"min_qualified_trade_alert_score": 50},
                         "management": {
                             "max_open_trades": 3,
-                            "exit_settings": {"stop_loss": -10.0},
+                            "exit_settings": {"stop_loss_points": 10.0},
                         },
                     },
                 },

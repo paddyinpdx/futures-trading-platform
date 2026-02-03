@@ -120,7 +120,7 @@ class TestEmaExitWithEma:
             "peak_pnl_pct": Decimal("0"),
             "max_drawdown_pct": Decimal("0"),
             "exit_settings": {
-                "stop_loss": -15.0,  # 15 points against the trade
+                "stop_loss_points": 15.0,  # 15 points against the trade
                 "ema_exit": {
                     "enabled": True,
                     "timeframe": "5m",
@@ -235,7 +235,7 @@ class TestEmaExitNeedsReclaim:
             "peak_pnl_pct": Decimal("0"),
             "max_drawdown_pct": Decimal("0"),
             "exit_settings": {
-                "stop_loss": -15.0,  # 15 points against the trade
+                "stop_loss_points": 15.0,  # 15 points against the trade
                 "ema_exit": {
                     "enabled": True,
                     "timeframe": "5m",
@@ -356,7 +356,7 @@ class TestEmaExitPriorityOverBreakeven:
             "peak_pnl_pct": Decimal("0.17"),
             "max_drawdown_pct": Decimal("0"),
             "exit_settings": {
-                "stop_loss": -10.0,  # 10 points against the trade
+                "stop_loss_points": 10.0,  # 10 points against the trade
                 "breakeven": {
                     "enabled": True,
                     "trigger_type": "points",
@@ -459,7 +459,7 @@ class TestShortEmaExitWithEma:
             "peak_pnl_pct": Decimal("0"),
             "max_drawdown_pct": Decimal("0"),
             "exit_settings": {
-                "stop_loss": -15.0,  # 15 points against the trade
+                "stop_loss_points": 15.0,  # 15 points against the trade
                 "ema_exit": {
                     "enabled": True,
                     "timeframe": "5m",
@@ -574,7 +574,7 @@ class TestShortEmaExitNeedsReclaim:
             "peak_pnl_pct": Decimal("0"),
             "max_drawdown_pct": Decimal("0"),
             "exit_settings": {
-                "stop_loss": -15.0,  # 15 points against the trade
+                "stop_loss_points": 15.0,  # 15 points against the trade
                 "ema_exit": {
                     "enabled": True,
                     "timeframe": "5m",

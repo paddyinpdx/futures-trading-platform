@@ -157,9 +157,13 @@ export function PendingOrderCard({ order, onCancel, onEdit }: PendingOrderCardPr
               isCancelled ? 'text-muted-foreground' : 'text-red-500',
             )}
           >
-            {scaleOut?.stop_loss_points
+            {order.exit_settings?.stop_loss_points
               ? formatPrice(
-                computeStopPrice(order.limit_price, scaleOut.stop_loss_points, direction),
+                computeStopPrice(
+                  order.limit_price,
+                  order.exit_settings.stop_loss_points,
+                  direction,
+                ),
               )
               : order.price_stop_loss
               ? formatPrice(order.price_stop_loss)

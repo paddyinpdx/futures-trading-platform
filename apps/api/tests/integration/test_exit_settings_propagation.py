@@ -2,7 +2,7 @@
 Integration tests for exit_settings propagation.
 
 Tests the complete flow from profile configuration to trade exit_settings:
-- Profile with simplified stop_loss (float) → trade creation → verify exit_settings in DB
+- Profile with stop_loss_points (float, always positive) → trade creation → verify exit_settings in DB
 - Profile with all exit types → verify all propagate correctly
 - Legacy format compatibility
 
@@ -27,10 +27,9 @@ from services.trading.trade_service import TradeService
 
 class TestStopLossSimplification:
     """
-    Test that simplified stop_loss (float) works correctly end-to-end.
+    Test that stop_loss_points (float) works correctly end-to-end.
 
-    The stop_loss field was simplified from a complex ExitCondition object (14 fields)
-    to a simple float representing points from entry.
+    The stop_loss_points field represents points against the trade (always positive).
 
     Sign convention:
     - Negative = against the trade (normal stop loss), e.g., -10
@@ -40,12 +39,12 @@ class TestStopLossSimplification:
     @pytest.mark.asyncio
     async def test_profile_with_float_stop_loss_creates_valid_trade(self, db_pool, system_config):
         """
-        Profile with simplified stop_loss (float) should create trade with correct exit_settings.
+        Profile with stop_loss_points (float) should create trade with correct exit_settings.
 
         Flow:
-        1. Create profile with stop_loss: -10.0
+        1. Create profile with stop_loss_points: 10.0
         2. Create trade using that profile
-        3. Verify trade's exit_settings.stop_loss == -10.0 in database
+        3. Verify trade's exit_settings.stop_loss_points == 10.0 in database
         """
         profile_name = f"test_simple_stop_{uuid4().hex[:8]}"
         trade_id = uuid4()
@@ -53,7 +52,7 @@ class TestStopLossSimplification:
         qualification_id = uuid4()
 
         try:
-            # 1. Create profile with simplified stop_loss
+            # 1. Create profile with stop_loss_points
             await db_pool.execute(
                 """
                 INSERT INTO trading_profiles (name, settings, is_active, is_system)
@@ -67,7 +66,7 @@ class TestStopLossSimplification:
                         "management": {
                             "max_open_trades": 3,
                             "exit_settings": {
-                                "stop_loss": -10.0,  # Simple float - 10 pts against trade
+                                "stop_loss_points": 10.0,  # 10 pts against trade
                             },
                         },
                     }
@@ -107,16 +106,16 @@ class TestStopLossSimplification:
             service.trade_repo = repos.trades
 
             resolved = service._resolve_exit_settings_from_config(
-                exit_settings={"stop_loss": -10.0},
+                exit_settings={"stop_loss_points": 10.0},
                 entry_price=6050.0,
                 direction="bullish",
             )
 
             # 4. Verify resolved settings
             assert resolved is not None, "Should resolve exit settings"
-            assert "stop_loss" in resolved, "Should have stop_loss"
-            assert resolved["stop_loss"] == -10.0, (
-                f"stop_loss should be -10.0, got {resolved['stop_loss']}"
+            assert "stop_loss_points" in resolved, "Should have stop_loss_points"
+            assert resolved["stop_loss_points"] == 10.0, (
+                f"stop_loss_points should be 10.0, got {resolved['stop_loss_points']}"
             )
 
             # 5. Create trade with resolved exit_settings
@@ -152,8 +151,8 @@ class TestStopLossSimplification:
             if isinstance(exit_settings, str):
                 exit_settings = json.loads(exit_settings)
 
-            assert exit_settings["stop_loss"] == -10.0, (
-                f"DB exit_settings.stop_loss should be -10.0, got {exit_settings['stop_loss']}"
+            assert exit_settings["stop_loss_points"] == 10.0, (
+                f"DB exit_settings.stop_loss_points should be 10.0, got {exit_settings['stop_loss_points']}"
             )
 
         finally:
@@ -170,7 +169,7 @@ class TestStopLossSimplification:
         """
         Stop loss direction handling for LONG trades.
 
-        stop_loss: -10.0 for a LONG trade means:
+        stop_loss_points: 10.0 for a LONG trade means:
         - Stop is 10 points BELOW entry
         - If entry is 6050, stop triggers at 6040
         """
@@ -179,20 +178,20 @@ class TestStopLossSimplification:
         service.repos = repos
 
         resolved = service._resolve_exit_settings_from_config(
-            exit_settings={"stop_loss": -10.0},
+            exit_settings={"stop_loss_points": 10.0},
             entry_price=6050.0,
             direction="long",  # or "bullish"
         )
 
-        # stop_loss is passed through; direction handling is in check_stop_loss()
-        assert resolved["stop_loss"] == -10.0
+        # stop_loss_points is passed through; direction handling is in check_stop_loss()
+        assert resolved["stop_loss_points"] == 10.0
 
     @pytest.mark.asyncio
     async def test_stop_loss_direction_handling_short(self, db_pool, system_config):
         """
         Stop loss direction handling for SHORT trades.
 
-        stop_loss: -10.0 for a SHORT trade means:
+        stop_loss_points: 10.0 for a SHORT trade means:
         - Stop is 10 points ABOVE entry
         - If entry is 6050, stop triggers at 6060
         """
@@ -201,13 +200,13 @@ class TestStopLossSimplification:
         service.repos = repos
 
         resolved = service._resolve_exit_settings_from_config(
-            exit_settings={"stop_loss": -10.0},
+            exit_settings={"stop_loss_points": 10.0},
             entry_price=6050.0,
             direction="short",  # or "bearish"
         )
 
-        # stop_loss is passed through; direction handling is in check_stop_loss()
-        assert resolved["stop_loss"] == -10.0
+        # stop_loss_points is passed through; direction handling is in check_stop_loss()
+        assert resolved["stop_loss_points"] == 10.0
 
 
 class TestLegacyFormatCompatibility:
@@ -217,13 +216,13 @@ class TestLegacyFormatCompatibility:
     Existing profiles in the database may have stop_loss as an object:
     {"points_from_entry": -10, "watch_ticker": "MES1", ...}
 
-    The service should extract the points_from_entry value.
+    The service should extract the points_from_entry value and convert to positive.
     """
 
     @pytest.mark.asyncio
     async def test_legacy_object_format_extracts_points_from_entry(self, db_pool, system_config):
         """
-        Legacy format with points_from_entry should be extracted to simple float.
+        Legacy format with points_from_entry should be extracted to simple positive float.
         """
         repos = Repositories(db_pool)
         service = TradeService(db_pool, system_config)
@@ -245,9 +244,9 @@ class TestLegacyFormatCompatibility:
             direction="bullish",
         )
 
-        # Should extract the float value
-        assert resolved["stop_loss"] == -15.0, (
-            f"Should extract points_from_entry value, got {resolved['stop_loss']}"
+        # Should extract the float value and convert to positive
+        assert resolved["stop_loss_points"] == 15.0, (
+            f"Should extract points_from_entry value as positive, got {resolved['stop_loss_points']}"
         )
 
 
@@ -264,11 +263,11 @@ class TestAllExitTypesPropagate:
         Every exit setting type should propagate from profile to trade.
 
         Exit types:
-        - stop_loss (float)
+        - stop_loss_points (float, positive = points against trade)
         - breakeven (BreakevenSettings)
         - trailing (TrailingSettings)
         - ema_exit (EMAExitSettings)
-        - scale_out (ScaleOutSettings)
+        - scale_out (ScaleOutSettings - purely for profit targets)
         """
         profile_name = f"test_all_exits_{uuid4().hex[:8]}"
         trade_id = uuid4()
@@ -277,7 +276,7 @@ class TestAllExitTypesPropagate:
 
         # Complete exit settings with all types
         complete_exit_settings = {
-            "stop_loss": -10.0,
+            "stop_loss_points": 10.0,
             "breakeven": {
                 "enabled": True,
                 "trigger_type": "points",
@@ -302,7 +301,6 @@ class TestAllExitTypesPropagate:
                     {"points": 20.0, "quantity": 5},
                 ],
                 "runner_breakeven_trigger": 20.0,
-                "stop_loss_points": 10.0,
             },
         }
 
@@ -364,14 +362,14 @@ class TestAllExitTypesPropagate:
             )
 
             # 4. CRITICAL: Verify ALL types are present
-            assert "stop_loss" in resolved, "stop_loss missing"
+            assert "stop_loss_points" in resolved, "stop_loss_points missing"
             assert "breakeven" in resolved, "breakeven missing"
             assert "trailing" in resolved, "trailing missing"
             assert "ema_exit" in resolved, "ema_exit missing"
             assert "scale_out" in resolved, "scale_out missing"
 
             # 5. Verify actual values (not just existence)
-            assert resolved["stop_loss"] == -10.0
+            assert resolved["stop_loss_points"] == 10.0
             assert resolved["breakeven"]["enabled"] is True
             assert resolved["breakeven"]["trigger_value"] == 15.0
             assert resolved["trailing"]["trigger_pct"] == 30.0
@@ -411,7 +409,7 @@ class TestAllExitTypesPropagate:
                 db_exit_settings = json.loads(db_exit_settings)
 
             # Verify ALL types persisted correctly
-            assert db_exit_settings["stop_loss"] == -10.0
+            assert db_exit_settings["stop_loss_points"] == 10.0
             assert db_exit_settings["breakeven"]["enabled"] is True
             assert db_exit_settings["trailing"]["enabled"] is True
             assert db_exit_settings["ema_exit"]["enabled"] is True
@@ -443,7 +441,7 @@ class TestExitSettingsSchemaValidation:
         schema_fields = set(ExitSettings.model_fields.keys())
 
         # Fields we test in TestAllExitTypesPropagate
-        tested_fields = {"stop_loss", "breakeven", "trailing", "ema_exit", "scale_out"}
+        tested_fields = {"stop_loss_points", "breakeven", "trailing", "ema_exit", "scale_out"}
 
         missing = schema_fields - tested_fields
         assert not missing, (
@@ -479,7 +477,7 @@ class TestProfileToTradeFlow:
                         "management": {
                             "max_open_trades": 3,
                             "exit_settings": {
-                                "stop_loss": -12.0,
+                                "stop_loss_points": 12.0,
                             },
                         },
                     }
@@ -498,7 +496,7 @@ class TestProfileToTradeFlow:
             )
 
             assert resolved is not None
-            assert resolved["stop_loss"] == -12.0
+            assert resolved["stop_loss_points"] == 12.0
 
         finally:
             await db_pool.execute("DELETE FROM trading_profiles WHERE name = $1", profile_name)

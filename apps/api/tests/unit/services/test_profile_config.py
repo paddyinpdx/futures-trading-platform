@@ -44,9 +44,9 @@ def system_config():
 
 @pytest.fixture
 def base_exit_settings():
-    """Base exit settings with required stop_loss (simple float)."""
+    """Base exit settings with required stop_loss_points (always positive)."""
     return {
-        "stop_loss": -10.0,  # 10 points against the trade
+        "stop_loss_points": 10.0,  # 10 points against the trade
     }
 
 

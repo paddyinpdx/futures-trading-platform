@@ -8,8 +8,8 @@ NOTE: This file uses the shared `client` fixture from conftest.py which:
 - Can be overridden via KERYX_API_URL environment variable
 - Is automatically wrapped in an async context
 
-With the simplified schema, stop_loss is now a simple float (points from entry).
-Sign convention: negative = against the trade (loss side), positive = profit protection.
+The stop_loss_points field is always positive (points against the trade).
+Example: stop_loss_points=10.0 means stop loss is 10 points against the trade direction.
 """
 
 from typing import Any, Optional
@@ -31,7 +31,7 @@ def make_profile_with_exits(
             "qualification": {"min_qualified_trade_alert_score": min_qualified_trade_alert_score},
             "management": {
                 "max_open_trades": max_open_trades,
-                "exit_settings": exit_settings or {"stop_loss": -10},  # Simple float
+                "exit_settings": exit_settings or {"stop_loss_points": 10},  # Points against trade
             },
         },
     }
@@ -51,7 +51,7 @@ class TestProfileWithExitSettings:
         profile_data = make_profile_with_exits(
             "test_simple_stop",
             exit_settings={
-                "stop_loss": -10.0,  # 10 points against the trade
+                "stop_loss_points": 10.0,  # 10 points against the trade
                 "scale_out": {
                     "enabled": True,
                     "targets": [{"points": 10.0, "quantity": 5}, {"points": 20.0, "quantity": 5}],
@@ -72,7 +72,7 @@ class TestProfileWithExitSettings:
         assert "exit_settings" in data["settings"]["management"]
 
         exit_settings = data["settings"]["management"]["exit_settings"]
-        assert exit_settings["stop_loss"] == -10.0
+        assert exit_settings["stop_loss_points"] == 10.0
         assert exit_settings["scale_out"]["enabled"] is True
         assert len(exit_settings["scale_out"]["targets"]) == 2
         assert exit_settings["scale_out"]["targets"][0]["points"] == 10.0
@@ -86,7 +86,7 @@ class TestProfileWithExitSettings:
         profile_data = make_profile_with_exits(
             "test_with_breakeven",
             exit_settings={
-                "stop_loss": -15.0,  # 15 points against the trade
+                "stop_loss_points": 15.0,  # 15 points against the trade
                 "scale_out": {
                     "enabled": True,
                     "targets": [{"points": 20.0, "quantity": 10}],
@@ -109,7 +109,7 @@ class TestProfileWithExitSettings:
         data = response.json()
         exit_settings = data["settings"]["management"]["exit_settings"]
 
-        assert exit_settings["stop_loss"] == -15.0
+        assert exit_settings["stop_loss_points"] == 15.0
         assert exit_settings["scale_out"]["targets"][0]["points"] == 20.0
         assert exit_settings["breakeven"]["enabled"] is True
 
@@ -122,7 +122,7 @@ class TestProfileWithExitSettings:
         profile_data = make_profile_with_exits(
             "test_with_trailing",
             exit_settings={
-                "stop_loss": -10.0,
+                "stop_loss_points": 10.0,
                 "trailing": {
                     "enabled": True,
                     "trigger_pct": 30.0,
@@ -140,7 +140,7 @@ class TestProfileWithExitSettings:
         data = response.json()
         exit_settings = data["settings"]["management"]["exit_settings"]
 
-        assert exit_settings["stop_loss"] == -10.0
+        assert exit_settings["stop_loss_points"] == 10.0
         assert exit_settings["trailing"]["enabled"] is True
         assert exit_settings["trailing"]["trigger_pct"] == 30.0
 
@@ -153,7 +153,7 @@ class TestProfileWithExitSettings:
         profile_data = make_profile_with_exits(
             "test_with_ema",
             exit_settings={
-                "stop_loss": -10.0,
+                "stop_loss_points": 10.0,
                 "ema_exit": {
                     "enabled": True,
                     "timeframe": "5m",
@@ -172,7 +172,7 @@ class TestProfileWithExitSettings:
         data = response.json()
         exit_settings = data["settings"]["management"]["exit_settings"]
 
-        assert exit_settings["stop_loss"] == -10.0
+        assert exit_settings["stop_loss_points"] == 10.0
         assert exit_settings["ema_exit"]["enabled"] is True
         assert exit_settings["ema_exit"]["timeframe"] == "5m"
         assert exit_settings["ema_exit"]["period"] == 8
@@ -187,7 +187,7 @@ class TestProfileWithExitSettings:
         create_data = make_profile_with_exits(
             "test_update_exits",
             exit_settings={
-                "stop_loss": -10,
+                "stop_loss_points": 10,
                 "scale_out": {
                     "enabled": True,
                     "targets": [{"points": 15.0, "quantity": 10}],
@@ -209,7 +209,7 @@ class TestProfileWithExitSettings:
                 "management": {
                     "max_open_trades": 3,
                     "exit_settings": {
-                        "stop_loss": -20.0,  # Changed
+                        "stop_loss_points": 20.0,  # Changed
                         "scale_out": {
                             "enabled": True,
                             "targets": [{"points": 25.0, "quantity": 10}],  # Changed
@@ -225,7 +225,7 @@ class TestProfileWithExitSettings:
         data = response.json()
         exit_settings = data["settings"]["management"]["exit_settings"]
 
-        assert exit_settings["stop_loss"] == -20.0
+        assert exit_settings["stop_loss_points"] == 20.0
         assert exit_settings["scale_out"]["targets"][0]["points"] == 25.0
 
         # Cleanup
@@ -277,8 +277,8 @@ class TestExitSettingsSchema:
         exit_settings = schemas["ExitSettings"]
         props = exit_settings.get("properties", {})
 
-        # stop_loss should be a simple number now
-        assert "stop_loss" in props
+        # stop_loss_points should be a simple number now
+        assert "stop_loss_points" in props
 
     @pytest.mark.asyncio
     async def test_profile_schema_includes_exit_settings(self, client):
@@ -311,7 +311,7 @@ class TestExitSettingsIntegration:
             min_qualified_trade_alert_score=68,
             max_open_trades=2,
             exit_settings={
-                "stop_loss": -12.0,  # Simple float
+                "stop_loss_points": 12.0,  # Simple float
                 "scale_out": {
                     "enabled": True,
                     "targets": [{"points": 15.0, "quantity": 10}],
@@ -344,7 +344,7 @@ class TestExitSettingsIntegration:
         assert data["settings"]["management"]["exit_settings"] is not None
 
         exit_settings = data["settings"]["management"]["exit_settings"]
-        assert exit_settings["stop_loss"] == -12.0
+        assert exit_settings["stop_loss_points"] == 12.0
         assert exit_settings["scale_out"]["targets"][0]["points"] == 15.0
 
         # Reactivate DEFAULT and cleanup
@@ -357,7 +357,7 @@ class TestExitSettingsIntegration:
         original_data = make_profile_with_exits(
             "test_original_exits",
             exit_settings={
-                "stop_loss": -10.0,
+                "stop_loss_points": 10.0,
                 "scale_out": {
                     "enabled": True,
                     "targets": [{"points": 15.0, "quantity": 5}, {"points": 25.0, "quantity": 5}],
@@ -384,7 +384,7 @@ class TestExitSettingsIntegration:
         assert data["name"] == "test_duplicated_exits"
 
         exit_settings = data["settings"]["management"]["exit_settings"]
-        assert exit_settings["stop_loss"] == -10.0
+        assert exit_settings["stop_loss_points"] == 10.0
         assert exit_settings["scale_out"]["enabled"] is True
         assert len(exit_settings["scale_out"]["targets"]) == 2
         assert exit_settings["scale_out"]["targets"][0]["points"] == 15.0
@@ -405,7 +405,7 @@ class TestShortPositionExitSettings:
 
     Ensures that exit settings work correctly for short trades, not just long.
     For shorts:
-    - stop_loss: -10.0 means stop 10 points ABOVE entry (against the trade)
+    - stop_loss_points: 10.0 means stop 10 points ABOVE entry (against the trade)
     - Breakeven trigger moves stop to entry when profitable
     - Scale-out targets are hit when price moves DOWN (profit for short)
     """
@@ -416,7 +416,7 @@ class TestShortPositionExitSettings:
         profile_data = make_profile_with_exits(
             "test_short_exits",
             exit_settings={
-                "stop_loss": -10.0,  # 10 points against the trade (above entry for shorts)
+                "stop_loss_points": 10.0,  # 10 points against the trade (above entry for shorts)
                 "scale_out": {
                     "enabled": True,
                     "targets": [
@@ -442,7 +442,7 @@ class TestShortPositionExitSettings:
         exit_settings = data["settings"]["management"]["exit_settings"]
 
         # Verify settings are stored correctly
-        assert exit_settings["stop_loss"] == -10.0
+        assert exit_settings["stop_loss_points"] == 10.0
         assert exit_settings["scale_out"]["enabled"] is True
         assert exit_settings["breakeven"]["enabled"] is True
 
@@ -457,7 +457,7 @@ class TestShortPositionExitSettings:
         profile_data = make_profile_with_exits(
             "test_short_trailing",
             exit_settings={
-                "stop_loss": -15.0,
+                "stop_loss_points": 15.0,
                 "trailing": {
                     "enabled": True,
                     "trigger_pct": 25.0,  # Trigger after 25% of target reached
@@ -489,7 +489,7 @@ class TestShortPositionExitSettings:
         profile_data = make_profile_with_exits(
             "test_short_ema",
             exit_settings={
-                "stop_loss": -10.0,
+                "stop_loss_points": 10.0,
                 "ema_exit": {
                     "enabled": True,
                     "timeframe": "5m",
@@ -523,7 +523,7 @@ class TestShortPositionExitSettings:
         profile_data = make_profile_with_exits(
             "test_short_full_strategy",
             exit_settings={
-                "stop_loss": -12.0,  # 12 pts above entry
+                "stop_loss_points": 12.0,  # 12 pts above entry
                 "scale_out": {
                     "enabled": True,
                     "targets": [
@@ -562,7 +562,7 @@ class TestShortPositionExitSettings:
         exit_settings = data["settings"]["management"]["exit_settings"]
 
         # Verify all exit types are present
-        assert exit_settings["stop_loss"] == -12.0
+        assert exit_settings["stop_loss_points"] == 12.0
         assert exit_settings["scale_out"]["enabled"] is True
         assert len(exit_settings["scale_out"]["targets"]) == 3
         assert exit_settings["breakeven"]["enabled"] is True
@@ -579,7 +579,7 @@ class TestShortPositionExitSettings:
         create_data = make_profile_with_exits(
             "test_long_to_short",
             exit_settings={
-                "stop_loss": -10.0,
+                "stop_loss_points": 10.0,
                 "scale_out": {
                     "enabled": True,
                     "targets": [{"points": 15.0, "quantity": 10}],
@@ -600,7 +600,7 @@ class TestShortPositionExitSettings:
                 "management": {
                     "max_open_trades": 3,
                     "exit_settings": {
-                        "stop_loss": -8.0,  # Tighter stop for shorts
+                        "stop_loss_points": 8.0,  # Tighter stop for shorts
                         "scale_out": {
                             "enabled": True,
                             "targets": [
@@ -626,7 +626,7 @@ class TestShortPositionExitSettings:
         exit_settings = data["settings"]["management"]["exit_settings"]
 
         # Verify updated settings
-        assert exit_settings["stop_loss"] == -8.0
+        assert exit_settings["stop_loss_points"] == 8.0
         assert len(exit_settings["scale_out"]["targets"]) == 2
         assert exit_settings["scale_out"]["targets"][0]["points"] == 8.0
         assert exit_settings["breakeven"]["enabled"] is True

@@ -36,7 +36,7 @@ def _make_base_profile_settings():
         "management": {
             "max_open_trades": 3,
             "exit_settings": {
-                "stop_loss": -10.0,
+                "stop_loss_points": 10.0,
             },
         },
     }
@@ -102,7 +102,7 @@ class TestExtractRequirementsFromProfile:
         assert ema_req.priority == Priority.EXIT_CONDITIONS
 
     # NOTE: Tests for ExitCondition-based level/zone extraction removed.
-    # stop_loss is now a simple float, not an ExitCondition object.
+    # stop_loss_points is now a simple positive float (points against trade).
     # Level-based and zone-based exit conditions no longer exist.
 
     def test_deduplicates_requirements(self, base_profile_settings):
