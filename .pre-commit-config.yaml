@@ -15,6 +15,35 @@ repos:
         name: ruff format
         files: ^apps/(api|webhook|shared)/
 
+  # Bandit - Python security linter
+  - repo: https://github.com/PyCQA/bandit
+    rev: 1.8.3
+    hooks:
+      - id: bandit
+        name: bandit (security)
+        args: [-c, pyproject.toml]
+        files: ^apps/api/
+        exclude: ^apps/api/tests/
+
+  # Detect-secrets - scan for hardcoded secrets
+  - repo: https://github.com/Yelp/detect-secrets
+    rev: v1.5.0
+    hooks:
+      - id: detect-secrets
+        name: detect-secrets
+        args: [--baseline, .secrets.baseline]
+
+  # pip-audit - scan dependencies for known vulnerabilities
+  - repo: https://github.com/pypa/pip-audit
+    rev: v2.10.0
+    hooks:
+      - id: pip-audit
+        name: pip-audit (api)
+        args: [-r, apps/api/requirements.txt, --skip-editable]
+      - id: pip-audit
+        name: pip-audit (webhook)
+        args: [-r, apps/webhook/requirements.txt, --skip-editable]
+
   # Mypy - static type checking
   - repo: https://github.com/pre-commit/mirrors-mypy
     rev: v1.19.1

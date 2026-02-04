@@ -72,6 +72,20 @@ warn_unused_ignores = true
 disallow_untyped_defs = false  # Start lenient, can tighten later
 ignore_missing_imports = true  # Many libs lack stubs
 
+[tool.bandit]
+# Exclude test files - they often have intentional "insecure" patterns
+exclude_dirs = ["apps/api/tests", "venv", "venv-client", ".venv"]
+skips = [
+    "B101",  # assert - used for type narrowing
+    "B104",  # hardcoded_bind_all_interfaces - 0.0.0.0 intentional for Docker
+    "B105",  # hardcoded_password_string - too many false positives (URLs with "token")
+    "B106",  # hardcoded_password_funcarg - false positives (file paths)
+    "B107",  # hardcoded_password_default - false positives (file paths)
+    "B110",  # try_except_pass - intentional pattern when documented
+    "B112",  # try_except_continue - intentional pattern when documented
+    "B608",  # hardcoded_sql_expressions - false positives (column names from code, values parameterized)
+]
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["apps/api/tests"]
