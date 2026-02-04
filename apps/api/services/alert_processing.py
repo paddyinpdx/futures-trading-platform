@@ -224,9 +224,8 @@ class TradeAlertProcessingService:
             )
             is_new_alert = True  # Backtesting with existing alert - treat as new for processing
         else:
-            # Cast to dict until AlertRepository is updated to accept ParsedTradeAlertDict (Phase 3)
             alert_id, is_new_alert = await self.alert_repo.store_trade_alert(
-                dict(alert), self.system_config.timezone
+                alert, self.system_config.timezone
             )
 
         # Skip processing for duplicate alerts (same ticker/source/price/direction within 60s)
@@ -529,9 +528,9 @@ class TradeAlertProcessingService:
                 pass  # Use current time if parsing fails
 
         # Process through qualifier
-        # Cast conditions to MarketConditionsDict - qualifier handles field differences via .get()
+        # Cast to MarketConditionsDict - ConditionAtTimeRow is structurally compatible
         conditions_dict = (
-            cast(MarketConditionsDict, dict(market_conditions)) if market_conditions else None
+            cast(MarketConditionsDict, market_conditions) if market_conditions else None
         )
         return self.qualifier.process(
             alert={
@@ -554,9 +553,8 @@ class TradeAlertProcessingService:
 
     async def store_trade_alert(self, alert: ParsedTradeAlertDict) -> UUID:
         """Store a trade alert (returns just the ID for backwards compatibility)."""
-        # Cast to dict until AlertRepository is updated to accept ParsedTradeAlertDict (Phase 3)
         alert_id, _is_new = await self.alert_repo.store_trade_alert(
-            dict(alert), self.system_config.timezone
+            alert, self.system_config.timezone
         )
         return alert_id
 

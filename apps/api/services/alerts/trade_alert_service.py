@@ -19,8 +19,10 @@ Usage:
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Optional, cast
 from uuid import UUID
+
+from domain.types import ParsedTradeAlertDict
 
 import asyncpg
 import pytz
@@ -103,15 +105,18 @@ class TradeAlertService:
             Tuple of (alert_id, is_new_alert)
         """
         # Convert to dict for repository (which stores to DB without raw_score)
-        alert_dict = {
-            "ticker": alert.ticker,
-            "source": alert.source,
-            "direction": alert.direction,
-            "price": alert.price,
-            "message": alert.message,
-            "icons": alert.icons,
-            "timestamp": alert.timestamp,
-        }
+        alert_dict = cast(
+            ParsedTradeAlertDict,
+            {
+                "ticker": alert.ticker,
+                "source": alert.source,
+                "direction": alert.direction,
+                "price": alert.price,
+                "message": alert.message,
+                "icons": alert.icons,
+                "timestamp": alert.timestamp,
+            },
+        )
 
         # Store to database
         alert_id, is_new = await self.repos.alerts.store_trade_alert(alert_dict, self.timezone)

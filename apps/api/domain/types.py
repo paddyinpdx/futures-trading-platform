@@ -305,6 +305,7 @@ class ParsedTradeAlertDict(TypedDict, total=False):
     price: Optional[Union[float, Decimal]]  # Can be float from parser or Decimal from DB
     timeframe: Optional[str]
     source: Optional[str]  # "REV", "MAC", "ORB", "FVGREV", etc.
+    icons: Optional[str]  # Display icons for the alert
     metadata: Optional[FVGRevAlertMetadata]  # FVGREV-specific data
 
     # Added when alert is stored/retrieved from DB

@@ -15,6 +15,7 @@ import pytz
 from domain.types import (
     GapRow,
     LevelAlertRow,
+    ParsedTradeAlertDict,
     QualificationStatsDict,
     TradeAlertForBacktest,
     TradeAlertGroupedRow,
@@ -283,8 +284,8 @@ class AlertRepository(BaseRepository):
     # Storage Methods (moved from TradeManager)
     # =========================================================================
 
-    async def store_trade_alert(  # type: ignore[explicit-any]  # Webhook payload
-        self, alert: dict[str, Any], timezone: str = "America/Los_Angeles"
+    async def store_trade_alert(
+        self, alert: ParsedTradeAlertDict, timezone: str = "America/Los_Angeles"
     ) -> tuple[UUID, bool]:
         """
         Store trade alert (actionable signal) with deduplication.
@@ -308,15 +309,15 @@ class AlertRepository(BaseRepository):
 
         # Parse custom timestamp if provided (datetime object or ISO format string)
         custom_timestamp = None
-        if alert.get("timestamp"):
+        ts = alert.get("timestamp")
+        if ts is not None:
             from datetime import datetime as dt
 
-            ts = alert["timestamp"]
             try:
                 if isinstance(ts, dt):
                     # Already a datetime object
                     custom_timestamp = ts
-                else:
+                elif isinstance(ts, str):
                     # Parse ISO format string
                     if ts.endswith("Z"):
                         ts = ts[:-1] + "+00:00"
