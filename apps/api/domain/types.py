@@ -150,6 +150,15 @@ class ScaleOutFieldsDict(TypedDict, total=False):
     realized_pnl_dollars: float
 
 
+class ScaleOutExitActionDict(TypedDict):
+    """Scale-out exit action returned by trade monitoring."""
+
+    quantity: int
+    exit_price: float
+    exit_reason: str
+    trigger_runner_be: bool
+
+
 class TradeCreateInput(TypedDict, total=False):
     """Input data for creating a new trade."""
 

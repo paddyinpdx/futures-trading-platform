@@ -24,7 +24,7 @@ from uuid import UUID
 import pytz
 
 from context import TimeContext
-from domain.types import TradeRow
+from domain.types import ScaleOutExitActionDict, TradeRow
 from repositories import Repositories
 from schemas.trading_profiles import (
     BreakevenSettings,
@@ -62,7 +62,7 @@ class TradeExitDecision:
     """Decision to exit a trade."""
 
     trade_id: UUID
-    trade: dict[str, Any]  # Trade row from DB
+    trade: TradeRow
     reason: str
     exit_underlying: Decimal
 
@@ -72,7 +72,7 @@ class ScaleOutExitDecision:
     """Decision for a single scale-out partial exit."""
 
     trade_id: UUID
-    trade: dict[str, Any]
+    trade: TradeRow
     quantity: int
     exit_price: float
     exit_reason: str
@@ -255,7 +255,7 @@ class TradeMonitoringService:
                 scale_out = exit_settings_dict.get("scale_out")
                 if scale_out and isinstance(scale_out, dict) and scale_out.get("enabled"):
                     try:
-                        # Cast JSONB nested dict to dict[str, Any] for Pydantic
+                        # JSONB → Pydantic: Any is required since Pydantic validates values
                         scale_out_settings = ScaleOutSettings(**cast(dict[str, Any], scale_out))
                         scale_out_exits = self._check_scale_out_exits(
                             trade=trade,
@@ -266,7 +266,7 @@ class TradeMonitoringService:
                             result.scale_out_exits.append(
                                 ScaleOutExitDecision(
                                     trade_id=trade["id"],
-                                    trade=dict(trade),
+                                    trade=trade,
                                     quantity=exit_action["quantity"],
                                     exit_price=exit_action["exit_price"],
                                     exit_reason=exit_action["exit_reason"],
@@ -295,7 +295,7 @@ class TradeMonitoringService:
                 if not isinstance(exit_settings_dict, dict):
                     continue
                 try:
-                    # Cast JSONB dict to dict[str, Any] for Pydantic
+                    # JSONB → Pydantic: Any is required since Pydantic validates values
                     exit_settings = ExitSettings(**cast(dict[str, Any], exit_settings_dict))
                 except Exception as e:  # noqa: BLE001 - exit settings parse failure
                     if self.error_service:
@@ -338,7 +338,7 @@ class TradeMonitoringService:
                             result.exits.append(
                                 TradeExitDecision(
                                     trade_id=trade["id"],
-                                    trade=dict(trade),
+                                    trade=trade,
                                     reason="stop_loss",
                                     exit_underlying=Decimal(str(stop_exit_price)),
                                 )
@@ -405,7 +405,7 @@ class TradeMonitoringService:
                                 result.exits.append(
                                     TradeExitDecision(
                                         trade_id=trade["id"],
-                                        trade=dict(trade),
+                                        trade=trade,
                                         reason="protection_degraded",
                                         exit_underlying=Decimal(str(current_price)),
                                     )
@@ -460,7 +460,7 @@ class TradeMonitoringService:
                                     result.exits.append(
                                         TradeExitDecision(
                                             trade_id=trade["id"],
-                                            trade=dict(trade),
+                                            trade=trade,
                                             reason="trailing_stop",
                                             exit_underlying=Decimal(str(current_price)),
                                         )
@@ -482,7 +482,7 @@ class TradeMonitoringService:
                                 result.exits.append(
                                     TradeExitDecision(
                                         trade_id=trade["id"],
-                                        trade=dict(trade),
+                                        trade=trade,
                                         reason="protection_degraded",
                                         exit_underlying=Decimal(str(current_price)),
                                     )
@@ -585,7 +585,7 @@ class TradeMonitoringService:
                                     result.exits.append(
                                         TradeExitDecision(
                                             trade_id=trade["id"],
-                                            trade=dict(trade),
+                                            trade=trade,
                                             reason="lost_ema",
                                             exit_underlying=Decimal(str(current_price)),
                                         )
@@ -652,7 +652,7 @@ class TradeMonitoringService:
                             result.exits.append(
                                 TradeExitDecision(
                                     trade_id=trade["id"],
-                                    trade=dict(trade),
+                                    trade=trade,
                                     reason="protection_degraded",
                                     exit_underlying=Decimal(str(current_price)),
                                 )
@@ -675,7 +675,7 @@ class TradeMonitoringService:
                         result.exits.append(
                             TradeExitDecision(
                                 trade_id=trade["id"],
-                                trade=dict(trade),
+                                trade=trade,
                                 reason="breakeven_exit",
                                 exit_underlying=Decimal(str(entry_price)),
                             )
@@ -693,7 +693,7 @@ class TradeMonitoringService:
                 result.exits.append(
                     TradeExitDecision(
                         trade_id=trade["id"],
-                        trade=dict(trade),
+                        trade=trade,
                         reason="eod_close",
                         exit_underlying=Decimal(str(current_price)),
                     )
@@ -803,7 +803,7 @@ class TradeMonitoringService:
         trade: TradeRow,
         current_price: float,
         scale_out_settings: ScaleOutSettings,
-    ) -> list[dict[str, Any]]:
+    ) -> list[ScaleOutExitActionDict]:
         """
         Check if any scale-out profit targets are hit.
 
@@ -821,7 +821,7 @@ class TradeMonitoringService:
         if not scale_out_settings.enabled:
             return []
 
-        exits: list[dict[str, Any]] = []
+        exits: list[ScaleOutExitActionDict] = []
         entry_price = float(trade["entry_price"])
         remaining = trade.get("remaining_quantity", trade.get("quantity", 1))
         initial = trade.get("initial_quantity", trade.get("quantity", 1))
@@ -852,7 +852,7 @@ class TradeMonitoringService:
                 if qty_to_close <= 0:
                     continue
 
-                exit_action: dict[str, Any] = {
+                exit_action: ScaleOutExitActionDict = {
                     "quantity": qty_to_close,
                     "exit_price": current_price,
                     "exit_reason": f"target_{i + 1}",
