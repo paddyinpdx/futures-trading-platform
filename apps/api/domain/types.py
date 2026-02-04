@@ -1147,3 +1147,35 @@ class QualificationTraceDict(TypedDict):
     signal: QualificationSignalDict
     steps: list[QualificationStepDict]
     result: QualificationResultInfoDict
+
+
+# =============================================================================
+# Service Operation Results
+# =============================================================================
+
+
+class ContextAlertResult(TypedDict, total=False):
+    """Result from context alert storage operations.
+
+    Used by ContextAlertService for levels, zones, conditions, and gap operations.
+    All operations return status and type; other fields vary by operation type.
+    """
+
+    # Common fields (always present)
+    status: str  # "ok" or "error"
+    type: str  # "level", "levels", "zone", "zones", "zone_fill", "market_conditions"
+
+    # Single item operations
+    name: str  # level name (store_level)
+    price: float  # level price (store_level)
+    zone_type: str  # zone type (store_zone, invalidate_zone)
+
+    # Batch operations
+    count: int  # number of items stored (store_levels_batch, store_zones_batch)
+
+    # Market conditions
+    ticker: str  # ticker symbol
+    opinion: int  # opinion score
+
+    # Error case
+    message: str  # error message

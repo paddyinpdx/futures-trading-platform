@@ -25,6 +25,7 @@ from typing import Any, Optional
 import asyncpg
 import pytz
 
+from domain.types import ContextAlertResult
 from events import MarketConditionsChangedEvent, get_event_bus
 from repositories.alerts import AlertRepository
 from repositories.conditions import ConditionsRepository
@@ -79,7 +80,7 @@ class ContextAlertService:
         source: str,
         display_name: Optional[str] = None,
         message: str = "",
-    ) -> dict[str, object]:
+    ) -> ContextAlertResult:
         """
         Store a single level (MA, RVW, DVW).
 
@@ -105,7 +106,7 @@ class ContextAlertService:
         source: str,
         message: str = "",
         gap_metadata: Optional[dict[str, Any]] = None,
-    ) -> dict[str, object]:
+    ) -> ContextAlertResult:
         """
         Store a batch of levels (KDL, MPL, CAG).
 
@@ -157,7 +158,7 @@ class ContextAlertService:
         bottom_price: float,
         source: str,
         message: str = "",
-    ) -> dict[str, object]:
+    ) -> ContextAlertResult:
         """
         Store a single zone (FVG).
 
@@ -184,7 +185,7 @@ class ContextAlertService:
         zones: list[dict[str, Any]],
         source: str,
         message: str = "",
-    ) -> dict[str, object]:
+    ) -> ContextAlertResult:
         """
         Store a batch of zones (FVGACTIVE).
 
@@ -218,7 +219,7 @@ class ContextAlertService:
         zone_type: str,
         top_price: float,
         bottom_price: float,
-    ) -> dict[str, object]:
+    ) -> ContextAlertResult:
         """
         Invalidate a zone (FVGFILL).
 
@@ -243,7 +244,7 @@ class ContextAlertService:
         conditions: dict[str, Any],
         source: str,
         message: str = "",
-    ) -> dict[str, object]:
+    ) -> ContextAlertResult:
         """
         Store market conditions (COND).
 
