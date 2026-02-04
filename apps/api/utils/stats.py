@@ -6,9 +6,13 @@ Used by both TradeStatsService and the backtester.
 """
 
 from datetime import datetime
-from typing import Any
 
-from domain.types import TradeRow
+from domain.types import (
+    TagAnalysisDict,
+    TimeOfDayAnalysisDict,
+    TradeRow,
+    TradeStatsDict,
+)
 
 
 def compute_exit_breakdown(trades: list[TradeRow]) -> dict[str, int]:
@@ -32,7 +36,7 @@ def compute_exit_breakdown(trades: list[TradeRow]) -> dict[str, int]:
     return breakdown
 
 
-def compute_tag_analysis(trades: list[TradeRow]) -> dict[str, dict[str, Any]]:
+def compute_tag_analysis(trades: list[TradeRow]) -> dict[str, TagAnalysisDict]:
     """
     Compute performance breakdown by trade tags.
 
@@ -42,13 +46,13 @@ def compute_tag_analysis(trades: list[TradeRow]) -> dict[str, dict[str, Any]]:
     Returns:
         Dict mapping tag to {count, wins, total_pnl}
     """
-    tag_stats: dict[str, dict[str, Any]] = {}
+    tag_stats: dict[str, TagAnalysisDict] = {}
     for trade in trades:
         tags_str = trade.get("tags") or ""
         tags_list = [t.strip() for t in tags_str.split(",") if t.strip()]
         for tag in tags_list:
             if tag not in tag_stats:
-                tag_stats[tag] = {"count": 0, "wins": 0, "total_pnl": 0}
+                tag_stats[tag] = {"count": 0, "wins": 0, "total_pnl": 0.0}
             tag_stats[tag]["count"] += 1
             if float(trade.get("pnl_pct") or 0) > 0:
                 tag_stats[tag]["wins"] += 1
@@ -61,7 +65,7 @@ def compute_tag_analysis(trades: list[TradeRow]) -> dict[str, dict[str, Any]]:
     return tag_stats
 
 
-def compute_time_of_day_analysis(trades: list[TradeRow]) -> dict[str, dict[str, Any]]:
+def compute_time_of_day_analysis(trades: list[TradeRow]) -> dict[str, TimeOfDayAnalysisDict]:
     """
     Compute performance breakdown by hour of day.
 
@@ -71,7 +75,8 @@ def compute_time_of_day_analysis(trades: list[TradeRow]) -> dict[str, dict[str, 
     Returns:
         Dict mapping hour (e.g. "09:00") to {count, wins, win_rate, total_pnl, avg_pnl}
     """
-    time_analysis: dict[str, dict[str, Any]] = {}
+    # Intermediate accumulator with simpler structure
+    time_accum: dict[str, dict[str, float]] = {}
 
     for trade in trades:
         opened_at = trade.get("opened_at")
@@ -86,30 +91,32 @@ def compute_time_of_day_analysis(trades: list[TradeRow]) -> dict[str, dict[str, 
 
         hour = entry_time.strftime("%H:00")
 
-        if hour not in time_analysis:
-            time_analysis[hour] = {"count": 0, "wins": 0, "total_pnl": 0.0}
+        if hour not in time_accum:
+            time_accum[hour] = {"count": 0, "wins": 0, "total_pnl": 0.0}
 
-        time_analysis[hour]["count"] += 1
+        time_accum[hour]["count"] += 1
         if float(trade.get("pnl_pct") or 0) > 0:
-            time_analysis[hour]["wins"] += 1
-        time_analysis[hour]["total_pnl"] += float(trade.get("pnl_dollars") or 0)
+            time_accum[hour]["wins"] += 1
+        time_accum[hour]["total_pnl"] += float(trade.get("pnl_dollars") or 0)
 
     # Compute derived stats
-    result: dict[str, dict[str, Any]] = {}
-    for hour, stats in time_analysis.items():
-        count = stats["count"]
+    result: dict[str, TimeOfDayAnalysisDict] = {}
+    for hour, stats in time_accum.items():
+        count = int(stats["count"])
+        wins = int(stats["wins"])
+        total_pnl = stats["total_pnl"]
         result[hour] = {
             "count": count,
-            "wins": stats["wins"],
-            "win_rate": round(100 * stats["wins"] / count) if count > 0 else 0,
-            "total_pnl": round(stats["total_pnl"], 2),
-            "avg_pnl": round(stats["total_pnl"] / count, 2) if count > 0 else 0,
+            "wins": wins,
+            "win_rate": round(100 * wins / count) if count > 0 else 0.0,
+            "total_pnl": round(total_pnl, 2),
+            "avg_pnl": round(total_pnl / count, 2) if count > 0 else 0.0,
         }
 
     return result
 
 
-def compute_full_trade_stats(trades: list[TradeRow]) -> dict[str, Any]:
+def compute_full_trade_stats(trades: list[TradeRow]) -> TradeStatsDict:
     """
     Compute comprehensive statistics from a list of trades.
 

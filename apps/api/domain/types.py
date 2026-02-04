@@ -15,7 +15,7 @@ Naming conventions:
 - *Input: Data for creating/updating records
 """
 
-from datetime import datetime, date
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Optional, TypedDict, Union
 from uuid import UUID
@@ -821,6 +821,8 @@ class TimeRuleConditionDict(TypedDict, total=False):
     """Condition for a time-based rule."""
 
     time_range: tuple[str, str]  # ("HH:MM", "HH:MM") in PT
+    # Internal parsed field - added at runtime by _parse_time_rules
+    _parsed_time_range: tuple[time, time]
 
 
 class TimeRuleDict(TypedDict, total=False):
@@ -973,3 +975,142 @@ class QuoteDict(TypedDict, total=False):
     askSize: int
     totalVolume: int
     quoteTime: int
+
+
+# =============================================================================
+# Qualification Result Types
+# =============================================================================
+
+
+class NearestLevelDict(TypedDict):
+    """Nearest support/resistance level from qualification."""
+
+    name: str
+    price: float
+    distance: float
+    side: str  # "above" or "below" - where price is relative to level
+
+
+class LevelContextBreakdownDict(TypedDict, total=False):
+    """Breakdown of level context scoring."""
+
+    name: str
+    price: float
+    distance: float
+    weight: float
+    adjustment: int
+
+
+# =============================================================================
+# Trade Stats Types
+# =============================================================================
+
+
+class TagAnalysisDict(TypedDict):
+    """Performance stats for a single tag."""
+
+    count: int
+    wins: int
+    total_pnl: float
+
+
+class TimeOfDayAnalysisDict(TypedDict):
+    """Performance stats for a time-of-day bucket."""
+
+    count: int
+    wins: int
+    win_rate: float
+    total_pnl: float
+    avg_pnl: float
+
+
+class TradeStatsDict(TypedDict, total=False):
+    """Comprehensive trade statistics returned by compute_full_trade_stats."""
+
+    total_trades: int
+    wins: int
+    losses: int
+    breakeven_count: int
+    win_rate: float
+    total_pnl_dollars: float
+    total_points: float
+    avg_win_dollars: float
+    avg_loss_dollars: float
+    profit_factor: float
+    exit_breakdown: dict[str, int]
+    tag_analysis: dict[str, TagAnalysisDict]
+    time_of_day_analysis: dict[str, TimeOfDayAnalysisDict]
+
+
+# =============================================================================
+# Alert Service Types
+# =============================================================================
+
+
+class ProximityAlertResultDict(TypedDict):
+    """Result of storing a proximity alert."""
+
+    action: str
+    reason: str
+    alert_id: str
+
+
+class FVGZoneDict(TypedDict, total=False):
+    """Fair Value Gap zone for qualification."""
+
+    direction: str  # "bullish" or "bearish"
+    top: float
+    bottom: float
+    ticker: str
+    age_minutes: int
+
+
+class MarketConditionsDict(TypedDict, total=False):
+    """Market conditions from COND indicator for qualification."""
+
+    direction: Optional[str]  # "bullish", "bearish", or None
+    volatility_percentile: int
+    freight_train: bool
+    opinion: Optional[str]  # "prime", "developing", "weak", or None
+    overextension: Optional[str]  # "extreme", "high", or None
+    deceleration: bool
+    last_condition: str
+    ticker: str
+
+
+# =============================================================================
+# Qualification Trace Types
+# =============================================================================
+
+
+class QualificationStepDict(TypedDict, total=False):
+    """A single step in the qualification trace."""
+
+    check: str
+    effect: str
+    score_after: int
+    against: Optional[str]
+    reported_at: Optional[str]  # ISO format string
+
+
+class QualificationSignalDict(TypedDict):
+    """Signal info at start of qualification."""
+
+    direction: str
+    original_confidence: int
+
+
+class QualificationResultInfoDict(TypedDict):
+    """Result info at end of qualification."""
+
+    action: str
+    final_confidence: int
+    change: str
+
+
+class QualificationTraceDict(TypedDict):
+    """Complete qualification trace structure."""
+
+    signal: QualificationSignalDict
+    steps: list[QualificationStepDict]
+    result: QualificationResultInfoDict

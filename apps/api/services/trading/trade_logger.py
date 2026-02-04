@@ -9,12 +9,12 @@ Supports batching mode for backtests to reduce database round-trips.
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Optional
 from uuid import UUID
 
 import pytz
 
-from domain.types import TradeLogRow
+from domain.types import NearestLevelDict, TradeLogRow
 
 if TYPE_CHECKING:
     import asyncpg
@@ -150,8 +150,8 @@ class TradeLogger:
         qualified_score: int,
         tags: list[str],
         context_time: Optional[datetime] = None,
-        nearest_support: Optional[dict[str, Any]] = None,
-        nearest_resistance: Optional[dict[str, Any]] = None,
+        nearest_support: Optional[NearestLevelDict] = None,
+        nearest_resistance: Optional[NearestLevelDict] = None,
     ) -> Optional[UUID]:
         """
         Log the trade alert qualification summary as the first trade log entry.
@@ -189,7 +189,7 @@ class TradeLogger:
         if nearest_support:
             name = nearest_support.get("name", "support")
             price = nearest_support.get("price")
-            distance = nearest_support.get("distance_pts")
+            distance = nearest_support.get("distance")
             if price:
                 level_info.append(f"support: {name} @ ${price:.2f}")
                 if distance is not None:
@@ -197,7 +197,7 @@ class TradeLogger:
         if nearest_resistance:
             name = nearest_resistance.get("name", "resistance")
             price = nearest_resistance.get("price")
-            distance = nearest_resistance.get("distance_pts")
+            distance = nearest_resistance.get("distance")
             if price:
                 level_info.append(f"resistance: {name} @ ${price:.2f}")
                 if distance is not None:

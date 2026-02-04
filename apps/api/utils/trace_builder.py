@@ -7,7 +7,9 @@ showing Check | Effect | Against | Reported At for each qualification step.
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Optional
+from typing import Optional
+
+from domain.types import QualificationStepDict, QualificationTraceDict
 
 
 @dataclass
@@ -41,7 +43,7 @@ class QualificationTrace:
     direction: str
     original_confidence: int
     current_confidence: int = 0
-    steps: list[dict[str, Any]] = field(default_factory=list)
+    steps: list[QualificationStepDict] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.current_confidence = self.original_confidence
@@ -101,7 +103,7 @@ class QualificationTrace:
             }
         )
 
-    def build(self, action: str) -> dict[str, Any]:
+    def build(self, action: str) -> QualificationTraceDict:
         """
         Build final trace.
 

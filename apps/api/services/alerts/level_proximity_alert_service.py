@@ -17,11 +17,12 @@ Usage:
     await service.store_proximity_alert(ticker, source, ...)
 """
 
-from typing import Any, Optional
+from typing import Optional
 from uuid import UUID
 
 import asyncpg
 
+from domain.types import ProximityAlertResultDict
 from repositories.alerts import AlertRepository
 from utils.logger import log_debug
 
@@ -111,7 +112,7 @@ class LevelProximityAlertService:
         icons: str = "",
         level_name: Optional[str] = None,
         proximity_type: Optional[str] = None,
-    ) -> dict[str, Any]:
+    ) -> ProximityAlertResultDict:
         """
         Store a proximity alert to level_alerts table.
 

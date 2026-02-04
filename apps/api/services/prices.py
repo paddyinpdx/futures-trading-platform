@@ -6,13 +6,27 @@ Uses repository layer for database queries with Schwab API fallback.
 """
 
 from datetime import date, datetime
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Optional, Protocol
 
 import asyncpg
 import pytz
 
 from repositories import Repositories
 from utils.logger import log_error, log_info, log_warning
+
+if TYPE_CHECKING:
+
+    class SchwabClient(Protocol):
+        """Protocol for Schwab client interface."""
+
+        def get_underlying_price(self, symbol: str) -> Optional[float]: ...
+        def get_underlying_open_price(self, symbol: str) -> Optional[float]: ...
+
+    class TradingEngineProtocol(Protocol):
+        """Protocol for trading engine with Schwab clients."""
+
+        schwab_clients: dict[str, "SchwabClient"]
+
 
 # Cache for SPX opening price (fetched once per day)
 _spx_open_price_cache: Optional[float] = None
@@ -25,7 +39,9 @@ def get_spx_open_price_timestamp() -> Optional[datetime]:
     return _spx_open_price_timestamp
 
 
-async def get_current_spx_price(db_pool: asyncpg.Pool, trading_engine: object) -> float:
+async def get_current_spx_price(
+    db_pool: "asyncpg.Pool[asyncpg.Record]", trading_engine: Optional["TradingEngineProtocol"]
+) -> float:
     """
     Get most recent SPX price from underlying_prices table.
 
@@ -63,7 +79,7 @@ async def get_current_spx_price(db_pool: asyncpg.Pool, trading_engine: object) -
 
 
 def get_spx_open_price(
-    trading_engine: Any,
+    trading_engine: Optional["TradingEngineProtocol"],
 ) -> Optional[float]:
     """
     Get SPX opening price for today (cached, fetched only once per day).

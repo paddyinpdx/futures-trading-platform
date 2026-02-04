@@ -13,6 +13,11 @@ from typing import Any, Callable, Optional
 
 import pytz
 
+from domain.types import (
+    LevelContextBreakdownDict,
+    NearestLevelDict,
+    QualificationTraceDict,
+)
 from services.trading.qualification_constants import C
 from utils.logger import log_info
 from utils.trace_builder import QualificationTrace
@@ -38,16 +43,16 @@ class TradeAlertQualificationResult:
     skip_reason: Optional[str] = None
 
     # Context for analysis
-    nearest_support: Optional[dict[str, Any]] = None
-    nearest_resistance: Optional[dict[str, Any]] = None
+    nearest_support: Optional[NearestLevelDict] = None
+    nearest_resistance: Optional[NearestLevelDict] = None
     confluence_count: int = 0
     directional_bias: Optional[str] = None  # Deprecated, kept for compatibility
-    level_context_breakdown: list[dict[str, Any]] = field(default_factory=list)
+    level_context_breakdown: list[LevelContextBreakdownDict] = field(default_factory=list)
 
     # Qualification trace for visualization (table format)
-    qualification_trace: Optional[dict[str, Any]] = None
+    qualification_trace: Optional[QualificationTraceDict] = None
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> dict[str, object]:
         return {
             "action": self.action,
             "qualified_score": self.qualified_score,
@@ -1161,7 +1166,7 @@ class TradeAlertQualifier:
 
     def _find_nearest_level(
         self, price: float, levels: dict[str, Any], level_type: str, direction: str
-    ) -> Optional[dict[str, Any]]:
+    ) -> Optional[NearestLevelDict]:
         """
         Find the nearest support or resistance level using dynamic classification.
 
@@ -1178,7 +1183,7 @@ class TradeAlertQualifier:
         Returns:
             Dict with name, price, distance, side (above/below), or None if not found
         """
-        nearest = None
+        nearest: Optional[NearestLevelDict] = None
         min_distance = float("inf")
 
         for name, level_data in levels.items():
