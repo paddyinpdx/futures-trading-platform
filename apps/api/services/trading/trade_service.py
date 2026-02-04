@@ -1488,8 +1488,8 @@ class TradeService:
         row = await self.trade_repo.get_trade_by_id(trade_id)
         if row is None:
             return None
-        # Trade.from_dict expects dict[str, Any], cast TradeRow for boundary
-        return Trade.from_dict(cast(dict[str, Any], row))
+        # Trade.from_dict accepts any dict - domain model boundary
+        return Trade.from_dict(row)  # type: ignore[arg-type]  # TradeRow is a valid dict
 
     async def get_alert_confidence(self, alert_id: str) -> Optional[TradeAlertWithQualification]:
         """

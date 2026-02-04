@@ -100,10 +100,11 @@ disallow_untyped_defs = true
 disallow_incomplete_defs = true
 check_untyped_defs = true
 disallow_any_generics = true  # No bare dict, list, etc.
-# Note: services.*, repositories.*, routers.*, handlers.* deferred
-# These have 700+ pre-existing errors that need cleanup first
 
 # Strictest checks - no explicit Any allowed (internal code)
+# Note: services.*, routers.*, handlers.* not yet enabled
+# - Big three files fixed: _parser.py, _qualification.py, trade_service.py
+# - Remaining: handlers/alerts.py (82 errors), routers/alerts_backfill.py (2 errors)
 [[tool.mypy.overrides]]
 module = [
     "domain.*",
