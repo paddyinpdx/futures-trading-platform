@@ -102,13 +102,21 @@ check_untyped_defs = true
 disallow_any_generics = true  # No bare dict, list, etc.
 
 # Strictest checks - no explicit Any allowed (internal code)
-# Note: services.*, routers.*, handlers.* not yet enabled
-# - Big three files fixed: _parser.py, _qualification.py, trade_service.py
-# - Remaining: handlers/alerts.py (82 errors), routers/alerts_backfill.py (2 errors)
+# Phase 1 complete: domain.*, repositories.*
+# Phase 2 complete (2026-02-04): Big files in services/, handlers/, routers/
 [[tool.mypy.overrides]]
 module = [
     "domain.*",
     "repositories.*",
+    # Services - big three
+    "services.trading.trade_service",
+    "services.trading._qualification",
+    "services.alerts._parser",
+    "services.alert_processing",
+    # Handlers
+    "handlers.alerts",
+    # Routers
+    "routers.alerts_backfill",
 ]
 disallow_any_explicit = true
 

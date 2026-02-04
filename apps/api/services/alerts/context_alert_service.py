@@ -20,7 +20,7 @@ Usage:
 
 import asyncio
 from datetime import datetime
-from typing import Optional
+from typing import Mapping, Optional
 
 import asyncpg
 import pytz
@@ -108,7 +108,7 @@ class ContextAlertService:
     async def store_levels_batch(
         self,
         ticker: str,
-        levels: dict[str, object],
+        levels: Mapping[str, object],
         source: str,
         message: str = "",
         gap_metadata: Optional[GapMetadataDict] = None,

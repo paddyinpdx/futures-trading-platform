@@ -18,6 +18,7 @@ import os
 from typing import Any, Callable, Optional
 
 from handlers.alerts import handle_level_alert, handle_trade_alert
+from services.price_cache import SpxPriceCache
 from utils.logger import log_debug, log_error, log_info, log_warning
 
 
@@ -34,7 +35,7 @@ class AlertConsumer:
         get_db_pool: Callable,
         get_trading_engine: Callable,
         get_kokoro_tts: Callable,
-        spx_price_cache: dict[str, Any],
+        spx_price_cache: SpxPriceCache,
         is_approval_required_func: Callable,
     ):
         """
@@ -147,9 +148,13 @@ class AlertConsumer:
                 is_approval_required_func=self._is_approval_required,
             )
 
-            log_debug(
-                f"Trade alert {message_id} processed: {result.get('trade', {}).get('action', 'unknown')}"
+            trade_result = result.get("trade", {})
+            action = (
+                trade_result.get("action", "unknown")
+                if isinstance(trade_result, dict)
+                else "unknown"
             )
+            log_debug(f"Trade alert {message_id} processed: {action}")
 
         except Exception as e:  # noqa: BLE001 - message consumer boundary
             log_error(f"Error processing trade alert {message_id}: {e}")
@@ -203,7 +208,7 @@ async def start_alert_consumers(
     get_db_pool: Callable,
     get_trading_engine: Callable,
     get_kokoro_tts: Callable,
-    spx_price_cache: dict[str, Any],
+    spx_price_cache: SpxPriceCache,
     is_approval_required_func: Callable,
 ) -> Optional[AlertConsumer]:
     """

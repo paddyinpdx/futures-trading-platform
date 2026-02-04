@@ -18,11 +18,18 @@ Alert routing:
 
 import asyncio
 from datetime import datetime
+from typing import Literal, cast
 import pytz
 
 from domain.types import (
     ConditionsInputDict,
     ContextAlertResult,
+    ParsedConditionsAlertDict,
+    ParsedLevelsAlertDict,
+    ParsedSingleLevelAlertDict,
+    ParsedZoneAlertDict,
+    ParsedZoneFillAlertDict,
+    ParsedZonesAlertDict,
     ProximityAlertResultDict,
 )
 from services.price_cache import SpxPriceCache
@@ -89,21 +96,25 @@ async def handle_context_alert(
 
     alert_type = parsed["type"]
 
-    # Log with relevant data for each type
+    # Log with relevant data for each type (use casts for type-safe key access)
     if alert_type == "price":
-        log_debug(f"Level Received: {ticker} @ {parsed['price']}", "📊")
+        price_log = cast(ParsedSingleLevelAlertDict, parsed)
+        log_debug(f"Level Received: {ticker} @ {price_log.get('price')}", "📊")
     elif alert_type == "level":
+        level_log = cast(ParsedSingleLevelAlertDict, parsed)
         log_debug(
-            f"Level Received: {ticker} | {parsed.get('display_name', parsed['name'])} @ {parsed['price']}",
+            f"Level Received: {ticker} | {level_log.get('display_name', level_log.get('name', ''))} @ {level_log.get('price')}",
             "📊",
         )
     elif alert_type == "levels":
-        count = len(parsed.get("levels", {}))
+        levels_log = cast(ParsedLevelsAlertDict, parsed)
+        count = len(levels_log.get("levels", {}))
         log_debug(f"Level Received: {ticker} | {count} from {source}", "📊")
     elif alert_type == "zone":
-        zone_type = parsed.get("zone_type", "unknown")
+        zone_log = cast(ParsedZoneAlertDict, parsed)
+        zone_type_str = zone_log.get("zone_type", "unknown")
         log_debug(
-            f"Level Received: {ticker} | {zone_type} {parsed.get('bottom_price')} - {parsed.get('top_price')}",
+            f"Level Received: {ticker} | {zone_type_str} {zone_log.get('bottom_price')} - {zone_log.get('top_price')}",
             "📊",
         )
     else:
@@ -117,14 +128,16 @@ async def handle_context_alert(
 
     # Handle active zone updates (FVGACTIVE)
     if parsed["type"] == "zones":
-        zones = parsed.get("zones", [])
+        zones_parsed = cast(ParsedZonesAlertDict, parsed)
+        zones = zones_parsed.get("zones", [])
         return await context_service.store_zones_batch(ticker, zones, source, message)
 
     # Handle zone fill notifications (FVGFILL)
     if parsed["type"] == "zone_fill":
-        zone_type = parsed.get("zone_type")
-        top_price = parsed.get("top_price")
-        bottom_price = parsed.get("bottom_price")
+        fill_parsed = cast(ParsedZoneFillAlertDict, parsed)
+        zone_type = fill_parsed.get("zone_type")
+        top_price = fill_parsed.get("top_price")
+        bottom_price = fill_parsed.get("bottom_price")
 
         if zone_type and top_price is not None and bottom_price is not None:
             return await context_service.invalidate_zone(
@@ -134,30 +147,31 @@ async def handle_context_alert(
 
     # Handle market conditions (from conditions-0dte indicator)
     if parsed["type"] == "market_conditions":
+        cond_parsed = cast(ParsedConditionsAlertDict, parsed)
         # Build typed ConditionsInputDict from parsed data
         conditions: ConditionsInputDict = {
-            "opinion_score": int(parsed["opinion_score"]),
-            "overextension": str(parsed["overextension"]),
-            "momentum_state": str(parsed["momentum_state"]),
-            "volatility_percentile": int(parsed["volatility_percentile"]),
-            "price_deviation": float(parsed["price_deviation"]),
+            "opinion_score": int(cond_parsed["opinion_score"]),
+            "overextension": str(cond_parsed["overextension"]),
+            "momentum_state": str(cond_parsed["momentum_state"]),
+            "volatility_percentile": int(cond_parsed["volatility_percentile"]),
+            "price_deviation": float(cond_parsed["price_deviation"]),
         }
         # Add optional fields if present
-        if "volume_surge" in parsed:
+        if "volume_surge" in cond_parsed:
             conditions["volume_surge"] = (
-                str(parsed["volume_surge"]) if parsed["volume_surge"] else None
+                str(cond_parsed["volume_surge"]) if cond_parsed["volume_surge"] else None
             )
-        if "price_structure" in parsed:
+        if "price_structure" in cond_parsed:
             conditions["price_structure"] = (
-                str(parsed["price_structure"]) if parsed["price_structure"] else None
+                str(cond_parsed["price_structure"]) if cond_parsed["price_structure"] else None
             )
-        if "time_multiplier" in parsed:
+        if "time_multiplier" in cond_parsed:
             conditions["time_multiplier"] = (
-                float(parsed["time_multiplier"]) if parsed["time_multiplier"] else None
+                float(cond_parsed["time_multiplier"]) if cond_parsed["time_multiplier"] else None
             )
-        if "session_progress" in parsed:
+        if "session_progress" in cond_parsed:
             conditions["session_progress"] = (
-                str(parsed["session_progress"]) if parsed["session_progress"] else None
+                str(cond_parsed["session_progress"]) if cond_parsed["session_progress"] else None
             )
 
         return await context_service.store_market_conditions(
@@ -169,30 +183,33 @@ async def handle_context_alert(
 
     # Handle batch level updates (KDL/MPL/CAG)
     if parsed["type"] == "levels":
+        levels_parsed = cast(ParsedLevelsAlertDict, parsed)
         return await context_service.store_levels_batch(
             ticker=ticker,
-            levels=parsed.get("levels", {}),
+            levels=levels_parsed.get("levels", {}),
             source=source,
             message=message,
-            gap_metadata=parsed.get("gap"),
+            gap_metadata=levels_parsed.get("gap"),
         )
 
     # Handle single level updates (MA/RVW/DVW)
     if parsed["type"] == "level":
+        level_parsed = cast(ParsedSingleLevelAlertDict, parsed)
         return await context_service.store_level(
             ticker=ticker,
-            name=parsed["name"],
-            price=parsed["price"],
+            name=level_parsed["name"],
+            price=level_parsed["price"],
             source=source,
-            display_name=parsed.get("display_name"),
+            display_name=level_parsed.get("display_name"),
             message=message,
         )
 
     # Handle zone updates (FVG)
     if parsed["type"] == "zone":
-        zone_type = parsed.get("zone_type", "unknown")
-        top = parsed.get("top_price")
-        bottom = parsed.get("bottom_price")
+        zone_parsed = cast(ParsedZoneAlertDict, parsed)
+        zone_type = zone_parsed.get("zone_type", "unknown")
+        top = zone_parsed.get("top_price")
+        bottom = zone_parsed.get("bottom_price")
 
         if top is not None and bottom is not None:
             return await context_service.store_zone(
@@ -297,16 +314,23 @@ async def handle_trade_alert(
             # Reversal/ORB/FVGREV alerts - store as trade alerts (event-driven flow)
             direction = parsed.get("direction")
             price = parsed.get("price")
-            if direction and price is not None:
+            if direction and direction in ("bullish", "bearish") and price is not None:
+                # Parse timestamp if string, pass through if datetime
+                ts_raw = parsed.get("timestamp")
+                ts_value: datetime | None = None
+                if isinstance(ts_raw, datetime):
+                    ts_value = ts_raw
+                elif isinstance(ts_raw, str):
+                    ts_value = datetime.fromisoformat(ts_raw)
                 alert = TradeAlertInput(
                     ticker=ticker,
                     source=source,
                     message=message,
-                    direction=direction,
+                    direction=cast(Literal["bullish", "bearish"], direction),
                     raw_score=parsed.get("raw_score") or 0,
                     price=float(price),
                     icons=icons,
-                    timestamp=parsed.get("timestamp"),
+                    timestamp=ts_value,
                 )
                 trade_alert_service = TradeAlertService(db_pool)
                 alert_id, is_new = await trade_alert_service.store_trade_alert(alert)
@@ -325,18 +349,25 @@ async def handle_trade_alert(
             # MAC alerts have no raw_score in message - use default constant
             direction = parsed.get("direction")
             price = parsed.get("price")
-            if not direction or price is None:
+            if not direction or direction not in ("bullish", "bearish") or price is None:
                 log_info(f"Skipping malformed MAC alert: {message}", "⚠️")
                 return {"status": "ok", "action": "skipped", "reason": "malformed MAC alert"}
+            # Parse timestamp if string, pass through if datetime
+            mac_ts_raw = parsed.get("timestamp")
+            mac_ts_value: datetime | None = None
+            if isinstance(mac_ts_raw, datetime):
+                mac_ts_value = mac_ts_raw
+            elif isinstance(mac_ts_raw, str):
+                mac_ts_value = datetime.fromisoformat(mac_ts_raw)
             alert = TradeAlertInput(
                 ticker=ticker,
                 source=source,
                 message=message,
-                direction=direction,
+                direction=cast(Literal["bullish", "bearish"], direction),
                 raw_score=MAC_DEFAULT_RAW_SCORE,
                 price=float(price),
                 icons=icons,
-                timestamp=parsed.get("timestamp"),
+                timestamp=mac_ts_value,
             )
             trade_alert_service = TradeAlertService(db_pool)
             alert_id, is_new = await trade_alert_service.store_trade_alert(alert)

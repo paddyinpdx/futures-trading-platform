@@ -65,7 +65,7 @@ SOURCE_TO_TYPE: dict[str, DataType] = {
 }
 
 
-class UploadPreview(BaseModel):
+class UploadPreview(BaseModel):  # type: ignore[explicit-any]  # Pydantic BaseModel
     """Preview of CSV data before ingestion"""
 
     filename: str
@@ -76,7 +76,7 @@ class UploadPreview(BaseModel):
     settings: Optional[dict[str, str]] = None
 
 
-class UploadResult(BaseModel):
+class UploadResult(BaseModel):  # type: ignore[explicit-any]  # Pydantic BaseModel
     """Result of CSV ingestion"""
 
     filename: str
