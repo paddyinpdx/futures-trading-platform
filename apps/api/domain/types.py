@@ -343,6 +343,151 @@ class ParsedContextAlertDict(TypedDict, total=False):
     gap_size: Optional[float]
 
 
+# =============================================================================
+# Parsed Context Alert TypedDicts (output of _parser.py functions)
+# =============================================================================
+
+
+class LevelPriceEntryDict(TypedDict):
+    """Single level entry in parsed levels alert (e.g., from KDL/MPL)."""
+
+    price: float
+    display_name: Optional[str]
+
+
+class ParsedLevelsAlertDict(TypedDict, total=False):
+    """
+    Output of _parse_level_alert() for KDL/MPL/CAG alerts.
+
+    Contains batch key:value levels from TradingView indicators.
+    type is always "levels".
+    """
+
+    type: str  # "levels"
+    alert_type: str  # e.g., "static"
+    ticker: str
+    current_price: Optional[float]
+    levels: dict[str, LevelPriceEntryDict]
+    gap: "GapMetadataDict"  # Optional gap data from CAG alerts
+    source: str  # "KDL", "MPL", "CAG"
+
+
+class ParsedZoneAlertDict(TypedDict):
+    """
+    Output of _parse_fvg_alert() for FVG alerts.
+
+    Contains a single FVG zone. type is always "zone".
+    """
+
+    type: str  # "zone"
+    zone_type: str  # "bull_fvg" or "bear_fvg"
+    ticker: str
+    top_price: float
+    bottom_price: float
+    source: str  # "FVG"
+
+
+class ParsedZoneItemDict(TypedDict):
+    """Single zone item in parsed zones alert (from FVGACTIVE)."""
+
+    zone_type: str  # "demand" or "supply"
+    top_price: float
+    bottom_price: float
+
+
+class ParsedZonesAlertDict(TypedDict):
+    """
+    Output of _parse_fvg_active_alert() for FVGACTIVE alerts.
+
+    Contains all active/unfilled FVG zones. type is always "zones".
+    """
+
+    type: str  # "zones"
+    ticker: str
+    zones: list[ParsedZoneItemDict]
+    source: str  # "FVG"
+
+
+class ParsedZoneFillAlertDict(TypedDict):
+    """
+    Output of _parse_fvg_fill_alert() for FVGFILL alerts.
+
+    Notification that an FVG zone was filled/mitigated. type is always "zone_fill".
+    """
+
+    type: str  # "zone_fill"
+    ticker: str
+    zone_type: str  # "demand" or "supply"
+    direction: str  # "bull" or "bear"
+    top_price: float
+    bottom_price: float
+    source: str  # "FVG"
+
+
+class ParsedSingleLevelAlertDict(TypedDict):
+    """
+    Output of _parse_ma_alert(), _parse_rvw_alert(), _parse_dvw_alert().
+
+    Contains a single level from MA/VWAP indicators. type is always "level".
+    """
+
+    type: str  # "level"
+    level_type: str  # "ma" or "vwap"
+    ticker: str
+    name: str  # e.g., "5m8EMA", "rvw_d"
+    display_name: str  # e.g., "5m 8 EMA", "Daily VWAP"
+    price: float
+    source: str  # "MA", "RVW", "DVW"
+
+
+class ParsedPriceAlertDict(TypedDict):
+    """
+    Output of _parse_price_alert() for PRICE alerts.
+
+    Price updates for trade management. type is always "price".
+    """
+
+    type: str  # "price"
+    ticker: str
+    timeframe: str  # e.g., "1m", "5m"
+    price: float
+    source: str  # "PRICE"
+
+
+class ParsedConditionsAlertDict(TypedDict, total=False):
+    """
+    Output of _parse_conditions_alert() for COND alerts.
+
+    Market conditions from conditions-0dte indicator. type is always "market_conditions".
+    """
+
+    type: str  # "market_conditions"
+    ticker: str
+    opinion_score: float
+    overextension: float
+    momentum_state: str
+    volatility_percentile: int
+    price_deviation: float
+    source: str  # "conditions-0dte"
+    # Optional fields (newer enhanced version)
+    volume_surge: bool
+    price_structure: str
+    time_multiplier: float
+    session_progress: int
+
+
+# Union of all possible context alert return types
+ParsedContextAlertResult = Union[
+    ParsedLevelsAlertDict,
+    ParsedZoneAlertDict,
+    ParsedZonesAlertDict,
+    ParsedZoneFillAlertDict,
+    ParsedSingleLevelAlertDict,
+    ParsedPriceAlertDict,
+    ParsedConditionsAlertDict,
+]
+
+
 class TradeAlertRow(TypedDict, total=False):
     """Raw database row from trade_alerts table."""
 

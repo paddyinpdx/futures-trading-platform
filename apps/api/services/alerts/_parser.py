@@ -20,8 +20,22 @@ Context Alert Prefixes:
 """
 
 import re
-from typing import Any, Optional
+from typing import Optional
 
+from domain.types import (
+    GapMetadataDict,
+    LevelPriceEntryDict,
+    ParsedConditionsAlertDict,
+    ParsedContextAlertResult,
+    ParsedLevelsAlertDict,
+    ParsedPriceAlertDict,
+    ParsedSingleLevelAlertDict,
+    ParsedTradeAlertDict,
+    ParsedZoneAlertDict,
+    ParsedZoneFillAlertDict,
+    ParsedZoneItemDict,
+    ParsedZonesAlertDict,
+)
 from utils.logger import log_debug, log_info, log_warning
 
 # Level name mappings (indicators now send full names, but keep "price" mapping)
@@ -166,8 +180,8 @@ is_level_alert = is_context_alert
 
 
 def parse_context_alert(
-    message: str, level_names: Optional[dict[str, Any]] = None
-) -> Optional[dict[str, Any]]:
+    message: str, level_names: Optional[dict[str, str]] = None
+) -> Optional[ParsedContextAlertResult]:
     """
     Parse pipe-delimited context alert (market data).
 
@@ -205,7 +219,7 @@ def parse_context_alert(
     # Normalize ticker: strip trailing ! (TradingView continuous contract format)
     ticker = parts[1].rstrip("!")
 
-    result = None
+    result: Optional[ParsedContextAlertResult] = None
 
     # Key Daily Levels (batch, key:value format)
     if alert_type == "KDL":
@@ -277,13 +291,13 @@ def _parse_level_alert(
     alert_type: str,
     ticker: str,
     data_parts: list[str],
-    level_names: dict[str, Any],
+    level_names: dict[str, str],
     source: Optional[str] = None,
-) -> dict[str, Any]:
+) -> ParsedLevelsAlertDict:
     """Parse KDL or MPL level alert (batch key:value format)."""
-    levels: dict[str, Any] = {}
+    levels: dict[str, LevelPriceEntryDict] = {}
     current_price: Optional[float] = None
-    gap_metadata: dict[str, Any] = {}
+    gap_metadata: GapMetadataDict = {}
 
     for part in data_parts:
         if ":" not in part:
@@ -331,7 +345,7 @@ def _parse_level_alert(
             # Store both price and display_name
             levels[full_name] = {"price": price, "display_name": display_name}
 
-    result = {
+    result: ParsedLevelsAlertDict = {
         "type": "levels",
         "alert_type": alert_type,
         "ticker": ticker,
@@ -346,7 +360,9 @@ def _parse_level_alert(
     return result
 
 
-def _parse_fvg_alert(ticker: str, parts: list[str], message: str = "") -> Optional[dict[str, Any]]:
+def _parse_fvg_alert(
+    ticker: str, parts: list[str], message: str = ""
+) -> Optional[ParsedZoneAlertDict]:
     """
     Parse FVG (Fair Value Gap) alert.
 
@@ -364,17 +380,17 @@ def _parse_fvg_alert(ticker: str, parts: list[str], message: str = "") -> Option
         log_warning(f"Skipping invalid FVG alert values: {e}. Message: {message}")
         return None
 
-    return {
-        "type": "zone",
-        "zone_type": f"{zone_type}_fvg",
-        "ticker": ticker,
-        "top_price": top_price,
-        "bottom_price": bottom_price,
-        "source": "FVG",
-    }
+    return ParsedZoneAlertDict(
+        type="zone",
+        zone_type=f"{zone_type}_fvg",
+        ticker=ticker,
+        top_price=top_price,
+        bottom_price=bottom_price,
+        source="FVG",
+    )
 
 
-def _parse_fvg_active_alert(ticker: str, parts: list[str]) -> Optional[dict[str, Any]]:
+def _parse_fvg_active_alert(ticker: str, parts: list[str]) -> Optional[ParsedZonesAlertDict]:
     """
     Parse FVGACTIVE (all currently active/unfilled FVG zones).
 
@@ -387,7 +403,7 @@ def _parse_fvg_active_alert(ticker: str, parts: list[str]) -> Optional[dict[str,
     zones_str = "|".join(parts)  # Rejoin in case pipe was in data
     zone_entries = zones_str.split(";")
 
-    zones = []
+    zones: list[ParsedZoneItemDict] = []
     for entry in zone_entries:
         entry_parts = entry.split("|")
         if len(entry_parts) < 3:
@@ -401,7 +417,9 @@ def _parse_fvg_active_alert(ticker: str, parts: list[str]) -> Optional[dict[str,
             zone_type = "demand" if direction == "bull" else "supply"
 
             zones.append(
-                {"zone_type": zone_type, "top_price": top_price, "bottom_price": bottom_price}
+                ParsedZoneItemDict(
+                    zone_type=zone_type, top_price=top_price, bottom_price=bottom_price
+                )
             )
         except (ValueError, IndexError):
             continue
@@ -409,12 +427,12 @@ def _parse_fvg_active_alert(ticker: str, parts: list[str]) -> Optional[dict[str,
     if not zones:
         return None
 
-    return {"type": "zones", "ticker": ticker, "zones": zones, "source": "FVG"}
+    return ParsedZonesAlertDict(type="zones", ticker=ticker, zones=zones, source="FVG")
 
 
 def _parse_fvg_fill_alert(
     ticker: str, parts: list[str], message: str = ""
-) -> Optional[dict[str, Any]]:
+) -> Optional[ParsedZoneFillAlertDict]:
     """
     Parse FVGFILL (notification that an FVG zone was filled/mitigated).
 
@@ -431,21 +449,23 @@ def _parse_fvg_fill_alert(
 
         zone_type = "demand" if direction == "bull" else "supply"
 
-        return {
-            "type": "zone_fill",
-            "ticker": ticker,
-            "zone_type": zone_type,
-            "direction": direction,
-            "top_price": top_price,
-            "bottom_price": bottom_price,
-            "source": "FVG",
-        }
+        return ParsedZoneFillAlertDict(
+            type="zone_fill",
+            ticker=ticker,
+            zone_type=zone_type,
+            direction=direction,
+            top_price=top_price,
+            bottom_price=bottom_price,
+            source="FVG",
+        )
     except (ValueError, IndexError) as e:
         log_warning(f"Skipping invalid FVGFILL alert values: {e}. Message: {message}")
         return None
 
 
-def _parse_ma_alert(ticker: str, parts: list[str], message: str = "") -> Optional[dict[str, Any]]:
+def _parse_ma_alert(
+    ticker: str, parts: list[str], message: str = ""
+) -> Optional[ParsedSingleLevelAlertDict]:
     """
     Parse MA (Moving Average) alert.
 
@@ -484,18 +504,20 @@ def _parse_ma_alert(ticker: str, parts: list[str], message: str = "") -> Optiona
 
     display_name = MA_DISPLAY_NAMES.get(ma_name, ma_name)
 
-    return {
-        "type": "level",
-        "level_type": "ma",
-        "ticker": ticker,
-        "name": ma_name,
-        "display_name": display_name,
-        "price": price,
-        "source": "MA",
-    }
+    return ParsedSingleLevelAlertDict(
+        type="level",
+        level_type="ma",
+        ticker=ticker,
+        name=ma_name,
+        display_name=display_name,
+        price=price,
+        source="MA",
+    )
 
 
-def _parse_rvw_alert(ticker: str, parts: list[str], message: str = "") -> Optional[dict[str, Any]]:
+def _parse_rvw_alert(
+    ticker: str, parts: list[str], message: str = ""
+) -> Optional[ParsedSingleLevelAlertDict]:
     """
     Parse RVW (Rolling VWAP) alert.
 
@@ -528,18 +550,20 @@ def _parse_rvw_alert(ticker: str, parts: list[str], message: str = "") -> Option
     # Create safe name for storage (replace + and - for database compatibility)
     safe_name = f"rvw_{period.lower().replace('+', 'p').replace('-', 'm')}"
 
-    return {
-        "type": "level",
-        "level_type": "vwap",
-        "ticker": ticker,
-        "name": safe_name,
-        "display_name": display_name,
-        "price": price,
-        "source": "RVW",
-    }
+    return ParsedSingleLevelAlertDict(
+        type="level",
+        level_type="vwap",
+        ticker=ticker,
+        name=safe_name,
+        display_name=display_name,
+        price=price,
+        source="RVW",
+    )
 
 
-def _parse_dvw_alert(ticker: str, parts: list[str], message: str = "") -> Optional[dict[str, Any]]:
+def _parse_dvw_alert(
+    ticker: str, parts: list[str], message: str = ""
+) -> Optional[ParsedSingleLevelAlertDict]:
     """
     Parse DVW (Daily VWAP 1-3 day) alert.
 
@@ -569,20 +593,20 @@ def _parse_dvw_alert(ticker: str, parts: list[str], message: str = "") -> Option
 
     display_name = DVW_DISPLAY_NAMES.get(period, f"{period} VWAP")
 
-    return {
-        "type": "level",
-        "level_type": "vwap",
-        "ticker": ticker,
-        "name": f"dvw_{period.lower()}",
-        "display_name": display_name,
-        "price": price,
-        "source": "DVW",
-    }
+    return ParsedSingleLevelAlertDict(
+        type="level",
+        level_type="vwap",
+        ticker=ticker,
+        name=f"dvw_{period.lower()}",
+        display_name=display_name,
+        price=price,
+        source="DVW",
+    )
 
 
 def _parse_price_alert(
     ticker: str, parts: list[str], message: str = ""
-) -> Optional[dict[str, Any]]:
+) -> Optional[ParsedPriceAlertDict]:
     """
     Parse PRICE alert (for trade management).
 
@@ -603,18 +627,18 @@ def _parse_price_alert(
         log_warning(f"Invalid PRICE timeframe: {timeframe}")
         # Still parse it, just warn
 
-    return {
-        "type": "price",
-        "ticker": ticker,
-        "timeframe": timeframe,
-        "price": price,
-        "source": "PRICE",
-    }
+    return ParsedPriceAlertDict(
+        type="price",
+        ticker=ticker,
+        timeframe=timeframe,
+        price=price,
+        source="PRICE",
+    )
 
 
 def _parse_conditions_alert(
     ticker: str, parts: list[str], message: str = ""
-) -> Optional[dict[str, Any]]:
+) -> Optional[ParsedConditionsAlertDict]:
     """
     Parse COND alert (market conditions from conditions-0dte indicator).
 
@@ -624,7 +648,7 @@ def _parse_conditions_alert(
         log_warning(f"Skipping invalid COND alert: expected key:value format. Message: {message}")
         return None
 
-    metrics = {}
+    metrics: dict[str, str] = {}
     for part in parts:
         if ":" in part:
             key, value = part.split(":", 1)
@@ -639,7 +663,7 @@ def _parse_conditions_alert(
         return None
 
     try:
-        result = {
+        result: ParsedConditionsAlertDict = {
             "type": "market_conditions",
             "ticker": ticker,
             "opinion_score": float(metrics["opinion"]),
@@ -666,7 +690,7 @@ def _parse_conditions_alert(
         return None
 
 
-def parse_trade_alert(message: str) -> dict[str, Any]:
+def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
     """
     Parse trade alert from plain text message.
 
@@ -687,7 +711,7 @@ def parse_trade_alert(message: str) -> dict[str, Any]:
     Returns:
         Parsed trade alert dict with raw_score (not confidence)
     """
-    result: dict[str, Any] = {
+    result: ParsedTradeAlertDict = {
         "type": "trade_alert",
         "message": message,
         "ticker": None,
@@ -991,8 +1015,8 @@ if __name__ == "__main__":
     ]
 
     for trade in test_trades:
-        result = parse_trade_alert(trade)
-        log_info(f"Trade: {result}")
+        trade_result = parse_trade_alert(trade)
+        log_info(f"Trade: {trade_result}")
 
     log_info("\n=== MAC (MA Cross) Trade Alert Tests ===")
 
@@ -1007,5 +1031,5 @@ if __name__ == "__main__":
         log_info(f"MAC is_level_alert: {is_level} (should be False)")
 
         # Then parse
-        result = parse_trade_alert(mac_alert)
-        log_info(f"MAC Trade: {result}")
+        trade_result = parse_trade_alert(mac_alert)
+        log_info(f"MAC Trade: {trade_result}")
