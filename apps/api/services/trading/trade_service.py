@@ -35,6 +35,8 @@ from context import TimeContext
 TimeContext = TimeContext
 from domain import Trade, TradeAlert
 from domain.types import (
+    FVGZoneDict,
+    MarketConditionsDict,
     ParsedTradeAlertDict,
     QualificationConfigDict,
     TradeCreateInput,
@@ -162,8 +164,7 @@ class TradeService:
         # Initialize qualifier (for alert processing)
         # qualification_config comes from profile settings (passed at init)
         self._qualification_config: QualificationConfigDict = qualification_config or {}
-        # Cast to dict until TradeAlertQualifier is updated to accept QualificationConfigDict (Phase 3)
-        self.qualifier = TradeAlertQualifier(dict(self._qualification_config), self.tz)
+        self.qualifier = TradeAlertQualifier(self._qualification_config, self.tz)
 
         # Initialize alert processing service (handles qualification pipeline)
         # Import here to avoid circular dependency: services/__init__ → alert_processing
@@ -1527,20 +1528,26 @@ class TradeService:
         Returns:
             TradeAlertQualificationResult with confidence and action
         """
-        # Convert TradeAlert to dict for qualifier
-        alert_dict: dict[str, Any] = {
-            "ticker": alert.ticker,
-            "direction": alert.direction,
-            "price": float(alert.price),
-            "source": alert.source,
-            "raw_score": alert.raw_score,
-        }
+        # Convert TradeAlert to ParsedTradeAlertDict for qualifier
+        alert_dict = cast(
+            ParsedTradeAlertDict,
+            {
+                "ticker": alert.ticker,
+                "direction": alert.direction,
+                "price": float(alert.price),
+                "source": alert.source,
+                "raw_score": alert.raw_score,
+            },
+        )
+        # Cast zones and conditions to their expected types
+        fvg_zones = cast(list[FVGZoneDict], zones) if zones else None
+        conditions = cast(MarketConditionsDict, market_conditions) if market_conditions else None
         return self.qualifier.process(
             alert=alert_dict,
             levels=levels,
             current_price=current_price,
-            fvg_zones=zones or [],
-            market_conditions=market_conditions or {},
+            fvg_zones=fvg_zones,
+            market_conditions=conditions,
         )
 
     # =========================================================================

@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Optional, cast
 from uuid import UUID
 
 import asyncpg
@@ -28,8 +28,10 @@ import pytz
 from context import TimeContext
 from domain.types import (
     ConditionAtTimeRow,
+    FVGZoneDict,
     GapRow,
     LevelLookupDict,
+    MarketConditionsDict,
     ParsedTradeAlertDict,
     QualificationConfigDict,
     ZoneRow,
@@ -140,8 +142,7 @@ class TradeAlertProcessingService:
         self._qualification_config: QualificationConfigDict = qualification_config or {}
 
         # Initialize trade alert qualifier (always enabled)
-        # Cast to dict until TradeAlertQualifier is updated to accept QualificationConfigDict (Phase 3)
-        self.qualifier = TradeAlertQualifier(dict(self._qualification_config), self.tz)
+        self.qualifier = TradeAlertQualifier(self._qualification_config, self.tz)
 
         log_info("TradeAlertProcessingService initialized")
 
@@ -482,10 +483,11 @@ class TradeAlertProcessingService:
         # This allows SPX alerts to be qualified against MES1 levels/conditions
         levels: dict[str, LevelLookupDict]
         market_conditions: Optional[ConditionAtTimeRow]
-        fvg_zones: list[dict[str, object]]
+        fvg_zones: list[FVGZoneDict]
         if time_context:
             levels = time_context.get_levels(position_ticker)
-            fvg_zones = time_context.get_active_zones(position_ticker)
+            # Cast zones from TimeContext to FVGZoneDict - qualifier handles field differences
+            fvg_zones = cast(list[FVGZoneDict], time_context.get_active_zones(position_ticker))
             # TimeContext returns dict, cast to ConditionAtTimeRow (structure matches)
             raw_conditions = time_context.get_market_conditions(position_ticker)
             market_conditions = raw_conditions  # type: ignore[assignment]  # TimeContext returns compatible dict
@@ -499,7 +501,8 @@ class TradeAlertProcessingService:
             # Live mode - query database via repositories using position_ticker
             levels = await self.level_repo.get_levels_as_dict(position_ticker)
             zones = await self.zone_repo.get_current_zones(position_ticker)
-            fvg_zones = [dict(z) for z in zones]
+            # Cast zone rows to FVGZoneDict - qualifier handles field name differences via .get()
+            fvg_zones = cast(list[FVGZoneDict], [dict(z) for z in zones])
             market_conditions = await self.conditions_repo.get_latest(position_ticker)
             # Get current price for position ticker
             current_price = None
@@ -509,11 +512,6 @@ class TradeAlertProcessingService:
                 # Fallback to alert price if position ticker price not available
                 alert_price = alert.get("price")
                 current_price = float(alert_price) if alert_price is not None else 0.0
-
-        # Create price lookup function
-        get_price_func = None
-        if self.price_provider:
-            get_price_func = self.price_provider.get_price
 
         # Parse alert timestamp if provided (for historical alerts)
         alert_time = None
@@ -531,8 +529,10 @@ class TradeAlertProcessingService:
                 pass  # Use current time if parsing fails
 
         # Process through qualifier
-        # Cast market_conditions to dict until TradeAlertQualifier is updated (Phase 3)
-        conditions_dict = dict(market_conditions) if market_conditions else None
+        # Cast conditions to MarketConditionsDict - qualifier handles field differences via .get()
+        conditions_dict = (
+            cast(MarketConditionsDict, dict(market_conditions)) if market_conditions else None
+        )
         return self.qualifier.process(
             alert={
                 "direction": alert.get("direction"),
@@ -544,7 +544,7 @@ class TradeAlertProcessingService:
             fvg_zones=fvg_zones,
             market_conditions=conditions_dict,
             level_ticker=position_ticker,
-            get_price_func=get_price_func,
+            # get_price_func not passed - qualifier doesn't use it currently
             alert_time=alert_time,
         )
 

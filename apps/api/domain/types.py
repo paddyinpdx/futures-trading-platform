@@ -1059,7 +1059,9 @@ class FVGRevConfigDict(TypedDict, total=False):
 class LevelContextConfigDict(TypedDict, total=False):
     """Level context scoring configuration."""
 
-    threshold: float  # Default: 30 (C.LEVEL_CONTEXT_THRESHOLD) - max distance
+    # Threshold can be a simple float or a dict with per-ticker values
+    # e.g., {"SPX": 3, "MES1": 3, "MNQ1": 20, "default": 3}
+    threshold: Union[float, dict[str, float]]
     resistance_penalty: float  # Default: 0.5 - multiplier for resistance
     max_bonus: int  # Default: 25 - cap on positive adjustment
     max_penalty: int  # Default: -25 - cap on negative adjustment
@@ -1247,14 +1249,16 @@ class NearestLevelDict(TypedDict):
     side: str  # "above" or "below" - where price is relative to level
 
 
-class LevelContextBreakdownDict(TypedDict, total=False):
+class LevelContextBreakdownDict(TypedDict):
     """Breakdown of level context scoring."""
 
     name: str
     price: float
     distance: float
+    side: str  # "below" or "above"
     weight: float
-    adjustment: int
+    role: str  # "support", "resistance", "neutral"
+    contribution: float  # Weighted adjustment value
 
 
 # =============================================================================
@@ -1312,13 +1316,30 @@ class ProximityAlertResultDict(TypedDict):
 
 
 class FVGZoneDict(TypedDict, total=False):
-    """Fair Value Gap zone for qualification."""
+    """Fair Value Gap zone for qualification.
 
-    direction: str  # "bullish" or "bearish"
-    top: float
-    bottom: float
+    Note: Zones come from different sources with different field names:
+    - Parser output uses: direction, top, bottom
+    - DB/repository uses: direction, top_price, bottom_price, filled, created_at
+    The qualifier handles both formats via .get() with fallbacks.
+    """
+
+    # Common fields
+    direction: str  # "demand", "supply", "bullish", "bearish"
     ticker: str
     age_minutes: int
+
+    # Parser format
+    top: float
+    bottom: float
+
+    # DB/repository format (alternatives)
+    name: str  # Alternative to direction
+    top_price: float
+    bottom_price: float
+    filled: bool
+    timestamp: datetime  # Alternative to created_at
+    created_at: datetime
 
 
 class GapMetadataDict(TypedDict, total=False):
@@ -1352,16 +1373,76 @@ class ConditionsInputDict(TypedDict, total=False):
 
 
 class MarketConditionsDict(TypedDict, total=False):
-    """Market conditions from COND indicator for qualification."""
+    """Market conditions from COND indicator for qualification.
 
-    direction: Optional[str]  # "bullish", "bearish", or None
-    volatility_percentile: int
-    freight_train: bool
-    opinion: Optional[str]  # "prime", "developing", "weak", or None
-    overextension: Optional[str]  # "extreme", "high", or None
-    deceleration: bool
-    last_condition: str
+    Note: Fields come from both the conditions table (created_at, ticker, etc.)
+    and computed values (opinion_score, momentum_state, etc.).
+    """
+
+    # Database fields
     ticker: str
+    created_at: datetime  # When the conditions were recorded
+
+    # Computed/transformed fields used by qualifier
+    volatility_percentile: int
+    momentum_state: str  # "BullAccel", "BullDecel", "BearAccel", "BearDecel", etc.
+    opinion_score: float  # Numeric score (e.g., 6.5)
+    opinion: Optional[str]  # Categorical: "prime", "developing", "weak", or None
+    overextension: Optional[float]  # Numeric (sigma), e.g., 2.0 for extreme, 1.5 for high
+    freight_train: bool
+    deceleration: bool
+    direction: Optional[str]  # "bullish", "bearish", or None
+    last_condition: str  # For display
+
+
+# =============================================================================
+# Qualifier Internal Types (return types for _qualification.py methods)
+# =============================================================================
+
+
+class LevelEntryDict(TypedDict, total=False):
+    """Level entry in levels dict - can be simple price or rich data."""
+
+    price: float
+    display_name: str
+    ticker: str
+    created_at: datetime
+
+
+class DataCompletenessDict(TypedDict):
+    """Return type of _assess_data_completeness()."""
+
+    missing: list[str]
+
+
+class LevelContextResultDict(TypedDict):
+    """Return type of _calculate_level_context()."""
+
+    score: int
+    raw_score: float
+    breakdown: list["LevelContextBreakdownDict"]
+    nearby_count: int
+
+
+class ZoneInfoDict(TypedDict, total=False):
+    """Return type of _find_nearest_zone_support/resistance()."""
+
+    name: str  # "demand_zone" or "supply_zone"
+    type: str  # "demand" or "supply"
+    top: float
+    bottom: float
+    distance: float
+    depth: float
+    created_at: Optional[datetime]
+
+
+class CustomRuleResultDict(TypedDict, total=False):
+    """Return type of _apply_custom_rule()."""
+
+    adjustment: int
+    stop_modifier: Optional[int]
+    target_modifier: Optional[int]
+    tag: str
 
 
 # =============================================================================

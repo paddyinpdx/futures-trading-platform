@@ -9,18 +9,34 @@ to adjust confidence, modify trade parameters, and filter trades.
 
 from dataclasses import dataclass, field
 from datetime import datetime, time, tzinfo
-from typing import Any, Callable, Optional
+from typing import Callable, Mapping, Optional, Union, cast
 
 import pytz
 
 from domain.types import (
+    CustomRuleDict,
+    CustomRuleResultDict,
+    DataCompletenessDict,
+    FVGZoneDict,
     LevelContextBreakdownDict,
+    LevelContextResultDict,
+    LevelEntryDict,
+    LevelLookupDict,
+    MarketConditionsDict,
     NearestLevelDict,
+    ParsedTradeAlertDict,
+    QualificationConfigDict,
     QualificationTraceDict,
+    TimeRuleDict,
+    ZoneInfoDict,
 )
 from services.trading.qualification_constants import C
 from utils.logger import log_info
 from utils.trace_builder import QualificationTrace
+
+# Type alias for levels dict (can be simple prices or rich level entries)
+# Uses Mapping for covariance - callers can pass dict[str, LevelLookupDict] etc.
+LevelsDict = Mapping[str, Union[float, LevelEntryDict, LevelLookupDict]]
 
 
 def _format_time_pt(dt: datetime) -> str:
@@ -150,7 +166,7 @@ class TradeAlertQualifier:
         "1m200SMA": 0.5,
     }
 
-    def __init__(self, config: dict[str, Any], tz: tzinfo):
+    def __init__(self, config: QualificationConfigDict, tz: tzinfo):
         """
         Initialize qualification engine.
 
@@ -167,9 +183,9 @@ class TradeAlertQualifier:
 
         log_info("TradeAlertQualifier initialized: all alerts will be qualified")
 
-    def _parse_time_rules(self, rules: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _parse_time_rules(self, rules: list[TimeRuleDict]) -> list[TimeRuleDict]:
         """Parse time range strings into time objects."""
-        parsed: list[dict[str, Any]] = []
+        parsed: list[TimeRuleDict] = []
         for rule in rules:
             if "time_range" in rule.get("condition", {}):
                 start_str, end_str = rule["condition"]["time_range"]
@@ -184,14 +200,14 @@ class TradeAlertQualifier:
 
     def process(
         self,
-        alert: dict[str, Any],
-        levels: dict[str, Any],
+        alert: ParsedTradeAlertDict,
+        levels: LevelsDict,
         current_price: float,
-        fvg_zones: Optional[list[dict[str, Any]]] = None,
-        override_config: Optional[dict[str, Any]] = None,
-        market_conditions: Optional[dict[str, Any]] = None,
+        fvg_zones: Optional[list[FVGZoneDict]] = None,
+        override_config: Optional[QualificationConfigDict] = None,
+        market_conditions: Optional[MarketConditionsDict] = None,
         level_ticker: Optional[str] = None,
-        get_price_func: Optional[Callable[..., Any]] = None,
+        get_price_func: Optional[Callable[[str], Optional[float]]] = None,
         alert_time: Optional[datetime] = None,
     ) -> TradeAlertQualificationResult:
         """
@@ -210,9 +226,10 @@ class TradeAlertQualifier:
         Returns:
             TradeAlertQualificationResult with final confidence and parameters
         """
-        config = {**self.config, **(override_config or {})}
+        # Merge configs - cast to preserve type (both are QualificationConfigDict)
+        config = cast(QualificationConfigDict, {**self.config, **(override_config or {})})
 
-        direction = alert.get("direction", "").lower()
+        direction = (alert.get("direction") or "").lower()
         raw_score = alert.get("raw_score")
         if raw_score is None:
             raw_score = 0  # Fallback (0 makes parsing issues obvious)
@@ -256,7 +273,7 @@ class TradeAlertQualifier:
             )
 
         # === Stage 1: Calculate level context (replaces bias + confluence) ===
-        level_context = self._calculate_level_context(level_price, levels, direction)
+        level_context = self._calculate_level_context(level_price, levels, direction, level_ticker)
         level_context_score = level_context["score"]
         level_context_breakdown = level_context["breakdown"]
 
@@ -311,13 +328,13 @@ class TradeAlertQualifier:
         max_distance = proximity_config.get("max_distance", C.PROXIMITY_MAX_DISTANCE)
 
         # Helper to get level info for traceability
-        def get_level_info(name: str) -> tuple[str, str, Any]:
+        def get_level_info(name: str) -> tuple[str, str, Optional[datetime]]:
             """Returns (display_name, ticker, created_at) for a level."""
             level_data = levels.get(name)
             if isinstance(level_data, dict):
                 display_name: str = level_data.get("display_name", name)
                 ticker: str = level_data.get("ticker", level_ticker or "Unknown")
-                created_at = level_data.get("created_at")
+                created_at: Optional[datetime] = level_data.get("created_at")
                 return display_name, ticker, created_at
             return name, level_ticker or "Unknown", None
 
@@ -696,8 +713,8 @@ class TradeAlertQualifier:
                 )
 
             # 2. Overextension boost (rubber band effect)
-            if market_conditions.get("overextension") is not None:
-                overext = market_conditions["overextension"]
+            overext = market_conditions.get("overextension")
+            if overext is not None:
                 overext_config = conditions_config.get("overextension_boost", {})
 
                 if overext >= C.OVEREXTENSION_EXTREME:
@@ -805,13 +822,14 @@ class TradeAlertQualifier:
         # === Stage 4b: FVGREV zone depth bonus ===
         # For FVGREV alerts, add bonus if price hasn't penetrated too deeply into the zone
         alert_source = alert.get("source", "")
-        if alert_source == "FVGREV" and alert.get("metadata"):
-            metadata = alert["metadata"]
-            zone_low = metadata.get("zone_low")
-            zone_high = metadata.get("zone_high")
+        metadata = alert.get("metadata")
+        if alert_source == "FVGREV" and metadata is not None:
+            # FVGRevAlertMetadata has required fields: zone_low, zone_high, cancel_pending_price
+            zone_low = metadata["zone_low"]
+            zone_high = metadata["zone_high"]
             alert_price = alert.get("price")
 
-            if zone_low is not None and zone_high is not None and alert_price is not None:
+            if alert_price is not None:
                 zone_height = zone_high - zone_low
                 if zone_height > 0:
                     # Calculate penetration percentage based on direction
@@ -876,12 +894,15 @@ class TradeAlertQualifier:
             if rule_result:
                 adj = rule_result.get("adjustment", 0)
                 score += adj
-                if rule_result.get("stop_modifier"):
-                    stop_loss_pct += rule_result["stop_modifier"]
-                if rule_result.get("target_modifier"):
-                    profit_target_pct += rule_result["target_modifier"]
-                if rule_result.get("tag"):
-                    tags.append(rule_result["tag"])
+                stop_mod = rule_result.get("stop_modifier")
+                if stop_mod is not None:
+                    stop_loss_pct += stop_mod
+                target_mod = rule_result.get("target_modifier")
+                if target_mod is not None:
+                    profit_target_pct += target_mod
+                tag = rule_result.get("tag")
+                if tag is not None:
+                    tags.append(tag)
 
                 rule_name = rule.get("name", "custom")
                 if adj != 0:
@@ -983,7 +1004,9 @@ class TradeAlertQualifier:
             qualification_trace=trace.build("qualified"),
         )
 
-    def _calculate_directional_bias(self, price: float, levels: dict[str, float]) -> Optional[str]:
+    def _calculate_directional_bias(
+        self, price: float, levels: Mapping[str, float]
+    ) -> Optional[str]:
         """
         Calculate directional bias based on price vs key levels.
 
@@ -1017,10 +1040,10 @@ class TradeAlertQualifier:
 
     def _assess_data_completeness(
         self,
-        levels: dict[str, Any],
-        market_conditions: Optional[dict[str, Any]],
-        fvg_zones: Optional[list[dict[str, Any]]],
-    ) -> dict[str, Any]:
+        levels: LevelsDict,
+        market_conditions: Optional[MarketConditionsDict],
+        fvg_zones: Optional[list[FVGZoneDict]],
+    ) -> DataCompletenessDict:
         """
         Assess what qualification data is available.
 
@@ -1059,8 +1082,8 @@ class TradeAlertQualifier:
         return {"missing": missing}
 
     def _calculate_level_context(
-        self, price: float, levels: dict[str, float], direction: str
-    ) -> dict[str, Any]:
+        self, price: float, levels: LevelsDict, direction: str, ticker: Optional[str] = None
+    ) -> LevelContextResultDict:
         """
         Calculate level context score with direction-aware weighted scoring.
 
@@ -1078,16 +1101,24 @@ class TradeAlertQualifier:
                 - nearby_count: total levels found nearby
         """
         level_context_config = self.config.get("level_context", {})
-        threshold = level_context_config.get("threshold", C.LEVEL_CONTEXT_THRESHOLD)
-        resistance_penalty = level_context_config.get(
-            "resistance_penalty", C.LEVEL_CONTEXT_RESISTANCE_PENALTY
-        )
-        max_bonus = level_context_config.get("max_bonus", C.LEVEL_CONTEXT_MAX_BONUS)
-        max_penalty = level_context_config.get("max_penalty", C.LEVEL_CONTEXT_MAX_PENALTY)
-        weights = level_context_config.get("weights", {})
+        threshold_config = level_context_config.get("threshold", C.LEVEL_CONTEXT_THRESHOLD)
 
-        breakdown = []
-        raw_score = 0
+        # Resolve threshold - can be a simple float or dict with per-ticker values
+        if isinstance(threshold_config, dict):
+            threshold = float(
+                threshold_config.get(ticker or "default", threshold_config.get("default", 3))
+            )
+        else:
+            threshold = float(threshold_config)
+        resistance_penalty = float(
+            level_context_config.get("resistance_penalty", C.LEVEL_CONTEXT_RESISTANCE_PENALTY)
+        )
+        max_bonus = int(level_context_config.get("max_bonus", C.LEVEL_CONTEXT_MAX_BONUS))
+        max_penalty = int(level_context_config.get("max_penalty", C.LEVEL_CONTEXT_MAX_PENALTY))
+        weights: dict[str, float] = level_context_config.get("weights", {})
+
+        breakdown: list[LevelContextBreakdownDict] = []
+        raw_score: float = 0.0
 
         for level_name, level_data in levels.items():
             # Handle both old format (price directly) and new format (dict with price/display_name)
@@ -1115,7 +1146,7 @@ class TradeAlertQualifier:
             # Classify the level role based on direction
             # For bullish: support below = good (+), resistance above = bad (-)
             # For bearish: resistance above = good (+), support below = bad (-)
-            contribution = 0
+            contribution: float = 0.0
             role = "neutral"
 
             if direction == "bullish":
@@ -1140,15 +1171,15 @@ class TradeAlertQualifier:
             if contribution != 0:
                 raw_score += contribution
                 breakdown.append(
-                    {
-                        "name": level_name,
-                        "price": level_price,
-                        "distance": round(distance, 2),
-                        "side": "below" if is_below else "above",
-                        "weight": weight,
-                        "role": role,
-                        "contribution": round(contribution, 1),
-                    }
+                    LevelContextBreakdownDict(
+                        name=level_name,
+                        price=level_price,
+                        distance=round(distance, 2),
+                        side="below" if is_below else "above",
+                        weight=weight,
+                        role=role,
+                        contribution=round(contribution, 1),
+                    )
                 )
 
         # Sort breakdown by absolute contribution (most impactful first)
@@ -1165,7 +1196,11 @@ class TradeAlertQualifier:
         }
 
     def _find_nearest_level(
-        self, price: float, levels: dict[str, Any], level_type: str, direction: str
+        self,
+        price: float,
+        levels: LevelsDict,
+        level_type: str,
+        direction: str,
     ) -> Optional[NearestLevelDict]:
         """
         Find the nearest support or resistance level using dynamic classification.
@@ -1220,7 +1255,9 @@ class TradeAlertQualifier:
 
         return nearest
 
-    def _count_nearby_levels(self, price: float, levels: dict[str, float], threshold: float) -> int:
+    def _count_nearby_levels(
+        self, price: float, levels: Mapping[str, float], threshold: float
+    ) -> int:
         """Count how many levels are within threshold distance."""
         count = 0
         for _name, level_price in levels.items():
@@ -1229,8 +1266,8 @@ class TradeAlertQualifier:
         return count
 
     def _find_nearest_zone_support(
-        self, price: float, fvg_zones: list[dict[str, Any]]
-    ) -> Optional[dict[str, Any]]:
+        self, price: float, fvg_zones: list[FVGZoneDict]
+    ) -> Optional[ZoneInfoDict]:
         """
         Find the nearest demand zone below price.
 
@@ -1244,7 +1281,7 @@ class TradeAlertQualifier:
         Returns:
             Dict with zone info including depth (top - bottom) for weighting, or None
         """
-        nearest = None
+        nearest: Optional[ZoneInfoDict] = None
         min_distance = float("inf")
 
         for zone in fvg_zones:
@@ -1267,21 +1304,22 @@ class TradeAlertQualifier:
             if distance < min_distance:
                 min_distance = distance
                 depth = zone_top - zone_bottom
-                nearest = {
-                    "name": "demand_zone",
-                    "type": "demand",
-                    "top": zone_top,
-                    "bottom": zone_bottom,
-                    "distance": round(distance, 2),
-                    "depth": round(depth, 2),
-                    "created_at": zone.get("timestamp", zone.get("created_at")),
-                }
+                created_at = zone.get("timestamp") or zone.get("created_at")
+                nearest = ZoneInfoDict(
+                    name="demand_zone",
+                    type="demand",
+                    top=zone_top,
+                    bottom=zone_bottom,
+                    distance=round(distance, 2),
+                    depth=round(depth, 2),
+                    created_at=created_at,
+                )
 
         return nearest
 
     def _find_nearest_zone_resistance(
-        self, price: float, fvg_zones: list[dict[str, Any]]
-    ) -> Optional[dict[str, Any]]:
+        self, price: float, fvg_zones: list[FVGZoneDict]
+    ) -> Optional[ZoneInfoDict]:
         """
         Find the nearest supply zone above price.
 
@@ -1295,7 +1333,7 @@ class TradeAlertQualifier:
         Returns:
             Dict with zone info including depth (top - bottom) for weighting, or None
         """
-        nearest = None
+        nearest: Optional[ZoneInfoDict] = None
         min_distance = float("inf")
 
         for zone in fvg_zones:
@@ -1318,15 +1356,16 @@ class TradeAlertQualifier:
             if distance < min_distance:
                 min_distance = distance
                 depth = zone_top - zone_bottom
-                nearest = {
-                    "name": "supply_zone",
-                    "type": "supply",
-                    "top": zone_top,
-                    "bottom": zone_bottom,
-                    "distance": round(distance, 2),
-                    "depth": round(depth, 2),
-                    "created_at": zone.get("timestamp", zone.get("created_at")),
-                }
+                created_at = zone.get("timestamp") or zone.get("created_at")
+                nearest = ZoneInfoDict(
+                    name="supply_zone",
+                    type="supply",
+                    top=zone_top,
+                    bottom=zone_bottom,
+                    distance=round(distance, 2),
+                    depth=round(depth, 2),
+                    created_at=created_at,
+                )
 
         return nearest
 
@@ -1349,8 +1388,8 @@ class TradeAlertQualifier:
         return max(base_weight, depth_weight)
 
     def _check_fvg_zones(
-        self, price: float, direction: str, fvg_zones: list[dict[str, Any]]
-    ) -> Optional[dict[str, Any]]:
+        self, price: float, direction: str, fvg_zones: list[FVGZoneDict]
+    ) -> Optional[FVGZoneDict]:
         """
         Check if price is in a favorable FVG zone.
 
@@ -1375,12 +1414,12 @@ class TradeAlertQualifier:
 
     def _apply_custom_rule(
         self,
-        rule: dict[str, Any],
-        alert: dict[str, Any],
-        levels: dict[str, Any],
+        rule: CustomRuleDict,
+        alert: ParsedTradeAlertDict,
+        levels: LevelsDict,
         price: float,
         current_time: time,
-    ) -> Optional[dict[str, Any]]:
+    ) -> Optional[CustomRuleResultDict]:
         """Apply a custom rule from config."""
         condition = rule.get("condition", {})
 
@@ -1389,36 +1428,55 @@ class TradeAlertQualifier:
             if alert.get("direction") != condition["direction"]:
                 return None
 
+        # Helper to get price from level data
+        def get_level_price(level_name: str) -> Optional[float]:
+            level_data = levels.get(level_name)
+            if level_data is None:
+                return None
+            if isinstance(level_data, dict):
+                return level_data.get("price")
+            return level_data
+
         # Check price above levels
-        if "price_above" in condition:
-            for level_name in condition["price_above"]:
-                level_price = levels.get(level_name)
-                if level_price and price <= level_price:
-                    return None
+        price_above = condition.get("price_above")
+        if price_above is not None and isinstance(price_above, list):
+            for level_name in price_above:
+                if isinstance(level_name, str):
+                    level_price = get_level_price(level_name)
+                    if level_price is not None and price <= level_price:
+                        return None
 
         # Check price below levels
-        if "price_below" in condition:
-            for level_name in condition["price_below"]:
-                level_price = levels.get(level_name)
-                if level_price and price >= level_price:
-                    return None
+        price_below = condition.get("price_below")
+        if price_below is not None and isinstance(price_below, list):
+            for level_name in price_below:
+                if isinstance(level_name, str):
+                    level_price = get_level_price(level_name)
+                    if level_price is not None and price >= level_price:
+                        return None
 
         # Check time range
-        if "_parsed_time_range" in condition:
-            start, end = condition["_parsed_time_range"]
-            if not (start <= current_time < end):
-                return None
+        parsed_range = condition.get("_parsed_time_range")
+        if parsed_range is not None and isinstance(parsed_range, tuple) and len(parsed_range) == 2:
+            start, end = parsed_range
+            if isinstance(start, time) and isinstance(end, time):
+                if not (start <= current_time < end):
+                    return None
 
         # All conditions met - apply rule
-        return {
-            "adjustment": rule.get("adjustment", 0),
-            "stop_modifier": rule.get("stop_modifier"),
-            "target_modifier": rule.get("target_modifier"),
-            "tag": f"rule:{rule.get('name', 'custom')}",
-        }
+        return CustomRuleResultDict(
+            adjustment=rule.get("adjustment", 0),
+            stop_modifier=rule.get("stop_modifier"),
+            target_modifier=rule.get("target_modifier"),
+            tag=f"rule:{rule.get('name', 'custom')}",
+        )
 
     def _check_hard_rejections(
-        self, alert: dict[str, Any], levels: dict[str, Any], price: float, config: dict[str, Any]
+        self,
+        alert: ParsedTradeAlertDict,
+        levels: LevelsDict,
+        price: float,
+        config: QualificationConfigDict,
     ) -> tuple[Optional[str], Optional[str]]:
         """
         Check for hard rejection conditions.
