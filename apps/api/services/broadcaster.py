@@ -23,12 +23,12 @@ import json
 import os
 from typing import Set
 
-from websockets.legacy.server import WebSocketServerProtocol
+from websockets.asyncio.server import ServerConnection
 
 from domain.types import JsonValue
 
 # Active WebSocket connections
-_active_websockets: Set[WebSocketServerProtocol] = set()
+_active_websockets: Set[ServerConnection] = set()
 
 
 def should_suppress_broadcast() -> bool:
@@ -51,12 +51,12 @@ def should_suppress_broadcast() -> bool:
     return False
 
 
-def get_websockets() -> Set[WebSocketServerProtocol]:
+def get_websockets() -> Set[ServerConnection]:
     """Get the set of active websockets."""
     return _active_websockets
 
 
-def add_websocket(ws: WebSocketServerProtocol) -> None:
+def add_websocket(ws: ServerConnection) -> None:
     """Add a websocket connection."""
     from utils.logger import log_info
 
@@ -64,7 +64,7 @@ def add_websocket(ws: WebSocketServerProtocol) -> None:
     log_info(f"WebSocket client connected. Total: {len(_active_websockets)}")
 
 
-def remove_websocket(ws: WebSocketServerProtocol) -> None:
+def remove_websocket(ws: ServerConnection) -> None:
     """Remove a websocket connection."""
     from utils.logger import log_info
 

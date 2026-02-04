@@ -579,7 +579,7 @@ class TradeService:
             await get_event_bus().publish(
                 "TradePendingEvent",
                 TradePendingEvent(
-                    trade=dict(trade),
+                    trade=trade,
                     timestamp=simulation_timestamp or datetime.now(pytz.UTC),
                     time_context=time_context,
                 ),
@@ -1915,14 +1915,13 @@ class TradeService:
         # Publish TradeOpenedEvent (subscribers handle WebSocket broadcast, TTS, positions snapshot)
         # Skip during backtesting to avoid noise
         if not is_backtest:
-            # Include qualified_score in trade dict for TTS formatter (avoids DB lookup in utils)
-            trade_with_score = dict(trade)
+            # Include qualified_score in trade for TTS formatter (avoids DB lookup in utils)
             if qualification_result:
-                trade_with_score["qualified_score"] = qualification_result.qualified_score
+                trade["qualified_score"] = qualification_result.qualified_score
             await get_event_bus().publish(
                 "TradeOpenedEvent",
                 TradeOpenedEvent(
-                    trade=trade_with_score,
+                    trade=trade,
                     timestamp=simulation_timestamp or datetime.now(pytz.UTC),
                     time_context=time_context,
                 ),

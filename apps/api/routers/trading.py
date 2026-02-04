@@ -13,7 +13,7 @@ import pytz
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from domain.types import TradeRow
+from domain.types import ScaleOutTargetDict, TradeRow
 from repositories import Repositories
 from schemas.responses import (
     CancelTradeResponse,
@@ -26,6 +26,8 @@ from schemas.responses import (
     OpenTradesResponse,
     PendingTradeResponse,
     PendingTradesResponse,
+    TagAnalysisItem,
+    TimeOfDayAnalysisItem,
     TradeClosedResponse,
     TradeLogsResponse,
     TradeStatsResponse,
@@ -223,8 +225,10 @@ async def get_trade_stats(
         avg_loss_dollars=stats["avg_loss_dollars"],
         profit_factor=stats["profit_factor"],
         exit_breakdown=stats["exit_breakdown"],
-        tag_analysis=stats["tag_analysis"],
-        time_of_day_analysis=stats["time_of_day_analysis"],
+        tag_analysis={k: TagAnalysisItem(**v) for k, v in stats["tag_analysis"].items()},
+        time_of_day_analysis={
+            k: TimeOfDayAnalysisItem(**v) for k, v in stats["time_of_day_analysis"].items()
+        },
     )
 
 
@@ -517,6 +521,7 @@ async def update_trade_price_profit_target(
                         )
 
     # Build scale_out targets
+    targets: list[ScaleOutTargetDict]
     if body.scale_out_targets is not None:
         # Use provided tiered targets directly
         targets = [{"points": t.points, "quantity": t.quantity} for t in body.scale_out_targets]
@@ -545,7 +550,7 @@ async def update_trade_price_profit_target(
     if updated:
         await get_event_bus().publish(
             "TradeSettingsChangedEvent",
-            TradeSettingsChangedEvent(trade=dict(updated), timestamp=datetime.now(pytz.UTC)),
+            TradeSettingsChangedEvent(trade=updated, timestamp=datetime.now(pytz.UTC)),
         )
 
     log_info(f"Trade {trade_id} profit targets updated: {new_value_display}")
@@ -584,7 +589,7 @@ async def update_trade_price_stop_loss(
     if updated:
         await get_event_bus().publish(
             "TradeSettingsChangedEvent",
-            TradeSettingsChangedEvent(trade=dict(updated), timestamp=datetime.now(pytz.UTC)),
+            TradeSettingsChangedEvent(trade=updated, timestamp=datetime.now(pytz.UTC)),
         )
 
     log_info(f"Trade {trade_id} price stop loss set to {body.price_stop_loss}")
@@ -645,10 +650,10 @@ async def update_pending_trade(
     # Publish pending trade update event (triggers positions broadcast)
     await get_event_bus().publish(
         "TradePendingEvent",
-        TradePendingEvent(trade=dict(updated_trade), timestamp=datetime.now(pytz.UTC)),
+        TradePendingEvent(trade=updated_trade, timestamp=datetime.now(pytz.UTC)),
     )
 
-    return {"status": "ok", "trade": dict(updated_trade)}
+    return {"status": "ok", "trade": updated_trade}
 
 
 @router.post("/manual", response_model=PendingTradeResponse | ManualTradeOpenedResponse)

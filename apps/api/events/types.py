@@ -71,7 +71,7 @@ class TradePendingEvent:
         - TTS announcement
     """
 
-    trade: dict  # Full trade data
+    trade: TradeRow  # Full trade data
     timestamp: datetime
     time_context: Optional["TimeContext"] = None
     backtest_run_id: Optional[str] = None
@@ -111,7 +111,7 @@ class TradeOpenedEvent:
         - Positions snapshot update
     """
 
-    trade: dict  # Full trade data
+    trade: TradeRow  # Full trade data
     timestamp: datetime
     time_context: Optional["TimeContext"] = None
     backtest_run_id: Optional[str] = None
@@ -152,7 +152,7 @@ class TradeSettingsChangedEvent:
         - WebSocket broadcast
     """
 
-    trade: dict  # Full trade data
+    trade: TradeRow  # Full trade data
     timestamp: datetime
     changed_fields: Optional[List[str]] = None
 

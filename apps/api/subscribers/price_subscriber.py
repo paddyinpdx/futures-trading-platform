@@ -332,7 +332,7 @@ class TradeTriggeredSubscriber:
                 await send_to_frontend("TradeTriggeredEvent", serialize_for_json(event.trade))
 
             if kokoro_tts:
-                msg = format_trade_open_for_tts(dict(event.trade))
+                msg = format_trade_open_for_tts(event.trade)
                 voice = select_voice(msg)
                 asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, "⚡"))
                 log_info(f"TTS: Pending order triggered - {msg}", "⚡")
@@ -378,7 +378,7 @@ class TradeOpenedSubscriber:
                 # No snapshot - frontend calls fetchAll() on trade events (REST authoritative)
 
             if kokoro_tts:
-                msg = format_trade_open_for_tts(dict(event.trade))
+                msg = format_trade_open_for_tts(event.trade)
                 voice = select_voice(msg)
                 asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, "🎯"))
                 log_info(f"TTS: Trade opened - {msg}", "🎯")
@@ -424,7 +424,7 @@ class TradeClosedSubscriber:
                 # No snapshot - frontend calls fetchAll() on trade events (REST authoritative)
 
             if kokoro_tts:
-                msg = format_trade_close_for_tts(dict(event.trade))
+                msg = format_trade_close_for_tts(event.trade)
                 voice = select_voice(msg)
                 icons = select_icons(msg)
                 asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, icons))

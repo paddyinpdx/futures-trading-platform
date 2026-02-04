@@ -11,8 +11,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from kokoro_onnx import Kokoro
-from websockets import WebSocketServerProtocol
-from websockets.server import serve as ws_serve
+from websockets.asyncio.server import ServerConnection, serve as ws_serve
 
 from brokers.schwab.auth import router as schwab_router
 from brokers.schwab.client import SchwabClient
@@ -324,7 +323,7 @@ kokoro_tts: Optional[Kokoro] = None
 
 
 # --- WebSocket Handling ---
-async def audio_websocket_handler(websocket: WebSocketServerProtocol):
+async def audio_websocket_handler(websocket: ServerConnection):
     """Handles new WebSocket connections."""
     add_websocket(websocket)
     log_debug(f"Client connected: {websocket.remote_address}")

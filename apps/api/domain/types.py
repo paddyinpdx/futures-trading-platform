@@ -95,6 +95,8 @@ class TradeRow(TypedDict, total=False):
     remaining_quantity: int
     initial_quantity: int
     runner_breakeven_triggered: bool
+    # Event-enrichment fields (added for TTS/broadcast, not in DB)
+    qualified_score: Optional[int]
 
 
 class TradePnlRow(TypedDict):
