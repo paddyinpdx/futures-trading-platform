@@ -501,8 +501,6 @@ class TradeItem(BaseModel):
     max_drawdown_pct: Optional[float] = Field(default=None, description="Max drawdown percentage")
 
     # Target/stop fields
-    profit_target_pct: Optional[float] = Field(default=None, description="Profit target percentage")
-    stop_loss_pct: Optional[float] = Field(default=None, description="Stop loss percentage")
     price_profit_target: Optional[float] = Field(default=None, description="Profit target price")
     price_stop_loss: Optional[float] = Field(default=None, description="Stop loss price")
     breakeven_mode: Optional[str] = Field(default=None, description="Breakeven mode")

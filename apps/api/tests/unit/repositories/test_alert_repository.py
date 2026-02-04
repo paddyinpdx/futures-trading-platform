@@ -263,8 +263,6 @@ class TestStoreConfidence:
             action = "trade"
             skip_reason = None
             tags = ["level_support"]
-            stop_loss_pct = 30.0
-            profit_target_pct = 50.0
             nearest_support = 5990.0
             nearest_resistance = 6010.0
             confluence_count = 2
@@ -303,8 +301,6 @@ class TestStoreConfidence:
             action = "skip"
             skip_reason = "volatility 21%ile < 25"
             tags = ["blocked:low_volatility:21%ile"]
-            stop_loss_pct = None
-            profit_target_pct = None
             nearest_support = None
             nearest_resistance = None
             confluence_count = 0
@@ -354,8 +350,6 @@ class TestStoreConfidence:
             action = "skip"
             skip_reason = "volatility 21%ile < 25"
             tags = ["blocked:low_volatility:21%ile"]
-            stop_loss_pct = None
-            profit_target_pct = None
             nearest_support = None
             nearest_resistance = None
             confluence_count = 0

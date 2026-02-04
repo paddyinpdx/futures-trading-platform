@@ -83,8 +83,6 @@ def default_qualification_result():
         action="trade",
         qualified_score=75,
         raw_score=70,
-        stop_loss_pct=30,
-        profit_target_pct=50,
         tags=["test_tag"],
     )
 
@@ -607,8 +605,6 @@ class TestHardRejections:
                 action="skip",
                 qualified_score=40,
                 raw_score=70,
-                stop_loss_pct=30,
-                profit_target_pct=50,
                 skip_reason="bullish_at_resistance",
             )
         )
@@ -669,8 +665,6 @@ class TestConfidenceThreshold:
                 action="trade",
                 qualified_score=55,  # Below 65 minimum
                 raw_score=70,
-                stop_loss_pct=30,
-                profit_target_pct=50,
             )
         )
 
@@ -733,8 +727,6 @@ class TestConfidenceThreshold:
                 action="trade",
                 qualified_score=65,  # Exactly at minimum
                 raw_score=70,
-                stop_loss_pct=30,
-                profit_target_pct=50,
             )
         )
 

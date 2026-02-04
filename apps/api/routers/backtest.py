@@ -21,12 +21,12 @@ from schemas.backtest import (
     BacktestRunResponse,
     DataAvailabilityInfo,
     DataAvailabilityResponse,
-    ManagementConfig,
     PositionConfig,
 )
 from schemas.trading_profiles import ProfileSettings
 from services.data_availability import check_backtest_requirements, DataType
 from domain.types import JsonValue
+from utils.dict_utils import deep_merge
 from utils.dependencies import get_config, get_db, get_repositories, get_trading_engine
 from utils.exceptions import ValidationError
 from utils.logger import log_info, log_warning
@@ -131,8 +131,6 @@ async def run_backtest(
     log_info(f"Created backtest run {run_id}")
 
     # Build validated config for backtester
-    # Map from new ManagementSettings structure to old ManagementConfig format
-    exit_settings = run_config.management.exit_settings
     backtest_config = BacktestRunConfig(
         date_start=date_start,
         date_end=date_end,
@@ -142,17 +140,6 @@ async def run_backtest(
             quantity=run_config.position.quantity,
         ),
         qualification=run_config.qualification.model_dump(),
-        management=ManagementConfig(
-            profit_target_pct=50,  # Legacy field - not used in new architecture
-            stop_loss_pct=30,  # Legacy field - stop_loss_points is used instead
-            max_open_trades=run_config.management.max_open_trades,
-            breakeven=exit_settings.breakeven.model_dump() if exit_settings.breakeven else {},
-            trailing=exit_settings.trailing.model_dump() if exit_settings.trailing else {},
-            exit_on_loss_of_ema=exit_settings.ema_exit.model_dump()
-            if exit_settings.ema_exit
-            else {},
-            eod_risk_close=run_config.management.eod_risk_close.model_dump(),
-        ),
         backtest_run_id=run_id,
     )
 
@@ -223,7 +210,7 @@ async def _build_run_config(
     # Apply settings_override if provided
     if body.settings_override:
         override = cast(dict[str, JsonValue], body.settings_override)
-        run_config = backtesting.deep_merge(run_config, override)
+        run_config = deep_merge(run_config, override)
 
     # Apply trade_alert_qualification override (convenience param for qualification settings)
     if body.trade_alert_qualification:
@@ -231,7 +218,7 @@ async def _build_run_config(
             run_config["qualification"] = {}
         qual_config = cast(dict[str, JsonValue], run_config.get("qualification", {}))
         qual_override = cast(dict[str, JsonValue], body.trade_alert_qualification)
-        run_config["qualification"] = backtesting.deep_merge(qual_config, qual_override)
+        run_config["qualification"] = deep_merge(qual_config, qual_override)
 
     # Parse into ProfileSettings for type safety (validates structure)
     # If run_config is empty (no profile resolved), we can't create a valid ProfileSettings.

@@ -12,17 +12,6 @@ All values are named clearly for easy configuration changes.
 class QualificationConstants:
     """Named constants for trade alert qualification thresholds."""
 
-    # === Default Trade Parameters ===
-    DEFAULT_STOP_LOSS_PCT = 30
-    DEFAULT_PROFIT_TARGET_PCT = 50
-
-    # === Stop/Target Clamps ===
-    # These prevent unreasonable stop loss / profit target values
-    MIN_STOP_LOSS_PCT = 10
-    MAX_STOP_LOSS_PCT = 50
-    MIN_PROFIT_TARGET_PCT = 20
-    MAX_PROFIT_TARGET_PCT = 100
-
     # === Level Context Thresholds ===
     # How close (in points) price must be to a level to consider it relevant
     # Different tickers have different point values, so thresholds vary

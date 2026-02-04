@@ -934,10 +934,8 @@ class SystemConfigDict(TypedDict, total=False):
     - trading: Main trading configuration block
     - logging: Logging configuration
 
-    Optional/legacy fields (may be present for overrides):
+    Optional fields:
     - trade_alert_qualification: Qualification config overrides
-    - profit_target_pct: Legacy profit target override
-    - stop_loss_pct: Legacy stop loss override
     """
 
     # Core fields from system.yml
@@ -946,8 +944,6 @@ class SystemConfigDict(TypedDict, total=False):
 
     # Optional override fields (used by backtesting)
     trade_alert_qualification: JsonValue
-    profit_target_pct: float
-    stop_loss_pct: float
 
 
 class BacktestPositionConfigDict(TypedDict):
@@ -976,8 +972,6 @@ class BacktestParamsDict(TypedDict, total=False):
     trade_alert_qualification: JsonValue
 
     # Management config
-    profit_target_pct: Optional[float]
-    stop_loss_pct: float
     max_open_trades: int
     breakeven: JsonValue
     trailing: JsonValue
@@ -1119,10 +1113,6 @@ class QualificationConfigDict(TypedDict, total=False):
     # === REQUIRED ===
     # This field MUST be present - qualifier raises ValueError if missing
     min_qualified_trade_alert_score: int
-
-    # === Trade Parameters (optional, have defaults) ===
-    stop_loss_pct: float  # Default: 10.0 (C.DEFAULT_STOP_LOSS_PCT)
-    profit_target_pct: float  # Default: 20.0 (C.DEFAULT_PROFIT_TARGET_PCT)
 
     # === Level Weights (optional, merged with defaults) ===
     level_weights: dict[str, float]  # Per-level weight overrides

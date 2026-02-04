@@ -475,12 +475,6 @@ class AlertRepository(BaseRepository):
             "action": qualification_result.action,
             "skip_reason": qualification_result.skip_reason,
             "tags": qualification_result.tags,
-            "stop_loss_pct": float(qualification_result.stop_loss_pct)
-            if qualification_result.stop_loss_pct
-            else None,
-            "profit_target_pct": float(qualification_result.profit_target_pct)
-            if qualification_result.profit_target_pct
-            else None,
             "nearest_support": qualification_result.nearest_support,
             "nearest_resistance": qualification_result.nearest_resistance,
             "confluence_count": qualification_result.confluence_count,
@@ -557,8 +551,6 @@ class AlertRepository(BaseRepository):
             "action": "skip",
             "skip_reason": skip_reason,
             "tags": [],
-            "stop_loss_pct": None,
-            "profit_target_pct": None,
             "nearest_support": None,
             "nearest_resistance": None,
             "confluence_count": 0,

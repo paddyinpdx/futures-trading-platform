@@ -53,8 +53,6 @@ class TradeAlertQualificationResult:
     action: str  # "trade", "skip"
     qualified_score: int
     raw_score: int
-    stop_loss_pct: float
-    profit_target_pct: float
     tags: list[str] = field(default_factory=list)
     skip_reason: Optional[str] = None
 
@@ -73,8 +71,6 @@ class TradeAlertQualificationResult:
             "action": self.action,
             "qualified_score": self.qualified_score,
             "raw_score": self.raw_score,
-            "stop_loss_pct": self.stop_loss_pct,
-            "profit_target_pct": self.profit_target_pct,
             "tags": self.tags,
             "skip_reason": self.skip_reason,
             "nearest_support": self.nearest_support,
@@ -239,10 +235,6 @@ class TradeAlertQualifier:
         # Initialize trace builder (simple table format)
         trace = QualificationTrace(direction, raw_score)
 
-        # Base parameters (can be modified by rules)
-        stop_loss_pct = config.get("stop_loss_pct", C.DEFAULT_STOP_LOSS_PCT)
-        profit_target_pct = config.get("profit_target_pct", C.DEFAULT_PROFIT_TARGET_PCT)
-
         # Use the alert price for level evaluation
         # Previous code used cached prices which could be stale, causing incorrect
         # above/below comparisons (e.g., level at 6921.34 appeared above stale cached
@@ -367,10 +359,6 @@ class TradeAlertQualifier:
                     )
                     support_proximity_applied = True
 
-                    # Tighter stop when near support
-                    stop_modifier = proximity_config.get("support_stop_modifier", -10)
-                    stop_loss_pct = max(C.MIN_STOP_LOSS_PCT, stop_loss_pct + stop_modifier)
-
             # Bullish into resistance = bad
             if nearest_resistance and nearest_resistance["distance"] < max_distance:
                 if nearest_resistance["side"] == "below":
@@ -415,9 +403,6 @@ class TradeAlertQualifier:
                         reported_at=lvl_created,
                     )
                     resistance_proximity_applied = True
-
-                    stop_modifier = proximity_config.get("resistance_stop_modifier", -10)
-                    stop_loss_pct = max(C.MIN_STOP_LOSS_PCT, stop_loss_pct + stop_modifier)
 
             # Bearish into support = bad
             if nearest_support and nearest_support["distance"] < max_distance:
@@ -586,8 +571,6 @@ class TradeAlertQualifier:
                         action="skip",
                         qualified_score=score,
                         raw_score=raw_score,
-                        stop_loss_pct=stop_loss_pct,
-                        profit_target_pct=profit_target_pct,
                         tags=tags
                         + [
                             f"blocked:low_volatility:{market_conditions['volatility_percentile']}%ile"
@@ -898,12 +881,6 @@ class TradeAlertQualifier:
             if rule_result:
                 adj = rule_result.get("adjustment", 0)
                 score += adj
-                stop_mod = rule_result.get("stop_modifier")
-                if stop_mod is not None:
-                    stop_loss_pct += stop_mod
-                target_mod = rule_result.get("target_modifier")
-                if target_mod is not None:
-                    profit_target_pct += target_mod
                 tag = rule_result.get("tag")
                 if tag is not None:
                     tags.append(tag)
@@ -939,8 +916,6 @@ class TradeAlertQualifier:
                 action="skip",
                 qualified_score=score,
                 raw_score=raw_score,
-                stop_loss_pct=stop_loss_pct,
-                profit_target_pct=profit_target_pct,
                 tags=tags,
                 skip_reason=rejection,
                 nearest_support=nearest_support,
@@ -953,10 +928,6 @@ class TradeAlertQualifier:
 
         # Clamp values (no upper cap on confidence)
         score = max(0, score)
-        stop_loss_pct = max(C.MIN_STOP_LOSS_PCT, min(C.MAX_STOP_LOSS_PCT, stop_loss_pct))
-        profit_target_pct = max(
-            C.MIN_PROFIT_TARGET_PCT, min(C.MAX_PROFIT_TARGET_PCT, profit_target_pct)
-        )
 
         # === Stage 7: Min Score Threshold check ===
         if "min_qualified_trade_alert_score" not in config:
@@ -974,8 +945,6 @@ class TradeAlertQualifier:
                 action="skip",
                 qualified_score=score,
                 raw_score=raw_score,
-                stop_loss_pct=stop_loss_pct,
-                profit_target_pct=profit_target_pct,
                 tags=tags + [f"below_min_score:{score}<{min_score}"],
                 skip_reason=f"score {score} < min {min_score}",
                 nearest_support=nearest_support,
@@ -997,8 +966,6 @@ class TradeAlertQualifier:
             action="trade",
             qualified_score=score,
             raw_score=raw_score,
-            stop_loss_pct=stop_loss_pct,
-            profit_target_pct=profit_target_pct,
             tags=tags,
             nearest_support=nearest_support,
             nearest_resistance=nearest_resistance,

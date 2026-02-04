@@ -84,7 +84,7 @@ See: plans/backtester-event-driven.md for the full design.
 """
 
 from datetime import date, datetime, timedelta
-from typing import TYPE_CHECKING, Union, cast
+from typing import TYPE_CHECKING, Union
 
 import pytz
 
@@ -287,22 +287,6 @@ def _create_event_stream(
     return all_events
 
 
-def deep_merge(base: dict[str, JsonValue], override: dict[str, JsonValue]) -> dict[str, JsonValue]:
-    """Deep merge two dicts, override takes precedence."""
-    result = dict(base)  # Shallow copy
-    for key, value in override.items():
-        if key in result and isinstance(result[key], dict) and isinstance(value, dict):
-            # Recursive merge for nested dicts
-            # Cast needed for result[key]: isinstance narrows to dict but not dict[str, JsonValue]
-            result[key] = deep_merge(
-                cast(dict[str, JsonValue], result[key]),
-                value,
-            )
-        else:
-            result[key] = value
-    return result
-
-
 async def run_backtest(
     run_config: "BacktestRunConfig",
     db_pool: "asyncpg.Pool[asyncpg.Record]",
@@ -389,13 +373,6 @@ def _config_to_params(run_config: "BacktestRunConfig") -> BacktestParamsDict:
             "quantity": run_config.position.quantity,
         },
         "trade_alert_qualification": run_config.qualification,
-        "profit_target_pct": run_config.management.profit_target_pct,
-        "stop_loss_pct": run_config.management.stop_loss_pct,
-        "max_open_trades": run_config.management.max_open_trades,
-        "breakeven": run_config.management.breakeven,
-        "trailing": run_config.management.trailing,
-        "exit_on_loss_of_ema": run_config.management.exit_on_loss_of_ema,
-        "eod_risk_close": run_config.management.eod_risk_close,
     }
 
     if run_config.backtest_run_id:
@@ -416,27 +393,6 @@ async def _run_single_day_impl(
         backtest_date = date.fromisoformat(date_str)
     except ValueError:
         return {"error": f"Invalid date format: {date_str}"}
-
-    # Build trade alert qualifier config with overrides
-    # Cast needed: .get() returns JsonValue but we know these are dicts
-    base_qualifier_config = cast(
-        dict[str, JsonValue], config.get("trade_alert_qualification") or {}
-    )
-    qualifier_override = cast(dict[str, JsonValue], params.get("trade_alert_qualification") or {})
-    qualifier_config = deep_merge(base_qualifier_config, qualifier_override)
-
-    # Build trading config from params or config (no more modes)
-    profit_target = params.get("profit_target_pct", config.get("profit_target_pct", 50))
-    stop_loss = params.get("stop_loss_pct", config.get("stop_loss_pct", 30))
-
-    if "profit_target_pct" not in qualifier_override:
-        qualifier_config["profit_target_pct"] = profit_target if profit_target is not None else 500
-    if "stop_loss_pct" not in qualifier_override:
-        qualifier_config["stop_loss_pct"] = stop_loss if stop_loss is not None else 30
-
-    log_info(
-        f"Backtest profit_target={qualifier_config.get('profit_target_pct')}%, stop_loss={qualifier_config.get('stop_loss_pct')}%"
-    )
 
     tz = trading_engine.tz
 

@@ -20,7 +20,6 @@ from services.trading._qualification import (
     TradeAlertQualificationResult,
     TradeAlertQualifier,
 )
-from services.trading.qualification_constants import C
 
 
 @pytest.fixture
@@ -28,8 +27,6 @@ def base_config():
     """Minimal config for testing."""
     return {
         "min_qualified_trade_alert_score": 65,
-        "stop_loss_pct": 30,
-        "profit_target_pct": 50,
         "level_context": {
             "threshold": 5,
             "resistance_penalty": 0.5,
@@ -86,15 +83,6 @@ def sample_levels():
     }
 
 
-class TestQualificationConstants:
-    """Tests for QualificationConstants values."""
-
-    def test_stop_target_clamps_are_ordered(self):
-        """Stop/target clamps should have min < max."""
-        assert C.MIN_STOP_LOSS_PCT < C.MAX_STOP_LOSS_PCT
-        assert C.MIN_PROFIT_TARGET_PCT < C.MAX_PROFIT_TARGET_PCT
-
-
 class TestTradeAlertQualificationResult:
     """Tests for TradeAlertQualificationResult dataclass."""
 
@@ -104,8 +92,6 @@ class TestTradeAlertQualificationResult:
             action="trade",
             qualified_score=80,
             raw_score=70,
-            stop_loss_pct=30,
-            profit_target_pct=50,
             tags=["tag1", "tag2"],
             nearest_support={"name": "vwap", "price": 6000},
             confluence_count=3,
@@ -126,8 +112,6 @@ class TestTradeAlertQualificationResult:
             action="skip",
             qualified_score=40,
             raw_score=50,
-            stop_loss_pct=30,
-            profit_target_pct=50,
             skip_reason="low_volatility",
         )
 
@@ -583,8 +567,6 @@ class TestMarketConditions:
         """Freight train penalty should be configurable."""
         config = {
             "min_qualified_trade_alert_score": 65,
-            "stop_loss_pct": 30,
-            "profit_target_pct": 50,
             "conditions": {
                 "freight_train_penalty": -15,  # Custom penalty
                 "min_volatility_percentile": 25,
@@ -698,8 +680,6 @@ class TestFullProcessPipeline:
 
         assert result.action == "trade"
         assert result.raw_score == 70
-        assert result.stop_loss_pct > 0
-        assert result.profit_target_pct > 0
 
     def test_basic_bearish_qualification(self, qualifier, sample_levels):
         """Basic bearish trade should be qualified."""
@@ -758,26 +738,6 @@ class TestFullProcessPipeline:
         assert result.action == "skip"
         assert "bullish_at_resistance" in result.skip_reason
 
-    def test_stop_loss_clamped_to_range(self, qualifier, sample_levels):
-        """Stop loss should be clamped to min/max range."""
-        alert = {"direction": "bullish", "raw_score": 70}
-        pt_tz = pytz.timezone("America/Los_Angeles")
-        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-
-        result = qualifier.process(alert, sample_levels, 6000.0, alert_time=alert_time)
-
-        assert C.MIN_STOP_LOSS_PCT <= result.stop_loss_pct <= C.MAX_STOP_LOSS_PCT
-
-    def test_profit_target_clamped_to_range(self, qualifier, sample_levels):
-        """Profit target should be clamped to min/max range."""
-        alert = {"direction": "bullish", "raw_score": 70}
-        pt_tz = pytz.timezone("America/Los_Angeles")
-        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-
-        result = qualifier.process(alert, sample_levels, 6000.0, alert_time=alert_time)
-
-        assert C.MIN_PROFIT_TARGET_PCT <= result.profit_target_pct <= C.MAX_PROFIT_TARGET_PCT
-
     def test_fvg_bonus_applied(self, qualifier, sample_levels):
         """FVG zone bonus should be applied when price is in aligned zone."""
         alert = {"direction": "bullish", "raw_score": 70}
@@ -819,7 +779,8 @@ class TestFullProcessPipeline:
     def test_override_config_applies(self, qualifier, sample_levels):
         """Override config should be applied for backtesting."""
         alert = {"direction": "bullish", "raw_score": 70}
-        override_config = {"stop_loss_pct": 40, "profit_target_pct": 80}
+        # Override min_qualified_trade_alert_score to test config override mechanism
+        override_config = {"min_qualified_trade_alert_score": 50}
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
@@ -827,9 +788,9 @@ class TestFullProcessPipeline:
             alert, sample_levels, 6000.0, override_config=override_config, alert_time=alert_time
         )
 
-        # Base values should come from override
-        # (may be modified by proximity rules)
-        assert result.stop_loss_pct >= 10  # At least min
+        # Trade should pass with the overridden threshold
+        assert result.action == "trade"
+        assert result.qualified_score >= 50
 
     def test_hard_rejection_skips_trade(self, qualifier, sample_levels):
         """Hard rejection should skip the trade."""

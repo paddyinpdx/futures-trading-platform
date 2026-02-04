@@ -95,20 +95,6 @@ class PositionConfig(BaseModel):
     quantity: int = Field(default=1, ge=1, description="Contracts per trade")
 
 
-class ManagementConfig(BaseModel):
-    """Trade management configuration from trading profile."""
-
-    profit_target_pct: Optional[float] = Field(default=50, description="Profit target %")
-    stop_loss_pct: float = Field(default=30, description="Stop loss %")
-    max_open_trades: int = Field(default=10, description="Max concurrent trades")
-    breakeven: dict[str, Any] = Field(default_factory=dict, description="Breakeven trigger config")
-    trailing: dict[str, Any] = Field(default_factory=dict, description="Trailing stop config")
-    exit_on_loss_of_ema: dict[str, Any] = Field(default_factory=dict, description="EMA exit config")
-    eod_risk_close: dict[str, Any] = Field(
-        default_factory=dict, description="EOD risk close config"
-    )
-
-
 class BacktestRunConfig(BaseModel):
     """Validated configuration for running a backtest.
 
@@ -130,9 +116,6 @@ class BacktestRunConfig(BaseModel):
 
     # Qualification rules (from profile.qualification)
     qualification: dict[str, Any] = Field(default_factory=dict)
-
-    # Management config (from profile.management)
-    management: ManagementConfig = Field(default_factory=ManagementConfig)
 
     # Run tracking
     backtest_run_id: Optional[UUID] = None
@@ -240,7 +223,6 @@ class BacktestTradeItem(BaseModel):
     quantity: Optional[int] = Field(default=None, description="Number of contracts/shares")
 
     # Trade parameters
-    stop_loss_pct: Optional[float] = Field(default=None, description="Stop loss percentage")
     tags: Optional[str] = Field(default=None, description="Trade tags")
     trading_account: Optional[str] = Field(default=None, description="Trading account")
 

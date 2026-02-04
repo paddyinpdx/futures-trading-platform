@@ -800,8 +800,6 @@ class TradeOpeningSubscriber:
                     action=qd.get("action", "trade"),
                     qualified_score=qd.get("qualified_score", event.qualified_score),
                     raw_score=qd.get("raw_score", event.raw_score),
-                    stop_loss_pct=qd.get("stop_loss_pct", 0),
-                    profit_target_pct=qd.get("profit_target_pct", 0),
                     tags=qd.get("tags", []),
                     skip_reason=qd.get("skip_reason"),
                     nearest_support=qd.get("nearest_support"),
