@@ -35,12 +35,26 @@ from context import TimeContext
 TimeContext = TimeContext
 from domain import Trade, TradeAlert
 from domain.types import (
+    BreakevenSettingsDict,
+    EMAExitSettingsDict,
+    ExitSettingsDict,
     FVGZoneDict,
+    JsonValue,
+    LvlRevExitSettingsDict,
     MarketConditionsDict,
     ParsedTradeAlertDict,
+    PartialCloseResultDict,
+    PositionPnlUpdateEntryDict,
+    PositionsPnlUpdateDict,
     QualificationConfigDict,
+    ScaleOutSettingsDict,
+    ScaleOutTargetDict,
+    TickerPriceInfoDict,
+    TradeActionResultDict,
+    TradeAlertWithQualification,
     TradeCreateInput,
     TradeRow,
+    TrailingSettingsDict,
 )
 from repositories import Repositories
 from repositories.alerts import AlertRepository
@@ -75,6 +89,8 @@ from .trade_monitoring_service import (
 
 # Type checking imports
 if TYPE_CHECKING:
+    from brokers.schwab.client import SchwabClient
+    from schemas.system_config import AccountConfig
     from services.error_service import ErrorService
 
 
@@ -87,7 +103,7 @@ if TYPE_CHECKING:
 class PendingTradeDecision:
     """Decision to trigger a pending trade."""
 
-    pending_trade: dict[str, Any]
+    pending_trade: TradeRow
     trigger_price: float
     trade_alert_qualification_id: Optional[UUID] = None
     alert_id: Optional[UUID] = None
@@ -122,7 +138,7 @@ class TradeService:
         self,
         db_pool: asyncpg.Pool,
         system_config: SystemConfig,
-        schwab_clients: Optional[dict[str, Any]] = None,
+        schwab_clients: Optional[dict[str, "SchwabClient"]] = None,
         price_provider: Optional[PriceProvider] = None,
         qualification_config: Optional[QualificationConfigDict] = None,
         error_service: Optional["ErrorService"] = None,
@@ -200,7 +216,7 @@ class TradeService:
         existing_alert_id: Optional[str] = None,
         position_config: Optional[PositionSettings] = None,
         profile_name: Optional[str] = None,
-    ) -> dict[str, Any]:
+    ) -> TradeActionResultDict:
         """
         Process a trade alert and potentially open a trade.
 
@@ -229,7 +245,7 @@ class TradeService:
 
         # Handle skip actions - return as-is with API-compatible format
         if result.action == "skip":
-            response: dict[str, Any] = {
+            response: TradeActionResultDict = {
                 "action": "skip" if result.reason != "trading_disabled" else "disabled",
                 "alert_id": str(result.alert_id) if result.alert_id else None,
             }
@@ -242,7 +258,10 @@ class TradeService:
             if result.qualification_tags:
                 response["qualification_tags"] = result.qualification_tags
             if result.qualification_result:
-                response["qualification"] = result.qualification_result.to_dict()
+                # to_dict() returns dict[str, object], cast to JsonValue for TradeActionResultDict
+                response["qualification"] = cast(
+                    dict[str, "JsonValue"], result.qualification_result.to_dict()
+                )
             return response
 
         # Handle requires_confirmation
@@ -273,10 +292,9 @@ class TradeService:
                 # Restrictions not met - create pending order with approval_required=True
                 alert_price = alert.get("price")
                 current_price = float(alert_price) if alert_price is not None else 0.0
-                # Cast alert to dict until create_pending_trade is updated (Phase 3)
                 trade = await self.create_pending_trade(
                     alert_id,
-                    dict(alert),
+                    alert,
                     limit_price=current_price,
                     trade_alert_qualification_id=result.trade_alert_qualification_id,
                     account_name=account_name,
@@ -300,10 +318,9 @@ class TradeService:
             if require_approval:
                 alert_price = alert.get("price")
                 current_price = float(alert_price) if alert_price is not None else 0.0
-                # Cast alert to dict until create_pending_trade is updated (Phase 3)
                 trade = await self.create_pending_trade(
                     alert_id,
-                    dict(alert),
+                    alert,
                     limit_price=current_price,
                     trade_alert_qualification_id=result.trade_alert_qualification_id,
                     time_context=time_context,
@@ -322,10 +339,9 @@ class TradeService:
                 }
 
             # Open the trade
-            # Cast alert to dict until _create_trade is updated (Phase 3)
             trade = await self._create_trade(
                 alert_id,
-                dict(alert),
+                alert,
                 trade_alert_qualification_id=result.trade_alert_qualification_id,
                 qualification_tags=result.qualification_tags,
                 qualification_result=result.qualification_result,
@@ -355,7 +371,7 @@ class TradeService:
     async def open_trade_from_qualified_alert(
         self,
         alert_id: UUID,
-        alert: dict[str, Any],
+        alert: ParsedTradeAlertDict,
         trade_alert_qualification_id: Optional[UUID] = None,
         qualification_tags: Optional[list[str]] = None,
         qualification_result: Optional[TradeAlertQualificationResult] = None,
@@ -364,8 +380,8 @@ class TradeService:
         backtest_run_id: Optional[str] = None,
         position_config: Optional[PositionSettings] = None,
         profile_name: Optional[str] = None,
-        exit_settings_config: Optional[dict[str, Any]] = None,
-    ) -> dict[str, Any]:
+        exit_settings_config: Optional[ExitSettingsDict] = None,
+    ) -> TradeActionResultDict:
         """
         Open a trade from an already-qualified alert.
 
@@ -394,7 +410,7 @@ class TradeService:
 
         if restrictions_apply:
             # Restrictions not met - create pending order with approval_required=True
-            current_price = float(alert.get("price", 0))
+            current_price = float(alert.get("price") or 0)
             trade = await self.create_pending_trade(
                 alert_id,
                 alert,
@@ -451,7 +467,7 @@ class TradeService:
         existing_alert_id: Optional[str] = None,
         position_config: Optional[PositionSettings] = None,
         profile_name: Optional[str] = None,
-    ) -> dict[str, Any]:
+    ) -> TradeActionResultDict:
         """
         Process incoming trade alert and potentially open trade.
 
@@ -485,7 +501,7 @@ class TradeService:
     async def create_pending_trade(
         self,
         alert_id: UUID,
-        alert: dict[str, Any],
+        alert: ParsedTradeAlertDict,
         limit_price: float,
         trade_alert_qualification_id: Optional[UUID] = None,
         account_name: Optional[str] = None,
@@ -537,7 +553,7 @@ class TradeService:
 
         ticker = self._resolve_ticker(ticker, position_config, account, alert)
         trade_quantity = position_config.quantity
-        direction = alert.get("direction", "bullish")
+        direction = alert.get("direction") or "bullish"
 
         # Determine breakeven_mode - default to "price_pct" if not provided
         # (Breakeven mode is now specified in profile's exit_settings, not system config)
@@ -548,7 +564,7 @@ class TradeService:
         simulation_timestamp = time_context.current_time if time_context else None
 
         # Build exit_settings: use explicit params if provided, otherwise resolve from profile
-        exit_settings: dict[str, Any] = {}
+        exit_settings: ExitSettingsDict = {}
         if price_stop_loss is not None or price_profit_target is not None:
             # Explicit params provided - use them
             if price_stop_loss is not None:
@@ -556,10 +572,13 @@ class TradeService:
             if price_profit_target is not None:
                 exit_settings["take_profit"] = {"static_price": price_profit_target}
             if price_breakeven is not None or breakeven_mode:
-                exit_settings["breakeven"] = {
-                    "mode": breakeven_mode or "price_pct",
-                    "static_price": price_breakeven,
-                }
+                exit_settings["breakeven"] = cast(
+                    BreakevenSettingsDict,
+                    {
+                        "mode": breakeven_mode or "price_pct",
+                        "static_price": price_breakeven,
+                    },
+                )
         else:
             # No explicit exit params - resolve from profile
             resolved = await self._resolve_exit_settings(limit_price, direction, profile_name)
@@ -576,7 +595,8 @@ class TradeService:
                 "limit_price": Decimal(str(limit_price)),
                 "trading_account": account_name,
                 "quantity": trade_quantity,
-                "exit_settings": exit_settings if exit_settings else None,
+                # ExitSettingsDict is JSON-serializable, cast for TradeCreateInput
+                "exit_settings": cast(JsonValue, exit_settings) if exit_settings else None,
                 "approval_required": approval_required,
                 "opened_at": simulation_timestamp,
             }
@@ -637,14 +657,14 @@ class TradeService:
             direction = "bearish"
 
         # Build alert-like dict for _create_trade
-        alert = {
+        alert: ParsedTradeAlertDict = {
             "ticker": ticker,
             "direction": direction,
-            "price": price,
+            "price": Decimal(str(price)),
         }
 
         # Build resolved exit_settings from explicit prices
-        exit_settings_dict: dict[str, Any] = {}
+        exit_settings_dict: ExitSettingsDict = {}
 
         if price_stop_loss is not None:
             exit_settings_dict["stop_loss"] = {
@@ -665,7 +685,7 @@ class TradeService:
             }
 
         # If no exit settings specified, use None to trigger profile-based lookup
-        exit_settings_resolved: Optional[dict[str, Any]] = (
+        exit_settings_resolved: Optional[ExitSettingsDict] = (
             exit_settings_dict if exit_settings_dict else None
         )
 
@@ -834,7 +854,7 @@ class TradeService:
         exit_price: float,
         exit_reason: str,
         time_context: Optional[TimeContext] = None,
-    ) -> dict[str, Any]:
+    ) -> PartialCloseResultDict:
         """
         Close part of a trade (scale-out exit).
 
@@ -934,7 +954,7 @@ class TradeService:
 
     def check_scale_out_exits(
         self,
-        trade: dict[str, Any],
+        trade: TradeRow,
         current_price: float,
         scale_out_settings: ScaleOutSettings,
     ) -> list[ScaleOutExitAction]:
@@ -1240,7 +1260,7 @@ class TradeService:
             if should_trigger:
                 decisions.append(
                     PendingTradeDecision(
-                        pending_trade=dict(pending),
+                        pending_trade=pending,  # TradeRow, no dict() wrapping needed
                         trigger_price=current_price,
                         trade_alert_qualification_id=pending.get("trade_alert_qualification_id"),
                         # TradeRow uses trade_alert_qualification_id, not alert_id
@@ -1279,9 +1299,9 @@ class TradeService:
                     pending_exit_settings = {}
 
             # Open the actual trade with exit settings from pending order
-            # Cast JSONB exit_settings to dict[str, Any] for type safety
-            exit_config = (
-                cast(dict[str, Any], pending_exit_settings) if pending_exit_settings else None
+            # Cast JSONB exit_settings to ExitSettingsDict for type safety
+            exit_config: Optional[ExitSettingsDict] = (
+                cast(ExitSettingsDict, pending_exit_settings) if pending_exit_settings else None
             )
             trade = await self._create_trade(
                 decision.alert_id,
@@ -1338,17 +1358,18 @@ class TradeService:
 
             # Check order status via Schwab API
             try:
-                # Get the order ID from trade metadata
-                order_id = trade.get("broker_order_id")
+                # Get the order ID from trade metadata (not in TradeRow TypedDict - broker-specific)
+                order_id = cast(Optional[str], trade.get("broker_order_id"))
                 if not order_id:
                     continue
 
-                order_status = await schwab_client.get_order_status(order_id)
+                # get_order_status is synchronous
+                order_status = schwab_client.get_order_status(order_id)
 
-                if order_status.get("status") == "FILLED":
+                if order_status.status == "FILLED":
                     # Order was filled - close the trade
-                    fill_price = order_status.get("filledPrice", float(trade["entry_price"]))
-                    exit_reason = order_status.get("orderType", "broker_filled")
+                    fill_price = order_status.filled_price or float(trade["entry_price"])
+                    exit_reason = "broker_filled"
 
                     closed_trade = await self.close_trade(
                         trade["id"],
@@ -1467,10 +1488,10 @@ class TradeService:
         row = await self.trade_repo.get_trade_by_id(trade_id)
         if row is None:
             return None
-        # Cast TradeRow to dict for from_dict (TypedDict is a dict subtype)
+        # Trade.from_dict expects dict[str, Any], cast TradeRow for boundary
         return Trade.from_dict(cast(dict[str, Any], row))
 
-    async def get_alert_confidence(self, alert_id: str) -> Optional[dict[str, Any]]:
+    async def get_alert_confidence(self, alert_id: str) -> Optional[TradeAlertWithQualification]:
         """
         Get existing confidence record for an alert.
 
@@ -1480,7 +1501,9 @@ class TradeService:
         Returns:
             Qualification dict with alert data or None if not found
         """
-        return await self.alert_repo.get_confidence_with_alert(UUID(alert_id))
+        result = await self.alert_repo.get_confidence_with_alert(UUID(alert_id))
+        # Repository returns complex join - cast to TypedDict
+        return cast(Optional[TradeAlertWithQualification], result)
 
     async def get_closed_trades_for_run(
         self,
@@ -1512,8 +1535,8 @@ class TradeService:
         alert: TradeAlert,
         levels: Dict[str, float],
         current_price: float,
-        zones: Optional[List[dict[str, Any]]] = None,
-        market_conditions: Optional[dict[str, Any]] = None,
+        zones: Optional[List[FVGZoneDict]] = None,
+        market_conditions: Optional[MarketConditionsDict] = None,
     ) -> TradeAlertQualificationResult:
         """
         Qualify a trade alert through the rules pipeline.
@@ -1539,15 +1562,12 @@ class TradeService:
                 "raw_score": alert.raw_score,
             },
         )
-        # Cast zones and conditions to their expected types
-        fvg_zones = cast(list[FVGZoneDict], zones) if zones else None
-        conditions = cast(MarketConditionsDict, market_conditions) if market_conditions else None
         return self.qualifier.process(
             alert=alert_dict,
             levels=levels,
             current_price=current_price,
-            fvg_zones=fvg_zones,
-            market_conditions=conditions,
+            fvg_zones=zones,
+            market_conditions=market_conditions,
         )
 
     # =========================================================================
@@ -1661,7 +1681,7 @@ class TradeService:
     async def _create_trade(
         self,
         alert_id: Optional[UUID],  # None for manual trades
-        alert: dict[str, Any],
+        alert: ParsedTradeAlertDict,
         trade_alert_qualification_id: Optional[UUID] = None,
         qualification_tags: Optional[list[str]] = None,
         qualification_result: Optional[TradeAlertQualificationResult] = None,
@@ -1671,7 +1691,7 @@ class TradeService:
         backtest_run_id: Optional[str] = None,
         position_config: Optional[PositionSettings] = None,
         profile_name: Optional[str] = None,
-        exit_settings_config: Optional[dict[str, Any]] = None,
+        exit_settings_config: Optional[ExitSettingsDict] = None,
     ) -> TradeRow:
         """
         Create and open a new trade (simulated or live).
@@ -1722,7 +1742,7 @@ class TradeService:
         ticker = self._resolve_ticker(ticker, position_config, account, alert)
         trade_quantity = position_config.quantity
 
-        direction = alert.get("direction", "bullish")
+        direction = alert.get("direction") or "bullish"
 
         # Always use authoritative price, never alert price
         # Alert prices from TradingView don't match actual market data
@@ -1829,17 +1849,17 @@ class TradeService:
 
         # Get EMA at open if EMA exit is enabled
         ema_at_open = None
-        ema_exit_settings = None
+        ema_exit_settings: Optional[EMAExitSettingsDict] = None
         if exit_settings_resolved and exit_settings_resolved.get("ema_exit"):
             ema_exit_settings = exit_settings_resolved["ema_exit"]
-            if ema_exit_settings.get("enabled", True):
-                timeframe = ema_exit_settings.get("timeframe", "5m")
-                period = ema_exit_settings.get("period", 8)
-                ema_at_open = await self._monitoring._get_ema_level(
-                    ticker, timeframe, period, time_context
-                )
-                if ema_at_open is not None:
-                    log_debug(f"EMA at open: {ticker} {timeframe}{period}EMA = ${ema_at_open:.2f}")
+        if ema_exit_settings and ema_exit_settings.get("enabled", True):
+            timeframe = ema_exit_settings.get("timeframe", "5m")
+            period = ema_exit_settings.get("period", 8)
+            ema_at_open = await self._monitoring._get_ema_level(
+                ticker, timeframe, period, time_context
+            )
+            if ema_at_open is not None:
+                log_debug(f"EMA at open: {ticker} {timeframe}{period}EMA = ${ema_at_open:.2f}")
 
         # Build trade data dict
         trade_data: TradeCreateInput = {
@@ -1866,18 +1886,22 @@ class TradeService:
         trade = await self.trade_repo.create_trade(trade_data)
 
         # Log the trade with exit_settings info
-        stop_price = None
-        target_price = None
+        stop_price: Optional[float] = None
+        target_price: Optional[float] = None
         if exit_settings_resolved:
             # stop_loss_points is points against trade - compute actual price for logging
             stop_loss_pts = exit_settings_resolved.get("stop_loss_points")
             if stop_loss_pts is not None:
+                entry_float = float(entry_price)
                 if direction in ("bullish", "long"):
-                    stop_price = entry_price - stop_loss_pts
+                    stop_price = entry_float - stop_loss_pts
                 else:
-                    stop_price = entry_price + stop_loss_pts
-            if exit_settings_resolved.get("take_profit"):
-                target_price = exit_settings_resolved["take_profit"].get("static_price")
+                    stop_price = entry_float + stop_loss_pts
+            take_profit = exit_settings_resolved.get("take_profit")
+            if take_profit and isinstance(take_profit, dict):
+                static_price = take_profit.get("static_price")
+                if isinstance(static_price, (int, float)):
+                    target_price = float(static_price)
 
         exit_info = ""
         if stop_price:
@@ -1895,7 +1919,7 @@ class TradeService:
         if qualification_result:
             await logger.log_qualification_summary(
                 trade_id=trade["id"],
-                source=alert.get("source", "MANUAL"),
+                source=alert.get("source") or "MANUAL",
                 ticker=ticker,
                 direction=direction,
                 raw_score=qualification_result.raw_score,
@@ -1951,7 +1975,9 @@ class TradeService:
     # PRIVATE - Helpers
     # =========================================================================
 
-    async def _build_lvlrev_scale_out_settings(self, trade_quantity: int) -> dict[str, Any] | None:
+    async def _build_lvlrev_scale_out_settings(
+        self, trade_quantity: int
+    ) -> LvlRevExitSettingsDict | None:
         """
         Build scale-out settings for LVLREV trades from profile's level_reversal_strategy.
 
@@ -1972,7 +1998,7 @@ class TradeService:
         exit_strategy = settings.level_reversal_strategy.exit_strategy
 
         # Convert percentage targets to absolute quantities
-        targets = []
+        targets: list[ScaleOutTargetDict] = []
         remaining_qty = trade_quantity
 
         for target in exit_strategy.targets:
@@ -1984,12 +2010,11 @@ class TradeService:
             if qty <= 0:
                 break
 
-            targets.append(
-                {
-                    "points": target.points,
-                    "quantity": qty,
-                }
-            )
+            entry: ScaleOutTargetDict = {
+                "points": target.points,
+                "quantity": qty,
+            }
+            targets.append(entry)
             remaining_qty -= qty
 
             # If single contract, exit 100% at first target
@@ -1999,7 +2024,7 @@ class TradeService:
         if not targets:
             return None
 
-        return {
+        result: LvlRevExitSettingsDict = {
             "scale_out": {
                 "enabled": True,
                 "targets": targets,
@@ -2007,10 +2032,11 @@ class TradeService:
             },
             "stop_loss_points": exit_strategy.stop_loss_points,
         }
+        return result
 
     async def _resolve_exit_settings(
         self, entry_price: float, direction: str, profile_name: Optional[str] = None
-    ) -> dict[str, Any] | None:
+    ) -> ExitSettingsDict | None:
         """
         Get exit settings from profile.
 
@@ -2039,31 +2065,37 @@ class TradeService:
         validated = ProfileSettings.model_validate(profile["settings"])
         exit_settings = validated.management.exit_settings
 
-        resolved: dict[str, Any] = {}
+        resolved: ExitSettingsDict = {}
 
         # stop_loss_points is a simple float (points against trade) - just copy it
         if exit_settings.stop_loss_points is not None:
             resolved["stop_loss_points"] = exit_settings.stop_loss_points
 
         # Copy breakeven, trailing, ema_exit as-is (no resolution needed)
+        # Cast model_dump() to matching TypedDicts (structurally equivalent)
         if exit_settings.breakeven:
-            resolved["breakeven"] = exit_settings.breakeven.model_dump()
+            resolved["breakeven"] = cast(
+                BreakevenSettingsDict, exit_settings.breakeven.model_dump()
+            )
 
         if exit_settings.trailing:
-            resolved["trailing"] = exit_settings.trailing.model_dump()
+            resolved["trailing"] = cast(TrailingSettingsDict, exit_settings.trailing.model_dump())
 
         if exit_settings.ema_exit:
-            resolved["ema_exit"] = exit_settings.ema_exit.model_dump()
+            resolved["ema_exit"] = cast(EMAExitSettingsDict, exit_settings.ema_exit.model_dump())
 
         # Copy scale_out as-is (no resolution needed - uses points, not prices)
         if exit_settings.scale_out:
-            resolved["scale_out"] = exit_settings.scale_out.model_dump()
+            resolved["scale_out"] = cast(ScaleOutSettingsDict, exit_settings.scale_out.model_dump())
 
         return resolved if resolved else None
 
     def _resolve_exit_settings_from_config(
-        self, exit_settings: ExitSettings | dict[str, Any], entry_price: float, direction: str
-    ) -> dict[str, Any] | None:
+        self,
+        exit_settings: ExitSettings | ExitSettingsDict,
+        entry_price: float,
+        direction: str,
+    ) -> ExitSettingsDict | None:
         """
         Get exit settings config for storage.
 
@@ -2081,7 +2113,7 @@ class TradeService:
         if not exit_settings:
             return None
 
-        resolved: dict[str, Any] = {}
+        resolved: ExitSettingsDict = {}
 
         # Handle both typed ExitSettings and legacy dicts
         if isinstance(exit_settings, ExitSettings):
@@ -2090,13 +2122,21 @@ class TradeService:
             if exit_settings.stop_loss_points is not None:
                 resolved["stop_loss_points"] = exit_settings.stop_loss_points
             if exit_settings.breakeven:
-                resolved["breakeven"] = exit_settings.breakeven.model_dump()
+                resolved["breakeven"] = cast(
+                    BreakevenSettingsDict, exit_settings.breakeven.model_dump()
+                )
             if exit_settings.trailing:
-                resolved["trailing"] = exit_settings.trailing.model_dump()
+                resolved["trailing"] = cast(
+                    TrailingSettingsDict, exit_settings.trailing.model_dump()
+                )
             if exit_settings.ema_exit:
-                resolved["ema_exit"] = exit_settings.ema_exit.model_dump()
+                resolved["ema_exit"] = cast(
+                    EMAExitSettingsDict, exit_settings.ema_exit.model_dump()
+                )
             if exit_settings.scale_out:
-                resolved["scale_out"] = exit_settings.scale_out.model_dump()
+                resolved["scale_out"] = cast(
+                    ScaleOutSettingsDict, exit_settings.scale_out.model_dump()
+                )
         else:
             # Legacy dict - use .get() for backward compatibility
             # Check for both new (stop_loss_points) and old (stop_loss) field names
@@ -2110,7 +2150,7 @@ class TradeService:
                 elif isinstance(stop_loss_value, dict):
                     # Legacy dict format - extract points_from_entry and convert to positive
                     points = stop_loss_value.get("points_from_entry")
-                    if points is not None:
+                    if isinstance(points, (int, float)):
                         # Convert to positive (new convention: always positive)
                         resolved["stop_loss_points"] = abs(float(points))
             if exit_settings.get("breakeven"):
@@ -2128,8 +2168,8 @@ class TradeService:
         self,
         explicit_ticker: str | None,
         position_config: PositionSettings,
-        account: Any,
-        alert: dict[str, Any],
+        account: Optional["AccountConfig"],
+        alert: ParsedTradeAlertDict,
     ) -> str:
         """
         Resolve which ticker to use for a trade.
@@ -2226,7 +2266,7 @@ class TradeService:
         else:
             return await self.trade_repo.get_open_trades_non_backtest(today_start=today_start)
 
-    async def _build_ticker_prices(self, today_date: date) -> dict[str, Any]:
+    async def _build_ticker_prices(self, today_date: date) -> dict[str, TickerPriceInfoDict]:
         """
         Build ticker_prices dict with current and previous close prices.
 
@@ -2237,7 +2277,7 @@ class TradeService:
         }
         """
         tickers = ["SPX", "MES1", "MNQ1"]
-        ticker_prices = {}
+        ticker_prices: dict[str, TickerPriceInfoDict] = {}
 
         for ticker in tickers:
             # Get current price
@@ -2256,7 +2296,7 @@ class TradeService:
 
         return ticker_prices
 
-    async def get_positions_pnl_update(self) -> dict[str, Any]:
+    async def get_positions_pnl_update(self) -> PositionsPnlUpdateDict:
         """
         Get lightweight P&L update for WebSocket broadcast.
 
@@ -2273,7 +2313,7 @@ class TradeService:
             open_trades = await self.get_open_trades_filtered()
 
             # Calculate P&L for each open position
-            open_pnl_updates: list[dict[str, Any]] = []
+            open_pnl_updates: list[PositionPnlUpdateEntryDict] = []
             for trade in open_trades:
                 # Get ticker and trade parameters
                 ticker = trade.get("ticker")

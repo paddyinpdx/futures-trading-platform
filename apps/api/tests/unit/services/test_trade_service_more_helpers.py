@@ -457,9 +457,17 @@ class TestCheckLiveOrders:
 
         # Setup mock Schwab client
         mock_schwab = AsyncMock()
-        mock_schwab.get_order_status = AsyncMock(
-            return_value={"status": "FILLED", "filledPrice": 6960.0, "orderType": "STOP"}
+        # SchwabClient.get_order_status is synchronous and returns OrderResult dataclass
+        from brokers.schwab.client import OrderResult
+        from unittest.mock import Mock
+
+        mock_order_result = OrderResult(
+            order_id="ORDER123",
+            status="FILLED",
+            symbol="MES1",
+            filled_price=6960.0,
         )
+        mock_schwab.get_order_status = Mock(return_value=mock_order_result)
         service.schwab_clients = {"Schwab": mock_schwab}
 
         live_trade = {
@@ -480,20 +488,28 @@ class TestCheckLiveOrders:
         service.close_trade.assert_called_once_with(
             live_trade["id"],
             6960.0,  # Filled price
-            "STOP",  # Order type as reason
+            "broker_filled",  # Fixed exit reason (not from order_type anymore)
         )
 
     @pytest.mark.asyncio
     async def test_pending_order_not_closed(self, mock_db_pool, mock_system_config, mock_repos):
         """Pending broker order should not close the trade."""
         from services.trading.trade_service import TradeService
+        from brokers.schwab.client import OrderResult
+        from unittest.mock import Mock
 
         service = TradeService(mock_db_pool, mock_system_config)
         service.repos = mock_repos
         service.trade_repo = mock_repos.trades
 
+        # SchwabClient.get_order_status is synchronous and returns OrderResult dataclass
         mock_schwab = AsyncMock()
-        mock_schwab.get_order_status = AsyncMock(return_value={"status": "PENDING"})
+        mock_order_result = OrderResult(
+            order_id="ORDER123",
+            status="PENDING",
+            symbol="MES1",
+        )
+        mock_schwab.get_order_status = Mock(return_value=mock_order_result)
         service.schwab_clients = {"Schwab": mock_schwab}
 
         live_trade = {

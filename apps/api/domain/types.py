@@ -302,7 +302,7 @@ class ParsedTradeAlertDict(TypedDict, total=False):
     direction: Optional[str]  # "bullish" or "bearish"
     pattern_type: Optional[str]
     raw_score: Optional[int]
-    price: Optional[float]
+    price: Optional[Union[float, Decimal]]  # Can be float from parser or Decimal from DB
     timeframe: Optional[str]
     source: Optional[str]  # "REV", "MAC", "ORB", "FVGREV", etc.
     metadata: Optional[FVGRevAlertMetadata]  # FVGREV-specific data
@@ -1146,11 +1146,22 @@ class QualificationConfigDict(TypedDict, total=False):
 
 
 class BreakevenSettingsDict(TypedDict, total=False):
-    """Breakeven stop configuration."""
+    """Breakeven stop configuration.
 
+    Two formats are supported:
+    1. Profile-based: enabled, trigger_type, trigger_value
+    2. Explicit price: mode, static_price/trigger_price (used in create_pending_trade)
+    """
+
+    # Profile-based format
     enabled: bool
     trigger_type: str  # "points" or "percentage"
     trigger_value: float
+
+    # Explicit price format (used when prices are passed directly)
+    mode: str  # "price_pct", "price_level", etc.
+    static_price: Optional[float]
+    trigger_price: Optional[float]
 
 
 class TrailingSettingsDict(TypedDict, total=False):
@@ -1179,6 +1190,7 @@ class ScaleOutTargetDict(TypedDict):
 class ScaleOutSettingsDict(TypedDict, total=False):
     """Scale-out exit configuration."""
 
+    enabled: bool
     targets: list[ScaleOutTargetDict]
     runner_breakeven_trigger: Optional[float]
 
@@ -1191,7 +1203,7 @@ class ExitSettingsDict(TypedDict, total=False):
     """
 
     # Stop loss in points against the trade (always positive)
-    stop_loss_points: Optional[int]
+    stop_loss_points: Optional[float]
 
     # Scale-out exits (THE mechanism for profit targets)
     scale_out: Optional[ScaleOutSettingsDict]
@@ -1590,6 +1602,74 @@ class BackfillLevelAlertRow(TypedDict):
     distance: Decimal
     proximity_type: str
     tv_alert_message: str
+
+
+# =============================================================================
+# Trade Service TypedDicts
+# =============================================================================
+
+
+class PartialCloseResultDict(TypedDict):
+    """Result of a partial close (scale-out) operation."""
+
+    exit_record: "TradeExitRow"
+    remaining_quantity: int
+    pnl_points: float
+    pnl_dollars: float
+    trade_closed: bool
+
+
+class TickerPriceInfoDict(TypedDict):
+    """Price info for a single ticker in _build_ticker_prices."""
+
+    current: Optional[float]
+    reference: Optional[float]
+    reference_type: str
+
+
+class PositionPnlUpdateEntryDict(TypedDict):
+    """Single position P&L update entry for WebSocket broadcast."""
+
+    id: str
+    current_price: float
+    points: float
+    pnl_pct: float
+    pnl_dollars: float
+    price_updated_at: str
+
+
+class PnlSummaryDict(TypedDict):
+    """Summary of P&L totals for WebSocket broadcast."""
+
+    open_count: int
+    closed_count: int
+    pending_count: int
+    total_pnl_dollars: float
+    total_points: float
+
+
+class PositionsPnlUpdateDict(TypedDict):
+    """Result of get_positions_pnl_update for WebSocket broadcast."""
+
+    open_positions: list[PositionPnlUpdateEntryDict]
+    closed_count: int
+    pending_count: int
+    summary: PnlSummaryDict
+    ticker_prices: dict[str, TickerPriceInfoDict]
+
+
+class ScaleOutExitTargetDict(TypedDict):
+    """A single scale-out target (points + quantity)."""
+
+    points: float
+    quantity: int
+
+
+class LvlRevExitSettingsDict(TypedDict, total=False):
+    """Exit settings built for LVLREV trades."""
+
+    scale_out: ScaleOutSettingsDict
+    stop_loss_points: float
 
 
 # Union type for all backfill row types

@@ -830,15 +830,19 @@ class TradeAlertQualifier:
             alert_price = alert.get("price")
 
             if alert_price is not None:
-                zone_height = zone_high - zone_low
+                # Convert to float for arithmetic (alert_price can be float or Decimal)
+                zone_high_f = float(zone_high)
+                zone_low_f = float(zone_low)
+                alert_price_f = float(alert_price)
+                zone_height = zone_high_f - zone_low_f
                 if zone_height > 0:
                     # Calculate penetration percentage based on direction
                     # Bullish: demand zone, penetration is from zone_high downward
                     # Bearish: supply zone, penetration is from zone_low upward
                     if direction == "bullish":
-                        penetration = zone_high - alert_price
+                        penetration = zone_high_f - alert_price_f
                     else:  # bearish
-                        penetration = alert_price - zone_low
+                        penetration = alert_price_f - zone_low_f
 
                     penetration_pct = (penetration / zone_height) * 100
                     penetration_pct = max(0, min(100, penetration_pct))  # Clamp to 0-100
