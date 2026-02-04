@@ -18,7 +18,7 @@ import json
 from dataclasses import dataclass, field
 from datetime import datetime, time
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, List, Optional, cast
+from typing import TYPE_CHECKING, List, Optional
 from uuid import UUID
 
 import pytz
@@ -255,8 +255,7 @@ class TradeMonitoringService:
                 scale_out = exit_settings_dict.get("scale_out")
                 if scale_out and isinstance(scale_out, dict) and scale_out.get("enabled"):
                     try:
-                        # JSONB → Pydantic: Any is required since Pydantic validates values
-                        scale_out_settings = ScaleOutSettings(**cast(dict[str, Any], scale_out))
+                        scale_out_settings = ScaleOutSettings.model_validate(scale_out)
                         scale_out_exits = self._check_scale_out_exits(
                             trade=trade,
                             current_price=current_price,
@@ -295,8 +294,7 @@ class TradeMonitoringService:
                 if not isinstance(exit_settings_dict, dict):
                     continue
                 try:
-                    # JSONB → Pydantic: Any is required since Pydantic validates values
-                    exit_settings = ExitSettings(**cast(dict[str, Any], exit_settings_dict))
+                    exit_settings = ExitSettings.model_validate(exit_settings_dict)
                 except Exception as e:  # noqa: BLE001 - exit settings parse failure
                     if self.error_service:
                         from services.error_service import ErrorSeverity

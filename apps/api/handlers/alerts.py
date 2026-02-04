@@ -20,7 +20,11 @@ import asyncio
 from datetime import datetime
 import pytz
 
-from domain.types import ConditionsInputDict, ContextAlertResult, ProximityAlertResultDict
+from domain.types import (
+    ConditionsInputDict,
+    ContextAlertResult,
+    ProximityAlertResultDict,
+)
 from services.price_cache import SpxPriceCache
 from services.alerts._parser import (
     extract_price_from_message,
@@ -211,7 +215,7 @@ async def handle_trade_alert(
     kokoro_tts,
     is_approval_required_func,
     icon_info: str = "ℹ️",
-) -> dict:
+) -> dict[str, object]:
     """
     Handle trade alert - parse and store, triggering event-driven flow.
 

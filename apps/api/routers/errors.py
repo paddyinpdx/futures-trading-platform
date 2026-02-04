@@ -4,7 +4,7 @@ Errors Router - API endpoints for querying error history.
 Provides access to persisted errors for debugging and monitoring.
 """
 
-from typing import Optional
+from typing import Optional, TypedDict
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
@@ -12,6 +12,20 @@ from fastapi import APIRouter, Depends, Query
 from repositories import Repositories
 from schemas.responses import ErrorsListResponse
 from utils.dependencies import get_repositories
+
+
+class DismissErrorResponse(TypedDict):
+    """Response from dismissing a single error."""
+
+    dismissed: bool
+    error_id: str
+
+
+class DismissAllErrorsResponse(TypedDict):
+    """Response from dismissing all errors."""
+
+    dismissed_count: int
+
 
 router = APIRouter(prefix="/errors", tags=["Errors"])
 
@@ -70,7 +84,7 @@ async def get_errors(
 async def dismiss_error(
     error_id: UUID,
     repos: Repositories = Depends(get_repositories),
-) -> dict:
+) -> DismissErrorResponse:
     """
     Dismiss (soft delete) a specific error.
 
@@ -83,7 +97,7 @@ async def dismiss_error(
 @router.delete("", summary="Dismiss All Errors")
 async def dismiss_all_errors(
     repos: Repositories = Depends(get_repositories),
-) -> dict:
+) -> DismissAllErrorsResponse:
     """
     Dismiss (soft delete) all errors.
 
