@@ -5,10 +5,10 @@ Formats trade information for text-to-speech announcements.
 This module is a pure formatter - no database access.
 """
 
-from typing import Any
+from domain.types import TradeRow
 
 
-def format_trade_open_for_tts(trade: dict[str, Any]) -> str:
+def format_trade_open_for_tts(trade: TradeRow) -> str:
     """
     Format trade open for TTS announcement.
 
@@ -31,7 +31,7 @@ def format_trade_open_for_tts(trade: dict[str, Any]) -> str:
     return f"Opened {ticker} {direction} at {entry_price:.2f}. {confidence_text}"
 
 
-def format_trade_close_for_tts(trade: dict[str, Any]) -> str:
+def format_trade_close_for_tts(trade: TradeRow) -> str:
     """
     Format trade close for TTS announcement.
 
@@ -42,7 +42,9 @@ def format_trade_close_for_tts(trade: dict[str, Any]) -> str:
     Returns:
         TTS-friendly string
     """
-    pnl_word = "profit" if trade["pnl_dollars"] >= 0 else "loss"
+    pnl_dollars = trade.get("pnl_dollars")
+    pnl_amount = float(pnl_dollars) if pnl_dollars is not None else 0.0
+    pnl_word = "profit" if pnl_amount >= 0 else "loss"
 
     reason_map = {
         "target": "target hit",
@@ -57,14 +59,15 @@ def format_trade_close_for_tts(trade: dict[str, Any]) -> str:
         "price_stop": "price stop loss",
         "price_breakeven": "price break even stop",
     }
-    reason_text = reason_map.get(trade["exit_reason"], trade["exit_reason"])
+    exit_reason = trade.get("exit_reason") or "closed"
+    reason_text = reason_map.get(exit_reason, exit_reason)
 
     # Handle EMA exit reasons with direction-aware messaging
     # "lost_ema" is the exit reason code, but the message should reflect
     # what actually happened: longs lose EMA when price drops below,
     # shorts lose when price rises above
-    if trade["exit_reason"] == "lost_ema" or trade["exit_reason"].startswith("lost_"):
-        if "ema" in trade["exit_reason"].lower():
+    if exit_reason == "lost_ema" or exit_reason.startswith("lost_"):
+        if "ema" in exit_reason.lower():
             is_long = trade.get("direction") in ("long", "bullish")
             if is_long:
                 reason_text = "price closed below the 5 minute 8 E M A"
@@ -83,5 +86,5 @@ def format_trade_close_for_tts(trade: dict[str, Any]) -> str:
         f"Closed {ticker} {direction}. "
         f"{reason_text}. "
         f"{points:.1f} points. "
-        f"{abs(trade['pnl_dollars']):.0f} dollar {pnl_word}."
+        f"{abs(pnl_amount):.0f} dollar {pnl_word}."
     )

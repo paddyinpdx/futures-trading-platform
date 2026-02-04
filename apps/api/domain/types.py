@@ -17,7 +17,7 @@ Naming conventions:
 
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Optional, TypedDict, Union
+from typing import Optional, Protocol, TypedDict, Union
 from uuid import UUID
 
 
@@ -27,6 +27,26 @@ from uuid import UUID
 
 # JsonValue represents any JSON-compatible Python value
 JsonValue = Union[str, int, float, bool, None, list["JsonValue"], dict[str, "JsonValue"]]
+
+
+# =============================================================================
+# External Service Protocols
+# =============================================================================
+
+
+class SchwabClientProtocol(Protocol):
+    """Protocol for Schwab broker client interface."""
+
+    def get_underlying_price(self, symbol: str) -> Optional[float]: ...
+    def get_underlying_open_price(self, symbol: str) -> Optional[float]: ...
+
+
+class TradingEngineProtocol(Protocol):
+    """Protocol for trading engine interface used by price monitoring."""
+
+    async def check_pending_trades(self, ticker: str, price: float) -> list["TradeRow"]: ...
+    async def check_open_trades(self, ticker: str, price: float) -> list["TradeRow"]: ...
+    async def check_live_trades(self, ticker: str) -> list["TradeRow"]: ...
 
 
 # =============================================================================
@@ -215,6 +235,19 @@ class TradeActionResultDict(TypedDict, total=False):
 
     # Present for requires_confirmation
     alert: Optional["ParsedTradeAlertDict"]
+
+
+class PriceUpdateResultDict(TypedDict):
+    """Result of processing a price update through the price processor."""
+
+    ticker: str
+    price: float
+    source: str
+    stored: bool
+    broadcast: bool
+    trades_checked: bool
+    pending_triggered: int
+    trades_closed: int
 
 
 # =============================================================================

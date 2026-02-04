@@ -7,10 +7,11 @@ Handles storage, broadcasting, and triggering trade monitoring.
 
 import asyncio
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Optional
 
 import pytz
 
+from domain.types import PriceUpdateResultDict, TradeRow, TradingEngineProtocol
 from events import ErrorRaisedEvent, PriceUpdatedEvent, get_event_bus
 from repositories.prices import PriceRepository
 from utils.instruments import is_market_hours_for_ticker
@@ -20,7 +21,9 @@ from utils.tts_formatters import format_trade_close_for_tts, format_trade_open_f
 
 if TYPE_CHECKING:
     import asyncpg
+
     from services.error_service import ErrorService
+    from tts.kokoro import Kokoro
 
 
 async def process_price_update(
@@ -28,10 +31,10 @@ async def process_price_update(
     price: float,
     source: str,
     db_pool: Optional["asyncpg.Pool[asyncpg.Record]"],
-    trading_engine: Optional[Any] = None,  # TradingEngine - circular import
-    kokoro_tts: Optional[Any] = None,  # KokoroTTS - external lib
+    trading_engine: Optional[TradingEngineProtocol] = None,
+    kokoro_tts: Optional["Kokoro"] = None,
     error_service: Optional["ErrorService"] = None,
-) -> dict[str, Any]:  # Processing result
+) -> PriceUpdateResultDict:
     """
     Process a price update from any source.
 
@@ -52,7 +55,7 @@ async def process_price_update(
     Returns:
         Dict with processing results
     """
-    result = {
+    result: PriceUpdateResultDict = {
         "ticker": ticker,
         "price": price,
         "source": source,
@@ -126,7 +129,7 @@ async def process_price_update(
     # 3. Trigger trade monitoring (if market hours for this ticker)
     if trading_engine and is_market_hours_for_ticker(ticker):
         result["trades_checked"] = True
-        closed_trades: list[dict[str, Any]] = []
+        closed_trades: list[TradeRow] = []
 
         try:
             # Check pending limit orders

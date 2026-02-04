@@ -23,11 +23,22 @@ This service provides identical behavior for live trading and backtesting.
 
 import asyncio
 from datetime import date, tzinfo
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import TYPE_CHECKING, Callable, Optional
 
 import pytz
 
-from domain.types import PriceTimestampRow
+from domain.types import (
+    PriceTimestampRow,
+    PriceUpdateResultDict,
+    SchwabClientProtocol,
+    TradingEngineProtocol,
+)
+
+if TYPE_CHECKING:
+    import asyncpg
+
+    from services.error_service import ErrorService
+    from tts.kokoro import Kokoro
 from repositories.prices import PriceRepository
 from utils.instruments import is_market_hours_for_ticker
 from utils.logger import log_debug, log_error, log_info, log_warning
@@ -54,11 +65,11 @@ class PriceService:
 
     def __init__(
         self,
-        get_db_pool: Optional[Callable[[], Any]] = None,
-        get_schwab_client: Optional[Callable[[], Any]] = None,
-        get_trading_engine: Optional[Callable[[], Any]] = None,
-        get_kokoro_tts: Optional[Callable[[], Any]] = None,
-        get_error_service: Optional[Callable[[], Any]] = None,
+        get_db_pool: Optional[Callable[[], "asyncpg.Pool[asyncpg.Record]"]] = None,
+        get_schwab_client: Optional[Callable[[], SchwabClientProtocol]] = None,
+        get_trading_engine: Optional[Callable[[], TradingEngineProtocol]] = None,
+        get_kokoro_tts: Optional[Callable[[], "Kokoro"]] = None,
+        get_error_service: Optional[Callable[[], "ErrorService"]] = None,
     ):
         """
         Initialize price service.
@@ -120,7 +131,7 @@ class PriceService:
                     # Report to ErrorService for UI visibility
                     await self._report_schwab_error(ticker, error_msg, e)
 
-    async def _fetch_price_with_source(self, ticker: str) -> Tuple[Optional[float], str]:
+    async def _fetch_price_with_source(self, ticker: str) -> tuple[Optional[float], str]:
         """
         Fetch price with source tracking (for one-off lookups, not polling).
 
@@ -175,7 +186,7 @@ class PriceService:
         price: float,
         source: str,
         trigger_trade_monitoring: bool = True,
-    ) -> Dict[str, Any]:
+    ) -> PriceUpdateResultDict:
         """
         Handle price update - triggers all downstream events.
 
@@ -424,11 +435,11 @@ def get_price_service() -> Optional[PriceService]:
 
 
 def init_price_service(
-    get_db_pool: Callable[[], Any],
-    get_schwab_client: Optional[Callable[[], Any]] = None,
-    get_trading_engine: Optional[Callable[[], Any]] = None,
-    get_kokoro_tts: Optional[Callable[[], Any]] = None,
-    get_error_service: Optional[Callable[[], Any]] = None,
+    get_db_pool: Callable[[], "asyncpg.Pool[asyncpg.Record]"],
+    get_schwab_client: Optional[Callable[[], SchwabClientProtocol]] = None,
+    get_trading_engine: Optional[Callable[[], TradingEngineProtocol]] = None,
+    get_kokoro_tts: Optional[Callable[[], "Kokoro"]] = None,
+    get_error_service: Optional[Callable[[], "ErrorService"]] = None,
 ) -> PriceService:
     """
     Initialize global PriceService instance.

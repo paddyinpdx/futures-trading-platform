@@ -20,11 +20,11 @@ Usage:
 """
 
 from datetime import date, datetime, tzinfo
-from typing import TYPE_CHECKING, Any, Callable, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 import pytz
 
-from domain.types import PriceTimestampRow
+from domain.types import PriceTimestampRow, SchwabClientProtocol
 from repositories.prices import PriceRepository
 
 if TYPE_CHECKING:
@@ -46,7 +46,9 @@ class PriceService:
     def __init__(
         self,
         get_db_pool: Optional[Callable[[], "asyncpg.Pool[asyncpg.Record]"]] = None,
-        get_schwab_client: Optional[Callable[[], Any]] = None,  # External Schwab lib
+        get_schwab_client: Optional[
+            Callable[[], SchwabClientProtocol]
+        ] = None,  # External Schwab lib
     ):
         """
         Initialize price service.
@@ -339,7 +341,7 @@ def get_price_service() -> Optional[PriceService]:
 
 def init_price_service(
     get_db_pool: Callable[[], "asyncpg.Pool[asyncpg.Record]"],
-    get_schwab_client: Optional[Callable[[], Any]] = None,  # External Schwab lib
+    get_schwab_client: Optional[Callable[[], SchwabClientProtocol]] = None,  # External Schwab lib
 ) -> PriceService:
     """
     Initialize global PriceService instance.
