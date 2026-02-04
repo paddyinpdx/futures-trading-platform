@@ -17,7 +17,7 @@ Naming conventions:
 
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Optional, Protocol, TypedDict, Union
+from typing import Literal, Optional, Protocol, TypedDict, Union
 from uuid import UUID
 
 import pytz
@@ -1289,3 +1289,88 @@ class ContextAlertResult(TypedDict, total=False):
     message: str  # error message
     error: str  # parse error description
     storage: str  # storage status (e.g., "disabled")
+
+
+# =============================================================================
+# CSV Backfill TypedDicts
+# =============================================================================
+# Parsed rows from TradingView CSV exports for historical data backfill.
+# Each type represents the output of parse_row_by_type() in alerts_backfill.py.
+
+
+class BackfillTradeAlertRow(TypedDict):
+    """Parsed trade alert from CSV backfill."""
+
+    created_at: datetime
+    ticker: str
+    direction: Literal["bullish", "bearish"]
+    price: Decimal
+    raw_score: int
+    source: str
+    tv_alert_message: str
+
+
+class BackfillLevelRow(TypedDict):
+    """Parsed level from CSV backfill."""
+
+    created_at: datetime
+    ticker: str
+    name: str
+    price: Decimal
+    display_name: str
+    source: str
+    tv_alert_message: str
+
+
+class BackfillZoneRow(TypedDict):
+    """Parsed zone from CSV backfill."""
+
+    created_at: datetime
+    ticker: str
+    name: str
+    top_price: Decimal
+    bottom_price: Decimal
+    source: str
+    tv_alert_message: str
+
+
+class BackfillConditionRow(TypedDict):
+    """Parsed condition from CSV backfill."""
+
+    created_at: datetime
+    ticker: str
+    opinion_score: Optional[float]
+    overextension: Optional[float]
+    momentum_state: Optional[str]
+    volatility_percentile: Optional[int]
+    price_deviation: Optional[float]
+    volume_surge: bool
+    price_structure: Optional[str]
+    time_multiplier: Optional[float]
+    session_progress: Optional[int]
+    source: str
+    tv_alert_message: str
+
+
+class BackfillLevelAlertRow(TypedDict):
+    """Parsed level alert (proximity alert) from CSV backfill."""
+
+    created_at: datetime
+    ticker: str
+    source: str
+    level_name: str
+    level_price: Decimal
+    current_price: Decimal
+    distance: Decimal
+    proximity_type: str
+    tv_alert_message: str
+
+
+# Union type for all backfill row types
+BackfillRow = Union[
+    BackfillTradeAlertRow,
+    BackfillLevelRow,
+    BackfillZoneRow,
+    BackfillConditionRow,
+    BackfillLevelAlertRow,
+]

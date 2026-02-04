@@ -17,12 +17,20 @@ import io
 import re
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
-from typing import Any, Literal, Optional
+from typing import Literal, Optional, cast
 
 from fastapi import APIRouter, Depends, File, UploadFile
 from pydantic import BaseModel
 
 from context import invalidate_cache_for_date
+from domain.types import (
+    BackfillConditionRow,
+    BackfillLevelAlertRow,
+    BackfillLevelRow,
+    BackfillRow,
+    BackfillTradeAlertRow,
+    BackfillZoneRow,
+)
 from repositories import Repositories
 from schemas.alerts import TradeAlertInput
 from services.alerts import TradeAlertService
@@ -64,8 +72,8 @@ class UploadPreview(BaseModel):
     data_type: str
     total_rows: int
     date_range: dict[str, str]  # {"start": "2024-01-01", "end": "2024-01-31"}
-    sample_rows: list[dict[str, Any]]
-    settings: Optional[dict[str, Any]] = None
+    sample_rows: list[dict[str, str]]  # Stringified preview rows for display
+    settings: Optional[dict[str, str]] = None
 
 
 class UploadResult(BaseModel):
@@ -149,7 +157,7 @@ def detect_data_type_from_filename(filename: str) -> Optional[DataType]:
 
 def parse_csv_rows(
     content: str, data_type: DataType
-) -> tuple[dict[str, list[dict[str, Any]]], dict[str, str], list[str]]:
+) -> tuple[dict[str, list[BackfillRow]], dict[str, str], list[str]]:
     """
     Parse CSV content based on data type.
 
@@ -166,7 +174,7 @@ def parse_csv_rows(
         raise ValidationError("CSV file is empty", code="EMPTY_CSV")
 
     settings: dict[str, str] = {}
-    data_rows: dict[str, list[dict[str, Any]]] = {}
+    data_rows: dict[str, list[BackfillRow]] = {}
     errors: list[str] = []
     start_idx = 0
 
@@ -211,7 +219,10 @@ def parse_csv_rows(
     return data_rows, settings, errors
 
 
-def parse_row_by_type(row: dict[str, Any], data_type: DataType) -> Optional[dict[str, Any]]:
+def parse_row_by_type(
+    row: dict[str, str],
+    data_type: DataType,  # row from csv.DictReader
+) -> Optional[BackfillRow]:
     """
     Parse a single row based on data type.
 
@@ -336,9 +347,10 @@ def parse_row_by_type(row: dict[str, Any], data_type: DataType) -> Optional[dict
             else:
                 raise ValueError(f"Invalid direction: {raw_direction}")
 
-        direction = raw_direction
+        # Cast to Literal after validation
+        direction = cast(Literal["bullish", "bearish"], raw_direction)
 
-        return {
+        result: BackfillTradeAlertRow = {
             "created_at": timestamp,
             "ticker": ticker,
             "direction": direction,
@@ -347,6 +359,7 @@ def parse_row_by_type(row: dict[str, Any], data_type: DataType) -> Optional[dict
             "source": source,
             "tv_alert_message": tv_alert_message,
         }
+        return result
 
     elif data_type == "levels":
         # Check for pipe-delimited format (new unified format from TradingView)
@@ -553,7 +566,8 @@ async def preview_csv_upload(
     # Sample rows for preview (first 10, simplified for display)
     sample_rows = []
     for row in all_rows[:10]:
-        sample = {k: str(v) if isinstance(v, (Decimal, datetime)) else v for k, v in row.items()}
+        # Convert all values to strings for preview display
+        sample: dict[str, str] = {k: str(v) for k, v in row.items()}
         sample_rows.append(sample)
 
     # Report detected types in data_type field
@@ -647,7 +661,9 @@ async def delete_existing_by_source_and_ticker(
 
 
 async def insert_rows_by_type(
-    repos: Repositories, row_type: str, rows: list[dict[str, Any]]
+    repos: Repositories,
+    row_type: str,
+    rows: list[BackfillRow],
 ) -> tuple[int, int, int]:
     """
     Insert rows into the appropriate table based on type.
@@ -667,19 +683,19 @@ async def insert_rows_by_type(
     if row_type == "trade_alerts":
         # Use AlertService - same code path as live alerts (DRY)
         alert_service = TradeAlertService(db_pool=repos.db)
-        for row in rows:
-            if row["price"] <= 0:
+        for trade_row in cast(list[BackfillTradeAlertRow], rows):
+            if trade_row["price"] <= 0:
                 skipped_zero_price += 1
                 continue
 
             alert_input = TradeAlertInput(
-                ticker=row["ticker"],
-                source=row["source"],
-                direction=row["direction"],
-                raw_score=row["raw_score"],
-                price=float(row["price"]),
-                message=row["tv_alert_message"],
-                timestamp=row["created_at"],
+                ticker=trade_row["ticker"],
+                source=trade_row["source"],
+                direction=trade_row["direction"],
+                raw_score=trade_row["raw_score"],
+                price=float(trade_row["price"]),
+                message=trade_row["tv_alert_message"],
+                timestamp=trade_row["created_at"],
             )
             _alert_id, is_new = await alert_service.store_trade_alert(
                 alert_input, publish_event=False
@@ -691,8 +707,8 @@ async def insert_rows_by_type(
                 skipped_duplicates += 1
 
     elif row_type == "levels":
-        for row in rows:
-            if row["price"] <= 0:
+        for level_row in cast(list[BackfillLevelRow], rows):
+            if level_row["price"] <= 0:
                 skipped_zero_price += 1
                 continue
 
@@ -702,13 +718,13 @@ async def insert_rows_by_type(
                 VALUES ($1, $2, $3, $4, $5, $6, $7)
                 ON CONFLICT DO NOTHING
                 """,
-                row["created_at"],
-                row["ticker"],
-                row["name"],
-                row["price"],
-                row["source"],
-                row["display_name"],
-                row["tv_alert_message"],
+                level_row["created_at"],
+                level_row["ticker"],
+                level_row["name"],
+                level_row["price"],
+                level_row["source"],
+                level_row["display_name"],
+                level_row["tv_alert_message"],
             )
             if "INSERT 0 1" in result:
                 inserted += 1
@@ -716,19 +732,19 @@ async def insert_rows_by_type(
                 skipped_duplicates += 1
 
     elif row_type == "zones":
-        for row in rows:
+        for zone_row in cast(list[BackfillZoneRow], rows):
             result = await repos.db.execute(
                 """
                 INSERT INTO zones (created_at, ticker, name, top_price, bottom_price, tv_alert_message)
                 VALUES ($1, $2, $3, $4, $5, $6)
                 ON CONFLICT DO NOTHING
                 """,
-                row["created_at"],
-                row["ticker"],
-                row["name"],
-                row["top_price"],
-                row["bottom_price"],
-                row["tv_alert_message"],
+                zone_row["created_at"],
+                zone_row["ticker"],
+                zone_row["name"],
+                zone_row["top_price"],
+                zone_row["bottom_price"],
+                zone_row["tv_alert_message"],
             )
             if "INSERT 0 1" in result:
                 inserted += 1
@@ -737,7 +753,7 @@ async def insert_rows_by_type(
 
     elif row_type == "conditions":
         # Each row is already a complete conditions record (no pivoting needed)
-        for row in rows:
+        for cond_row in cast(list[BackfillConditionRow], rows):
             result = await repos.db.execute(
                 """
                 INSERT INTO conditions (
@@ -748,19 +764,19 @@ async def insert_rows_by_type(
                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
                 ON CONFLICT DO NOTHING
                 """,
-                row["created_at"],
-                row["ticker"],
-                row.get("opinion_score"),
-                row.get("overextension"),
-                row.get("momentum_state"),
-                row.get("volatility_percentile"),
-                row.get("price_deviation"),
-                row.get("volume_surge"),
-                row.get("price_structure"),
-                row.get("time_multiplier"),
-                row.get("session_progress"),
-                row.get("source", "COND"),
-                row.get("tv_alert_message", ""),
+                cond_row["created_at"],
+                cond_row["ticker"],
+                cond_row["opinion_score"],
+                cond_row["overextension"],
+                cond_row["momentum_state"],
+                cond_row["volatility_percentile"],
+                cond_row["price_deviation"],
+                cond_row["volume_surge"],
+                cond_row["price_structure"],
+                cond_row["time_multiplier"],
+                cond_row["session_progress"],
+                cond_row["source"],
+                cond_row["tv_alert_message"],
             )
             if "INSERT 0 1" in result:
                 inserted += 1
@@ -768,7 +784,7 @@ async def insert_rows_by_type(
                 skipped_duplicates += 1
 
     elif row_type == "level_alerts":
-        for row in rows:
+        for la_row in cast(list[BackfillLevelAlertRow], rows):
             result = await repos.db.execute(
                 """
                 INSERT INTO level_alerts (created_at, ticker, source, level_name, level_price,
@@ -776,15 +792,15 @@ async def insert_rows_by_type(
                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
                 ON CONFLICT DO NOTHING
                 """,
-                row["created_at"],
-                row["ticker"],
-                row["source"],
-                row["level_name"],
-                row["level_price"],
-                row["current_price"],
-                row["distance"],
-                row["proximity_type"],
-                row["tv_alert_message"],
+                la_row["created_at"],
+                la_row["ticker"],
+                la_row["source"],
+                la_row["level_name"],
+                la_row["level_price"],
+                la_row["current_price"],
+                la_row["distance"],
+                la_row["proximity_type"],
+                la_row["tv_alert_message"],
             )
             if "INSERT 0 1" in result:
                 inserted += 1
