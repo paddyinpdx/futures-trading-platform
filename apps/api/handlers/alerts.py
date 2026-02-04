@@ -22,6 +22,7 @@ from typing import Any
 
 import pytz
 
+from domain.types import ContextAlertResult, ProximityAlertResultDict
 from services.alerts._parser import (
     extract_price_from_message,
     parse_context_alert,
@@ -53,7 +54,7 @@ async def handle_context_alert(
     trading_engine,
     spx_price_cache: dict[str, Any],
     kokoro_tts=None,
-) -> dict:
+) -> ContextAlertResult:
     """
     Handle context alert (levels, zones, conditions, prices).
 
@@ -126,7 +127,7 @@ async def handle_context_alert(
             return await context_service.invalidate_zone(
                 ticker, zone_type, float(top_price), float(bottom_price)
             )
-        return {"status": "ok", "type": "zone_fill", "zone_type": zone_type}
+        return {"status": "ok", "type": "zone_fill", "zone_type": zone_type or "unknown"}
 
     # Handle market conditions (from conditions-0dte indicator)
     if parsed["type"] == "market_conditions":
@@ -244,8 +245,11 @@ async def handle_trade_alert(
     icons = select_icons(message)
     source = parsed.get("source")
 
-    # Initialize result
-    result = {"action": "skipped", "reason": "no database pool"}
+    # Initialize result (type allows reassignment to various result types)
+    result: dict[str, str] | ProximityAlertResultDict = {
+        "action": "skipped",
+        "reason": "no database pool",
+    }
 
     if not db_pool:
         return {"status": "ok", "parsed": parsed, "trade": result}

@@ -1177,5 +1177,7 @@ class ContextAlertResult(TypedDict, total=False):
     ticker: str  # ticker symbol
     opinion: int  # opinion score
 
-    # Error case
+    # Error/edge case fields
     message: str  # error message
+    error: str  # parse error description
+    storage: str  # storage status (e.g., "disabled")
