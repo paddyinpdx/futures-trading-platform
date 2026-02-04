@@ -79,7 +79,7 @@ class ContextAlertService:
         source: str,
         display_name: Optional[str] = None,
         message: str = "",
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         Store a single level (MA, RVW, DVW).
 
@@ -105,7 +105,7 @@ class ContextAlertService:
         source: str,
         message: str = "",
         gap_metadata: Optional[dict[str, Any]] = None,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         Store a batch of levels (KDL, MPL, CAG).
 
@@ -157,7 +157,7 @@ class ContextAlertService:
         bottom_price: float,
         source: str,
         message: str = "",
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         Store a single zone (FVG).
 
@@ -184,7 +184,7 @@ class ContextAlertService:
         zones: list[dict[str, Any]],
         source: str,
         message: str = "",
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         Store a batch of zones (FVGACTIVE).
 
@@ -218,7 +218,7 @@ class ContextAlertService:
         zone_type: str,
         top_price: float,
         bottom_price: float,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         Invalidate a zone (FVGFILL).
 
@@ -243,7 +243,7 @@ class ContextAlertService:
         conditions: dict[str, Any],
         source: str,
         message: str = "",
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         Store market conditions (COND).
 

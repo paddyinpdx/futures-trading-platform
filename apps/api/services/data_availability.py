@@ -18,7 +18,7 @@ Usage:
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, Mapping
 
 import pytz
 
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 
     from schemas.responses import AlertsHealthResponse
 
-from domain.types import TradeAlertForBacktest
+from domain.types import LevelLookupDict, TradeAlertForBacktest, ZoneSummaryRow
 from repositories.alerts import AlertRepository
 from repositories.conditions import ConditionsRepository
 from repositories.levels import LevelRepository
@@ -388,7 +388,7 @@ async def check_day(
 
 
 def _check_levels_presence(
-    levels_dict: dict,
+    levels_dict: Mapping[str, LevelLookupDict],
     expected_levels: list[str],
 ) -> tuple[list[str], list[str]]:
     """Check which expected levels are present in the levels dict."""
@@ -426,10 +426,10 @@ def _determine_conditions_status(
 
 
 def filter_zones_by_proximity(
-    zones: list,
+    zones: list[ZoneSummaryRow],
     current_price: float | None,
     max_distance: int,
-) -> tuple[list, int, int]:
+) -> tuple[list[ZoneSummaryRow], int, int]:
     """Filter zones by distance from current price.
 
     Args:
@@ -451,10 +451,10 @@ def filter_zones_by_proximity(
 
     nearby_zones = []
     for zone in zones:
-        # Handle both field naming conventions
-        zone_top = float(zone.get("top") or zone.get("top_price") or 0)
-        zone_bottom = float(zone.get("bottom") or zone.get("bottom_price") or 0)
-        direction = zone.get("direction") or zone.get("name")
+        # ZoneSummaryRow has top/bottom as Decimal, direction as str
+        zone_top = float(zone["top"])
+        zone_bottom = float(zone["bottom"])
+        direction = zone["direction"]
 
         # For demand zones, distance is from price to top of zone
         # For supply zones, distance is from bottom of zone to price
