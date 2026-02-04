@@ -271,6 +271,9 @@ class ParsedTradeAlertDict(TypedDict, total=False):
 
     Output of parse_trade_alert(). Some fields may be None if parsing
     fails to extract them from the message.
+
+    Note: When alerts are stored and retrieved from DB, additional fields
+    like timestamp may be present.
     """
 
     # Always present (set by parser)
@@ -286,6 +289,9 @@ class ParsedTradeAlertDict(TypedDict, total=False):
     timeframe: Optional[str]
     source: Optional[str]  # "REV", "MAC", "ORB", "FVGREV", etc.
     metadata: Optional[FVGRevAlertMetadata]  # FVGREV-specific data
+
+    # Added when alert is stored/retrieved from DB
+    timestamp: Optional[str]  # ISO format timestamp string
 
 
 class ParsedContextAlertDict(TypedDict, total=False):

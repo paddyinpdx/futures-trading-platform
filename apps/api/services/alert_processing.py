@@ -19,16 +19,21 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Optional
 from uuid import UUID
 
 import asyncpg
 import pytz
 
-# Note: Alert dicts here are parsed alerts with variable structure (not DB rows)
-
 from context import TimeContext
-from domain.types import GapRow, LevelLookupDict, ZoneRow
+from domain.types import (
+    ConditionAtTimeRow,
+    GapRow,
+    LevelLookupDict,
+    ParsedTradeAlertDict,
+    QualificationConfigDict,
+    ZoneRow,
+)
 
 # Backward compatibility alias
 TimeContext = TimeContext
@@ -61,11 +66,11 @@ class TradeAlertProcessingResult:
     qualified_score: Optional[int] = None
     qualification_tags: list[str] = field(default_factory=list)
     qualification_result: Optional[TradeAlertQualificationResult] = None
-    alert: Optional[dict[str, Any]] = None  # Original alert data (for confirmation flow)
+    alert: Optional[ParsedTradeAlertDict] = None  # Original alert data (for confirmation flow)
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> dict[str, object]:
         """Convert to dictionary for API response."""
-        result: dict[str, Any] = {"action": self.action}
+        result: dict[str, object] = {"action": self.action}
         if self.alert_id:
             result["alert_id"] = str(self.alert_id)
         if self.trade_alert_qualification_id:
@@ -79,7 +84,7 @@ class TradeAlertProcessingResult:
         if self.qualification_result:
             result["qualification"] = self.qualification_result.to_dict()
         if self.alert:
-            result["alert"] = self.alert
+            result["alert"] = dict(self.alert)
         return result
 
 
@@ -101,7 +106,7 @@ class TradeAlertProcessingService:
         db_pool: asyncpg.Pool,
         system_config: "SystemConfig",
         price_provider: Optional[PriceProvider] = None,
-        qualification_config: Optional[dict[str, Any]] = None,
+        qualification_config: Optional[QualificationConfigDict] = None,
     ):
         """
         Initialize alert processing service.
@@ -132,10 +137,11 @@ class TradeAlertProcessingService:
         self.last_entry_time = self._parse_time(system_config.last_entry_time)
 
         # Store qualification config for later access
-        self._qualification_config = qualification_config or {}
+        self._qualification_config: QualificationConfigDict = qualification_config or {}
 
         # Initialize trade alert qualifier (always enabled)
-        self.qualifier = TradeAlertQualifier(self._qualification_config, self.tz)
+        # Cast to dict until TradeAlertQualifier is updated to accept QualificationConfigDict (Phase 3)
+        self.qualifier = TradeAlertQualifier(dict(self._qualification_config), self.tz)
 
         log_info("TradeAlertProcessingService initialized")
 
@@ -185,7 +191,7 @@ class TradeAlertProcessingService:
 
     async def process_trade_alert(
         self,
-        alert: dict[str, Any],
+        alert: ParsedTradeAlertDict,
         time_context: TimeContext,
         require_approval: bool = False,
         existing_alert_id: Optional[str] = None,
@@ -217,8 +223,9 @@ class TradeAlertProcessingService:
             )
             is_new_alert = True  # Backtesting with existing alert - treat as new for processing
         else:
+            # Cast to dict until AlertRepository is updated to accept ParsedTradeAlertDict (Phase 3)
             alert_id, is_new_alert = await self.alert_repo.store_trade_alert(
-                alert, self.system_config.timezone
+                dict(alert), self.system_config.timezone
             )
 
         # Skip processing for duplicate alerts (same ticker/source/price/direction within 60s)
@@ -277,7 +284,7 @@ class TradeAlertProcessingService:
         # =======================================================================
 
         # Check market hours (ticker-aware: futures have extended hours)
-        ticker = alert.get("ticker", "")
+        ticker = alert.get("ticker") or ""
         check_datetime = self._get_check_datetime(alert, simulation_timestamp)
 
         if not is_market_hours_for_ticker(ticker, check_datetime, self.system_config.timezone):
@@ -408,14 +415,15 @@ class TradeAlertProcessingService:
         )
 
     def _get_check_time(
-        self, alert: dict[str, Any], simulation_timestamp: Optional[datetime] = None
+        self, alert: ParsedTradeAlertDict, simulation_timestamp: Optional[datetime] = None
     ) -> Optional[time]:
         """Extract time to use for market hours check."""
-        if alert.get("timestamp"):
+        alert_timestamp = alert.get("timestamp")
+        if alert_timestamp:
             from dateutil import parser as dt_parser
 
             try:
-                ts = dt_parser.parse(alert["timestamp"])
+                ts = dt_parser.parse(alert_timestamp)
                 if ts.tzinfo is None:
                     ts = self.tz.localize(ts)
                 result_time: time = ts.astimezone(self.tz).time()
@@ -427,14 +435,15 @@ class TradeAlertProcessingService:
         return None
 
     def _get_check_datetime(
-        self, alert: dict[str, Any], simulation_timestamp: Optional[datetime] = None
+        self, alert: ParsedTradeAlertDict, simulation_timestamp: Optional[datetime] = None
     ) -> Optional[datetime]:
         """Extract full datetime for market hours check (includes weekday info)."""
-        if alert.get("timestamp"):
+        alert_timestamp = alert.get("timestamp")
+        if alert_timestamp:
             from dateutil import parser as dt_parser
 
             try:
-                ts = dt_parser.parse(alert["timestamp"])
+                ts = dt_parser.parse(alert_timestamp)
                 if ts.tzinfo is None:
                     ts = self.tz.localize(ts)
                 result_dt: datetime = ts.astimezone(self.tz)
@@ -447,7 +456,7 @@ class TradeAlertProcessingService:
 
     async def _qualify_alert(
         self,
-        alert: dict[str, Any],
+        alert: ParsedTradeAlertDict,
         raw_score: int,
         position_ticker: str,
         time_context: Optional[TimeContext] = None,
@@ -472,16 +481,20 @@ class TradeAlertProcessingService:
         # All context data comes from position_ticker, not alert ticker
         # This allows SPX alerts to be qualified against MES1 levels/conditions
         levels: dict[str, LevelLookupDict]
-        market_conditions: Any  # Union of ConditionAtTimeRow and dict from TimeContext
+        market_conditions: Optional[ConditionAtTimeRow]
+        fvg_zones: list[dict[str, object]]
         if time_context:
             levels = time_context.get_levels(position_ticker)
             fvg_zones = time_context.get_active_zones(position_ticker)
-            market_conditions = time_context.get_market_conditions(position_ticker)
+            # TimeContext returns dict, cast to ConditionAtTimeRow (structure matches)
+            raw_conditions = time_context.get_market_conditions(position_ticker)
+            market_conditions = raw_conditions  # type: ignore[assignment]  # TimeContext returns compatible dict
             # Get current price for position ticker from time context
             current_price = time_context.get_price(position_ticker)
             if current_price is None:
                 # Fallback to alert price if position ticker price not available
-                current_price = float(alert.get("price", 0))
+                alert_price = alert.get("price")
+                current_price = float(alert_price) if alert_price is not None else 0.0
         else:
             # Live mode - query database via repositories using position_ticker
             levels = await self.level_repo.get_levels_as_dict(position_ticker)
@@ -494,7 +507,8 @@ class TradeAlertProcessingService:
                 current_price = await self.price_provider.get_price(position_ticker)
             if current_price is None:
                 # Fallback to alert price if position ticker price not available
-                current_price = float(alert.get("price", 0))
+                alert_price = alert.get("price")
+                current_price = float(alert_price) if alert_price is not None else 0.0
 
         # Create price lookup function
         get_price_func = None
@@ -503,11 +517,12 @@ class TradeAlertProcessingService:
 
         # Parse alert timestamp if provided (for historical alerts)
         alert_time = None
-        if alert.get("timestamp"):
+        alert_timestamp = alert.get("timestamp")
+        if alert_timestamp:
             from dateutil import parser as dt_parser
 
             try:
-                alert_time = dt_parser.parse(alert["timestamp"])
+                alert_time = dt_parser.parse(alert_timestamp)
                 if alert_time.tzinfo is None:
                     alert_time = self.tz.localize(alert_time)
                 else:
@@ -516,6 +531,8 @@ class TradeAlertProcessingService:
                 pass  # Use current time if parsing fails
 
         # Process through qualifier
+        # Cast market_conditions to dict until TradeAlertQualifier is updated (Phase 3)
+        conditions_dict = dict(market_conditions) if market_conditions else None
         return self.qualifier.process(
             alert={
                 "direction": alert.get("direction"),
@@ -525,7 +542,7 @@ class TradeAlertProcessingService:
             levels=levels,
             current_price=current_price,
             fvg_zones=fvg_zones,
-            market_conditions=market_conditions,
+            market_conditions=conditions_dict,
             level_ticker=position_ticker,
             get_price_func=get_price_func,
             alert_time=alert_time,
@@ -535,10 +552,11 @@ class TradeAlertProcessingService:
     # Alert Storage Methods (delegated to repository)
     # =========================================================================
 
-    async def store_trade_alert(self, alert: dict[str, Any]) -> UUID:
+    async def store_trade_alert(self, alert: ParsedTradeAlertDict) -> UUID:
         """Store a trade alert (returns just the ID for backwards compatibility)."""
+        # Cast to dict until AlertRepository is updated to accept ParsedTradeAlertDict (Phase 3)
         alert_id, _is_new = await self.alert_repo.store_trade_alert(
-            alert, self.system_config.timezone
+            dict(alert), self.system_config.timezone
         )
         return alert_id
 

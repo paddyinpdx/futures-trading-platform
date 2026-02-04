@@ -34,7 +34,12 @@ from context import TimeContext
 # Backward compatibility alias
 TimeContext = TimeContext
 from domain import Trade, TradeAlert
-from domain.types import TradeCreateInput, TradeRow
+from domain.types import (
+    ParsedTradeAlertDict,
+    QualificationConfigDict,
+    TradeCreateInput,
+    TradeRow,
+)
 from repositories import Repositories
 from repositories.alerts import AlertRepository
 from repositories.trades import TradeRepository, PartialExitInput
@@ -117,7 +122,7 @@ class TradeService:
         system_config: SystemConfig,
         schwab_clients: Optional[dict[str, Any]] = None,
         price_provider: Optional[PriceProvider] = None,
-        qualification_config: Optional[dict[str, Any]] = None,
+        qualification_config: Optional[QualificationConfigDict] = None,
         error_service: Optional["ErrorService"] = None,
     ):
         """
@@ -156,8 +161,9 @@ class TradeService:
 
         # Initialize qualifier (for alert processing)
         # qualification_config comes from profile settings (passed at init)
-        self._qualification_config = qualification_config or {}
-        self.qualifier = TradeAlertQualifier(self._qualification_config, self.tz)
+        self._qualification_config: QualificationConfigDict = qualification_config or {}
+        # Cast to dict until TradeAlertQualifier is updated to accept QualificationConfigDict (Phase 3)
+        self.qualifier = TradeAlertQualifier(dict(self._qualification_config), self.tz)
 
         # Initialize alert processing service (handles qualification pipeline)
         # Import here to avoid circular dependency: services/__init__ → alert_processing
@@ -185,7 +191,7 @@ class TradeService:
 
     async def open_trade(
         self,
-        alert: dict[str, Any],
+        alert: ParsedTradeAlertDict,
         time_context: TimeContext,
         require_approval: bool = False,
         account_name: Optional[str] = None,
@@ -264,10 +270,12 @@ class TradeService:
 
             if restrictions_apply:
                 # Restrictions not met - create pending order with approval_required=True
-                current_price = float(alert.get("price", 0))
+                alert_price = alert.get("price")
+                current_price = float(alert_price) if alert_price is not None else 0.0
+                # Cast alert to dict until create_pending_trade is updated (Phase 3)
                 trade = await self.create_pending_trade(
                     alert_id,
-                    alert,
+                    dict(alert),
                     limit_price=current_price,
                     trade_alert_qualification_id=result.trade_alert_qualification_id,
                     account_name=account_name,
@@ -289,10 +297,12 @@ class TradeService:
 
             # Legacy: If require_approval was passed (from old checkbox), create pending
             if require_approval:
-                current_price = float(alert.get("price", 0))
+                alert_price = alert.get("price")
+                current_price = float(alert_price) if alert_price is not None else 0.0
+                # Cast alert to dict until create_pending_trade is updated (Phase 3)
                 trade = await self.create_pending_trade(
                     alert_id,
-                    alert,
+                    dict(alert),
                     limit_price=current_price,
                     trade_alert_qualification_id=result.trade_alert_qualification_id,
                     time_context=time_context,
@@ -311,9 +321,10 @@ class TradeService:
                 }
 
             # Open the trade
+            # Cast alert to dict until _create_trade is updated (Phase 3)
             trade = await self._create_trade(
                 alert_id,
-                alert,
+                dict(alert),
                 trade_alert_qualification_id=result.trade_alert_qualification_id,
                 qualification_tags=result.qualification_tags,
                 qualification_result=result.qualification_result,
@@ -431,7 +442,7 @@ class TradeService:
 
     async def process_trade_alert(
         self,
-        alert: dict[str, Any],
+        alert: ParsedTradeAlertDict,
         time_context: TimeContext,
         require_approval: bool = False,
         account_name: Optional[str] = None,
