@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union, cast
 
 import yaml
 
+from schemas.system_config import AccountConfig
 from utils.logger import log_info, log_warning
 
 if TYPE_CHECKING:
@@ -32,39 +33,6 @@ def load_config() -> dict[str, Any]:
                 return cast(dict[str, Any], config or {})
     log_warning("No config file found, using defaults")
     return {"trading": {}}
-
-
-class AccountConfig:
-    """Configuration for a single trading account."""
-
-    def __init__(
-        self,
-        name: str,
-        account_type: str,
-        account_hash: Optional[str],
-        default_ticker: str,
-        enabled: bool = True,
-    ):
-        self.name = name
-        self.type = account_type  # demo, brokerage, rothira
-        self.account_hash = account_hash
-        self.default_ticker = default_ticker
-        self.enabled = enabled
-
-    def is_demo(self) -> bool:
-        """Check if this is a demo account (no real orders)."""
-        return self.type == "demo"
-
-    def can_place_orders(self) -> bool:
-        """
-        Check if this account can place real Schwab orders.
-
-        Requires: not demo, enabled, AND account_hash set.
-        """
-        return not self.is_demo() and self.enabled and self.account_hash is not None
-
-    def __repr__(self) -> str:
-        return f"<AccountConfig name={self.name} type={self.type} demo={self.is_demo()}>"
 
 
 class TradingConfig:
@@ -110,15 +78,19 @@ class TradingConfig:
             )
 
         for acc in config.accounts:
+            # Create new AccountConfig with resolved account_hash
+            # (env vars like ${SCHWAB_HASH} are resolved here)
             account = AccountConfig(
                 name=acc.name,
-                account_type=acc.type,
+                type=acc.type,
                 account_hash=self._resolve_env(acc.account_hash),
                 default_ticker=acc.default_ticker,
                 enabled=acc.enabled,
             )
             self.accounts[account.name] = account
-            log_info(f"Loaded account: {account}")
+            log_info(
+                f"Loaded account: {account.name} (type={account.type}, demo={account.is_demo()})"
+            )
 
         # Validate active account exists
         if self.active_account_name not in self.accounts:
@@ -152,13 +124,15 @@ class TradingConfig:
         for acc in accounts_list:
             account = AccountConfig(
                 name=acc["name"],
-                account_type=acc.get("type", "demo"),
+                type=acc.get("type", "demo"),
                 account_hash=self._resolve_env(acc.get("account_hash")),
                 default_ticker=acc.get("default_ticker", "SPX"),
                 enabled=acc.get("enabled", True),
             )
             self.accounts[account.name] = account
-            log_info(f"Loaded account: {account}")
+            log_info(
+                f"Loaded account: {account.name} (type={account.type}, demo={account.is_demo()})"
+            )
 
         # Validate active account exists
         if self.active_account_name not in self.accounts:
@@ -238,7 +212,7 @@ class TradingConfig:
             result = os.getenv(env_var)
             if result is None:
                 log_warning(
-                    f"⚠️ Environment variable '{env_var}' not set for account hash! "
+                    f"Environment variable '{env_var}' not set for account hash! "
                     f"This account will not be able to place orders."
                 )
             return result

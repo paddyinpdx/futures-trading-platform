@@ -186,6 +186,37 @@ class PendingTradeUpdateInput(TypedDict, total=False):
     price_breakeven: Optional[Decimal]
 
 
+class TradeActionResultDict(TypedDict, total=False):
+    """
+    Result of a trade action (open, skip, pending, etc.).
+
+    This is a polymorphic type - different fields are present depending on action.
+    The action field determines which other fields are present.
+    """
+
+    # Always present
+    action: (
+        str  # "opened", "skip", "disabled", "pending", "approval_required", "requires_confirmation"
+    )
+
+    # Present for most actions
+    alert_id: Optional[str]
+    trade_alert_qualification_id: Optional[str]
+
+    # Present when trade created
+    trade_id: Optional[str]
+    trade: Optional["TradeRow"]
+
+    # Present for skip/requires_confirmation
+    reason: Optional[str]
+    qualified_confidence: Optional[int]
+    qualification_tags: Optional[list[str]]
+    qualification: Optional[JsonValue]
+
+    # Present for requires_confirmation
+    alert: Optional["ParsedTradeAlertDict"]
+
+
 # =============================================================================
 # Trade Alert TypedDicts
 # =============================================================================
@@ -197,6 +228,61 @@ class FVGRevAlertMetadata(TypedDict):
     cancel_pending_price: float  # Extreme low/high that invalidates setup
     zone_low: float  # FVG zone lower boundary
     zone_high: float  # FVG zone upper boundary
+
+
+class ParsedTradeAlertDict(TypedDict, total=False):
+    """
+    Parsed trade alert from TradingView message.
+
+    Output of parse_trade_alert(). Some fields may be None if parsing
+    fails to extract them from the message.
+    """
+
+    # Always present (set by parser)
+    type: str  # Always "trade_alert"
+    message: str  # Original message
+
+    # Extracted fields (may be None if not parseable)
+    ticker: Optional[str]
+    direction: Optional[str]  # "bullish" or "bearish"
+    pattern_type: Optional[str]
+    raw_score: Optional[int]
+    price: Optional[float]
+    timeframe: Optional[str]
+    source: Optional[str]  # "REV", "MAC", "ORB", "FVGREV", etc.
+    metadata: Optional[FVGRevAlertMetadata]  # FVGREV-specific data
+
+
+class ParsedContextAlertDict(TypedDict, total=False):
+    """
+    Parsed context alert from TradingView message.
+
+    Output of parse_context_alert(). Context alerts provide market data
+    (levels, zones, conditions) rather than trade signals.
+    """
+
+    type: str  # "level", "zone", "condition", "gap"
+    ticker: Optional[str]
+    timeframe: Optional[str]
+    source: Optional[str]
+
+    # Level-specific
+    level_type: Optional[str]
+    level_name: Optional[str]
+    price: Optional[float]
+
+    # Zone-specific
+    zone_type: Optional[str]
+    high: Optional[float]
+    low: Optional[float]
+
+    # Condition-specific
+    condition_type: Optional[str]
+    value: Optional[str]
+
+    # Gap-specific
+    gap_type: Optional[str]
+    gap_size: Optional[float]
 
 
 class TradeAlertRow(TypedDict, total=False):
@@ -646,14 +732,218 @@ class SystemConfigDict(TypedDict, total=False):
     trading: JsonValue
 
 
-class ExitSettingsDict(TypedDict, total=False):
-    """Exit settings from profile or trade config."""
+# =============================================================================
+# Qualification Config TypedDicts
+# =============================================================================
+# These capture the exact shape of config passed to TradeAlertQualifier.
+# Each nested TypedDict has total=False because all fields have defaults,
+# but the structure itself documents what fields are expected.
 
+
+class ProximityConfigDict(TypedDict, total=False):
+    """Level proximity scoring configuration."""
+
+    max_distance: float  # Default: 20 (C.PROXIMITY_MAX_DISTANCE)
+    near_support: int  # Default: 15 - bonus for bullish near support
+    support_stop_modifier: int  # Default: -10 - tighter stop near support
+    into_resistance: int  # Default: -20 - penalty for bullish into resistance
+    near_resistance: int  # Default: 15 - bonus for bearish near resistance
+    resistance_stop_modifier: int  # Default: -10 - tighter stop near resistance
+    into_support: int  # Default: -20 - penalty for bearish into support
+
+
+class ZoneProximityConfigDict(TypedDict, total=False):
+    """FVG zone proximity scoring configuration."""
+
+    max_distance: float  # Default: uses proximity.max_distance
+    near_zone_support: int  # Default: 12 - bonus near demand zone
+    into_zone_resistance: int  # Default: -15 - penalty into supply zone
+    near_zone_resistance: int  # Default: 12 - bonus near supply zone
+    into_zone_support: int  # Default: -15 - penalty into demand zone
+
+
+class OpinionBoostConfigDict(TypedDict, total=False):
+    """Opinion score boost configuration."""
+
+    prime: int  # Default: 20 - boost for prime conditions
+    developing: int  # Default: 10 - boost for developing conditions
+    weak: int  # Default: -15 - penalty for weak conditions
+
+
+class OverextensionBoostConfigDict(TypedDict, total=False):
+    """Overextension (rubber band) boost configuration."""
+
+    extreme: int  # Default: 15 - boost for extreme overextension
+    high: int  # Default: 10 - boost for high overextension
+
+
+class ConditionsConfigDict(TypedDict, total=False):
+    """Market conditions scoring configuration."""
+
+    min_volatility_percentile: int  # Default: 25 - block if vol below this
+    freight_train_penalty: int  # Default: -25 - penalty for accelerating momentum
+    deceleration_boost: int  # Default: 10 - boost for decelerating momentum
+    opinion_boost: OpinionBoostConfigDict
+    overextension_boost: OverextensionBoostConfigDict
+
+
+class FVGConfigDict(TypedDict, total=False):
+    """FVG zone configuration."""
+
+    in_zone_bonus: int  # Default: 10 - bonus for price in aligned FVG zone
+
+
+class FVGRevConfigDict(TypedDict, total=False):
+    """FVGREV alert-specific configuration."""
+
+    zone_depth_threshold_pct: int  # Default: 50 - max penetration % for bonus
+    zone_depth_bonus: int  # Default: 10 - bonus for shallow zone penetration
+
+
+class LevelContextConfigDict(TypedDict, total=False):
+    """Level context scoring configuration."""
+
+    threshold: float  # Default: 30 (C.LEVEL_CONTEXT_THRESHOLD) - max distance
+    resistance_penalty: float  # Default: 0.5 - multiplier for resistance
+    max_bonus: int  # Default: 25 - cap on positive adjustment
+    max_penalty: int  # Default: -25 - cap on negative adjustment
+    weights: dict[str, float]  # Per-level weight overrides
+
+
+class HardRejectionsConfigDict(TypedDict, total=False):
+    """Hard rejection configuration - instant disqualification rules."""
+
+    bullish_at_resistance_distance: float  # Default: 2 - reject if this close
+    bearish_at_support_distance: float  # Default: 2 - reject if this close
+
+
+class TimeRuleConditionDict(TypedDict, total=False):
+    """Condition for a time-based rule."""
+
+    time_range: tuple[str, str]  # ("HH:MM", "HH:MM") in PT
+
+
+class TimeRuleDict(TypedDict, total=False):
+    """Time-based qualification rule."""
+
+    name: str
+    condition: TimeRuleConditionDict
+    adjustment: int
+    stop_modifier: int
+    target_modifier: int
+
+
+class CustomRuleDict(TypedDict, total=False):
+    """Custom qualification rule."""
+
+    name: str
+    condition: dict[str, object]  # Flexible condition structure
+    adjustment: int
+    stop_modifier: int
+    target_modifier: int
+
+
+class QualificationConfigDict(TypedDict, total=False):
+    """
+    Complete qualification configuration passed to TradeAlertQualifier.
+
+    This is the canonical type for qualification config. It captures ALL fields
+    that the qualifier accesses, with proper nested structure.
+
+    Required field:
+        min_qualified_trade_alert_score: Must be present, raises ValueError if missing
+
+    All other fields are optional with sensible defaults in the qualifier.
+    """
+
+    # === REQUIRED ===
+    # This field MUST be present - qualifier raises ValueError if missing
+    min_qualified_trade_alert_score: int
+
+    # === Trade Parameters (optional, have defaults) ===
+    stop_loss_pct: float  # Default: 10.0 (C.DEFAULT_STOP_LOSS_PCT)
+    profit_target_pct: float  # Default: 20.0 (C.DEFAULT_PROFIT_TARGET_PCT)
+
+    # === Level Weights (optional, merged with defaults) ===
+    level_weights: dict[str, float]  # Per-level weight overrides
+
+    # === Bias Settings (optional, have defaults) ===
+    bias_levels: list[str]  # Default: ["vwap", "poc", "settlement"]
+    bias_threshold: float  # Default: 0.6
+
+    # === Rules (optional, default empty) ===
+    time_rules: list[TimeRuleDict]
+    custom_rules: list[CustomRuleDict]
+
+    # === Nested Configs (optional, default empty dict) ===
+    proximity: ProximityConfigDict
+    zone_proximity: ZoneProximityConfigDict
+    conditions: ConditionsConfigDict
+    fvg: FVGConfigDict
+    fvgrev: FVGRevConfigDict
+    level_context: LevelContextConfigDict
+    hard_rejections: HardRejectionsConfigDict
+
+
+class BreakevenSettingsDict(TypedDict, total=False):
+    """Breakeven stop configuration."""
+
+    enabled: bool
+    trigger_type: str  # "points" or "percentage"
+    trigger_value: float
+
+
+class TrailingSettingsDict(TypedDict, total=False):
+    """Trailing stop configuration."""
+
+    enabled: bool
+    trigger_pct: float
+    trail_pct: float
+
+
+class EMAExitSettingsDict(TypedDict, total=False):
+    """EMA-based exit configuration."""
+
+    enabled: bool
+    timeframe: str  # e.g., "5m"
+    period: int  # e.g., 8
+
+
+class ScaleOutTargetDict(TypedDict):
+    """Single exit target in a scale-out sequence."""
+
+    points: float  # Target in points from entry
+    quantity: int  # Contracts to close at this target
+
+
+class ScaleOutSettingsDict(TypedDict, total=False):
+    """Scale-out exit configuration."""
+
+    targets: list[ScaleOutTargetDict]
+    runner_breakeven_trigger: Optional[float]
+
+
+class ExitSettingsDict(TypedDict, total=False):
+    """
+    Exit settings from profile or trade config.
+
+    Matches schemas.trading_profiles.ExitSettings structure.
+    """
+
+    # Stop loss in points against the trade (always positive)
+    stop_loss_points: Optional[int]
+
+    # Scale-out exits (THE mechanism for profit targets)
+    scale_out: Optional[ScaleOutSettingsDict]
+
+    # Legacy fields (for backward compatibility with old trades)
     stop_loss: Optional[JsonValue]
     take_profit: Optional[JsonValue]
-    breakeven: Optional[JsonValue]
-    trailing: Optional[JsonValue]
-    ema_exit: Optional[JsonValue]
+
+    # Other exit conditions
+    breakeven: Optional[BreakevenSettingsDict]
+    trailing: Optional[TrailingSettingsDict]
+    ema_exit: Optional[EMAExitSettingsDict]
 
 
 # =============================================================================

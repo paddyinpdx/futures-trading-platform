@@ -6,7 +6,7 @@ single source of truth for all trading configuration.
 """
 
 from datetime import datetime
-from typing import Any, Literal, Optional, Union
+from typing import Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -105,11 +105,13 @@ class AlertTypesSettings(BaseModel):
         mode="before",
     )
     @classmethod
-    def convert_bool_to_config(cls, v: Any) -> AlertTypeConfig | dict[str, Any]:
+    def convert_bool_to_config(
+        cls, v: bool | AlertTypeConfig | dict[str, bool | str | None]
+    ) -> AlertTypeConfig | dict[str, bool | str | None]:
         """Backward compatibility: convert bool to AlertTypeConfig."""
         if isinstance(v, bool):
             return AlertTypeConfig(enabled=v, trade_alert_ticker=None)
-        return v  # type: ignore[no-any-return]
+        return v
 
     @model_validator(mode="after")
     def at_least_one_enabled(self) -> "AlertTypesSettings":
@@ -577,7 +579,7 @@ class TradingProfileResponse(BaseModel):
     """Trading profile response."""
 
     name: str
-    settings: dict[str, Any]  # Keep as dict for flexibility
+    settings: dict[str, object]  # JSON-compatible settings dict
     is_active: bool
     is_system: bool
     description: Optional[str]

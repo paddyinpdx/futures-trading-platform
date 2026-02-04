@@ -7,7 +7,7 @@ Tests that trade endpoints correctly return scale-out fields:
 - /trades/pending: initial_quantity
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import uuid4
 
@@ -357,8 +357,8 @@ class TestClosedTradesScaleOut:
             '{"tags": [], "action": "trade"}',
         )
 
-        # Create closed trade
-        close_time = datetime.utcnow() - timedelta(hours=1)
+        # Create closed trade (use "now" to avoid timezone edge cases)
+        close_time = datetime.now(timezone.utc)
         await db_pool.execute(
             """
             INSERT INTO trades (
@@ -400,7 +400,7 @@ class TestClosedTradesScaleOut:
             "scale_out",  # indicates scale-out exit
         )
 
-        # Create two partial exit records
+        # Create two partial exit records (relative to close_time)
         exit1_time = close_time - timedelta(minutes=30)
         exit2_time = close_time
 
@@ -441,9 +441,8 @@ class TestClosedTradesScaleOut:
         )
 
         try:
-            # Get today's date for the closed trades endpoint
-            today = datetime.utcnow().strftime("%Y-%m-%d")
-            response = await client.get(f"trades/closed?date={today}")
+            # Query without date param to use endpoint's default (today in engine timezone)
+            response = await client.get("trades/closed")
             assert response.status_code == 200
 
             data = response.json()
@@ -512,7 +511,8 @@ class TestClosedTradesScaleOut:
             '{"tags": [], "action": "trade"}',
         )
 
-        close_time = datetime.utcnow() - timedelta(hours=1)
+        # Use "now" to avoid timezone edge cases when querying closed trades
+        close_time = datetime.now(timezone.utc)
         await db_pool.execute(
             """
             INSERT INTO trades (
@@ -555,8 +555,8 @@ class TestClosedTradesScaleOut:
         )
 
         try:
-            today = datetime.utcnow().strftime("%Y-%m-%d")
-            response = await client.get(f"trades/closed?date={today}")
+            # Query without date param to use endpoint's default (today in engine timezone)
+            response = await client.get("trades/closed")
             assert response.status_code == 200
 
             data = response.json()
@@ -1043,7 +1043,8 @@ class TestShortPositionScaleOut:
             '{"tags": [], "action": "trade"}',
         )
 
-        close_time = datetime.utcnow() - timedelta(hours=1)
+        # Use "now" to avoid timezone edge cases when querying closed trades
+        close_time = datetime.now(timezone.utc)
         await db_pool.execute(
             """
             INSERT INTO trades (
@@ -1127,8 +1128,8 @@ class TestShortPositionScaleOut:
         )
 
         try:
-            today = datetime.utcnow().strftime("%Y-%m-%d")
-            response = await client.get(f"trades/closed?date={today}")
+            # Query without date param to use endpoint's default (today in engine timezone)
+            response = await client.get("trades/closed")
             assert response.status_code == 200
 
             data = response.json()
