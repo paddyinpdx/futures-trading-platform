@@ -186,13 +186,10 @@ async def get_db_pool():
             try:
                 profile_settings = await profile_config_service.get_profile_settings()
                 # Build qualification config dict from profile settings
-                qualification_config = {
-                    "min_qualified_trade_alert_score": profile_settings.qualification.min_qualified_trade_alert_score,
-                    "level_context": profile_settings.qualification.level_context.model_dump(),
-                    "fvg": profile_settings.qualification.fvg.model_dump(),
-                    "hard_rejections": profile_settings.qualification.hard_rejections.model_dump(),
-                    "conditions": profile_settings.qualification.conditions.model_dump(),
-                }
+                # exclude alert_types (used for routing, not qualification scoring)
+                qualification_config = profile_settings.qualification.model_dump(
+                    exclude={"alert_types"}
+                )
             except ProfileValidationError as e:
                 log_error(f"STARTUP BLOCKED: Active profile is invalid - {e}")
                 log_error("Fix the active profile or activate a valid profile before starting")

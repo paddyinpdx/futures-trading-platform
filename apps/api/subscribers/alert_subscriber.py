@@ -75,16 +75,11 @@ class AlertQualifierSubscriber:
 
         tz = pytz.timezone(system_config.get("timezone", "America/Los_Angeles"))
         # Build the qualifier config dict from typed settings
+        # exclude alert_types (used for routing, not qualification scoring)
         # Cast to QualificationConfigDict since model_dump() returns dict[str, Any]
         qualifier_config: QualificationConfigDict = cast(
             QualificationConfigDict,
-            {
-                "min_qualified_trade_alert_score": settings.qualification.min_qualified_trade_alert_score,
-                "level_context": settings.qualification.level_context.model_dump(),
-                "fvg": settings.qualification.fvg.model_dump(),
-                "hard_rejections": settings.qualification.hard_rejections.model_dump(),
-                "conditions": settings.qualification.conditions.model_dump(),
-            },
+            settings.qualification.model_dump(exclude={"alert_types"}),
         )
         return TradeAlertQualifier(qualifier_config, tz)
 

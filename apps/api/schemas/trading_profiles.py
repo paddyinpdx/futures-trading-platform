@@ -193,6 +193,40 @@ class HardRejectionsSettings(BaseModel):
     bearish_at_support_distance: float = 2.0
 
 
+class ProximitySettings(BaseModel):
+    """Level proximity scoring adjustments."""
+
+    max_distance: float = Field(300.0, description="Max distance (pts) for proximity scoring")
+    near_support: int = Field(15, description="Bonus for bullish near support")
+    support_stop_modifier: int = Field(-10, description="Stop modifier near support")
+    into_resistance: int = Field(-20, description="Penalty for bullish into resistance")
+    near_resistance: int = Field(15, description="Bonus for bearish near resistance")
+    resistance_stop_modifier: int = Field(-10, description="Stop modifier near resistance")
+    into_support: int = Field(-20, description="Penalty for bearish into support")
+
+
+class ZoneProximitySettings(BaseModel):
+    """FVG zone proximity scoring adjustments."""
+
+    max_distance: float = Field(
+        300.0,
+        description="Max distance (pts) for zone proximity - defaults to proximity.max_distance",
+    )
+    near_zone_support: int = Field(12, description="Bonus for bullish near zone support")
+    into_zone_resistance: int = Field(-15, description="Penalty for bullish into zone resistance")
+    near_zone_resistance: int = Field(12, description="Bonus for bearish near zone resistance")
+    into_zone_support: int = Field(-15, description="Penalty for bearish into zone support")
+
+
+class FVGRevSettings(BaseModel):
+    """FVGREV (FVG Reversal) specific settings."""
+
+    zone_depth_threshold_pct: int = Field(
+        50, description="Threshold % for zone depth bonus (deeper = better)"
+    )
+    zone_depth_bonus: int = Field(10, description="Bonus for deep zone entry")
+
+
 class OpinionBoostSettings(BaseModel):
     """Opinion-based confidence boosts."""
 
@@ -211,28 +245,122 @@ class OverextensionBoostSettings(BaseModel):
 class ConditionsSettings(BaseModel):
     """Market condition qualification settings."""
 
-    min_volatility_percentile: int = 25
-    block_freight_train: bool = True
+    min_volatility_percentile: int = Field(25, description="Min volatility percentile to qualify")
+    freight_train_penalty: int = Field(
+        -25, description="Penalty for trading against strong momentum (freight train)"
+    )
     opinion_boost: OpinionBoostSettings = Field(default_factory=OpinionBoostSettings)
     overextension_boost: OverextensionBoostSettings = Field(
         default_factory=OverextensionBoostSettings
     )
-    deceleration_boost: int = 10
+    deceleration_boost: int = Field(10, description="Bonus for decelerating momentum")
+
+
+class TimeRuleCondition(BaseModel):
+    """Time-based rule condition."""
+
+    model_config = ConfigDict(extra="allow")  # Allow flexible conditions
+
+    time_range: Optional[tuple[str, str]] = Field(
+        None, description="Time range as (start, end) in HH:MM format"
+    )
+    direction: Optional[Literal["bullish", "bearish"]] = None
+
+
+class TimeRule(BaseModel):
+    """Time-based qualification rule."""
+
+    name: str = Field(..., description="Rule name for logging")
+    condition: TimeRuleCondition = Field(
+        default_factory=TimeRuleCondition  # type: ignore[arg-type]  # Pydantic default_factory
+    )
+    adjustment: int = Field(0, description="Score adjustment when rule matches")
+    stop_modifier: Optional[int] = Field(None, description="Stop loss modifier")
+    target_modifier: Optional[int] = Field(None, description="Profit target modifier")
+
+
+class CustomRuleCondition(BaseModel):
+    """Custom rule condition - flexible structure."""
+
+    model_config = ConfigDict(extra="allow")  # Allow any condition fields
+
+    direction: Optional[Literal["bullish", "bearish"]] = None
+    near_level: Optional[str] = Field(None, description="Level name to check proximity")
+    min_distance: Optional[float] = None
+    max_distance: Optional[float] = None
+
+
+class CustomRule(BaseModel):
+    """Custom qualification rule."""
+
+    name: str = Field(..., description="Rule name for logging")
+    condition: CustomRuleCondition = Field(
+        default_factory=CustomRuleCondition  # type: ignore[arg-type]  # Pydantic default_factory
+    )
+    adjustment: int = Field(0, description="Score adjustment when rule matches")
+    stop_modifier: Optional[int] = Field(None, description="Stop loss modifier")
+    target_modifier: Optional[int] = Field(None, description="Profit target modifier")
 
 
 class QualificationSettings(BaseModel):
-    """Signal qualification configuration."""
+    """
+    Signal qualification configuration.
+
+    All fields the TradeAlertQualifier uses are now explicit here.
+    Previously many fields fell back to hardcoded defaults in the qualifier.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
+    # Required field
     min_qualified_trade_alert_score: int = Field(
         ..., ge=0, le=100, description="Minimum qualified score to open trade - REQUIRED"
     )
+
+    # Alert type routing (which tickers/sources trigger trades)
     alert_types: AlertTypesSettings = Field(default_factory=AlertTypesSettings)
+
+    # Nested configuration sections
     level_context: LevelContextSettings = Field(default_factory=LevelContextSettings)
     fvg: FVGSettings = Field(default_factory=FVGSettings)
+    fvgrev: FVGRevSettings = Field(
+        default_factory=FVGRevSettings  # type: ignore[arg-type]  # Pydantic default_factory
+    )
     hard_rejections: HardRejectionsSettings = Field(default_factory=HardRejectionsSettings)
-    conditions: ConditionsSettings = Field(default_factory=ConditionsSettings)
+    conditions: ConditionsSettings = Field(
+        default_factory=ConditionsSettings  # type: ignore[arg-type]  # Pydantic default_factory
+    )
+    proximity: ProximitySettings = Field(
+        default_factory=ProximitySettings  # type: ignore[arg-type]  # Pydantic default_factory
+    )
+    zone_proximity: ZoneProximitySettings = Field(
+        default_factory=ZoneProximitySettings  # type: ignore[arg-type]  # Pydantic default_factory
+    )
+
+    # Bias detection (above/below key levels)
+    bias_levels: list[str] = Field(
+        default=["vwap", "poc", "settlement"],
+        description="Levels used for bias determination",
+    )
+    bias_threshold: float = Field(
+        0.6, ge=0.0, le=1.0, description="Threshold for bias scoring (0-1)"
+    )
+
+    # Level weights for proximity scoring (empty = use qualifier defaults)
+    level_weights: dict[str, float] = Field(
+        default_factory=dict,
+        description="Custom weights for specific levels (e.g., {'vwap': 1.5})",
+    )
+
+    # Advanced rules (rarely used, default to empty)
+    time_rules: list[TimeRule] = Field(
+        default_factory=list,
+        description="Time-based qualification rules",
+    )
+    custom_rules: list[CustomRule] = Field(
+        default_factory=list,
+        description="Custom qualification rules",
+    )
 
 
 class BreakevenSettings(BaseModel):
