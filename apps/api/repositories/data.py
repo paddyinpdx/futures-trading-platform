@@ -14,7 +14,7 @@ from repositories.base import BaseRepository
 class DataRepository(BaseRepository):
     """Repository for data management operations."""
 
-    async def reset_today_data(self, timezone: str) -> dict:
+    async def reset_today_data(self, timezone: str) -> dict[str, object]:
         """
         Delete all data for today in the specified timezone.
 

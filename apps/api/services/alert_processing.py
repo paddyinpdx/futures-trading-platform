@@ -28,7 +28,7 @@ import pytz
 # Note: Alert dicts here are parsed alerts with variable structure (not DB rows)
 
 from context import TimeContext
-from domain.types import LevelLookupDict
+from domain.types import GapRow, LevelLookupDict, ZoneRow
 
 # Backward compatibility alias
 TimeContext = TimeContext
@@ -602,7 +602,7 @@ class TradeAlertProcessingService:
         """Store a zone (FVG, etc.)."""
         await self.alert_repo.store_zone(ticker, zone_type, top, bottom, source, tv_alert_message)
 
-    async def check_zone_fills(self, ticker: str, price: float) -> list[dict[str, Any]]:
+    async def check_zone_fills(self, ticker: str, price: float) -> list[ZoneRow]:
         """Check and mark zone fills."""
         return await self.alert_repo.check_zone_fills(ticker, price)
 
@@ -617,6 +617,6 @@ class TradeAlertProcessingService:
         """Store a gap."""
         await self.alert_repo.store_gap(ticker, distance, direction, fill_price, tv_alert_message)
 
-    async def check_gap_fill(self, ticker: str, price: float) -> list[dict[str, Any]]:
+    async def check_gap_fill(self, ticker: str, price: float) -> list[GapRow]:
         """Check and mark gap fills."""
         return await self.alert_repo.check_gap_fill(ticker, price)

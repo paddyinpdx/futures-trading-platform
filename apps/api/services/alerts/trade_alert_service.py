@@ -19,7 +19,7 @@ Usage:
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Optional
 from uuid import UUID
 
 import asyncpg
@@ -28,7 +28,7 @@ import pytz
 if TYPE_CHECKING:
     from context.time import TimeContext
 
-from domain.types import TradeAlertWithQualification
+from domain.types import JsonValue, TradeAlertWithQualification
 from events import TradeAlertStoredEvent, get_event_bus
 from repositories import Repositories
 from schemas.alerts import TradeAlertInput
@@ -44,7 +44,7 @@ class AlertResult:
     success: bool
     message: Optional[str] = None
     alert_id: Optional[UUID] = None
-    data: dict[str, Any] = field(default_factory=dict)
+    data: dict[str, JsonValue] = field(default_factory=dict)
 
 
 class TradeAlertService:

@@ -13,11 +13,13 @@ from uuid import UUID
 import pytz
 
 from domain.types import (
+    GapRow,
     LevelAlertRow,
     QualificationStatsDict,
     TradeAlertForBacktest,
     TradeAlertGroupedRow,
     TradeAlertWithQualification,
+    ZoneRow,
 )
 from utils.logger import log_debug, log_info
 
@@ -241,7 +243,9 @@ class AlertRepository(BaseRepository):
         params.extend([limit, offset])
         return cast(list[LevelAlertRow], await self.fetch(query, *params))
 
-    async def get_alert_by_id(self, alert_id: UUID) -> Optional[dict]:
+    async def get_alert_by_id(  # type: ignore[explicit-any]  # Complex join result
+        self, alert_id: UUID
+    ) -> Optional[dict[str, Any]]:
         """
         Get a single trade alert by ID with confidence data.
 
@@ -778,7 +782,7 @@ class AlertRepository(BaseRepository):
             tv_alert_message,
         )
 
-    async def check_zone_fills(self, ticker: str, price: float) -> list[dict]:
+    async def check_zone_fills(self, ticker: str, price: float) -> list[ZoneRow]:
         """
         Check if price has tapped any open zones and mark them filled.
 
@@ -802,7 +806,7 @@ class AlertRepository(BaseRepository):
             Decimal(str(price)),
         )
 
-        return [dict(z) for z in filled_zones]
+        return cast(list[ZoneRow], [dict(z) for z in filled_zones])
 
     async def store_gap(
         self,
@@ -849,7 +853,7 @@ class AlertRepository(BaseRepository):
             f"Gap detected: {ticker} gap {direction} {distance:.2f} pts, fill @ {fill_price:.2f}"
         )
 
-    async def check_gap_fill(self, ticker: str, price: float) -> list[dict]:
+    async def check_gap_fill(self, ticker: str, price: float) -> list[GapRow]:
         """
         Check if price has filled any open gaps and mark them filled.
 
@@ -881,11 +885,11 @@ class AlertRepository(BaseRepository):
                 f"Gap filled: {ticker} {gap['direction']} gap of {gap['distance']:.2f} pts filled @ {price:.2f}"
             )
 
-        return [dict(g) for g in filled_gaps]
+        return cast(list[GapRow], [dict(g) for g in filled_gaps])
 
-    async def get_qualification_with_alert(
+    async def get_qualification_with_alert(  # type: ignore[explicit-any]  # Complex join
         self, alert_id: UUID, backtest_run_id: Optional[UUID] = None
-    ) -> Optional[dict]:
+    ) -> Optional[dict[str, Any]]:
         """
         Get qualification record with associated alert data.
 
@@ -932,7 +936,9 @@ class AlertRepository(BaseRepository):
         return dict(row) if row else None
 
     # Keep old method name as alias for backward compatibility
-    async def get_confidence_with_alert(self, alert_id: UUID) -> Optional[dict]:
+    async def get_confidence_with_alert(  # type: ignore[explicit-any]  # Alias
+        self, alert_id: UUID
+    ) -> Optional[dict[str, Any]]:
         """Alias for get_qualification_with_alert for backward compatibility."""
         return await self.get_qualification_with_alert(alert_id)
 

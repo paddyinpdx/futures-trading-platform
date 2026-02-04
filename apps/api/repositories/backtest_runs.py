@@ -10,7 +10,7 @@ from datetime import date
 from typing import Any, Optional, cast
 from uuid import UUID
 
-from domain.types import BacktestRunRow
+from domain.types import BacktestRunRow, JsonValue
 from .base import BaseRepository
 
 
@@ -125,7 +125,7 @@ class BacktestRunRepository(BaseRepository):
         ticker: str,
         quantity: int = 1,
         profile_name: Optional[str] = None,
-        data_availability: Optional[dict] = None,
+        data_availability: Optional[dict[str, JsonValue]] = None,
     ) -> BacktestRunRow:
         """
         Create a new backtest run record.

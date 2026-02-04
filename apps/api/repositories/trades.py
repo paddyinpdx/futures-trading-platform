@@ -14,6 +14,7 @@ from uuid import UUID
 from domain.types import (
     PendingOrderSummary,
     PendingTradeUpdateInput,
+    ScaleOutTargetDict,
     TradeCloseInput,
     TradeCreateInput,
     TradeExitRow,
@@ -485,7 +486,7 @@ class TradeRepository(BaseRepository):
         return await self.execute(query, trade_id, exit_reason)
 
     async def update_trade_scale_out_targets(
-        self, trade_id: UUID, targets: list[dict]
+        self, trade_id: UUID, targets: list[ScaleOutTargetDict]
     ) -> Optional[TradeRow]:
         """
         Update a trade's scale_out targets in exit_settings JSONB.

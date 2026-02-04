@@ -15,7 +15,7 @@ from .base import BaseRepository
 class TradingProfileRepository(BaseRepository):
     """Repository for trading profile operations."""
 
-    def _parse_profile(self, row: Optional[dict]) -> Optional[TradingProfileRow]:
+    def _parse_profile(self, row: Optional[dict[str, object]]) -> Optional[TradingProfileRow]:
         """Parse JSONB settings field from string to dict."""
         if row is None:
             return None
@@ -23,7 +23,7 @@ class TradingProfileRepository(BaseRepository):
             row["settings"] = json.loads(row["settings"])
         return cast(TradingProfileRow, row)
 
-    def _parse_profiles(self, rows: list[dict]) -> list[TradingProfileRow]:
+    def _parse_profiles(self, rows: list[dict[str, object]]) -> list[TradingProfileRow]:
         """Parse JSONB settings field for multiple rows."""
         return [r for r in (self._parse_profile(row) for row in rows) if r is not None]
 
