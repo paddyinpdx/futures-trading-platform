@@ -8,6 +8,15 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
 
+class ManualAlertRequest(BaseModel):
+    """Request body for manual alert submission."""
+
+    message: str = Field(..., description="Alert message in TradingView format")
+    timestamp: Optional[str] = Field(
+        None, description="Optional ISO timestamp for historical alerts"
+    )
+
+
 class TradeAlertInput(BaseModel):
     """
     Input model for storing a trade alert.

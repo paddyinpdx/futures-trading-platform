@@ -18,7 +18,7 @@ Usage:
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Callable, Mapping
+from typing import TYPE_CHECKING, Callable, Mapping
 
 import pytz
 
@@ -32,7 +32,7 @@ from repositories.alerts import AlertRepository
 from repositories.conditions import ConditionsRepository
 from repositories.levels import LevelRepository
 from repositories.zones import ZoneRepository
-from schemas.trading_profiles import ProfileSettings
+from schemas.trading_profiles import ExitSettings, ProfileSettings
 from services.historical_prices import get_historical_prices
 from services.trading.qualification_constants import C
 from utils.instruments import get_trading_days
@@ -797,7 +797,7 @@ class BacktestAvailabilityReport:
 
 
 def extract_requirements_from_profile(
-    profile_settings: ProfileSettings | dict[str, Any],
+    profile_settings: ProfileSettings,
 ) -> list[DataRequirement]:
     """
     Extract all data requirements from a trading profile.
@@ -811,7 +811,7 @@ def extract_requirements_from_profile(
     currently doesn't support cross-ticker exits (e.g., "exit MES1 when SPX hits VWAP").
 
     Args:
-        profile_settings: ProfileSettings model or raw dict (for backward compatibility)
+        profile_settings: ProfileSettings model
 
     Returns:
         List of DataRequirement objects (deduplicated, priority-ordered)
@@ -819,20 +819,8 @@ def extract_requirements_from_profile(
     # Use dict to dedupe while preserving priority order
     requirements: dict[tuple[DataType, str, str | None], DataRequirement] = {}
 
-    # Handle both typed ProfileSettings and legacy dicts
-    if isinstance(profile_settings, ProfileSettings):
-        position_ticker = profile_settings.position.ticker
-        exit_settings = profile_settings.management.exit_settings
-        # Legacy fields don't exist in typed model
-        legacy_ema_settings = None
-    else:
-        position = profile_settings.get("position", {})
-        position_ticker = position.get("ticker")
-        if not position_ticker:
-            raise ValueError("Profile settings missing required 'position.ticker' field")
-        management = profile_settings.get("management", {})
-        exit_settings = management.get("exit_settings", {})
-        legacy_ema_settings = management.get("exit_on_loss_of_ema", {})
+    position_ticker = profile_settings.position.ticker
+    exit_settings = profile_settings.management.exit_settings
 
     # --- Priority 0: Trade alerts (most critical - can't backtest without alerts) ---
     req = DataRequirement(
@@ -854,38 +842,12 @@ def extract_requirements_from_profile(
     requirements[(req.data_type, req.ticker, req.name)] = req
 
     # --- Priority 3: Exit conditions (levels/zones only, not prices) ---
-    if exit_settings:
-        # Convert to dict for _extract_from_exit_settings (handles both typed and dict)
-        if isinstance(exit_settings, dict):
-            exit_dict = exit_settings
-        else:
-            exit_dict = exit_settings.model_dump()
-        _extract_from_exit_settings(
-            exit_dict, requirements, "exit_settings", default_ticker=position_ticker
-        )
-
-    # Legacy: long/short exit settings (only in dict format)
-    if not isinstance(profile_settings, ProfileSettings):
-        management = profile_settings.get("management", {})
-        for exit_key in ["long_exit_settings", "short_exit_settings"]:
-            legacy_exit = management.get(exit_key, {})
-            if legacy_exit:
-                _extract_from_exit_settings(
-                    legacy_exit, requirements, exit_key, default_ticker=position_ticker
-                )
-
-    # Legacy EMA exit (only in dict format)
-    if legacy_ema_settings:
-        ema_period = legacy_ema_settings.get("ema")
-        if ema_period:
-            req = DataRequirement(
-                data_type=DataType.LEVELS,
-                ticker=position_ticker,
-                name=f"5m{ema_period}EMA",
-                source="exit_on_loss_of_ema",
-                priority=Priority.EXIT_CONDITIONS,
-            )
-            requirements[(req.data_type, req.ticker, req.name)] = req
+    # Note: Current ExitSettings (stop_loss_points, breakeven, trailing, ema_exit)
+    # don't have level/zone-based requirements. This call is a no-op but kept for
+    # future extensibility if level-based exits are added.
+    _extract_from_exit_settings(
+        exit_settings, requirements, "exit_settings", default_ticker=position_ticker
+    )
 
     # --- Qualification data: levels by source, conditions, and zones ---
     # Levels by source (KDL, MPL, MA) are required for qualification proximity checks
@@ -921,7 +883,7 @@ def extract_requirements_from_profile(
 
 
 def _extract_from_exit_settings(
-    exit_settings: dict[str, Any],
+    exit_settings: ExitSettings,
     requirements: dict[tuple[DataType, str, str | None], DataRequirement],
     source_prefix: str,
     default_ticker: str = "MES1",
@@ -929,52 +891,30 @@ def _extract_from_exit_settings(
     """
     Extract requirements from an ExitSettings object.
 
-    Only extracts LEVELS and ZONES requirements - price data is handled separately
-    (only for position ticker). This is because trade management doesn't currently
-    support cross-ticker price-based exits.
+    Most exit settings use simple numeric values (points, percentages) and don't
+    require specific database lookups. The exception is ema_exit which requires
+    the EMA level from the levels table.
 
-    If watch_ticker is not specified in a condition, defaults to the position ticker.
+    Exit types and their requirements:
+    - stop_loss_points: float (no DB requirement)
+    - breakeven: BreakevenSettings (no DB requirement)
+    - trailing: TrailingSettings (no DB requirement)
+    - ema_exit: EMAExitSettings (DOES require EMA level from DB)
+    - scale_out: ScaleOutSettings (no DB requirement)
     """
-    for condition_key in ["take_profit", "stop_loss", "breakeven_trigger"]:
-        condition = exit_settings.get(condition_key)
-        if not condition:
-            continue
-
-        # stop_loss is now a simple float (points from entry), not a dict
-        # It doesn't have requirements to extract - skip it
-        if isinstance(condition, int | float):
-            continue
-
-        # Default to position ticker if watch_ticker not specified
-        watch_ticker = condition.get("watch_ticker") or default_ticker
-
-        source = f"{source_prefix}.{condition_key}"
-
-        # Level-based condition
-        level_name = condition.get("level_name")
-        if level_name:
-            req = DataRequirement(
-                data_type=DataType.LEVELS,
-                ticker=watch_ticker,
-                name=level_name,
-                source=source,
-                priority=Priority.EXIT_CONDITIONS,
-            )
-            requirements[(req.data_type, req.ticker, req.name)] = req
-
-        # Zone-based condition
-        zone_type = condition.get("zone_type")
-        if zone_type:
-            req = DataRequirement(
-                data_type=DataType.ZONES,
-                ticker=watch_ticker,
-                source=source,
-                priority=Priority.EXIT_CONDITIONS,
-            )
-            requirements[(req.data_type, req.ticker, req.name)] = req
-
-        # Note: Static price and points-from-entry exits don't need separate price
-        # data checking - they use the position ticker's price which is always checked
+    # EMA exit requires the EMA level from the database
+    if exit_settings.ema_exit and exit_settings.ema_exit.enabled:
+        ema = exit_settings.ema_exit
+        # Build level name like "5m8EMA" from timeframe and period
+        level_name = f"{ema.timeframe}{ema.period}EMA"
+        req = DataRequirement(
+            data_type=DataType.LEVELS,
+            ticker=default_ticker,
+            name=level_name,
+            source=f"{source_prefix}.ema_exit",
+            priority=Priority.EXIT_CONDITIONS,
+        )
+        requirements[(req.data_type, req.ticker, req.name)] = req
 
 
 def _count_trading_days(start_date: date, end_date: date, ticker: str) -> int:
@@ -1315,12 +1255,12 @@ async def _check_conditions_availability(
 
 
 def _build_usable_alert_pairs(
-    profile_settings: ProfileSettings | dict[str, Any], position_ticker: str
+    profile_settings: ProfileSettings, position_ticker: str
 ) -> set[tuple[str, str]]:
     """Build set of (source, ticker) pairs that are usable based on profile config.
 
     Args:
-        profile_settings: ProfileSettings model or raw dict (for backward compatibility)
+        profile_settings: ProfileSettings model
         position_ticker: Default ticker when trade_alert_ticker is not set
 
     Returns:
@@ -1328,39 +1268,18 @@ def _build_usable_alert_pairs(
     """
     usable_pairs: set[tuple[str, str]] = set()
 
-    # Handle both typed ProfileSettings and legacy dicts
-    if isinstance(profile_settings, ProfileSettings):
-        alert_types = profile_settings.qualification.alert_types
-        # Access typed AlertTypeConfig objects
-        for alert_type_name, source_codes in ALERT_TYPE_TO_SOURCES.items():
-            config = getattr(alert_types, alert_type_name, None)
-            if config is None:
-                enabled = alert_type_name != "orb"
-                ticker = position_ticker
-            else:
-                enabled = config.enabled
-                ticker = config.trade_alert_ticker or position_ticker
-            if enabled:
-                for source_code in source_codes:
-                    usable_pairs.add((source_code, ticker))
-    else:
-        # Legacy dict path (for callers not yet migrated)
-        qualification = profile_settings.get("qualification", {})
-        alert_types = qualification.get("alert_types", {})
-        for alert_type_name, source_codes in ALERT_TYPE_TO_SOURCES.items():
-            config = alert_types.get(alert_type_name)
-            if config is None:
-                enabled = alert_type_name != "orb"
-                ticker = position_ticker
-            elif isinstance(config, bool):
-                enabled = config
-                ticker = position_ticker
-            else:
-                enabled = config.get("enabled", True)
-                ticker = config.get("trade_alert_ticker") or position_ticker
-            if enabled:
-                for source_code in source_codes:
-                    usable_pairs.add((source_code, ticker))
+    alert_types = profile_settings.qualification.alert_types
+    for alert_type_name, source_codes in ALERT_TYPE_TO_SOURCES.items():
+        config = getattr(alert_types, alert_type_name, None)
+        if config is None:
+            enabled = alert_type_name != "orb"
+            ticker = position_ticker
+        else:
+            enabled = config.enabled
+            ticker = config.trade_alert_ticker or position_ticker
+        if enabled:
+            for source_code in source_codes:
+                usable_pairs.add((source_code, ticker))
 
     return usable_pairs
 
@@ -1462,7 +1381,7 @@ async def _check_trade_alerts_availability(
 async def check_backtest_requirements(
     db_pool: "asyncpg.Pool[asyncpg.Record]",
     profile_name: str,
-    profile_settings: dict[str, Any],
+    profile_settings: ProfileSettings,
     date_range: tuple[date, date],
     on_progress: ProgressCallback | None = None,
 ) -> BacktestAvailabilityReport:
@@ -1475,7 +1394,7 @@ async def check_backtest_requirements(
     Args:
         db_pool: Database connection pool
         profile_name: Name of the trading profile
-        profile_settings: The 'settings' dict from the profile
+        profile_settings: ProfileSettings model
         date_range: (start_date, end_date) tuple
         on_progress: Optional callback for progress updates (message, percent)
 
@@ -1491,10 +1410,7 @@ async def check_backtest_requirements(
     log_debug(f"Found {len(requirements)} data requirements")
 
     # Build usable alert pairs from profile config for trade alert checking
-    position = profile_settings.get("position", {})
-    position_ticker = position.get("ticker")
-    if not position_ticker:
-        raise ValueError("Profile settings missing required 'position.ticker' field")
+    position_ticker = profile_settings.position.ticker
     usable_alert_pairs = _build_usable_alert_pairs(profile_settings, position_ticker)
     log_debug(f"Usable alert pairs: {usable_alert_pairs}")
 
@@ -1607,7 +1523,6 @@ async def check_backtest_requirements(
 
 async def get_backtest_trade_alerts(
     db_pool: "asyncpg.Pool[asyncpg.Record]",
-    profile_settings: dict[str, Any],
     backtest_date: date,
     tz: pytz.BaseTzInfo,
 ) -> list[TradeAlertForBacktest]:
@@ -1621,7 +1536,6 @@ async def get_backtest_trade_alerts(
 
     Args:
         db_pool: Database connection pool
-        profile_settings: The 'settings' dict from a TradingProfile (kept for API compat)
         backtest_date: The date to load alerts for
         tz: Timezone for date comparison
 

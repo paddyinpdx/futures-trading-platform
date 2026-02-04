@@ -5,10 +5,11 @@ Handles key levels queries (static and dynamic price levels).
 """
 
 from datetime import date
-from typing import Any, Optional
+from typing import Optional, cast
 
 from fastapi import APIRouter, Depends, Query
 
+from domain.types import LevelDict
 from repositories import Repositories
 from schemas.responses import LevelsResponse
 from utils.dependencies import get_repositories
@@ -16,7 +17,7 @@ from utils.dependencies import get_repositories
 router = APIRouter(prefix="/levels", tags=["Levels"])
 
 
-def _add_icons(level: dict[str, Any]) -> dict[str, Any]:
+def _add_icons(level: LevelDict) -> LevelDict:
     """Add icons based on level name/source."""
     if level["source"] == "MA":
         level["icons"] = "📈"
@@ -43,5 +44,5 @@ async def get_current_levels(
     Otherwise returns the overall most recent levels.
     """
     levels = await repos.levels.get_current_levels(ticker, target_date)
-    items = [_add_icons(dict(level)) for level in levels]
+    items = [_add_icons(cast(LevelDict, dict(level))) for level in levels]
     return {"items": items, "count": len(items)}

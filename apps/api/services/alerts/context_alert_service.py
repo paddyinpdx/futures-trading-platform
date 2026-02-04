@@ -20,12 +20,18 @@ Usage:
 
 import asyncio
 from datetime import datetime
-from typing import Any, Optional
+from typing import Optional
 
 import asyncpg
 import pytz
 
-from domain.types import ContextAlertResult
+from domain.types import (
+    ConditionsInputDict,
+    ContextAlertResult,
+    GapMetadataDict,
+    JsonValue,
+    ZoneBatchItemDict,
+)
 from events import MarketConditionsChangedEvent, get_event_bus
 from repositories.alerts import AlertRepository
 from repositories.conditions import ConditionsRepository
@@ -102,10 +108,10 @@ class ContextAlertService:
     async def store_levels_batch(
         self,
         ticker: str,
-        levels: dict[str, Any],
+        levels: dict[str, object],
         source: str,
         message: str = "",
-        gap_metadata: Optional[dict[str, Any]] = None,
+        gap_metadata: Optional[GapMetadataDict] = None,
     ) -> ContextAlertResult:
         """
         Store a batch of levels (KDL, MPL, CAG).
@@ -135,14 +141,14 @@ class ContextAlertService:
             distance = gap_metadata.get("distance")
             direction = gap_metadata.get("direction")
             fill_price = gap_metadata.get("fill_price")
-            if distance and direction and fill_price:
+            if distance is not None and direction is not None and fill_price is not None:
                 await self.alert_repo.store_gap(ticker, distance, direction, fill_price, message)
                 # Broadcast gap update to WebSocket clients
-                gap_message = {
+                gap_message: dict[str, JsonValue] = {
                     "ticker": ticker,
-                    "distance": float(distance),
+                    "distance": distance,
                     "direction": direction,
-                    "fill_price": float(fill_price),
+                    "fill_price": fill_price,
                     "created_at": datetime.now(pytz.UTC).isoformat(),
                 }
                 asyncio.create_task(send_to_frontend("GapDetectedEvent", gap_message))
@@ -182,7 +188,7 @@ class ContextAlertService:
     async def store_zones_batch(
         self,
         ticker: str,
-        zones: list[dict[str, Any]],
+        zones: list[ZoneBatchItemDict],
         source: str,
         message: str = "",
     ) -> ContextAlertResult:
@@ -241,7 +247,7 @@ class ContextAlertService:
     async def store_market_conditions(
         self,
         ticker: str,
-        conditions: dict[str, Any],
+        conditions: ConditionsInputDict,
         source: str,
         message: str = "",
     ) -> ContextAlertResult:

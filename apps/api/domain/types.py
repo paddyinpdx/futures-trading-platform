@@ -1100,6 +1100,36 @@ class FVGZoneDict(TypedDict, total=False):
     age_minutes: int
 
 
+class GapMetadataDict(TypedDict, total=False):
+    """Gap metadata from CAG alerts."""
+
+    distance: float
+    direction: str  # "up" or "down"
+    fill_price: float
+
+
+class ZoneBatchItemDict(TypedDict):
+    """Single zone item for batch storage (FVGACTIVE)."""
+
+    zone_type: str  # "bull_fvg", "bear_fvg", etc.
+    top_price: float
+    bottom_price: float
+
+
+class ConditionsInputDict(TypedDict, total=False):
+    """Input dict for storing market conditions (COND alerts)."""
+
+    opinion_score: int
+    overextension: str
+    momentum_state: str
+    volatility_percentile: int
+    price_deviation: float
+    volume_surge: Optional[str]
+    price_structure: Optional[str]
+    time_multiplier: Optional[float]
+    session_progress: Optional[str]
+
+
 class MarketConditionsDict(TypedDict, total=False):
     """Market conditions from COND indicator for qualification."""
 

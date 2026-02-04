@@ -1398,6 +1398,13 @@ class RequireApprovalResponse(BaseModel):
     require_approval: bool = Field(description="Whether trade approval is required")
 
 
+class ProfileValidationResult(BaseModel):
+    """Result of profile validation."""
+
+    valid: bool = Field(description="Whether the profile settings are valid")
+    errors: list[str] = Field(default_factory=list, description="Validation error messages")
+
+
 # Rebuild models with forward references
 OpenPosition.model_rebuild()
 ClosedPosition.model_rebuild()

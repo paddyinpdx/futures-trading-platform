@@ -5,16 +5,16 @@ Handles alert queries and manual alert submission.
 """
 
 from datetime import datetime
-from typing import Any, Literal, Optional
+from typing import Literal, Optional
 
 import pytz
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
 
 from constants.market import MARKET_CLOSE, MARKET_OPEN
 from handlers.alerts import handle_trade_alert
 from repositories import Repositories
 from routers.settings import is_approval_required
+from schemas.alerts import ManualAlertRequest
 from schemas.responses import AlertsHealthResponse, AlertsResponse
 from utils.dependencies import get_db, get_trading_engine_optional, get_tts, get_repositories
 from utils.transformers import get_confidence_level
@@ -68,19 +68,10 @@ def _validate_spx_rth(ticker: str, timestamp_str: Optional[str]) -> None:
         )
 
 
-class ManualAlertRequest(BaseModel):
-    """Request body for manual alert submission."""
-
-    message: str = Field(..., description="Alert message in TradingView format")
-    timestamp: Optional[str] = Field(
-        None, description="Optional ISO timestamp for historical alerts"
-    )
-
-
 router = APIRouter(prefix="/alerts", tags=["Alerts"])
 
 
-def _format_trade_alert(alert: dict[str, Any]) -> dict[str, Any]:
+def _format_trade_alert(alert: dict[str, object]) -> dict[str, object]:
     """Format a trade alert for frontend compatibility."""
     import json
 
@@ -112,19 +103,22 @@ def _format_trade_alert(alert: dict[str, Any]) -> dict[str, Any]:
 
         # Merge into qualification_details
         if qualification_trace:
-            if alert_dict.get("qualification_details"):
-                alert_dict["qualification_details"]["qualification_trace"] = qualification_trace
+            qd = alert_dict.get("qualification_details")
+            if isinstance(qd, dict):
+                qd["qualification_trace"] = qualification_trace
             else:
                 alert_dict["qualification_details"] = {"qualification_trace": qualification_trace}
 
     # Compute confidence level from qualified_score
-    alert_dict["confidence_level"] = get_confidence_level(alert_dict.get("qualified_score"))
+    qualified_score = alert_dict.get("qualified_score")
+    score_for_level = int(qualified_score) if isinstance(qualified_score, int | float) else None
+    alert_dict["confidence_level"] = get_confidence_level(score_for_level)
 
     alert_dict["alert_type"] = "trade"
     return alert_dict
 
 
-def _format_level_alert(alert: dict[str, Any]) -> dict[str, Any]:
+def _format_level_alert(alert: dict[str, object]) -> dict[str, object]:
     """Format a level alert for frontend compatibility."""
     alert_dict = dict(alert)
     alert_dict["alert_type"] = "level"

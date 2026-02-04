@@ -18,11 +18,10 @@ Alert routing:
 
 import asyncio
 from datetime import datetime
-from typing import Any
-
 import pytz
 
-from domain.types import ContextAlertResult, ProximityAlertResultDict
+from domain.types import ConditionsInputDict, ContextAlertResult, ProximityAlertResultDict
+from services.price_cache import SpxPriceCache
 from services.alerts._parser import (
     extract_price_from_message,
     parse_context_alert,
@@ -52,7 +51,7 @@ async def handle_context_alert(
     message: str,
     db_pool,
     trading_engine,
-    spx_price_cache: dict[str, Any],
+    spx_price_cache: SpxPriceCache,
     kokoro_tts=None,
 ) -> ContextAlertResult:
     """
@@ -131,10 +130,36 @@ async def handle_context_alert(
 
     # Handle market conditions (from conditions-0dte indicator)
     if parsed["type"] == "market_conditions":
+        # Build typed ConditionsInputDict from parsed data
+        conditions: ConditionsInputDict = {
+            "opinion_score": int(parsed["opinion_score"]),
+            "overextension": str(parsed["overextension"]),
+            "momentum_state": str(parsed["momentum_state"]),
+            "volatility_percentile": int(parsed["volatility_percentile"]),
+            "price_deviation": float(parsed["price_deviation"]),
+        }
+        # Add optional fields if present
+        if "volume_surge" in parsed:
+            conditions["volume_surge"] = (
+                str(parsed["volume_surge"]) if parsed["volume_surge"] else None
+            )
+        if "price_structure" in parsed:
+            conditions["price_structure"] = (
+                str(parsed["price_structure"]) if parsed["price_structure"] else None
+            )
+        if "time_multiplier" in parsed:
+            conditions["time_multiplier"] = (
+                float(parsed["time_multiplier"]) if parsed["time_multiplier"] else None
+            )
+        if "session_progress" in parsed:
+            conditions["session_progress"] = (
+                str(parsed["session_progress"]) if parsed["session_progress"] else None
+            )
+
         return await context_service.store_market_conditions(
             ticker=ticker,
-            conditions=parsed,
-            source=parsed["source"],
+            conditions=conditions,
+            source=str(parsed["source"]),
             message=message,
         )
 

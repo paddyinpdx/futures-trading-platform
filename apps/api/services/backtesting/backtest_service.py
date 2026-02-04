@@ -452,7 +452,6 @@ async def _run_single_day_impl(
     timer.start("load_alerts")
     raw_trade_alerts = await get_backtest_trade_alerts(
         db_pool=db_pool,
-        profile_settings={"position": {"ticker": trade_ticker}, "qualification": qualifier_config},
         backtest_date=backtest_date,
         tz=tz,
     )

@@ -6,12 +6,10 @@ Handles CRUD operations for trading profiles.
 
 from asyncpg.exceptions import UniqueViolationError
 from fastapi import APIRouter, Depends, HTTPException
-
-from typing import Any
-
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 
 from repositories import Repositories
+from schemas.responses import ProfileValidationResult
 from schemas.trading_profiles import (
     ProfileSettings,
     TradingProfileCreate,
@@ -22,13 +20,6 @@ from schemas.trading_profiles import (
 )
 from utils.dependencies import get_repositories
 from utils.logger import log_debug, log_info
-
-
-class ProfileValidationResult(BaseModel):
-    """Result of profile validation."""
-
-    valid: bool
-    errors: list[str] = []
 
 
 router = APIRouter(prefix="/trading-profiles", tags=["Trade Profiles"])
@@ -73,7 +64,7 @@ async def get_profile(name: str, repos: Repositories = Depends(get_repositories)
 
 
 @router.post("/validate", response_model=ProfileValidationResult)
-async def validate_profile_settings(settings: dict[str, Any]):
+async def validate_profile_settings(settings: dict[str, object]):
     """
     Validate profile settings without saving.
 

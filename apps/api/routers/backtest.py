@@ -5,7 +5,7 @@ Handles backtesting operations for historical trading analysis.
 """
 
 import time
-from typing import Any, cast
+from typing import cast
 from datetime import date as dt_date
 from uuid import UUID
 
@@ -24,6 +24,7 @@ from schemas.backtest import (
     ManagementConfig,
     PositionConfig,
 )
+from schemas.trading_profiles import ProfileSettings
 from services.data_availability import check_backtest_requirements, DataType
 from utils.dependencies import get_config, get_db, get_repositories, get_trading_engine
 from utils.exceptions import ValidationError
@@ -43,7 +44,7 @@ async def run_backtest(
 ) -> BacktestResultResponse:
     """Run a backtest with a trading profile and persist to history."""
     # Build config for this run (resolves profile)
-    run_config, resolved_profile_name = await _build_run_config(body, request, repos, config)
+    run_config, resolved_profile_name = await _build_run_config(body, request, repos)
 
     # Validate all requirements are met (raises 422 if not)
     _validate_backtest_request(body, run_config, resolved_profile_name)
@@ -61,7 +62,7 @@ async def run_backtest(
         date_end = body.date
 
     # Get ticker from profile (validation ensures it exists)
-    resolved_ticker = run_config["position"]["ticker"]
+    resolved_ticker = run_config.position.ticker
 
     # --- Data Availability Check ---
     data_availability_info = None
@@ -113,11 +114,11 @@ async def run_backtest(
         # Fallback to summary if report wasn't generated
         da_to_store = data_availability_info.model_dump()
 
-    # Get quantity from profile (default to 1)
-    resolved_quantity = run_config.get("position", {}).get("quantity", 1)
+    # Get quantity from profile
+    resolved_quantity = run_config.position.quantity
 
     run_record = await repos.backtest_runs.create(
-        config_snapshot=run_config,
+        config_snapshot=run_config.model_dump(),
         date_range_start=date_start,
         date_range_end=date_end,
         ticker=resolved_ticker,
@@ -129,26 +130,27 @@ async def run_backtest(
     log_info(f"Created backtest run {run_id}")
 
     # Build validated config for backtester
-    position = run_config.get("position", {})
-    management = run_config.get("management", {})
-
+    # Map from new ManagementSettings structure to old ManagementConfig format
+    exit_settings = run_config.management.exit_settings
     backtest_config = BacktestRunConfig(
         date_start=date_start,
         date_end=date_end,
         profile_name=resolved_profile_name,
         position=PositionConfig(
-            ticker=position["ticker"],
-            quantity=position.get("quantity", 1),
+            ticker=run_config.position.ticker,
+            quantity=run_config.position.quantity,
         ),
-        qualification=run_config.get("qualification", {}),
+        qualification=run_config.qualification.model_dump(),
         management=ManagementConfig(
-            profit_target_pct=management.get("profit_target_pct", 50),
-            stop_loss_pct=management.get("stop_loss_pct", 30),
-            max_open_trades=management.get("max_open_trades", 10),
-            breakeven=management.get("breakeven", {}),
-            trailing=management.get("trailing", {}),
-            exit_on_loss_of_ema=management.get("exit_on_loss_of_ema", {}),
-            eod_risk_close=management.get("eod_risk_close", {}),
+            profit_target_pct=50,  # Legacy field - not used in new architecture
+            stop_loss_pct=30,  # Legacy field - stop_loss_points is used instead
+            max_open_trades=run_config.management.max_open_trades,
+            breakeven=exit_settings.breakeven.model_dump() if exit_settings.breakeven else {},
+            trailing=exit_settings.trailing.model_dump() if exit_settings.trailing else {},
+            exit_on_loss_of_ema=exit_settings.ema_exit.model_dump()
+            if exit_settings.ema_exit
+            else {},
+            eod_risk_close=run_config.management.eod_risk_close.model_dump(),
         ),
         backtest_run_id=run_id,
     )
@@ -186,14 +188,14 @@ async def run_backtest(
 
 
 async def _build_run_config(
-    body: BacktestRequest, request: Request, repos: Repositories, config: dict[str, Any]
-) -> tuple[dict[str, Any], str | None]:
+    body: BacktestRequest, request: Request, repos: Repositories
+) -> tuple[ProfileSettings, str | None]:
     """Build the configuration for a backtest run.
 
     Returns:
-        Tuple of (run_config dict, resolved profile name or None)
+        Tuple of (ProfileSettings model, resolved profile name or None)
     """
-    run_config: dict[str, Any] = {}
+    run_config: dict[str, object] = {}
     resolved_profile_name: str | None = None
 
     # Start with profile settings if specified
@@ -223,15 +225,38 @@ async def _build_run_config(
     if body.trade_alert_qualification:
         if "qualification" not in run_config:
             run_config["qualification"] = {}
+        qual_config = cast(dict[str, object], run_config.get("qualification", {}))
         run_config["qualification"] = backtesting.deep_merge(
-            run_config.get("qualification", {}), body.trade_alert_qualification
+            qual_config, body.trade_alert_qualification
         )
 
-    return run_config, resolved_profile_name
+    # Parse into ProfileSettings for type safety (validates structure)
+    # If run_config is empty (no profile resolved), we can't create a valid ProfileSettings.
+    # Check for profile not found BEFORE Pydantic validation to get proper 422 error.
+    if not run_config:
+        if body.profile_name:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "message": "Backtest request validation failed",
+                    "errors": [f"Profile '{body.profile_name}' not found"],
+                },
+            )
+        else:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "message": "Backtest request validation failed",
+                    "errors": ["No profile specified and no active profile configured"],
+                },
+            )
+
+    profile_settings = ProfileSettings.model_validate(run_config)
+    return profile_settings, resolved_profile_name
 
 
 def _validate_backtest_request(
-    body: BacktestRequest, run_config: dict[str, Any], resolved_profile_name: str | None
+    body: BacktestRequest, run_config: ProfileSettings, resolved_profile_name: str | None
 ) -> None:
     """Validate that all required data is present for a backtest.
 
@@ -250,19 +275,21 @@ def _validate_backtest_request(
         else:
             errors.append("No profile specified and no active profile configured")
 
-    # 3. Profile must have position.ticker
-    position = run_config.get("position", {})
-    if not position.get("ticker"):
+    # 3. Profile must have position.ticker (ProfileSettings validates this, but check anyway)
+    if not run_config.position.ticker:
         errors.append("Profile is missing 'position.ticker' configuration")
 
     # 4. At least one alert type must be enabled
-    qualification = run_config.get("qualification", {})
-    alert_types = qualification.get("alert_types", {})
-    enabled_alert_types = [
-        name
-        for name in ["reversals", "death_cross", "golden_cross", "orb"]
-        if alert_types.get(name, False)
-    ]
+    alert_types = run_config.qualification.alert_types
+    enabled_alert_types = []
+    if alert_types.reversals and alert_types.reversals.enabled:
+        enabled_alert_types.append("reversals")
+    if alert_types.death_cross and alert_types.death_cross.enabled:
+        enabled_alert_types.append("death_cross")
+    if alert_types.golden_cross and alert_types.golden_cross.enabled:
+        enabled_alert_types.append("golden_cross")
+    if alert_types.orb and alert_types.orb.enabled:
+        enabled_alert_types.append("orb")
     if not enabled_alert_types:
         errors.append(
             "Profile must have at least one alert type enabled in qualification.alert_types "
@@ -349,9 +376,10 @@ async def check_availability(
         raise HTTPException(status_code=404, detail=f"Profile '{profile_name}' not found")
 
     # Run DA check
-    profile_settings = profile.get("settings")
-    if not isinstance(profile_settings, dict):
+    settings_dict = profile.get("settings")
+    if not isinstance(settings_dict, dict):
         raise HTTPException(status_code=500, detail="Profile settings malformed")
+    profile_settings = ProfileSettings.model_validate(settings_dict)
     da_report = await check_backtest_requirements(
         db_pool=db,
         profile_name=profile_name,
