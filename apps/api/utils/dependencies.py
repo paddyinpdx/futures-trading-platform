@@ -16,10 +16,11 @@ Usage in routers:
         return await repos.levels.get_current_levels("SPX")
 """
 
-from typing import Any, Optional
+from typing import Any, Optional, cast
 
 from fastapi import Request
 
+from domain.types import SystemConfigDict
 from repositories import Repositories
 from utils.exceptions import ServiceUnavailableError
 
@@ -57,9 +58,10 @@ async def get_db_optional(request: Request) -> Optional[Any]:
     return getattr(request.app.state, "db_pool", None)
 
 
-def get_config(request: Request) -> dict[str, Any]:
+def get_config(request: Request) -> SystemConfigDict:
     """Dependency that provides the config dict."""
-    return getattr(request.app.state, "config", {})
+    # Cast needed: getattr returns Any, but app.state.config is SystemConfigDict
+    return cast(SystemConfigDict, getattr(request.app.state, "config", {}))
 
 
 def get_tts(request: Request) -> Optional[Any]:

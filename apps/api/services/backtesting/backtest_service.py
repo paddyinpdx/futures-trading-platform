@@ -84,7 +84,7 @@ See: plans/backtester-event-driven.md for the full design.
 """
 
 from datetime import date, datetime, timedelta
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Union, cast
 
 import pytz
 
@@ -94,7 +94,13 @@ if TYPE_CHECKING:
     from schemas.backtest import BacktestRunConfig
 
 
-from uuid import UUID
+from domain.types import (
+    BacktestParamsDict,
+    JsonValue,
+    SystemConfigDict,
+    TradeAlertForBacktest,
+    TradingEngineProtocol,
+)
 
 import time
 
@@ -246,9 +252,9 @@ def _extract_confidence_from_message(message: str) -> int | None:
 
 def _create_event_stream(
     prices: list[tuple[datetime, float]],
-    alerts: list[dict[str, Any]],
+    alerts: list[TradeAlertForBacktest],
     tz: pytz.BaseTzInfo,
-) -> list[tuple[datetime, str, Any]]:
+) -> list[tuple[datetime, str, Union[float, TradeAlertForBacktest]]]:
     """
     Simple generator that yields events in chronological order.
 
@@ -265,22 +271,33 @@ def _create_event_stream(
     def ensure_tz(ts: datetime) -> datetime:
         return tz.localize(ts) if ts.tzinfo is None else ts
 
-    price_events = [(ensure_tz(ts), "price", price) for ts, price in prices]
-    alert_events = [(ensure_tz(a["timestamp"]), "alert", a) for a in alerts]
+    price_events: list[tuple[datetime, str, Union[float, TradeAlertForBacktest]]] = [
+        (ensure_tz(ts), "price", price) for ts, price in prices
+    ]
+    alert_events: list[tuple[datetime, str, Union[float, TradeAlertForBacktest]]] = [
+        (ensure_tz(a["timestamp"]), "alert", a) for a in alerts
+    ]
 
     # Merge and sort by timestamp
-    all_events = price_events + alert_events
+    all_events: list[tuple[datetime, str, Union[float, TradeAlertForBacktest]]] = (
+        price_events + alert_events
+    )
     all_events.sort(key=lambda e: e[0])
 
     return all_events
 
 
-def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+def deep_merge(base: dict[str, JsonValue], override: dict[str, JsonValue]) -> dict[str, JsonValue]:
     """Deep merge two dicts, override takes precedence."""
-    result = base.copy()
+    result = dict(base)  # Shallow copy
     for key, value in override.items():
         if key in result and isinstance(result[key], dict) and isinstance(value, dict):
-            result[key] = deep_merge(result[key], value)
+            # Recursive merge for nested dicts
+            # Cast needed for result[key]: isinstance narrows to dict but not dict[str, JsonValue]
+            result[key] = deep_merge(
+                cast(dict[str, JsonValue], result[key]),
+                value,
+            )
         else:
             result[key] = value
     return result
@@ -289,9 +306,9 @@ def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]
 async def run_backtest(
     run_config: "BacktestRunConfig",
     db_pool: "asyncpg.Pool[asyncpg.Record]",
-    trading_engine: Any,
-    config: dict[str, Any],
-) -> dict[str, Any]:
+    trading_engine: TradingEngineProtocol,
+    config: SystemConfigDict,
+) -> dict[str, JsonValue]:
     """
     Run a backtest with validated configuration.
 
@@ -319,9 +336,9 @@ async def run_backtest(
 async def _run_backtest_impl(
     run_config: "BacktestRunConfig",
     db_pool: "asyncpg.Pool[asyncpg.Record]",
-    trading_engine: Any,
-    config: dict[str, Any],
-) -> dict[str, Any]:
+    trading_engine: TradingEngineProtocol,
+    config: SystemConfigDict,
+) -> dict[str, JsonValue]:
     """Internal implementation of run_backtest.
 
     Handles both single-day and multi-day backtests uniformly.
@@ -341,10 +358,10 @@ async def _run_backtest_impl(
     # Run each date
     dates_processed = []
     for test_date in dates_to_test:
-        single_date_params = {**params, "date": test_date.isoformat()}
-        single_date_params.pop("date_range", None)
+        # Modify params in place - it's created fresh from _config_to_params
+        params["date"] = test_date.isoformat()
 
-        result = await _run_single_day_impl(single_date_params, db_pool, trading_engine, config)
+        result = await _run_single_day_impl(params, db_pool, trading_engine, config)
 
         if "error" not in result:
             dates_processed.append(test_date.isoformat())
@@ -356,13 +373,13 @@ async def _run_backtest_impl(
     return {"status": "completed"}
 
 
-def _config_to_params(run_config: "BacktestRunConfig") -> dict[str, Any]:
+def _config_to_params(run_config: "BacktestRunConfig") -> BacktestParamsDict:
     """Convert BacktestRunConfig to legacy params dict.
 
     This is a temporary bridge until _run_single_day_impl is refactored
     to use BacktestRunConfig directly.
     """
-    params = {
+    params: BacktestParamsDict = {
         "date": run_config.date_start.isoformat(),
         "ticker": run_config.position.ticker,
         "quantity": run_config.position.quantity,
@@ -388,11 +405,11 @@ def _config_to_params(run_config: "BacktestRunConfig") -> dict[str, Any]:
 
 
 async def _run_single_day_impl(
-    params: dict[str, Any],
+    params: BacktestParamsDict,
     db_pool: "asyncpg.Pool[asyncpg.Record]",
-    trading_engine: Any,
-    config: dict[str, Any],
-) -> dict[str, Any]:
+    trading_engine: TradingEngineProtocol,
+    config: SystemConfigDict,
+) -> dict[str, JsonValue]:
     """Run backtest for a single day."""
     date_str = params.get("date", date.today().isoformat())
     try:
@@ -401,8 +418,11 @@ async def _run_single_day_impl(
         return {"error": f"Invalid date format: {date_str}"}
 
     # Build trade alert qualifier config with overrides
-    base_qualifier_config = config.get("trade_alert_qualification", {})
-    qualifier_override = params.get("trade_alert_qualification", {})
+    # Cast needed: .get() returns JsonValue but we know these are dicts
+    base_qualifier_config = cast(
+        dict[str, JsonValue], config.get("trade_alert_qualification") or {}
+    )
+    qualifier_override = cast(dict[str, JsonValue], params.get("trade_alert_qualification") or {})
     qualifier_config = deep_merge(base_qualifier_config, qualifier_override)
 
     # Build trading config from params or config (no more modes)
@@ -456,18 +476,18 @@ async def _run_single_day_impl(
         tz=tz,
     )
 
-    # Convert to dicts and extract confidence from message if not stored
-    trade_alerts: list[dict[str, Any]] = []
+    # Resolve confidence from stored value or parse from message
+    trade_alerts: list[TradeAlertForBacktest] = []
     for row in raw_trade_alerts:
-        trade_alert: dict[str, Any] = dict(row)
-        # Use stored confidence if available, otherwise parse from message
         stored_conf = row.get("stored_confidence")
         if stored_conf is not None:
-            trade_alert["confidence"] = stored_conf
+            resolved_confidence = stored_conf
         else:
             tv_message = row.get("tv_alert_message")
             parsed_conf = _extract_confidence_from_message(tv_message) if tv_message else None
-            trade_alert["confidence"] = parsed_conf if parsed_conf else 50
+            resolved_confidence = parsed_conf if parsed_conf else 50
+        # Create new TypedDict with confidence field added
+        trade_alert: TradeAlertForBacktest = {**row, "confidence": resolved_confidence}
         trade_alerts.append(trade_alert)
     timer.stop("load_alerts")
 
@@ -532,11 +552,10 @@ async def _run_single_day_impl(
     first_alert_ts = None
     if trade_alerts:
         # Find earliest alert timestamp
-        # Cast timestamps since trade_alerts is list[dict[str, Any]]
         def _localize_ts(ts: datetime) -> datetime:
             return tz.localize(ts) if ts.tzinfo is None else ts
 
-        first_alert_ts = min(_localize_ts(cast(datetime, a["timestamp"])) for a in trade_alerts)
+        first_alert_ts = min(_localize_ts(a["timestamp"]) for a in trade_alerts)
         log_debug(f"First trade alert at {first_alert_ts}, skipping earlier price events")
 
     # Track whether we've started processing alerts
@@ -598,6 +617,8 @@ async def _run_single_day_impl(
                         continue
                 last_price_ts = ts_tz
 
+                # Narrow type: event_type == "price" means event_data is float
+                assert isinstance(event_data, (int, float))
                 price = event_data
                 time_context.current_time = ts_tz
 
@@ -623,6 +644,8 @@ async def _run_single_day_impl(
             # AlertQualifierSubscriber handles qualification
             # TradeOpeningSubscriber handles trade opening
             # ===================================================================
+            # Narrow type: not a price event means event_data is TradeAlertForBacktest (dict)
+            assert isinstance(event_data, dict)
             trade_alert = event_data
             trade_alert_id = trade_alert.get("id")
 
@@ -630,8 +653,7 @@ async def _run_single_day_impl(
             if not trade_alert_id:
                 log_warning(f"Trade alert missing ID, skipping: {trade_alert}")
                 continue
-            # Cast to UUID after None check
-            alert_uuid = cast(UUID, trade_alert_id)
+            alert_uuid = trade_alert_id  # Narrowed by if check above
             if alert_uuid in processed_alert_ids:
                 continue
             processed_alert_ids.add(alert_uuid)

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union, cast
 
 import yaml
 
+from domain.types import SystemConfigDict
 from schemas.system_config import AccountConfig
 from utils.logger import log_info, log_warning
 
@@ -19,7 +20,7 @@ if TYPE_CHECKING:
     from schemas.system_config import SystemConfig
 
 
-def load_config() -> dict[str, Any]:
+def load_config() -> SystemConfigDict:
     """Load system configuration from YAML file."""
     config_paths = [
         "/config/system.yml",
@@ -30,7 +31,7 @@ def load_config() -> dict[str, Any]:
             with open(path) as f:
                 config = yaml.safe_load(f)
                 log_info(f"Loaded config from {path}")
-                return cast(dict[str, Any], config or {})
+                return cast(SystemConfigDict, config or {})
     log_warning("No config file found, using defaults")
     return {"trading": {}}
 

@@ -20,6 +20,8 @@ from decimal import Decimal
 from typing import Optional, Protocol, TypedDict, Union
 from uuid import UUID
 
+import pytz
+
 
 # =============================================================================
 # JSON-compatible type alias
@@ -42,8 +44,14 @@ class SchwabClientProtocol(Protocol):
 
 
 class TradingEngineProtocol(Protocol):
-    """Protocol for trading engine interface used by price monitoring."""
+    """Protocol for trading engine interface used by price monitoring and backtesting."""
 
+    # Properties for market timing
+    tz: pytz.BaseTzInfo
+    market_open: time
+    market_close: time
+
+    # Methods for trade management
     async def check_pending_trades(self, ticker: str, price: float) -> list["TradeRow"]: ...
     async def check_open_trades(self, ticker: str, price: float) -> list["TradeRow"]: ...
     async def check_live_trades(self, ticker: str) -> list["TradeRow"]: ...
@@ -402,6 +410,7 @@ class TradeAlertForBacktest(TypedDict, total=False):
     tv_alert_message: str
     timestamp: datetime  # Aliased from created_at
     stored_confidence: Optional[int]  # From qualification join
+    confidence: int  # Resolved confidence (from stored_confidence or parsed from message)
 
 
 class LevelAlertRow(TypedDict, total=False):
@@ -774,12 +783,64 @@ class ErrorEventSummary(TypedDict, total=False):
 
 
 class SystemConfigDict(TypedDict, total=False):
-    """System configuration from config/system.yml."""
+    """System configuration from config/system.yml.
 
-    tts: JsonValue
-    qualification: JsonValue
-    management: JsonValue
-    trading: JsonValue
+    Core fields (always present in system.yml):
+    - trading: Main trading configuration block
+    - logging: Logging configuration
+
+    Optional/legacy fields (may be present for overrides):
+    - trade_alert_qualification: Qualification config overrides
+    - profit_target_pct: Legacy profit target override
+    - stop_loss_pct: Legacy stop loss override
+    """
+
+    # Core fields from system.yml
+    trading: JsonValue  # Nested trading config (accounts, timing, etc.)
+    logging: JsonValue  # Logging configuration
+
+    # Optional override fields (used by backtesting)
+    trade_alert_qualification: JsonValue
+    profit_target_pct: float
+    stop_loss_pct: float
+
+
+class BacktestPositionConfigDict(TypedDict):
+    """Position config nested in BacktestParamsDict."""
+
+    ticker: str
+    quantity: int
+
+
+class BacktestParamsDict(TypedDict, total=False):
+    """Legacy params dict for backtest execution.
+
+    Built by _config_to_params() from BacktestRunConfig.
+    TODO: Refactor _run_single_day_impl to use BacktestRunConfig directly,
+    then delete this TypedDict.
+    """
+
+    # Required fields
+    date: str  # ISO format date string
+    ticker: str
+    quantity: int
+    profile_name: str
+    position_config: BacktestPositionConfigDict
+
+    # Qualification config
+    trade_alert_qualification: JsonValue
+
+    # Management config
+    profit_target_pct: Optional[float]
+    stop_loss_pct: float
+    max_open_trades: int
+    breakeven: JsonValue
+    trailing: JsonValue
+    exit_on_loss_of_ema: JsonValue
+    eod_risk_close: JsonValue
+
+    # Optional - added conditionally
+    backtest_run_id: str
 
 
 # =============================================================================
