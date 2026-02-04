@@ -26,6 +26,7 @@ from schemas.backtest import (
 )
 from schemas.trading_profiles import ProfileSettings
 from services.data_availability import check_backtest_requirements, DataType
+from domain.types import JsonValue
 from utils.dependencies import get_config, get_db, get_repositories, get_trading_engine
 from utils.exceptions import ValidationError
 from utils.logger import log_info, log_warning
@@ -162,11 +163,13 @@ async def run_backtest(
         duration_ms = int((time.time() - start_time) * 1000)
 
         # Update run record status
+        error_msg: str | None = None
         if "error" not in result:
             await repos.backtest_runs.complete(run_id)
-            status = result.get("status", "completed")
+            status = str(result.get("status", "completed"))
         else:
-            await repos.backtest_runs.fail(run_id, result["error"])
+            error_msg = str(result["error"]) if result["error"] is not None else None
+            await repos.backtest_runs.fail(run_id, error_msg or "Unknown error")
             status = "failed"
 
         # Build minimal response - frontend fetches stats from /trades/stats
@@ -176,7 +179,7 @@ async def run_backtest(
             date_range_end=str(date_end),
             status=status,
             duration_ms=duration_ms,
-            error=result.get("error"),
+            error=error_msg,
             data_availability=data_availability_info,
         )
 
@@ -195,7 +198,7 @@ async def _build_run_config(
     Returns:
         Tuple of (ProfileSettings model, resolved profile name or None)
     """
-    run_config: dict[str, object] = {}
+    run_config: dict[str, JsonValue] = {}
     resolved_profile_name: str | None = None
 
     # Start with profile settings if specified
@@ -204,7 +207,7 @@ async def _build_run_config(
         if profile:
             settings = profile.get("settings")
             if isinstance(settings, dict):
-                run_config = dict(settings)
+                run_config = settings
             resolved_profile_name = body.profile_name
     else:
         # Use active profile from config service
@@ -214,21 +217,21 @@ async def _build_run_config(
             if active_profile:
                 settings = active_profile.get("settings")
                 if isinstance(settings, dict):
-                    run_config = dict(settings)
+                    run_config = settings
                 resolved_profile_name = cast(str | None, active_profile.get("name"))
 
     # Apply settings_override if provided
     if body.settings_override:
-        run_config = backtesting.deep_merge(run_config, body.settings_override)
+        override = cast(dict[str, JsonValue], body.settings_override)
+        run_config = backtesting.deep_merge(run_config, override)
 
     # Apply trade_alert_qualification override (convenience param for qualification settings)
     if body.trade_alert_qualification:
         if "qualification" not in run_config:
             run_config["qualification"] = {}
-        qual_config = cast(dict[str, object], run_config.get("qualification", {}))
-        run_config["qualification"] = backtesting.deep_merge(
-            qual_config, body.trade_alert_qualification
-        )
+        qual_config = cast(dict[str, JsonValue], run_config.get("qualification", {}))
+        qual_override = cast(dict[str, JsonValue], body.trade_alert_qualification)
+        run_config["qualification"] = backtesting.deep_merge(qual_config, qual_override)
 
     # Parse into ProfileSettings for type safety (validates structure)
     # If run_config is empty (no profile resolved), we can't create a valid ProfileSettings.
