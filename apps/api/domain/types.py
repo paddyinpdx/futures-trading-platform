@@ -1064,15 +1064,6 @@ class HardRejectionsConfigDict(TypedDict, total=False):
     bearish_at_support_distance: float  # Default: 2 - reject if this close
 
 
-class CustomRuleDict(TypedDict, total=False):
-    """Custom qualification rule."""
-
-    name: str
-    condition: dict[str, object]  # Flexible condition structure
-    adjustment: int
-    target_modifier: int
-
-
 class QualificationConfigDict(TypedDict, total=False):
     """
     Complete qualification configuration passed to TradeAlertQualifier.
@@ -1089,9 +1080,6 @@ class QualificationConfigDict(TypedDict, total=False):
     # === REQUIRED ===
     # This field MUST be present - qualifier raises ValueError if missing
     min_qualified_trade_alert_score: int
-
-    # === Rules (optional, default empty) ===
-    custom_rules: list[CustomRuleDict]
 
     # === Nested Configs (optional, default empty dict) ===
     level_alignment: LevelAlignmentConfigDict
@@ -1404,14 +1392,6 @@ class ZoneInfoDict(TypedDict, total=False):
     distance: float
     depth: float
     created_at: Optional[datetime]
-
-
-class CustomRuleResultDict(TypedDict, total=False):
-    """Return type of _apply_custom_rule()."""
-
-    adjustment: int
-    target_modifier: Optional[int]
-    tag: str
 
 
 # =============================================================================

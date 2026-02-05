@@ -17,8 +17,6 @@ from utils.instruments import is_market_hours_for_ticker
 
 from domain.types import (
     ConditionsConfigDict,
-    CustomRuleDict,
-    CustomRuleResultDict,
     DataCompletenessDict,
     FVGConfigDict,
     FVGRevConfigDict,
@@ -116,8 +114,7 @@ class TradeAlertQualifier:
     2. Zone proximity (FVG zones)
     3. Market conditions (volatility, momentum, opinion)
     4. FVG zone check (in-zone bonus)
-    5. Custom rules from config
-    6. Final gating
+    5. Final gating
     """
 
     # Note: Support/resistance is determined dynamically by price position, not by level name.
@@ -723,30 +720,6 @@ class TradeAlertQualifier:
             reported_at=current_datetime,
         )
 
-        # === Stage 6: Custom rules from config ===
-        custom_rules = config.get("custom_rules", [])
-        for rule in custom_rules:
-            rule_result = self._apply_custom_rule(
-                rule, alert, levels, level_price, current_datetime.time()
-            )
-            if rule_result:
-                adj = rule_result.get("adjustment", 0)
-                score += adj
-                tag = rule_result.get("tag")
-                if tag is not None:
-                    tags.append(tag)
-
-                rule_name = rule.get("name", "custom")
-                if adj != 0:
-                    # Custom rules may check various conditions
-                    trace.add_step(
-                        f"Rule: {rule_name}",
-                        f"{adj:+d}",
-                        adj,
-                        against=f"rule:{rule_name}",
-                        reported_at=current_datetime,
-                    )
-
         # === Stage 7: Final gating ===
         rejection, rejection_level = self._check_hard_rejections(
             alert, levels, level_price, hard_rej_cfg
@@ -1206,64 +1179,6 @@ class TradeAlertQualifier:
                     return zone
 
         return None
-
-    def _apply_custom_rule(
-        self,
-        rule: CustomRuleDict,
-        alert: ParsedTradeAlertDict,
-        levels: LevelsDict,
-        price: float,
-        current_time: time,
-    ) -> Optional[CustomRuleResultDict]:
-        """Apply a custom rule from config."""
-        condition = rule.get("condition", {})
-
-        # Check direction match
-        if "direction" in condition:
-            if alert.get("direction") != condition["direction"]:
-                return None
-
-        # Helper to get price from level data
-        def get_level_price(level_name: str) -> Optional[float]:
-            level_data = levels.get(level_name)
-            if level_data is None:
-                return None
-            if isinstance(level_data, dict):
-                return level_data.get("price")
-            return level_data
-
-        # Check price above levels
-        price_above = condition.get("price_above")
-        if price_above is not None and isinstance(price_above, list):
-            for level_name in price_above:
-                if isinstance(level_name, str):
-                    level_price = get_level_price(level_name)
-                    if level_price is not None and price <= level_price:
-                        return None
-
-        # Check price below levels
-        price_below = condition.get("price_below")
-        if price_below is not None and isinstance(price_below, list):
-            for level_name in price_below:
-                if isinstance(level_name, str):
-                    level_price = get_level_price(level_name)
-                    if level_price is not None and price >= level_price:
-                        return None
-
-        # Check time range
-        parsed_range = condition.get("_parsed_time_range")
-        if parsed_range is not None and isinstance(parsed_range, tuple) and len(parsed_range) == 2:
-            start, end = parsed_range
-            if isinstance(start, time) and isinstance(end, time):
-                if not (start <= current_time < end):
-                    return None
-
-        # All conditions met - apply rule
-        return CustomRuleResultDict(
-            adjustment=rule.get("adjustment", 0),
-            target_modifier=rule.get("target_modifier"),
-            tag=f"rule:{rule.get('name', 'custom')}",
-        )
 
     def _apply_trade_gates(
         self,

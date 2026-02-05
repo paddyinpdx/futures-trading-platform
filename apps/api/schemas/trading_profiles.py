@@ -227,28 +227,6 @@ class ConditionsSettings(BaseModel):
     deceleration_boost: int = Field(10, description="Bonus for decelerating momentum")
 
 
-class CustomRuleCondition(BaseModel):
-    """Custom rule condition - flexible structure."""
-
-    model_config = ConfigDict(extra="allow")  # Allow any condition fields
-
-    direction: Optional[Literal["bullish", "bearish"]] = None
-    near_level: Optional[str] = Field(None, description="Level name to check proximity")
-    min_distance: Optional[float] = None
-    max_distance: Optional[float] = None
-
-
-class CustomRule(BaseModel):
-    """Custom qualification rule."""
-
-    name: str = Field(..., description="Rule name for logging")
-    condition: CustomRuleCondition = Field(
-        default_factory=CustomRuleCondition  # type: ignore[arg-type]  # Pydantic default_factory
-    )
-    adjustment: int = Field(0, description="Score adjustment when rule matches")
-    target_modifier: Optional[int] = Field(None, description="Profit target modifier")
-
-
 class QualificationSettings(BaseModel):
     """
     Signal qualification configuration.
@@ -281,12 +259,6 @@ class QualificationSettings(BaseModel):
     )
     zone_proximity: ZoneProximitySettings = Field(
         default_factory=ZoneProximitySettings  # type: ignore[arg-type]  # Pydantic default_factory
-    )
-
-    # Advanced rules (rarely used, default to empty)
-    custom_rules: list[CustomRule] = Field(
-        default_factory=list,
-        description="Custom qualification rules",
     )
 
 

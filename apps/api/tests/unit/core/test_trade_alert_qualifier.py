@@ -6,7 +6,7 @@ through configurable rules for confidence adjustment, level context scoring,
 min confidence threshold, and hard rejections.
 """
 
-from datetime import datetime, time
+from datetime import datetime
 
 import pytest
 import pytz
@@ -416,64 +416,6 @@ class TestFvgZones:
     def test_empty_zones_returns_none(self, qualifier):
         """Empty zones list should return None."""
         result = qualifier._check_fvg_zones(6000.0, "bullish", [])
-
-        assert result is None
-
-
-class TestCustomRules:
-    """Tests for _apply_custom_rule method."""
-
-    def test_direction_match_required(self, qualifier):
-        """Rule should only apply if direction matches."""
-        rule = {
-            "name": "bullish_only",
-            "condition": {"direction": "bullish"},
-            "adjustment": 10,
-        }
-        alert = {"direction": "bearish"}
-
-        result = qualifier._apply_custom_rule(rule, alert, {}, 6000.0, time(10, 0))
-
-        assert result is None
-
-    def test_price_above_condition(self, qualifier):
-        """Rule should check price_above condition."""
-        rule = {
-            "name": "above_vwap",
-            "condition": {"price_above": ["vwap"]},
-            "adjustment": 10,
-        }
-        levels = {"vwap": 5990.0}
-
-        result = qualifier._apply_custom_rule(rule, {}, levels, 6000.0, time(10, 0))
-
-        assert result is not None
-        assert result["adjustment"] == 10
-
-    def test_price_below_condition(self, qualifier):
-        """Rule should check price_below condition."""
-        rule = {
-            "name": "below_resistance",
-            "condition": {"price_below": ["prior_rth_high"]},
-            "adjustment": 5,
-        }
-        levels = {"prior_rth_high": 6050.0}
-
-        result = qualifier._apply_custom_rule(rule, {}, levels, 6000.0, time(10, 0))
-
-        assert result is not None
-        assert result["adjustment"] == 5
-
-    def test_price_above_fails_when_below(self, qualifier):
-        """Rule should not apply if price is below required level."""
-        rule = {
-            "name": "above_vwap",
-            "condition": {"price_above": ["vwap"]},
-            "adjustment": 10,
-        }
-        levels = {"vwap": 6010.0}  # Price 6000 is below vwap
-
-        result = qualifier._apply_custom_rule(rule, {}, levels, 6000.0, time(10, 0))
 
         assert result is None
 
