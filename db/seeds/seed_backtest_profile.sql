@@ -22,7 +22,7 @@ VALUES (
       "qualification": {
         "min_qualified_trade_alert_score": 65,
         "alert_types": {
-          "reversals": true,
+          "rev": true,
           "mac": true,
           "orb": false
         },

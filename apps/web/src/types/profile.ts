@@ -64,11 +64,11 @@ export interface TradingProfileSettings {
   qualification: {
     min_qualified_trade_alert_score: number
     alert_types?: {
-      reversals?: AlertTypeConfig | boolean // boolean for backward compat
+      rev?: AlertTypeConfig | boolean // REV + REVM reversal alerts
       mac?: AlertTypeConfig | boolean
       orb?: AlertTypeConfig | boolean
-      prior_rth_low_high_scalp?: AlertTypeConfig | boolean // HLS: Prior RTH High/Low Scalp
-      fvg_reversal?: AlertTypeConfig | boolean // FVG zone reversal alerts
+      hls?: AlertTypeConfig | boolean // Prior RTH High/Low Scalp
+      fvgrev?: AlertTypeConfig | boolean // FVG zone reversal alerts
     }
     level_context?: {
       threshold?: number

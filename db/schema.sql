@@ -513,7 +513,7 @@ COMMENT ON TABLE public.trade_alerts IS 'Actionable trade signals from indicator
 -- Name: COLUMN trade_alerts.internal_source; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trade_alerts.internal_source IS 'For internally generated alerts: prior_rth_low_high_scalp (HLS), etc. NULL = from TradingView';
+COMMENT ON COLUMN public.trade_alerts.internal_source IS 'For internally generated alerts: hls (Prior RTH High/Low Scalp), etc. NULL = from TradingView';
 
 
 --

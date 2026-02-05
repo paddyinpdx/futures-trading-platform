@@ -492,7 +492,7 @@ class TestBuildUsableAlertPairs:
             {
                 "qualification": {
                     "alert_types": {
-                        "reversals": {"enabled": True},
+                        "rev": {"enabled": True},
                         "mac": {"enabled": False},
                         "orb": {"enabled": False},
                     },
@@ -514,7 +514,7 @@ class TestBuildUsableAlertPairs:
             {
                 "qualification": {
                     "alert_types": {
-                        "reversals": {"enabled": True, "trade_alert_ticker": "SPX"},
+                        "rev": {"enabled": True, "trade_alert_ticker": "SPX"},
                         "mac": {"enabled": True, "trade_alert_ticker": "MES1"},
                     },
                 },
@@ -540,7 +540,7 @@ class TestBuildUsableAlertPairs:
             {
                 "qualification": {
                     "alert_types": {
-                        "reversals": {"enabled": True, "trade_alert_ticker": None},
+                        "rev": {"enabled": True, "trade_alert_ticker": None},
                     },
                 },
             }
@@ -559,7 +559,7 @@ class TestBuildUsableAlertPairs:
             {
                 "qualification": {
                     "alert_types": {
-                        "reversals": {"enabled": False, "trade_alert_ticker": "SPX"},
+                        "rev": {"enabled": False, "trade_alert_ticker": "SPX"},
                         "mac": {
                             "enabled": True,
                             "trade_alert_ticker": "MES1",
@@ -586,10 +586,10 @@ class TestBuildUsableAlertPairs:
             {
                 "qualification": {
                     "alert_types": {
-                        "reversals": {"enabled": True, "trade_alert_ticker": "SPX"},
+                        "rev": {"enabled": True, "trade_alert_ticker": "SPX"},
                         "mac": {"enabled": True, "trade_alert_ticker": "MES1"},
                         "orb": {"enabled": True, "trade_alert_ticker": "SPX"},
-                        "fvg_reversal": {"enabled": True, "trade_alert_ticker": "MES1"},
+                        "fvgrev": {"enabled": True, "trade_alert_ticker": "MES1"},
                     },
                 },
             }
@@ -621,7 +621,7 @@ class TestGetEnabledSourceTickerPairs:
             {
                 "qualification": {
                     "alert_types": {
-                        "reversals": {"enabled": True, "trade_alert_ticker": None},
+                        "rev": {"enabled": True, "trade_alert_ticker": None},
                     },
                 },
             }
@@ -640,7 +640,7 @@ class TestGetEnabledSourceTickerPairs:
             {
                 "qualification": {
                     "alert_types": {
-                        "reversals": {"enabled": True, "trade_alert_ticker": "SPX"},
+                        "rev": {"enabled": True, "trade_alert_ticker": "SPX"},
                     },
                 },
             }
@@ -661,7 +661,7 @@ class TestGetEnabledSourceTickerPairs:
             {
                 "qualification": {
                     "alert_types": {
-                        "reversals": {"enabled": True, "trade_alert_ticker": "SPX"},
+                        "rev": {"enabled": True, "trade_alert_ticker": "SPX"},
                         "mac": {"enabled": True, "trade_alert_ticker": "MES1"},
                     },
                 },
@@ -683,7 +683,7 @@ class TestGetEnabledSourceTickerPairs:
             {
                 "qualification": {
                     "alert_types": {
-                        "reversals": {"enabled": True, "trade_alert_ticker": "SPX"},
+                        "rev": {"enabled": True, "trade_alert_ticker": "SPX"},
                         "mac": {"enabled": False},
                     },
                 },

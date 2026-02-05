@@ -672,7 +672,7 @@ class TestBacktestFuturesInstrumentType:
                         "qualification": {
                             "min_qualified_trade_alert_score": 50,
                             "alert_types": {
-                                "reversals": {
+                                "rev": {
                                     "enabled": True,
                                     "trade_alert_ticker": "SPX",  # Cross-ticker: use SPX alerts
                                 }

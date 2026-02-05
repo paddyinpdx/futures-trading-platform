@@ -885,9 +885,9 @@ class LevelTouchSubscriber:
                 self._logged_not_enabled = True
             return
 
-        # Check if prior_rth_low_high_scalp (HLS) is enabled in the profile
+        # Check if HLS is enabled in the profile
         alert_types = settings.qualification.alert_types
-        if not alert_types.prior_rth_low_high_scalp.enabled:
+        if not alert_types.hls.enabled:
             if not self._logged_not_enabled:
                 log_debug("Level touch detection not enabled in profile")
                 self._logged_not_enabled = True

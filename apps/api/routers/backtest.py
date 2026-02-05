@@ -272,8 +272,8 @@ def _validate_backtest_request(
     # 4. At least one alert type must be enabled
     alert_types = run_config.qualification.alert_types
     enabled_alert_types = []
-    if alert_types.reversals and alert_types.reversals.enabled:
-        enabled_alert_types.append("reversals")
+    if alert_types.rev and alert_types.rev.enabled:
+        enabled_alert_types.append("rev")
     if alert_types.mac and alert_types.mac.enabled:
         enabled_alert_types.append("mac")
     if alert_types.orb and alert_types.orb.enabled:
@@ -281,7 +281,7 @@ def _validate_backtest_request(
     if not enabled_alert_types:
         errors.append(
             "Profile must have at least one alert type enabled in qualification.alert_types "
-            "(reversals, mac, orb, etc.)"
+            "(rev, mac, orb, etc.)"
         )
 
     if errors:

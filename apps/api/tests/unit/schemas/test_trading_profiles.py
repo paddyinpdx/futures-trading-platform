@@ -52,17 +52,17 @@ class TestAlertTypesSettings:
         """Default settings should have expected values - only reversals enabled."""
         settings = AlertTypesSettings()
 
-        assert settings.reversals.enabled is True
+        assert settings.rev.enabled is True
         assert settings.mac.enabled is False  # Disabled by default
         assert settings.orb.enabled is False  # ORB disabled by default
 
     def test_backward_compat_boolean_true(self):
         """Should accept boolean True and convert to AlertTypeConfig."""
-        settings = AlertTypesSettings(reversals=True)
+        settings = AlertTypesSettings(rev=True)
 
-        assert isinstance(settings.reversals, AlertTypeConfig)
-        assert settings.reversals.enabled is True
-        assert settings.reversals.trade_alert_ticker is None
+        assert isinstance(settings.rev, AlertTypeConfig)
+        assert settings.rev.enabled is True
+        assert settings.rev.trade_alert_ticker is None
 
     def test_backward_compat_boolean_false(self):
         """Should accept boolean False and convert to AlertTypeConfig."""
@@ -75,38 +75,38 @@ class TestAlertTypesSettings:
     def test_new_format_with_ticker(self):
         """Should accept new object format with trade_alert_ticker."""
         settings = AlertTypesSettings(
-            reversals=AlertTypeConfig(enabled=True, trade_alert_ticker="SPX"),
+            rev=AlertTypeConfig(enabled=True, trade_alert_ticker="SPX"),
             mac=AlertTypeConfig(enabled=True, trade_alert_ticker="MES1"),
         )
 
-        assert settings.reversals.enabled is True
-        assert settings.reversals.trade_alert_ticker == "SPX"
+        assert settings.rev.enabled is True
+        assert settings.rev.trade_alert_ticker == "SPX"
         assert settings.mac.enabled is True
         assert settings.mac.trade_alert_ticker == "MES1"
 
     def test_mixed_old_and_new_format(self):
         """Should handle mix of boolean and object formats."""
         settings = AlertTypesSettings(
-            reversals=True,  # Old format
+            rev=True,  # Old format
             mac=AlertTypeConfig(enabled=True, trade_alert_ticker="SPX"),  # New
         )
 
-        assert settings.reversals.enabled is True
-        assert settings.reversals.trade_alert_ticker is None
+        assert settings.rev.enabled is True
+        assert settings.rev.trade_alert_ticker is None
         assert settings.mac.enabled is True
         assert settings.mac.trade_alert_ticker == "SPX"
 
     def test_dict_format_conversion(self):
         """Should accept dict format (from JSON parsing)."""
-        settings = AlertTypesSettings(reversals={"enabled": True, "trade_alert_ticker": "SPX"})
+        settings = AlertTypesSettings(rev={"enabled": True, "trade_alert_ticker": "SPX"})
 
-        assert settings.reversals.enabled is True
-        assert settings.reversals.trade_alert_ticker == "SPX"
+        assert settings.rev.enabled is True
+        assert settings.rev.trade_alert_ticker == "SPX"
 
     def test_serialization_roundtrip(self):
         """Settings should serialize and deserialize correctly."""
         original = AlertTypesSettings(
-            reversals=AlertTypeConfig(enabled=True, trade_alert_ticker="SPX"),
+            rev=AlertTypeConfig(enabled=True, trade_alert_ticker="SPX"),
             mac=AlertTypeConfig(enabled=False, trade_alert_ticker=None),
         )
 
@@ -116,8 +116,8 @@ class TestAlertTypesSettings:
         # Deserialize back
         restored = AlertTypesSettings(**data)
 
-        assert restored.reversals.enabled == original.reversals.enabled
-        assert restored.reversals.trade_alert_ticker == original.reversals.trade_alert_ticker
+        assert restored.rev.enabled == original.rev.enabled
+        assert restored.rev.trade_alert_ticker == original.rev.trade_alert_ticker
         assert restored.mac.enabled == original.mac.enabled
 
 
@@ -128,7 +128,7 @@ class TestQualificationSettings:
         """Qualification settings with min_qualified_trade_alert_score should have default alert types."""
         settings = QualificationSettings(min_qualified_trade_alert_score=65)
 
-        assert settings.alert_types.reversals.enabled is True
+        assert settings.alert_types.rev.enabled is True
         assert settings.alert_types.orb.enabled is False
 
     def test_alert_types_with_tickers(self):
@@ -136,12 +136,12 @@ class TestQualificationSettings:
         settings = QualificationSettings(
             min_qualified_trade_alert_score=70,
             alert_types=AlertTypesSettings(
-                reversals=AlertTypeConfig(enabled=True, trade_alert_ticker="SPX"),
+                rev=AlertTypeConfig(enabled=True, trade_alert_ticker="SPX"),
             ),
         )
 
         assert settings.min_qualified_trade_alert_score == 70
-        assert settings.alert_types.reversals.trade_alert_ticker == "SPX"
+        assert settings.alert_types.rev.trade_alert_ticker == "SPX"
 
 
 class TestProfileSettingsIntegration:
@@ -154,7 +154,7 @@ class TestProfileSettingsIntegration:
             qualification={
                 "min_qualified_trade_alert_score": 65,
                 "alert_types": {
-                    "reversals": {"enabled": True, "trade_alert_ticker": "SPX"},
+                    "rev": {"enabled": True, "trade_alert_ticker": "SPX"},
                     "mac": {"enabled": True, "trade_alert_ticker": "MES1"},
                     "orb": {"enabled": False, "trade_alert_ticker": None},
                 },
@@ -168,8 +168,8 @@ class TestProfileSettingsIntegration:
         )
 
         assert settings.position.ticker == "MES1"
-        assert settings.qualification.alert_types.reversals.enabled is True
-        assert settings.qualification.alert_types.reversals.trade_alert_ticker == "SPX"
+        assert settings.qualification.alert_types.rev.enabled is True
+        assert settings.qualification.alert_types.rev.trade_alert_ticker == "SPX"
         assert settings.qualification.alert_types.mac.trade_alert_ticker == "MES1"
 
     def test_backward_compat_full_profile(self):
@@ -179,7 +179,7 @@ class TestProfileSettingsIntegration:
             qualification={
                 "min_qualified_trade_alert_score": 70,
                 "alert_types": {
-                    "reversals": True,
+                    "rev": True,
                     "mac": True,
                     "orb": False,
                 },
@@ -192,8 +192,8 @@ class TestProfileSettingsIntegration:
             },
         )
 
-        assert settings.qualification.alert_types.reversals.enabled is True
-        assert settings.qualification.alert_types.reversals.trade_alert_ticker is None
+        assert settings.qualification.alert_types.rev.enabled is True
+        assert settings.qualification.alert_types.rev.trade_alert_ticker is None
 
 
 # =============================================================================
@@ -532,8 +532,8 @@ class TestProfileSettingsWithHLS:
             qualification={
                 "min_qualified_trade_alert_score": 65,
                 "alert_types": {
-                    "reversals": {"enabled": True, "trade_alert_ticker": "SPX"},
-                    "prior_rth_low_high_scalp": {"enabled": True, "trade_alert_ticker": "SPX"},
+                    "rev": {"enabled": True, "trade_alert_ticker": "SPX"},
+                    "hls": {"enabled": True, "trade_alert_ticker": "SPX"},
                 },
             },
             management={
@@ -545,7 +545,7 @@ class TestProfileSettingsWithHLS:
         )
 
         # HLS enabled in alert_types
-        assert settings.qualification.alert_types.prior_rth_low_high_scalp.enabled is True
+        assert settings.qualification.alert_types.hls.enabled is True
 
         # Strategy settings with defaults
         assert settings.hls_strategy.min_travel_points == 20.0

@@ -518,12 +518,12 @@ export function TradingProfiles() {
                       <label className='flex items-center gap-2 text-sm w-64'>
                         <input
                           type='checkbox'
-                          checked={getAlertTypeEnabled('reversals', true)}
+                          checked={getAlertTypeEnabled('rev', true)}
                           onChange={(e) =>
                             updateAlertType(
-                              'reversals',
+                              'rev',
                               e.target.checked,
-                              getAlertTypeTicker('reversals'),
+                              getAlertTypeTicker('rev'),
                             )}
                           className='h-3.5 w-3.5'
                         />
@@ -531,14 +531,14 @@ export function TradingProfiles() {
                       </label>
                       <span className='text-sm text-muted-foreground'>for</span>
                       <select
-                        value={getAlertTypeTicker('reversals')}
+                        value={getAlertTypeTicker('rev')}
                         onChange={(e) =>
                           updateAlertType(
-                            'reversals',
-                            getAlertTypeEnabled('reversals'),
+                            'rev',
+                            getAlertTypeEnabled('rev'),
                             e.target.value,
                           )}
-                        disabled={!getAlertTypeEnabled('reversals', true)}
+                        disabled={!getAlertTypeEnabled('rev', true)}
                         className='px-2 py-1 border rounded bg-background text-sm disabled:opacity-50'
                       >
                         {ALLOWED_TICKERS.map(t => <option key={t} value={t}>{t}</option>)}
@@ -598,9 +598,8 @@ export function TradingProfiles() {
                       <label className='flex items-center gap-2 text-sm'>
                         <input
                           type='checkbox'
-                          checked={getAlertTypeEnabled('prior_rth_low_high_scalp', false)}
-                          onChange={(e) =>
-                            updateAlertType('prior_rth_low_high_scalp', e.target.checked, 'SPX')}
+                          checked={getAlertTypeEnabled('hls', false)}
+                          onChange={(e) => updateAlertType('hls', e.target.checked, 'SPX')}
                           className='h-3.5 w-3.5'
                         />
                         MES Prior RTH High/Low Scalp (HLS)
@@ -612,12 +611,12 @@ export function TradingProfiles() {
                       <label className='flex items-center gap-2 text-sm w-64'>
                         <input
                           type='checkbox'
-                          checked={getAlertTypeEnabled('fvg_reversal', false)}
+                          checked={getAlertTypeEnabled('fvgrev', false)}
                           onChange={(e) =>
                             updateAlertType(
-                              'fvg_reversal',
+                              'fvgrev',
                               e.target.checked,
-                              getAlertTypeTicker('fvg_reversal'),
+                              getAlertTypeTicker('fvgrev'),
                             )}
                           className='h-3.5 w-3.5'
                         />
@@ -625,14 +624,14 @@ export function TradingProfiles() {
                       </label>
                       <span className='text-sm text-muted-foreground'>for</span>
                       <select
-                        value={getAlertTypeTicker('fvg_reversal')}
+                        value={getAlertTypeTicker('fvgrev')}
                         onChange={(e) =>
                           updateAlertType(
-                            'fvg_reversal',
-                            getAlertTypeEnabled('fvg_reversal'),
+                            'fvgrev',
+                            getAlertTypeEnabled('fvgrev'),
                             e.target.value,
                           )}
-                        disabled={!getAlertTypeEnabled('fvg_reversal', false)}
+                        disabled={!getAlertTypeEnabled('fvgrev', false)}
                         className='px-2 py-1 border rounded bg-background text-sm disabled:opacity-50'
                       >
                         {ALLOWED_TICKERS.map(t => <option key={t} value={t}>{t}</option>)}

@@ -610,11 +610,11 @@ CHECK_SECONDS_PER_DAY = 1
 # Mapping from alert type field names to trade alert source codes
 # Some alert types have multiple source codes (e.g., REV and REVM for reversals)
 ALERT_TYPE_TO_SOURCES = {
-    "reversals": ["REV", "REVM"],  # REVM = manually submitted REV
+    "rev": ["REV", "REVM"],  # REVM = manually submitted REV
     "mac": ["MAC"],
     "orb": ["ORB"],
-    "fvg_reversal": ["FVGREV"],
-    "prior_rth_low_high_scalp": ["HLS"],
+    "fvgrev": ["FVGREV"],
+    "hls": ["HLS"],
 }
 
 # Progress callback type: (message: str, percent_complete: int) -> None

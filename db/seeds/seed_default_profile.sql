@@ -21,10 +21,10 @@ VALUES (
       "qualification": {
         "min_qualified_trade_alert_score": 65,
         "alert_types": {
-          "reversals": true,
+          "rev": true,
           "mac": true,
           "orb": false,
-          "prior_rth_low_high_scalp": {"enabled": true, "trade_alert_ticker": "SPX"}
+          "hls": {"enabled": true, "trade_alert_ticker": "SPX"}
         },
         "level_alignment": {
           "max_distance": 30.0,
