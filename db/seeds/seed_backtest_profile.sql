@@ -73,13 +73,13 @@ VALUES (
         "conditions": {
           "freight_train_penalty": -25,
           "opinion_boost": {
-            "prime": 20,
-            "developing": 10,
-            "weak": -15
+            "prime": 20, "prime_threshold": 8.0,
+            "developing": 10, "developing_threshold": 6.0,
+            "weak": -15, "weak_threshold": 4.0
           },
           "overextension_boost": {
-            "extreme": 15,
-            "high": 10
+            "extreme": 15, "extreme_threshold": 2.0,
+            "high": 10, "high_threshold": 1.5
           },
           "deceleration_boost": 10
         }

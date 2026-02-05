@@ -28,6 +28,19 @@ def base_config():
     """Minimal config for testing."""
     return {
         "min_qualified_trade_alert_score": 50,
+        "level_context": {
+            "threshold": 5.0,
+            "resistance_penalty": 0.5,
+            "max_bonus": 25,
+            "max_penalty": -25,
+        },
+        "proximity": {
+            "max_distance": 300.0,
+            "near_support": 15,
+            "near_resistance": 15,
+            "into_resistance": -20,
+            "into_support": -20,
+        },
     }
 
 

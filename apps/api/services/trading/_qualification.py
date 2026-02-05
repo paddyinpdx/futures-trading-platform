@@ -31,7 +31,6 @@ from domain.types import (
     QualificationTraceDict,
     ZoneInfoDict,
 )
-from services.trading.qualification_constants import C
 from utils.logger import log_info
 from utils.trace_builder import QualificationTrace
 
@@ -317,7 +316,7 @@ class TradeAlertQualifier:
         nearest_resistance = self._find_nearest_level(level_price, levels, "resistance", direction)
 
         proximity_config = config.get("proximity", {})
-        max_distance = proximity_config.get("max_distance", C.PROXIMITY_MAX_DISTANCE)
+        max_distance = proximity_config.get("max_distance", 300.0)
 
         # Helper to get level info for traceability
         def get_level_info(name: str) -> tuple[str, str, Optional[datetime]]:
@@ -604,7 +603,11 @@ class TradeAlertQualifier:
                 opinion = market_conditions["opinion_score"]
                 opinion_config = conditions_config.get("opinion_boost", {})
 
-                if opinion >= C.OPINION_PRIME_THRESHOLD:
+                prime_threshold = opinion_config.get("prime_threshold", 8.0)
+                developing_threshold = opinion_config.get("developing_threshold", 6.0)
+                weak_threshold = opinion_config.get("weak_threshold", 4.0)
+
+                if opinion >= prime_threshold:
                     adj = opinion_config.get("prime", 20)
                     score += adj
                     tags.append(f"conditions:prime:{opinion}:+{adj}")
@@ -615,7 +618,7 @@ class TradeAlertQualifier:
                         against=f"{conditions_ticker}:opinion",
                         reported_at=conditions_reported_at,
                     )
-                elif opinion >= C.OPINION_DEVELOPING_THRESHOLD:
+                elif opinion >= developing_threshold:
                     adj = opinion_config.get("developing", 10)
                     score += adj
                     tags.append(f"conditions:developing:{opinion}:+{adj}")
@@ -626,7 +629,7 @@ class TradeAlertQualifier:
                         against=f"{conditions_ticker}:opinion",
                         reported_at=conditions_reported_at,
                     )
-                elif opinion < C.OPINION_WEAK_THRESHOLD:
+                elif opinion < weak_threshold:
                     adj = opinion_config.get("weak", -15)
                     score += adj
                     tags.append(f"conditions:weak:{opinion}:{adj}")
@@ -658,7 +661,10 @@ class TradeAlertQualifier:
             if overext is not None:
                 overext_config = conditions_config.get("overextension_boost", {})
 
-                if overext >= C.OVEREXTENSION_EXTREME:
+                extreme_threshold = overext_config.get("extreme_threshold", 2.0)
+                high_threshold = overext_config.get("high_threshold", 1.5)
+
+                if overext >= extreme_threshold:
                     adj = overext_config.get("extreme", 15)
                     score += adj
                     tags.append(f"overext:extreme:{overext:.1f}:+{adj}")
@@ -669,7 +675,7 @@ class TradeAlertQualifier:
                         against=f"{conditions_ticker}:overextension",
                         reported_at=conditions_reported_at,
                     )
-                elif overext >= C.OVEREXTENSION_HIGH:
+                elif overext >= high_threshold:
                     adj = overext_config.get("high", 10)
                     score += adj
                     tags.append(f"overext:high:{overext:.1f}:+{adj}")
@@ -1010,20 +1016,10 @@ class TradeAlertQualifier:
                 - nearby_count: total levels found nearby
         """
         level_context_config = self.config.get("level_context", {})
-        threshold_config = level_context_config.get("threshold", C.LEVEL_CONTEXT_THRESHOLD)
-
-        # Resolve threshold - can be a simple float or dict with per-ticker values
-        if isinstance(threshold_config, dict):
-            threshold = float(
-                threshold_config.get(ticker or "default", threshold_config.get("default", 3))
-            )
-        else:
-            threshold = float(threshold_config)
-        resistance_penalty = float(
-            level_context_config.get("resistance_penalty", C.LEVEL_CONTEXT_RESISTANCE_PENALTY)
-        )
-        max_bonus = int(level_context_config.get("max_bonus", C.LEVEL_CONTEXT_MAX_BONUS))
-        max_penalty = int(level_context_config.get("max_penalty", C.LEVEL_CONTEXT_MAX_PENALTY))
+        threshold = float(level_context_config.get("threshold", 5.0))
+        resistance_penalty = float(level_context_config.get("resistance_penalty", 0.5))
+        max_bonus = int(level_context_config.get("max_bonus", 25))
+        max_penalty = int(level_context_config.get("max_penalty", -25))
         weights: dict[str, float] = level_context_config.get("weights", {})
 
         breakdown: list[LevelContextBreakdownDict] = []
@@ -1044,7 +1040,7 @@ class TradeAlertQualifier:
                 continue
 
             # Get weight for this level (default 1 if not configured)
-            weight = weights.get(level_name, C.DEFAULT_LEVEL_WEIGHT)
+            weight = weights.get(level_name, 1)
             if weight == 0:
                 continue
 

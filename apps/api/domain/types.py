@@ -994,7 +994,7 @@ class BacktestParamsDict(TypedDict, total=False):
 class ProximityConfigDict(TypedDict, total=False):
     """Level proximity scoring configuration."""
 
-    max_distance: float  # Default: 20 (C.PROXIMITY_MAX_DISTANCE)
+    max_distance: float  # Default: 300.0 - max distance for proximity scoring
     near_support: int  # Default: 15 - bonus for bullish near support
     into_resistance: int  # Default: -20 - penalty for bullish into resistance
     near_resistance: int  # Default: 15 - bonus for bearish near resistance
@@ -1015,15 +1015,20 @@ class OpinionBoostConfigDict(TypedDict, total=False):
     """Opinion score boost configuration."""
 
     prime: int  # Default: 20 - boost for prime conditions
+    prime_threshold: float  # Default: 8.0 - opinion >= this → prime boost
     developing: int  # Default: 10 - boost for developing conditions
+    developing_threshold: float  # Default: 6.0 - opinion >= this → developing boost
     weak: int  # Default: -15 - penalty for weak conditions
+    weak_threshold: float  # Default: 4.0 - opinion < this → weak penalty
 
 
 class OverextensionBoostConfigDict(TypedDict, total=False):
     """Overextension (rubber band) boost configuration."""
 
     extreme: int  # Default: 15 - boost for extreme overextension
+    extreme_threshold: float  # Default: 2.0 - σ >= this → extreme boost
     high: int  # Default: 10 - boost for high overextension
+    high_threshold: float  # Default: 1.5 - σ >= this → high boost
 
 
 class ConditionsConfigDict(TypedDict, total=False):
@@ -1051,9 +1056,7 @@ class FVGRevConfigDict(TypedDict, total=False):
 class LevelContextConfigDict(TypedDict, total=False):
     """Level context scoring configuration."""
 
-    # Threshold can be a simple float or a dict with per-ticker values
-    # e.g., {"SPX": 3, "MES1": 3, "MNQ1": 20, "default": 3}
-    threshold: Union[float, dict[str, float]]
+    threshold: float  # Default: 5.0 - distance in points for level relevance
     resistance_penalty: float  # Default: 0.5 - multiplier for resistance
     max_bonus: int  # Default: 25 - cap on positive adjustment
     max_penalty: int  # Default: -25 - cap on negative adjustment

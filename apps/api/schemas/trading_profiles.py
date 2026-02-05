@@ -223,15 +223,20 @@ class OpinionBoostSettings(BaseModel):
     """Opinion-based confidence boosts."""
 
     prime: int = 20
+    prime_threshold: float = 8.0
     developing: int = 10
+    developing_threshold: float = 6.0
     weak: int = -15
+    weak_threshold: float = 4.0
 
 
 class OverextensionBoostSettings(BaseModel):
     """Overextension-based confidence boosts."""
 
     extreme: int = 15
+    extreme_threshold: float = 2.0
     high: int = 10
+    high_threshold: float = 1.5
 
 
 class ConditionsSettings(BaseModel):

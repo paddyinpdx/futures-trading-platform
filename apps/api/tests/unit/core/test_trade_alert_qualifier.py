@@ -540,6 +540,19 @@ class TestMarketConditions:
         """Freight train penalty should be configurable."""
         config = {
             "min_qualified_trade_alert_score": 65,
+            "level_context": {
+                "threshold": 5,
+                "resistance_penalty": 0.5,
+                "max_bonus": 25,
+                "max_penalty": -25,
+            },
+            "proximity": {
+                "max_distance": 300.0,
+                "near_support": 15,
+                "near_resistance": 15,
+                "into_resistance": -20,
+                "into_support": -20,
+            },
             "conditions": {
                 "freight_train_penalty": -15,  # Custom penalty
             },
@@ -841,6 +854,9 @@ class TestEdgeCases:
         config = {
             "level_context": {
                 "threshold": 5,
+                "resistance_penalty": 0.5,
+                "max_bonus": 25,
+                "max_penalty": -25,
                 "weights": {"vwap": 0},  # Explicitly ignored
             }
         }

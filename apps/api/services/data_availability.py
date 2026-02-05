@@ -34,7 +34,6 @@ from repositories.levels import LevelRepository
 from repositories.zones import ZoneRepository
 from schemas.trading_profiles import ExitSettings, ProfileSettings
 from services.historical_prices import get_historical_prices
-from services.trading.qualification_constants import C
 from utils.instruments import get_trading_days
 from utils.logger import log_debug, log_info, log_warning
 
@@ -54,6 +53,10 @@ STALE_THRESHOLD_DYNAMIC_LEVELS = 5  # EMAs should update frequently
 
 # Market close time in PT (after this, staleness checks are skipped)
 MARKET_CLOSE_PT = time(13, 0)  # 1:00 PM PT
+
+# Default zone proximity threshold for data availability checks.
+# Matches ProximitySettings.max_distance default (300.0).
+ZONE_PROXIMITY_THRESHOLD = 300
 
 # =============================================================================
 # Level Sources and Expected Levels
@@ -289,7 +292,7 @@ async def check_latest(
 
     # Check zones - get CURRENT active zones
     zones = await repos.zones.get_current_zones(ticker)
-    max_distance = C.PROXIMITY_MAX_DISTANCE
+    max_distance = ZONE_PROXIMITY_THRESHOLD
 
     _, nearby_count, total_count = filter_zones_by_proximity(zones, current_price, max_distance)
 
@@ -360,7 +363,7 @@ async def check_day(
 
     # Check zones - get zones that were active on this date
     zones = await repos.zones.get_zones_for_date(ticker, check_date)
-    max_distance = C.PROXIMITY_MAX_DISTANCE
+    max_distance = ZONE_PROXIMITY_THRESHOLD
 
     _, nearby_count, total_count = filter_zones_by_proximity(zones, current_price, max_distance)
 
@@ -1178,7 +1181,7 @@ async def _check_zone_availability(
 
     zone_repo = ZoneRepository(db_pool)
     price_repo = PriceRepository(db_pool)
-    max_distance = C.PROXIMITY_MAX_DISTANCE
+    max_distance = ZONE_PROXIMITY_THRESHOLD
 
     # Get all zones for the date range
     all_zones = await zone_repo.get_zones_for_date_range(ticker, start_date, end_date)

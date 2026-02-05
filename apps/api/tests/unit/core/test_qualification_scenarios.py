@@ -47,6 +47,13 @@ def qualifier():
                 "prior_rth_low": 5,
             },
         },
+        "proximity": {
+            "max_distance": 300.0,
+            "near_support": 15,
+            "near_resistance": 15,
+            "into_resistance": -20,
+            "into_support": -20,
+        },
         "conditions": {
             "opinion_boost": {
                 "prime": 20,

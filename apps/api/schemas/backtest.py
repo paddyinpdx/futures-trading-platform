@@ -328,14 +328,13 @@ class DataAvailabilityResponse(BaseModel):
     @classmethod
     def from_report(cls, report: "BacktestAvailabilityReport") -> "DataAvailabilityResponse":
         """Convert from service dataclass to response model."""
-        from services.data_availability import DataType, Priority
-        from services.trading.qualification_constants import C
+        from services.data_availability import DataType, Priority, ZONE_PROXIMITY_THRESHOLD
 
         requirements = []
         for r in report.results:
             # Add proximity_threshold for zones requirements
             proximity = (
-                C.PROXIMITY_MAX_DISTANCE if r.requirement.data_type == DataType.ZONES else None
+                ZONE_PROXIMITY_THRESHOLD if r.requirement.data_type == DataType.ZONES else None
             )
             requirements.append(
                 DataRequirementResponse(
