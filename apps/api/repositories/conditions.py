@@ -277,7 +277,7 @@ class ConditionsRepository(BaseRepository):
         volume_surge: Optional[str] = None,
         price_structure: Optional[str] = None,
         time_multiplier: Optional[float] = None,
-        session_progress: Optional[str] = None,
+        session_progress: Optional[int] = None,
     ) -> int:
         """
         Insert a new market conditions record.

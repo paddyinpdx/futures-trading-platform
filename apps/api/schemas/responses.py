@@ -1321,7 +1321,9 @@ class MarketConditionItem(BaseModel):
         default=None, description="Price structure (trend/range)"
     )
     time_multiplier: Optional[float] = Field(default=None, description="Time-based multiplier")
-    session_progress: Optional[float] = Field(default=None, description="Session progress (0-1)")
+    session_progress: Optional[int] = Field(
+        default=None, description="Session progress percentage (0-100)"
+    )
     source: Optional[str] = Field(default=None, description="Data source identifier")
 
     class Config:

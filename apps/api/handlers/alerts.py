@@ -171,7 +171,7 @@ async def handle_context_alert(
             )
         if "session_progress" in cond_parsed:
             conditions["session_progress"] = (
-                str(cond_parsed["session_progress"]) if cond_parsed["session_progress"] else None
+                int(cond_parsed["session_progress"]) if cond_parsed["session_progress"] else None
             )
 
         return await context_service.store_market_conditions(

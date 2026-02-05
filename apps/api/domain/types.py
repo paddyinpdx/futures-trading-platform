@@ -1339,7 +1339,7 @@ class ConditionsInputDict(TypedDict, total=False):
     volume_surge: Optional[str]
     price_structure: Optional[str]
     time_multiplier: Optional[float]
-    session_progress: Optional[str]
+    session_progress: Optional[int]
 
 
 class MarketConditionsDict(TypedDict, total=False):
