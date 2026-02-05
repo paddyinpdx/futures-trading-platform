@@ -5,11 +5,11 @@ These tests verify that the trade alert qualification mechanism produces
 sensible results that an end user would expect in various market scenarios.
 
 The qualification system evaluates trade signals based on:
-1. Level Context: Is price near supportive or opposing levels?
-2. Support/Resistance Proximity: How close is price to key S/R levels?
-3. Market Conditions: Volatility, momentum, opinion
-4. Time adjustments: Early session, lunch doldrums, late session
-5. Hard rejections: Signals at opposing levels
+1. Level Alignment: Distance-weighted scoring of all nearby levels
+2. Market Conditions: Momentum, opinion, overextension
+3. Hard rejections: Signals at opposing levels
+4. FVG zones: In-zone bonuses and zone proximity
+5. Trade gating: Market hours, max trades, etc.
 
 Each test represents a realistic trading scenario with expected behavior.
 """
@@ -33,26 +33,20 @@ def qualifier():
     """
     config = {
         "min_qualified_trade_alert_score": 65,
-        "level_context": {
-            "threshold": 5.0,
+        "level_alignment": {
+            "max_distance": 30.0,
+            "aligned_bonus": 15,
+            "opposing_penalty": -20,
             "max_bonus": 25,
             "max_penalty": -25,
-            "resistance_penalty": 0.5,
             "weights": {
-                "1m200SMA": 2,
-                "5m8EMA": 1,
-                "vwap": 3,
-                "poc": 4,
-                "prior_rth_high": 5,
-                "prior_rth_low": 5,
+                "1m200SMA": 0.5,
+                "5m8EMA": 0.7,
+                "vwap": 1.2,
+                "poc": 1.3,
+                "prior_rth_high": 1.4,
+                "prior_rth_low": 1.4,
             },
-        },
-        "proximity": {
-            "max_distance": 300.0,
-            "near_support": 15,
-            "near_resistance": 15,
-            "into_resistance": -20,
-            "into_support": -20,
         },
         "conditions": {
             "opinion_boost": {
@@ -87,9 +81,9 @@ def opening_time():
     return tz.localize(datetime(2026, 1, 9, 6, 45, 0))
 
 
-class TestLevelContextBullish:
+class TestLevelAlignmentBullish:
     """
-    Test Level Context for BULLISH signals.
+    Test Level Alignment for BULLISH signals.
 
     For bullish signals:
     - Support BELOW price = GOOD (price has floor to bounce from)
@@ -106,9 +100,9 @@ class TestLevelContextBullish:
 
         result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
 
-        # POC below price for bullish = supportive = +weight
+        # POC below price for bullish = aligned = bonus × weight × decay
         assert result.qualified_score >= 75, "Bullish with support below should get bonus"
-        assert "level_context" in str(result.tags) or result.confluence_count >= 1
+        assert "level_alignment" in str(result.tags) or result.confluence_count >= 1
 
     def test_bullish_with_resistance_above_gets_penalty(self, qualifier, trading_time):
         """
@@ -120,7 +114,7 @@ class TestLevelContextBullish:
 
         result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
 
-        # Resistance above for bullish = opposing = -weight * 0.5
+        # Resistance above for bullish = opposing = penalty × weight × decay
         assert result.qualified_score <= 75, "Bullish into resistance should get penalty"
 
     def test_bullish_with_multiple_support_levels(self, qualifier, trading_time):
@@ -136,7 +130,7 @@ class TestLevelContextBullish:
 
         result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
 
-        # Both VWAP (weight=3) and POC (weight=4) below = +7 total
+        # Both VWAP and POC below = compounding decay-weighted bonuses
         assert result.qualified_score > 70, "Multiple support levels should compound bonus"
         assert result.confluence_count == 2
 
@@ -153,14 +147,14 @@ class TestLevelContextBullish:
 
         result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
 
-        # POC below = +4, prior_rth_high above = -5 * 0.5 = -2.5
-        # Net = +4 - 2.5 = +1.5 rounds to +2
+        # POC below = aligned, prior_rth_high above = opposing
+        # Net depends on weights and decay
         assert result.confluence_count == 2
 
 
-class TestLevelContextBearish:
+class TestLevelAlignmentBearish:
     """
-    Test Level Context for BEARISH signals.
+    Test Level Alignment for BEARISH signals.
 
     For bearish signals:
     - Resistance ABOVE price = GOOD (price has ceiling to reject from)
@@ -177,7 +171,7 @@ class TestLevelContextBearish:
 
         result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
 
-        # prior_rth_high above for bearish = supportive = +weight
+        # prior_rth_high above for bearish = aligned = bonus × weight × decay
         assert result.qualified_score >= 75, "Bearish with resistance above should get bonus"
 
     def test_bearish_with_support_below_gets_penalty(self, qualifier, trading_time):
@@ -190,7 +184,7 @@ class TestLevelContextBearish:
 
         result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
 
-        # Support below for bearish = opposing = -weight * 0.5
+        # Support below for bearish = opposing = penalty × weight × decay
         assert result.qualified_score <= 75, "Bearish into support should get penalty"
 
     def test_bearish_near_200sma_below_price(self, qualifier, trading_time):
@@ -204,9 +198,8 @@ class TestLevelContextBearish:
 
         result = qualifier.process(alert, levels, 6921.50, alert_time=trading_time)
 
-        # 1m200SMA BELOW price for bearish = support = opposing = -weight * 0.5
-        # With weight=2, penalty = -2 * 0.5 = -1
-        # But this rounds to 0 or -1, should NOT be positive
+        # 1m200SMA BELOW price for bearish = support = opposing
+        # penalty × weight × decay should be negative
         assert result.qualified_score <= 75, "Bearish with support below should NOT get bonus"
 
 
@@ -368,29 +361,43 @@ class TestEdgeCases:
         # No levels = no level context adjustment (use prime_time to avoid time adjustments)
         assert result.qualified_score == 75, "No levels should mean no level adjustment"
 
-    def test_level_at_exact_threshold_distance(self, qualifier, trading_time):
+    def test_level_at_exact_max_distance_has_zero_decay(self, qualifier, trading_time):
         """
-        Scenario: Level exactly 5 points away (at threshold boundary).
-        Expected: Level should be included (threshold is inclusive).
+        Scenario: Level exactly 30 points away (at max_distance boundary).
+        Expected: Decay reaches 0.0, so no contribution despite passing the distance filter.
         """
         alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
-        levels = {"poc": {"price": 5995.0, "ticker": "SPX"}}  # Exactly 5 pts below
+        levels = {"poc": {"price": 5970.0, "ticker": "SPX"}}  # Exactly 30 pts below
 
         result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
 
-        assert result.confluence_count >= 1, "Level at threshold should be included"
+        # decay = max(0, 1 - 30/30) = 0.0 → contribution = 0 → not in breakdown
+        assert result.confluence_count == 0, "Level at exact max_distance has zero decay"
+        assert result.qualified_score == 75, "No adjustment from zero-decay level"
+
+    def test_level_just_inside_max_distance(self, qualifier, trading_time):
+        """
+        Scenario: Level 29.9 points away (just inside max_distance).
+        Expected: Small but nonzero contribution from the decay tail.
+        """
+        alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
+        levels = {"poc": {"price": 5970.1, "ticker": "SPX"}}  # 29.9 pts below
+
+        result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
+
+        assert result.confluence_count == 1, "Level just inside max_distance should contribute"
 
     def test_level_just_outside_threshold(self, qualifier, trading_time):
         """
-        Scenario: Level 5.1 points away (just outside threshold).
+        Scenario: Level 30.1 points away (just outside max_distance).
         Expected: Level should NOT be included.
         """
         alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
-        levels = {"poc": {"price": 5994.9, "ticker": "SPX"}}  # 5.1 pts below
+        levels = {"poc": {"price": 5969.9, "ticker": "SPX"}}  # 30.1 pts below
 
         result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
 
-        assert result.confluence_count == 0, "Level outside threshold should not be included"
+        assert result.confluence_count == 0, "Level outside max_distance should not be included"
 
     def test_very_high_confidence_signal(self, qualifier, prime_time):
         """
@@ -462,7 +469,7 @@ class TestCombinedScenarios:
             alert_time=prime_time,  # Use prime_time to avoid time adjustments
         )
 
-        # 70 + level_context_bonus + support_proximity + 20 (prime) = high confidence
+        # 70 + level_alignment_bonus + 20 (prime) = high confidence
         assert result.qualified_score > 85, (
             f"Ideal setup should produce high confidence, got {result.qualified_score}"
         )
@@ -533,9 +540,9 @@ class TestQualificationTrace:
     Test that qualification trace provides useful debugging info.
     """
 
-    def test_trace_includes_level_context(self, qualifier, trading_time):
+    def test_trace_includes_level_alignment(self, qualifier, trading_time):
         """
-        Verify trace includes Level Context step with details.
+        Verify trace includes Level Alignment step with details.
         """
         alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
         levels = {"poc": {"price": 5997.0, "ticker": "SPX"}}
@@ -546,9 +553,9 @@ class TestQualificationTrace:
         assert trace is not None, "Should have qualification trace"
 
         steps = trace.get("steps", [])
-        level_context_step = next((s for s in steps if s["check"] == "Level Context"), None)
-        assert level_context_step is not None, "Trace should include Level Context step"
-        assert "effect" in level_context_step, "Step should include effect"
+        alignment_step = next((s for s in steps if s["check"] == "Level Alignment"), None)
+        assert alignment_step is not None, "Trace should include Level Alignment step"
+        assert "effect" in alignment_step, "Step should include effect"
 
     def test_trace_includes_market_conditions(self, qualifier, trading_time):
         """

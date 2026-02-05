@@ -991,20 +991,24 @@ class BacktestParamsDict(TypedDict, total=False):
 # but the structure itself documents what fields are expected.
 
 
-class ProximityConfigDict(TypedDict, total=False):
-    """Level proximity scoring configuration."""
+class LevelAlignmentConfigDict(TypedDict, total=False):
+    """Unified level alignment scoring configuration.
 
-    max_distance: float  # Default: 300.0 - max distance for proximity scoring
-    near_support: int  # Default: 15 - bonus for bullish near support
-    into_resistance: int  # Default: -20 - penalty for bullish into resistance
-    near_resistance: int  # Default: 15 - bonus for bearish near resistance
-    into_support: int  # Default: -20 - penalty for bearish into support
+    Replaces the former separate LevelContextConfigDict and ProximityConfigDict.
+    """
+
+    max_distance: float  # Default: 30.0 - max distance for level scoring (with decay)
+    aligned_bonus: int  # Default: 15 - base bonus per aligned level
+    opposing_penalty: int  # Default: -20 - base penalty per opposing level
+    max_bonus: int  # Default: 25 - cap on positive adjustment
+    max_penalty: int  # Default: -25 - cap on negative adjustment
+    weights: dict[str, float]  # Per-level weight overrides
 
 
 class ZoneProximityConfigDict(TypedDict, total=False):
     """FVG zone proximity scoring configuration."""
 
-    max_distance: float  # Default: uses proximity.max_distance
+    max_distance: float  # Default: 300.0
     near_zone_support: int  # Default: 12 - bonus near demand zone
     into_zone_resistance: int  # Default: -15 - penalty into supply zone
     near_zone_resistance: int  # Default: 12 - bonus near supply zone
@@ -1053,16 +1057,6 @@ class FVGRevConfigDict(TypedDict, total=False):
     zone_depth_bonus: int  # Default: 10 - bonus for shallow zone penetration
 
 
-class LevelContextConfigDict(TypedDict, total=False):
-    """Level context scoring configuration."""
-
-    threshold: float  # Default: 5.0 - distance in points for level relevance
-    resistance_penalty: float  # Default: 0.5 - multiplier for resistance
-    max_bonus: int  # Default: 25 - cap on positive adjustment
-    max_penalty: int  # Default: -25 - cap on negative adjustment
-    weights: dict[str, float]  # Per-level weight overrides
-
-
 class HardRejectionsConfigDict(TypedDict, total=False):
     """Hard rejection configuration - instant disqualification rules."""
 
@@ -1096,19 +1090,15 @@ class QualificationConfigDict(TypedDict, total=False):
     # This field MUST be present - qualifier raises ValueError if missing
     min_qualified_trade_alert_score: int
 
-    # === Level Weights (optional, merged with defaults) ===
-    level_weights: dict[str, float]  # Per-level weight overrides
-
     # === Rules (optional, default empty) ===
     custom_rules: list[CustomRuleDict]
 
     # === Nested Configs (optional, default empty dict) ===
-    proximity: ProximityConfigDict
+    level_alignment: LevelAlignmentConfigDict
     zone_proximity: ZoneProximityConfigDict
     conditions: ConditionsConfigDict
     fvg: FVGConfigDict
     fvgrev: FVGRevConfigDict
-    level_context: LevelContextConfigDict
     hard_rejections: HardRejectionsConfigDict
 
 
@@ -1228,14 +1218,15 @@ class NearestLevelDict(TypedDict):
     side: str  # "above" or "below" - where price is relative to level
 
 
-class LevelContextBreakdownDict(TypedDict):
-    """Breakdown of level context scoring."""
+class LevelAlignmentBreakdownDict(TypedDict):
+    """Breakdown of level alignment scoring."""
 
     name: str
     price: float
     distance: float
     side: str  # "below" or "above"
     weight: float
+    decay: float  # Distance decay factor (0.0-1.0)
     role: str  # "support", "resistance", "neutral"
     contribution: float  # Weighted adjustment value
 
@@ -1394,12 +1385,12 @@ class DataCompletenessDict(TypedDict):
     missing: list[str]
 
 
-class LevelContextResultDict(TypedDict):
-    """Return type of _calculate_level_context()."""
+class LevelAlignmentResultDict(TypedDict):
+    """Return type of _calculate_level_alignment()."""
 
     score: int
     raw_score: float
-    breakdown: list["LevelContextBreakdownDict"]
+    breakdown: list["LevelAlignmentBreakdownDict"]
     nearby_count: int
 
 

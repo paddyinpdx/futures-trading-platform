@@ -27,25 +27,12 @@ def base_config():
     """Minimal config for testing."""
     return {
         "min_qualified_trade_alert_score": 65,
-        "level_context": {
-            "threshold": 5,
-            "resistance_penalty": 0.5,
+        "level_alignment": {
+            "max_distance": 30.0,
+            "aligned_bonus": 15,
+            "opposing_penalty": -20,
             "max_bonus": 25,
             "max_penalty": -25,
-            "weights": {
-                "vwap": 6,
-                "poc": 6,
-                "prior_rth_high": 10,
-                "prior_rth_low": 10,
-                "settlement": 8,
-            },
-        },
-        "proximity": {
-            "max_distance": 5,
-            "near_support": 15,
-            "near_resistance": 15,
-            "into_resistance": -20,
-            "into_support": -20,
         },
         "hard_rejections": {
             "bullish_at_resistance_distance": 2,
@@ -164,111 +151,147 @@ class TestMinConfidenceThreshold:
         assert "Min Score Threshold" in step_checks
 
 
-class TestLevelContext:
-    """Tests for _calculate_level_context method."""
+class TestLevelAlignment:
+    """Tests for _calculate_level_alignment method (unified level scoring with decay)."""
 
-    def test_bullish_with_support_below_gets_bonus(self, qualifier):
+    def test_bullish_with_support_below_gets_bonus(self, qualifier, base_config):
         """Bullish signal with support levels below should get positive score."""
         levels = {
             "prior_rth_low": {"price": 5995.0, "display_name": "Prior Low"},
         }
 
-        result = qualifier._calculate_level_context(6000.0, levels, "bullish")
+        result = qualifier._calculate_level_alignment(6000.0, levels, "bullish", base_config)
 
         assert result["score"] > 0
         assert result["nearby_count"] == 1
         assert result["breakdown"][0]["role"] == "support"
 
-    def test_bullish_with_resistance_above_gets_penalty(self, qualifier):
+    def test_bullish_with_resistance_above_gets_penalty(self, qualifier, base_config):
         """Bullish signal with resistance above should get negative score."""
         levels = {
             "prior_rth_high": {"price": 6002.0, "display_name": "Prior High"},
         }
 
-        result = qualifier._calculate_level_context(6000.0, levels, "bullish")
+        result = qualifier._calculate_level_alignment(6000.0, levels, "bullish", base_config)
 
         assert result["score"] < 0
         assert result["breakdown"][0]["role"] == "resistance"
 
-    def test_bearish_with_resistance_above_gets_bonus(self, qualifier):
+    def test_bearish_with_resistance_above_gets_bonus(self, qualifier, base_config):
         """Bearish signal with resistance above should get positive score."""
         levels = {
             "prior_rth_high": {"price": 6002.0, "display_name": "Prior High"},
         }
 
-        result = qualifier._calculate_level_context(6000.0, levels, "bearish")
+        result = qualifier._calculate_level_alignment(6000.0, levels, "bearish", base_config)
 
         assert result["score"] > 0
         assert result["breakdown"][0]["role"] == "resistance"
 
-    def test_bearish_with_support_below_gets_penalty(self, qualifier):
+    def test_bearish_with_support_below_gets_penalty(self, qualifier, base_config):
         """Bearish signal with support below should get negative score."""
         levels = {
             "prior_rth_low": {"price": 5997.0, "display_name": "Prior Low"},
         }
 
-        result = qualifier._calculate_level_context(6000.0, levels, "bearish")
+        result = qualifier._calculate_level_alignment(6000.0, levels, "bearish", base_config)
 
         assert result["score"] < 0
         assert result["breakdown"][0]["role"] == "support"
 
-    def test_levels_outside_threshold_ignored(self, qualifier):
-        """Levels beyond threshold distance should be ignored."""
+    def test_levels_outside_max_distance_ignored(self, qualifier, base_config):
+        """Levels beyond max_distance should be ignored."""
         levels = {
             "prior_rth_high": {"price": 6100.0, "display_name": "Prior High"},  # 100 pts away
         }
 
-        result = qualifier._calculate_level_context(6000.0, levels, "bullish")
+        result = qualifier._calculate_level_alignment(6000.0, levels, "bullish", base_config)
 
         assert result["score"] == 0
         assert result["nearby_count"] == 0
 
-    def test_score_capped_at_max_bonus(self, qualifier):
-        """Score should not exceed max_bonus."""
-        # Many supportive levels for bullish
-        levels = {
-            f"level_{i}": {"price": 5999.0 - i, "display_name": f"Level {i}"} for i in range(10)
-        }
-        # Need to add these to the config weights
-        qualifier.level_weights = {f"level_{i}": 10 for i in range(10)}
+    def test_distance_decay_closer_is_stronger(self, qualifier, base_config):
+        """Closer levels should have bigger contributions than farther ones."""
+        levels_close = {"vwap": {"price": 5999.0, "display_name": "VWAP"}}  # 1 pt away
+        levels_far = {"vwap": {"price": 5980.0, "display_name": "VWAP"}}  # 20 pts away
 
-        result = qualifier._calculate_level_context(6000.0, levels, "bullish")
+        result_close = qualifier._calculate_level_alignment(
+            6000.0, levels_close, "bullish", base_config
+        )
+        result_far = qualifier._calculate_level_alignment(
+            6000.0, levels_far, "bullish", base_config
+        )
+
+        assert result_close["score"] > result_far["score"]
+
+    def test_decay_included_in_breakdown(self, qualifier, base_config):
+        """Breakdown should include decay factor."""
+        levels = {"vwap": {"price": 5985.0, "display_name": "VWAP"}}  # 15 pts = half of 30
+
+        result = qualifier._calculate_level_alignment(6000.0, levels, "bullish", base_config)
+
+        assert result["nearby_count"] == 1
+        assert result["breakdown"][0]["decay"] == 0.5  # 1 - 15/30
+
+    def test_score_capped_at_max_bonus(self, qualifier, base_config):
+        """Score should not exceed max_bonus."""
+        # Many supportive levels for bullish, all close
+        levels = {
+            f"level_{i}": {"price": 5999.0 - i * 0.1, "display_name": f"Level {i}"}
+            for i in range(10)
+        }
+        qualifier.level_weights = {f"level_{i}": 2.0 for i in range(10)}
+
+        result = qualifier._calculate_level_alignment(6000.0, levels, "bullish", base_config)
 
         assert result["score"] <= 25  # max_bonus from config
 
-    def test_score_capped_at_max_penalty(self, qualifier):
+    def test_score_capped_at_max_penalty(self, qualifier, base_config):
         """Score should not go below max_penalty."""
-        # Many opposing levels for bullish (resistance above)
+        # Many opposing levels for bullish (resistance above), all close
         levels = {
-            f"level_{i}": {"price": 6001.0 + i, "display_name": f"Level {i}"} for i in range(10)
+            f"level_{i}": {"price": 6001.0 + i * 0.1, "display_name": f"Level {i}"}
+            for i in range(10)
         }
-        qualifier.level_weights = {f"level_{i}": 10 for i in range(10)}
+        qualifier.level_weights = {f"level_{i}": 2.0 for i in range(10)}
 
-        result = qualifier._calculate_level_context(6000.0, levels, "bullish")
+        result = qualifier._calculate_level_alignment(6000.0, levels, "bullish", base_config)
 
         assert result["score"] >= -25  # max_penalty from config
 
-    def test_handles_legacy_price_format(self, qualifier):
+    def test_handles_legacy_price_format(self, qualifier, base_config):
         """Should handle old format where level is just a price, not a dict."""
         levels = {
             "vwap": 5998.0,  # Direct price instead of dict
         }
 
-        result = qualifier._calculate_level_context(6000.0, levels, "bullish")
+        result = qualifier._calculate_level_alignment(6000.0, levels, "bullish", base_config)
 
         assert result["nearby_count"] == 1
 
-    def test_breakdown_sorted_by_impact(self, qualifier):
-        """Breakdown should be sorted by absolute contribution."""
+    def test_level_at_exact_price_has_no_contribution(self, qualifier, base_config):
+        """Level at exactly the current price has zero contribution (neither above nor below)."""
         levels = {
-            "prior_rth_high": {"price": 6002.0, "display_name": "High"},  # High weight
-            "vwap": {"price": 6001.0, "display_name": "VWAP"},  # Lower weight
+            "vwap": {"price": 6000.0, "display_name": "VWAP"},  # Exact match
         }
 
-        result = qualifier._calculate_level_context(6000.0, levels, "bullish")
+        result = qualifier._calculate_level_alignment(6000.0, levels, "bullish", base_config)
 
-        # prior_rth_high has weight 10, vwap has weight 6
-        # Both are above price (resistance for bullish)
+        # Level is neither above nor below, so contribution is 0 and not in breakdown
+        assert result["score"] == 0
+        assert result["nearby_count"] == 0
+
+    def test_breakdown_sorted_by_impact(self, qualifier, base_config):
+        """Breakdown should be sorted by absolute contribution."""
+        levels = {
+            "prior_rth_high": {"price": 6002.0, "display_name": "High"},  # Weight 1.4
+            "vwap": {"price": 6001.0, "display_name": "VWAP"},  # Weight 1.2
+        }
+
+        result = qualifier._calculate_level_alignment(6000.0, levels, "bullish", base_config)
+
+        # prior_rth_high has higher weight than vwap
+        # Both above price (resistance for bullish)
         assert len(result["breakdown"]) == 2
         assert abs(result["breakdown"][0]["contribution"]) >= abs(
             result["breakdown"][1]["contribution"]
@@ -540,18 +563,12 @@ class TestMarketConditions:
         """Freight train penalty should be configurable."""
         config = {
             "min_qualified_trade_alert_score": 65,
-            "level_context": {
-                "threshold": 5,
-                "resistance_penalty": 0.5,
+            "level_alignment": {
+                "max_distance": 30.0,
+                "aligned_bonus": 15,
+                "opposing_penalty": -20,
                 "max_bonus": 25,
                 "max_penalty": -25,
-            },
-            "proximity": {
-                "max_distance": 300.0,
-                "near_support": 15,
-                "near_resistance": 15,
-                "into_resistance": -20,
-                "into_support": -20,
             },
             "conditions": {
                 "freight_train_penalty": -15,  # Custom penalty
@@ -668,14 +685,14 @@ class TestFullProcessPipeline:
 
     def test_basic_bearish_qualification(self, qualifier, sample_levels):
         """Basic bearish trade should be qualified."""
-        alert = {"direction": "bearish", "raw_score": 70}
+        alert = {"direction": "bearish", "raw_score": 80}
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
         result = qualifier.process(alert, sample_levels, 6000.0, alert_time=alert_time)
 
         assert result.action == "trade"
-        assert result.raw_score == 70
+        assert result.raw_score == 80
 
     def test_qualification_trace_built(self, qualifier, sample_levels):
         """Qualification trace should be built for visualization."""
@@ -756,10 +773,12 @@ class TestFullProcessPipeline:
             alert_time=alert_time,
         )
 
-        # With price at 6000, levels at 5950 (support) and 5990 (resistance) are evaluated
-        # No level_price tag is generated - we use current_price directly
+        # With price at 6000, nearby levels (settlement=5990, poc=6010) contribute via decay
+        # settlement (support, aligned for bullish): +15 × 1.5 × 0.667 = +15.0
+        # poc (resistance, opposing for bullish): -20 × 1.3 × 0.667 = -17.3
+        # net = -2.3 → -2 after rounding
         assert result.action == "trade"
-        assert result.qualified_score == 70  # No adjustments (levels too far away)
+        assert result.qualified_score == 68
 
     def test_override_config_applies(self, qualifier, sample_levels):
         """Override config should be applied for backtesting."""
@@ -844,17 +863,18 @@ class TestEdgeCases:
             "poc": {"price": 6005.0, "display_name": "POC"},
         }
 
-        result = qualifier._calculate_level_context(6000.0, levels, "bullish")
+        result = qualifier._calculate_level_alignment(6000.0, levels, "bullish", qualifier.config)
 
         # Only POC should be counted
         assert result["nearby_count"] == 1
 
     def test_zero_weight_level_ignored(self, qualifier):
-        """Levels with weight 0 should be ignored in context calc."""
+        """Levels with weight 0 should be ignored in alignment calc."""
         config = {
-            "level_context": {
-                "threshold": 5,
-                "resistance_penalty": 0.5,
+            "level_alignment": {
+                "max_distance": 30.0,
+                "aligned_bonus": 15,
+                "opposing_penalty": -20,
                 "max_bonus": 25,
                 "max_penalty": -25,
                 "weights": {"vwap": 0},  # Explicitly ignored
@@ -863,7 +883,7 @@ class TestEdgeCases:
         qualifier_with_zero = TradeAlertQualifier(config, pytz.timezone("America/Los_Angeles"))
         levels = {"vwap": {"price": 5999.0, "display_name": "VWAP"}}
 
-        result = qualifier_with_zero._calculate_level_context(6000.0, levels, "bullish")
+        result = qualifier_with_zero._calculate_level_alignment(6000.0, levels, "bullish", config)
 
         assert result["nearby_count"] == 0
 

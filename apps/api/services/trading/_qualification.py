@@ -20,8 +20,8 @@ from domain.types import (
     CustomRuleResultDict,
     DataCompletenessDict,
     FVGZoneDict,
-    LevelContextBreakdownDict,
-    LevelContextResultDict,
+    LevelAlignmentBreakdownDict,
+    LevelAlignmentResultDict,
     LevelEntryDict,
     LevelLookupDict,
     MarketConditionsDict,
@@ -60,7 +60,7 @@ class TradeAlertQualificationResult:
     nearest_support: Optional[NearestLevelDict] = None
     nearest_resistance: Optional[NearestLevelDict] = None
     confluence_count: int = 0
-    level_context_breakdown: list[LevelContextBreakdownDict] = field(default_factory=list)
+    level_alignment_breakdown: list[LevelAlignmentBreakdownDict] = field(default_factory=list)
 
     # Qualification trace for visualization (table format)
     qualification_trace: Optional[QualificationTraceDict] = None
@@ -75,7 +75,7 @@ class TradeAlertQualificationResult:
             "nearest_support": self.nearest_support,
             "nearest_resistance": self.nearest_resistance,
             "confluence_count": self.confluence_count,
-            "level_context_breakdown": self.level_context_breakdown,
+            "level_alignment_breakdown": self.level_alignment_breakdown,
             "qualification_trace": self.qualification_trace,
         }
 
@@ -104,10 +104,10 @@ class TradeAlertQualifier:
     Configurable trade alert qualification pipeline.
 
     Processes trade alerts through multiple stages:
-    1. Level context (support/resistance scoring)
-    2. Support/resistance proximity
+    1. Level alignment (distance-weighted support/resistance scoring)
+    2. Zone proximity (FVG zones)
     3. Market conditions (volatility, momentum, opinion)
-    4. FVG zone check
+    4. FVG zone check (in-zone bonus)
     5. Custom rules from config
     6. Final gating
     """
@@ -189,7 +189,8 @@ class TradeAlertQualifier:
         """
         self.config = config
         self.tz = tz
-        self.level_weights = {**self.DEFAULT_LEVEL_WEIGHTS, **config.get("level_weights", {})}
+
+        self.level_weights: dict[str, float] = dict(self.DEFAULT_LEVEL_WEIGHTS)
 
         log_info("TradeAlertQualifier initialized: all alerts will be qualified")
 
@@ -264,59 +265,17 @@ class TradeAlertQualifier:
                 against=f"{level_ticker or 'Unknown'}:{','.join(available)}",
             )
 
-        # === Stage 1: Calculate level context (replaces bias + confluence) ===
-        level_context = self._calculate_level_context(level_price, levels, direction, level_ticker)
-        level_context_score = level_context["score"]
-        level_context_breakdown = level_context["breakdown"]
+        # === Stage 1: Level Alignment (unified level scoring with distance decay) ===
+        alignment_result = self._calculate_level_alignment(
+            level_price, levels, direction, config, level_ticker
+        )
+        alignment_score = alignment_result["score"]
+        alignment_breakdown = alignment_result["breakdown"]
+        confluence_count = alignment_result["nearby_count"]
 
-        # Store for result
-        confluence_count = level_context["nearby_count"]
-
-        # Get level info for traceability (use the most impactful level for "against")
-        context_against = None
-        context_reported_at = None
-        if level_context_breakdown:
-            # Use the first (most impactful) level from breakdown
-            top_level = level_context_breakdown[0]
-            top_level_name = top_level.get("name")  # breakdown uses "name" not "level"
-            if top_level_name:
-                level_data = levels.get(top_level_name)
-                if isinstance(level_data, dict):
-                    lvl_ticker = level_data.get("ticker", level_ticker or "Unknown")
-                    context_against = f"{lvl_ticker}:{top_level_name}"
-                    context_reported_at = level_data.get("created_at")
-
-        if level_context_score != 0:
-            score += level_context_score
-            tags.append(f"level_context:{level_context_score:+d}:{confluence_count}_levels")
-
-            # Build effect description for trace
-            if level_context_score > 0:
-                effect = f"+{level_context_score} ({confluence_count} supportive levels)"
-            else:
-                effect = f"{level_context_score} ({confluence_count} opposing levels)"
-
-            trace.add_step(
-                "Level Context",
-                effect,
-                level_context_score,
-                against=context_against,
-                reported_at=context_reported_at,
-            )
-        else:
-            trace.add_step(
-                "Level Context",
-                f"No effect ({confluence_count} levels nearby)",
-                against=context_against,
-                reported_at=context_reported_at,
-            )
-
-        # === Stage 2: Support/Resistance proximity ===
+        # Find nearest support/resistance for result metadata and hard rejections
         nearest_support = self._find_nearest_level(level_price, levels, "support", direction)
         nearest_resistance = self._find_nearest_level(level_price, levels, "resistance", direction)
-
-        proximity_config = config.get("proximity", {})
-        max_distance = proximity_config.get("max_distance", 300.0)
 
         # Helper to get level info for traceability
         def get_level_info(name: str) -> tuple[str, str, Optional[datetime]]:
@@ -329,126 +288,44 @@ class TradeAlertQualifier:
                 return display_name, ticker, created_at
             return name, level_ticker or "Unknown", None
 
-        def get_level_display(name: str) -> str:
-            display_name, _, _ = get_level_info(name)
-            return display_name
+        # Get traceability info from the most impactful level
+        alignment_against = None
+        alignment_reported_at = None
+        if alignment_breakdown:
+            top_level = alignment_breakdown[0]
+            top_level_name = top_level["name"]
+            if top_level_name:
+                level_data = levels.get(top_level_name)
+                if isinstance(level_data, dict):
+                    lvl_ticker = level_data.get("ticker", level_ticker or "Unknown")
+                    alignment_against = f"{lvl_ticker}:{top_level_name}"
+                    alignment_reported_at = level_data.get("created_at")
 
-        # Track whether proximity adjustments were applied
-        support_proximity_applied = False
-        resistance_proximity_applied = False
+        if alignment_score != 0:
+            score += alignment_score
+            tags.append(f"level_alignment:{alignment_score:+d}:{confluence_count}_levels")
 
-        if direction == "bullish":
-            # Bullish near support = good
-            if nearest_support and nearest_support["distance"] < max_distance:
-                if nearest_support["side"] == "above":
-                    weight = self.level_weights.get(nearest_support["name"], 1.0)
-                    adj = int(proximity_config.get("near_support", 15) * weight)
-                    score += adj
-                    tags.append(
-                        f"near_support:{nearest_support['name']}:{nearest_support['distance']:.1f}:+{adj}"
-                    )
-
-                    display_name, lvl_ticker, lvl_created = get_level_info(nearest_support["name"])
-                    trace.add_step(
-                        f"Near Support: {display_name}",
-                        f"+{adj} ({nearest_support['distance']:.1f} pts away)",
-                        adj,
-                        against=f"{lvl_ticker}:{nearest_support['name']}",
-                        reported_at=lvl_created,
-                    )
-                    support_proximity_applied = True
-
-            # Bullish into resistance = bad
-            if nearest_resistance and nearest_resistance["distance"] < max_distance:
-                if nearest_resistance["side"] == "below":
-                    weight = self.level_weights.get(nearest_resistance["name"], 1.0)
-                    adj = int(proximity_config.get("into_resistance", -20) * weight)
-                    score += adj
-                    tags.append(
-                        f"into_resistance:{nearest_resistance['name']}:{nearest_resistance['distance']:.1f}:{adj}"
-                    )
-
-                    display_name, lvl_ticker, lvl_created = get_level_info(
-                        nearest_resistance["name"]
-                    )
-                    trace.add_step(
-                        f"Into Resistance: {display_name}",
-                        f"{adj} ({nearest_resistance['distance']:.1f} pts away)",
-                        adj,
-                        against=f"{lvl_ticker}:{nearest_resistance['name']}",
-                        reported_at=lvl_created,
-                    )
-                    resistance_proximity_applied = True
-
-        elif direction == "bearish":
-            # Bearish near resistance = good
-            if nearest_resistance and nearest_resistance["distance"] < max_distance:
-                if nearest_resistance["side"] == "below":
-                    weight = self.level_weights.get(nearest_resistance["name"], 1.0)
-                    adj = int(proximity_config.get("near_resistance", 15) * weight)
-                    score += adj
-                    tags.append(
-                        f"near_resistance:{nearest_resistance['name']}:{nearest_resistance['distance']:.1f}:+{adj}"
-                    )
-
-                    display_name, lvl_ticker, lvl_created = get_level_info(
-                        nearest_resistance["name"]
-                    )
-                    trace.add_step(
-                        f"Near Resistance: {display_name}",
-                        f"+{adj} ({nearest_resistance['distance']:.1f} pts away)",
-                        adj,
-                        against=f"{lvl_ticker}:{nearest_resistance['name']}",
-                        reported_at=lvl_created,
-                    )
-                    resistance_proximity_applied = True
-
-            # Bearish into support = bad
-            if nearest_support and nearest_support["distance"] < max_distance:
-                if nearest_support["side"] == "above":
-                    weight = self.level_weights.get(nearest_support["name"], 1.0)
-                    adj = int(proximity_config.get("into_support", -20) * weight)
-                    score += adj
-                    tags.append(
-                        f"into_support:{nearest_support['name']}:{nearest_support['distance']:.1f}:{adj}"
-                    )
-
-                    display_name, lvl_ticker, lvl_created = get_level_info(nearest_support["name"])
-                    trace.add_step(
-                        f"Into Support: {display_name}",
-                        f"{adj} ({nearest_support['distance']:.1f} pts away)",
-                        adj,
-                        against=f"{lvl_ticker}:{nearest_support['name']}",
-                        reported_at=lvl_created,
-                    )
-                    support_proximity_applied = True
-
-        # Add trace steps for proximity checks that didn't apply
-        if not support_proximity_applied:
-            if nearest_support:
-                display_name, lvl_ticker, _ = get_level_info(nearest_support["name"])
-                trace.add_step(
-                    "Support Proximity",
-                    f"No effect ({display_name} {nearest_support['distance']:.1f} pts away)",
-                )
+            if alignment_score > 0:
+                effect = f"+{alignment_score} ({confluence_count} levels, decay-weighted)"
             else:
-                trace.add_step(
-                    "Support Proximity",
-                    "N/A (no support levels)",
-                )
+                effect = f"{alignment_score} ({confluence_count} levels, decay-weighted)"
 
-        if not resistance_proximity_applied:
-            if nearest_resistance:
-                display_name, lvl_ticker, _ = get_level_info(nearest_resistance["name"])
-                trace.add_step(
-                    "Resistance Proximity",
-                    f"No effect ({display_name} {nearest_resistance['distance']:.1f} pts away)",
-                )
-            else:
-                trace.add_step(
-                    "Resistance Proximity",
-                    "N/A (no resistance levels)",
-                )
+            trace.add_step(
+                "Level Alignment",
+                effect,
+                alignment_score,
+                against=alignment_against,
+                reported_at=alignment_reported_at,
+            )
+        else:
+            trace.add_step(
+                "Level Alignment",
+                f"No effect ({confluence_count} levels nearby)"
+                if confluence_count > 0
+                else "No levels within range",
+                against=alignment_against,
+                reported_at=alignment_reported_at,
+            )
 
         # === Stage 2b: Zone proximity (FVG zones as support/resistance) ===
         # Zones provide additional support/resistance beyond levels
@@ -457,7 +334,7 @@ class TradeAlertQualifier:
         # - Adjustments weighted by zone depth
         if fvg_zones:
             zone_proximity_config = config.get("zone_proximity", {})
-            zone_max_distance = zone_proximity_config.get("max_distance", max_distance)
+            zone_max_distance = zone_proximity_config.get("max_distance", 300.0)
 
             nearest_zone_support = self._find_nearest_zone_support(level_price, fvg_zones)
             nearest_zone_resistance = self._find_nearest_zone_resistance(level_price, fvg_zones)
@@ -885,7 +762,7 @@ class TradeAlertQualifier:
                 nearest_support=nearest_support,
                 nearest_resistance=nearest_resistance,
                 confluence_count=confluence_count,
-                level_context_breakdown=level_context_breakdown,
+                level_alignment_breakdown=alignment_breakdown,
                 qualification_trace=trace.build("disqualified"),
             )
 
@@ -913,7 +790,7 @@ class TradeAlertQualifier:
                 nearest_support=nearest_support,
                 nearest_resistance=nearest_resistance,
                 confluence_count=confluence_count,
-                level_context_breakdown=level_context_breakdown,
+                level_alignment_breakdown=alignment_breakdown,
                 qualification_trace=trace.build("disqualified"),
             )
 
@@ -936,7 +813,7 @@ class TradeAlertQualifier:
                 nearest_support,
                 nearest_resistance,
                 confluence_count,
-                level_context_breakdown,
+                alignment_breakdown,
             )
             if gate_result is not None:
                 return gate_result
@@ -949,7 +826,7 @@ class TradeAlertQualifier:
             nearest_support=nearest_support,
             nearest_resistance=nearest_resistance,
             confluence_count=confluence_count,
-            level_context_breakdown=level_context_breakdown,
+            level_alignment_breakdown=alignment_breakdown,
             qualification_trace=trace.build("qualified"),
         )
 
@@ -996,33 +873,43 @@ class TradeAlertQualifier:
 
         return {"missing": missing}
 
-    def _calculate_level_context(
-        self, price: float, levels: LevelsDict, direction: str, ticker: Optional[str] = None
-    ) -> LevelContextResultDict:
+    def _calculate_level_alignment(
+        self,
+        price: float,
+        levels: LevelsDict,
+        direction: str,
+        config: QualificationConfigDict,
+        ticker: Optional[str] = None,
+    ) -> LevelAlignmentResultDict:
         """
-        Calculate level context score with direction-aware weighted scoring.
+        Calculate unified level alignment score with distance-weighted decay.
 
-        This replaces both directional bias and confluence with a unified approach:
-        - Finds all weighted levels within threshold distance
-        - Scores each level based on direction alignment
-        - Support below for bullish = bonus, resistance above for bullish = penalty
-        - Resistance above for bearish = bonus, support below for bearish = penalty
+        For each level within max_distance:
+            contribution = base_adjustment × weight × decay(distance)
+
+        Where:
+            base_adjustment = aligned_bonus (supportive) or opposing_penalty (opposing)
+            weight = per-level importance from level_weights
+            decay = max(0, 1 - distance / max_distance) — closer = bigger impact
 
         Returns:
             Dict with:
                 - score: final capped adjustment
                 - raw_score: uncapped total
-                - breakdown: list of {name, price, distance, side, weight, contribution}
+                - breakdown: list of per-level details
                 - nearby_count: total levels found nearby
         """
-        level_context_config = self.config.get("level_context", {})
-        threshold = float(level_context_config.get("threshold", 5.0))
-        resistance_penalty = float(level_context_config.get("resistance_penalty", 0.5))
-        max_bonus = int(level_context_config.get("max_bonus", 25))
-        max_penalty = int(level_context_config.get("max_penalty", -25))
-        weights: dict[str, float] = level_context_config.get("weights", {})
+        alignment_config = config.get("level_alignment", {})
+        max_distance = float(alignment_config.get("max_distance", 30.0))
+        aligned_bonus = int(alignment_config.get("aligned_bonus", 15))
+        opposing_penalty = int(alignment_config.get("opposing_penalty", -20))
+        max_bonus = int(alignment_config.get("max_bonus", 25))
+        max_penalty = int(alignment_config.get("max_penalty", -25))
 
-        breakdown: list[LevelContextBreakdownDict] = []
+        # Merge level weights: defaults + any per-call overrides from config
+        level_weights = {**self.level_weights, **alignment_config.get("weights", {})}
+
+        breakdown: list[LevelAlignmentBreakdownDict] = []
         raw_score: float = 0.0
 
         for level_name, level_data in levels.items():
@@ -1036,52 +923,54 @@ class TradeAlertQualifier:
                 continue
 
             distance = abs(price - level_price)
-            if distance > threshold:
+            if distance > max_distance:
                 continue
 
-            # Get weight for this level (default 1 if not configured)
-            weight = weights.get(level_name, 1)
+            # Get weight for this level from the merged level_weights
+            weight = level_weights.get(level_name, 1.0)
             if weight == 0:
                 continue
+
+            # Distance decay: closer = bigger impact (1.0 at distance=0, 0.0 at max_distance)
+            decay = max(0.0, 1.0 - distance / max_distance) if max_distance > 0 else 1.0
 
             # Determine if level is above or below price
             is_below = level_price < price
             is_above = level_price > price
 
-            # Classify the level role based on direction
-            # For bullish: support below = good (+), resistance above = bad (-)
-            # For bearish: resistance above = good (+), support below = bad (-)
+            # Classify role and compute contribution based on direction
             contribution: float = 0.0
             role = "neutral"
 
             if direction == "bullish":
                 if is_below:
-                    # Level below price acts as support for bullish = good
-                    contribution = weight
+                    # Support below for bullish = aligned (good)
+                    contribution = aligned_bonus * weight * decay
                     role = "support"
                 elif is_above:
-                    # Level above price acts as resistance for bullish = bad
-                    contribution = -weight * resistance_penalty
+                    # Resistance above for bullish = opposing (bad)
+                    contribution = opposing_penalty * weight * decay
                     role = "resistance"
             elif direction == "bearish":
                 if is_above:
-                    # Level above price acts as resistance for bearish = good
-                    contribution = weight
+                    # Resistance above for bearish = aligned (good)
+                    contribution = aligned_bonus * weight * decay
                     role = "resistance"
                 elif is_below:
-                    # Level below price acts as support for bearish = bad
-                    contribution = -weight * resistance_penalty
+                    # Support below for bearish = opposing (bad)
+                    contribution = opposing_penalty * weight * decay
                     role = "support"
 
             if contribution != 0:
                 raw_score += contribution
                 breakdown.append(
-                    LevelContextBreakdownDict(
+                    LevelAlignmentBreakdownDict(
                         name=level_name,
                         price=level_price,
                         distance=round(distance, 2),
                         side="below" if is_below else "above",
                         weight=weight,
+                        decay=round(decay, 3),
                         role=role,
                         contribution=round(contribution, 1),
                     )
@@ -1159,16 +1048,6 @@ class TradeAlertQualifier:
                 }
 
         return nearest
-
-    def _count_nearby_levels(
-        self, price: float, levels: Mapping[str, float], threshold: float
-    ) -> int:
-        """Count how many levels are within threshold distance."""
-        count = 0
-        for _name, level_price in levels.items():
-            if level_price and abs(price - level_price) <= threshold:
-                count += 1
-        return count
 
     def _find_nearest_zone_support(
         self, price: float, fvg_zones: list[FVGZoneDict]
@@ -1386,7 +1265,7 @@ class TradeAlertQualifier:
         nearest_support: Optional[NearestLevelDict],
         nearest_resistance: Optional[NearestLevelDict],
         confluence_count: int,
-        level_context_breakdown: list[LevelContextBreakdownDict],
+        level_alignment_breakdown: list[LevelAlignmentBreakdownDict],
     ) -> Optional[TradeAlertQualificationResult]:
         """
         Apply trade gating checks (Stages 8-13).
@@ -1414,7 +1293,7 @@ class TradeAlertQualifier:
                 nearest_support=nearest_support,
                 nearest_resistance=nearest_resistance,
                 confluence_count=confluence_count,
-                level_context_breakdown=level_context_breakdown,
+                level_alignment_breakdown=level_alignment_breakdown,
                 qualification_trace=trace.build(trace_outcome),
             )
 

@@ -55,7 +55,7 @@ STALE_THRESHOLD_DYNAMIC_LEVELS = 5  # EMAs should update frequently
 MARKET_CLOSE_PT = time(13, 0)  # 1:00 PM PT
 
 # Default zone proximity threshold for data availability checks.
-# Matches ProximitySettings.max_distance default (300.0).
+# Matches ZoneProximitySettings.max_distance default (300.0).
 ZONE_PROXIMITY_THRESHOLD = 300
 
 # =============================================================================

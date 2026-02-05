@@ -20,12 +20,12 @@ from services.trading._qualification import TradeAlertQualifier
 def qualifier():
     """Create a TradeAlertQualifier instance for testing."""
     config: dict[str, Any] = {
-        "proximity": {
+        "level_alignment": {
             "max_distance": 10.0,
-            "near_support": 15,
-            "near_resistance": 15,
-            "into_support": -20,
-            "into_resistance": -20,
+            "aligned_bonus": 15,
+            "opposing_penalty": -20,
+            "max_bonus": 25,
+            "max_penalty": -25,
         },
     }
     tz = pytz.timezone("America/Los_Angeles")

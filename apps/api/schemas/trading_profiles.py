@@ -125,53 +125,38 @@ class AlertTypesSettings(BaseModel):
         return self
 
 
-class LevelWeights(BaseModel):
-    """Weights for different level types in qualification scoring."""
+class LevelAlignmentSettings(BaseModel):
+    """Unified level alignment scoring configuration.
 
-    # Tier 1 - Most important
-    prior_rth_high: int = 10
-    prior_rth_low: int = 10
-    # Tier 2 - Very important
-    settlement: int = 8
-    top_sp1: int = 8
-    top_sp2: int = 8
-    top_sp3: int = 8
-    bottom_sp1: int = 8
-    bottom_sp2: int = 8
-    bottom_sp3: int = 8
-    # Tier 3 - Important
-    poc: int = 6
-    vwap: int = 6
-    vpoc1: int = 6
-    vpoc2: int = 6
-    vpoc3: int = 6
-    vpoc4: int = 6
-    on_halfback: int = 6
-    prior_halfback: int = 6
-    dvw_2d: int = 6
-    # Tier 4 - Moderate
-    vah: int = 4
-    val: int = 4
-    D8EMA: int = 4
-    D21EMA: int = 4
-    D50EMA: int = 4
-    D200EMA: int = 4
-    rvw_y: int = 4
-    rvw_d: int = 4
-    rvw_w: int = 4
+    Replaces the former separate Level Context (Stage 1) and Proximity (Stage 2)
+    stages with a single scoring pass that evaluates all levels within max_distance
+    using distance-weighted decay.
 
-    class Config:
-        extra = "allow"  # Allow additional level types
+    Formula per level:
+        contribution = base_adjustment × weight × decay(distance)
 
+    Where:
+        base_adjustment = aligned_bonus (supportive) or opposing_penalty (opposing)
+        weight = per-level importance from DEFAULT_LEVEL_WEIGHTS + overrides
+        decay = max(0, 1 - distance / max_distance) — linear decay
+    """
 
-class LevelContextSettings(BaseModel):
-    """Level context scoring configuration."""
-
-    threshold: float = 5.0
-    resistance_penalty: float = 0.5
-    max_bonus: int = 25
-    max_penalty: int = -25
-    weights: LevelWeights = Field(default_factory=LevelWeights)
+    max_distance: float = Field(
+        30.0, description="Max distance (pts) for level scoring. Levels beyond this are ignored."
+    )
+    aligned_bonus: int = Field(
+        15, description="Base bonus per aligned level (support for bullish, resistance for bearish)"
+    )
+    opposing_penalty: int = Field(
+        -20,
+        description="Base penalty per opposing level (resistance for bullish, support for bearish)",
+    )
+    max_bonus: int = Field(25, description="Cap on total positive adjustment")
+    max_penalty: int = Field(-25, description="Cap on total negative adjustment")
+    weights: dict[str, float] = Field(
+        default_factory=dict,
+        description="Per-level weight overrides. Merged with DEFAULT_LEVEL_WEIGHTS (floats 0.5-1.5).",
+    )
 
 
 class FVGSettings(BaseModel):
@@ -187,22 +172,12 @@ class HardRejectionsSettings(BaseModel):
     bearish_at_support_distance: float = 2.0
 
 
-class ProximitySettings(BaseModel):
-    """Level proximity scoring adjustments."""
-
-    max_distance: float = Field(300.0, description="Max distance (pts) for proximity scoring")
-    near_support: int = Field(15, description="Bonus for bullish near support")
-    into_resistance: int = Field(-20, description="Penalty for bullish into resistance")
-    near_resistance: int = Field(15, description="Bonus for bearish near resistance")
-    into_support: int = Field(-20, description="Penalty for bearish into support")
-
-
 class ZoneProximitySettings(BaseModel):
     """FVG zone proximity scoring adjustments."""
 
     max_distance: float = Field(
         300.0,
-        description="Max distance (pts) for zone proximity - defaults to proximity.max_distance",
+        description="Max distance (pts) for zone proximity scoring",
     )
     near_zone_support: int = Field(12, description="Bonus for bullish near zone support")
     into_zone_resistance: int = Field(-15, description="Penalty for bullish into zone resistance")
@@ -293,7 +268,9 @@ class QualificationSettings(BaseModel):
     alert_types: AlertTypesSettings = Field(default_factory=AlertTypesSettings)
 
     # Nested configuration sections
-    level_context: LevelContextSettings = Field(default_factory=LevelContextSettings)
+    level_alignment: LevelAlignmentSettings = Field(
+        default_factory=LevelAlignmentSettings  # type: ignore[arg-type]  # Pydantic default_factory
+    )
     fvg: FVGSettings = Field(default_factory=FVGSettings)
     fvgrev: FVGRevSettings = Field(
         default_factory=FVGRevSettings  # type: ignore[arg-type]  # Pydantic default_factory
@@ -302,17 +279,8 @@ class QualificationSettings(BaseModel):
     conditions: ConditionsSettings = Field(
         default_factory=ConditionsSettings  # type: ignore[arg-type]  # Pydantic default_factory
     )
-    proximity: ProximitySettings = Field(
-        default_factory=ProximitySettings  # type: ignore[arg-type]  # Pydantic default_factory
-    )
     zone_proximity: ZoneProximitySettings = Field(
         default_factory=ZoneProximitySettings  # type: ignore[arg-type]  # Pydantic default_factory
-    )
-
-    # Level weights for proximity scoring (empty = use qualifier defaults)
-    level_weights: dict[str, float] = Field(
-        default_factory=dict,
-        description="Custom weights for specific levels (e.g., {'vwap': 1.5})",
     )
 
     # Advanced rules (rarely used, default to empty)

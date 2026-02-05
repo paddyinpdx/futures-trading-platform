@@ -26,42 +26,12 @@ VALUES (
           "mac": true,
           "orb": false
         },
-        "level_context": {
-          "threshold": 5,
-          "resistance_penalty": 0.5,
+        "level_alignment": {
+          "max_distance": 30.0,
+          "aligned_bonus": 15,
+          "opposing_penalty": -20,
           "max_bonus": 25,
-          "max_penalty": -25,
-          "weights": {
-            "prior_rth_high": 10,
-            "prior_rth_low": 10,
-            "settlement": 8,
-            "top_sp1": 8,
-            "top_sp2": 8,
-            "top_sp3": 8,
-            "bottom_sp1": 8,
-            "bottom_sp2": 8,
-            "bottom_sp3": 8,
-            "poc": 6,
-            "vwap": 6,
-            "vpoc1": 6,
-            "vpoc2": 6,
-            "vpoc3": 6,
-            "vpoc4": 6,
-            "on_halfback": 6,
-            "prior_halfback": 6,
-            "dvw_2d": 6,
-            "vah": 4,
-            "val": 4,
-            "D8EMA": 4,
-            "D21EMA": 4,
-            "D50EMA": 4,
-            "D200EMA": 4,
-            "rvw_y": 4,
-            "rvw_d": 4,
-            "rvw_w": 4,
-            "5m200SMA": 4,
-            "1m200SMA": 4
-          }
+          "max_penalty": -25
         },
         "fvg": {
           "in_zone_bonus": 10
