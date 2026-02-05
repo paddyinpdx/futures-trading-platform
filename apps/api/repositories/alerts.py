@@ -5,7 +5,7 @@ Handles all database operations for trade alerts, level alerts, confidence recor
 price levels, zones, and gaps.
 """
 
-from datetime import date, time
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any, Optional, cast
 from uuid import UUID
@@ -1094,8 +1094,8 @@ class AlertRepository(BaseRepository):
         self,
         sources: list[str],
         tickers: list[str],
-        min_ts,
-        max_ts,
+        min_ts: datetime,
+        max_ts: datetime,
     ) -> int:
         """
         Delete trade alerts for the given sources AND tickers within the date range.
@@ -1104,20 +1104,19 @@ class AlertRepository(BaseRepository):
         IMPORTANT: Both source AND ticker must match. This allows MES1 and MNQ1 data
         to coexist for the same source (e.g., REV alerts for both tickers).
 
+        Caller is responsible for normalizing timestamps (e.g., full-day boundaries).
+
         Args:
             sources: List of source prefixes (e.g., ['REV', 'MAC'])
             tickers: List of tickers (e.g., ['MES1', 'MNQ1'])
-            min_ts: Start of date range
-            max_ts: End of date range
+            min_ts: Start of date range (pre-normalized by caller)
+            max_ts: End of date range (pre-normalized by caller)
 
         Returns:
             Number of trade alerts deleted
         """
         if not sources or not tickers:
             return 0
-
-        # Extend max_ts to end of day to capture all records
-        max_ts_end_of_day = max_ts.replace(hour=23, minute=59, second=59, microsecond=999999)
 
         # First delete trades that reference qualifications for these alerts
         await self.execute(
@@ -1134,7 +1133,7 @@ class AlertRepository(BaseRepository):
             sources,
             tickers,
             min_ts,
-            max_ts_end_of_day,
+            max_ts,
         )
 
         # Then delete the qualifications
@@ -1151,7 +1150,7 @@ class AlertRepository(BaseRepository):
             sources,
             tickers,
             min_ts,
-            max_ts_end_of_day,
+            max_ts,
         )
 
         # Finally delete the alerts
@@ -1166,7 +1165,7 @@ class AlertRepository(BaseRepository):
             sources,
             tickers,
             min_ts,
-            max_ts_end_of_day,
+            max_ts,
         )
 
         # Parse "DELETE N" result to get count

@@ -584,7 +584,7 @@ async def preview_csv_upload(
     )
 
 
-async def delete_existing_by_source_and_ticker(
+async def clear_date_range_for_backfill(
     repos: Repositories,
     row_type: str,
     sources: list[str],
@@ -593,8 +593,8 @@ async def delete_existing_by_source_and_ticker(
     max_ts: datetime,
 ) -> int:
     """
-    Delete existing records for the given sources AND tickers within the date range.
-    This ensures uploads replace old data rather than accumulating duplicates.
+    Clear existing records for the given sources, tickers, and date range before backfill.
+    Extends to full-day boundaries so the entire day(s) are replaced cleanly.
 
     IMPORTANT: Both source AND ticker must match for deletion. This allows
     MES1 and MNQ1 data to coexist for the same source (e.g., KDL).
@@ -604,12 +604,16 @@ async def delete_existing_by_source_and_ticker(
     if not tickers:
         return 0
 
+    # Normalize to full-day boundaries — backfill replaces complete days
+    start_of_day = min_ts.replace(hour=0, minute=0, second=0, microsecond=0)
+    end_of_day = max_ts.replace(hour=23, minute=59, second=59, microsecond=999999)
+
     # For trade_alerts, use the repository method which handles FK constraints
     if row_type == "trade_alerts":
         if not sources:
             return 0
         return await repos.alerts.delete_trade_alerts_by_source_and_ticker(
-            sources, tickers, min_ts, max_ts
+            sources, tickers, start_of_day, end_of_day
         )
 
     # Map row type to table name, date column, and whether it has a source column
@@ -626,9 +630,6 @@ async def delete_existing_by_source_and_ticker(
 
     table_name, date_col, has_source = table_map[row_type]
 
-    # Extend max_ts to end of day to capture all records for that day
-    max_ts_end_of_day = max_ts.replace(hour=23, minute=59, second=59, microsecond=999999)
-
     # Build the DELETE query - include source only if table has that column
     if has_source:
         if not sources:
@@ -640,7 +641,7 @@ async def delete_existing_by_source_and_ticker(
             AND {date_col} >= $3
             AND {date_col} <= $4
         """
-        result = await repos.db.execute(query, sources, tickers, min_ts, max_ts_end_of_day)
+        result = await repos.db.execute(query, sources, tickers, start_of_day, end_of_day)
     else:
         # Table doesn't have source column (e.g., zones)
         query = f"""
@@ -649,7 +650,7 @@ async def delete_existing_by_source_and_ticker(
             AND {date_col} >= $2
             AND {date_col} <= $3
         """
-        result = await repos.db.execute(query, tickers, min_ts, max_ts_end_of_day)
+        result = await repos.db.execute(query, tickers, start_of_day, end_of_day)
 
     # Parse "DELETE N" result to get count
     if result and result.startswith("DELETE"):
@@ -867,7 +868,7 @@ async def commit_csv_upload(
         max_ts = max(timestamps)
 
         # Delete existing records for each source+ticker within the date range
-        deleted = await delete_existing_by_source_and_ticker(
+        deleted = await clear_date_range_for_backfill(
             repos, row_type, sources, tickers, min_ts, max_ts
         )
         total_deleted += deleted
