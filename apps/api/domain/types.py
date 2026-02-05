@@ -1070,24 +1070,6 @@ class HardRejectionsConfigDict(TypedDict, total=False):
     bearish_at_support_distance: float  # Default: 2 - reject if this close
 
 
-class TimeRuleConditionDict(TypedDict, total=False):
-    """Condition for a time-based rule."""
-
-    time_range: tuple[str, str]  # ("HH:MM", "HH:MM") in PT
-    # Internal parsed field - added at runtime by _parse_time_rules
-    _parsed_time_range: tuple[time, time]
-
-
-class TimeRuleDict(TypedDict, total=False):
-    """Time-based qualification rule."""
-
-    name: str
-    condition: TimeRuleConditionDict
-    adjustment: int
-    stop_modifier: int
-    target_modifier: int
-
-
 class CustomRuleDict(TypedDict, total=False):
     """Custom qualification rule."""
 
@@ -1118,12 +1100,7 @@ class QualificationConfigDict(TypedDict, total=False):
     # === Level Weights (optional, merged with defaults) ===
     level_weights: dict[str, float]  # Per-level weight overrides
 
-    # === Bias Settings (optional, have defaults) ===
-    bias_levels: list[str]  # Default: ["vwap", "poc", "settlement"]
-    bias_threshold: float  # Default: 0.6
-
     # === Rules (optional, default empty) ===
-    time_rules: list[TimeRuleDict]
     custom_rules: list[CustomRuleDict]
 
     # === Nested Configs (optional, default empty dict) ===

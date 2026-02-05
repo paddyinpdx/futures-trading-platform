@@ -494,7 +494,6 @@ class AlertRepository(BaseRepository):
             "nearest_support": qualification_result.nearest_support,
             "nearest_resistance": qualification_result.nearest_resistance,
             "confluence_count": qualification_result.confluence_count,
-            "directional_bias": qualification_result.directional_bias,
         }
 
         # Extract qualification trace if available
@@ -570,7 +569,6 @@ class AlertRepository(BaseRepository):
             "nearest_support": None,
             "nearest_resistance": None,
             "confluence_count": 0,
-            "directional_bias": None,
         }
 
         # For early disqualification, qualified_score = raw_score (not 0)

@@ -27,7 +27,6 @@ from domain.types import (
     ParsedTradeAlertDict,
     QualificationConfigDict,
     QualificationTraceDict,
-    TimeRuleDict,
     ZoneInfoDict,
 )
 from services.trading.qualification_constants import C
@@ -60,7 +59,6 @@ class TradeAlertQualificationResult:
     nearest_support: Optional[NearestLevelDict] = None
     nearest_resistance: Optional[NearestLevelDict] = None
     confluence_count: int = 0
-    directional_bias: Optional[str] = None  # Deprecated, kept for compatibility
     level_context_breakdown: list[LevelContextBreakdownDict] = field(default_factory=list)
 
     # Qualification trace for visualization (table format)
@@ -76,7 +74,6 @@ class TradeAlertQualificationResult:
             "nearest_support": self.nearest_support,
             "nearest_resistance": self.nearest_resistance,
             "confluence_count": self.confluence_count,
-            "directional_bias": self.directional_bias,
             "level_context_breakdown": self.level_context_breakdown,
             "qualification_trace": self.qualification_trace,
         }
@@ -174,25 +171,7 @@ class TradeAlertQualifier:
         self.tz = tz
         self.level_weights = {**self.DEFAULT_LEVEL_WEIGHTS, **config.get("level_weights", {})}
 
-        # Parse time ranges for rules
-        self.time_rules = self._parse_time_rules(config.get("time_rules", []))
-
         log_info("TradeAlertQualifier initialized: all alerts will be qualified")
-
-    def _parse_time_rules(self, rules: list[TimeRuleDict]) -> list[TimeRuleDict]:
-        """Parse time range strings into time objects."""
-        parsed: list[TimeRuleDict] = []
-        for rule in rules:
-            if "time_range" in rule.get("condition", {}):
-                start_str, end_str = rule["condition"]["time_range"]
-                # Parse HH:MM format
-                start_h, start_m = (int(x) for x in start_str.split(":"))
-                end_h, end_m = (int(x) for x in end_str.split(":"))
-                start = time(start_h, start_m)
-                end = time(end_h, end_m)
-                rule["condition"]["_parsed_time_range"] = (start, end)
-            parsed.append(rule)
-        return parsed
 
     def process(
         self,
@@ -271,7 +250,6 @@ class TradeAlertQualifier:
 
         # Store for result
         confluence_count = level_context["nearby_count"]
-        bias = None  # No longer calculating separate bias
 
         # Get level info for traceability (use the most impactful level for "against")
         context_against = None
@@ -579,7 +557,6 @@ class TradeAlertQualifier:
                         nearest_support=nearest_support,
                         nearest_resistance=nearest_resistance,
                         confluence_count=confluence_count,
-                        directional_bias=bias,
                         level_context_breakdown=level_context_breakdown,
                         qualification_trace=trace.build("disqualified"),
                     )
@@ -921,7 +898,6 @@ class TradeAlertQualifier:
                 nearest_support=nearest_support,
                 nearest_resistance=nearest_resistance,
                 confluence_count=confluence_count,
-                directional_bias=bias,
                 level_context_breakdown=level_context_breakdown,
                 qualification_trace=trace.build("disqualified"),
             )
@@ -950,7 +926,6 @@ class TradeAlertQualifier:
                 nearest_support=nearest_support,
                 nearest_resistance=nearest_resistance,
                 confluence_count=confluence_count,
-                directional_bias=bias,
                 level_context_breakdown=level_context_breakdown,
                 qualification_trace=trace.build("disqualified"),
             )
@@ -970,44 +945,9 @@ class TradeAlertQualifier:
             nearest_support=nearest_support,
             nearest_resistance=nearest_resistance,
             confluence_count=confluence_count,
-            directional_bias=bias,
             level_context_breakdown=level_context_breakdown,
             qualification_trace=trace.build("qualified"),
         )
-
-    def _calculate_directional_bias(
-        self, price: float, levels: Mapping[str, float]
-    ) -> Optional[str]:
-        """
-        Calculate directional bias based on price vs key levels.
-
-        Returns "bullish", "bearish", or None if neutral.
-        """
-        bias_levels = self.config.get("bias_levels", ["vwap", "poc", "settlement"])
-
-        above_count = 0
-        below_count = 0
-
-        for level_name in bias_levels:
-            level_price = levels.get(level_name)
-            if level_price:
-                if price > level_price:
-                    above_count += 1
-                elif price < level_price:
-                    below_count += 1
-
-        total = above_count + below_count
-        if total == 0:
-            return None
-
-        threshold = self.config.get("bias_threshold", 0.6)
-
-        if above_count / total >= threshold:
-            return "bullish"
-        elif below_count / total >= threshold:
-            return "bearish"
-
-        return None
 
     def _assess_data_completeness(
         self,

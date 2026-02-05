@@ -435,30 +435,6 @@ class TestCustomRules:
 
         assert result is None
 
-    def test_time_range_condition(self, base_config):
-        """Rule should check time range condition."""
-        config = {
-            **base_config,
-            "time_rules": [
-                {
-                    "name": "morning_boost",
-                    "condition": {"time_range": ["09:30", "10:00"]},
-                    "adjustment": 15,
-                }
-            ],
-        }
-        qualifier = TradeAlertQualifier(config, pytz.timezone("America/Los_Angeles"))
-
-        rule = qualifier.time_rules[0]
-
-        # Inside time range
-        result = qualifier._apply_custom_rule(rule, {}, {}, 6000.0, time(9, 45))
-        assert result is not None
-
-        # Outside time range
-        result = qualifier._apply_custom_rule(rule, {}, {}, 6000.0, time(10, 30))
-        assert result is None
-
 
 class TestHardRejections:
     """Tests for _check_hard_rejections method."""

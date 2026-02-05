@@ -256,29 +256,6 @@ class ConditionsSettings(BaseModel):
     deceleration_boost: int = Field(10, description="Bonus for decelerating momentum")
 
 
-class TimeRuleCondition(BaseModel):
-    """Time-based rule condition."""
-
-    model_config = ConfigDict(extra="allow")  # Allow flexible conditions
-
-    time_range: Optional[tuple[str, str]] = Field(
-        None, description="Time range as (start, end) in HH:MM format"
-    )
-    direction: Optional[Literal["bullish", "bearish"]] = None
-
-
-class TimeRule(BaseModel):
-    """Time-based qualification rule."""
-
-    name: str = Field(..., description="Rule name for logging")
-    condition: TimeRuleCondition = Field(
-        default_factory=TimeRuleCondition  # type: ignore[arg-type]  # Pydantic default_factory
-    )
-    adjustment: int = Field(0, description="Score adjustment when rule matches")
-    stop_modifier: Optional[int] = Field(None, description="Stop loss modifier")
-    target_modifier: Optional[int] = Field(None, description="Profit target modifier")
-
-
 class CustomRuleCondition(BaseModel):
     """Custom rule condition - flexible structure."""
 
@@ -337,15 +314,6 @@ class QualificationSettings(BaseModel):
         default_factory=ZoneProximitySettings  # type: ignore[arg-type]  # Pydantic default_factory
     )
 
-    # Bias detection (above/below key levels)
-    bias_levels: list[str] = Field(
-        default=["vwap", "poc", "settlement"],
-        description="Levels used for bias determination",
-    )
-    bias_threshold: float = Field(
-        0.6, ge=0.0, le=1.0, description="Threshold for bias scoring (0-1)"
-    )
-
     # Level weights for proximity scoring (empty = use qualifier defaults)
     level_weights: dict[str, float] = Field(
         default_factory=dict,
@@ -353,10 +321,6 @@ class QualificationSettings(BaseModel):
     )
 
     # Advanced rules (rarely used, default to empty)
-    time_rules: list[TimeRule] = Field(
-        default_factory=list,
-        description="Time-based qualification rules",
-    )
     custom_rules: list[CustomRule] = Field(
         default_factory=list,
         description="Custom qualification rules",

@@ -42,9 +42,6 @@ class QualificationConstants:
     OVEREXTENSION_EXTREME = 2.0  # 2σ = very stretched
     OVEREXTENSION_HIGH = 1.5  # 1.5σ = notably stretched
 
-    # === Display Limits ===
-    LEVEL_BREAKDOWN_DISPLAY_LIMIT = 5
-
 
 # Alias for shorter access in code
 C = QualificationConstants

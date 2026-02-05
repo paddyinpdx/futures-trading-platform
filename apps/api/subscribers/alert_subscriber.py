@@ -805,7 +805,6 @@ class TradeOpeningSubscriber:
                     nearest_support=qd.get("nearest_support"),
                     nearest_resistance=qd.get("nearest_resistance"),
                     confluence_count=qd.get("confluence_count", 0),
-                    directional_bias=qd.get("directional_bias"),
                 )
 
             # Call open_trade_from_qualified_alert - skips re-qualification
