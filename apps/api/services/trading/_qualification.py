@@ -16,20 +16,28 @@ import pytz
 from utils.instruments import is_market_hours_for_ticker
 
 from domain.types import (
+    ConditionsConfigDict,
     CustomRuleDict,
     CustomRuleResultDict,
     DataCompletenessDict,
+    FVGConfigDict,
+    FVGRevConfigDict,
     FVGZoneDict,
+    HardRejectionsConfigDict,
     LevelAlignmentBreakdownDict,
+    LevelAlignmentConfigDict,
     LevelAlignmentResultDict,
     LevelEntryDict,
     LevelLookupDict,
     MarketConditionsDict,
     NearestLevelDict,
+    OpinionBoostConfigDict,
+    OverextensionBoostConfigDict,
     ParsedTradeAlertDict,
     QualificationConfigDict,
     QualificationTraceDict,
     ZoneInfoDict,
+    ZoneProximityConfigDict,
 )
 from utils.logger import log_info
 from utils.trace_builder import QualificationTrace
@@ -226,6 +234,17 @@ class TradeAlertQualifier:
         # Merge configs - cast to preserve type (both are QualificationConfigDict)
         config = cast(QualificationConfigDict, {**self.config, **(override_config or {})})
 
+        # Extract typed config sections once — avoids .get("section", {}) type widening
+        # that defeats TypedDict field-name checking downstream.
+        alignment_cfg: LevelAlignmentConfigDict = config.get("level_alignment") or {}
+        zone_prox_cfg: ZoneProximityConfigDict = config.get("zone_proximity") or {}
+        conditions_cfg: ConditionsConfigDict = config.get("conditions") or {}
+        opinion_cfg: OpinionBoostConfigDict = conditions_cfg.get("opinion_boost") or {}
+        overext_cfg: OverextensionBoostConfigDict = conditions_cfg.get("overextension_boost") or {}
+        fvg_cfg: FVGConfigDict = config.get("fvg") or {}
+        fvgrev_cfg: FVGRevConfigDict = config.get("fvgrev") or {}
+        hard_rej_cfg: HardRejectionsConfigDict = config.get("hard_rejections") or {}
+
         direction = (alert.get("direction") or "").lower()
         raw_score = alert.get("raw_score")
         if raw_score is None:
@@ -267,7 +286,7 @@ class TradeAlertQualifier:
 
         # === Stage 1: Level Alignment (unified level scoring with distance decay) ===
         alignment_result = self._calculate_level_alignment(
-            level_price, levels, direction, config, level_ticker
+            level_price, levels, direction, alignment_cfg, level_ticker
         )
         alignment_score = alignment_result["score"]
         alignment_breakdown = alignment_result["breakdown"]
@@ -333,8 +352,7 @@ class TradeAlertQualifier:
         # - Supply zones = resistance (above price)
         # - Adjustments weighted by zone depth
         if fvg_zones:
-            zone_proximity_config = config.get("zone_proximity", {})
-            zone_max_distance = zone_proximity_config.get("max_distance", 300.0)
+            zone_max_distance = zone_prox_cfg.get("max_distance", 300.0)
 
             nearest_zone_support = self._find_nearest_zone_support(level_price, fvg_zones)
             nearest_zone_resistance = self._find_nearest_zone_resistance(level_price, fvg_zones)
@@ -344,7 +362,7 @@ class TradeAlertQualifier:
             if direction == "bullish":
                 # Bullish near demand zone = good
                 if nearest_zone_support and nearest_zone_support["distance"] < zone_max_distance:
-                    base_adj = zone_proximity_config.get("near_zone_support", 12)
+                    base_adj = zone_prox_cfg.get("near_zone_support", 12)
                     depth_weight = self._calculate_zone_weight(nearest_zone_support["depth"])
                     adj = int(base_adj * depth_weight)
                     score += adj
@@ -364,7 +382,7 @@ class TradeAlertQualifier:
                     nearest_zone_resistance
                     and nearest_zone_resistance["distance"] < zone_max_distance
                 ):
-                    base_adj = zone_proximity_config.get("into_zone_resistance", -15)
+                    base_adj = zone_prox_cfg.get("into_zone_resistance", -15)
                     depth_weight = self._calculate_zone_weight(nearest_zone_resistance["depth"])
                     adj = int(base_adj * depth_weight)
                     score += adj
@@ -385,7 +403,7 @@ class TradeAlertQualifier:
                     nearest_zone_resistance
                     and nearest_zone_resistance["distance"] < zone_max_distance
                 ):
-                    base_adj = zone_proximity_config.get("near_zone_resistance", 12)
+                    base_adj = zone_prox_cfg.get("near_zone_resistance", 12)
                     depth_weight = self._calculate_zone_weight(nearest_zone_resistance["depth"])
                     adj = int(base_adj * depth_weight)
                     score += adj
@@ -402,7 +420,7 @@ class TradeAlertQualifier:
 
                 # Bearish into demand zone = bad
                 if nearest_zone_support and nearest_zone_support["distance"] < zone_max_distance:
-                    base_adj = zone_proximity_config.get("into_zone_support", -15)
+                    base_adj = zone_prox_cfg.get("into_zone_support", -15)
                     depth_weight = self._calculate_zone_weight(nearest_zone_support["depth"])
                     adj = int(base_adj * depth_weight)
                     score += adj
@@ -424,8 +442,6 @@ class TradeAlertQualifier:
                 "Not available",
             )
         else:
-            conditions_config = config.get("conditions", {})
-
             # Extract conditions ticker and timestamp for traceability
             # Use the ticker from conditions (may be fallback e.g., MES1 for SPX)
             # If not present, use level_ticker or "Unknown"
@@ -435,7 +451,7 @@ class TradeAlertQualifier:
             # 1. Freight train momentum (accelerating against reversal direction)
             # Now applies a confidence penalty instead of blocking outright
             mom_state = market_conditions.get("momentum_state")
-            freight_train_penalty = conditions_config.get("freight_train_penalty", -25)
+            freight_train_penalty = conditions_cfg.get("freight_train_penalty", -25)
             if mom_state:
                 # Bullish reversal into strong bear acceleration = penalty
                 if direction == "bullish" and mom_state == "BearAccel":
@@ -478,14 +494,12 @@ class TradeAlertQualifier:
             # 1. Opinion score boost
             if market_conditions.get("opinion_score") is not None:
                 opinion = market_conditions["opinion_score"]
-                opinion_config = conditions_config.get("opinion_boost", {})
-
-                prime_threshold = opinion_config.get("prime_threshold", 8.0)
-                developing_threshold = opinion_config.get("developing_threshold", 6.0)
-                weak_threshold = opinion_config.get("weak_threshold", 4.0)
+                prime_threshold = opinion_cfg.get("prime_threshold", 8.0)
+                developing_threshold = opinion_cfg.get("developing_threshold", 6.0)
+                weak_threshold = opinion_cfg.get("weak_threshold", 4.0)
 
                 if opinion >= prime_threshold:
-                    adj = opinion_config.get("prime", 20)
+                    adj = opinion_cfg.get("prime", 20)
                     score += adj
                     tags.append(f"conditions:prime:{opinion}:+{adj}")
                     trace.add_step(
@@ -496,7 +510,7 @@ class TradeAlertQualifier:
                         reported_at=conditions_reported_at,
                     )
                 elif opinion >= developing_threshold:
-                    adj = opinion_config.get("developing", 10)
+                    adj = opinion_cfg.get("developing", 10)
                     score += adj
                     tags.append(f"conditions:developing:{opinion}:+{adj}")
                     trace.add_step(
@@ -507,7 +521,7 @@ class TradeAlertQualifier:
                         reported_at=conditions_reported_at,
                     )
                 elif opinion < weak_threshold:
-                    adj = opinion_config.get("weak", -15)
+                    adj = opinion_cfg.get("weak", -15)
                     score += adj
                     tags.append(f"conditions:weak:{opinion}:{adj}")
                     trace.add_step(
@@ -536,13 +550,11 @@ class TradeAlertQualifier:
             # 2. Overextension boost (rubber band effect)
             overext = market_conditions.get("overextension")
             if overext is not None:
-                overext_config = conditions_config.get("overextension_boost", {})
-
-                extreme_threshold = overext_config.get("extreme_threshold", 2.0)
-                high_threshold = overext_config.get("high_threshold", 1.5)
+                extreme_threshold = overext_cfg.get("extreme_threshold", 2.0)
+                high_threshold = overext_cfg.get("high_threshold", 1.5)
 
                 if overext >= extreme_threshold:
-                    adj = overext_config.get("extreme", 15)
+                    adj = overext_cfg.get("extreme", 15)
                     score += adj
                     tags.append(f"overext:extreme:{overext:.1f}:+{adj}")
                     trace.add_step(
@@ -553,7 +565,7 @@ class TradeAlertQualifier:
                         reported_at=conditions_reported_at,
                     )
                 elif overext >= high_threshold:
-                    adj = overext_config.get("high", 10)
+                    adj = overext_cfg.get("high", 10)
                     score += adj
                     tags.append(f"overext:high:{overext:.1f}:+{adj}")
                     trace.add_step(
@@ -581,7 +593,7 @@ class TradeAlertQualifier:
 
             # 3. Deceleration boost (trend fading)
             if mom_state:
-                decel_boost = conditions_config.get("deceleration_boost", 10)
+                decel_boost = conditions_cfg.get("deceleration_boost", 10)
                 if (direction == "bullish" and mom_state == "BearDecel") or (
                     direction == "bearish" and mom_state == "BullDecel"
                 ):
@@ -615,8 +627,7 @@ class TradeAlertQualifier:
         if fvg_zones:
             fvg_result = self._check_fvg_zones(level_price, direction, fvg_zones)
             if fvg_result:
-                fvg_config = config.get("fvg", {})
-                adj = fvg_config.get("in_zone_bonus", 10)
+                adj = fvg_cfg.get("in_zone_bonus", 10)
                 score += adj
                 tags.append(f"in_fvg:{fvg_result['direction']}:{adj}")
                 # FVG zones include created_at from database
@@ -671,9 +682,8 @@ class TradeAlertQualifier:
                     penetration_pct = (penetration / zone_height) * 100
                     penetration_pct = max(0, min(100, penetration_pct))  # Clamp to 0-100
 
-                    fvgrev_config = config.get("fvgrev", {})
-                    depth_threshold = fvgrev_config.get("zone_depth_threshold_pct", 50)
-                    depth_bonus = fvgrev_config.get("zone_depth_bonus", 10)
+                    depth_threshold = fvgrev_cfg.get("zone_depth_threshold_pct", 50)
+                    depth_bonus = fvgrev_cfg.get("zone_depth_bonus", 10)
 
                     if penetration_pct <= depth_threshold:
                         score += depth_bonus
@@ -738,7 +748,9 @@ class TradeAlertQualifier:
                     )
 
         # === Stage 7: Final gating ===
-        rejection, rejection_level = self._check_hard_rejections(alert, levels, level_price, config)
+        rejection, rejection_level = self._check_hard_rejections(
+            alert, levels, level_price, hard_rej_cfg
+        )
         if rejection:
             # Get level info for traceability if a level caused the rejection
             rejection_against = None
@@ -878,7 +890,7 @@ class TradeAlertQualifier:
         price: float,
         levels: LevelsDict,
         direction: str,
-        config: QualificationConfigDict,
+        alignment_config: LevelAlignmentConfigDict,
         ticker: Optional[str] = None,
     ) -> LevelAlignmentResultDict:
         """
@@ -899,7 +911,6 @@ class TradeAlertQualifier:
                 - breakdown: list of per-level details
                 - nearby_count: total levels found nearby
         """
-        alignment_config = config.get("level_alignment", {})
         max_distance = float(alignment_config.get("max_distance", 30.0))
         aligned_bonus = int(alignment_config.get("aligned_bonus", 15))
         opposing_penalty = int(alignment_config.get("opposing_penalty", -20))
@@ -1392,7 +1403,7 @@ class TradeAlertQualifier:
         alert: ParsedTradeAlertDict,
         levels: LevelsDict,
         price: float,
-        config: QualificationConfigDict,
+        rejections: HardRejectionsConfigDict,
     ) -> tuple[Optional[str], Optional[str]]:
         """
         Check for hard rejection conditions.
@@ -1404,7 +1415,6 @@ class TradeAlertQualifier:
         Returns:
             Tuple of (rejection_reason, level_name) or (None, None) if no rejection.
         """
-        rejections = config.get("hard_rejections", {})
         direction = alert.get("direction", "")
 
         # Reject bullish very close to resistance (levels above price)

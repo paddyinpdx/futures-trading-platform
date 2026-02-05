@@ -160,7 +160,9 @@ class TestLevelAlignment:
             "prior_rth_low": {"price": 5995.0, "display_name": "Prior Low"},
         }
 
-        result = qualifier._calculate_level_alignment(6000.0, levels, "bullish", base_config)
+        result = qualifier._calculate_level_alignment(
+            6000.0, levels, "bullish", base_config["level_alignment"]
+        )
 
         assert result["score"] > 0
         assert result["nearby_count"] == 1
@@ -172,7 +174,9 @@ class TestLevelAlignment:
             "prior_rth_high": {"price": 6002.0, "display_name": "Prior High"},
         }
 
-        result = qualifier._calculate_level_alignment(6000.0, levels, "bullish", base_config)
+        result = qualifier._calculate_level_alignment(
+            6000.0, levels, "bullish", base_config["level_alignment"]
+        )
 
         assert result["score"] < 0
         assert result["breakdown"][0]["role"] == "resistance"
@@ -183,7 +187,9 @@ class TestLevelAlignment:
             "prior_rth_high": {"price": 6002.0, "display_name": "Prior High"},
         }
 
-        result = qualifier._calculate_level_alignment(6000.0, levels, "bearish", base_config)
+        result = qualifier._calculate_level_alignment(
+            6000.0, levels, "bearish", base_config["level_alignment"]
+        )
 
         assert result["score"] > 0
         assert result["breakdown"][0]["role"] == "resistance"
@@ -194,7 +200,9 @@ class TestLevelAlignment:
             "prior_rth_low": {"price": 5997.0, "display_name": "Prior Low"},
         }
 
-        result = qualifier._calculate_level_alignment(6000.0, levels, "bearish", base_config)
+        result = qualifier._calculate_level_alignment(
+            6000.0, levels, "bearish", base_config["level_alignment"]
+        )
 
         assert result["score"] < 0
         assert result["breakdown"][0]["role"] == "support"
@@ -205,7 +213,9 @@ class TestLevelAlignment:
             "prior_rth_high": {"price": 6100.0, "display_name": "Prior High"},  # 100 pts away
         }
 
-        result = qualifier._calculate_level_alignment(6000.0, levels, "bullish", base_config)
+        result = qualifier._calculate_level_alignment(
+            6000.0, levels, "bullish", base_config["level_alignment"]
+        )
 
         assert result["score"] == 0
         assert result["nearby_count"] == 0
@@ -216,10 +226,10 @@ class TestLevelAlignment:
         levels_far = {"vwap": {"price": 5980.0, "display_name": "VWAP"}}  # 20 pts away
 
         result_close = qualifier._calculate_level_alignment(
-            6000.0, levels_close, "bullish", base_config
+            6000.0, levels_close, "bullish", base_config["level_alignment"]
         )
         result_far = qualifier._calculate_level_alignment(
-            6000.0, levels_far, "bullish", base_config
+            6000.0, levels_far, "bullish", base_config["level_alignment"]
         )
 
         assert result_close["score"] > result_far["score"]
@@ -228,7 +238,9 @@ class TestLevelAlignment:
         """Breakdown should include decay factor."""
         levels = {"vwap": {"price": 5985.0, "display_name": "VWAP"}}  # 15 pts = half of 30
 
-        result = qualifier._calculate_level_alignment(6000.0, levels, "bullish", base_config)
+        result = qualifier._calculate_level_alignment(
+            6000.0, levels, "bullish", base_config["level_alignment"]
+        )
 
         assert result["nearby_count"] == 1
         assert result["breakdown"][0]["decay"] == 0.5  # 1 - 15/30
@@ -242,7 +254,9 @@ class TestLevelAlignment:
         }
         qualifier.level_weights = {f"level_{i}": 2.0 for i in range(10)}
 
-        result = qualifier._calculate_level_alignment(6000.0, levels, "bullish", base_config)
+        result = qualifier._calculate_level_alignment(
+            6000.0, levels, "bullish", base_config["level_alignment"]
+        )
 
         assert result["score"] <= 25  # max_bonus from config
 
@@ -255,7 +269,9 @@ class TestLevelAlignment:
         }
         qualifier.level_weights = {f"level_{i}": 2.0 for i in range(10)}
 
-        result = qualifier._calculate_level_alignment(6000.0, levels, "bullish", base_config)
+        result = qualifier._calculate_level_alignment(
+            6000.0, levels, "bullish", base_config["level_alignment"]
+        )
 
         assert result["score"] >= -25  # max_penalty from config
 
@@ -265,7 +281,9 @@ class TestLevelAlignment:
             "vwap": 5998.0,  # Direct price instead of dict
         }
 
-        result = qualifier._calculate_level_alignment(6000.0, levels, "bullish", base_config)
+        result = qualifier._calculate_level_alignment(
+            6000.0, levels, "bullish", base_config["level_alignment"]
+        )
 
         assert result["nearby_count"] == 1
 
@@ -275,7 +293,9 @@ class TestLevelAlignment:
             "vwap": {"price": 6000.0, "display_name": "VWAP"},  # Exact match
         }
 
-        result = qualifier._calculate_level_alignment(6000.0, levels, "bullish", base_config)
+        result = qualifier._calculate_level_alignment(
+            6000.0, levels, "bullish", base_config["level_alignment"]
+        )
 
         # Level is neither above nor below, so contribution is 0 and not in breakdown
         assert result["score"] == 0
@@ -288,7 +308,9 @@ class TestLevelAlignment:
             "vwap": {"price": 6001.0, "display_name": "VWAP"},  # Weight 1.2
         }
 
-        result = qualifier._calculate_level_alignment(6000.0, levels, "bullish", base_config)
+        result = qualifier._calculate_level_alignment(
+            6000.0, levels, "bullish", base_config["level_alignment"]
+        )
 
         # prior_rth_high has higher weight than vwap
         # Both above price (resistance for bullish)
@@ -466,7 +488,7 @@ class TestHardRejections:
         price = 6049.0
 
         reason, level = qualifier._check_hard_rejections(
-            alert, sample_levels, price, qualifier.config
+            alert, sample_levels, price, qualifier.config.get("hard_rejections", {})
         )
 
         assert reason is not None
@@ -480,7 +502,7 @@ class TestHardRejections:
         price = 6000.0
 
         reason, level = qualifier._check_hard_rejections(
-            alert, sample_levels, price, qualifier.config
+            alert, sample_levels, price, qualifier.config.get("hard_rejections", {})
         )
 
         assert reason is None
@@ -493,7 +515,7 @@ class TestHardRejections:
         price = 5951.0
 
         reason, level = qualifier._check_hard_rejections(
-            alert, sample_levels, price, qualifier.config
+            alert, sample_levels, price, qualifier.config.get("hard_rejections", {})
         )
 
         assert reason is not None
@@ -506,7 +528,7 @@ class TestHardRejections:
         price = 6000.0  # 50 pts above prior_rth_low
 
         reason, level = qualifier._check_hard_rejections(
-            alert, sample_levels, price, qualifier.config
+            alert, sample_levels, price, qualifier.config.get("hard_rejections", {})
         )
 
         assert reason is None
@@ -863,7 +885,9 @@ class TestEdgeCases:
             "poc": {"price": 6005.0, "display_name": "POC"},
         }
 
-        result = qualifier._calculate_level_alignment(6000.0, levels, "bullish", qualifier.config)
+        result = qualifier._calculate_level_alignment(
+            6000.0, levels, "bullish", qualifier.config.get("level_alignment", {})
+        )
 
         # Only POC should be counted
         assert result["nearby_count"] == 1
@@ -883,7 +907,9 @@ class TestEdgeCases:
         qualifier_with_zero = TradeAlertQualifier(config, pytz.timezone("America/Los_Angeles"))
         levels = {"vwap": {"price": 5999.0, "display_name": "VWAP"}}
 
-        result = qualifier_with_zero._calculate_level_alignment(6000.0, levels, "bullish", config)
+        result = qualifier_with_zero._calculate_level_alignment(
+            6000.0, levels, "bullish", config["level_alignment"]
+        )
 
         assert result["nearby_count"] == 0
 
