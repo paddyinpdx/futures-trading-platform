@@ -74,9 +74,9 @@ trading:
 
 # NOTE: All trading-specific configuration is now in Trading Profiles:
 #
-# - POSITION: ticker, quantity, instrument_type, strike_selection
-# - QUALIFICATION: min_confidence, level_context, fvg, time_adjustments, etc.
-# - MANAGEMENT: profit_target, stop_loss, breakeven, trailing, exit conditions
+# - POSITION: ticker, quantity
+# - QUALIFICATION: min_qualified_trade_alert_score, level_context, fvg, conditions, etc.
+# - MANAGEMENT: max_open_trades, exit_settings, eod_risk_close
 #
 # See /trading-profiles endpoint to manage these settings.
 

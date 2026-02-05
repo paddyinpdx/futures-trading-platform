@@ -2,7 +2,6 @@
 -- SEED DEFAULT TRADING PROFILE
 -- ============================================================================
 -- Creates the immutable DEFAULT profile from system.yml values.
--- This profile uses the "runner" mode settings as the base management config.
 --
 -- Usage:
 --   docker exec -i keryx-postgres psql -U keryx -d keryx < db/seeds/seed_default_profile.sql
@@ -17,12 +16,10 @@ VALUES (
     '{
       "position": {
         "ticker": "MES1",
-        "instrument_type": "future",
-        "quantity": 10,
-        "strike_selection": "ATM"
+        "quantity": 10
       },
       "qualification": {
-        "min_confidence": 65,
+        "min_qualified_trade_alert_score": 65,
         "alert_types": {
           "reversals": true,
           "death_cross": true,
@@ -69,21 +66,13 @@ VALUES (
         "fvg": {
           "in_zone_bonus": 10
         },
-        "time_adjustments": {
-          "early_session": -5,
-          "early_session_stop_modifier": 5,
-          "lunch_session": -5,
-          "late_session": -10,
-          "unfavorable_stop_modifier": 5,
-          "lunch_doldrums_multiplier": 0.85
-        },
         "hard_rejections": {
           "bullish_at_resistance_distance": 2,
           "bearish_at_support_distance": 2
         },
         "conditions": {
           "min_volatility_percentile": 25,
-          "block_freight_train": true,
+          "freight_train_penalty": -25,
           "opinion_boost": {
             "prime": 20,
             "developing": 10,
@@ -97,25 +86,26 @@ VALUES (
         }
       },
       "management": {
-        "profit_target_pct": null,
-        "stop_loss_pct": 30,
         "max_open_trades": 3,
         "exit_settings": {
-          "stop_loss": -10.0
-        },
-        "breakeven": {
-          "enabled": true,
-          "trigger_pct": 35,
-          "lock_pct": 5
-        },
-        "trailing": {
-          "enabled": false,
-          "trigger_pct": 30,
-          "trail_pct": 15
-        },
-        "exit_on_loss_of_ema": {
-          "ema": 8,
-          "reclaim_minutes": 10
+          "stop_loss_points": 10.0,
+          "breakeven": {
+            "enabled": true,
+            "trigger_type": "points",
+            "trigger_value": 35.0
+          },
+          "trailing": {
+            "enabled": false,
+            "trigger_pct": 30,
+            "trail_pct": 15
+          },
+          "ema_exit": {
+            "enabled": true,
+            "timeframe": "5m",
+            "period": 8,
+            "reclaim_minutes": 10,
+            "loss_buffer_points": 3.0
+          }
         },
         "eod_risk_close": {
           "enabled": true,
