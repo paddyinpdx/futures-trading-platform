@@ -53,8 +53,7 @@ class TestAlertTypesSettings:
         settings = AlertTypesSettings()
 
         assert settings.reversals.enabled is True
-        assert settings.death_cross.enabled is False  # Disabled by default
-        assert settings.golden_cross.enabled is False  # Disabled by default
+        assert settings.mac.enabled is False  # Disabled by default
         assert settings.orb.enabled is False  # ORB disabled by default
 
     def test_backward_compat_boolean_true(self):
@@ -67,37 +66,35 @@ class TestAlertTypesSettings:
 
     def test_backward_compat_boolean_false(self):
         """Should accept boolean False and convert to AlertTypeConfig."""
-        settings = AlertTypesSettings(death_cross=False)
+        settings = AlertTypesSettings(mac=False)
 
-        assert isinstance(settings.death_cross, AlertTypeConfig)
-        assert settings.death_cross.enabled is False
-        assert settings.death_cross.trade_alert_ticker is None
+        assert isinstance(settings.mac, AlertTypeConfig)
+        assert settings.mac.enabled is False
+        assert settings.mac.trade_alert_ticker is None
 
     def test_new_format_with_ticker(self):
         """Should accept new object format with trade_alert_ticker."""
         settings = AlertTypesSettings(
             reversals=AlertTypeConfig(enabled=True, trade_alert_ticker="SPX"),
-            death_cross=AlertTypeConfig(enabled=True, trade_alert_ticker="MES1"),
+            mac=AlertTypeConfig(enabled=True, trade_alert_ticker="MES1"),
         )
 
         assert settings.reversals.enabled is True
         assert settings.reversals.trade_alert_ticker == "SPX"
-        assert settings.death_cross.enabled is True
-        assert settings.death_cross.trade_alert_ticker == "MES1"
+        assert settings.mac.enabled is True
+        assert settings.mac.trade_alert_ticker == "MES1"
 
     def test_mixed_old_and_new_format(self):
         """Should handle mix of boolean and object formats."""
         settings = AlertTypesSettings(
             reversals=True,  # Old format
-            death_cross=AlertTypeConfig(enabled=True, trade_alert_ticker="SPX"),  # New
-            golden_cross=False,  # Old format
+            mac=AlertTypeConfig(enabled=True, trade_alert_ticker="SPX"),  # New
         )
 
         assert settings.reversals.enabled is True
         assert settings.reversals.trade_alert_ticker is None
-        assert settings.death_cross.enabled is True
-        assert settings.death_cross.trade_alert_ticker == "SPX"
-        assert settings.golden_cross.enabled is False
+        assert settings.mac.enabled is True
+        assert settings.mac.trade_alert_ticker == "SPX"
 
     def test_dict_format_conversion(self):
         """Should accept dict format (from JSON parsing)."""
@@ -110,7 +107,7 @@ class TestAlertTypesSettings:
         """Settings should serialize and deserialize correctly."""
         original = AlertTypesSettings(
             reversals=AlertTypeConfig(enabled=True, trade_alert_ticker="SPX"),
-            death_cross=AlertTypeConfig(enabled=False, trade_alert_ticker=None),
+            mac=AlertTypeConfig(enabled=False, trade_alert_ticker=None),
         )
 
         # Serialize to dict
@@ -121,7 +118,7 @@ class TestAlertTypesSettings:
 
         assert restored.reversals.enabled == original.reversals.enabled
         assert restored.reversals.trade_alert_ticker == original.reversals.trade_alert_ticker
-        assert restored.death_cross.enabled == original.death_cross.enabled
+        assert restored.mac.enabled == original.mac.enabled
 
 
 class TestQualificationSettings:
@@ -158,8 +155,7 @@ class TestProfileSettingsIntegration:
                 "min_qualified_trade_alert_score": 65,
                 "alert_types": {
                     "reversals": {"enabled": True, "trade_alert_ticker": "SPX"},
-                    "death_cross": {"enabled": True, "trade_alert_ticker": "MES1"},
-                    "golden_cross": {"enabled": True, "trade_alert_ticker": "MES1"},
+                    "mac": {"enabled": True, "trade_alert_ticker": "MES1"},
                     "orb": {"enabled": False, "trade_alert_ticker": None},
                 },
             },
@@ -174,7 +170,7 @@ class TestProfileSettingsIntegration:
         assert settings.position.ticker == "MES1"
         assert settings.qualification.alert_types.reversals.enabled is True
         assert settings.qualification.alert_types.reversals.trade_alert_ticker == "SPX"
-        assert settings.qualification.alert_types.death_cross.trade_alert_ticker == "MES1"
+        assert settings.qualification.alert_types.mac.trade_alert_ticker == "MES1"
 
     def test_backward_compat_full_profile(self):
         """Profile with old boolean alert_types format should still work."""
@@ -184,8 +180,7 @@ class TestProfileSettingsIntegration:
                 "min_qualified_trade_alert_score": 70,
                 "alert_types": {
                     "reversals": True,
-                    "death_cross": True,
-                    "golden_cross": True,
+                    "mac": True,
                     "orb": False,
                 },
             },
@@ -384,44 +379,44 @@ class TestExitSettingsWithScaleOut:
 # =============================================================================
 
 
-class TestLevelReversalExitTarget:
-    """Tests for LevelReversalExitTarget schema."""
+class TestHLSExitTarget:
+    """Tests for HLSExitTarget schema."""
 
     def test_valid_target(self):
         """Valid target with percentage should work."""
-        from schemas.trading_profiles import LevelReversalExitTarget
+        from schemas.trading_profiles import HLSExitTarget
 
-        target = LevelReversalExitTarget(points=10.0, quantity_pct=50)
+        target = HLSExitTarget(points=10.0, quantity_pct=50)
 
         assert target.points == 10.0
         assert target.quantity_pct == 50
 
     def test_percentage_must_be_1_to_100(self):
         """Percentage must be between 1 and 100."""
-        from schemas.trading_profiles import LevelReversalExitTarget
+        from schemas.trading_profiles import HLSExitTarget
 
         with pytest.raises(ValidationError):
-            LevelReversalExitTarget(points=10.0, quantity_pct=0)
+            HLSExitTarget(points=10.0, quantity_pct=0)
 
         with pytest.raises(ValidationError):
-            LevelReversalExitTarget(points=10.0, quantity_pct=101)
+            HLSExitTarget(points=10.0, quantity_pct=101)
 
     def test_points_must_be_positive(self):
         """Points must be >= 1."""
-        from schemas.trading_profiles import LevelReversalExitTarget
+        from schemas.trading_profiles import HLSExitTarget
 
         with pytest.raises(ValidationError):
-            LevelReversalExitTarget(points=0.5, quantity_pct=50)
+            HLSExitTarget(points=0.5, quantity_pct=50)
 
 
-class TestLevelReversalExitStrategy:
-    """Tests for LevelReversalExitStrategy schema with backtest-optimized defaults."""
+class TestHLSExitStrategy:
+    """Tests for HLSExitStrategy schema with backtest-optimized defaults."""
 
     def test_backtest_optimized_defaults(self):
         """Default values should match backtest-optimized settings: 10/50%, 20/50%."""
-        from schemas.trading_profiles import LevelReversalExitStrategy
+        from schemas.trading_profiles import HLSExitStrategy
 
-        strategy = LevelReversalExitStrategy()
+        strategy = HLSExitStrategy()
 
         # Backtest-optimized: 50% at +10, 50% at +20
         assert len(strategy.targets) == 2
@@ -436,22 +431,22 @@ class TestLevelReversalExitStrategy:
 
     def test_percentages_sum_to_100(self):
         """Default targets should sum to 100%."""
-        from schemas.trading_profiles import LevelReversalExitStrategy
+        from schemas.trading_profiles import HLSExitStrategy
 
-        strategy = LevelReversalExitStrategy()
+        strategy = HLSExitStrategy()
 
         total_pct = sum(t.quantity_pct for t in strategy.targets)
         assert total_pct == 100
 
     def test_custom_targets(self):
         """Should accept custom target configuration."""
-        from schemas.trading_profiles import LevelReversalExitStrategy, LevelReversalExitTarget
+        from schemas.trading_profiles import HLSExitStrategy, HLSExitTarget
 
-        strategy = LevelReversalExitStrategy(
+        strategy = HLSExitStrategy(
             targets=[
-                LevelReversalExitTarget(points=5.0, quantity_pct=33),
-                LevelReversalExitTarget(points=10.0, quantity_pct=33),
-                LevelReversalExitTarget(points=15.0, quantity_pct=34),
+                HLSExitTarget(points=5.0, quantity_pct=33),
+                HLSExitTarget(points=10.0, quantity_pct=33),
+                HLSExitTarget(points=15.0, quantity_pct=34),
             ],
             runner_breakeven_trigger=15.0,
             stop_loss_points=5.0,
@@ -461,14 +456,14 @@ class TestLevelReversalExitStrategy:
         assert sum(t.quantity_pct for t in strategy.targets) == 100
 
 
-class TestLevelReversalStrategySettings:
-    """Tests for complete level reversal strategy settings."""
+class TestHLSStrategySettings:
+    """Tests for complete HLS strategy settings."""
 
     def test_default_detection_settings(self):
         """Default detection settings should be sensible."""
-        from schemas.trading_profiles import LevelReversalStrategySettings
+        from schemas.trading_profiles import HLSStrategySettings
 
-        settings = LevelReversalStrategySettings()
+        settings = HLSStrategySettings()
 
         assert settings.levels == ["PrevHigh", "PrevLow", "PriorRTHHigh", "PriorRTHLow"]
         assert settings.min_travel_points == 20.0
@@ -477,16 +472,16 @@ class TestLevelReversalStrategySettings:
 
     def test_exit_strategy_included(self):
         """Exit strategy should be included with defaults."""
-        from schemas.trading_profiles import LevelReversalStrategySettings
+        from schemas.trading_profiles import HLSStrategySettings
 
-        settings = LevelReversalStrategySettings()
+        settings = HLSStrategySettings()
 
         assert settings.exit_strategy is not None
         assert len(settings.exit_strategy.targets) == 2
 
     def test_from_dict(self):
         """Should parse from dictionary (JSON/YAML)."""
-        from schemas.trading_profiles import LevelReversalStrategySettings
+        from schemas.trading_profiles import HLSStrategySettings
 
         data = {
             "levels": ["PrevHigh", "PrevLow"],
@@ -499,7 +494,7 @@ class TestLevelReversalStrategySettings:
             },
         }
 
-        settings = LevelReversalStrategySettings(**data)
+        settings = HLSStrategySettings(**data)
 
         assert settings.levels == ["PrevHigh", "PrevLow"]
         assert settings.min_travel_points == 25.0
@@ -509,11 +504,11 @@ class TestLevelReversalStrategySettings:
         )  # Single contract: 100% at first target
 
 
-class TestProfileSettingsWithLevelReversal:
-    """Integration tests for ProfileSettings with level reversal strategy."""
+class TestProfileSettingsWithHLS:
+    """Integration tests for ProfileSettings with HLS strategy."""
 
-    def test_profile_has_level_reversal_strategy_by_default(self):
-        """Profile should include level_reversal_strategy with defaults."""
+    def test_profile_has_hls_strategy_by_default(self):
+        """Profile should include hls_strategy with defaults."""
         settings = ProfileSettings(
             position={"ticker": "MES1", "quantity": 10},
             qualification={"min_qualified_trade_alert_score": 65},
@@ -525,20 +520,20 @@ class TestProfileSettingsWithLevelReversal:
             },
         )
 
-        # Level reversal strategy with defaults should be present
-        assert settings.level_reversal_strategy is not None
-        assert len(settings.level_reversal_strategy.exit_strategy.targets) == 2
-        assert settings.level_reversal_strategy.exit_strategy.targets[0].points == 10.0
+        # HLS strategy with defaults should be present
+        assert settings.hls_strategy is not None
+        assert len(settings.hls_strategy.exit_strategy.targets) == 2
+        assert settings.hls_strategy.exit_strategy.targets[0].points == 10.0
 
-    def test_full_profile_with_level_reversal_enabled(self):
-        """Full profile with level reversal enabled in alert_types."""
+    def test_full_profile_with_hls_enabled(self):
+        """Full profile with HLS enabled in alert_types."""
         settings = ProfileSettings(
             position={"ticker": "MES1", "quantity": 10},
             qualification={
                 "min_qualified_trade_alert_score": 65,
                 "alert_types": {
                     "reversals": {"enabled": True, "trade_alert_ticker": "SPX"},
-                    "level_reversal": {"enabled": True, "trade_alert_ticker": "SPX"},
+                    "prior_rth_low_high_scalp": {"enabled": True, "trade_alert_ticker": "SPX"},
                 },
             },
             management={
@@ -549,18 +544,18 @@ class TestProfileSettingsWithLevelReversal:
             },
         )
 
-        # Level reversal enabled in alert_types
-        assert settings.qualification.alert_types.level_reversal.enabled is True
+        # HLS enabled in alert_types
+        assert settings.qualification.alert_types.prior_rth_low_high_scalp.enabled is True
 
         # Strategy settings with defaults
-        assert settings.level_reversal_strategy.min_travel_points == 20.0
-        assert settings.level_reversal_strategy.exit_strategy.stop_loss_points == 10.0
+        assert settings.hls_strategy.min_travel_points == 20.0
+        assert settings.hls_strategy.exit_strategy.stop_loss_points == 10.0
 
     def test_serialization_roundtrip(self):
-        """Profile with level reversal should serialize and deserialize correctly."""
+        """Profile with HLS should serialize and deserialize correctly."""
         from schemas.trading_profiles import (
-            LevelReversalStrategySettings,
-            LevelReversalExitStrategy,
+            HLSStrategySettings,
+            HLSExitStrategy,
         )
 
         original = ProfileSettings(
@@ -572,9 +567,9 @@ class TestProfileSettingsWithLevelReversal:
                     "stop_loss_points": 10.0,  # Points against trade
                 },
             },
-            level_reversal_strategy=LevelReversalStrategySettings(
+            hls_strategy=HLSStrategySettings(
                 levels=["PrevHigh", "PrevLow"],
-                exit_strategy=LevelReversalExitStrategy(
+                exit_strategy=HLSExitStrategy(
                     stop_loss_points=8.0,
                 ),
             ),
@@ -586,8 +581,8 @@ class TestProfileSettingsWithLevelReversal:
         # Deserialize
         restored = ProfileSettings(**data)
 
-        assert restored.level_reversal_strategy.levels == original.level_reversal_strategy.levels
+        assert restored.hls_strategy.levels == original.hls_strategy.levels
         assert (
-            restored.level_reversal_strategy.exit_strategy.stop_loss_points
-            == original.level_reversal_strategy.exit_strategy.stop_loss_points
+            restored.hls_strategy.exit_strategy.stop_loss_points
+            == original.hls_strategy.exit_strategy.stop_loss_points
         )

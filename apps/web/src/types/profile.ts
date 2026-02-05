@@ -65,10 +65,9 @@ export interface TradingProfileSettings {
     min_qualified_trade_alert_score: number
     alert_types?: {
       reversals?: AlertTypeConfig | boolean // boolean for backward compat
-      death_cross?: AlertTypeConfig | boolean
-      golden_cross?: AlertTypeConfig | boolean
+      mac?: AlertTypeConfig | boolean
       orb?: AlertTypeConfig | boolean
-      level_reversal?: AlertTypeConfig | boolean // Internal level touch alerts
+      prior_rth_low_high_scalp?: AlertTypeConfig | boolean // HLS: Prior RTH High/Low Scalp
       fvg_reversal?: AlertTypeConfig | boolean // FVG zone reversal alerts
     }
     level_context?: {

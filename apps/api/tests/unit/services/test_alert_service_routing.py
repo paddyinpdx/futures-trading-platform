@@ -2,7 +2,7 @@
 Unit tests for alert service routing.
 
 Tests the complete flow from alert message to correct database table:
-- TRADE alerts (REV, REVM, MAC, ORB, FVGREV) → AlertRepository → trade_alerts table
+- TRADE alerts (REV, REVM, MAC, ORB, FVGREV, HLS) → AlertRepository → trade_alerts table
 - CONTEXT alerts (KDL, MPL, MA, FVG, COND) → AlertRepository/ZoneRepository → levels/zones/conditions tables
 - PROXIMITY alerts (unknown sources) → LevelAlertRepository → level_alerts table
 
@@ -24,7 +24,7 @@ class TestTradeAlertRouting:
     """
     Test that TRADE alerts are stored correctly via AlertRepository.
 
-    TRADE alert sources: REV, REVM, MAC, ORB, FVGREV
+    TRADE alert sources: REV, REVM, MAC, ORB, FVGREV, HLS
     Target table: trade_alerts
     """
 
@@ -104,11 +104,59 @@ class TestTradeAlertRouting:
         assert row["source"] == "MAC"
 
     @pytest.mark.asyncio
+    async def test_hls_alert_stored_in_trade_alerts_table(self, db):
+        """
+        HLS (Prior RTH High/Low Scalp) alert should be stored in trade_alerts table.
+
+        HLS is an internally-generated alert from LevelTouchDetector.
+        Uses the format: HLS|{ticker}|{direction}|{score}|{level_name} touch at {price}
+        """
+        ticker = "SPX"
+        source = "HLS"
+
+        repo = AlertRepository(db)
+        alert_dict = {
+            "ticker": ticker,
+            "source": source,
+            "direction": "bearish",
+            "price": 6075.25,
+            "message": "HLS|SPX|bearish|75|PriorRTHHigh touch at 6075.25",
+            "icons": "HLS",
+        }
+
+        alert_id, is_new = await repo.store_trade_alert(alert_dict, "America/Los_Angeles")
+
+        # Verify in trade_alerts table with correct values
+        row = await db.fetchrow(
+            "SELECT * FROM trade_alerts WHERE id = $1",
+            alert_id,
+        )
+        assert row is not None, "HLS alert should be in trade_alerts table"
+        assert row["ticker"] == ticker
+        assert row["source"] == source
+        assert row["direction"] == "bearish"
+        assert float(row["price"]) == 6075.25
+
+        # Verify NOT in levels table
+        levels_count = await db.fetchval(
+            "SELECT COUNT(*) FROM levels WHERE source = 'HLS' AND ticker = $1",
+            ticker,
+        )
+        assert levels_count == 0, "HLS alert should NOT be in levels table"
+
+        # Verify NOT in level_alerts table
+        level_alerts_count = await db.fetchval(
+            "SELECT COUNT(*) FROM level_alerts WHERE source = 'HLS' AND ticker = $1",
+            ticker,
+        )
+        assert level_alerts_count == 0, "HLS alert should NOT be in level_alerts table"
+
+    @pytest.mark.asyncio
     async def test_all_trade_sources_stored_in_trade_alerts(self, db):
         """
-        All TRADE alert sources (REV, REVM, MAC, ORB, FVGREV) should go to trade_alerts.
+        All TRADE alert sources (REV, REVM, MAC, ORB, FVGREV, HLS) should go to trade_alerts.
         """
-        trade_sources = ["REV", "REVM", "MAC", "ORB", "FVGREV"]
+        trade_sources = ["REV", "REVM", "MAC", "ORB", "FVGREV", "HLS"]
         repo = AlertRepository(db)
 
         for source in trade_sources:
@@ -385,6 +433,51 @@ class TestMixedAlertRouting:
         assert context_in_level_alerts == 0, "CONTEXT alert should NOT be in level_alerts"
 
 
+class TestIsContextAlertRouting:
+    """
+    Test the actual is_context_alert() function from _parser.py.
+
+    This is the function that determines whether an alert is routed to
+    TradeAlertService (trade) or ContextAlertService (context).
+    Tests the real function, not a mirrored copy.
+    """
+
+    def test_hls_alert_is_not_context(self):
+        """HLS alerts must route as trade alerts, not context."""
+        from services.alerts._parser import is_context_alert
+
+        assert is_context_alert("HLS|SPX|bearish|75|PriorRTHHigh touch at 6075.25") is False
+
+    def test_all_trade_sources_are_not_context(self):
+        """All trade alert sources must return False from is_context_alert."""
+        from services.alerts._parser import is_context_alert
+
+        trade_messages = [
+            "REV|SPX|bullish|Pin Bar|75|6050.00",
+            "REVM|SPX|bearish|Manual|80|6040.00",
+            "MAC|MES1|bullish|Golden Cross|6048.75",
+            "ORB|SPX|bullish|Breakout|70|6060.00",
+            "FVGREV|SPX|bearish|Supply Zone|65|6030.00",
+            "HLS|SPX|bearish|75|PriorRTHHigh touch at 6075.25",
+        ]
+        for msg in trade_messages:
+            source = msg.split("|")[0]
+            assert is_context_alert(msg) is False, f"{source} should NOT be a context alert"
+
+    def test_context_sources_are_context(self):
+        """Context alert sources must return True from is_context_alert."""
+        from services.alerts._parser import is_context_alert
+
+        context_messages = [
+            "MA|MES1|5m8EMA|6048.75",
+            "KDL|SPX|prior_rth_high|6100.00",
+            "COND|SPX|opinion:6.5|overext:1.8",
+        ]
+        for msg in context_messages:
+            source = msg.split("|")[0]
+            assert is_context_alert(msg) is True, f"{source} should be a context alert"
+
+
 class TestServiceConsistency:
     """
     Meta-tests to verify service consistency with documented alert sources.
@@ -395,7 +488,7 @@ class TestServiceConsistency:
     """
 
     # Expected alert sources per service (must match apps/shared/alert_constants.py)
-    EXPECTED_TRADE_SOURCES = {"REV", "REVM", "MAC", "ORB", "FVGREV"}
+    EXPECTED_TRADE_SOURCES = {"REV", "REVM", "MAC", "ORB", "FVGREV", "HLS"}
     EXPECTED_CONTEXT_SOURCES = {
         "KDL",
         "MPL",

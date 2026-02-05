@@ -312,13 +312,12 @@ export function TradingProfiles() {
     })
   }
 
-  // Update both death_cross and golden_cross together (they share the MAC source)
+  // Update MAC alert type (5m 8 EMA cross - golden cross / death cross)
   const updateMACAlertType = (enabled: boolean, ticker?: string) => {
     updateQualification({
       alert_types: {
         ...editedSettings.qualification.alert_types,
-        death_cross: { enabled, trade_alert_ticker: ticker || null },
-        golden_cross: { enabled, trade_alert_ticker: ticker || null },
+        mac: { enabled, trade_alert_ticker: ticker || null },
       },
     })
   }
@@ -546,25 +545,24 @@ export function TradingProfiles() {
                       </select>
                     </div>
 
-                    {/* 5m 8 EMA Cross (death_cross + golden_cross) */}
+                    {/* 5m 8 EMA Cross (MAC) */}
                     <div className='flex items-center gap-3 ml-4'>
                       <label className='flex items-center gap-2 text-sm w-64'>
                         <input
                           type='checkbox'
-                          checked={getAlertTypeEnabled('death_cross', true)
-                            && getAlertTypeEnabled('golden_cross', true)}
+                          checked={getAlertTypeEnabled('mac', true)}
                           onChange={(e) =>
-                            updateMACAlertType(e.target.checked, getAlertTypeTicker('death_cross'))}
+                            updateMACAlertType(e.target.checked, getAlertTypeTicker('mac'))}
                           className='h-3.5 w-3.5'
                         />
                         5m 8 EMA Cross (MAC)
                       </label>
                       <span className='text-sm text-muted-foreground'>for</span>
                       <select
-                        value={getAlertTypeTicker('death_cross')}
+                        value={getAlertTypeTicker('mac')}
                         onChange={(e) =>
-                          updateMACAlertType(getAlertTypeEnabled('death_cross'), e.target.value)}
-                        disabled={!getAlertTypeEnabled('death_cross', true)}
+                          updateMACAlertType(getAlertTypeEnabled('mac'), e.target.value)}
+                        disabled={!getAlertTypeEnabled('mac', true)}
                         className='px-2 py-1 border rounded bg-background text-sm disabled:opacity-50'
                       >
                         {ALLOWED_TICKERS.map(t => <option key={t} value={t}>{t}</option>)}
@@ -600,9 +598,9 @@ export function TradingProfiles() {
                       <label className='flex items-center gap-2 text-sm'>
                         <input
                           type='checkbox'
-                          checked={getAlertTypeEnabled('level_reversal', false)}
+                          checked={getAlertTypeEnabled('prior_rth_low_high_scalp', false)}
                           onChange={(e) =>
-                            updateAlertType('level_reversal', e.target.checked, 'SPX')}
+                            updateAlertType('prior_rth_low_high_scalp', e.target.checked, 'SPX')}
                           className='h-3.5 w-3.5'
                         />
                         MES Prior RTH High/Low Scalp (HLS)

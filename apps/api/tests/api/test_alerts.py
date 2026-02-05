@@ -108,8 +108,7 @@ class TestAlertsSourceTickerFiltering:
     The active DEFAULT profile in seed data has:
       - position.ticker: MES1
       - reversals: enabled=True, trade_alert_ticker=SPX
-      - death_cross: enabled=True, trade_alert_ticker=SPX
-      - golden_cross: enabled=True, trade_alert_ticker=SPX
+      - mac: enabled=True, trade_alert_ticker=SPX
       - orb: enabled=True, trade_alert_ticker=SPX
 
     So enabled (source, ticker) pairs are:

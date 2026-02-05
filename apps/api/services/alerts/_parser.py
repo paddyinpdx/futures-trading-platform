@@ -165,6 +165,7 @@ def is_context_alert(message: str) -> bool:
         "MAC",  # MA Cross signals (golden/death crosses)
         "ORB",  # Opening Range Breakout signals
         "FVGREV",  # FVG Reversal signals (demand/supply zone reversals)
+        "HLS",  # Prior RTH High/Low Scalp (internal level touch alerts)
     }
 
     # If from a trade alert source, this is NOT a context alert

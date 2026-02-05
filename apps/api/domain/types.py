@@ -1628,8 +1628,8 @@ class ScaleOutExitTargetDict(TypedDict):
     quantity: int
 
 
-class LvlRevExitSettingsDict(TypedDict, total=False):
-    """Exit settings built for LVLREV trades."""
+class HLSExitSettingsDict(TypedDict, total=False):
+    """Exit settings built for HLS (Prior RTH High/Low Scalp) trades."""
 
     scale_out: ScaleOutSettingsDict
     stop_loss_points: float

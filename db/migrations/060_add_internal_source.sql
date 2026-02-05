@@ -9,4 +9,4 @@ CREATE INDEX idx_trade_alerts_internal_source ON trade_alerts(internal_source)
     WHERE internal_source IS NOT NULL;
 
 -- Comments for documentation
-COMMENT ON COLUMN trade_alerts.internal_source IS 'For internally generated alerts: level_reversal, etc. NULL = from TradingView';
+COMMENT ON COLUMN trade_alerts.internal_source IS 'For internally generated alerts: prior_rth_low_high_scalp (HLS), etc. NULL = from TradingView';

@@ -3,7 +3,7 @@ Unit tests for additional TradeService helper methods.
 
 Tests cover:
 - _build_ticker_prices: Multi-ticker price aggregation
-- _build_lvlrev_scale_out_settings: Level reversal scale-out builder
+- _build_hls_scale_out_settings: HLS scale-out builder
 - get_open_trades_filtered: Filtered trade retrieval
 - check_live_orders: Live order checking
 - _get_check_time / _get_check_datetime: Time extraction helpers
@@ -138,12 +138,12 @@ class TestBuildTickerPrices:
 
 
 # =============================================================================
-# Test: _build_lvlrev_scale_out_settings
+# Test: _build_hls_scale_out_settings
 # =============================================================================
 
 
-class TestBuildLvlrevScaleOutSettings:
-    """Test _build_lvlrev_scale_out_settings for level reversal scale-out."""
+class TestBuildHlsScaleOutSettings:
+    """Test _build_hls_scale_out_settings for HLS scale-out."""
 
     @pytest.mark.asyncio
     async def test_builds_scale_out_from_profile(
@@ -164,7 +164,7 @@ class TestBuildLvlrevScaleOutSettings:
         ]
         mock_exit_strategy.runner_breakeven_trigger = 15.0
         mock_exit_strategy.stop_loss_points = 10.0
-        mock_profile_settings.level_reversal_strategy.exit_strategy = mock_exit_strategy
+        mock_profile_settings.hls_strategy.exit_strategy = mock_exit_strategy
 
         mock_config_service = MagicMock()
         mock_config_service.get_profile_settings = AsyncMock(return_value=mock_profile_settings)
@@ -173,7 +173,7 @@ class TestBuildLvlrevScaleOutSettings:
             "services.trading.trade_service.get_profile_config_service",
             return_value=mock_config_service,
         ):
-            result = await service._build_lvlrev_scale_out_settings(trade_quantity=10)
+            result = await service._build_hls_scale_out_settings(trade_quantity=10)
 
         assert result is not None
         # Result now returns {"scale_out": {...}, "stop_loss_points": ...}
@@ -204,7 +204,7 @@ class TestBuildLvlrevScaleOutSettings:
         ]
         mock_exit_strategy.runner_breakeven_trigger = None
         mock_exit_strategy.stop_loss_points = 10.0
-        mock_profile_settings.level_reversal_strategy.exit_strategy = mock_exit_strategy
+        mock_profile_settings.hls_strategy.exit_strategy = mock_exit_strategy
 
         mock_config_service = MagicMock()
         mock_config_service.get_profile_settings = AsyncMock(return_value=mock_profile_settings)
@@ -213,7 +213,7 @@ class TestBuildLvlrevScaleOutSettings:
             "services.trading.trade_service.get_profile_config_service",
             return_value=mock_config_service,
         ):
-            result = await service._build_lvlrev_scale_out_settings(trade_quantity=1)
+            result = await service._build_hls_scale_out_settings(trade_quantity=1)
 
         assert result is not None
         # Single contract = only 1 target, quantity = 1
@@ -234,7 +234,7 @@ class TestBuildLvlrevScaleOutSettings:
             "services.trading.trade_service.get_profile_config_service",
             return_value=None,
         ):
-            result = await service._build_lvlrev_scale_out_settings(trade_quantity=10)
+            result = await service._build_hls_scale_out_settings(trade_quantity=10)
 
         assert result is None
 
@@ -256,7 +256,7 @@ class TestBuildLvlrevScaleOutSettings:
         ]
         mock_exit_strategy.runner_breakeven_trigger = None
         mock_exit_strategy.stop_loss_points = 10.0
-        mock_profile_settings.level_reversal_strategy.exit_strategy = mock_exit_strategy
+        mock_profile_settings.hls_strategy.exit_strategy = mock_exit_strategy
 
         mock_config_service = MagicMock()
         mock_config_service.get_profile_settings = AsyncMock(return_value=mock_profile_settings)
@@ -265,7 +265,7 @@ class TestBuildLvlrevScaleOutSettings:
             "services.trading.trade_service.get_profile_config_service",
             return_value=mock_config_service,
         ):
-            result = await service._build_lvlrev_scale_out_settings(trade_quantity=2)
+            result = await service._build_hls_scale_out_settings(trade_quantity=2)
 
         assert result["scale_out"]["targets"][0]["quantity"] == 1  # Minimum 1
 

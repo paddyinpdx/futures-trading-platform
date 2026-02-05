@@ -22,9 +22,9 @@ VALUES (
         "min_qualified_trade_alert_score": 65,
         "alert_types": {
           "reversals": true,
-          "death_cross": true,
-          "golden_cross": true,
-          "orb": false
+          "mac": true,
+          "orb": false,
+          "prior_rth_low_high_scalp": {"enabled": true, "trade_alert_ticker": "SPX"}
         },
         "level_context": {
           "threshold": 5,

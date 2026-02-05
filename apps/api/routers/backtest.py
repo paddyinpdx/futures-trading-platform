@@ -274,16 +274,14 @@ def _validate_backtest_request(
     enabled_alert_types = []
     if alert_types.reversals and alert_types.reversals.enabled:
         enabled_alert_types.append("reversals")
-    if alert_types.death_cross and alert_types.death_cross.enabled:
-        enabled_alert_types.append("death_cross")
-    if alert_types.golden_cross and alert_types.golden_cross.enabled:
-        enabled_alert_types.append("golden_cross")
+    if alert_types.mac and alert_types.mac.enabled:
+        enabled_alert_types.append("mac")
     if alert_types.orb and alert_types.orb.enabled:
         enabled_alert_types.append("orb")
     if not enabled_alert_types:
         errors.append(
             "Profile must have at least one alert type enabled in qualification.alert_types "
-            "(reversals, death_cross, golden_cross, or orb)"
+            "(reversals, mac, orb, etc.)"
         )
 
     if errors:

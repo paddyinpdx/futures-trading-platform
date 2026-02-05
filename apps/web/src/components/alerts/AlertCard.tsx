@@ -96,13 +96,13 @@ export function AlertCard({ alert }: AlertCardProps) {
       }
     }
 
-    // Level Reversal (internal level touch alerts)
-    if (msg.includes('lvlrev|')) {
-      const lvlColor = isBullish
+    // HLS - Prior RTH High/Low Scalp (internal level touch alerts)
+    if (msg.includes('hls|')) {
+      const hlsColor = isBullish
         ? 'bg-teal-500/20 text-teal-700 dark:text-teal-400 border-teal-500/30'
         : 'bg-amber-500/20 text-amber-700 dark:text-amber-400 border-amber-500/30'
       return {
-        badge: { icon: '📍', label: 'Level Rev', color: lvlColor },
+        badge: { icon: '📍', label: 'HLS', color: hlsColor },
         borderColor: isBullish ? 'border-l-teal-500' : 'border-l-amber-500',
         bgColor: isBullish ? 'bg-teal-500/5' : 'bg-amber-500/5',
       }

@@ -248,16 +248,16 @@ class LevelTouchDetector:
             time_context: Optional TimeContext for backtesting
         """
         # Create alert message in same format as TradingView alerts
-        message = f"LVLREV|{self.ticker}|{direction}|{self.config.raw_score}|{level_name} touch at {touch_price:.2f}"
+        message = f"HLS|{self.ticker}|{direction}|{self.config.raw_score}|{level_name} touch at {touch_price:.2f}"
 
         alert_input = TradeAlertInput(
             ticker=self.ticker,
-            source="LVLREV",  # Level Reversal source
+            source="HLS",  # Prior RTH High/Low Scalp source
             direction=direction,
             raw_score=self.config.raw_score,
             price=touch_price,
             message=message,
-            icons="LVL",
+            icons="HLS",
             timestamp=timestamp,
         )
 

@@ -23,8 +23,7 @@ VALUES (
         "min_qualified_trade_alert_score": 65,
         "alert_types": {
           "reversals": true,
-          "death_cross": true,
-          "golden_cross": true,
+          "mac": true,
           "orb": false
         },
         "level_context": {

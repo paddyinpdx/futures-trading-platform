@@ -608,10 +608,10 @@ CHECK_SECONDS_PER_DAY = 1
 # Some alert types have multiple source codes (e.g., REV and REVM for reversals)
 ALERT_TYPE_TO_SOURCES = {
     "reversals": ["REV", "REVM"],  # REVM = manually submitted REV
-    "death_cross": ["MAC"],
-    "golden_cross": ["MAC"],
+    "mac": ["MAC"],
     "orb": ["ORB"],
     "fvg_reversal": ["FVGREV"],
+    "prior_rth_low_high_scalp": ["HLS"],
 }
 
 # Progress callback type: (message: str, percent_complete: int) -> None

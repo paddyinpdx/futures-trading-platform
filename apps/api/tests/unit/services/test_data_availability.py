@@ -479,7 +479,7 @@ class TestBuildUsableAlertPairs:
         # Default: only reversals (REV + REVM) enabled; others disabled by default
         assert ("REV", "MES1") in pairs
         assert ("REVM", "MES1") in pairs  # REVM is also enabled when reversals enabled
-        # death_cross, golden_cross, orb, etc. are disabled by default
+        # mac, orb, etc. are disabled by default
         assert ("MAC", "MES1") not in pairs
         assert ("ORB", "MES1") not in pairs
 
@@ -493,8 +493,7 @@ class TestBuildUsableAlertPairs:
                 "qualification": {
                     "alert_types": {
                         "reversals": {"enabled": True},
-                        "death_cross": {"enabled": False},
-                        "golden_cross": {"enabled": False},
+                        "mac": {"enabled": False},
                         "orb": {"enabled": False},
                     },
                 },
@@ -504,7 +503,7 @@ class TestBuildUsableAlertPairs:
 
         assert ("REV", "SPX") in pairs
         assert ("REVM", "SPX") in pairs  # REVM is also enabled when reversals enabled
-        assert ("MAC", "SPX") not in pairs  # Both death_cross and golden_cross disabled
+        assert ("MAC", "SPX") not in pairs  # mac disabled
         assert ("ORB", "SPX") not in pairs
 
     def test_new_object_format_with_custom_ticker(self):
@@ -516,8 +515,7 @@ class TestBuildUsableAlertPairs:
                 "qualification": {
                     "alert_types": {
                         "reversals": {"enabled": True, "trade_alert_ticker": "SPX"},
-                        "death_cross": {"enabled": True, "trade_alert_ticker": "MES1"},
-                        "golden_cross": {"enabled": True, "trade_alert_ticker": "MES1"},
+                        "mac": {"enabled": True, "trade_alert_ticker": "MES1"},
                     },
                 },
             }
@@ -562,7 +560,7 @@ class TestBuildUsableAlertPairs:
                 "qualification": {
                     "alert_types": {
                         "reversals": {"enabled": False, "trade_alert_ticker": "SPX"},
-                        "death_cross": {
+                        "mac": {
                             "enabled": True,
                             "trade_alert_ticker": "MES1",
                         },  # Enable one type
@@ -577,7 +575,7 @@ class TestBuildUsableAlertPairs:
         assert ("REV", "MES1") not in pairs
         assert ("REVM", "SPX") not in pairs
         assert ("REVM", "MES1") not in pairs
-        # death_cross should be in pairs
+        # mac should be in pairs
         assert ("MAC", "MES1") in pairs
 
     def test_mixed_tickers_for_different_alert_types(self):
@@ -589,8 +587,7 @@ class TestBuildUsableAlertPairs:
                 "qualification": {
                     "alert_types": {
                         "reversals": {"enabled": True, "trade_alert_ticker": "SPX"},
-                        "death_cross": {"enabled": True, "trade_alert_ticker": "MES1"},
-                        "golden_cross": {"enabled": True, "trade_alert_ticker": "MES1"},
+                        "mac": {"enabled": True, "trade_alert_ticker": "MES1"},
                         "orb": {"enabled": True, "trade_alert_ticker": "SPX"},
                         "fvg_reversal": {"enabled": True, "trade_alert_ticker": "MES1"},
                     },
@@ -604,7 +601,7 @@ class TestBuildUsableAlertPairs:
         assert ("MAC", "MES1") in pairs
         assert ("ORB", "SPX") in pairs
         assert ("FVGREV", "MES1") in pairs  # FVGREV now explicitly enabled
-        # REV, REVM, MAC, ORB, FVGREV (MAC appears once for both death/golden)
+        # REV, REVM, MAC, ORB, FVGREV
         assert len(pairs) == 5
 
 
@@ -665,8 +662,7 @@ class TestGetEnabledSourceTickerPairs:
                 "qualification": {
                     "alert_types": {
                         "reversals": {"enabled": True, "trade_alert_ticker": "SPX"},
-                        "death_cross": {"enabled": True, "trade_alert_ticker": "MES1"},
-                        "golden_cross": {"enabled": True, "trade_alert_ticker": "MES1"},
+                        "mac": {"enabled": True, "trade_alert_ticker": "MES1"},
                     },
                 },
             }
@@ -688,8 +684,7 @@ class TestGetEnabledSourceTickerPairs:
                 "qualification": {
                     "alert_types": {
                         "reversals": {"enabled": True, "trade_alert_ticker": "SPX"},
-                        "death_cross": {"enabled": False},
-                        "golden_cross": {"enabled": False},
+                        "mac": {"enabled": False},
                     },
                 },
             }

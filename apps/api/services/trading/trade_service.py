@@ -40,7 +40,7 @@ from domain.types import (
     ExitSettingsDict,
     FVGZoneDict,
     JsonValue,
-    LvlRevExitSettingsDict,
+    HLSExitSettingsDict,
     MarketConditionsDict,
     ParsedTradeAlertDict,
     PartialCloseResultDict,
@@ -1803,20 +1803,18 @@ class TradeService:
             log_info(
                 f"DEBUG: _create_trade: profile={profile_name}, exit_settings_resolved={exit_settings_resolved is not None}"
             )
-        # For LVLREV alerts, inject scale-out exit strategy from level_reversal_strategy
+        # For HLS alerts, inject scale-out exit strategy from hls_strategy
         alert_source = alert.get("source", "")
-        if alert_source == "LVLREV":
-            lvlrev_exit_settings = await self._build_lvlrev_scale_out_settings(trade_quantity)
-            if lvlrev_exit_settings:
+        if alert_source == "HLS":
+            hls_exit_settings = await self._build_hls_scale_out_settings(trade_quantity)
+            if hls_exit_settings:
                 if exit_settings_resolved is None:
                     exit_settings_resolved = {}
-                exit_settings_resolved["scale_out"] = lvlrev_exit_settings["scale_out"]
-                exit_settings_resolved["stop_loss_points"] = lvlrev_exit_settings[
-                    "stop_loss_points"
-                ]
+                exit_settings_resolved["scale_out"] = hls_exit_settings["scale_out"]
+                exit_settings_resolved["stop_loss_points"] = hls_exit_settings["stop_loss_points"]
                 log_info(
-                    f"LVLREV trade: applied scale-out settings "
-                    f"(qty={trade_quantity}, targets={len(lvlrev_exit_settings['scale_out'].get('targets', []))})"
+                    f"HLS trade: applied scale-out settings "
+                    f"(qty={trade_quantity}, targets={len(hls_exit_settings['scale_out'].get('targets', []))})"
                 )
 
         exit_settings_json = json.dumps(exit_settings_resolved) if exit_settings_resolved else None
@@ -1970,11 +1968,11 @@ class TradeService:
     # PRIVATE - Helpers
     # =========================================================================
 
-    async def _build_lvlrev_scale_out_settings(
+    async def _build_hls_scale_out_settings(
         self, trade_quantity: int
-    ) -> LvlRevExitSettingsDict | None:
+    ) -> HLSExitSettingsDict | None:
         """
-        Build scale-out settings for LVLREV trades from profile's level_reversal_strategy.
+        Build scale-out settings for HLS trades from profile's hls_strategy.
 
         Converts percentage-based targets to absolute quantities.
         For single-contract positions, 100% exits at first target (no runner).
@@ -1990,7 +1988,7 @@ class TradeService:
             return None
 
         settings = await profile_config_service.get_profile_settings()
-        exit_strategy = settings.level_reversal_strategy.exit_strategy
+        exit_strategy = settings.hls_strategy.exit_strategy
 
         # Convert percentage targets to absolute quantities
         targets: list[ScaleOutTargetDict] = []
@@ -2019,7 +2017,7 @@ class TradeService:
         if not targets:
             return None
 
-        result: LvlRevExitSettingsDict = {
+        result: HLSExitSettingsDict = {
             "scale_out": {
                 "enabled": True,
                 "targets": targets,

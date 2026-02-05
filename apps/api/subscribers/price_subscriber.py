@@ -885,16 +885,16 @@ class LevelTouchSubscriber:
                 self._logged_not_enabled = True
             return
 
-        # Check if level_reversal is enabled in the profile
+        # Check if prior_rth_low_high_scalp (HLS) is enabled in the profile
         alert_types = settings.qualification.alert_types
-        if not alert_types.level_reversal.enabled:
+        if not alert_types.prior_rth_low_high_scalp.enabled:
             if not self._logged_not_enabled:
                 log_debug("Level touch detection not enabled in profile")
                 self._logged_not_enabled = True
             return
 
-        # Build config from profile's level_reversal_strategy
-        strategy = settings.level_reversal_strategy
+        # Build config from profile's hls_strategy
+        strategy = settings.hls_strategy
         config = LevelTouchConfig(
             enabled=True,
             levels=strategy.levels,
