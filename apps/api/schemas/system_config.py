@@ -53,21 +53,6 @@ class TickerConfig(BaseModel):
     option_prefix: str = Field(description="Option symbol prefix (e.g., SPXW)")
 
 
-class TradesRequireApprovalConfig(BaseModel):
-    """Configuration for when trades require manual approval."""
-
-    always: bool = Field(default=False, description="If true, all trades require approval")
-    small_gaps_not_filled_by_initial_balance_period: bool = Field(
-        default=True, description="Require approval for unfilled small gaps"
-    )
-    large_gaps_not_filled_by_initial_balance_period: bool = Field(
-        default=True, description="Require approval for unfilled large gaps"
-    )
-    minutes_before_market_close: int = Field(
-        default=45, description="Require approval within N minutes of close"
-    )
-
-
 class SystemConfig(BaseModel):
     """
     System-wide configuration from system.yml trading section.
@@ -81,7 +66,6 @@ class SystemConfig(BaseModel):
     """
 
     # Core settings
-    enabled: bool = Field(default=True, description="Whether trading is enabled")
     live_trading: bool = Field(
         default=False, description="If true, place real orders via Schwab API"
     )
@@ -107,16 +91,6 @@ class SystemConfig(BaseModel):
     allowed_tickers: list[str] = Field(
         default_factory=lambda: ["SPX", "MES1"], description="Tickers allowed for trading"
     )
-
-    # Trade approval rules
-    trades_require_approval: TradesRequireApprovalConfig = Field(
-        default_factory=TradesRequireApprovalConfig,
-        description="Conditions requiring manual trade approval",
-    )
-
-    # TTS announcements
-    announce_trades: bool = Field(default=True, description="Announce trades via TTS")
-    announce_report: bool = Field(default=True, description="Announce daily report via TTS")
 
     # Testing/development
     mock_rth_start_time: int | None = Field(

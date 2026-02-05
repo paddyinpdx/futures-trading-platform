@@ -6,11 +6,7 @@ Tests the Pydantic model that validates system.yml configuration.
 
 import pytest
 
-from schemas.system_config import (
-    AccountConfig,
-    SystemConfig,
-    TickerConfig,
-)
+from schemas.system_config import AccountConfig, SystemConfig, TickerConfig
 
 
 class TestAccountConfig:
@@ -73,7 +69,6 @@ class TestSystemConfig:
         """Empty config should use all defaults."""
         config = SystemConfig()
 
-        assert config.enabled is True
         assert config.live_trading is False
         assert config.timezone == "America/Los_Angeles"
         assert config.market_open == "06:30"
@@ -81,13 +76,11 @@ class TestSystemConfig:
         assert config.last_entry_time == "12:30"
         assert config.active_account == "Demo"
         assert config.accounts == []
-        assert config.announce_trades is True
         assert config.mock_rth_start_time is None
 
     def test_parses_from_dict(self):
         """Should parse from raw YAML-like dict."""
         raw = {
-            "enabled": True,
             "live_trading": True,
             "timezone": "America/New_York",
             "market_open": "09:30",
@@ -169,27 +162,6 @@ class TestSystemConfig:
         assert config.get_ticker_symbol("UNKNOWN") == "UNKNOWN"
         assert config.get_ticker_strike_width("UNKNOWN") == 5
         assert config.get_ticker_option_prefix("UNKNOWN") == "UNKNOWN"
-
-    def test_trades_require_approval_defaults(self):
-        """Approval config should have defaults."""
-        config = SystemConfig()
-
-        assert config.trades_require_approval.always is False
-        assert config.trades_require_approval.minutes_before_market_close == 45
-
-    def test_trades_require_approval_from_dict(self):
-        """Should parse approval config from dict."""
-        raw = {
-            "trades_require_approval": {
-                "always": True,
-                "minutes_before_market_close": 30,
-            }
-        }
-
-        config = SystemConfig.model_validate(raw)
-
-        assert config.trades_require_approval.always is True
-        assert config.trades_require_approval.minutes_before_market_close == 30
 
 
 class TestTickerConfig:

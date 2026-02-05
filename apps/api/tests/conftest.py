@@ -279,7 +279,6 @@ async def system_config(db_pool):
         accounts=accounts,
         active_account=yaml_config.get("active_account", "Test"),
         live_trading=False,  # Always False for tests
-        announce_trades=False,  # No TTS in tests
     )
 
 

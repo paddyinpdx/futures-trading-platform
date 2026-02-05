@@ -3,7 +3,7 @@ Configuration Loader
 
 Loads SystemConfig from multiple sources:
 1. Constants (market hours, timezone)
-2. Database (runtime settings like live_trading, announce_trades)
+2. Database (runtime settings like live_trading)
 3. Environment variables (KERYX_LIVE_TRADING, KERYX_ACTIVE_ACCOUNT)
 4. YAML file (accounts, ticker_config - complex structures)
 
@@ -77,14 +77,8 @@ async def load_system_config(db_pool: Optional[asyncpg.Pool] = None) -> SystemCo
             db_settings = await settings_repo.get_all()
 
             # Map database keys to SystemConfig fields
-            if "enabled" in db_settings:
-                config["enabled"] = db_settings["enabled"]
             if "live_trading" in db_settings:
                 config["live_trading"] = db_settings["live_trading"]
-            if "announce_trades" in db_settings:
-                config["announce_trades"] = db_settings["announce_trades"]
-            if "announce_report" in db_settings:
-                config["announce_report"] = db_settings["announce_report"]
             if "mock_rth_start_time" in db_settings:
                 config["mock_rth_start_time"] = db_settings["mock_rth_start_time"]
 
@@ -102,8 +96,6 @@ async def load_system_config(db_pool: Optional[asyncpg.Pool] = None) -> SystemCo
         config["allowed_tickers"] = yaml_config["allowed_tickers"]
     if yaml_config.get("active_account"):
         config["active_account"] = yaml_config["active_account"]
-    if yaml_config.get("trades_require_approval"):
-        config["trades_require_approval"] = yaml_config["trades_require_approval"]
     if yaml_config.get("last_entry_time"):
         config["last_entry_time"] = yaml_config["last_entry_time"]
 
@@ -112,11 +104,6 @@ async def load_system_config(db_pool: Optional[asyncpg.Pool] = None) -> SystemCo
     if env_live_trading is not None:
         config["live_trading"] = env_live_trading
         log_info(f"KERYX_LIVE_TRADING override: {env_live_trading}")
-
-    env_enabled = _get_env_bool("KERYX_ENABLED")
-    if env_enabled is not None:
-        config["enabled"] = env_enabled
-        log_info(f"KERYX_ENABLED override: {env_enabled}")
 
     env_active_account = os.getenv("KERYX_ACTIVE_ACCOUNT")
     if env_active_account:
@@ -162,18 +149,10 @@ def load_system_config_sync() -> SystemConfig:
         config["allowed_tickers"] = yaml_config["allowed_tickers"]
     if yaml_config.get("active_account"):
         config["active_account"] = yaml_config["active_account"]
-    if yaml_config.get("trades_require_approval"):
-        config["trades_require_approval"] = yaml_config["trades_require_approval"]
     if yaml_config.get("last_entry_time"):
         config["last_entry_time"] = yaml_config["last_entry_time"]
-
-    # Legacy YAML fields (for backward compatibility during migration)
-    if yaml_config.get("enabled") is not None:
-        config["enabled"] = yaml_config["enabled"]
     if yaml_config.get("live_trading") is not None:
         config["live_trading"] = yaml_config["live_trading"]
-    if yaml_config.get("announce_trades") is not None:
-        config["announce_trades"] = yaml_config["announce_trades"]
     if yaml_config.get("mock_rth_start_time") is not None:
         config["mock_rth_start_time"] = yaml_config["mock_rth_start_time"]
 
@@ -181,10 +160,6 @@ def load_system_config_sync() -> SystemConfig:
     env_live_trading = _get_env_bool("KERYX_LIVE_TRADING")
     if env_live_trading is not None:
         config["live_trading"] = env_live_trading
-
-    env_enabled = _get_env_bool("KERYX_ENABLED")
-    if env_enabled is not None:
-        config["enabled"] = env_enabled
 
     env_active_account = os.getenv("KERYX_ACTIVE_ACCOUNT")
     if env_active_account:
