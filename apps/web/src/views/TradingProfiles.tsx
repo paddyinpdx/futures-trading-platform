@@ -593,17 +593,18 @@ export function TradingProfiles() {
                       </select>
                     </div>
 
-                    {/* MES Prior RTH High/Low Scalp (internal level touch alerts) */}
+                    {/* Prior RTH High/Low Scalp (internal level touch alerts, MES1 only) */}
                     <div className='flex items-center gap-3 ml-4 h-7'>
-                      <label className='flex items-center gap-2 text-sm'>
+                      <label className='flex items-center gap-2 text-sm w-64'>
                         <input
                           type='checkbox'
                           checked={getAlertTypeEnabled('hls', false)}
-                          onChange={(e) => updateAlertType('hls', e.target.checked, 'SPX')}
+                          onChange={(e) => updateAlertType('hls', e.target.checked, 'MES1')}
                           className='h-3.5 w-3.5'
                         />
-                        MES Prior RTH High/Low Scalp (HLS)
+                        Prior RTH High/Low Scalp (HLS)
                       </label>
+                      <span className='text-sm text-muted-foreground'>for MES1 (only)</span>
                     </div>
 
                     {/* FVG Reversal */}
@@ -1074,7 +1075,7 @@ export function TradingProfiles() {
 
                         {/* Note about MES Prior RTH High/Low Scalp */}
                         <div className='ml-4 text-xs text-muted-foreground/70 italic'>
-                          Note: Does not apply to MES Prior RTH High/Low Scalp (HLS) — those use
+                          Note: Does not apply to Prior RTH High/Low Scalp (HLS) — those use
                           backtest-optimized settings.
                         </div>
                       </>

@@ -83,7 +83,7 @@ class AlertTypesSettings(BaseModel):
         default_factory=lambda: AlertTypeConfig(enabled=False, trade_alert_ticker=None)
     )
     hls: AlertTypeConfig = Field(
-        default_factory=lambda: AlertTypeConfig(enabled=False, trade_alert_ticker=None),
+        default_factory=lambda: AlertTypeConfig(enabled=False, trade_alert_ticker="MES1"),
         description="Prior RTH High/Low Scalp (HLS). Uses strategy-specific exit settings.",
     )
     fvgrev: AlertTypeConfig = Field(
@@ -107,6 +107,12 @@ class AlertTypesSettings(BaseModel):
         if isinstance(v, bool):
             return AlertTypeConfig(enabled=v, trade_alert_ticker=None)
         return v
+
+    @model_validator(mode="after")
+    def enforce_hls_ticker(self) -> "AlertTypesSettings":
+        """HLS alerts are MES1-only (generated internally from MES level data)."""
+        self.hls.trade_alert_ticker = "MES1"
+        return self
 
     @model_validator(mode="after")
     def at_least_one_enabled(self) -> "AlertTypesSettings":

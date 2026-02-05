@@ -533,7 +533,7 @@ class TestProfileSettingsWithHLS:
                 "min_qualified_trade_alert_score": 65,
                 "alert_types": {
                     "rev": {"enabled": True, "trade_alert_ticker": "SPX"},
-                    "hls": {"enabled": True, "trade_alert_ticker": "SPX"},
+                    "hls": {"enabled": True, "trade_alert_ticker": "MES1"},
                 },
             },
             management={

@@ -24,7 +24,7 @@ VALUES (
           "rev": true,
           "mac": true,
           "orb": false,
-          "hls": {"enabled": true, "trade_alert_ticker": "SPX"}
+          "hls": {"enabled": true, "trade_alert_ticker": "MES1"}
         },
         "level_alignment": {
           "max_distance": 30.0,
