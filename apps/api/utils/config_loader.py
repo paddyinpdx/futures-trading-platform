@@ -5,7 +5,7 @@ Loads SystemConfig from multiple sources:
 1. Constants (market hours, timezone)
 2. Database (runtime settings like live_trading)
 3. Environment variables (KERYX_LIVE_TRADING, KERYX_ACTIVE_ACCOUNT)
-4. YAML file (accounts, ticker_config - complex structures)
+4. YAML file (accounts, allowed_tickers)
 
 This eliminates the need to restart the API to change runtime settings.
 """
@@ -21,7 +21,7 @@ from utils.logger import log_debug, log_info, log_warning
 
 
 def _load_yaml_config() -> dict[str, Any]:
-    """Load YAML config file (accounts and ticker_config only)."""
+    """Load YAML config file (accounts, allowed_tickers, etc.)."""
     config_paths = [
         "/config/system.yml",
         "./config/system.yml",
@@ -51,7 +51,7 @@ async def load_system_config(db_pool: Any = None) -> SystemConfig:
     Priority (highest to lowest):
     1. Environment variables (for deployment overrides)
     2. Database settings (for runtime changes)
-    3. YAML file (for accounts, ticker_config)
+    3. YAML file (for accounts, allowed_tickers)
     4. Constants (for market hours)
 
     Args:
@@ -85,12 +85,10 @@ async def load_system_config(db_pool: Any = None) -> SystemConfig:
         except Exception as e:  # noqa: BLE001 - graceful fallback
             log_warning(f"Could not load database settings: {e}")
 
-    # Load YAML for accounts, ticker_config, and user preferences
+    # Load YAML for accounts and user preferences
     yaml_config = _load_yaml_config()
     if yaml_config.get("accounts"):
         config["accounts"] = yaml_config["accounts"]
-    if yaml_config.get("ticker_config"):
-        config["ticker_config"] = yaml_config["ticker_config"]
     if yaml_config.get("allowed_tickers"):
         config["allowed_tickers"] = yaml_config["allowed_tickers"]
     if yaml_config.get("active_account"):
@@ -138,12 +136,10 @@ def load_system_config_sync() -> SystemConfig:
         "market_close": MARKET_CLOSE,
     }
 
-    # Load YAML for accounts, ticker_config, and user preferences
+    # Load YAML for accounts and user preferences
     yaml_config = _load_yaml_config()
     if yaml_config.get("accounts"):
         config["accounts"] = yaml_config["accounts"]
-    if yaml_config.get("ticker_config"):
-        config["ticker_config"] = yaml_config["ticker_config"]
     if yaml_config.get("allowed_tickers"):
         config["allowed_tickers"] = yaml_config["allowed_tickers"]
     if yaml_config.get("active_account"):

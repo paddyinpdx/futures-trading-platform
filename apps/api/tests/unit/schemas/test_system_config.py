@@ -4,9 +4,7 @@ Unit tests for SystemConfig schema.
 Tests the Pydantic model that validates system.yml configuration.
 """
 
-import pytest
-
-from schemas.system_config import AccountConfig, SystemConfig, TickerConfig
+from schemas.system_config import AccountConfig, SystemConfig
 
 
 class TestAccountConfig:
@@ -136,45 +134,3 @@ class TestSystemConfig:
         )
 
         assert config.get_active_account() is None
-
-    def test_ticker_config_parsing(self):
-        """Should parse ticker configuration."""
-        raw = {
-            "ticker_config": {
-                "SPX": {"symbol": "$SPX", "strike_width": 5, "option_prefix": "SPXW"},
-                "SPY": {"symbol": "SPY", "strike_width": 1, "option_prefix": "SPY"},
-            }
-        }
-
-        config = SystemConfig.model_validate(raw)
-
-        assert config.get_ticker_symbol("SPX") == "$SPX"
-        assert config.get_ticker_strike_width("SPX") == 5
-        assert config.get_ticker_option_prefix("SPX") == "SPXW"
-
-        assert config.get_ticker_symbol("SPY") == "SPY"
-        assert config.get_ticker_strike_width("SPY") == 1
-
-    def test_ticker_config_defaults_for_unknown(self):
-        """Should return sensible defaults for unknown tickers."""
-        config = SystemConfig()
-
-        assert config.get_ticker_symbol("UNKNOWN") == "UNKNOWN"
-        assert config.get_ticker_strike_width("UNKNOWN") == 5
-        assert config.get_ticker_option_prefix("UNKNOWN") == "UNKNOWN"
-
-
-class TestTickerConfig:
-    """Tests for TickerConfig model."""
-
-    def test_requires_symbol_and_option_prefix(self):
-        """Symbol and option_prefix are required."""
-        from pydantic import ValidationError
-
-        with pytest.raises(ValidationError):
-            TickerConfig()
-
-        # Works with required fields
-        config = TickerConfig(symbol="$SPX", option_prefix="SPXW")
-        assert config.symbol == "$SPX"
-        assert config.strike_width == 5  # default

@@ -45,14 +45,6 @@ class AccountConfig(BaseModel):
         return not self.is_demo() and self.enabled
 
 
-class TickerConfig(BaseModel):
-    """Configuration for a specific ticker's Schwab integration."""
-
-    symbol: str = Field(description="Schwab API symbol (e.g., $SPX for SPX)")
-    strike_width: int = Field(default=5, description="Strike interval in points")
-    option_prefix: str = Field(description="Option symbol prefix (e.g., SPXW)")
-
-
 class SystemConfig(BaseModel):
     """
     System-wide configuration from system.yml trading section.
@@ -84,10 +76,6 @@ class SystemConfig(BaseModel):
     )
     active_account: str = Field(default="Demo", description="Active account name for auto-trading")
 
-    # Ticker configuration (maps ticker -> Schwab config)
-    ticker_config: dict[str, TickerConfig] = Field(
-        default_factory=dict, description="Per-ticker Schwab API configuration"
-    )
     allowed_tickers: list[str] = Field(
         default_factory=lambda: ["SPX", "MES1"], description="Tickers allowed for trading"
     )
@@ -108,18 +96,3 @@ class SystemConfig(BaseModel):
     def get_active_account(self) -> AccountConfig | None:
         """Get the currently active account."""
         return self.get_account(self.active_account)
-
-    def get_ticker_symbol(self, ticker: str) -> str:
-        """Get Schwab API symbol for ticker."""
-        config = self.ticker_config.get(ticker)
-        return config.symbol if config else ticker
-
-    def get_ticker_strike_width(self, ticker: str) -> int:
-        """Get strike width for ticker."""
-        config = self.ticker_config.get(ticker)
-        return config.strike_width if config else 5
-
-    def get_ticker_option_prefix(self, ticker: str) -> str:
-        """Get option prefix for ticker."""
-        config = self.ticker_config.get(ticker)
-        return config.option_prefix if config else ticker

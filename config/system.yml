@@ -25,18 +25,6 @@ trading:
   # Active account for auto-trading (webhook alerts use this account)
   active_account: "Brokerage"
 
-  # Ticker symbol mapping for Schwab API
-  ticker_config:
-    SPX:
-      symbol: "$SPX"  # Schwab uses $SPX symbol
-      strike_width: 5
-      option_prefix: "SPXW"
-
-    SPY:
-      symbol: "SPY"  # Schwab uses SPY symbol
-      strike_width: 1
-      option_prefix: "SPY"
-
   # Timing
   timezone: "America/Los_Angeles"
   market_open: "06:30"      # RTH open (PT)
