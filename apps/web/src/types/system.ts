@@ -27,8 +27,6 @@ export interface SystemStatus {
   database_connected: boolean
   trading_enabled: boolean
   connected_clients: number
-  mock_time_enabled: boolean
-  mock_time?: string
   tunnel?: TunnelStatus
 }
 

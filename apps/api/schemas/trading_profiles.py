@@ -590,6 +590,11 @@ class ManagementSettings(BaseModel):
     max_open_trades: int = Field(
         ..., ge=1, le=10, description="Maximum concurrent open trades - REQUIRED"
     )
+    last_entry_time: str = Field(
+        default="12:50",
+        pattern=r"^\d{2}:\d{2}$",
+        description="Require confirmation for new trades after this time (HH:MM in PT)",
+    )
     eod_risk_close: EODRiskCloseSettings = Field(
         default_factory=lambda: EODRiskCloseSettings(
             enabled=True, minutes_before_close=1, min_itm_points=5.0

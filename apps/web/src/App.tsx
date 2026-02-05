@@ -1,5 +1,4 @@
 import { GapWarningBanner } from './components/common/GapWarningBanner'
-import { TestModeBanner } from './components/common/TestModeBanner'
 import { AppShell } from './components/layout/AppShell'
 import { TradeConfirmationModal } from './components/trading/TradeConfirmationModal'
 import { useWebSocket } from './hooks/useWebSocket'
@@ -11,7 +10,6 @@ function App() {
 
   return (
     <>
-      <TestModeBanner />
       <GapWarningBanner />
       <AppShell>
         <MainView />

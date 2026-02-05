@@ -149,7 +149,7 @@ export function Conditions() {
     if (progress < 70) {
       return `${progress}% through session. Mid-day period: Lunch doldrums, typically lower volume and activity. Time multiplier: 0.6x penalty during 12:00-1:30 PM ET.`
     }
-    return `${progress}% through session. Power hour approaching/active: Increased activity, institutional flows, theta decay acceleration for 0DTE. Time multiplier: 1.3x boost after 3:00 PM ET.`
+    return `${progress}% through session. Power hour approaching/active: Increased activity, institutional flows. Time multiplier: 1.3x boost after 3:00 PM ET.`
   }
 
   const getMomentumTooltip = (state: string): string => {
@@ -615,8 +615,8 @@ export function Conditions() {
                         </TooltipTrigger>
                         <TooltipContent className='bg-blue-600 text-white border-blue-700'>
                           <p className='max-w-xs'>
-                            ATR percentile ranking (0-100%). Higher volatility needed for 0DTE to
-                            pay.
+                            ATR percentile ranking (0-100%). Higher volatility means bigger moves
+                            and more trading opportunities.
                             {criteria
                               && ` ≥${criteria.volatility.excellent_threshold}% is excellent, <${criteria.volatility.min_percentile}% blocks trades.`}
                           </p>

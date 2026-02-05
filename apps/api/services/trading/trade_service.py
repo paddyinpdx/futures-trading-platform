@@ -21,7 +21,7 @@ Usage:
 
 import json
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import TYPE_CHECKING, Dict, List, Optional, cast
 from uuid import UUID
@@ -175,7 +175,6 @@ class TradeService:
         # Parse market times from typed config
         self.market_open = self._parse_time(system_config.market_open)
         self.market_close = self._parse_time(system_config.market_close)
-        self.last_entry_time = self._parse_time(system_config.last_entry_time)
 
         # Initialize qualifier (for alert processing)
         # qualification_config comes from profile settings (passed at init)
@@ -1591,10 +1590,6 @@ class TradeService:
         current = check_time if check_time else self._current_time()
         return self.market_open <= current < self.market_close
 
-    def is_past_last_entry(self) -> bool:
-        """Check if past last entry time (no new trades allowed)."""
-        return self._current_time() >= self.last_entry_time
-
     async def check_restrictions(self) -> bool:
         """
         Check if any auto-trade restrictions are not met.
@@ -2196,22 +2191,6 @@ class TradeService:
 
     def _now(self) -> datetime:
         """Get current time in configured timezone."""
-        mock_time_value = self.system_config.mock_rth_start_time
-        if mock_time_value is not None:
-            mock_time_str = str(mock_time_value).zfill(4)
-            mock_hour = int(mock_time_str[:2])
-            mock_minute = int(mock_time_str[2:])
-            mock_time_obj = time(mock_hour, mock_minute)
-
-            base_date = datetime.now(self.tz).date()
-            mock_dt = datetime.combine(base_date, mock_time_obj)
-            mock_dt = self.tz.localize(mock_dt)
-
-            weekday = mock_dt.weekday()
-            if weekday >= 5:
-                days_until_monday = (7 - weekday) % 7
-                mock_dt = mock_dt + timedelta(days=days_until_monday)
-            return mock_dt
         return datetime.now(self.tz)
 
     def _current_time(self) -> time:

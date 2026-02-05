@@ -535,7 +535,7 @@ class TradeAlertQualifier:
             conditions_reported_at = market_conditions.get("created_at")
 
             # BLOCKERS (immediate rejection)
-            # 1. Low volatility - need movement for 0DTE to pay
+            # 1. Low volatility blocker
             if market_conditions.get("volatility_percentile") is not None:
                 vol_threshold = conditions_config.get("min_volatility_percentile", 25)
                 if market_conditions["volatility_percentile"] < vol_threshold:

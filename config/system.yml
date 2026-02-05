@@ -28,10 +28,5 @@ trading:
   # Timing
   timezone: "America/Los_Angeles"
   market_open: "06:30"      # RTH open (PT)
-  market_close: "13:00"     # SPX 0DTE expiry (PT)
-  last_entry_time: "12:50"  # Require confirmation for new trades after this time
-
-  # Testing - set to enable testing outside RTH hours
-  # When set, system treats current time as if RTH just started (06:30 PT weekday)
-  # mock_rth_start_time: 1930
+  market_close: "13:00"     # RTH close (PT)
 

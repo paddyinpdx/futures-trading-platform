@@ -1,7 +1,7 @@
 [project]
 name = "keryx"
 version = "0.1.0"
-description = "Personal trading platform for 0DTE options"
+description = "Personal trading platform"
 requires-python = ">=3.13"
 
 [tool.ruff]

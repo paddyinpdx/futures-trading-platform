@@ -24,7 +24,7 @@ def is_market_hours() -> bool:
     if now.weekday() >= 5:
         return False
 
-    # Market hours: 6:30 AM - 1:00 PM PT (SPX 0DTE)
+    # Market hours: 6:30 AM - 1:00 PM PT (RTH)
     market_open = time(6, 30)
     market_close = time(13, 0)
     current_time = now.time()

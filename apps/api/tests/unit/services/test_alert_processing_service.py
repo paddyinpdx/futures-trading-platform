@@ -40,7 +40,6 @@ def base_config():
         timezone="America/Los_Angeles",
         market_open="06:30",
         market_close="13:00",
-        last_entry_time="12:30",
         allowed_tickers=["SPX", "SPY"],
     )
 
@@ -203,12 +202,13 @@ def service_with_mocks(
     return _create
 
 
-def create_patches(market_hours=True, max_open_trades=3):
+def create_patches(market_hours=True, max_open_trades=3, last_entry_time="12:30"):
     """Create the common patches needed for each test."""
     # Mock profile config service to return management settings
     mock_profile_service = MagicMock()
     mock_management = MagicMock()
     mock_management.max_open_trades = max_open_trades
+    mock_management.last_entry_time = last_entry_time
     mock_profile_service.get_management_settings = AsyncMock(return_value=mock_management)
 
     # Mock repository classes - these are instantiated by the service
@@ -535,7 +535,6 @@ class TestAllowedTickers:
             timezone="America/Los_Angeles",
             market_open="06:30",
             market_close="13:00",
-            last_entry_time="12:30",
             allowed_tickers=[],  # Empty = allow all
         )
         qualification_config = {"min_qualified_trade_alert_score": 0}
@@ -673,7 +672,6 @@ class TestConfidenceThreshold:
             timezone="America/Los_Angeles",
             market_open="06:30",
             market_close="13:00",
-            last_entry_time="12:30",
             allowed_tickers=["SPX"],
         )
         qualification_config = {"min_qualified_trade_alert_score": 65}
@@ -735,7 +733,6 @@ class TestConfidenceThreshold:
             timezone="America/Los_Angeles",
             market_open="06:30",
             market_close="13:00",
-            last_entry_time="12:30",
             allowed_tickers=["SPX"],
         )
         qualification_config = {"min_qualified_trade_alert_score": 65}

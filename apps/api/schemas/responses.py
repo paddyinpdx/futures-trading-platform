@@ -30,8 +30,6 @@ class HealthResponse(BaseModel):
     database_connected: bool = Field(description="Database connection active")
     trading_enabled: bool = Field(description="Trading is enabled")
     connected_clients: int = Field(description="WebSocket clients connected")
-    mock_time_enabled: bool = Field(description="Mock time mode active")
-    mock_time: Optional[str] = Field(default=None, description="Current mock time (HH:MM PST)")
     tunnel: Optional[TunnelHealth] = Field(default=None, description="Cloudflare tunnel status")
 
 

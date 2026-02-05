@@ -71,10 +71,8 @@ class TestSystemConfig:
         assert config.timezone == "America/Los_Angeles"
         assert config.market_open == "06:30"
         assert config.market_close == "13:00"
-        assert config.last_entry_time == "12:30"
         assert config.active_account == "Demo"
         assert config.accounts == []
-        assert config.mock_rth_start_time is None
 
     def test_parses_from_dict(self):
         """Should parse from raw YAML-like dict."""

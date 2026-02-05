@@ -18,7 +18,7 @@ External code should use:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, time, timedelta
+from datetime import datetime, time
 from typing import TYPE_CHECKING, Optional, cast
 from uuid import UUID
 
@@ -136,7 +136,6 @@ class TradeAlertProcessingService:
         # Parse times from typed config
         self.market_open = self._parse_time(system_config.market_open)
         self.market_close = self._parse_time(system_config.market_close)
-        self.last_entry_time = self._parse_time(system_config.last_entry_time)
 
         # Store qualification config for later access
         self._qualification_config: QualificationConfigDict = qualification_config or {}
@@ -153,23 +152,6 @@ class TradeAlertProcessingService:
 
     def _now(self) -> datetime:
         """Get current time in configured timezone."""
-        # Check for mock RTH time (for testing outside RTH hours)
-        mock_time_value = self.system_config.mock_rth_start_time
-        if mock_time_value is not None:
-            mock_time_str = str(mock_time_value).zfill(4)
-            mock_hour = int(mock_time_str[:2])
-            mock_minute = int(mock_time_str[2:])
-            mock_time_obj = time(mock_hour, mock_minute)
-
-            base_date = datetime.now(self.tz).date()
-            mock_dt = datetime.combine(base_date, mock_time_obj)
-            mock_dt = self.tz.localize(mock_dt)
-
-            weekday = mock_dt.weekday()
-            if weekday >= 5:
-                days_until_monday = (7 - weekday) % 7
-                mock_dt = mock_dt + timedelta(days=days_until_monday)
-            return mock_dt
         return datetime.now(self.tz)
 
     def _current_time(self) -> time:
@@ -185,10 +167,13 @@ class TradeAlertProcessingService:
         current = check_time if check_time else self._current_time()
         return self.market_open <= current < self.market_close
 
-    def is_past_last_entry(self, check_time: Optional[time] = None) -> bool:
+    def is_past_last_entry(
+        self, last_entry_time_str: str, check_time: Optional[time] = None
+    ) -> bool:
         """Check if past last entry time (no new trades)."""
         current = check_time if check_time else self._current_time()
-        return current >= self.last_entry_time
+        last_entry = self._parse_time(last_entry_time_str)
+        return current >= last_entry
 
     async def process_trade_alert(
         self,
@@ -349,20 +334,21 @@ class TradeAlertProcessingService:
                     qualification_result=qualification_result,
                 )
 
+        # Fetch management settings from profile (used for max trades and last entry)
+        profile_config_service = get_profile_config_service()
+        management = None
+        if profile_config_service:
+            try:
+                management = await profile_config_service.get_management_settings()
+            except Exception:  # noqa: BLE001 - graceful fallback to defaults
+                pass
+
         # Check max open trades (skip in backtest mode - backtester manages its own trade count)
         # Live mode: time_context.current_time is None, check max trades
         # Backtest mode: time_context.current_time is set, skip check
         if time_context.current_time is None:
             open_trades = await self.trade_repo.get_open_trades_by_ticker(None, True)
-            # Get max_open_trades from profile settings
-            profile_config_service = get_profile_config_service()
-            max_trades = 1  # Default
-            if profile_config_service:
-                try:
-                    management = await profile_config_service.get_management_settings()
-                    max_trades = management.max_open_trades
-                except Exception:  # noqa: BLE001 - graceful fallback to default
-                    pass  # Use default if profile lookup fails
+            max_trades = management.max_open_trades if management else 1
             if len(open_trades) >= max_trades:
                 skip_reason = f"max_trades_{max_trades}_reached"
                 if trade_alert_qualification_id:
@@ -378,7 +364,8 @@ class TradeAlertProcessingService:
                 )
 
         # Check if past last entry time
-        if self.is_past_last_entry(check_time):
+        last_entry_str = management.last_entry_time if management else "12:50"
+        if self.is_past_last_entry(last_entry_str, check_time):
             return TradeAlertProcessingResult(
                 action="requires_confirmation",
                 alert_id=alert_id,

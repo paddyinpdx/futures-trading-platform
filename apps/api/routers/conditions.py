@@ -36,7 +36,7 @@ async def get_conditions_criteria():
     Threshold values for classifying market conditions.
 
     Used by the frontend to highlight favorable conditions on charts and display
-    contextual tooltips (e.g., "≥60% volatility is excellent for 0DTE").
+    contextual tooltips (e.g., "≥60% volatility is excellent for trading").
 
     Returns thresholds for:
     - **volatility**: ATR percentile thresholds (min_percentile blocks trades, excellent_threshold highlights)

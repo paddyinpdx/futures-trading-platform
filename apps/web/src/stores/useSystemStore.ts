@@ -53,8 +53,6 @@ interface SystemStore {
   tickerPrices: { [key: string]: TickerPrice }
   audioEnabled: boolean
   activeTab: TabType
-  mockTimeEnabled: boolean
-  mockTime: string | null
   gaps: Gap[]
   activeProfileName: string | null
   hasRestrictions: boolean
@@ -83,7 +81,6 @@ interface SystemStore {
   ) => void
   setAudioEnabled: (enabled: boolean) => void
   setActiveTab: (tab: TabType) => void
-  setMockTime: (enabled: boolean, time: string | null) => void
   setGaps: (gaps: Gap[]) => void
   setActiveProfile: (name: string | null, hasRestrictions: boolean) => void
   setGlobalDate: (date: string) => void
@@ -113,8 +110,6 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
   tickerPrices: {},
   audioEnabled: true,
   activeTab: 'dashboard',
-  mockTimeEnabled: false,
-  mockTime: null,
   gaps: [],
   activeProfileName: null,
   hasRestrictions: false,
@@ -190,10 +185,6 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
 
   setActiveTab: (tab) => {
     set({ activeTab: tab })
-  },
-
-  setMockTime: (enabled, time) => {
-    set({ mockTimeEnabled: enabled, mockTime: time })
   },
 
   setGaps: (gaps) => {

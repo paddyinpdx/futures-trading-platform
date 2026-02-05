@@ -14,7 +14,7 @@ import { toast } from 'sonner'
 export function useWebSocket() {
   const { updatePosition, fetchAll } = usePositionsStore()
   const { addAlert } = useAlertsStore()
-  const { setConnected, updatePrice, setMockTime } = useSystemStore()
+  const { setConnected, updatePrice } = useSystemStore()
   const { addError } = useErrorStore()
   const { setPendingTrade } = usePendingTradeStore()
 
@@ -23,17 +23,6 @@ export function useWebSocket() {
     audioService.enable().catch((error) => {
       console.error('Failed to enable audio:', error)
     })
-
-    // Check for mock time mode on startup
-    api.getStatus()
-      .then((data) => {
-        if (data.mock_time_enabled) {
-          setMockTime(true, data.mock_time)
-        }
-      })
-      .catch((error) => {
-        console.error('Failed to fetch status:', error)
-      })
 
     // Fetch current SPX gap on startup
     api.getCurrentGap('SPX')
@@ -289,7 +278,6 @@ export function useWebSocket() {
     fetchAll,
     setConnected,
     updatePrice,
-    setMockTime,
     addAlert,
     addError,
     setPendingTrade,

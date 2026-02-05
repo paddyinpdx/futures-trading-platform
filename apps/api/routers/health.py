@@ -73,15 +73,6 @@ async def health(
         "connected_clients": websocket_count(),
     }
 
-    # Add mock time info if enabled
-    if engine and engine.system_config.mock_rth_start_time is not None:
-        mock_time = engine._now()
-        result["mock_time_enabled"] = True
-        # Format as "HH:MM PST" (America/Los_Angeles = PST/PDT)
-        result["mock_time"] = mock_time.strftime("%H:%M PST")
-    else:
-        result["mock_time_enabled"] = False
-
     # Check tunnel health (skip if this is an internal call to avoid infinite loop)
     if not internal:
         result["tunnel"] = await _check_tunnel_health()

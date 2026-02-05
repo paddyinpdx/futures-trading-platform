@@ -578,7 +578,7 @@ class TradeOpeningSubscriber:
                     "trade": None,
                 }
 
-        # Get system config for timezone, allowed_tickers, last_entry_time
+        # Get system config for timezone, allowed_tickers
         system_config = profile_config_service.system_config
 
         ticker = event.ticker
@@ -695,7 +695,7 @@ class TradeOpeningSubscriber:
 
         # Check past last entry time (skip for backtesting)
         if not effective_skip_late_entry:
-            last_entry_str = system_config.get("last_entry_time", "12:30")
+            last_entry_str = settings.management.last_entry_time
             parts = last_entry_str.split(":")
             last_entry_time = time(int(parts[0]), int(parts[1]))
             current_time = check_time.time()

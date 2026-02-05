@@ -65,10 +65,7 @@ class SystemConfig(BaseModel):
     # Market timing (all in Pacific Time)
     timezone: str = Field(default="America/Los_Angeles", description="Timezone for market hours")
     market_open: str = Field(default="06:30", description="RTH open time (HH:MM)")
-    market_close: str = Field(default="13:00", description="SPX 0DTE expiry time (HH:MM)")
-    last_entry_time: str = Field(
-        default="12:30", description="Require confirmation for trades after this time"
-    )
+    market_close: str = Field(default="13:00", description="RTH close time (HH:MM)")
 
     # Accounts
     accounts: list[AccountConfig] = Field(
@@ -78,12 +75,6 @@ class SystemConfig(BaseModel):
 
     allowed_tickers: list[str] = Field(
         default_factory=lambda: ["SPX", "MES1"], description="Tickers allowed for trading"
-    )
-
-    # Testing/development
-    mock_rth_start_time: int | None = Field(
-        default=None,
-        description="If set, treat current time as if RTH started at this time (for testing)",
     )
 
     def get_account(self, name: str) -> AccountConfig | None:

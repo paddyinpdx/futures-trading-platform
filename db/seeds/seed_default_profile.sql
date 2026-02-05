@@ -87,6 +87,7 @@ VALUES (
       },
       "management": {
         "max_open_trades": 3,
+        "last_entry_time": "12:50",
         "exit_settings": {
           "stop_loss_points": 10.0,
           "breakeven": {
