@@ -1008,7 +1008,6 @@ class LevelAlignmentConfigDict(TypedDict, total=False):
 class ZoneProximityConfigDict(TypedDict, total=False):
     """FVG zone proximity scoring configuration."""
 
-    max_distance: float  # Default: 300.0
     near_zone_support: int  # Default: 12 - bonus near demand zone
     into_zone_resistance: int  # Default: -15 - penalty into supply zone
     near_zone_resistance: int  # Default: 12 - bonus near supply zone
@@ -1019,20 +1018,15 @@ class OpinionBoostConfigDict(TypedDict, total=False):
     """Opinion score boost configuration."""
 
     prime: int  # Default: 20 - boost for prime conditions
-    prime_threshold: float  # Default: 8.0 - opinion >= this → prime boost
     developing: int  # Default: 10 - boost for developing conditions
-    developing_threshold: float  # Default: 6.0 - opinion >= this → developing boost
     weak: int  # Default: -15 - penalty for weak conditions
-    weak_threshold: float  # Default: 4.0 - opinion < this → weak penalty
 
 
 class OverextensionBoostConfigDict(TypedDict, total=False):
     """Overextension (rubber band) boost configuration."""
 
     extreme: int  # Default: 15 - boost for extreme overextension
-    extreme_threshold: float  # Default: 2.0 - σ >= this → extreme boost
     high: int  # Default: 10 - boost for high overextension
-    high_threshold: float  # Default: 1.5 - σ >= this → high boost
 
 
 class ConditionsConfigDict(TypedDict, total=False):
@@ -1053,7 +1047,6 @@ class FVGConfigDict(TypedDict, total=False):
 class FVGRevConfigDict(TypedDict, total=False):
     """FVGREV alert-specific configuration."""
 
-    zone_depth_threshold_pct: int  # Default: 50 - max penetration % for bonus
     zone_depth_bonus: int  # Default: 10 - bonus for shallow zone penetration
 
 

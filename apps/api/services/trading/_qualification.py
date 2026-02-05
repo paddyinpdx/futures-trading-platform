@@ -44,6 +44,16 @@ from utils.trace_builder import QualificationTrace
 # Uses Mapping for covariance - callers can pass dict[str, LevelLookupDict] etc.
 LevelsDict = Mapping[str, Union[float, LevelEntryDict, LevelLookupDict]]
 
+# Mathematical breakpoints — not trading preferences, not per-profile configurable.
+# These define statistical/structural boundaries (e.g., "what counts as prime opinion").
+OPINION_PRIME_THRESHOLD = 8.0
+OPINION_DEVELOPING_THRESHOLD = 6.0
+OPINION_WEAK_THRESHOLD = 4.0
+OVEREXTENSION_EXTREME_THRESHOLD = 2.0  # σ from mean
+OVEREXTENSION_HIGH_THRESHOLD = 1.5  # σ from mean
+ZONE_PROXIMITY_MAX_DISTANCE = 300.0  # points
+FVGREV_ZONE_DEPTH_THRESHOLD_PCT = 50  # max penetration % for shallow bonus
+
 
 def _format_time_pt(dt: datetime) -> str:
     """Format datetime as 'HH:MM PT' for display."""
@@ -349,7 +359,7 @@ class TradeAlertQualifier:
         # - Supply zones = resistance (above price)
         # - Adjustments weighted by zone depth
         if fvg_zones:
-            zone_max_distance = zone_prox_cfg.get("max_distance", 300.0)
+            zone_max_distance = ZONE_PROXIMITY_MAX_DISTANCE
 
             nearest_zone_support = self._find_nearest_zone_support(level_price, fvg_zones)
             nearest_zone_resistance = self._find_nearest_zone_resistance(level_price, fvg_zones)
@@ -491,11 +501,7 @@ class TradeAlertQualifier:
             # 1. Opinion score boost
             if market_conditions.get("opinion_score") is not None:
                 opinion = market_conditions["opinion_score"]
-                prime_threshold = opinion_cfg.get("prime_threshold", 8.0)
-                developing_threshold = opinion_cfg.get("developing_threshold", 6.0)
-                weak_threshold = opinion_cfg.get("weak_threshold", 4.0)
-
-                if opinion >= prime_threshold:
+                if opinion >= OPINION_PRIME_THRESHOLD:
                     adj = opinion_cfg.get("prime", 20)
                     score += adj
                     tags.append(f"conditions:prime:{opinion}:+{adj}")
@@ -506,7 +512,7 @@ class TradeAlertQualifier:
                         against=f"{conditions_ticker}:opinion",
                         reported_at=conditions_reported_at,
                     )
-                elif opinion >= developing_threshold:
+                elif opinion >= OPINION_DEVELOPING_THRESHOLD:
                     adj = opinion_cfg.get("developing", 10)
                     score += adj
                     tags.append(f"conditions:developing:{opinion}:+{adj}")
@@ -517,7 +523,7 @@ class TradeAlertQualifier:
                         against=f"{conditions_ticker}:opinion",
                         reported_at=conditions_reported_at,
                     )
-                elif opinion < weak_threshold:
+                elif opinion < OPINION_WEAK_THRESHOLD:
                     adj = opinion_cfg.get("weak", -15)
                     score += adj
                     tags.append(f"conditions:weak:{opinion}:{adj}")
@@ -547,10 +553,7 @@ class TradeAlertQualifier:
             # 2. Overextension boost (rubber band effect)
             overext = market_conditions.get("overextension")
             if overext is not None:
-                extreme_threshold = overext_cfg.get("extreme_threshold", 2.0)
-                high_threshold = overext_cfg.get("high_threshold", 1.5)
-
-                if overext >= extreme_threshold:
+                if overext >= OVEREXTENSION_EXTREME_THRESHOLD:
                     adj = overext_cfg.get("extreme", 15)
                     score += adj
                     tags.append(f"overext:extreme:{overext:.1f}:+{adj}")
@@ -561,7 +564,7 @@ class TradeAlertQualifier:
                         against=f"{conditions_ticker}:overextension",
                         reported_at=conditions_reported_at,
                     )
-                elif overext >= high_threshold:
+                elif overext >= OVEREXTENSION_HIGH_THRESHOLD:
                     adj = overext_cfg.get("high", 10)
                     score += adj
                     tags.append(f"overext:high:{overext:.1f}:+{adj}")
@@ -679,7 +682,7 @@ class TradeAlertQualifier:
                     penetration_pct = (penetration / zone_height) * 100
                     penetration_pct = max(0, min(100, penetration_pct))  # Clamp to 0-100
 
-                    depth_threshold = fvgrev_cfg.get("zone_depth_threshold_pct", 50)
+                    depth_threshold = FVGREV_ZONE_DEPTH_THRESHOLD_PCT
                     depth_bonus = fvgrev_cfg.get("zone_depth_bonus", 10)
 
                     if penetration_pct <= depth_threshold:

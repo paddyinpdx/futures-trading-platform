@@ -175,10 +175,6 @@ class HardRejectionsSettings(BaseModel):
 class ZoneProximitySettings(BaseModel):
     """FVG zone proximity scoring adjustments."""
 
-    max_distance: float = Field(
-        300.0,
-        description="Max distance (pts) for zone proximity scoring",
-    )
     near_zone_support: int = Field(12, description="Bonus for bullish near zone support")
     into_zone_resistance: int = Field(-15, description="Penalty for bullish into zone resistance")
     near_zone_resistance: int = Field(12, description="Bonus for bearish near zone resistance")
@@ -188,9 +184,6 @@ class ZoneProximitySettings(BaseModel):
 class FVGRevSettings(BaseModel):
     """FVGREV (FVG Reversal) specific settings."""
 
-    zone_depth_threshold_pct: int = Field(
-        50, description="Threshold % for zone depth bonus (deeper = better)"
-    )
     zone_depth_bonus: int = Field(10, description="Bonus for deep zone entry")
 
 
@@ -198,20 +191,15 @@ class OpinionBoostSettings(BaseModel):
     """Opinion-based confidence boosts."""
 
     prime: int = 20
-    prime_threshold: float = 8.0
     developing: int = 10
-    developing_threshold: float = 6.0
     weak: int = -15
-    weak_threshold: float = 4.0
 
 
 class OverextensionBoostSettings(BaseModel):
     """Overextension-based confidence boosts."""
 
     extreme: int = 15
-    extreme_threshold: float = 2.0
     high: int = 10
-    high_threshold: float = 1.5
 
 
 class ConditionsSettings(BaseModel):
