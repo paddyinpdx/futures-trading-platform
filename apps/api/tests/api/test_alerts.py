@@ -102,6 +102,97 @@ class TestAlertsAPI:
         assert isinstance(data["items"], list)
 
 
+class TestAlertsSourceTickerFiltering:
+    """Tests for trade alert filtering by source+ticker pairs from the active profile.
+
+    The active DEFAULT profile in seed data has:
+      - position.ticker: MES1
+      - reversals: enabled=True, trade_alert_ticker=SPX
+      - death_cross: enabled=True, trade_alert_ticker=SPX
+      - golden_cross: enabled=True, trade_alert_ticker=SPX
+      - orb: enabled=True, trade_alert_ticker=SPX
+
+    So enabled (source, ticker) pairs are:
+      ("REV", "SPX"), ("REVM", "SPX"), ("MAC", "SPX"), ("ORB", "SPX")
+
+    Seed data on 2025-01-15 includes:
+      - MES1 REV alerts (should be filtered OUT)
+      - SPX REV alerts (should pass through)
+    """
+
+    @pytest.mark.asyncio
+    async def test_response_includes_source_filter_metadata(self, client):
+        """GET /alerts should include source_filter metadata when an active profile exists."""
+        response = await client.get("alerts", params={"alert_type": "trade"})
+
+        assert response.status_code == 200
+        data = response.json()
+
+        # source_filter should be present since DEFAULT profile is active
+        assert "source_filter" in data
+        source_filter = data["source_filter"]
+        assert source_filter is not None, "source_filter should not be None with an active profile"
+        assert "profile_name" in source_filter
+        assert "from_backtest" in source_filter
+        assert source_filter["profile_name"] == "DEFAULT"
+
+    @pytest.mark.asyncio
+    async def test_level_alerts_have_no_source_filter(self, client):
+        """GET /alerts?alert_type=level should not include source_filter."""
+        response = await client.get("alerts", params={"alert_type": "level"})
+
+        assert response.status_code == 200
+        data = response.json()
+
+        # Level alerts are never filtered by source
+        assert data.get("source_filter") is None
+
+    @pytest.mark.asyncio
+    async def test_only_configured_source_ticker_pairs_shown(self, client):
+        """Trade alerts should only include (source, ticker) pairs from the active profile.
+
+        DEFAULT profile enables all types for SPX only, so MES1 REV alerts
+        (present in seed data on 2025-01-15) should be excluded.
+        """
+        response = await client.get(
+            "alerts",
+            params={"alert_type": "trade", "start_date": "2025-01-15", "end_date": "2025-01-15"},
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+
+        # All returned alerts should be from SPX (configured ticker)
+        for alert in data["items"]:
+            assert alert["ticker"] == "SPX", (
+                f"Alert from {alert['ticker']} ({alert['source']}) should be filtered out — "
+                f"only SPX is configured in the DEFAULT profile"
+            )
+
+    @pytest.mark.asyncio
+    async def test_non_configured_ticker_alerts_excluded(self, client, test_data):
+        """Alerts created with a non-configured (source, ticker) pair should not appear.
+
+        DEFAULT profile configures all alert types for SPX.
+        Creating a MES1 MAC alert should not show up in results.
+        """
+        # Create a MAC alert for MES1 (not configured — profile has MAC for SPX)
+        alert_id = await test_data.create_alert(
+            source="MAC", ticker="MES1", direction="bearish", price=5990.0
+        )
+
+        response = await client.get("alerts", params={"alert_type": "trade", "limit": 100})
+
+        assert response.status_code == 200
+        data = response.json()
+
+        # The MES1 MAC alert should NOT appear in filtered results
+        returned_ids = [a["id"] for a in data["items"]]
+        assert alert_id not in returned_ids, (
+            "MES1 MAC alert should be filtered out — profile only configures MAC for SPX"
+        )
+
+
 class TestAlertsHealthAPI:
     """Tests for alerts health endpoint."""
 

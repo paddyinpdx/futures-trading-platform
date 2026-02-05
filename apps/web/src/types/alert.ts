@@ -19,3 +19,8 @@ export interface Alert {
   trade_approval_required?: boolean // True when trade was created with restrictions
   trade_skip_reason?: string | null // Why a qualified alert was blocked from trading
 }
+
+export interface SourceFilterInfo {
+  profile_name: string
+  from_backtest: boolean
+}

@@ -301,6 +301,7 @@ class TestDataHelper:
         ticker: str = "MES1",
         status: str = "open",
         entry_price: float = 5995.0,
+        source: str = "REV",
     ) -> str:
         """Create a test trade and return its ID."""
         trade_id = uuid4()
@@ -318,10 +319,10 @@ class TestDataHelper:
             """,
             alert_id,
             ticker,
-            "TEST",
+            source,
             alert_direction,
             Decimal(str(entry_price)),
-            f"TEST|{ticker}|{alert_direction}|Test Signal|{entry_price}",
+            f"{source}|{ticker}|{alert_direction}|Test Signal|{entry_price}",
         )
         self._created_alerts.append(alert_id)
 
@@ -373,6 +374,7 @@ class TestDataHelper:
         ticker: str = "SPX",
         raw_score: int = 75,
         price: float = 6000.0,
+        source: str = "REV",
     ) -> str:
         """Create a test alert and return its ID."""
         alert_id = uuid4()
@@ -383,10 +385,10 @@ class TestDataHelper:
             """,
             alert_id,
             ticker,
-            "TEST",
+            source,
             direction,
             Decimal(str(price)),
-            f"TEST|{ticker}|{direction}|Test Signal|{raw_score}|{price}",
+            f"{source}|{ticker}|{direction}|Test Signal|{raw_score}|{price}",
         )
         self._created_alerts.append(alert_id)
 

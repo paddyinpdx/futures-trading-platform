@@ -1254,6 +1254,23 @@ async def _check_conditions_availability(
     )
 
 
+def get_enabled_source_ticker_pairs(
+    profile_settings: ProfileSettings,
+) -> set[tuple[str, str]]:
+    """Get (source, ticker) pairs for all enabled alert types.
+
+    Uses the profile's position ticker as fallback when trade_alert_ticker
+    is not set for an alert type.
+
+    Args:
+        profile_settings: ProfileSettings model
+
+    Returns:
+        Set of (source, ticker) tuples (e.g., {("REV", "SPX"), ("MAC", "MES1")})
+    """
+    return _build_usable_alert_pairs(profile_settings, profile_settings.position.ticker)
+
+
 def _build_usable_alert_pairs(
     profile_settings: ProfileSettings, position_ticker: str
 ) -> set[tuple[str, str]]:

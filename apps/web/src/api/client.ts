@@ -11,6 +11,7 @@ import type {
   MarketStatus,
   Position,
   PositionsPnL,
+  SourceFilterInfo,
   SystemStatus,
   Trade,
   TradingProfile,
@@ -395,7 +396,7 @@ class KeryxAPI {
     alertType?: string,
     startDate?: string,
     endDate?: string,
-  ): Promise<Alert[]> {
+  ): Promise<{ items: Alert[]; source_filter: SourceFilterInfo | null }> {
     let path = `/alerts?limit=${limit}&offset=${offset}`
     if (alertType) {
       path += `&alert_type=${alertType}`
@@ -406,8 +407,12 @@ class KeryxAPI {
     if (endDate) {
       path += `&end_date=${endDate}`
     }
-    const response = await this.request<{ items: Alert[]; count: number }>(path)
-    return response.items
+    const response = await this.request<{
+      items: Alert[]
+      count: number
+      source_filter: SourceFilterInfo | null
+    }>(path)
+    return { items: response.items, source_filter: response.source_filter ?? null }
   }
 
   async getAlertsQualDataAvailability(): Promise<AlertsHealth> {

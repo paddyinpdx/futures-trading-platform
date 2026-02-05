@@ -36,6 +36,7 @@ class AlertRepository(BaseRepository):
         end_date: Optional[date] = None,
         limit: int = 100,
         offset: int = 0,
+        source_ticker_pairs: Optional[set[tuple[str, str]]] = None,
     ) -> list[TradeAlertWithQualification]:
         """
         Get trade alerts with optional date filtering.
@@ -51,6 +52,7 @@ class AlertRepository(BaseRepository):
             end_date: Optional end date filter (PT timezone)
             limit: Maximum number of results
             offset: Number of results to skip
+            source_ticker_pairs: Optional set of (source, ticker) pairs to filter by
 
         Returns:
             List of trade alert dicts with confidence info
@@ -64,7 +66,20 @@ class AlertRepository(BaseRepository):
             "a.created_at", start_date, end_date, param_idx=3
         )
         # Prepend backtest date params (dates now, limit/offset appended later as int)
-        params: list[date | int] = [backtest_start, backtest_end, *date_params]
+        params: list[date | int | list[str]] = [backtest_start, backtest_end, *date_params]
+
+        # Add (source, ticker) pair filter if provided
+        if source_ticker_pairs is not None:
+            sources_list = [p[0] for p in source_ticker_pairs]
+            tickers_list = [p[1] for p in source_ticker_pairs]
+            date_conditions.append(
+                f"EXISTS (SELECT 1 FROM unnest(${param_idx}::text[], ${param_idx + 1}::text[]) "
+                f"AS p(source, ticker) WHERE p.source = a.source AND p.ticker = a.ticker)"
+            )
+            params.append(sources_list)
+            params.append(tickers_list)
+            param_idx += 2
+
         where_clause = f"WHERE {' AND '.join(date_conditions)}" if date_conditions else ""
 
         # Complex query to get the "effective" qualification for each alert:

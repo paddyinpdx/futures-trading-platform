@@ -1,5 +1,5 @@
 import { api } from '@/api/client'
-import type { Alert } from '@/api/types'
+import type { Alert, SourceFilterInfo } from '@/api/types'
 import { create } from 'zustand'
 
 interface AlertsStore {
@@ -7,6 +7,7 @@ interface AlertsStore {
   loading: boolean
   error: string | null
   dateRange: { start: string; end: string } | null
+  sourceFilter: SourceFilterInfo | null
 
   fetchAlerts: (startDate?: string, endDate?: string) => Promise<void>
   addAlert: (alert: Alert) => void
@@ -39,6 +40,7 @@ export const useAlertsStore = create<AlertsStore>((set, get) => ({
   loading: false,
   error: null,
   dateRange: null,
+  sourceFilter: null,
 
   fetchAlerts: async (startDate?: string, endDate?: string) => {
     set({ loading: true, error: null })
@@ -65,20 +67,20 @@ export const useAlertsStore = create<AlertsStore>((set, get) => ({
 
       // Fetch both trade and level alerts with date parameters
       const limit = dateRange ? 500 : 100
-      const [tradeAlerts, levelAlerts] = await Promise.all([
+      const [tradeResult, levelResult] = await Promise.all([
         api.getAlerts(limit, 0, 'trade', actualStartDate, actualEndDate),
         api.getAlerts(limit, 0, 'level', actualStartDate, actualEndDate),
       ])
 
       // Combine and sort by timestamp (newest first)
-      const allAlerts = [...tradeAlerts, ...levelAlerts].sort((a, b) =>
+      const allAlerts = [...tradeResult.items, ...levelResult.items].sort((a, b) =>
         new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
       )
 
       // Filter out unwanted system alerts
       const filteredAlerts = allAlerts.filter(shouldShowAlert)
 
-      set({ alerts: filteredAlerts, loading: false })
+      set({ alerts: filteredAlerts, loading: false, sourceFilter: tradeResult.source_filter })
     } catch (error) {
       set({ error: (error as Error).message, loading: false })
     }

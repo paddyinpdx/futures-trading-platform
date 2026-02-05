@@ -510,6 +510,9 @@ export function TradingProfiles() {
                   {/* Trade Alerts - each on its own row with ticker dropdown */}
                   <div className='space-y-2'>
                     <Label className='text-sm font-medium'>Trade Alerts</Label>
+                    <p className='text-xs text-muted-foreground mt-[5px]'>
+                      Only enabled trade alerts will show up on the Alerts page.
+                    </p>
 
                     {/* Reversals */}
                     <div className='flex items-center gap-3 ml-4'>

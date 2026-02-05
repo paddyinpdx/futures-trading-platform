@@ -4,7 +4,7 @@ Alerts Router
 Handles alert queries and manual alert submission.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal, Optional
 
 import pytz
@@ -15,7 +15,8 @@ from handlers.alerts import handle_trade_alert
 from repositories import Repositories
 from routers.settings import is_approval_required
 from schemas.alerts import ManualAlertRequest
-from schemas.responses import AlertsHealthResponse, AlertsResponse
+from schemas.responses import AlertsHealthResponse, AlertsResponse, SourceFilterInfo
+from services.profile_config import get_profile_config_service
 from utils.dependencies import get_db, get_trading_engine_optional, get_tts, get_repositories
 from utils.transformers import get_confidence_level
 from utils.validation import parse_date_param
@@ -153,6 +154,59 @@ async def get_alerts_qual_data_availability(
     return await check_live_data_health(repos)
 
 
+async def _resolve_source_filter(
+    repos: Repositories,
+    parsed_start: Optional[date],
+    parsed_end: Optional[date],
+) -> tuple[Optional[set[tuple[str, str]]], Optional[SourceFilterInfo]]:
+    """Resolve which (source, ticker) pairs to show based on profile settings.
+
+    Resolution order:
+    1. If a completed backtest exists for the date → use its config_snapshot
+    2. If today / no backtest → use current active profile
+    3. On any error or no profile → no filtering (show all alerts)
+
+    Returns:
+        Tuple of (source_ticker_pairs or None, SourceFilterInfo or None)
+    """
+    from services.data_availability import get_enabled_source_ticker_pairs
+
+    target_date = parsed_start or parsed_end
+
+    try:
+        # Check for a completed backtest for this date
+        if target_date:
+            latest_run = await repos.backtest_runs.get_latest_for_date(target_date)
+            config_snapshot = latest_run.get("config_snapshot") if latest_run else None
+            if latest_run and isinstance(config_snapshot, dict):
+                profile_service = get_profile_config_service()
+                if profile_service:
+                    settings = profile_service.validate_snapshot(config_snapshot)
+                    pairs = get_enabled_source_ticker_pairs(settings)
+                    if pairs:
+                        return pairs, SourceFilterInfo(
+                            profile_name=latest_run.get("profile_name") or "unknown",
+                            from_backtest=True,
+                        )
+
+        # No backtest — use current active profile
+        profile_service = get_profile_config_service()
+        if profile_service:
+            settings = await profile_service.get_profile_settings()
+            pairs = get_enabled_source_ticker_pairs(settings)
+            if pairs:
+                profile = await profile_service.get_active_profile()
+                profile_name = profile["name"] if profile else "active"
+                return pairs, SourceFilterInfo(
+                    profile_name=profile_name,
+                    from_backtest=False,
+                )
+    except Exception:  # noqa: BLE001 - graceful fallback, show all alerts
+        pass
+
+    return None, None
+
+
 @router.get("", response_model=AlertsResponse, summary="List Alerts")
 async def get_alerts(
     limit: int = Query(
@@ -170,18 +224,32 @@ async def get_alerts(
     parsed_start = parse_date_param(start_date, "start_date")
     parsed_end = parse_date_param(end_date, "end_date")
 
+    source_filter: Optional[SourceFilterInfo] = None
+
     if alert_type == "level":
         level_alerts = await repos.alerts.get_level_alerts(
             start_date=parsed_start, end_date=parsed_end, limit=limit, offset=offset
         )
         items = [_format_level_alert(dict(a)) for a in level_alerts]
     else:
+        # Resolve source+ticker filter from profile settings
+        pairs, source_filter = await _resolve_source_filter(repos, parsed_start, parsed_end)
         trade_alerts = await repos.alerts.get_trade_alerts(
-            start_date=parsed_start, end_date=parsed_end, limit=limit, offset=offset
+            start_date=parsed_start,
+            end_date=parsed_end,
+            limit=limit,
+            offset=offset,
+            source_ticker_pairs=pairs,
         )
         items = [_format_trade_alert(dict(a)) for a in trade_alerts]
 
-    return {"items": items, "count": len(items), "limit": limit, "offset": offset}
+    return {
+        "items": items,
+        "count": len(items),
+        "limit": limit,
+        "offset": offset,
+        "source_filter": source_filter,
+    }
 
 
 @router.post("/manual", summary="Submit Manual Alert")

@@ -12,7 +12,7 @@ import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
 export function Alerts() {
-  const { alerts, loading, fetchAlerts } = useAlertsStore()
+  const { alerts, loading, fetchAlerts, sourceFilter } = useAlertsStore()
   const { currentPrice, globalDate, isGlobalDateToday, setGlobalDate } = useSystemStore()
 
   // Persisted filter state
@@ -275,6 +275,15 @@ export function Alerts() {
               </button>
             )}
           </div>
+
+          {/* Source filter info message */}
+          {sourceFilter && (
+            <span className='text-xs text-muted-foreground'>
+              {sourceFilter.from_backtest
+                ? `Only trade alerts enabled in the ${sourceFilter.profile_name} backtest profile are shown.`
+                : `Only trade alerts enabled in the active profile are shown.`}
+            </span>
+          )}
         </div>
 
         {/* Trade Alerts List */}

@@ -1278,6 +1278,15 @@ class LevelAlertItem(BaseModel):
         extra = "forbid"
 
 
+class SourceFilterInfo(BaseModel):
+    """Metadata about which profile is driving the source filter."""
+
+    profile_name: str = Field(description="Name of the profile used for filtering")
+    from_backtest: bool = Field(
+        description="Whether the filter comes from a backtest config snapshot"
+    )
+
+
 class AlertsResponse(BaseModel):
     """Response from GET /alerts."""
 
@@ -1285,6 +1294,10 @@ class AlertsResponse(BaseModel):
     count: int = Field(description="Number of alerts in response")
     limit: int = Field(description="Limit used for query")
     offset: int = Field(description="Offset used for query")
+    source_filter: Optional[SourceFilterInfo] = Field(
+        default=None,
+        description="Info about the profile driving source filtering, if any",
+    )
 
 
 # --- Condition Responses ---

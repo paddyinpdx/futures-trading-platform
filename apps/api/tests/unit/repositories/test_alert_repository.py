@@ -86,6 +86,81 @@ class TestGetTradeAlerts:
             assert alerts[i]["timestamp"] >= alerts[i + 1]["timestamp"]
 
 
+class TestSourceTickerPairFiltering:
+    """Tests for source_ticker_pairs parameter in get_trade_alerts."""
+
+    @pytest.fixture
+    async def db_with_mixed_alerts(self, db):
+        """Database with alerts from different source+ticker combinations."""
+        await db.execute("""
+            INSERT INTO trade_alerts (ticker, source, direction, price, tv_alert_message, created_at)
+            VALUES
+                ('SPX', 'REV', 'bullish', 6000.00, 'REV|SPX|bullish', NOW()),
+                ('MES1', 'REV', 'bearish', 5990.00, 'REV|MES1|bearish', NOW() - INTERVAL '1 minute'),
+                ('SPX', 'MAC', 'bearish', 6010.00, 'MAC|SPX|bearish', NOW() - INTERVAL '2 minutes'),
+                ('MES1', 'MAC', 'bullish', 5995.00, 'MAC|MES1|bullish', NOW() - INTERVAL '3 minutes'),
+                ('SPX', 'ORB', 'bullish', 6020.00, 'ORB|SPX|bullish', NOW() - INTERVAL '4 minutes')
+        """)
+        yield db
+
+    @pytest.mark.asyncio
+    async def test_no_filter_returns_all(self, db_with_mixed_alerts):
+        """Without source_ticker_pairs, should return all alerts."""
+        repo = AlertRepository(db_with_mixed_alerts)
+
+        alerts = await repo.get_trade_alerts()
+
+        assert len(alerts) == 5
+
+    @pytest.mark.asyncio
+    async def test_filters_by_source_and_ticker(self, db_with_mixed_alerts):
+        """Should only return alerts matching (source, ticker) pairs."""
+        repo = AlertRepository(db_with_mixed_alerts)
+
+        # Only REV from SPX and MAC from MES1
+        pairs = {("REV", "SPX"), ("MAC", "MES1")}
+        alerts = await repo.get_trade_alerts(source_ticker_pairs=pairs)
+
+        assert len(alerts) == 2
+        sources_tickers = {(a["source"], a["ticker"]) for a in alerts}
+        assert sources_tickers == {("REV", "SPX"), ("MAC", "MES1")}
+
+    @pytest.mark.asyncio
+    async def test_same_source_different_ticker_excluded(self, db_with_mixed_alerts):
+        """MAC for SPX should be excluded when only MAC for MES1 is configured."""
+        repo = AlertRepository(db_with_mixed_alerts)
+
+        # MAC only for MES1, not SPX
+        pairs = {("MAC", "MES1")}
+        alerts = await repo.get_trade_alerts(source_ticker_pairs=pairs)
+
+        assert len(alerts) == 1
+        assert alerts[0]["source"] == "MAC"
+        assert alerts[0]["ticker"] == "MES1"
+
+    @pytest.mark.asyncio
+    async def test_empty_set_returns_nothing(self, db_with_mixed_alerts):
+        """Empty pair set should return no alerts."""
+        repo = AlertRepository(db_with_mixed_alerts)
+
+        alerts = await repo.get_trade_alerts(source_ticker_pairs=set())
+
+        assert len(alerts) == 0
+
+    @pytest.mark.asyncio
+    async def test_filters_combined_with_limit(self, db_with_mixed_alerts):
+        """Source+ticker filter should work with limit parameter."""
+        repo = AlertRepository(db_with_mixed_alerts)
+
+        pairs = {("REV", "SPX"), ("MAC", "SPX"), ("ORB", "SPX")}
+        alerts = await repo.get_trade_alerts(source_ticker_pairs=pairs, limit=2)
+
+        assert len(alerts) == 2
+        # All should be SPX
+        for a in alerts:
+            assert a["ticker"] == "SPX"
+
+
 class TestGetLevelAlerts:
     """Tests for get_level_alerts method."""
 

@@ -1,4 +1,4 @@
-export type { Alert } from '../types/alert'
+export type { Alert, SourceFilterInfo } from '../types/alert'
 export type {
   BacktestRequest,
   BacktestResults,
