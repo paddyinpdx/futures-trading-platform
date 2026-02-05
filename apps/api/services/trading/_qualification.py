@@ -53,6 +53,9 @@ OVEREXTENSION_EXTREME_THRESHOLD = 2.0  # σ from mean
 OVEREXTENSION_HIGH_THRESHOLD = 1.5  # σ from mean
 ZONE_PROXIMITY_MAX_DISTANCE = 300.0  # points
 FVGREV_ZONE_DEPTH_THRESHOLD_PCT = 50  # max penetration % for shallow bonus
+LEVEL_TOUCH_THRESHOLD_POINTS = 5.0  # Within 5 pts of level = a "touch"
+MAX_FRESH_TOUCHES = 3  # 3+ touches = stale
+STALE_LEVEL_FACTOR = 0.25  # Stale levels contribute 25% of normal
 
 
 def _format_time_pt(dt: datetime) -> str:
@@ -60,6 +63,48 @@ def _format_time_pt(dt: datetime) -> str:
     pt_tz = pytz.timezone("America/Los_Angeles")
     pt_time = dt.astimezone(pt_tz)
     return pt_time.strftime("%H:%M PT")
+
+
+def _count_level_touches(
+    prices: list[tuple[datetime, float]],
+    level_price: float,
+    threshold: float,
+    up_to: datetime,
+) -> int:
+    """
+    Count how many times price has tagged a level before the given time.
+
+    Uses a state machine: each transition from outside → inside the threshold
+    zone counts as one touch. Staying in the zone does not double-count.
+
+    Args:
+        prices: Time-ordered price series [(timestamp, price), ...]
+        level_price: The level price to check touches against
+        threshold: Distance in points that counts as "at the level"
+        up_to: Only count touches before this time (the alert time)
+
+    Returns:
+        Number of distinct touches
+    """
+    touches = 0
+    in_zone = False
+
+    for ts, price in prices:
+        if ts >= up_to:
+            break
+        within = abs(price - level_price) <= threshold
+        if within and not in_zone:
+            touches += 1
+        in_zone = within
+
+    return touches
+
+
+def _freshness_factor(touch_count: int) -> float:
+    """Return freshness multiplier: 1.0 if fresh (< MAX_FRESH_TOUCHES), else STALE_LEVEL_FACTOR."""
+    if touch_count < MAX_FRESH_TOUCHES:
+        return 1.0
+    return STALE_LEVEL_FACTOR
 
 
 @dataclass
@@ -221,6 +266,7 @@ class TradeAlertQualifier:
         get_price_func: Optional[Callable[[str], Optional[float]]] = None,
         alert_time: Optional[datetime] = None,
         gating_context: Optional[TradeGatingContext] = None,
+        price_series: Optional[list[tuple[datetime, float]]] = None,
     ) -> TradeAlertQualificationResult:
         """
         Process a trade alert through the trade alert qualification pipeline.
@@ -293,7 +339,13 @@ class TradeAlertQualifier:
 
         # === Stage 1: Level Alignment (unified level scoring with distance decay) ===
         alignment_result = self._calculate_level_alignment(
-            level_price, levels, direction, alignment_cfg, level_ticker
+            level_price,
+            levels,
+            direction,
+            alignment_cfg,
+            level_ticker,
+            price_series=price_series,
+            alert_time=alert_time,
         )
         alignment_score = alignment_result["score"]
         alignment_breakdown = alignment_result["breakdown"]
@@ -868,6 +920,8 @@ class TradeAlertQualifier:
         direction: str,
         alignment_config: LevelAlignmentConfigDict,
         ticker: Optional[str] = None,
+        price_series: Optional[list[tuple[datetime, float]]] = None,
+        alert_time: Optional[datetime] = None,
     ) -> LevelAlignmentResultDict:
         """
         Calculate unified level alignment score with distance-weighted decay.
@@ -949,6 +1003,16 @@ class TradeAlertQualifier:
                     role = "support"
 
             if contribution != 0:
+                # Apply level freshness: stale levels (3+ touches) contribute less
+                touch_count = 0
+                freshness = 1.0
+                if price_series is not None and alert_time is not None:
+                    touch_count = _count_level_touches(
+                        price_series, level_price, LEVEL_TOUCH_THRESHOLD_POINTS, alert_time
+                    )
+                    freshness = _freshness_factor(touch_count)
+                    contribution *= freshness
+
                 raw_score += contribution
                 breakdown.append(
                     LevelAlignmentBreakdownDict(
@@ -960,6 +1024,8 @@ class TradeAlertQualifier:
                         decay=round(decay, 3),
                         role=role,
                         contribution=round(contribution, 1),
+                        touch_count=touch_count,
+                        freshness=freshness,
                     )
                 )
 

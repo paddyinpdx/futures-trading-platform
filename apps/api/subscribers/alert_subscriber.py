@@ -271,10 +271,14 @@ class AlertQualifierSubscriber:
 
             # Get context data - use time_context if provided (backtesting)
             market_conditions: Optional[dict[str, Any]] = None
+            price_series: Optional[list[tuple[datetime, float]]] = None
+            alert_time_val: Optional[datetime] = None
             if event.time_context:
                 levels = event.time_context.get_levels(ticker)
                 fvg_zones = event.time_context.get_active_zones(ticker)
                 market_conditions = event.time_context.get_market_conditions(ticker)
+                price_series = event.time_context.prices
+                alert_time_val = event.time_context.current_time
             else:
                 # Live mode - query database via repositories
                 level_repo = LevelRepository(db_pool)
@@ -285,6 +289,14 @@ class AlertQualifierSubscriber:
                 fvg_zones = [dict(z) for z in zones]
                 conditions_row = await conditions_repo.get_latest(ticker)
                 market_conditions = dict(conditions_row) if conditions_row else None
+                # Fetch price series for level freshness scoring
+                from datetime import date as date_type
+
+                price_repo = PriceRepository(db_pool)
+                today = date_type.today()
+                price_rows = await price_repo.get_prices_for_date(ticker, today)
+                price_series = [(row["timestamp"], row["price"]) for row in price_rows]
+                alert_time_val = event.timestamp
 
             # Create fresh qualifier with current settings (no caching)
             qualifier = self._create_qualifier(settings, profile_config_service.system_config)
@@ -312,6 +324,8 @@ class AlertQualifierSubscriber:
                 market_conditions=market_conditions,
                 level_ticker=ticker,
                 gating_context=gating_context,
+                price_series=price_series,
+                alert_time=alert_time_val,
             )
 
             # Store confidence record and capture the ID

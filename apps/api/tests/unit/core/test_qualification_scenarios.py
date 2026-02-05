@@ -577,3 +577,236 @@ class TestQualificationTrace:
         # Should have market conditions steps (volatility blocker removed, but momentum/opinion remain)
         step_names = [s["check"] for s in steps]
         assert "Momentum Check" in step_names or "Opinion Score" in step_names
+
+
+class TestLevelTouchCounting:
+    """
+    Test the _count_level_touches() pure function.
+
+    Uses a state machine to count transitions from outside → inside the
+    threshold zone around a level price.
+    """
+
+    def test_empty_price_list(self):
+        """Empty price list → 0 touches."""
+        from services.trading._qualification import _count_level_touches
+
+        up_to = datetime(2026, 1, 9, 12, 0, 0, tzinfo=pytz.UTC)
+        assert _count_level_touches([], 6000.0, 5.0, up_to) == 0
+
+    def test_price_never_enters_threshold(self):
+        """All prices far from level → 0 touches."""
+        from services.trading._qualification import _count_level_touches
+
+        up_to = datetime(2026, 1, 9, 12, 0, 0, tzinfo=pytz.UTC)
+        prices = [
+            (datetime(2026, 1, 9, 10, 0, tzinfo=pytz.UTC), 6020.0),
+            (datetime(2026, 1, 9, 10, 5, tzinfo=pytz.UTC), 6025.0),
+            (datetime(2026, 1, 9, 10, 10, tzinfo=pytz.UTC), 6030.0),
+        ]
+        assert _count_level_touches(prices, 6000.0, 5.0, up_to) == 0
+
+    def test_single_touch(self):
+        """Price enters zone once → 1 touch."""
+        from services.trading._qualification import _count_level_touches
+
+        up_to = datetime(2026, 1, 9, 12, 0, 0, tzinfo=pytz.UTC)
+        prices = [
+            (datetime(2026, 1, 9, 10, 0, tzinfo=pytz.UTC), 6020.0),  # Far away
+            (datetime(2026, 1, 9, 10, 5, tzinfo=pytz.UTC), 6003.0),  # Within 5 pts
+            (datetime(2026, 1, 9, 10, 10, tzinfo=pytz.UTC), 6002.0),  # Still in zone
+        ]
+        assert _count_level_touches(prices, 6000.0, 5.0, up_to) == 1
+
+    def test_multiple_touches_with_exits(self):
+        """Price enters zone, exits, enters again → 2 touches."""
+        from services.trading._qualification import _count_level_touches
+
+        up_to = datetime(2026, 1, 9, 12, 0, 0, tzinfo=pytz.UTC)
+        prices = [
+            (datetime(2026, 1, 9, 10, 0, tzinfo=pytz.UTC), 6020.0),  # Far
+            (datetime(2026, 1, 9, 10, 5, tzinfo=pytz.UTC), 6003.0),  # Touch 1 (enter)
+            (datetime(2026, 1, 9, 10, 10, tzinfo=pytz.UTC), 6001.0),  # Still in zone
+            (datetime(2026, 1, 9, 10, 15, tzinfo=pytz.UTC), 6015.0),  # Exit zone
+            (datetime(2026, 1, 9, 10, 20, tzinfo=pytz.UTC), 6004.0),  # Touch 2 (re-enter)
+            (datetime(2026, 1, 9, 10, 25, tzinfo=pytz.UTC), 6020.0),  # Exit again
+        ]
+        assert _count_level_touches(prices, 6000.0, 5.0, up_to) == 2
+
+    def test_staying_in_zone_is_one_touch(self):
+        """Price stays in zone for multiple bars → still 1 touch."""
+        from services.trading._qualification import _count_level_touches
+
+        up_to = datetime(2026, 1, 9, 12, 0, 0, tzinfo=pytz.UTC)
+        prices = [
+            (datetime(2026, 1, 9, 10, 0, tzinfo=pytz.UTC), 6002.0),
+            (datetime(2026, 1, 9, 10, 5, tzinfo=pytz.UTC), 6001.0),
+            (datetime(2026, 1, 9, 10, 10, tzinfo=pytz.UTC), 5999.0),
+            (datetime(2026, 1, 9, 10, 15, tzinfo=pytz.UTC), 6000.0),
+        ]
+        assert _count_level_touches(prices, 6000.0, 5.0, up_to) == 1
+
+    def test_respects_up_to_cutoff(self):
+        """Touches after up_to time are ignored."""
+        from services.trading._qualification import _count_level_touches
+
+        # Cutoff at 10:12 — only the first touch counts
+        up_to = datetime(2026, 1, 9, 10, 12, 0, tzinfo=pytz.UTC)
+        prices = [
+            (datetime(2026, 1, 9, 10, 0, tzinfo=pytz.UTC), 6020.0),  # Far
+            (datetime(2026, 1, 9, 10, 5, tzinfo=pytz.UTC), 6003.0),  # Touch 1 (before cutoff)
+            (datetime(2026, 1, 9, 10, 10, tzinfo=pytz.UTC), 6015.0),  # Exit
+            (datetime(2026, 1, 9, 10, 15, tzinfo=pytz.UTC), 6004.0),  # Touch 2 (after cutoff)
+            (datetime(2026, 1, 9, 10, 20, tzinfo=pytz.UTC), 6020.0),  # Far
+        ]
+        assert _count_level_touches(prices, 6000.0, 5.0, up_to) == 1
+
+    def test_three_distinct_touches(self):
+        """Three distinct enter/exit cycles → 3 touches."""
+        from services.trading._qualification import _count_level_touches
+
+        up_to = datetime(2026, 1, 9, 12, 0, 0, tzinfo=pytz.UTC)
+        prices = [
+            (datetime(2026, 1, 9, 10, 0, tzinfo=pytz.UTC), 6003.0),  # Touch 1
+            (datetime(2026, 1, 9, 10, 5, tzinfo=pytz.UTC), 6015.0),  # Exit
+            (datetime(2026, 1, 9, 10, 10, tzinfo=pytz.UTC), 6002.0),  # Touch 2
+            (datetime(2026, 1, 9, 10, 15, tzinfo=pytz.UTC), 6020.0),  # Exit
+            (datetime(2026, 1, 9, 10, 20, tzinfo=pytz.UTC), 5998.0),  # Touch 3
+            (datetime(2026, 1, 9, 10, 25, tzinfo=pytz.UTC), 6010.0),  # Exit
+        ]
+        assert _count_level_touches(prices, 6000.0, 5.0, up_to) == 3
+
+
+class TestFreshnessFactor:
+    """Test the _freshness_factor() pure function."""
+
+    def test_zero_touches_is_fresh(self):
+        from services.trading._qualification import _freshness_factor
+
+        assert _freshness_factor(0) == 1.0
+
+    def test_one_touch_is_fresh(self):
+        from services.trading._qualification import _freshness_factor
+
+        assert _freshness_factor(1) == 1.0
+
+    def test_two_touches_is_fresh(self):
+        from services.trading._qualification import _freshness_factor
+
+        assert _freshness_factor(2) == 1.0
+
+    def test_three_touches_is_stale(self):
+        from services.trading._qualification import _freshness_factor, STALE_LEVEL_FACTOR
+
+        assert _freshness_factor(3) == STALE_LEVEL_FACTOR
+
+    def test_five_touches_is_stale(self):
+        from services.trading._qualification import _freshness_factor, STALE_LEVEL_FACTOR
+
+        assert _freshness_factor(5) == STALE_LEVEL_FACTOR
+
+
+class TestLevelFreshness:
+    """
+    Integration tests for level freshness with the qualifier.
+
+    Verifies that freshness multiplies into the level alignment scoring
+    formula: contribution = base_adjustment x weight x decay x freshness
+    """
+
+    def test_fresh_opposing_level_full_penalty(self, qualifier, trading_time):
+        """
+        Scenario: Bullish signal with fresh resistance above (< 3 touches).
+        Expected: Full penalty applied (freshness = 1.0).
+        """
+        alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
+        levels = {"prior_rth_high": {"price": 6002.0, "ticker": "SPX"}}
+
+        # Price series with only 1 touch of the resistance level
+        price_series = [
+            (datetime(2026, 1, 9, 9, 0, tzinfo=pytz.UTC), 6001.0),  # Touch 1 (within 5 pts)
+            (datetime(2026, 1, 9, 9, 5, tzinfo=pytz.UTC), 5990.0),  # Away
+        ]
+
+        result = qualifier.process(
+            alert,
+            levels,
+            6000.0,
+            alert_time=trading_time,
+            price_series=price_series,
+        )
+
+        # Fresh level (1 touch < 3) → full penalty
+        assert result.qualified_score < 75, "Fresh opposing level should apply full penalty"
+        # Check breakdown has freshness = 1.0
+        assert len(result.level_alignment_breakdown) == 1
+        bd = result.level_alignment_breakdown[0]
+        assert bd["touch_count"] == 1
+        assert bd["freshness"] == 1.0
+
+    def test_stale_opposing_level_reduced_penalty(self, qualifier, trading_time):
+        """
+        Scenario: Bullish signal with stale resistance above (4 touches).
+        Expected: 25% penalty (freshness = 0.25).
+        """
+        alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
+        levels = {"prior_rth_high": {"price": 6002.0, "ticker": "SPX"}}
+
+        # Price series with 4 touches of the resistance level (enter/exit 4 times)
+        price_series = [
+            (datetime(2026, 1, 9, 8, 0, tzinfo=pytz.UTC), 6001.0),  # Touch 1
+            (datetime(2026, 1, 9, 8, 5, tzinfo=pytz.UTC), 5985.0),  # Away
+            (datetime(2026, 1, 9, 8, 10, tzinfo=pytz.UTC), 6003.0),  # Touch 2
+            (datetime(2026, 1, 9, 8, 15, tzinfo=pytz.UTC), 5980.0),  # Away
+            (datetime(2026, 1, 9, 8, 20, tzinfo=pytz.UTC), 5999.0),  # Touch 3
+            (datetime(2026, 1, 9, 8, 25, tzinfo=pytz.UTC), 5985.0),  # Away
+            (datetime(2026, 1, 9, 8, 30, tzinfo=pytz.UTC), 6004.0),  # Touch 4
+            (datetime(2026, 1, 9, 8, 35, tzinfo=pytz.UTC), 5980.0),  # Away
+        ]
+
+        result_stale = qualifier.process(
+            alert,
+            levels,
+            6000.0,
+            alert_time=trading_time,
+            price_series=price_series,
+        )
+
+        # Also get result without freshness for comparison
+        result_fresh = qualifier.process(
+            alert,
+            levels,
+            6000.0,
+            alert_time=trading_time,
+        )
+
+        # Stale level should have less penalty than fresh level
+        assert result_stale.qualified_score > result_fresh.qualified_score, (
+            f"Stale level ({result_stale.qualified_score}) should have less penalty "
+            f"than fresh level ({result_fresh.qualified_score})"
+        )
+        # Check breakdown
+        assert len(result_stale.level_alignment_breakdown) == 1
+        bd = result_stale.level_alignment_breakdown[0]
+        assert bd["touch_count"] == 4
+        assert bd["freshness"] == 0.25
+
+    def test_no_price_series_backward_compatible(self, qualifier, trading_time):
+        """
+        Scenario: No price_series provided (backward compatibility).
+        Expected: Contribution unchanged, touch_count=0, freshness=1.0.
+        """
+        alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
+        levels = {"poc": {"price": 5998.0, "ticker": "SPX"}}
+
+        result = qualifier.process(
+            alert,
+            levels,
+            6000.0,
+            alert_time=trading_time,
+        )
+
+        assert len(result.level_alignment_breakdown) == 1
+        bd = result.level_alignment_breakdown[0]
+        assert bd["touch_count"] == 0
+        assert bd["freshness"] == 1.0

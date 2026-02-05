@@ -1210,6 +1210,8 @@ class LevelAlignmentBreakdownDict(TypedDict):
     decay: float  # Distance decay factor (0.0-1.0)
     role: str  # "support", "resistance", "neutral"
     contribution: float  # Weighted adjustment value
+    touch_count: int  # Times price tagged this level before the alert
+    freshness: float  # Freshness factor applied (1.0 = fresh, 0.25 = stale)
 
 
 # =============================================================================
