@@ -71,7 +71,6 @@ VALUES (
           "bearish_at_support_distance": 2
         },
         "conditions": {
-          "min_volatility_percentile": 25,
           "freight_train_penalty": -25,
           "opinion_boost": {
             "prime": 20,

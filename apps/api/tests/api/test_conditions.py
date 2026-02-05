@@ -112,9 +112,8 @@ class TestConditionsCriteriaAPI:
         data = response.json()
 
         volatility = data["volatility"]
-        assert "min_percentile" in volatility
         assert "excellent_threshold" in volatility
-        assert isinstance(volatility["min_percentile"], (int, float))
+        assert "min_percentile" not in volatility
 
     @pytest.mark.asyncio
     async def test_get_criteria_overextension_structure(self, client):

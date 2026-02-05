@@ -996,10 +996,8 @@ class ProximityConfigDict(TypedDict, total=False):
 
     max_distance: float  # Default: 20 (C.PROXIMITY_MAX_DISTANCE)
     near_support: int  # Default: 15 - bonus for bullish near support
-    support_stop_modifier: int  # Default: -10 - tighter stop near support
     into_resistance: int  # Default: -20 - penalty for bullish into resistance
     near_resistance: int  # Default: 15 - bonus for bearish near resistance
-    resistance_stop_modifier: int  # Default: -10 - tighter stop near resistance
     into_support: int  # Default: -20 - penalty for bearish into support
 
 
@@ -1031,7 +1029,6 @@ class OverextensionBoostConfigDict(TypedDict, total=False):
 class ConditionsConfigDict(TypedDict, total=False):
     """Market conditions scoring configuration."""
 
-    min_volatility_percentile: int  # Default: 25 - block if vol below this
     freight_train_penalty: int  # Default: -25 - penalty for accelerating momentum
     deceleration_boost: int  # Default: 10 - boost for decelerating momentum
     opinion_boost: OpinionBoostConfigDict
@@ -1076,7 +1073,6 @@ class CustomRuleDict(TypedDict, total=False):
     name: str
     condition: dict[str, object]  # Flexible condition structure
     adjustment: int
-    stop_modifier: int
     target_modifier: int
 
 
@@ -1420,7 +1416,6 @@ class CustomRuleResultDict(TypedDict, total=False):
     """Return type of _apply_custom_rule()."""
 
     adjustment: int
-    stop_modifier: Optional[int]
     target_modifier: Optional[int]
     tag: str
 

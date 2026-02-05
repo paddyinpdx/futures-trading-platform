@@ -46,8 +46,6 @@ def base_config():
             "near_resistance": 15,
             "into_resistance": -20,
             "into_support": -20,
-            "support_stop_modifier": -10,
-            "resistance_stop_modifier": -10,
         },
         "hard_rejections": {
             "bullish_at_resistance_distance": 2,
@@ -55,7 +53,6 @@ def base_config():
         },
         "fvg": {"in_zone_bonus": 10},
         "conditions": {
-            "min_volatility_percentile": 25,
             "freight_train_penalty": -25,
             "opinion_boost": {"prime": 20, "developing": 10, "weak": -15},
             "overextension_boost": {"extreme": 15, "high": 10},
@@ -112,12 +109,12 @@ class TestTradeAlertQualificationResult:
             action="skip",
             qualified_score=40,
             raw_score=50,
-            skip_reason="low_volatility",
+            skip_reason="score_below_minimum",
         )
 
         d = result.to_dict()
         assert d["action"] == "skip"
-        assert d["skip_reason"] == "low_volatility"
+        assert d["skip_reason"] == "score_below_minimum"
 
 
 class TestMinConfidenceThreshold:
@@ -496,17 +493,17 @@ class TestHardRejections:
 class TestMarketConditions:
     """Tests for market conditions processing in process()."""
 
-    def test_low_volatility_blocks_trade(self, qualifier, sample_levels):
-        """Trade should be blocked if volatility too low."""
+    def test_low_volatility_does_not_block_trade(self, qualifier, sample_levels):
+        """Low volatility should not block trades (blocker removed for futures)."""
         alert = {"direction": "bullish", "raw_score": 75}
-        market_conditions = {"volatility_percentile": 10}  # Below 25 threshold
+        market_conditions = {"volatility_percentile": 10}
 
         result = qualifier.process(
             alert, sample_levels, 6000.0, market_conditions=market_conditions
         )
 
-        assert result.action == "skip"
-        assert "low_volatility" in str(result.tags) or "volatility" in result.skip_reason
+        assert result.action == "trade"
+        assert "low_volatility" not in str(result.tags)
 
     def test_freight_train_penalizes_bullish(self, qualifier, sample_levels):
         """Bullish into bear acceleration should apply penalty."""
@@ -545,7 +542,6 @@ class TestMarketConditions:
             "min_qualified_trade_alert_score": 65,
             "conditions": {
                 "freight_train_penalty": -15,  # Custom penalty
-                "min_volatility_percentile": 25,
             },
         }
         tz = pytz.timezone("America/Los_Angeles")

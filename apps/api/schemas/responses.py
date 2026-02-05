@@ -1352,7 +1352,6 @@ class ConditionsCriteriaResponse(BaseModel):
         json_schema_extra = {
             "example": {
                 "volatility": {
-                    "min_percentile": 25,
                     "excellent_threshold": 60,
                 },
                 "overextension": {

@@ -21,7 +21,7 @@ import {
 } from 'recharts'
 
 interface ConditionsCriteria {
-  volatility: { min_percentile: number; excellent_threshold: number }
+  volatility: { excellent_threshold: number }
   overextension: { high_threshold: number; extreme_threshold: number }
   opinion_score: { prime_threshold: number; developing_threshold: number; weak_threshold: number }
   price_deviation: { significant_threshold: number }
@@ -618,7 +618,7 @@ export function Conditions() {
                             ATR percentile ranking (0-100%). Higher volatility means bigger moves
                             and more trading opportunities.
                             {criteria
-                              && ` ≥${criteria.volatility.excellent_threshold}% is excellent, <${criteria.volatility.min_percentile}% blocks trades.`}
+                              && ` ≥${criteria.volatility.excellent_threshold}% is excellent.`}
                           </p>
                         </TooltipContent>
                       </Tooltip>

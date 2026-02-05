@@ -8,7 +8,6 @@ from fastapi import APIRouter, Depends, Query
 
 from repositories import Repositories
 from schemas.responses import ConditionsCriteriaResponse, ConditionsResponse
-from services.profile_config import get_profile_config_service
 from utils.dependencies import get_repositories
 from utils.ticker import normalize_ticker
 
@@ -44,26 +43,8 @@ async def get_conditions_criteria():
     - **opinion_score**: Market structure quality thresholds (prime/developing/weak)
     - **price_deviation**: Distance from mean thresholds for mean-reversion setups
     """
-    profile_service = get_profile_config_service()
-    if profile_service:
-        try:
-            settings = await profile_service.get_profile_settings()
-            conditions_settings = settings.qualification.conditions
-        except Exception:  # noqa: BLE001 - graceful fallback to defaults
-            # Fall back to defaults if no active profile
-            conditions_settings = None
-    else:
-        conditions_settings = None
-
-    # Use typed access with fallback to defaults
-    if conditions_settings:
-        min_vol_pct = conditions_settings.min_volatility_percentile
-    else:
-        min_vol_pct = 25  # Default
-
     return {
         "volatility": {
-            "min_percentile": min_vol_pct,
             "excellent_threshold": 60,
         },
         "overextension": {

@@ -48,7 +48,6 @@ def qualifier():
             },
         },
         "conditions": {
-            "min_volatility_percentile": 25,
             "opinion_boost": {
                 "prime": 20,
                 "developing": 10,
@@ -261,24 +260,6 @@ class TestMarketConditions:
         # Prime conditions = +20 bonus
         assert result.qualified_score == 90, f"Expected 70+20=90, got {result.qualified_score}"
         assert "prime" in str(result.tags).lower()
-
-    def test_low_volatility_skips_signal(self, qualifier, trading_time):
-        """
-        Scenario: Signal during very low volatility (below minimum percentile).
-        Expected: Skip the signal entirely.
-        """
-        alert = {"direction": "bullish", "raw_score": 80, "price": 6000.0}
-        market_conditions = {
-            "opinion": 5.0,
-            "volatility_percentile": 20,  # Below 25% minimum
-        }
-
-        result = qualifier.process(
-            alert, {}, 6000.0, market_conditions=market_conditions, alert_time=trading_time
-        )
-
-        assert result.action == "skip", "Low volatility should skip signal"
-        assert "volatility" in result.skip_reason.lower()
 
     def test_freight_train_momentum_against_signal(self, qualifier, trading_time):
         """
@@ -579,6 +560,6 @@ class TestQualificationTrace:
         trace = result.qualification_trace
         steps = trace.get("steps", [])
 
-        # Should have volatility and weak conditions steps
+        # Should have market conditions steps (volatility blocker removed, but momentum/opinion remain)
         step_names = [s["check"] for s in steps]
-        assert "Volatility Check" in step_names or any("olat" in n for n in step_names)
+        assert "Momentum Check" in step_names or "Opinion Score" in step_names

@@ -556,48 +556,7 @@ class TradeAlertQualifier:
             conditions_ticker = market_conditions.get("ticker", level_ticker or "Unknown")
             conditions_reported_at = market_conditions.get("created_at")
 
-            # BLOCKERS (immediate rejection)
-            # 1. Low volatility blocker
-            if market_conditions.get("volatility_percentile") is not None:
-                vol_threshold = conditions_config.get("min_volatility_percentile", 25)
-                if market_conditions["volatility_percentile"] < vol_threshold:
-                    trace.add_blocker(
-                        "Volatility Check",
-                        f"{market_conditions['volatility_percentile']}%ile < {vol_threshold}%ile threshold",
-                        against=f"{conditions_ticker}:volatility",
-                        reported_at=conditions_reported_at,
-                    )
-                    return TradeAlertQualificationResult(
-                        action="skip",
-                        qualified_score=score,
-                        raw_score=raw_score,
-                        tags=tags
-                        + [
-                            f"blocked:low_volatility:{market_conditions['volatility_percentile']}%ile"
-                        ],
-                        skip_reason=f"volatility {market_conditions['volatility_percentile']}%ile < {vol_threshold}",
-                        nearest_support=nearest_support,
-                        nearest_resistance=nearest_resistance,
-                        confluence_count=confluence_count,
-                        level_context_breakdown=level_context_breakdown,
-                        qualification_trace=trace.build("disqualified"),
-                    )
-                else:
-                    trace.add_step(
-                        "Volatility Check",
-                        f"Pass ({market_conditions['volatility_percentile']}%ile)",
-                        against=f"{conditions_ticker}:volatility",
-                        reported_at=conditions_reported_at,
-                    )
-            else:
-                trace.add_step(
-                    "Volatility Check",
-                    "N/A (not reported)",
-                    against=f"{conditions_ticker}:volatility",
-                    reported_at=conditions_reported_at,
-                )
-
-            # 2. Freight train momentum (accelerating against reversal direction)
+            # 1. Freight train momentum (accelerating against reversal direction)
             # Now applies a confidence penalty instead of blocking outright
             mom_state = market_conditions.get("momentum_state")
             freight_train_penalty = conditions_config.get("freight_train_penalty", -25)
@@ -1416,7 +1375,6 @@ class TradeAlertQualifier:
         # All conditions met - apply rule
         return CustomRuleResultDict(
             adjustment=rule.get("adjustment", 0),
-            stop_modifier=rule.get("stop_modifier"),
             target_modifier=rule.get("target_modifier"),
             tag=f"rule:{rule.get('name', 'custom')}",
         )

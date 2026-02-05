@@ -449,7 +449,7 @@ class KeryxAPI {
   }
 
   async getConditionsCriteria(): Promise<{
-    volatility: { min_percentile: number; excellent_threshold: number }
+    volatility: { excellent_threshold: number }
     overextension: { high_threshold: number; extreme_threshold: number }
     opinion_score: { prime_threshold: number; developing_threshold: number; weak_threshold: number }
     price_deviation: { significant_threshold: number }

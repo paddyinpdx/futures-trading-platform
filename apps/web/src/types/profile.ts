@@ -83,7 +83,6 @@ export interface TradingProfileSettings {
       bearish_at_support_distance?: number
     }
     conditions?: {
-      min_volatility_percentile?: number
       block_freight_train?: boolean
       opinion_boost?: {
         prime?: number

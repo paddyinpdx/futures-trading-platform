@@ -198,10 +198,8 @@ class ProximitySettings(BaseModel):
 
     max_distance: float = Field(300.0, description="Max distance (pts) for proximity scoring")
     near_support: int = Field(15, description="Bonus for bullish near support")
-    support_stop_modifier: int = Field(-10, description="Stop modifier near support")
     into_resistance: int = Field(-20, description="Penalty for bullish into resistance")
     near_resistance: int = Field(15, description="Bonus for bearish near resistance")
-    resistance_stop_modifier: int = Field(-10, description="Stop modifier near resistance")
     into_support: int = Field(-20, description="Penalty for bearish into support")
 
 
@@ -245,7 +243,6 @@ class OverextensionBoostSettings(BaseModel):
 class ConditionsSettings(BaseModel):
     """Market condition qualification settings."""
 
-    min_volatility_percentile: int = Field(25, description="Min volatility percentile to qualify")
     freight_train_penalty: int = Field(
         -25, description="Penalty for trading against strong momentum (freight train)"
     )
@@ -275,7 +272,6 @@ class CustomRule(BaseModel):
         default_factory=CustomRuleCondition  # type: ignore[arg-type]  # Pydantic default_factory
     )
     adjustment: int = Field(0, description="Score adjustment when rule matches")
-    stop_modifier: Optional[int] = Field(None, description="Stop loss modifier")
     target_modifier: Optional[int] = Field(None, description="Profit target modifier")
 
 

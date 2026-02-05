@@ -374,20 +374,20 @@ class TestStoreConfidence:
             qualified_score = 75
             raw_score = 75
             action = "skip"
-            skip_reason = "volatility 21%ile < 25"
-            tags = ["blocked:low_volatility:21%ile"]
+            skip_reason = "score 40 < min 49"
+            tags = ["below_min_score:40<49"]
             nearest_support = None
             nearest_resistance = None
             confluence_count = 0
             directional_bias = None
-            qualification_trace = [{"step": "volatility_check", "result": "disqualified"}]
+            qualification_trace = [{"step": "min_score_check", "result": "disqualified"}]
 
         result = MockSkipResult()
 
         conf_id = await repo.store_confidence(alert_id, 75, result)
 
         row = await db.fetchrow("SELECT * FROM trade_alert_qualifications WHERE id = $1", conf_id)
-        assert row["trade_skip_reason"] == "volatility 21%ile < 25"
+        assert row["trade_skip_reason"] == "score 40 < min 49"
 
     @pytest.mark.asyncio
     async def test_stores_skip_reason_for_backtest(self, db):
@@ -423,20 +423,20 @@ class TestStoreConfidence:
             qualified_score = 75
             raw_score = 75
             action = "skip"
-            skip_reason = "volatility 21%ile < 25"
-            tags = ["blocked:low_volatility:21%ile"]
+            skip_reason = "score 40 < min 49"
+            tags = ["below_min_score:40<49"]
             nearest_support = None
             nearest_resistance = None
             confluence_count = 0
             directional_bias = None
-            qualification_trace = [{"step": "volatility_check", "result": "disqualified"}]
+            qualification_trace = [{"step": "min_score_check", "result": "disqualified"}]
 
         result = MockSkipResult()
 
         conf_id = await repo.store_confidence(alert_id, 75, result, backtest_run_id=backtest_run_id)
 
         row = await db.fetchrow("SELECT * FROM trade_alert_qualifications WHERE id = $1", conf_id)
-        assert row["trade_skip_reason"] == "volatility 21%ile < 25"
+        assert row["trade_skip_reason"] == "score 40 < min 49"
         assert row["backtest_run_id"] == backtest_run_id
 
 
