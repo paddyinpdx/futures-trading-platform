@@ -6,22 +6,29 @@ Handles the flow: TradeAlertStoredEvent → qualification → TradeAlertQualifie
 AlertQualifierSubscriber:
     - Subscribes to TradeAlertStoredEvent
     - Fetches levels, zones, market conditions
-    - Runs qualification pipeline
+    - Builds TradeGatingContext with external state
+    - Runs qualification pipeline (scoring + gating)
     - Publishes TradeAlertQualifiedEvent or TradeAlertDisqualifiedEvent
 
 TradeOpeningSubscriber:
     - Subscribes to TradeAlertQualifiedEvent
-    - Checks trading restrictions (enabled, market hours, max trades)
-    - Calls TradeManagementService.open_trade() if all checks pass
+    - Thin dispatcher: reads action from qualification_details
+    - action="trade" → opens trade via trading engine
+    - action="confirmation_required" → publishes TradeConfirmationRequiredEvent
 """
 
-from datetime import datetime, time
-from typing import Any, Callable, Optional, cast
+from __future__ import annotations
+
+from datetime import datetime
+from typing import TYPE_CHECKING, Any, Callable, Optional, cast
 from uuid import UUID
 
 import pytz
 
 from domain.types import QualificationConfigDict
+
+if TYPE_CHECKING:
+    from services.trading._qualification import TradeGatingContext
 from events import (
     EventBus,
     TradeAlertStoredEvent,
@@ -281,17 +288,30 @@ class AlertQualifierSubscriber:
 
             # Create fresh qualifier with current settings (no caching)
             qualifier = self._create_qualifier(settings, profile_config_service.system_config)
+
+            # Build gating context for trade-decision checks (Stages 8-13)
+            gating_context = await self._build_gating_context(
+                event=event,
+                settings=settings,
+                system_config=profile_config_service.system_config,
+                db_pool=db_pool,
+                ticker=ticker,
+            )
+
             result = qualifier.process(
                 alert={
                     "direction": event.direction,
                     "raw_score": raw_score,
                     "price": current_price,
+                    "source": event.source,
+                    "ticker": ticker,
                 },
                 levels=levels,
                 current_price=current_price,
                 fvg_zones=fvg_zones,
                 market_conditions=market_conditions,
                 level_ticker=ticker,
+                gating_context=gating_context,
             )
 
             # Store confidence record and capture the ID
@@ -307,7 +327,7 @@ class AlertQualifierSubscriber:
                 f"Alert qualified: {raw_score} → {qualified_score}, tags: {qualification_tags}"
             )
 
-            # Check if qualification resulted in skip (hard rejection)
+            # Check qualification result action
             if result.action == "skip":
                 await self._publish_disqualified(event, qualified_score, result.skip_reason, result)
                 return {
@@ -320,6 +340,8 @@ class AlertQualifierSubscriber:
                     else None,
                 }
             else:
+                # Both "trade" and "confirmation_required" are published as qualified
+                # The TradeOpeningSubscriber reads the action from qualification_details
                 await self._publish_qualified(
                     event,
                     qualified_score,
@@ -429,21 +451,85 @@ class AlertQualifierSubscriber:
             ),
         )
 
+    async def _build_gating_context(
+        self,
+        event: TradeAlertStoredEvent,
+        settings: ProfileSettings,
+        system_config: dict[str, Any],
+        db_pool: Any,
+        ticker: str,
+    ) -> TradeGatingContext:
+        """
+        Build TradeGatingContext for trade gating checks.
+
+        Fetches external state (open trade count, system settings, current price)
+        and packages it with profile/system config for the qualifier.
+        """
+        from repositories.trades import TradeRepository
+        from services.trading._qualification import TradeGatingContext
+
+        is_backtest = bool(event.backtest_run_id)
+        timezone = system_config.get("timezone", "America/Los_Angeles")
+        tz = pytz.timezone(timezone)
+
+        # Determine current time
+        if event.time_context and event.time_context.current_time:
+            current_time = event.time_context.current_time
+        else:
+            current_time = datetime.now(tz)
+
+        # Fetch open trade count
+        open_trade_count = 0
+        if db_pool:
+            trade_repo = TradeRepository(db_pool)
+            open_trades = await trade_repo.get_open_trades_by_ticker(None, True)
+            open_trade_count = len(open_trades)
+
+        # Fetch require_approval (skip for backtest)
+        require_approval = False
+        if not is_backtest and db_pool:
+            from repositories.system_settings import SystemSettingsRepository
+
+            settings_repo = SystemSettingsRepository(db_pool)
+            require_approval = await settings_repo.get_bool(
+                "require_approval_always", default=False
+            )
+
+        # Get current market price for MAC check
+        current_market_price: Optional[float] = None
+        if event.time_context:
+            current_market_price = event.time_context.get_price(ticker)
+        elif db_pool:
+            price_repo = PriceRepository(db_pool)
+            current_market_price = await price_repo.get_ticker_price(ticker)
+
+        # Last entry time: skip for backtest (None = no check)
+        last_entry_time: Optional[str] = None
+        if not is_backtest:
+            last_entry_time = settings.management.last_entry_time
+
+        return TradeGatingContext(
+            current_time=current_time,
+            open_trade_count=open_trade_count,
+            max_open_trades=settings.management.max_open_trades,
+            require_approval=require_approval,
+            last_entry_time=last_entry_time,
+            allowed_tickers=system_config.get("allowed_tickers", []),
+            system_timezone=timezone,
+            current_market_price=current_market_price,
+        )
+
 
 class TradeOpeningSubscriber:
     """
-    Opens trades from qualified alerts.
+    Thin dispatcher: opens trades from qualified alerts.
 
     Subscribes to: TradeAlertQualifiedEvent
-    Publishes: (none - TradeManagementService publishes TradeOpenedEvent)
+    Publishes: TradeConfirmationRequiredEvent (when action=confirmation_required)
 
-    Checks:
-    - Trading enabled
-    - Market hours for ticker
-    - Allowed tickers
-    - Minimum confidence threshold
-    - Max open trades
-    - Past last entry time (requires confirmation)
+    All trade gating logic (market hours, max trades, MAC price check, etc.)
+    has been consolidated into the qualification pipeline (Stages 8-13).
+    This subscriber simply dispatches based on the qualification action.
     """
 
     def __init__(
@@ -453,15 +539,6 @@ class TradeOpeningSubscriber:
         get_db_pool: Callable[..., Any],
         get_error_service: Optional[Callable[..., Any]] = None,
     ):
-        """
-        Initialize trade opening subscriber.
-
-        Args:
-            get_trading_engine: Function returning trading engine (TradeService/TradeManagementService)
-            get_profile_config_service: Function returning ProfileConfigService instance
-            get_db_pool: Function returning database connection pool
-            get_error_service: Function returning ErrorService instance for error reporting
-        """
         self.get_trading_engine = get_trading_engine
         self.get_profile_config_service = get_profile_config_service
         self.get_db_pool = get_db_pool
@@ -477,15 +554,15 @@ class TradeOpeningSubscriber:
         position_config: Optional[PositionSettings] = None,
     ) -> dict[str, Any]:
         """
-        Decide whether to open a trade from a qualified alert.
+        Dispatch a qualified alert to the appropriate action.
 
-        1. Check trading restrictions
-        2. Call TradeManagementService.open_trade() if all checks pass
+        Reads the action from qualification_details:
+        - "trade" → open trade via trading engine
+        - "confirmation_required" → publish TradeConfirmationRequiredEvent
 
         Args:
             event: Qualified trade alert event
-            skip_late_entry_check: If True, skip the past-last-entry-time check
-                                   (used for backtesting where confirmations don't apply)
+            skip_late_entry_check: Unused (kept for API compatibility)
             time_context: For backtesting - provides time context
             account_name: Account to use (e.g., "Backtest")
             backtest_run_id: ID of backtest run if applicable
@@ -495,9 +572,6 @@ class TradeOpeningSubscriber:
             Dict with trade result for callers that need synchronous processing
             (e.g., backtester). Event bus ignores return value.
         """
-        from repositories.alerts import AlertRepository
-        from repositories.trades import TradeRepository
-        from utils.instruments import is_market_hours_for_ticker
         from events import TradeConfirmationRequiredEvent
 
         trading_engine = self.get_trading_engine()
@@ -509,269 +583,76 @@ class TradeOpeningSubscriber:
                 "trade": None,
             }
 
-        db_pool = self.get_db_pool()
-        alert_repo = AlertRepository(db_pool) if db_pool else None
-        trade_repo = TradeRepository(db_pool) if db_pool else None
-
-        # Get settings - from backtest_runs table if backtest_run_id present, otherwise active profile
-        # Prefer event's backtest_run_id, fall back to parameter (legacy support during transition)
-        effective_backtest_run_id = event.backtest_run_id or backtest_run_id
-        effective_time_context = event.time_context or time_context
-
-        profile_config_service = self.get_profile_config_service()
-        if not profile_config_service:
-            log_warning("TradeOpeningSubscriber: No profile config service")
-            return {
-                "action": "error",
-                "reason": "no_profile_config_service",
-                "trade": None,
-            }
-
-        # Use typed ProfileSettings, not legacy dict format
-        settings: Optional[ProfileSettings] = None
-
-        if effective_backtest_run_id:
-            # Backtest mode: look up and validate config from backtest_runs table
-            backtest_repo = BacktestRunRepository(db_pool)
-            run_id = (
-                UUID(effective_backtest_run_id)
-                if isinstance(effective_backtest_run_id, str)
-                else effective_backtest_run_id
-            )
-            backtest_run = await backtest_repo.get_by_id(run_id)
-            if backtest_run and backtest_run.get("config_snapshot"):
-                try:
-                    # Validate to typed ProfileSettings
-                    settings = profile_config_service.validate_snapshot(
-                        backtest_run["config_snapshot"]
-                    )
-                    log_debug(
-                        f"Using validated settings from backtest run {effective_backtest_run_id}"
-                    )
-                except ProfileValidationError as e:
-                    log_warning(
-                        f"Invalid config_snapshot for backtest {effective_backtest_run_id}: {e}"
-                    )
-                    return {
-                        "action": "error",
-                        "reason": f"invalid_config_snapshot: {e}",
-                        "trade": None,
-                    }
-            else:
-                log_warning(
-                    f"Backtest run {effective_backtest_run_id} not found or has no config_snapshot"
-                )
-                return {
-                    "action": "error",
-                    "reason": "backtest_run_not_found",
-                    "trade": None,
-                }
-        else:
-            # Live mode: use active profile (validates automatically)
-            try:
-                settings = await profile_config_service.get_profile_settings()
-            except ProfileValidationError as e:
-                log_warning(f"Invalid active profile: {e}")
-                return {
-                    "action": "error",
-                    "reason": f"invalid_profile: {e}",
-                    "trade": None,
-                }
-
-        # Get system config for timezone, allowed_tickers
-        system_config = profile_config_service.system_config
+        # Read action from qualification pipeline result
+        qualification_action = "trade"  # default for backward compatibility
+        if event.qualification_details:
+            qualification_action = event.qualification_details.get("action", "trade")
 
         ticker = event.ticker
         qualified_score = event.qualified_score
         alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
 
-        # Backtest mode: skip late entry check and use time_context for time-based checks
+        # Prefer event's backtest context, fall back to parameters
+        effective_backtest_run_id = event.backtest_run_id or backtest_run_id
+        effective_time_context = event.time_context or time_context
         is_backtest = bool(effective_backtest_run_id)
-        effective_skip_late_entry = skip_late_entry_check or is_backtest
 
-        async def set_skip_reason(reason: str):
-            """Helper to set skip reason in DB."""
-            if alert_repo:
-                try:
-                    backtest_uuid = (
-                        UUID(effective_backtest_run_id) if effective_backtest_run_id else None
-                    )
-                    await alert_repo.set_trade_skip_reason(
-                        alert_id, reason, backtest_run_id=backtest_uuid
-                    )
-                except Exception as e:  # noqa: BLE001 - DB failure (non-critical)
-                    log_warning(f"Failed to set skip reason: {e}")
-
-        # Check market hours (ticker-aware: futures have extended hours)
-        # For backtesting, use time_context.current_time; for live, use now
-        timezone = system_config.get("timezone", "America/Los_Angeles")
-        tz = pytz.timezone(timezone)
-        if effective_time_context and effective_time_context.current_time:
-            check_time = effective_time_context.current_time
-        else:
-            check_time = datetime.now(tz)
-
-        if not is_market_hours_for_ticker(ticker, check_time, timezone):
-            log_debug(f"Outside market hours for {ticker}, skipping alert {event.alert_id}")
-            await set_skip_reason("outside_market_hours")
-            return {
-                "action": "skip",
-                "reason": "outside_market_hours",
-                "trade": None,
-            }
-
-        # Check allowed tickers (from system config)
-        allowed = system_config.get("allowed_tickers", [])
-        if allowed and ticker not in allowed:
-            log_debug(f"Ticker {ticker} not in allowed list, skipping alert {event.alert_id}")
-            await set_skip_reason(f"ticker_{ticker}_not_allowed")
-            return {
-                "action": "skip",
-                "reason": f"ticker_{ticker}_not_allowed",
-                "trade": None,
-            }
-
-        # Check minimum score threshold (typed access)
-        min_score = settings.qualification.min_qualified_trade_alert_score
-        if qualified_score < min_score:
-            log_debug(
-                f"Score {qualified_score} below minimum {min_score}, "
-                f"skipping alert {event.alert_id}"
+        # Handle confirmation_required: publish event and return
+        if qualification_action == "confirmation_required":
+            skip_reason = (
+                event.qualification_details.get("skip_reason", "requires_confirmation")
+                if event.qualification_details
+                else "requires_confirmation"
             )
-            await set_skip_reason(f"score_below_minimum_{min_score}")
+            log_info(f"Alert {event.alert_id} requires confirmation: {skip_reason}")
+            await get_event_bus().publish(
+                "TradeConfirmationRequiredEvent",
+                TradeConfirmationRequiredEvent(
+                    alert_id=str(alert_id),
+                    alert={
+                        "ticker": ticker,
+                        "source": event.source,
+                        "message": event.message,
+                        "direction": event.direction,
+                        "raw_score": event.raw_score,
+                        "price": event.price,
+                        "icons": event.icons,
+                    },
+                    qualified_score=qualified_score,
+                    qualification_tags=event.qualification_tags or [],
+                    reason=skip_reason,
+                    timestamp=datetime.now(pytz.UTC),
+                ),
+            )
             return {
-                "action": "skip",
-                "reason": f"score_below_minimum_{min_score}",
+                "action": "confirmation_required",
+                "reason": skip_reason,
                 "trade": None,
             }
 
-        # Check max open trades (typed access)
-        if trade_repo:
-            open_trades = await trade_repo.get_open_trades_by_ticker(None, True)
-            max_trades = settings.management.max_open_trades
-            if len(open_trades) >= max_trades:
-                log_debug(f"Max trades ({max_trades}) reached, skipping alert {event.alert_id}")
-                await set_skip_reason(f"max_trades_{max_trades}_reached")
-                return {
-                    "action": "skip",
-                    "reason": f"max_trades_{max_trades}_reached",
-                    "trade": None,
-                }
-
-        # Check require_approval_always setting (skip for backtesting)
-        if not effective_skip_late_entry and db_pool:
-            from repositories.system_settings import SystemSettingsRepository
-
-            settings_repo = SystemSettingsRepository(db_pool)
-            require_approval = await settings_repo.get_bool(
-                "require_approval_always", default=False
-            )
-            if require_approval:
-                log_info(f"Require approval enabled, alert {event.alert_id} requires confirmation")
-                await get_event_bus().publish(
-                    "TradeConfirmationRequiredEvent",
-                    TradeConfirmationRequiredEvent(
-                        alert_id=str(alert_id),
-                        alert={
-                            "ticker": ticker,
-                            "source": event.source,
-                            "message": event.message,
-                            "direction": event.direction,
-                            "raw_score": event.raw_score,
-                            "price": event.price,
-                            "icons": event.icons,
-                        },
-                        qualified_score=qualified_score,
-                        qualification_tags=event.qualification_tags or [],
-                        reason="require_approval_enabled",
-                        timestamp=datetime.now(pytz.UTC),
-                    ),
-                )
-                return {
-                    "action": "skip",
-                    "reason": "require_approval_enabled",
-                    "trade": None,
-                }
-
-        # Check past last entry time (skip for backtesting)
-        if not effective_skip_late_entry:
-            last_entry_str = settings.management.last_entry_time
-            parts = last_entry_str.split(":")
-            last_entry_time = time(int(parts[0]), int(parts[1]))
-            current_time = check_time.time()
-
-            if current_time >= last_entry_time:
-                log_info(f"Past last entry time, alert {event.alert_id} requires confirmation")
-                # Publish confirmation required event
-                await get_event_bus().publish(
-                    "TradeConfirmationRequiredEvent",
-                    TradeConfirmationRequiredEvent(
-                        alert_id=str(alert_id),
-                        alert={
-                            "ticker": ticker,
-                            "source": event.source,
-                            "message": event.message,
-                            "direction": event.direction,
-                            "raw_score": event.raw_score,
-                            "price": event.price,
-                            "icons": event.icons,
-                        },
-                        qualified_score=qualified_score,
-                        qualification_tags=event.qualification_tags or [],
-                        reason="past_last_entry_time",
-                        timestamp=datetime.now(pytz.UTC),
-                    ),
-                )
-                return {
-                    "action": "skip",
-                    "reason": "past_last_entry_time",
-                    "trade": None,
-                }
-
-        # Check MAC price movement (only for MAC alerts)
-        # If price has moved against the intended direction since the cross, block the trade
-        if event.source == "MAC":
-            alert_price = event.price
-            # Get current price: from time_context (backtest) or database (live)
-            if effective_time_context:
-                current_price = effective_time_context.get_price(ticker)
-            elif db_pool:
-                price_repo = PriceRepository(db_pool)
-                current_price = await price_repo.get_ticker_price(ticker)
-            else:
-                current_price = None
-
-            if current_price is not None and alert_price is not None:
-                direction = event.direction.lower() if event.direction else ""
-                # Bearish (Death Cross): block if price >= alert price (didn't drop)
-                # Bullish (Golden Cross): block if price <= alert price (didn't rise)
-                if direction == "bearish" and current_price >= alert_price:
-                    reason = f"mac_price_moved_up_bearish:{alert_price:.2f}->{current_price:.2f}"
-                    log_info(
-                        f"MAC alert {event.alert_id} blocked: bearish but price moved up "
-                        f"({alert_price:.2f} -> {current_price:.2f})"
-                    )
-                    await set_skip_reason(reason)
-                    return {
-                        "action": "skip",
-                        "reason": reason,
-                        "trade": None,
-                    }
-                elif direction == "bullish" and current_price <= alert_price:
-                    reason = f"mac_price_moved_down_bullish:{alert_price:.2f}->{current_price:.2f}"
-                    log_info(
-                        f"MAC alert {event.alert_id} blocked: bullish but price moved down "
-                        f"({alert_price:.2f} -> {current_price:.2f})"
-                    )
-                    await set_skip_reason(reason)
-                    return {
-                        "action": "skip",
-                        "reason": reason,
-                        "trade": None,
-                    }
-
-        # All checks passed - open the trade
+        # action="trade" — open the trade
         try:
+            # Load settings for backtest config (position, exit settings)
+            settings: Optional[ProfileSettings] = None
+            if is_backtest:
+                profile_config_service = self.get_profile_config_service()
+                if profile_config_service:
+                    db_pool = self.get_db_pool()
+                    backtest_repo = BacktestRunRepository(db_pool)
+                    run_id = (
+                        UUID(effective_backtest_run_id)
+                        if isinstance(effective_backtest_run_id, str)
+                        else effective_backtest_run_id
+                    )
+                    backtest_run = await backtest_repo.get_by_id(run_id) if run_id else None
+                    if backtest_run and backtest_run.get("config_snapshot"):
+                        try:
+                            settings = profile_config_service.validate_snapshot(
+                                backtest_run["config_snapshot"]
+                            )
+                        except ProfileValidationError as e:
+                            log_warning(f"Invalid config_snapshot for backtest: {e}")
+
             alert_data = {
                 "ticker": ticker,
                 "source": event.source,
@@ -782,7 +663,6 @@ class TradeOpeningSubscriber:
                 "icons": event.icons,
             }
 
-            # Parse trade_alert_qualification_id from event
             trade_alert_qualification_id = (
                 UUID(event.trade_alert_qualification_id)
                 if event.trade_alert_qualification_id
@@ -790,7 +670,6 @@ class TradeOpeningSubscriber:
             )
 
             # Reconstruct qualification_result from event.qualification_details
-            # This is needed for logging the qualification summary in trade logs
             qualification_result = None
             if event.qualification_details:
                 from services.trading._qualification import TradeAlertQualificationResult
@@ -807,20 +686,14 @@ class TradeOpeningSubscriber:
                     confluence_count=qd.get("confluence_count", 0),
                 )
 
-            # Call open_trade_from_qualified_alert - skips re-qualification
-            # since AlertQualifierSubscriber already did it
-            # For backtesting, use "Backtest" account and derive configs from typed settings
             effective_account = account_name or ("Backtest" if is_backtest else None)
             effective_position_config = position_config
             effective_exit_settings: ExitSettings | None = None
             if is_backtest and settings:
-                # Extract configs from typed settings (from backtest config_snapshot)
                 if effective_position_config is None:
                     effective_position_config = settings.position
-                # Use typed exit_settings - this is the FIX for the missing target price bug
-                # Previously used config.get("management", {}).get("exit_settings") which returned None
-                # because _to_legacy_config() put exit_settings at top level, not under "management"
                 effective_exit_settings = settings.management.exit_settings
+
             result = await trading_engine.open_trade_from_qualified_alert(
                 alert_id=alert_id,
                 alert=alert_data,
@@ -850,7 +723,6 @@ class TradeOpeningSubscriber:
             }
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
-            # Report error via centralized ErrorService (logs, persists, notifies)
             error_service = self.get_error_service() if self.get_error_service is not None else None
             if error_service:
                 from services.error_service import ErrorSeverity
@@ -866,7 +738,6 @@ class TradeOpeningSubscriber:
             else:
                 log_error(f"Error opening trade from alert {event.alert_id}: {e}")
 
-            await set_skip_reason(f"trade_open_error: {e}")
             return {
                 "action": "error",
                 "reason": f"trade_open_error: {e}",

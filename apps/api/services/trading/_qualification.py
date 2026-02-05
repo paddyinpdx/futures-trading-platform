@@ -13,6 +13,8 @@ from typing import Callable, Mapping, Optional, Union, cast
 
 import pytz
 
+from utils.instruments import is_market_hours_for_ticker
+
 from domain.types import (
     CustomRuleDict,
     CustomRuleResultDict,
@@ -77,6 +79,25 @@ class TradeAlertQualificationResult:
             "level_context_breakdown": self.level_context_breakdown,
             "qualification_trace": self.qualification_trace,
         }
+
+
+@dataclass
+class TradeGatingContext:
+    """
+    Per-alert context for trade gating checks (Stages 8-13).
+
+    Built by the caller (AlertQualifierSubscriber) and passed to qualifier.process().
+    Keeps the qualifier synchronous and pure — no DB access.
+    """
+
+    current_time: datetime  # For market hours + last entry time
+    open_trade_count: int  # Count of currently open trades
+    max_open_trades: int  # From profile.management.max_open_trades
+    require_approval: bool  # From system_settings DB (False for backtest)
+    last_entry_time: Optional[str]  # "HH:MM" from profile, None = skip check
+    allowed_tickers: list[str]  # From system config, empty = all allowed
+    system_timezone: str  # For market hours check
+    current_market_price: Optional[float]  # Fresh price for MAC check
 
 
 class TradeAlertQualifier:
@@ -184,6 +205,7 @@ class TradeAlertQualifier:
         level_ticker: Optional[str] = None,
         get_price_func: Optional[Callable[[str], Optional[float]]] = None,
         alert_time: Optional[datetime] = None,
+        gating_context: Optional[TradeGatingContext] = None,
     ) -> TradeAlertQualificationResult:
         """
         Process a trade alert through the trade alert qualification pipeline.
@@ -937,6 +959,23 @@ class TradeAlertQualifier:
             against="profile:min_qualified_trade_alert_score",
         )
 
+        # === Stages 8-13: Trade Gating (if context provided) ===
+        if gating_context is not None:
+            gate_result = self._apply_trade_gates(
+                alert,
+                score,
+                raw_score,
+                tags,
+                gating_context,
+                trace,
+                nearest_support,
+                nearest_resistance,
+                confluence_count,
+                level_context_breakdown,
+            )
+            if gate_result is not None:
+                return gate_result
+
         return TradeAlertQualificationResult(
             action="trade",
             qualified_score=score,
@@ -1381,6 +1420,139 @@ class TradeAlertQualifier:
             target_modifier=rule.get("target_modifier"),
             tag=f"rule:{rule.get('name', 'custom')}",
         )
+
+    def _apply_trade_gates(
+        self,
+        alert: ParsedTradeAlertDict,
+        score: int,
+        raw_score: int,
+        tags: list[str],
+        ctx: TradeGatingContext,
+        trace: "QualificationTrace",
+        nearest_support: Optional[NearestLevelDict],
+        nearest_resistance: Optional[NearestLevelDict],
+        confluence_count: int,
+        level_context_breakdown: list[LevelContextBreakdownDict],
+    ) -> Optional[TradeAlertQualificationResult]:
+        """
+        Apply trade gating checks (Stages 8-13).
+
+        These run AFTER scoring and min score pass. They check external conditions
+        (market hours, open trades, etc.) that determine whether the trade can proceed.
+
+        Returns:
+            TradeAlertQualificationResult if gated (skip or confirmation_required),
+            None if all gates pass.
+        """
+        ticker = alert.get("ticker") or ""
+        direction = (alert.get("direction") or "").lower()
+        source = alert.get("source") or ""
+
+        def _make_result(
+            action: str, skip_reason: str, trace_outcome: str
+        ) -> TradeAlertQualificationResult:
+            return TradeAlertQualificationResult(
+                action=action,
+                qualified_score=score,
+                raw_score=raw_score,
+                tags=tags,
+                skip_reason=skip_reason,
+                nearest_support=nearest_support,
+                nearest_resistance=nearest_resistance,
+                confluence_count=confluence_count,
+                level_context_breakdown=level_context_breakdown,
+                qualification_trace=trace.build(trace_outcome),
+            )
+
+        # === Stage 8: Market hours ===
+        if not is_market_hours_for_ticker(ticker, ctx.current_time, ctx.system_timezone):
+            reason = "outside_market_hours"
+            trace.add_blocker("Market Hours", f"Outside market hours for {ticker}")
+            return _make_result("skip", reason, "disqualified")
+
+        trace.add_step("Market Hours", f"Open for {ticker}")
+
+        # === Stage 9: Allowed tickers ===
+        if ctx.allowed_tickers and ticker not in ctx.allowed_tickers:
+            reason = f"ticker_{ticker}_not_allowed"
+            trace.add_blocker("Allowed Tickers", f"{ticker} not in allowed list")
+            return _make_result("skip", reason, "disqualified")
+
+        trace.add_step(
+            "Allowed Tickers",
+            "Pass" if ctx.allowed_tickers else "No restrictions",
+        )
+
+        # === Stage 10: Max open trades ===
+        if ctx.open_trade_count >= ctx.max_open_trades:
+            reason = f"max_trades_{ctx.max_open_trades}_reached"
+            trace.add_blocker(
+                "Max Open Trades",
+                f"{ctx.open_trade_count}/{ctx.max_open_trades} trades open",
+            )
+            return _make_result("skip", reason, "disqualified")
+
+        trace.add_step(
+            "Max Open Trades",
+            f"Pass ({ctx.open_trade_count}/{ctx.max_open_trades})",
+        )
+
+        # === Stage 11: MAC price movement ===
+        if source == "MAC" and ctx.current_market_price is not None:
+            alert_price = alert.get("price")
+            if alert_price is not None:
+                alert_price_f = float(alert_price)
+                current_price_f = ctx.current_market_price
+                if direction == "bearish" and current_price_f >= alert_price_f:
+                    reason = (
+                        f"mac_price_moved_up_bearish:{alert_price_f:.2f}->{current_price_f:.2f}"
+                    )
+                    trace.add_blocker(
+                        "MAC Price Movement",
+                        f"Bearish but price moved up ({alert_price_f:.2f} → {current_price_f:.2f})",
+                    )
+                    return _make_result("skip", reason, "disqualified")
+                elif direction == "bullish" and current_price_f <= alert_price_f:
+                    reason = (
+                        f"mac_price_moved_down_bullish:{alert_price_f:.2f}->{current_price_f:.2f}"
+                    )
+                    trace.add_blocker(
+                        "MAC Price Movement",
+                        f"Bullish but price moved down ({alert_price_f:.2f} → {current_price_f:.2f})",
+                    )
+                    return _make_result("skip", reason, "disqualified")
+
+            trace.add_step("MAC Price Movement", "Pass (price moved favorably)")
+        elif source == "MAC":
+            trace.add_step("MAC Price Movement", "N/A (no current price)")
+
+        # === Stage 12: Last entry time ===
+        if ctx.last_entry_time is not None:
+            parts = ctx.last_entry_time.split(":")
+            last_entry = time(int(parts[0]), int(parts[1]))
+            current_time = ctx.current_time.time()
+            if current_time >= last_entry:
+                reason = "past_last_entry_time"
+                trace.add_step(
+                    "Last Entry Time",
+                    f"Past {ctx.last_entry_time} → requires confirmation",
+                )
+                return _make_result("confirmation_required", reason, "confirmation_required")
+
+            trace.add_step("Last Entry Time", f"Before {ctx.last_entry_time}")
+        else:
+            trace.add_step("Last Entry Time", "N/A (not configured)")
+
+        # === Stage 13: Require approval ===
+        if ctx.require_approval:
+            reason = "require_approval_enabled"
+            trace.add_step("Require Approval", "Enabled → requires confirmation")
+            return _make_result("confirmation_required", reason, "confirmation_required")
+
+        trace.add_step("Require Approval", "Not required")
+
+        # All gates passed
+        return None
 
     def _check_hard_rejections(
         self,
