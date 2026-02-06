@@ -158,9 +158,7 @@ async def handle_context_alert(
         }
         # Add optional fields if present
         if "volume_surge" in cond_parsed:
-            conditions["volume_surge"] = (
-                str(cond_parsed["volume_surge"]) if cond_parsed["volume_surge"] else None
-            )
+            conditions["volume_surge"] = cond_parsed["volume_surge"]
         if "price_structure" in cond_parsed:
             conditions["price_structure"] = (
                 str(cond_parsed["price_structure"]) if cond_parsed["price_structure"] else None

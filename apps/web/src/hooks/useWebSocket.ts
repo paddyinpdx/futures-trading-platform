@@ -120,6 +120,10 @@ export function useWebSocket() {
                   points?: number
                   pnl_pct?: number
                   pnl_dollars?: number
+                  peak_pnl_pct?: number
+                  peak_pnl_dollars?: number
+                  max_drawdown_pct?: number
+                  max_drawdown_dollars?: number
                   price_updated_at?: string
                 },
               ) => {

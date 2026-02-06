@@ -2321,6 +2321,12 @@ class TradeService:
                 pnl_pct = (price_diff / entry_price) * 100 if entry_price else 0
                 pnl_dollars = price_diff * contract_multiplier * quantity
 
+                # Peak P&L and max drawdown from DB (updated by monitoring service)
+                peak_pnl_pct = float(trade.get("peak_pnl_pct") or 0)
+                max_drawdown_pct = float(trade.get("max_drawdown_pct") or 0)
+                peak_pnl_dollars = (peak_pnl_pct / 100) * entry_price * contract_multiplier
+                max_drawdown_dollars = (max_drawdown_pct / 100) * entry_price * contract_multiplier
+
                 # Only send frequently-changing fields
                 open_pnl_updates.append(
                     {
@@ -2329,6 +2335,10 @@ class TradeService:
                         "points": round(price_diff, 2),
                         "pnl_pct": round(pnl_pct, 2),
                         "pnl_dollars": round(pnl_dollars, 2),
+                        "peak_pnl_pct": round(peak_pnl_pct, 2),
+                        "peak_pnl_dollars": round(peak_pnl_dollars, 2),
+                        "max_drawdown_pct": round(max_drawdown_pct, 2),
+                        "max_drawdown_dollars": round(max_drawdown_dollars, 2),
                         "price_updated_at": datetime.now(pytz.UTC).isoformat(),
                     }
                 )

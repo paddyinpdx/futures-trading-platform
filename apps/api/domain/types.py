@@ -1296,7 +1296,7 @@ class ConditionsInputDict(TypedDict, total=False):
     momentum_state: str
     volatility_percentile: int
     price_deviation: float
-    volume_surge: Optional[str]
+    volume_surge: Optional[bool]
     price_structure: Optional[str]
     time_multiplier: Optional[float]
     session_progress: Optional[int]
@@ -1546,6 +1546,10 @@ class PositionPnlUpdateEntryDict(TypedDict):
     points: float
     pnl_pct: float
     pnl_dollars: float
+    peak_pnl_pct: float
+    peak_pnl_dollars: float
+    max_drawdown_pct: float
+    max_drawdown_dollars: float
     price_updated_at: str
 
 

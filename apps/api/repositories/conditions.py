@@ -274,7 +274,7 @@ class ConditionsRepository(BaseRepository):
         price_deviation: float,
         source: str,
         tv_alert_message: str,
-        volume_surge: Optional[str] = None,
+        volume_surge: Optional[bool] = None,
         price_structure: Optional[str] = None,
         time_multiplier: Optional[float] = None,
         session_progress: Optional[int] = None,
