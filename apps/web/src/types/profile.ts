@@ -77,10 +77,6 @@ export interface TradingProfileSettings {
       resistance_penalty?: number
       weights?: Record<string, number>
     }
-    hard_rejections?: {
-      bullish_at_resistance_distance?: number
-      bearish_at_support_distance?: number
-    }
     conditions?: {
       block_freight_train?: boolean
       opinion_boost?: {
@@ -93,9 +89,6 @@ export interface TradingProfileSettings {
         extreme?: number
       }
       deceleration_boost?: number
-    }
-    fvg?: {
-      in_zone_bonus?: number
     }
   }
   management: {

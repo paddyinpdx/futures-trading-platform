@@ -2,8 +2,8 @@
 Unit tests for TradeAlertQualifier.
 
 Tests the trade alert qualification pipeline that processes all trade signals
-through configurable rules for confidence adjustment, level context scoring,
-min confidence threshold, and hard rejections.
+through configurable rules for confidence adjustment, level alignment scoring,
+and min confidence threshold.
 """
 
 from datetime import datetime, timedelta
@@ -35,11 +35,7 @@ def base_config():
             "aligned_bonus": 15,
             "opposing_penalty": -20,
             "max_bonus": 25,
-            "max_penalty": -25,
-        },
-        "hard_rejections": {
-            "bullish_at_resistance_distance": 2,
-            "bearish_at_support_distance": 2,
+            "max_penalty": -50,
         },
         "zone_health": {
             "aligned_bonus": 40,
@@ -280,7 +276,7 @@ class TestLevelAlignment:
             6000.0, levels, "bullish", base_config["level_alignment"]
         )
 
-        assert result["score"] >= -25  # max_penalty from config
+        assert result["score"] >= -50  # max_penalty from config
 
     def test_handles_legacy_price_format(self, qualifier, base_config):
         """Should handle old format where level is just a price, not a dict."""
@@ -375,61 +371,48 @@ class TestFindNearestLevel:
         assert result["name"] == "settlement"
 
 
-class TestHardRejections:
-    """Tests for _check_hard_rejections method."""
+class TestLevelAlignmentBlocking:
+    """Tests that level alignment scoring (with widened max_penalty) effectively
+    blocks trades that the old hard rejection would have caught, while allowing
+    trades near weak/stale levels to survive."""
 
-    def test_bullish_at_resistance_rejected(self, qualifier, sample_levels):
-        """Bullish very close to resistance should be rejected."""
-        alert = {"direction": "bullish"}
-        # prior_rth_high is at 6050, price at 6049 is within 2 pts
-        price = 6049.0
+    def test_strong_opposing_level_blocks_via_score(self, qualifier):
+        """A strong opposing level at close range should drop score below min_score."""
+        # Settlement (weight 1.5) at 1pt above price = strong opposing for bullish
+        # contribution = -20 × 1.5 × (1 - 1/30) = -20 × 1.5 × 0.967 = -29.0
+        # raw 80 → 80 + (-29) = 51, below min 65 → blocked
+        alert = {"direction": "bullish", "raw_score": 80}
+        levels = {"settlement": {"price": 6001.0, "display_name": "Settlement"}}
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
-        reason, level = qualifier._check_hard_rejections(
-            alert, sample_levels, price, qualifier.config.get("hard_rejections", {})
-        )
+        result = qualifier.process(alert, levels, 6000.0, alert_time=alert_time)
 
-        assert reason is not None
-        assert "bullish_at_resistance" in reason
-        assert level == "prior_rth_high"
+        assert result.action == "skip"
+        assert result.qualified_score < 65
 
-    def test_bullish_with_room_not_rejected(self, qualifier, sample_levels):
-        """Bullish with room to resistance should not be rejected."""
-        alert = {"direction": "bullish"}
-        # prior_rth_high is at 6050, price at 6000 has 50 pts room
-        price = 6000.0
+    def test_weak_stale_level_does_not_block(self, qualifier):
+        """A weak/stale opposing level at close range should NOT block the trade."""
+        # 5m 8 EMA (weight 0.7) at 1.5pt above price, stale (created > 10 min ago)
+        # With freshness decay (~0.25 for stale), contribution ≈ -20 × 0.7 × 0.95 × 0.25 = -3.3
+        # raw 80 → ~76.7, above min 65 → survives
+        alert = {"direction": "bullish", "raw_score": 80}
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 10, 0))
+        stale_time = alert_time - timedelta(minutes=15)  # 15 min old = stale for 5m EMA
+        levels = {
+            "5m8EMA": {
+                "price": 6001.5,
+                "display_name": "5m 8 EMA",
+                "ticker": "SPX",
+                "created_at": stale_time,
+            },
+        }
 
-        reason, level = qualifier._check_hard_rejections(
-            alert, sample_levels, price, qualifier.config.get("hard_rejections", {})
-        )
+        result = qualifier.process(alert, levels, 6000.0, alert_time=alert_time)
 
-        assert reason is None
-        assert level is None
-
-    def test_bearish_at_support_rejected(self, qualifier, sample_levels):
-        """Bearish very close to support should be rejected."""
-        alert = {"direction": "bearish"}
-        # prior_rth_low is at 5950, price at 5951 is within 2 pts
-        price = 5951.0
-
-        reason, level = qualifier._check_hard_rejections(
-            alert, sample_levels, price, qualifier.config.get("hard_rejections", {})
-        )
-
-        assert reason is not None
-        assert "bearish_at_support" in reason
-        assert level == "prior_rth_low"
-
-    def test_bearish_with_room_not_rejected(self, qualifier, sample_levels):
-        """Bearish with room to support should not be rejected."""
-        alert = {"direction": "bearish"}
-        price = 6000.0  # 50 pts above prior_rth_low
-
-        reason, level = qualifier._check_hard_rejections(
-            alert, sample_levels, price, qualifier.config.get("hard_rejections", {})
-        )
-
-        assert reason is None
-        assert level is None
+        assert result.action == "trade"
+        assert result.qualified_score >= 65
 
 
 class TestMarketConditions:
@@ -643,21 +626,21 @@ class TestFullProcessPipeline:
         # Confidence should be clamped to 0 minimum
         assert result.qualified_score >= 0
 
-    def test_skipped_trade_due_to_hard_rejection(self, qualifier):
-        """Hard rejections should skip the trade regardless of confidence."""
-        alert = {"direction": "bullish", "raw_score": 90}  # High confidence
-        # Place level very close to trigger hard rejection (bullish at resistance)
+    def test_strong_opposing_level_blocks_via_scoring(self, qualifier):
+        """Strong opposing level at close range should block via score, not hard rejection."""
+        alert = {"direction": "bullish", "raw_score": 80}
+        # Settlement (weight 1.5) 1pt above → large penalty drops below min_score
         levels = {
-            "prior_rth_high": {"price": 6001.0, "display_name": "Prior High"},
+            "settlement": {"price": 6001.0, "display_name": "Settlement"},
         }
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
         result = qualifier.process(alert, levels, 6000.0, alert_time=alert_time)
 
-        # Should be skipped due to hard rejection
+        # Should be blocked via score falling below min_score, not hard rejection
         assert result.action == "skip"
-        assert "bullish_at_resistance" in result.skip_reason
+        assert result.qualified_score < 65
 
     def test_zone_health_bonus_applied(self, qualifier, sample_levels):
         """Zone health bonus should be applied for aligned zone near price."""
@@ -720,18 +703,18 @@ class TestFullProcessPipeline:
         assert result.action == "trade"
         assert result.qualified_score >= 50
 
-    def test_hard_rejection_skips_trade(self, qualifier, sample_levels):
-        """Hard rejection should skip the trade."""
-        alert = {"direction": "bullish", "raw_score": 90}
-        # Price very close to resistance (prior_rth_high at 6050)
+    def test_opposing_level_near_price_penalizes_score(self, qualifier, sample_levels):
+        """Opposing level near price should reduce score via alignment penalty."""
+        alert = {"direction": "bullish", "raw_score": 70}
+        # Price at 6049: prior_rth_high at 6050 is 1pt away (strong opposition)
         price = 6049.0
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
         result = qualifier.process(alert, sample_levels, price, alert_time=alert_time)
 
-        assert result.action == "skip"
-        assert "bullish_at_resistance" in result.skip_reason
+        # Score should be reduced by the alignment penalty
+        assert result.qualified_score < 70
 
 
 class TestEdgeCases:
@@ -980,16 +963,12 @@ class TestZoneHealthIntegration:
                 "aligned_bonus": 15,
                 "opposing_penalty": -20,
                 "max_bonus": 25,
-                "max_penalty": -25,
+                "max_penalty": -50,
             },
             "zone_health": {
                 "aligned_bonus": 40,
                 "opposing_penalty": -50,
                 "max_distance": 50.0,
-            },
-            "hard_rejections": {
-                "bullish_at_resistance_distance": 2,
-                "bearish_at_support_distance": 2,
             },
             "conditions": {
                 "freight_train_penalty": -25,

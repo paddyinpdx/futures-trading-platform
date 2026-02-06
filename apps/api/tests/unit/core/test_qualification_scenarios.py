@@ -7,9 +7,8 @@ sensible results that an end user would expect in various market scenarios.
 The qualification system evaluates trade signals based on:
 1. Level Alignment: Distance-weighted scoring of all nearby levels
 2. Market Conditions: Momentum, opinion, overextension
-3. Hard rejections: Signals at opposing levels
-4. FVG zones: In-zone bonuses and zone proximity
-5. Trade gating: Market hours, max trades, etc.
+3. Zone Health: FVG zone scoring
+4. Min score threshold: Gate for trade execution
 
 Each test represents a realistic trading scenario with expected behavior.
 """
@@ -38,7 +37,7 @@ def qualifier():
             "aligned_bonus": 15,
             "opposing_penalty": -20,
             "max_bonus": 25,
-            "max_penalty": -25,
+            "max_penalty": -50,
             "weights": {
                 "1m200SMA": 0.5,
                 "5m8EMA": 0.7,
@@ -281,42 +280,40 @@ class TestMarketConditions:
         assert result.qualified_score < 75, "Bullish into BearAccel should get penalty"
 
 
-class TestHardRejections:
+class TestStrongLevelBlocking:
     """
-    Test Hard Rejection rules.
+    Test that strong opposing levels block trades via score penalty.
 
-    Some setups are automatically rejected:
-    - Bullish signals very close to overhead resistance
-    - Bearish signals very close to underlying support
+    With hard rejection removed, level alignment scoring with max_penalty=-50
+    handles blocking: a strong opposing level near price produces a large
+    enough penalty to drop below min_score (65).
     """
 
-    def test_bullish_at_resistance_rejected(self, qualifier, trading_time):
+    def test_bullish_near_strong_resistance_blocked_by_score(self, qualifier, trading_time):
         """
-        Scenario: Bullish signal with prior day high only 1 point above.
-        Expected: Skip - too close to resistance.
+        Scenario: Bullish signal with settlement (weight 1.5) only 1 point above.
+        Expected: Score drops below min_score due to large alignment penalty.
         """
-        alert = {"direction": "bullish", "raw_score": 85, "price": 6000.0}
-        levels = {"prior_rth_high": {"price": 6001.0, "ticker": "SPX"}}  # Only 1 pt above
+        alert = {"direction": "bullish", "raw_score": 80, "price": 6000.0}
+        levels = {"settlement": {"price": 6001.0, "ticker": "SPX"}}
 
         result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
 
-        # Within 2pt rejection distance for bullish at resistance
-        assert result.action == "skip", "Bullish too close to resistance should be rejected"
-        assert "bullish_at_resistance" in result.skip_reason
+        assert result.action == "skip", "Strong opposition should block via scoring"
+        assert result.qualified_score < 65
 
-    def test_bearish_at_support_rejected(self, qualifier, trading_time):
+    def test_bearish_near_strong_support_blocked_by_score(self, qualifier, trading_time):
         """
-        Scenario: Bearish signal with prior day low only 1.5 points below.
-        Expected: Skip - too close to support.
+        Scenario: Bearish signal with settlement (weight 1.5) only 1 point below.
+        Expected: Score drops below min_score due to large alignment penalty.
         """
-        alert = {"direction": "bearish", "raw_score": 85, "price": 6000.0}
-        levels = {"prior_rth_low": {"price": 5998.5, "ticker": "SPX"}}  # Only 1.5 pts below
+        alert = {"direction": "bearish", "raw_score": 80, "price": 6000.0}
+        levels = {"settlement": {"price": 5999.0, "ticker": "SPX"}}
 
         result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
 
-        # Within 2pt rejection distance for bearish at support
-        assert result.action == "skip", "Bearish too close to support should be rejected"
-        assert "bearish_at_support" in result.skip_reason
+        assert result.action == "skip", "Strong opposition should block via scoring"
+        assert result.qualified_score < 65
 
 
 class TestTimeAdjustments:

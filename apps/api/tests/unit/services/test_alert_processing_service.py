@@ -580,12 +580,12 @@ class TestAllowedTickers:
 
 
 # =============================================================================
-# Hard Rejection Tests
+# Qualifier Skip Handling Tests
 # =============================================================================
 
 
-class TestHardRejections:
-    """Tests for qualification hard rejections."""
+class TestQualifierSkipHandling:
+    """Tests that the service correctly handles skip results from the qualifier."""
 
     @pytest.mark.asyncio
     async def test_skips_when_qualifier_says_skip(
@@ -604,7 +604,7 @@ class TestHardRejections:
                 action="skip",
                 qualified_score=40,
                 raw_score=70,
-                skip_reason="bullish_at_resistance",
+                skip_reason="score 40 < min 65",
             )
         )
 
@@ -637,7 +637,7 @@ class TestHardRejections:
                     patch.stopall()
 
         assert result.action == "skip"
-        assert result.reason == "bullish_at_resistance"
+        assert result.reason == "score 40 < min 65"
 
 
 # =============================================================================

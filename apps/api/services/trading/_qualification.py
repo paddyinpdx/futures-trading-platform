@@ -19,7 +19,6 @@ from domain.types import (
     ConditionsConfigDict,
     DataCompletenessDict,
     FVGZoneDict,
-    HardRejectionsConfigDict,
     LevelAlignmentBreakdownDict,
     LevelAlignmentConfigDict,
     LevelAlignmentResultDict,
@@ -398,8 +397,6 @@ class TradeAlertQualifier:
         conditions_cfg: ConditionsConfigDict = config.get("conditions") or {}
         opinion_cfg: OpinionBoostConfigDict = conditions_cfg.get("opinion_boost") or {}
         overext_cfg: OverextensionBoostConfigDict = conditions_cfg.get("overextension_boost") or {}
-        hard_rej_cfg: HardRejectionsConfigDict = config.get("hard_rejections") or {}
-
         direction = (alert.get("direction") or "").lower()
         raw_score = alert.get("raw_score")
         if raw_score is None:
@@ -801,42 +798,10 @@ class TradeAlertQualifier:
             reported_at=current_datetime,
         )
 
-        # === Stage 7: Final gating ===
-        rejection, rejection_level = self._check_hard_rejections(
-            alert, levels, level_price, hard_rej_cfg
-        )
-        if rejection:
-            # Get level info for traceability if a level caused the rejection
-            rejection_against = None
-            rejection_reported_at = None
-            if rejection_level:
-                _, lvl_ticker, lvl_created = get_level_info(rejection_level)
-                rejection_against = f"{lvl_ticker}:{rejection_level}"
-                rejection_reported_at = lvl_created
-            trace.add_blocker(
-                "Hard Rejection",
-                rejection,
-                against=rejection_against,
-                reported_at=rejection_reported_at,
-            )
-            return TradeAlertQualificationResult(
-                action="skip",
-                qualified_score=score,
-                raw_score=raw_score,
-                tags=tags,
-                skip_reason=rejection,
-                nearest_support=nearest_support,
-                nearest_resistance=nearest_resistance,
-                confluence_count=confluence_count,
-                level_alignment_breakdown=alignment_breakdown,
-                zone_health_breakdown=zone_health_breakdown,
-                qualification_trace=trace.build("disqualified"),
-            )
-
         # Clamp values (no upper cap on confidence)
         score = max(0, score)
 
-        # === Stage 7: Min Score Threshold check ===
+        # === Stage 6: Min Score Threshold check ===
         if "min_qualified_trade_alert_score" not in config:
             raise ValueError(
                 "min_qualified_trade_alert_score not set in qualifier config - profile must specify this"
@@ -1263,50 +1228,3 @@ class TradeAlertQualifier:
 
         # All gates passed
         return None
-
-    def _check_hard_rejections(
-        self,
-        alert: ParsedTradeAlertDict,
-        levels: LevelsDict,
-        price: float,
-        rejections: HardRejectionsConfigDict,
-    ) -> tuple[Optional[str], Optional[str]]:
-        """
-        Check for hard rejection conditions.
-
-        Levels are classified dynamically based on price position:
-        - Levels ABOVE current price act as resistance
-        - Levels BELOW current price act as support
-
-        Returns:
-            Tuple of (rejection_reason, level_name) or (None, None) if no rejection.
-        """
-        direction = alert.get("direction", "")
-
-        # Reject bullish very close to resistance (levels above price)
-        if direction == "bullish":
-            reject_distance = rejections.get("bullish_at_resistance_distance", 2)
-            for level_name, level_data in levels.items():
-                if level_data:
-                    level_price = (
-                        level_data["price"] if isinstance(level_data, dict) else level_data
-                    )
-                    distance = level_price - price
-                    # Level is above price (resistance) and very close
-                    if 0 < distance < reject_distance:
-                        return f"bullish_at_resistance:{level_name}:{distance:.1f}", level_name
-
-        # Reject bearish very close to support (levels below price)
-        if direction == "bearish":
-            reject_distance = rejections.get("bearish_at_support_distance", 2)
-            for level_name, level_data in levels.items():
-                if level_data:
-                    level_price = (
-                        level_data["price"] if isinstance(level_data, dict) else level_data
-                    )
-                    distance = price - level_price
-                    # Level is below price (support) and very close
-                    if 0 < distance < reject_distance:
-                        return f"bearish_at_support:{level_name}:{distance:.1f}", level_name
-
-        return None, None

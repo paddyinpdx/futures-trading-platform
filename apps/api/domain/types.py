@@ -1037,13 +1037,6 @@ class ConditionsConfigDict(TypedDict, total=False):
     overextension_boost: OverextensionBoostConfigDict
 
 
-class HardRejectionsConfigDict(TypedDict, total=False):
-    """Hard rejection configuration - instant disqualification rules."""
-
-    bullish_at_resistance_distance: float  # Default: 2 - reject if this close
-    bearish_at_support_distance: float  # Default: 2 - reject if this close
-
-
 class QualificationConfigDict(TypedDict, total=False):
     """
     Complete qualification configuration passed to TradeAlertQualifier.
@@ -1065,7 +1058,6 @@ class QualificationConfigDict(TypedDict, total=False):
     level_alignment: LevelAlignmentConfigDict
     zone_health: ZoneHealthConfigDict
     conditions: ConditionsConfigDict
-    hard_rejections: HardRejectionsConfigDict
 
 
 class BreakevenSettingsDict(TypedDict, total=False):

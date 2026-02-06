@@ -158,7 +158,7 @@ class LevelAlignmentSettings(BaseModel):
         description="Base penalty per opposing level (resistance for bullish, support for bearish)",
     )
     max_bonus: int = Field(25, description="Cap on total positive adjustment")
-    max_penalty: int = Field(-25, description="Cap on total negative adjustment")
+    max_penalty: int = Field(-50, description="Cap on total negative adjustment")
     weights: dict[str, float] = Field(
         default_factory=dict,
         description="Per-level weight overrides. Merged with DEFAULT_LEVEL_WEIGHTS (floats 0.5-1.5).",
@@ -178,13 +178,6 @@ class ZoneHealthSettings(BaseModel):
     aligned_bonus: int = Field(40, description="Base bonus near aligned zone")
     opposing_penalty: int = Field(-50, description="Base penalty near opposing zone")
     max_distance: float = Field(50.0, description="Max distance in points for zone scoring")
-
-
-class HardRejectionsSettings(BaseModel):
-    """Hard rejection thresholds."""
-
-    bullish_at_resistance_distance: float = 2.0
-    bearish_at_support_distance: float = 2.0
 
 
 class OpinionBoostSettings(BaseModel):
@@ -240,7 +233,6 @@ class QualificationSettings(BaseModel):
     zone_health: ZoneHealthSettings = Field(
         default_factory=ZoneHealthSettings  # type: ignore[arg-type]  # Pydantic default_factory
     )
-    hard_rejections: HardRejectionsSettings = Field(default_factory=HardRejectionsSettings)
     conditions: ConditionsSettings = Field(
         default_factory=ConditionsSettings  # type: ignore[arg-type]  # Pydantic default_factory
     )

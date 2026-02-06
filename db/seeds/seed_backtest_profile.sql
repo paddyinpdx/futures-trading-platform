@@ -31,25 +31,18 @@ VALUES (
           "aligned_bonus": 15,
           "opposing_penalty": -20,
           "max_bonus": 25,
-          "max_penalty": -25
-        },
-        "fvg": {
-          "in_zone_bonus": 10
-        },
-        "hard_rejections": {
-          "bullish_at_resistance_distance": 2,
-          "bearish_at_support_distance": 2
+          "max_penalty": -50
         },
         "conditions": {
           "freight_train_penalty": -25,
           "opinion_boost": {
-            "prime": 20, "prime_threshold": 8.0,
-            "developing": 10, "developing_threshold": 6.0,
-            "weak": -15, "weak_threshold": 4.0
+            "prime": 20,
+            "developing": 10,
+            "weak": -15
           },
           "overextension_boost": {
-            "extreme": 15, "extreme_threshold": 2.0,
-            "high": 10, "high_threshold": 1.5
+            "extreme": 15,
+            "high": 10
           },
           "deceleration_boost": 10
         }
