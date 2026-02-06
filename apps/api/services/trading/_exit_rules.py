@@ -38,8 +38,6 @@ class BreakevenResult:
     """Result of checking breakeven condition."""
 
     triggered: bool  # True if breakeven was just triggered this tick
-    active: bool  # True if breakeven is currently active (triggered previously or now)
-    lock_pct: float  # The P&L % to lock in when breakeven is active
 
 
 @dataclass
@@ -220,15 +218,15 @@ def check_breakeven(
         already_triggered: Whether breakeven was previously triggered
 
     Returns:
-        BreakevenResult with triggered, active, and lock_pct (always 0 for simplified breakeven)
+        BreakevenResult with triggered=True if breakeven should be activated now
     """
-    # Default: inactive
+    # Default: not triggered
     if settings is None or not settings.enabled:
-        return BreakevenResult(triggered=False, active=False, lock_pct=0.0)
+        return BreakevenResult(triggered=False)
 
-    # If already triggered, just return active state
+    # Already triggered — nothing to do (stop was already moved to entry)
     if already_triggered:
-        return BreakevenResult(triggered=False, active=True, lock_pct=0.0)
+        return BreakevenResult(triggered=False)
 
     # Calculate current profit
     is_long = direction in ("long", "bullish")
@@ -252,7 +250,7 @@ def check_breakeven(
             trigger_value = legacy_trigger_pct
         else:
             # No valid trigger configured
-            return BreakevenResult(triggered=False, active=False, lock_pct=0.0)
+            return BreakevenResult(triggered=False)
 
     # Check trigger based on type
     if trigger_type == "points":
@@ -260,13 +258,13 @@ def check_breakeven(
             log_debug(
                 f"Breakeven triggered: profit {profit_points:.2f} pts >= trigger {trigger_value} pts"
             )
-            return BreakevenResult(triggered=True, active=True, lock_pct=0.0)
+            return BreakevenResult(triggered=True)
     elif trigger_type == "percentage":
         if profit_pct >= trigger_value:
             log_debug(f"Breakeven triggered: profit {profit_pct:.2f}% >= trigger {trigger_value}%")
-            return BreakevenResult(triggered=True, active=True, lock_pct=0.0)
+            return BreakevenResult(triggered=True)
 
-    return BreakevenResult(triggered=False, active=False, lock_pct=0.0)
+    return BreakevenResult(triggered=False)
 
 
 def check_trailing_stop(

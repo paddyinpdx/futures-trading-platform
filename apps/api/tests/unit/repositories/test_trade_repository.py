@@ -788,22 +788,37 @@ class TestUpdateMaxDrawdown:
         assert float(updated["max_drawdown_pct"]) == -25.0
 
 
-class TestUpdateBreakevenTriggered:
-    """Tests for update_breakeven_triggered method."""
+class TestMoveStopToBreakeven:
+    """Tests for move_stop_to_breakeven method."""
 
     @pytest.mark.asyncio
-    async def test_sets_breakeven_triggered(self, db_with_trades):
-        """Should set breakeven_triggered to TRUE."""
+    async def test_sets_breakeven_triggered_and_stop_to_zero(self, db_with_trades):
+        """Should set breakeven_triggered=TRUE and stop_loss_points=0."""
+        import json
+
         repo = TradeRepository(db_with_trades)
 
         row = await db_with_trades.fetchrow("SELECT id FROM trades WHERE status = 'open' LIMIT 1")
 
-        await repo.update_breakeven_triggered(row["id"])
+        # Set up exit_settings with stop_loss_points
+        await db_with_trades.execute(
+            "UPDATE trades SET exit_settings = $1::jsonb WHERE id = $2",
+            json.dumps({"stop_loss_points": 10.0}),
+            row["id"],
+        )
+
+        await repo.move_stop_to_breakeven(row["id"])
 
         updated = await db_with_trades.fetchrow(
-            "SELECT breakeven_triggered FROM trades WHERE id = $1", row["id"]
+            "SELECT breakeven_triggered, exit_settings FROM trades WHERE id = $1", row["id"]
         )
         assert updated["breakeven_triggered"] is True
+        exit_settings = (
+            json.loads(updated["exit_settings"])
+            if isinstance(updated["exit_settings"], str)
+            else updated["exit_settings"]
+        )
+        assert exit_settings["stop_loss_points"] == 0
 
 
 class TestDeletePendingTrade:

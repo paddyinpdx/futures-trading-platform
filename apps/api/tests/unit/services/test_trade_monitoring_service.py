@@ -335,14 +335,18 @@ class TestEmaExitNeedsReclaim:
         mock_repos.trades.clear_ema_reclaim_start.assert_called_once()
 
 
-class TestEmaExitPriorityOverBreakeven:
+class TestBreakevenStopAndEmaInteraction:
     """
-    Test that EMA exit triggers BEFORE breakeven exit when applicable.
+    Test interaction between breakeven stop (at entry) and EMA exit.
+    When breakeven is active (stop_loss_points=0), the stop fires before EMA check.
     """
 
     @pytest.fixture
     def trade_with_ema_and_breakeven(self):
-        """Trade with both EMA exit and breakeven, where EMA is held."""
+        """Trade with both EMA exit and breakeven, where EMA is held.
+
+        breakeven_triggered=True means stop was already moved to entry (stop_loss_points=0).
+        """
         return {
             "id": uuid4(),
             "ticker": "MES1",
@@ -356,7 +360,7 @@ class TestEmaExitPriorityOverBreakeven:
             "peak_pnl_pct": Decimal("0.17"),
             "max_drawdown_pct": Decimal("0"),
             "exit_settings": {
-                "stop_loss_points": 10.0,  # 10 points against the trade
+                "stop_loss_points": 0,  # Stop moved to entry (breakeven)
                 "breakeven": {
                     "enabled": True,
                     "trigger_type": "points",
@@ -373,10 +377,10 @@ class TestEmaExitPriorityOverBreakeven:
         }
 
     @pytest.mark.asyncio
-    async def test_ema_exit_triggers_before_breakeven(
+    async def test_stop_loss_at_breakeven_fires_before_ema(
         self, monitoring_service, mock_repos, trade_with_ema_and_breakeven
     ):
-        """EMA exit should trigger before breakeven when price crosses buffer."""
+        """When breakeven stop (at entry) is hit, it fires before EMA check."""
         trade = trade_with_ema_and_breakeven
         mock_repos.trades.get_open_trades_by_ticker.return_value = [trade]
         mock_repos.levels.get_level_by_name.return_value = {"price": 6950.0}
@@ -386,8 +390,8 @@ class TestEmaExitPriorityOverBreakeven:
         mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
         mock_time_context.levels = None
 
-        # Price at 6946 = 4 pts below EMA (beyond 3pt buffer)
-        # This should trigger EMA exit, not wait for breakeven
+        # Price at 6946 < entry 6949, stop_loss_points=0 → stop at entry
+        # Stop fires first with "breakeven" reason (EMA check never reached)
         current_price = 6946.0
 
         with patch.object(monitoring_service, "_ema_initial_logged", set()):
@@ -398,13 +402,13 @@ class TestEmaExitPriorityOverBreakeven:
             )
 
         assert len(result.exits) == 1
-        assert result.exits[0].reason == "lost_ema"
+        assert result.exits[0].reason == "breakeven"
 
     @pytest.mark.asyncio
     async def test_breakeven_exit_when_ema_ok(
         self, monitoring_service, mock_repos, trade_with_ema_and_breakeven
     ):
-        """Breakeven exit should trigger when price at entry and EMA is OK."""
+        """Stop loss at entry (breakeven) should trigger when price at entry and EMA is OK."""
         trade = trade_with_ema_and_breakeven
         mock_repos.trades.get_open_trades_by_ticker.return_value = [trade]
         mock_repos.levels.get_level_by_name.return_value = {"price": 6945.0}
@@ -415,6 +419,7 @@ class TestEmaExitPriorityOverBreakeven:
         mock_time_context.levels = None
 
         # Price at entry (6949), EMA at 6945 (price above EMA = OK)
+        # stop_loss_points=0 means stop is at entry price, so this triggers
         current_price = 6949.0
 
         with patch.object(monitoring_service, "_ema_initial_logged", set()):
@@ -425,7 +430,7 @@ class TestEmaExitPriorityOverBreakeven:
             )
 
         assert len(result.exits) == 1
-        assert result.exits[0].reason == "breakeven_exit"
+        assert result.exits[0].reason == "breakeven"
 
 
 # =============================================================================

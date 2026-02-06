@@ -1218,7 +1218,6 @@ class TestCheckAndApplyExits:
         result.exits = []
         result.peak_pnl_updates = []
         result.max_drawdown_updates = []
-        result.breakeven_triggers = []
         result.runner_be_triggers = []
         result.scale_out_exits = []
         return result
@@ -1281,25 +1280,6 @@ class TestCheckAndApplyExits:
         await service.check_and_apply_exits(ticker="MES1", current_price=6950.0)
 
         mock_repos.trades.update_max_drawdown.assert_called_once_with(trade_id, -1.5)
-
-    @pytest.mark.asyncio
-    async def test_applies_breakeven_triggers(
-        self, mock_db_pool, mock_system_config, mock_repos, sample_exit_result
-    ):
-        """Breakeven triggers should be applied."""
-        from services.trading.trade_service import TradeService
-
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-        service.trade_repo = mock_repos.trades
-
-        trade_id = uuid4()
-        sample_exit_result.breakeven_triggers = [trade_id]
-        service.check_exits = AsyncMock(return_value=sample_exit_result)
-
-        await service.check_and_apply_exits(ticker="MES1", current_price=6950.0)
-
-        mock_repos.trades.update_breakeven_triggered.assert_called_once_with(trade_id)
 
     @pytest.mark.asyncio
     async def test_applies_runner_be_triggers(

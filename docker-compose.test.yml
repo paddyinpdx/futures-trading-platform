@@ -71,7 +71,7 @@ services:
         condition: service_healthy
       redis-test:
         condition: service_healthy
-    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload --reload-exclude 'tests/*'
     networks:
       - test-network
 

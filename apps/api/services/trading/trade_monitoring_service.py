@@ -86,7 +86,6 @@ class TradeMonitoringResult:
     exits: List[TradeExitDecision] = field(default_factory=list)
     scale_out_exits: List[ScaleOutExitDecision] = field(default_factory=list)
     runner_be_triggers: List[UUID] = field(default_factory=list)
-    breakeven_triggers: List[UUID] = field(default_factory=list)
     trailing_activations: List[UUID] = field(default_factory=list)
     peak_pnl_updates: List[tuple[UUID, Decimal]] = field(default_factory=list)
     max_drawdown_updates: List[tuple[UUID, Decimal]] = field(default_factory=list)
@@ -326,10 +325,13 @@ class TradeMonitoringService:
                         if stop_result.triggered:
                             # Use stop level as exit price (simulates broker stop order fill)
                             stop_exit_price = stop_result.exit_price or current_price
-                            log_info(f"Stop loss triggered at {stop_exit_price}")
+                            # When breakeven was triggered, stop_loss_points was set to 0
+                            # (stop moved to entry). Use "breakeven" reason for frontend styling.
+                            exit_reason = "breakeven" if breakeven_triggered else "stop_loss"
+                            log_info(f"{exit_reason} triggered at {stop_exit_price}")
                             await trade_logger.log_exit_triggered(
                                 trade_id=trade["id"],
-                                reason="stop_loss",
+                                reason=exit_reason,
                                 exit_price=stop_exit_price,
                                 context_time=context_time,
                             )
@@ -337,7 +339,7 @@ class TradeMonitoringService:
                                 TradeExitDecision(
                                     trade_id=trade["id"],
                                     trade=trade,
-                                    reason="stop_loss",
+                                    reason=exit_reason,
                                     exit_underlying=Decimal(str(stop_exit_price)),
                                 )
                             )
@@ -346,10 +348,7 @@ class TradeMonitoringService:
                     # Note: take_profit has been removed - profit targets use scale_out.targets
                     # (handled separately via scale_out exit checking)
 
-                    # Check breakeven TRIGGER (just to record that breakeven activated)
-                    # Note: breakeven EXIT is checked AFTER EMA exit below
-                    be_result = None
-                    be_settings = None
+                    # Check breakeven TRIGGER — moves stop to entry when profit threshold reached
                     if exit_settings.breakeven:
                         try:
                             async with critical_section(
@@ -371,7 +370,9 @@ class TradeMonitoringService:
                                     already_triggered=breakeven_triggered,
                                 )
                                 if be_result.triggered:
-                                    result.breakeven_triggers.append(trade["id"])
+                                    # Move stop to entry — the existing stop loss check
+                                    # will handle the exit naturally on a future tick
+                                    await self.repos.trades.move_stop_to_breakeven(trade["id"])
                                     # Log with appropriate message based on trigger type
                                     trigger_type = getattr(
                                         be_settings, "trigger_type", "percentage"
@@ -388,7 +389,7 @@ class TradeMonitoringService:
                                     await trade_logger.log_breakeven_triggered(
                                         trade_id=trade["id"],
                                         pnl_pct=pnl_pct,
-                                        lock_pct=0.0,  # Simplified: no lock, just breakeven
+                                        lock_pct=0.0,
                                         context_time=context_time,
                                         trigger_type=trigger_type,
                                         trigger_value=trigger_value,
@@ -656,29 +657,6 @@ class TradeMonitoringService:
                                 )
                             )
                             continue
-
-                    # Check breakeven EXIT (after EMA check, so EMA exit has priority)
-                    # This only fires if:
-                    # 1. Breakeven was already triggered (be_result.active)
-                    # 2. P&L has returned to 0 or negative
-                    # 3. EMA exit didn't already trigger above
-                    if be_result and be_result.active and pnl_pct <= 0:
-                        log_info(f"Breakeven exit: P&L {pnl_pct:.1f}% (price hit entry)")
-                        await trade_logger.log_exit_triggered(
-                            trade_id=trade["id"],
-                            reason="breakeven_exit (price returned to entry)",
-                            exit_price=entry_price,  # Exit at entry price
-                            context_time=context_time,
-                        )
-                        result.exits.append(
-                            TradeExitDecision(
-                                trade_id=trade["id"],
-                                trade=trade,
-                                reason="breakeven_exit",
-                                exit_underlying=Decimal(str(entry_price)),
-                            )
-                        )
-                        continue
 
                     # No exit triggered from exit_settings
                     # Fall through to EOD close check below

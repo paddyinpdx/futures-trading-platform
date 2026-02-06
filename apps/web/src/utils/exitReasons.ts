@@ -10,6 +10,7 @@ export function formatExitReason(reason: string): string {
     target: 'Take Profit',
     stop_loss: 'Stop Loss',
     breakeven: 'Breakeven Exit',
+    breakeven_exit: 'Breakeven Exit', // Legacy: historical trades may use this reason
     trailing_stop: 'Trailing Stop',
     ema_exit: 'EMA Exit',
     lost_ema: 'Lost 5m 8 EMA',
@@ -34,6 +35,7 @@ export function getExitReasonColor(reason: string): string {
     target: 'text-green-500',
     stop_loss: 'text-red-500',
     breakeven: 'text-blue-500',
+    breakeven_exit: 'text-blue-500',
     trailing_stop: 'text-yellow-500',
     ema_exit: 'text-orange-500',
     eod_close: 'text-muted-foreground',
@@ -57,6 +59,7 @@ export function getExitReasonBadgeColor(reason: string): string {
     target: 'border-green-500 text-green-500',
     stop_loss: 'border-red-500 text-red-500',
     breakeven: 'border-blue-500 text-blue-500',
+    breakeven_exit: 'border-blue-500 text-blue-500',
     trailing_stop: 'border-yellow-500 text-yellow-500',
     ema_exit: 'border-orange-500 text-orange-500',
     eod_close: 'border-gray-500 text-gray-500',

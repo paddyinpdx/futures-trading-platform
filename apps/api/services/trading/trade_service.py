@@ -1081,9 +1081,8 @@ class TradeService:
         This is the main method for exit monitoring. It:
         1. Calls check_exits() to get exit decisions
         2. Applies peak P&L and drawdown updates
-        3. Triggers breakeven stops
-        4. Closes trades that should exit
-        5. Broadcasts updates
+        3. Closes trades that should exit
+        4. Broadcasts updates
 
         Args:
             ticker: Ticker symbol
@@ -1114,10 +1113,6 @@ class TradeService:
             # Apply max drawdown updates (live trading only)
             for trade_id, drawdown in result.max_drawdown_updates:
                 await self.trade_repo.update_max_drawdown(trade_id, drawdown)
-
-        # Apply breakeven triggers (needed for both - affects exit logic)
-        for trade_id in result.breakeven_triggers:
-            await self.trade_repo.update_breakeven_triggered(trade_id)
 
         # Apply runner breakeven triggers (scale-out)
         for trade_id in result.runner_be_triggers:

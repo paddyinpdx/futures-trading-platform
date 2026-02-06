@@ -680,14 +680,23 @@ class TradeRepository(BaseRepository):
             "UPDATE trades SET max_drawdown_pct = $1 WHERE id = $2", max_drawdown_pct, trade_id
         )
 
-    async def update_breakeven_triggered(self, trade_id: UUID) -> None:
+    async def move_stop_to_breakeven(self, trade_id: UUID) -> None:
         """
-        Mark trade's breakeven as triggered.
+        Move stop loss to entry (breakeven). Sets stop_loss_points to 0 in exit_settings
+        and marks breakeven_triggered = TRUE in a single atomic update.
 
         Args:
             trade_id: The trade UUID
         """
-        await self.execute("UPDATE trades SET breakeven_triggered = TRUE WHERE id = $1", trade_id)
+        await self.execute(
+            """
+            UPDATE trades
+            SET breakeven_triggered = TRUE,
+                exit_settings = jsonb_set(exit_settings, '{stop_loss_points}', '0')
+            WHERE id = $1
+            """,
+            trade_id,
+        )
 
     async def start_ema_reclaim_window(self, trade_id: UUID, start_time: datetime) -> None:
         """

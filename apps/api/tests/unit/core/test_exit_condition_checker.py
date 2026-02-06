@@ -240,8 +240,6 @@ class TestCheckBreakevenPoints:
             already_triggered=False,
         )
         assert result.triggered is True
-        assert result.active is True
-        assert result.lock_pct == 0.0  # Simplified: no lock
 
     def test_long_breakeven_not_triggered_below_threshold(self):
         """Long trade should not trigger when below points threshold."""
@@ -258,7 +256,6 @@ class TestCheckBreakevenPoints:
             already_triggered=False,
         )
         assert result.triggered is False
-        assert result.active is False
 
     def test_short_breakeven_triggers_on_points_threshold(self):
         """Short trade should trigger breakeven when up by specified points."""
@@ -275,7 +272,6 @@ class TestCheckBreakevenPoints:
             already_triggered=False,
         )
         assert result.triggered is True
-        assert result.active is True
 
     def test_short_breakeven_not_triggered_below_threshold(self):
         """Short trade should not trigger when below points threshold."""
@@ -292,7 +288,6 @@ class TestCheckBreakevenPoints:
             already_triggered=False,
         )
         assert result.triggered is False
-        assert result.active is False
 
 
 class TestCheckBreakevenPercentage:
@@ -314,7 +309,6 @@ class TestCheckBreakevenPercentage:
             already_triggered=False,
         )
         assert result.triggered is True
-        assert result.active is True
 
     def test_long_breakeven_not_triggered_below_percentage(self):
         """Long trade should not trigger when below percentage threshold."""
@@ -331,7 +325,6 @@ class TestCheckBreakevenPercentage:
             already_triggered=False,
         )
         assert result.triggered is False
-        assert result.active is False
 
     def test_short_breakeven_triggers_on_percentage_threshold(self):
         """Short trade should trigger breakeven when up by specified percentage."""
@@ -348,14 +341,13 @@ class TestCheckBreakevenPercentage:
             already_triggered=False,
         )
         assert result.triggered is True
-        assert result.active is True
 
 
 class TestCheckBreakevenAlreadyTriggered:
     """Tests for breakeven when already triggered."""
 
-    def test_returns_active_when_already_triggered(self):
-        """Should return active=True but triggered=False when already triggered."""
+    def test_returns_not_triggered_when_already_triggered(self):
+        """Should return triggered=False when already triggered (stop already moved)."""
         settings = BreakevenSettings(
             enabled=True,
             trigger_type="points",
@@ -368,15 +360,14 @@ class TestCheckBreakevenAlreadyTriggered:
             direction="long",
             already_triggered=True,
         )
-        assert result.triggered is False  # Already triggered, not triggering again
-        assert result.active is True  # But still active
+        assert result.triggered is False  # Already triggered, nothing to do
 
 
 class TestCheckBreakevenDisabled:
     """Tests for disabled breakeven."""
 
-    def test_disabled_returns_inactive(self):
-        """Disabled breakeven should return inactive."""
+    def test_disabled_returns_not_triggered(self):
+        """Disabled breakeven should return not triggered."""
         settings = BreakevenSettings(
             enabled=False,
             trigger_type="points",
@@ -390,10 +381,9 @@ class TestCheckBreakevenDisabled:
             already_triggered=False,
         )
         assert result.triggered is False
-        assert result.active is False
 
-    def test_none_settings_returns_inactive(self):
-        """None settings should return inactive."""
+    def test_none_settings_returns_not_triggered(self):
+        """None settings should return not triggered."""
         result = check_breakeven(
             settings=None,
             current_price=6050.0,
@@ -402,7 +392,6 @@ class TestCheckBreakevenDisabled:
             already_triggered=False,
         )
         assert result.triggered is False
-        assert result.active is False
 
 
 # =============================================================================
