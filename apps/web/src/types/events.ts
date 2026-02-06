@@ -24,6 +24,7 @@ export type WebSocketEventType =
   | 'TradeTriggeredEvent'
   | 'TradeOpenedEvent'
   | 'TradeClosedEvent'
+  | 'TradeScaleOutEvent'
   | 'TradeSettingsChangedEvent'
   // Alert Events
   | 'TradeAlertQualifiedEvent'
@@ -188,6 +189,19 @@ export interface TradeClosedEventData extends TradeEventData {
   pnl_dollars: number
 }
 
+export interface TradeScaleOutEventData {
+  trade_id: string
+  ticker: string
+  direction: string
+  quantity: number
+  remaining_quantity: number
+  exit_price: number
+  exit_reason: string
+  pnl_points: number
+  pnl_dollars: number
+  timestamp: string
+}
+
 export interface TradeSettingsChangedEventData extends TradeEventData {
   changed_fields?: string[]
 }
@@ -349,6 +363,7 @@ export interface WebSocketMessageHandlers {
   TradeTriggeredEvent?: (data: TradeTriggeredEventData) => void
   TradeOpenedEvent?: (data: TradeOpenedEventData) => void
   TradeClosedEvent?: (data: TradeClosedEventData) => void
+  TradeScaleOutEvent?: (data: TradeScaleOutEventData) => void
   TradeSettingsChangedEvent?: (data: TradeSettingsChangedEventData) => void
   // Alert Events
   TradeAlertQualifiedEvent?: (data: TradeAlertQualifiedEventData) => void

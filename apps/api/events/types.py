@@ -141,6 +141,32 @@ class TradeClosedEvent:
 
 
 @dataclass
+class TradeScaleOutEvent:
+    """
+    Trade scale-out - partial exit at target.
+
+    Publishers:
+        - services/trading/trade_service.py (scale-out exit)
+
+    Subscribers:
+        - WebSocket broadcast
+        - TTS announcement
+    """
+
+    trade_id: str
+    ticker: str
+    direction: str
+    quantity: int  # contracts closed
+    remaining_quantity: int
+    exit_price: float
+    exit_reason: str  # "target_1", "target_2", etc.
+    pnl_points: float
+    pnl_dollars: float
+    timestamp: datetime
+    time_context: Optional["TimeContext"] = None
+
+
+@dataclass
 class TradeSettingsChangedEvent:
     """
     Trade settings changed - stop/target/breakeven settings modified on open trade.

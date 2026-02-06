@@ -31,6 +31,35 @@ def format_trade_open_for_tts(trade: TradeRow) -> str:
     return f"Opened {ticker} {direction} at {entry_price:.2f}. {confidence_text}"
 
 
+def format_scale_out_for_tts(
+    ticker: str,
+    direction: str,
+    quantity: int,
+    remaining_quantity: int,
+    exit_reason: str,
+    pnl_points: float,
+    pnl_dollars: float,
+) -> str:
+    """
+    Format scale-out (partial exit) for TTS announcement.
+
+    Returns:
+        TTS-friendly string like "Scaled out 2 contracts MES1 long at target 1.
+        7 points. 70 dollar profit. 3 remaining."
+    """
+    pnl_word = "profit" if pnl_dollars >= 0 else "loss"
+
+    # Make exit reason TTS-friendly: "target_1" -> "target 1"
+    reason_text = exit_reason.replace("_", " ")
+
+    return (
+        f"Scaled out {quantity} contracts {ticker} {direction} at {reason_text}. "
+        f"{abs(pnl_points):.1f} points. "
+        f"{abs(pnl_dollars):.0f} dollar {pnl_word}. "
+        f"{remaining_quantity} remaining."
+    )
+
+
 def format_trade_close_for_tts(trade: TradeRow) -> str:
     """
     Format trade close for TTS announcement.

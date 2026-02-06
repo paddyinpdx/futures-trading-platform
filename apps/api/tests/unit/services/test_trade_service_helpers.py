@@ -1324,7 +1324,7 @@ class TestCheckAndApplyExits:
     async def test_executes_scale_out_exits(
         self, mock_db_pool, mock_system_config, mock_repos, sample_exit_result
     ):
-        """Scale-out exits should call partial_close_trade."""
+        """Scale-out exits should call partial_close_trade and publish TradeScaleOutEvent."""
         from services.trading.trade_service import TradeService
 
         service = TradeService(mock_db_pool, mock_system_config)
@@ -1338,12 +1338,25 @@ class TestCheckAndApplyExits:
         scale_out.exit_price = 6960.0
         scale_out.exit_reason = "target_1"
         scale_out.trigger_runner_be = False
+        scale_out.trade = {"ticker": "MES1", "direction": "long"}
 
         sample_exit_result.scale_out_exits = [scale_out]
         service.check_exits = AsyncMock(return_value=sample_exit_result)
-        service.partial_close_trade = AsyncMock(return_value={"remaining": 3})
+        service.partial_close_trade = AsyncMock(
+            return_value={
+                "remaining_quantity": 3,
+                "pnl_points": 10.0,
+                "pnl_dollars": 50.0,
+                "trade_closed": False,
+                "exit_record": {},
+            }
+        )
 
-        await service.check_and_apply_exits(ticker="MES1", current_price=6960.0)
+        with patch("services.trading.trade_service.get_event_bus") as mock_get_bus:
+            mock_bus = AsyncMock()
+            mock_get_bus.return_value = mock_bus
+
+            await service.check_and_apply_exits(ticker="MES1", current_price=6960.0)
 
         service.partial_close_trade.assert_called_once_with(
             trade_id=trade_id,
@@ -1352,6 +1365,21 @@ class TestCheckAndApplyExits:
             exit_reason="target_1",
             time_context=None,
         )
+
+        # Verify TradeScaleOutEvent was published
+        mock_bus.publish.assert_called_once()
+        event_name, event = mock_bus.publish.call_args[0]
+        assert event_name == "TradeScaleOutEvent"
+        assert event.trade_id == str(trade_id)
+        assert event.ticker == "MES1"
+        assert event.direction == "long"
+        assert event.quantity == 2
+        assert event.remaining_quantity == 3
+        assert event.exit_price == 6960.0
+        assert event.exit_reason == "target_1"
+        assert event.pnl_points == 10.0
+        assert event.pnl_dollars == 50.0
+        assert event.time_context is None
 
     @pytest.mark.asyncio
     async def test_executes_full_exits(

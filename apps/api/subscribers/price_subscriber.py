@@ -43,6 +43,7 @@ from events import (
     TradeConfirmationRequiredEvent,
     TradeOpenedEvent,
     TradePendingEvent,
+    TradeScaleOutEvent,
     TradeTriggeredEvent,
     TradeSettingsChangedEvent,
 )
@@ -50,7 +51,11 @@ from utils.instruments import is_market_hours_for_ticker
 from utils.logger import log_debug, log_error, log_info
 from services.tts_service import process_and_broadcast_alert, select_icons, select_voice
 from utils.transformers import serialize_for_json
-from utils.tts_formatters import format_trade_close_for_tts, format_trade_open_for_tts
+from utils.tts_formatters import (
+    format_scale_out_for_tts,
+    format_trade_close_for_tts,
+    format_trade_open_for_tts,
+)
 
 if TYPE_CHECKING:
     from services.level_touch_detector import LevelTouchDetector
@@ -441,6 +446,71 @@ class TradeClosedSubscriber:
                 )
             else:
                 log_error(f"Error in TradeClosedSubscriber: {e}")
+
+
+class TradeScaleOutSubscriber:
+    """Handles TradeScaleOutEvent: WebSocket broadcast and TTS."""
+
+    def __init__(
+        self,
+        get_trading_engine: Optional[Callable[..., Any]] = None,
+        get_kokoro_tts: Optional[Callable[..., Any]] = None,
+        get_error_service: Optional[Callable[..., Any]] = None,
+    ):
+        self.get_trading_engine = get_trading_engine
+        self.get_kokoro_tts = get_kokoro_tts
+        self.get_error_service = get_error_service
+
+    async def handle(self, event: TradeScaleOutEvent) -> None:
+        """Handle scale-out: broadcast event (frontend fetches fresh data) and TTS."""
+        if event.time_context is not None:
+            return
+
+        kokoro_tts = self.get_kokoro_tts() if self.get_kokoro_tts is not None else None
+
+        try:
+            if not should_suppress_broadcast():
+                await send_to_frontend(
+                    "TradeScaleOutEvent",
+                    {
+                        "trade_id": event.trade_id,
+                        "ticker": event.ticker,
+                        "direction": event.direction,
+                        "quantity": event.quantity,
+                        "remaining_quantity": event.remaining_quantity,
+                        "exit_price": event.exit_price,
+                        "exit_reason": event.exit_reason,
+                        "pnl_points": event.pnl_points,
+                        "pnl_dollars": event.pnl_dollars,
+                        "timestamp": event.timestamp.isoformat(),
+                    },
+                )
+
+            if kokoro_tts:
+                msg = format_scale_out_for_tts(
+                    ticker=event.ticker,
+                    direction=event.direction,
+                    quantity=event.quantity,
+                    remaining_quantity=event.remaining_quantity,
+                    exit_reason=event.exit_reason,
+                    pnl_points=event.pnl_points,
+                    pnl_dollars=event.pnl_dollars,
+                )
+                voice = select_voice(msg)
+                asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, "📤"))
+                log_info(f"TTS: Scale-out - {msg}", "📤")
+
+        except Exception as e:  # noqa: BLE001 - event handler boundary
+            error_service = self.get_error_service() if self.get_error_service is not None else None
+            if error_service:
+                await error_service.report_error(
+                    exception=e,
+                    context="trade_scale_out_subscriber",
+                    error_code="TRADE_SCALE_OUT_FAILED",
+                    details={"trade_id": event.trade_id},
+                )
+            else:
+                log_error(f"Error in TradeScaleOutSubscriber: {e}")
 
 
 class TradeSettingsChangedSubscriber:
@@ -996,6 +1066,13 @@ def register_subscribers(
     )
     event_bus.subscribe("TradeClosedEvent", trade_closed.handle)
 
+    trade_scale_out = TradeScaleOutSubscriber(
+        get_trading_engine=get_trading_engine,
+        get_kokoro_tts=get_kokoro_tts,
+        get_error_service=get_error_service,
+    )
+    event_bus.subscribe("TradeScaleOutEvent", trade_scale_out.handle)
+
     trade_updated = TradeSettingsChangedSubscriber(get_error_service=get_error_service)
     event_bus.subscribe("TradeSettingsChangedEvent", trade_updated.handle)
 
@@ -1039,7 +1116,7 @@ def register_subscribers(
 
     log_info(
         "Event subscribers registered: PriceUpdatedEvent, TradePendingEvent, "
-        "TradeTriggeredEvent, TradeOpenedEvent, TradeClosedEvent, TradeSettingsChangedEvent, "
+        "TradeTriggeredEvent, TradeOpenedEvent, TradeClosedEvent, TradeScaleOutEvent, TradeSettingsChangedEvent, "
         "TradeAlertStoredEvent (TTS), TradeAlertQualifiedEvent, TradeAlertDisqualifiedEvent, "
         "ProfileConfigChangedEvent, MarketConditionsChangedEvent, GapDetectedEvent, "
         "ErrorRaisedEvent, TradeConfirmationRequiredEvent, LevelTouchSubscriber"

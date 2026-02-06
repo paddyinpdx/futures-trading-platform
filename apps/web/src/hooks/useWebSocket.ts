@@ -168,6 +168,11 @@ export function useWebSocket() {
         fetchAll() // REST authoritative - fetch complete data
       },
 
+      TradeScaleOutEvent: (data) => {
+        console.log('[App] Trade scale-out:', data)
+        fetchAll() // REST authoritative - fetch complete data
+      },
+
       TradeSettingsChangedEvent: (data) => {
         console.log('[App] Trade updated:', data)
         // For individual position updates

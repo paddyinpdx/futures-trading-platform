@@ -73,6 +73,7 @@ from events import (
     TradeClosedEvent,
     TradeOpenedEvent,
     TradePendingEvent,
+    TradeScaleOutEvent,
     TradeTriggeredEvent,
     get_event_bus,
 )
@@ -1124,7 +1125,7 @@ class TradeService:
 
         # Execute scale-out partial exits
         for scale_out_decision in result.scale_out_exits:
-            await self.partial_close_trade(
+            partial_result = await self.partial_close_trade(
                 trade_id=scale_out_decision.trade_id,
                 quantity=scale_out_decision.quantity,
                 exit_price=scale_out_decision.exit_price,
@@ -1133,6 +1134,23 @@ class TradeService:
             )
             if scale_out_decision.trigger_runner_be:
                 await self.trade_repo.set_runner_breakeven(scale_out_decision.trade_id)
+
+            # Publish scale-out event (subscriber handles WebSocket + TTS)
+            trade = scale_out_decision.trade
+            scale_out_event = TradeScaleOutEvent(
+                trade_id=str(scale_out_decision.trade_id),
+                ticker=trade.get("ticker", ""),
+                direction=trade.get("direction", ""),
+                quantity=scale_out_decision.quantity,
+                remaining_quantity=partial_result["remaining_quantity"],
+                exit_price=scale_out_decision.exit_price,
+                exit_reason=scale_out_decision.exit_reason,
+                pnl_points=partial_result["pnl_points"],
+                pnl_dollars=partial_result["pnl_dollars"],
+                timestamp=datetime.now(pytz.UTC),
+                time_context=time_context,
+            )
+            await get_event_bus().publish("TradeScaleOutEvent", scale_out_event)
 
         # Execute exit decisions
         closed = []
@@ -1146,10 +1164,6 @@ class TradeService:
             closed.append(closed_trade)
 
             # Publish trade closed event (subscriber handles WebSocket + TTS)
-            from datetime import datetime
-
-            import pytz
-
             trade_event = TradeClosedEvent(
                 trade=closed_trade,
                 exit_reason=decision.reason,
