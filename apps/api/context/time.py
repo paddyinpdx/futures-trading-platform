@@ -17,7 +17,14 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Optional
 
-from domain.types import LevelLookupDict
+from domain.types import (
+    ActiveZoneDict,
+    CacheStatsDict,
+    LevelLookupDict,
+    TimeContextConditionDict,
+    TimeContextLevelDict,
+    TimeContextZoneDict,
+)
 from utils.logger import log_debug, log_info
 
 if TYPE_CHECKING:
@@ -81,13 +88,13 @@ def clear_time_context_cache() -> int:
     return count
 
 
-def get_cache_stats() -> dict:
+def get_cache_stats() -> CacheStatsDict:
     """Get cache statistics."""
-    return {
-        "entries": len(_time_context_cache),
-        "tickers": list(set(k[0] for k in _time_context_cache)),
-        "dates": sorted(set(k[1] for k in _time_context_cache)),
-    }
+    return CacheStatsDict(
+        entries=len(_time_context_cache),
+        tickers=list(set(k[0] for k in _time_context_cache)),
+        dates=sorted(set(k[1] for k in _time_context_cache)),
+    )
 
 
 @dataclass(kw_only=True)
@@ -123,9 +130,9 @@ class TimeContext:
 
     # Pre-loaded historical data (empty for live trading, populated for backtesting)
     prices: list[tuple[datetime, float]] = field(default_factory=list)
-    levels: list[dict] = field(default_factory=list)
-    zones: list[dict] = field(default_factory=list)
-    market_conditions: list[dict] = field(default_factory=list)
+    levels: list[TimeContextLevelDict] = field(default_factory=list)
+    zones: list[TimeContextZoneDict] = field(default_factory=list)
+    market_conditions: list[TimeContextConditionDict] = field(default_factory=list)
 
     def get_price(self, ticker: Optional[str] = None) -> Optional[float]:
         """
@@ -245,7 +252,7 @@ class TimeContext:
             if level["timestamp"] <= self.current_time:
                 result[level["name"]] = LevelLookupDict(
                     price=float(level["price"]),
-                    display_name=level.get("display_name", level["name"]),
+                    display_name=level.get("display_name") or level["name"],
                     created_at=level["timestamp"],
                     ticker=ticker,
                 )
@@ -273,13 +280,13 @@ class TimeContext:
             if level["timestamp"] <= ts:
                 result[level["name"]] = LevelLookupDict(
                     price=float(level["price"]),
-                    display_name=level.get("display_name", level["name"]),
+                    display_name=level.get("display_name") or level["name"],
                     created_at=level["timestamp"],
                     ticker=ticker,
                 )
         return result
 
-    def get_active_zones(self, ticker: str) -> list[dict]:
+    def get_active_zones(self, ticker: str) -> list[ActiveZoneDict]:
         """
         Get active FVG zones at current simulation time.
 
@@ -299,24 +306,24 @@ class TimeContext:
         if not self.current_time or not self.zones:
             return []
 
-        active = []
+        active: list[ActiveZoneDict] = []
         for zone in self.zones:
-            created = zone.get("created_at")
-            invalidated = zone.get("invalidated_at")
+            created = zone["created_at"]
+            invalidated = zone["invalidated_at"]
 
-            if created and created <= self.current_time:
+            if created <= self.current_time:
                 if not invalidated or invalidated > self.current_time:
                     active.append(
-                        {
-                            "direction": zone.get("direction"),
-                            "top": float(zone.get("top", 0)),
-                            "bottom": float(zone.get("bottom", 0)),
-                            "created_at": created,
-                        }
+                        ActiveZoneDict(
+                            direction=zone["direction"],
+                            top=zone["top"],
+                            bottom=zone["bottom"],
+                            created_at=created,
+                        )
                     )
         return active
 
-    def get_active_zones_at(self, ts: datetime, ticker: str) -> list[dict]:
+    def get_active_zones_at(self, ts: datetime, ticker: str) -> list[ActiveZoneDict]:
         """
         Get active FVG zones at a specific timestamp.
 
@@ -333,24 +340,24 @@ class TimeContext:
         if not self.zones:
             return []
 
-        active = []
+        active: list[ActiveZoneDict] = []
         for zone in self.zones:
-            created = zone.get("created_at")
-            invalidated = zone.get("invalidated_at")
+            created = zone["created_at"]
+            invalidated = zone["invalidated_at"]
 
-            if created and created <= ts:
+            if created <= ts:
                 if not invalidated or invalidated > ts:
                     active.append(
-                        {
-                            "direction": zone.get("direction"),
-                            "top": float(zone.get("top", 0)),
-                            "bottom": float(zone.get("bottom", 0)),
-                            "created_at": created,
-                        }
+                        ActiveZoneDict(
+                            direction=zone["direction"],
+                            top=zone["top"],
+                            bottom=zone["bottom"],
+                            created_at=created,
+                        )
                     )
         return active
 
-    def get_market_conditions(self, ticker: str) -> Optional[dict]:
+    def get_market_conditions(self, ticker: str) -> Optional[TimeContextConditionDict]:
         """
         Get market conditions at current simulation time.
 
@@ -366,13 +373,15 @@ class TimeContext:
         if not self.current_time or not self.market_conditions:
             return None
 
-        conditions = None
+        conditions: Optional[TimeContextConditionDict] = None
         for mc in self.market_conditions:
-            if mc.get("timestamp") and mc["timestamp"] <= self.current_time:
+            if mc["timestamp"] <= self.current_time:
                 conditions = mc
         return conditions
 
-    def get_market_conditions_at(self, ts: datetime, ticker: str) -> Optional[dict]:
+    def get_market_conditions_at(
+        self, ts: datetime, ticker: str
+    ) -> Optional[TimeContextConditionDict]:
         """
         Get market conditions at a specific timestamp.
 
@@ -389,9 +398,9 @@ class TimeContext:
         if not self.market_conditions:
             return None
 
-        conditions = None
+        conditions: Optional[TimeContextConditionDict] = None
         for mc in self.market_conditions:
-            if mc.get("timestamp") and mc["timestamp"] <= ts:
+            if mc["timestamp"] <= ts:
                 conditions = mc
         return conditions
 
@@ -454,7 +463,7 @@ async def load_time_context(
     # Load levels from database
     levels_raw = await db_pool.fetch(
         """
-        SELECT name, price, created_at as timestamp
+        SELECT name, price, display_name, created_at as timestamp
         FROM levels
         WHERE ticker = $1
           AND DATE(created_at AT TIME ZONE $2) = $3
@@ -464,12 +473,13 @@ async def load_time_context(
         str(tz),
         backtest_date,
     )
-    levels = [
-        {
-            "name": row["name"],
-            "price": float(row["price"]),
-            "timestamp": row["timestamp"],
-        }
+    levels: list[TimeContextLevelDict] = [
+        TimeContextLevelDict(
+            name=row["name"],
+            price=float(row["price"]),
+            timestamp=row["timestamp"],
+            display_name=row["display_name"],
+        )
         for row in levels_raw
     ]
 
@@ -491,14 +501,14 @@ async def load_time_context(
         str(tz),
         backtest_date,
     )
-    zones = [
-        {
-            "direction": row["direction"],
-            "top": float(row["top"]),
-            "bottom": float(row["bottom"]),
-            "created_at": row["created_at"],
-            "invalidated_at": row["invalidated_at"],
-        }
+    zones: list[TimeContextZoneDict] = [
+        TimeContextZoneDict(
+            direction=row["direction"],
+            top=float(row["top"]),
+            bottom=float(row["bottom"]),
+            created_at=row["created_at"],
+            invalidated_at=row["invalidated_at"],
+        )
         for row in zones_raw
     ]
 
@@ -533,15 +543,15 @@ async def load_time_context(
             conditions_ticker = ct
             break
 
-    market_conditions = [
-        {
-            "timestamp": row["timestamp"],
-            "ticker": conditions_ticker,
-            "volatility_percentile": row["volatility_percentile"],
-            "opinion_score": float(row["opinion_score"]) if row["opinion_score"] else None,
-            "overextension": float(row["overextension"]) if row["overextension"] else None,
-            "momentum_state": row["momentum_state"],
-        }
+    market_conditions: list[TimeContextConditionDict] = [
+        TimeContextConditionDict(
+            timestamp=row["timestamp"],
+            ticker=conditions_ticker,
+            volatility_percentile=row["volatility_percentile"],
+            opinion_score=float(row["opinion_score"]) if row["opinion_score"] else None,
+            overextension=float(row["overextension"]) if row["overextension"] else None,
+            momentum_state=row["momentum_state"],
+        )
         for row in conditions_raw
     ]
 
@@ -561,11 +571,11 @@ async def load_time_context(
 
 
 async def _load_historical_prices_direct(
-    db_pool,
+    db_pool: "asyncpg.Pool[asyncpg.Record]",
     price_ticker: str,
-    backtest_date,
-    tz,
-) -> list[tuple]:
+    backtest_date: date,
+    tz: "pytz.BaseTzInfo",
+) -> list[tuple[datetime, float]]:
     """
     Load historical prices directly (fallback when PriceService not available).
 

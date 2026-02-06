@@ -125,16 +125,19 @@ class TestHistoricalTimeContextLevels:
                 "name": "5m8EMA",
                 "price": 6900.0,
                 "timestamp": tz.localize(datetime(2026, 1, 5, 6, 30, 0)),
+                "display_name": "5m 8 EMA",
             },
             {
                 "name": "5m8EMA",
                 "price": 6905.0,
                 "timestamp": tz.localize(datetime(2026, 1, 5, 7, 0, 0)),
+                "display_name": "5m 8 EMA",
             },
             {
                 "name": "5m21EMA",
                 "price": 6890.0,
                 "timestamp": tz.localize(datetime(2026, 1, 5, 6, 30, 0)),
+                "display_name": "5m 21 EMA",
             },
         ]
         return HistoricalTimeContext(levels=levels, ticker="SPX")

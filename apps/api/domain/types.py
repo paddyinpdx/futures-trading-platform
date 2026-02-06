@@ -1591,6 +1591,58 @@ class HLSExitSettingsDict(TypedDict, total=False):
     stop_loss_points: float
 
 
+# =============================================================================
+# TimeContext TypedDicts (pre-loaded data in context/time.py)
+# =============================================================================
+
+
+class TimeContextLevelDict(TypedDict):
+    """Level data pre-loaded in TimeContext for backtesting."""
+
+    name: str
+    price: float
+    timestamp: datetime
+    display_name: Optional[str]
+
+
+class TimeContextZoneDict(TypedDict):
+    """Zone data pre-loaded in TimeContext for backtesting."""
+
+    direction: str
+    top: float
+    bottom: float
+    created_at: datetime
+    invalidated_at: Optional[datetime]
+
+
+class ActiveZoneDict(TypedDict):
+    """Active zone returned by TimeContext.get_active_zones()."""
+
+    direction: str
+    top: float
+    bottom: float
+    created_at: datetime
+
+
+class TimeContextConditionDict(TypedDict):
+    """Market condition data pre-loaded in TimeContext for backtesting."""
+
+    timestamp: datetime
+    ticker: str
+    volatility_percentile: Optional[int]
+    opinion_score: Optional[float]
+    overextension: Optional[float]
+    momentum_state: Optional[str]
+
+
+class CacheStatsDict(TypedDict):
+    """Cache statistics from TimeContext cache."""
+
+    entries: int
+    tickers: list[str]
+    dates: list[date]
+
+
 # Union type for all backfill row types
 BackfillRow = Union[
     BackfillTradeAlertRow,

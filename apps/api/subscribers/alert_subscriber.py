@@ -276,7 +276,9 @@ class AlertQualifierSubscriber:
             if event.time_context:
                 levels = event.time_context.get_levels(ticker)
                 fvg_zones = event.time_context.get_active_zones(ticker)
-                market_conditions = event.time_context.get_market_conditions(ticker)
+                market_conditions = cast(
+                    "dict[str, Any]", event.time_context.get_market_conditions(ticker)
+                )
                 price_series = event.time_context.prices
                 alert_time_val = event.time_context.current_time
             else:

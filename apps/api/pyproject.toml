@@ -103,22 +103,18 @@ disallow_any_generics = true  # No bare dict, list, etc.
 
 # Strictest checks - no explicit Any allowed (internal code)
 # Phase 1 complete: domain.*, repositories.*
-# Phase 2 complete (2026-02-04): Big files in services/, handlers/, routers/
+# Phase 2 complete (2026-02-04): services.*, handlers.*, routers.*
 [[tool.mypy.overrides]]
 module = [
+    "context.*",
     "domain.*",
     "repositories.*",
-    # Services - big three
-    "services.trading.trade_service",
-    "services.trading._qualification",
-    "services.alerts._parser",
-    "services.alert_processing",
-    # Handlers
-    "handlers.alerts",
-    # Routers
-    "routers.alerts_backfill",
+    "services.*",
+    "handlers.*",
+    "routers.*",
 ]
 disallow_any_explicit = true
+disallow_any_generics = true  # No bare dict, list, set, tuple, etc.
 
 # Relaxed checks for tests
 [[tool.mypy.overrides]]
