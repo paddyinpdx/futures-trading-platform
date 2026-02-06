@@ -311,6 +311,7 @@ class TimeContext:
                             "direction": zone.get("direction"),
                             "top": float(zone.get("top", 0)),
                             "bottom": float(zone.get("bottom", 0)),
+                            "created_at": created,
                         }
                     )
         return active
@@ -344,6 +345,7 @@ class TimeContext:
                             "direction": zone.get("direction"),
                             "top": float(zone.get("top", 0)),
                             "bottom": float(zone.get("bottom", 0)),
+                            "created_at": created,
                         }
                     )
         return active
@@ -475,11 +477,7 @@ async def load_time_context(
     zones_raw = await db_pool.fetch(
         """
         SELECT
-            CASE
-                WHEN name = 'demand' THEN 'bullish'
-                WHEN name = 'supply' THEN 'bearish'
-                ELSE name
-            END as direction,
+            name as direction,
             top_price as top,
             bottom_price as bottom,
             created_at,

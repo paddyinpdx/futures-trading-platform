@@ -1005,13 +1005,12 @@ class LevelAlignmentConfigDict(TypedDict, total=False):
     weights: dict[str, float]  # Per-level weight overrides
 
 
-class ZoneProximityConfigDict(TypedDict, total=False):
-    """FVG zone proximity scoring configuration."""
+class ZoneHealthConfigDict(TypedDict, total=False):
+    """Zone health scoring configuration."""
 
-    near_zone_support: int  # Default: 12 - bonus near demand zone
-    into_zone_resistance: int  # Default: -15 - penalty into supply zone
-    near_zone_resistance: int  # Default: 12 - bonus near supply zone
-    into_zone_support: int  # Default: -15 - penalty into demand zone
+    aligned_bonus: int  # Default: 40 - bonus near aligned zone
+    opposing_penalty: int  # Default: -50 - penalty near opposing zone
+    max_distance: float  # Default: 50.0 - max scoring distance in points
 
 
 class OpinionBoostConfigDict(TypedDict, total=False):
@@ -1036,18 +1035,6 @@ class ConditionsConfigDict(TypedDict, total=False):
     deceleration_boost: int  # Default: 10 - boost for decelerating momentum
     opinion_boost: OpinionBoostConfigDict
     overextension_boost: OverextensionBoostConfigDict
-
-
-class FVGConfigDict(TypedDict, total=False):
-    """FVG zone configuration."""
-
-    in_zone_bonus: int  # Default: 10 - bonus for price in aligned FVG zone
-
-
-class FVGRevConfigDict(TypedDict, total=False):
-    """FVGREV alert-specific configuration."""
-
-    zone_depth_bonus: int  # Default: 10 - bonus for shallow zone penetration
 
 
 class HardRejectionsConfigDict(TypedDict, total=False):
@@ -1076,10 +1063,8 @@ class QualificationConfigDict(TypedDict, total=False):
 
     # === Nested Configs (optional, default empty dict) ===
     level_alignment: LevelAlignmentConfigDict
-    zone_proximity: ZoneProximityConfigDict
+    zone_health: ZoneHealthConfigDict
     conditions: ConditionsConfigDict
-    fvg: FVGConfigDict
-    fvgrev: FVGRevConfigDict
     hard_rejections: HardRejectionsConfigDict
 
 
@@ -1377,16 +1362,18 @@ class LevelAlignmentResultDict(TypedDict):
     nearby_count: int
 
 
-class ZoneInfoDict(TypedDict, total=False):
-    """Return type of _find_nearest_zone_support/resistance()."""
+class ZoneHealthBreakdownDict(TypedDict):
+    """Per-zone scoring breakdown for trace/analysis."""
 
-    name: str  # "demand_zone" or "supply_zone"
-    type: str  # "demand" or "supply"
-    top: float
-    bottom: float
-    distance: float
-    depth: float
-    created_at: Optional[datetime]
+    zone_type: str  # "demand" or "supply"
+    zone_top: float
+    zone_bottom: float
+    zone_depth: float
+    health_ratio: float  # 0.0-1.0
+    damage_bars: int  # number of 5m bars that dealt damage
+    distance: float  # from current price to nearest zone edge
+    distance_decay: float  # 0.0-1.0
+    adjustment: int  # final points added/subtracted
 
 
 # =============================================================================

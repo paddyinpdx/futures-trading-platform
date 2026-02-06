@@ -18,8 +18,6 @@ from utils.instruments import is_market_hours_for_ticker
 from domain.types import (
     ConditionsConfigDict,
     DataCompletenessDict,
-    FVGConfigDict,
-    FVGRevConfigDict,
     FVGZoneDict,
     HardRejectionsConfigDict,
     LevelAlignmentBreakdownDict,
@@ -34,8 +32,8 @@ from domain.types import (
     ParsedTradeAlertDict,
     QualificationConfigDict,
     QualificationTraceDict,
-    ZoneInfoDict,
-    ZoneProximityConfigDict,
+    ZoneHealthBreakdownDict,
+    ZoneHealthConfigDict,
 )
 from utils.logger import log_info
 from utils.trace_builder import QualificationTrace
@@ -51,8 +49,13 @@ OPINION_DEVELOPING_THRESHOLD = 6.0
 OPINION_WEAK_THRESHOLD = 4.0
 OVEREXTENSION_EXTREME_THRESHOLD = 2.0  # σ from mean
 OVEREXTENSION_HIGH_THRESHOLD = 1.5  # σ from mean
-ZONE_PROXIMITY_MAX_DISTANCE = 300.0  # points
-FVGREV_ZONE_DEPTH_THRESHOLD_PCT = 50  # max penetration % for shallow bonus
+# Zone Health scoring constants
+ZONE_HEALTH_MAX_DISTANCE = 50.0  # Max scoring distance in points
+ZONE_HEALTH_ALIGNED_BONUS = 40  # Base bonus for aligned zone
+ZONE_HEALTH_OPPOSING_PENALTY = -50  # Base penalty for opposing zone
+ZONE_HEALTH_DEPTH_BASELINE = 5.0  # Zone depth (pts) that gives 100 HP
+ZONE_HEALTH_BAR_INTERVAL_SECONDS = 300  # 5-minute bars
+
 LEVEL_TOUCH_THRESHOLD_POINTS = 5.0  # Within 5 pts of level = a "touch"
 MAX_FRESH_TOUCHES = 3  # 3+ touches = stale
 STALE_LEVEL_FACTOR = 0.25  # Stale levels contribute 25% of normal
@@ -107,6 +110,106 @@ def _freshness_factor(touch_count: int) -> float:
     return STALE_LEVEL_FACTOR
 
 
+def _normalize_zone_direction(direction: str) -> str:
+    """Normalize zone direction to canonical 'demand' or 'supply'."""
+    d = direction.lower()
+    if d in ("demand", "bullish"):
+        return "demand"
+    if d in ("supply", "bearish"):
+        return "supply"
+    return d
+
+
+def _resample_to_5m_closes(
+    prices: list[tuple[datetime, float]],
+    up_to: datetime,
+) -> list[tuple[datetime, float]]:
+    """
+    Resample 5-second price series to 5-minute bar closes.
+
+    Groups prices by 5-minute floor, takes the last price in each bucket.
+    Only includes bars that complete before up_to.
+
+    Args:
+        prices: Time-ordered price series [(timestamp, price), ...]
+        up_to: Only include bars before this time
+
+    Returns:
+        List of (bar_end_timestamp, close_price) tuples
+    """
+    if not prices:
+        return []
+
+    buckets: dict[datetime, tuple[datetime, float]] = {}
+    interval = ZONE_HEALTH_BAR_INTERVAL_SECONDS
+
+    for ts, price in prices:
+        if ts >= up_to:
+            break
+        # Floor to 5-minute boundary
+        epoch = int(ts.timestamp())
+        bucket_epoch = epoch - (epoch % interval)
+        bucket_key = datetime.fromtimestamp(bucket_epoch, tz=ts.tzinfo)
+        # Always keep the latest price in each bucket
+        buckets[bucket_key] = (ts, price)
+
+    return [(ts, price) for _, (ts, price) in sorted(buckets.items())]
+
+
+def _calculate_zone_health(
+    zone_top: float,
+    zone_bottom: float,
+    zone_created_at: datetime,
+    bar_closes: list[tuple[datetime, float]],
+) -> tuple[float, int]:
+    """
+    Calculate zone health ratio (0.0-1.0) based on 5m bar damage.
+
+    Starting HP is proportional to zone depth. Each 5m bar close inside
+    the zone deals damage proportional to penetration depth.
+
+    Args:
+        zone_top: Zone upper boundary
+        zone_bottom: Zone lower boundary
+        zone_created_at: When zone was created
+        bar_closes: 5-minute bar closes [(timestamp, close_price), ...]
+
+    Returns:
+        Tuple of (health_ratio, damage_bar_count)
+    """
+    zone_depth = zone_top - zone_bottom
+    if zone_depth <= 0:
+        return 1.0, 0
+
+    # Starting HP proportional to zone depth, capped at 200
+    starting_hp = min((zone_depth / ZONE_HEALTH_DEPTH_BASELINE) * 100, 200)
+    hp = starting_hp
+    damage_bars = 0
+
+    for ts, close in bar_closes:
+        # Ensure timezone-aware comparison
+        ts_aware = ts if ts.tzinfo is not None else ts.replace(tzinfo=zone_created_at.tzinfo)
+        if ts_aware <= zone_created_at:
+            continue
+
+        # Check if bar close is inside zone
+        if zone_bottom <= close <= zone_top:
+            # Penetration depth as fraction of zone depth
+            # For demand zones: damage from top down
+            # For supply zones: damage from bottom up
+            # Since we don't know direction here, use distance from nearest edge
+            dist_from_top = zone_top - close
+            dist_from_bottom = close - zone_bottom
+            penetration = min(dist_from_top, dist_from_bottom)
+            damage = (penetration / zone_depth) * 100
+            hp = max(0, hp - damage)
+            damage_bars += 1
+
+    if starting_hp <= 0:
+        return 1.0, 0
+    return hp / starting_hp, damage_bars
+
+
 @dataclass
 class TradeAlertQualificationResult:
     """Result of trade alert qualification pipeline."""
@@ -122,6 +225,7 @@ class TradeAlertQualificationResult:
     nearest_resistance: Optional[NearestLevelDict] = None
     confluence_count: int = 0
     level_alignment_breakdown: list[LevelAlignmentBreakdownDict] = field(default_factory=list)
+    zone_health_breakdown: list[ZoneHealthBreakdownDict] = field(default_factory=list)
 
     # Qualification trace for visualization (table format)
     qualification_trace: Optional[QualificationTraceDict] = None
@@ -137,6 +241,7 @@ class TradeAlertQualificationResult:
             "nearest_resistance": self.nearest_resistance,
             "confluence_count": self.confluence_count,
             "level_alignment_breakdown": self.level_alignment_breakdown,
+            "zone_health_breakdown": self.zone_health_breakdown,
             "qualification_trace": self.qualification_trace,
         }
 
@@ -166,10 +271,9 @@ class TradeAlertQualifier:
 
     Processes trade alerts through multiple stages:
     1. Level alignment (distance-weighted support/resistance scoring)
-    2. Zone proximity (FVG zones)
+    2. Zone health (unified FVG zone scoring with HP-based health decay)
     3. Market conditions (volatility, momentum, opinion)
-    4. FVG zone check (in-zone bonus)
-    5. Final gating
+    4. Final gating
     """
 
     # Note: Support/resistance is determined dynamically by price position, not by level name.
@@ -290,12 +394,10 @@ class TradeAlertQualifier:
         # Extract typed config sections once — avoids .get("section", {}) type widening
         # that defeats TypedDict field-name checking downstream.
         alignment_cfg: LevelAlignmentConfigDict = config.get("level_alignment") or {}
-        zone_prox_cfg: ZoneProximityConfigDict = config.get("zone_proximity") or {}
+        zone_health_cfg: ZoneHealthConfigDict = config.get("zone_health") or {}
         conditions_cfg: ConditionsConfigDict = config.get("conditions") or {}
         opinion_cfg: OpinionBoostConfigDict = conditions_cfg.get("opinion_boost") or {}
         overext_cfg: OverextensionBoostConfigDict = conditions_cfg.get("overextension_boost") or {}
-        fvg_cfg: FVGConfigDict = config.get("fvg") or {}
-        fvgrev_cfg: FVGRevConfigDict = config.get("fvgrev") or {}
         hard_rej_cfg: HardRejectionsConfigDict = config.get("hard_rejections") or {}
 
         direction = (alert.get("direction") or "").lower()
@@ -405,94 +507,107 @@ class TradeAlertQualifier:
                 reported_at=alignment_reported_at,
             )
 
-        # === Stage 2b: Zone proximity (FVG zones as support/resistance) ===
-        # Zones provide additional support/resistance beyond levels
-        # - Demand zones = support (below price)
-        # - Supply zones = resistance (above price)
-        # - Adjustments weighted by zone depth
+        # === Stage 2b: Zone Health (unified FVG zone scoring) ===
+        # Each zone is scored based on: health (HP decay from bar damage) × distance decay
+        # Aligned zones boost, opposing zones penalize
+        zone_health_breakdown: list[ZoneHealthBreakdownDict] = []
         if fvg_zones:
-            zone_max_distance = ZONE_PROXIMITY_MAX_DISTANCE
+            max_dist = zone_health_cfg.get("max_distance", ZONE_HEALTH_MAX_DISTANCE)
+            aligned_base = zone_health_cfg.get("aligned_bonus", ZONE_HEALTH_ALIGNED_BONUS)
+            opposing_base = zone_health_cfg.get("opposing_penalty", ZONE_HEALTH_OPPOSING_PENALTY)
 
-            nearest_zone_support = self._find_nearest_zone_support(level_price, fvg_zones)
-            nearest_zone_resistance = self._find_nearest_zone_resistance(level_price, fvg_zones)
+            # Resample price series to 5m bar closes for zone health calculation
+            bar_closes: list[tuple[datetime, float]] = []
+            if price_series and alert_time:
+                bar_closes = _resample_to_5m_closes(price_series, alert_time)
 
             zone_ticker = level_ticker or "Unknown"
+            zone_total_adj = 0
 
-            if direction == "bullish":
-                # Bullish near demand zone = good
-                if nearest_zone_support and nearest_zone_support["distance"] < zone_max_distance:
-                    base_adj = zone_prox_cfg.get("near_zone_support", 12)
-                    depth_weight = self._calculate_zone_weight(nearest_zone_support["depth"])
-                    adj = int(base_adj * depth_weight)
-                    score += adj
-                    tags.append(
-                        f"near_zone_support:{nearest_zone_support['distance']:.1f}:depth={nearest_zone_support['depth']:.1f}:+{adj}"
+            for zone in fvg_zones:
+                if zone.get("filled"):
+                    continue
+
+                raw_dir = zone.get("direction", zone.get("name", ""))
+                zone_dir = _normalize_zone_direction(raw_dir)
+                zone_top = float(zone.get("top", zone.get("top_price", 0)))
+                zone_bottom = float(zone.get("bottom", zone.get("bottom_price", 0)))
+                zone_depth = zone_top - zone_bottom
+                if zone_depth <= 0:
+                    continue
+
+                # Calculate distance from price to nearest zone edge
+                if zone_dir == "demand":
+                    # Demand below price: distance to top of zone
+                    distance = level_price - zone_top
+                else:
+                    # Supply above price: distance to bottom of zone
+                    distance = zone_bottom - level_price
+
+                # Skip zones beyond max distance (including zones on wrong side)
+                if distance < 0 or distance > max_dist:
+                    continue
+
+                # Calculate zone health
+                zone_created = zone.get("created_at")
+                if zone_created and bar_closes:
+                    health, damage_bars = _calculate_zone_health(
+                        zone_top, zone_bottom, zone_created, bar_closes
                     )
-                    trace.add_step(
-                        "Near Demand Zone",
-                        f"+{adj} ({nearest_zone_support['distance']:.1f} pts away, {nearest_zone_support['depth']:.1f} deep)",
-                        adj,
-                        against=f"{zone_ticker}:demand_zone",
-                        reported_at=nearest_zone_support.get("created_at"),
+                else:
+                    health = 1.0
+                    damage_bars = 0
+
+                # Distance decay: closer = bigger impact
+                distance_decay = max(0.0, 1.0 - (distance / max_dist))
+
+                # Determine aligned vs opposing
+                # bullish + demand = aligned, bullish + supply = opposing
+                # bearish + supply = aligned, bearish + demand = opposing
+                is_aligned = (direction == "bullish" and zone_dir == "demand") or (
+                    direction == "bearish" and zone_dir == "supply"
+                )
+                base = aligned_base if is_aligned else opposing_base
+                adj = int(base * health * distance_decay)
+
+                if adj != 0:
+                    zone_total_adj += adj
+                    zone_health_breakdown.append(
+                        ZoneHealthBreakdownDict(
+                            zone_type=zone_dir,
+                            zone_top=zone_top,
+                            zone_bottom=zone_bottom,
+                            zone_depth=round(zone_depth, 2),
+                            health_ratio=round(health, 3),
+                            damage_bars=damage_bars,
+                            distance=round(distance, 2),
+                            distance_decay=round(distance_decay, 3),
+                            adjustment=adj,
+                        )
                     )
 
-                # Bullish into supply zone = bad
-                if (
-                    nearest_zone_resistance
-                    and nearest_zone_resistance["distance"] < zone_max_distance
-                ):
-                    base_adj = zone_prox_cfg.get("into_zone_resistance", -15)
-                    depth_weight = self._calculate_zone_weight(nearest_zone_resistance["depth"])
-                    adj = int(base_adj * depth_weight)
-                    score += adj
-                    tags.append(
-                        f"into_zone_resistance:{nearest_zone_resistance['distance']:.1f}:depth={nearest_zone_resistance['depth']:.1f}:{adj}"
-                    )
+                    role = "aligned" if is_aligned else "opposing"
                     trace.add_step(
-                        "Into Supply Zone",
-                        f"{adj} ({nearest_zone_resistance['distance']:.1f} pts away, {nearest_zone_resistance['depth']:.1f} deep)",
+                        f"Zone Health ({zone_dir})",
+                        f"{adj:+d} ({role}, hp={health:.0%}, dist={distance:.1f}, decay={distance_decay:.2f})",
                         adj,
-                        against=f"{zone_ticker}:supply_zone",
-                        reported_at=nearest_zone_resistance.get("created_at"),
+                        against=f"{zone_ticker}:{zone_dir}_zone",
+                        reported_at=zone_created,
                     )
 
-            elif direction == "bearish":
-                # Bearish near supply zone = good
-                if (
-                    nearest_zone_resistance
-                    and nearest_zone_resistance["distance"] < zone_max_distance
-                ):
-                    base_adj = zone_prox_cfg.get("near_zone_resistance", 12)
-                    depth_weight = self._calculate_zone_weight(nearest_zone_resistance["depth"])
-                    adj = int(base_adj * depth_weight)
-                    score += adj
-                    tags.append(
-                        f"near_zone_resistance:{nearest_zone_resistance['distance']:.1f}:depth={nearest_zone_resistance['depth']:.1f}:+{adj}"
-                    )
-                    trace.add_step(
-                        "Near Supply Zone",
-                        f"+{adj} ({nearest_zone_resistance['distance']:.1f} pts away, {nearest_zone_resistance['depth']:.1f} deep)",
-                        adj,
-                        against=f"{zone_ticker}:supply_zone",
-                        reported_at=nearest_zone_resistance.get("created_at"),
-                    )
-
-                # Bearish into demand zone = bad
-                if nearest_zone_support and nearest_zone_support["distance"] < zone_max_distance:
-                    base_adj = zone_prox_cfg.get("into_zone_support", -15)
-                    depth_weight = self._calculate_zone_weight(nearest_zone_support["depth"])
-                    adj = int(base_adj * depth_weight)
-                    score += adj
-                    tags.append(
-                        f"into_zone_support:{nearest_zone_support['distance']:.1f}:depth={nearest_zone_support['depth']:.1f}:{adj}"
-                    )
-                    trace.add_step(
-                        "Into Demand Zone",
-                        f"{adj} ({nearest_zone_support['distance']:.1f} pts away, {nearest_zone_support['depth']:.1f} deep)",
-                        adj,
-                        against=f"{zone_ticker}:demand_zone",
-                        reported_at=nearest_zone_support.get("created_at"),
-                    )
+            if zone_total_adj != 0:
+                score += zone_total_adj
+                tags.append(f"zone_health:{zone_total_adj:+d}:{len(zone_health_breakdown)}_zones")
+            elif not zone_health_breakdown:
+                trace.add_step(
+                    "Zone Health",
+                    f"No zones within {max_dist} pts",
+                )
+        else:
+            trace.add_step(
+                "Zone Health",
+                "N/A (no active zones)",
+            )
 
         # === Stage 3: Market Conditions (if available) ===
         if not market_conditions:
@@ -674,95 +789,6 @@ class TradeAlertQualifier:
                     reported_at=conditions_reported_at,
                 )
 
-        # === Stage 4: FVG zone check ===
-        fvg_applied = False
-        if fvg_zones:
-            fvg_result = self._check_fvg_zones(level_price, direction, fvg_zones)
-            if fvg_result:
-                adj = fvg_cfg.get("in_zone_bonus", 10)
-                score += adj
-                tags.append(f"in_fvg:{fvg_result['direction']}:{adj}")
-                # FVG zones include created_at from database
-                fvg_ticker = level_ticker or "Unknown"
-                fvg_created = fvg_result.get("created_at")
-                trace.add_step(
-                    "In FVG Zone",
-                    f"+{adj} ({fvg_result['direction']} zone)",
-                    adj,
-                    against=f"{fvg_ticker}:FVG",
-                    reported_at=fvg_created,
-                )
-                fvg_applied = True
-            else:
-                trace.add_step(
-                    "FVG Zone",
-                    f"Not in aligned zone ({len(fvg_zones)} zones active)",
-                )
-                fvg_applied = True
-
-        if not fvg_applied:
-            trace.add_step(
-                "FVG Zone",
-                "N/A (no active zones)",
-            )
-
-        # === Stage 4b: FVGREV zone depth bonus ===
-        # For FVGREV alerts, add bonus if price hasn't penetrated too deeply into the zone
-        alert_source = alert.get("source", "")
-        metadata = alert.get("metadata")
-        if alert_source == "FVGREV" and metadata is not None:
-            # FVGRevAlertMetadata has required fields: zone_low, zone_high, cancel_pending_price
-            zone_low = metadata["zone_low"]
-            zone_high = metadata["zone_high"]
-            alert_price = alert.get("price")
-
-            if alert_price is not None:
-                # Convert to float for arithmetic (alert_price can be float or Decimal)
-                zone_high_f = float(zone_high)
-                zone_low_f = float(zone_low)
-                alert_price_f = float(alert_price)
-                zone_height = zone_high_f - zone_low_f
-                if zone_height > 0:
-                    # Calculate penetration percentage based on direction
-                    # Bullish: demand zone, penetration is from zone_high downward
-                    # Bearish: supply zone, penetration is from zone_low upward
-                    if direction == "bullish":
-                        penetration = zone_high_f - alert_price_f
-                    else:  # bearish
-                        penetration = alert_price_f - zone_low_f
-
-                    penetration_pct = (penetration / zone_height) * 100
-                    penetration_pct = max(0, min(100, penetration_pct))  # Clamp to 0-100
-
-                    depth_threshold = FVGREV_ZONE_DEPTH_THRESHOLD_PCT
-                    depth_bonus = fvgrev_cfg.get("zone_depth_bonus", 10)
-
-                    if penetration_pct <= depth_threshold:
-                        score += depth_bonus
-                        tags.append(f"fvgrev_shallow:{penetration_pct:.0f}%:+{depth_bonus}")
-                        trace.add_step(
-                            "FVGREV Zone Depth",
-                            f"+{depth_bonus} (shallow {penetration_pct:.0f}% penetration)",
-                            depth_bonus,
-                            against=f"{level_ticker or 'Unknown'}:FVGREV_zone",
-                        )
-                    else:
-                        trace.add_step(
-                            "FVGREV Zone Depth",
-                            f"No bonus ({penetration_pct:.0f}% > {depth_threshold}% threshold)",
-                            against=f"{level_ticker or 'Unknown'}:FVGREV_zone",
-                        )
-                else:
-                    trace.add_step(
-                        "FVGREV Zone Depth",
-                        "N/A (invalid zone height)",
-                    )
-            else:
-                trace.add_step(
-                    "FVGREV Zone Depth",
-                    "N/A (missing zone data)",
-                )
-
         # === Stage 5: Record alert time (no multiplier applied) ===
         # Time-based multipliers were removed as market conditions from TradingView
         # already capture volatility and session patterns.
@@ -803,6 +829,7 @@ class TradeAlertQualifier:
                 nearest_resistance=nearest_resistance,
                 confluence_count=confluence_count,
                 level_alignment_breakdown=alignment_breakdown,
+                zone_health_breakdown=zone_health_breakdown,
                 qualification_trace=trace.build("disqualified"),
             )
 
@@ -831,6 +858,7 @@ class TradeAlertQualifier:
                 nearest_resistance=nearest_resistance,
                 confluence_count=confluence_count,
                 level_alignment_breakdown=alignment_breakdown,
+                zone_health_breakdown=zone_health_breakdown,
                 qualification_trace=trace.build("disqualified"),
             )
 
@@ -867,6 +895,7 @@ class TradeAlertQualifier:
             nearest_resistance=nearest_resistance,
             confluence_count=confluence_count,
             level_alignment_breakdown=alignment_breakdown,
+            zone_health_breakdown=zone_health_breakdown,
             qualification_trace=trace.build("qualified"),
         )
 
@@ -1101,153 +1130,6 @@ class TradeAlertQualifier:
                 }
 
         return nearest
-
-    def _find_nearest_zone_support(
-        self, price: float, fvg_zones: list[FVGZoneDict]
-    ) -> Optional[ZoneInfoDict]:
-        """
-        Find the nearest demand zone below price.
-
-        Demand zones act as support - buyers step in at the top of the zone.
-        Returns the nearest demand zone where top_price < current_price.
-
-        Args:
-            price: Current price
-            fvg_zones: Active FVG zones from database
-
-        Returns:
-            Dict with zone info including depth (top - bottom) for weighting, or None
-        """
-        nearest: Optional[ZoneInfoDict] = None
-        min_distance = float("inf")
-
-        for zone in fvg_zones:
-            if zone.get("filled"):
-                continue
-
-            zone_name = zone.get("direction", zone.get("name", ""))
-            if zone_name != "demand":
-                continue
-
-            zone_top = float(zone.get("top", zone.get("top_price", 0)))
-            zone_bottom = float(zone.get("bottom", zone.get("bottom_price", 0)))
-
-            # Demand zone must be below price to act as support
-            if zone_top >= price:
-                continue
-
-            # Distance to the top of the demand zone (where price would touch first)
-            distance = price - zone_top
-            if distance < min_distance:
-                min_distance = distance
-                depth = zone_top - zone_bottom
-                created_at = zone.get("timestamp") or zone.get("created_at")
-                nearest = ZoneInfoDict(
-                    name="demand_zone",
-                    type="demand",
-                    top=zone_top,
-                    bottom=zone_bottom,
-                    distance=round(distance, 2),
-                    depth=round(depth, 2),
-                    created_at=created_at,
-                )
-
-        return nearest
-
-    def _find_nearest_zone_resistance(
-        self, price: float, fvg_zones: list[FVGZoneDict]
-    ) -> Optional[ZoneInfoDict]:
-        """
-        Find the nearest supply zone above price.
-
-        Supply zones act as resistance - sellers step in at the bottom of the zone.
-        Returns the nearest supply zone where bottom_price > current_price.
-
-        Args:
-            price: Current price
-            fvg_zones: Active FVG zones from database
-
-        Returns:
-            Dict with zone info including depth (top - bottom) for weighting, or None
-        """
-        nearest: Optional[ZoneInfoDict] = None
-        min_distance = float("inf")
-
-        for zone in fvg_zones:
-            if zone.get("filled"):
-                continue
-
-            zone_name = zone.get("direction", zone.get("name", ""))
-            if zone_name != "supply":
-                continue
-
-            zone_top = float(zone.get("top", zone.get("top_price", 0)))
-            zone_bottom = float(zone.get("bottom", zone.get("bottom_price", 0)))
-
-            # Supply zone must be above price to act as resistance
-            if zone_bottom <= price:
-                continue
-
-            # Distance to the bottom of the supply zone (where price would touch first)
-            distance = zone_bottom - price
-            if distance < min_distance:
-                min_distance = distance
-                depth = zone_top - zone_bottom
-                created_at = zone.get("timestamp") or zone.get("created_at")
-                nearest = ZoneInfoDict(
-                    name="supply_zone",
-                    type="supply",
-                    top=zone_top,
-                    bottom=zone_bottom,
-                    distance=round(distance, 2),
-                    depth=round(depth, 2),
-                    created_at=created_at,
-                )
-
-        return nearest
-
-    def _calculate_zone_weight(self, depth: float, base_weight: float = 1.0) -> float:
-        """
-        Calculate weight for a zone based on its depth.
-
-        Deeper zones = more significant = higher weight.
-        Cap at 2x to prevent extreme adjustments.
-
-        Args:
-            depth: Zone depth in points (top - bottom)
-            base_weight: Base weight to multiply (default 1.0)
-
-        Returns:
-            Weight multiplier (1.0 to 2.0)
-        """
-        # Scale depth: 5 points = 1.0x, 10 points = 2.0x (capped)
-        depth_weight = min(depth / 5.0, 2.0)
-        return max(base_weight, depth_weight)
-
-    def _check_fvg_zones(
-        self, price: float, direction: str, fvg_zones: list[FVGZoneDict]
-    ) -> Optional[FVGZoneDict]:
-        """
-        Check if price is in a favorable FVG zone.
-
-        Bullish alert in bullish FVG (unfilled) = good
-        Bearish alert in bearish FVG (unfilled) = good
-        """
-        for zone in fvg_zones:
-            if zone.get("filled"):
-                continue
-
-            zone_top = zone.get("top", 0)
-            zone_bottom = zone.get("bottom", 0)
-            zone_direction = zone.get("direction", "")
-
-            # Price is in the zone
-            if zone_bottom <= price <= zone_top:
-                # Aligned direction
-                if zone_direction == direction:
-                    return zone
-
-        return None
 
     def _apply_trade_gates(
         self,

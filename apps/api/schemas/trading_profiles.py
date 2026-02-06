@@ -165,10 +165,19 @@ class LevelAlignmentSettings(BaseModel):
     )
 
 
-class FVGSettings(BaseModel):
-    """Fair Value Gap settings."""
+class ZoneHealthSettings(BaseModel):
+    """Zone health scoring configuration.
 
-    in_zone_bonus: int = 10
+    Zones are treated like FPS characters - starting HP proportional to zone depth,
+    with 5-minute bar closes inside the zone dealing damage.
+    The resulting health ratio (0.0-1.0) scales the scoring adjustment.
+
+    Formula: adjustment = base × health × distance_decay
+    """
+
+    aligned_bonus: int = Field(40, description="Base bonus near aligned zone")
+    opposing_penalty: int = Field(-50, description="Base penalty near opposing zone")
+    max_distance: float = Field(50.0, description="Max distance in points for zone scoring")
 
 
 class HardRejectionsSettings(BaseModel):
@@ -176,21 +185,6 @@ class HardRejectionsSettings(BaseModel):
 
     bullish_at_resistance_distance: float = 2.0
     bearish_at_support_distance: float = 2.0
-
-
-class ZoneProximitySettings(BaseModel):
-    """FVG zone proximity scoring adjustments."""
-
-    near_zone_support: int = Field(12, description="Bonus for bullish near zone support")
-    into_zone_resistance: int = Field(-15, description="Penalty for bullish into zone resistance")
-    near_zone_resistance: int = Field(12, description="Bonus for bearish near zone resistance")
-    into_zone_support: int = Field(-15, description="Penalty for bearish into zone support")
-
-
-class FVGRevSettings(BaseModel):
-    """FVGREV (FVG Reversal) specific settings."""
-
-    zone_depth_bonus: int = Field(10, description="Bonus for deep zone entry")
 
 
 class OpinionBoostSettings(BaseModel):
@@ -243,16 +237,12 @@ class QualificationSettings(BaseModel):
     level_alignment: LevelAlignmentSettings = Field(
         default_factory=LevelAlignmentSettings  # type: ignore[arg-type]  # Pydantic default_factory
     )
-    fvg: FVGSettings = Field(default_factory=FVGSettings)
-    fvgrev: FVGRevSettings = Field(
-        default_factory=FVGRevSettings  # type: ignore[arg-type]  # Pydantic default_factory
+    zone_health: ZoneHealthSettings = Field(
+        default_factory=ZoneHealthSettings  # type: ignore[arg-type]  # Pydantic default_factory
     )
     hard_rejections: HardRejectionsSettings = Field(default_factory=HardRejectionsSettings)
     conditions: ConditionsSettings = Field(
         default_factory=ConditionsSettings  # type: ignore[arg-type]  # Pydantic default_factory
-    )
-    zone_proximity: ZoneProximitySettings = Field(
-        default_factory=ZoneProximitySettings  # type: ignore[arg-type]  # Pydantic default_factory
     )
 
 

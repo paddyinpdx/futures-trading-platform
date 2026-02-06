@@ -175,14 +175,14 @@ class TestHistoricalTimeContextZones:
         tz = pytz.timezone("America/Los_Angeles")
         zones = [
             {
-                "direction": "bullish",
+                "direction": "demand",
                 "top": 6910.0,
                 "bottom": 6900.0,
                 "created_at": tz.localize(datetime(2026, 1, 5, 6, 30, 0)),
                 "invalidated_at": None,
             },
             {
-                "direction": "bearish",
+                "direction": "supply",
                 "top": 6950.0,
                 "bottom": 6940.0,
                 "created_at": tz.localize(datetime(2026, 1, 5, 7, 0, 0)),
@@ -207,8 +207,8 @@ class TestHistoricalTimeContextZones:
         context_with_zones.current_time = tz.localize(datetime(2026, 1, 5, 7, 30, 0))
         zones = context_with_zones.get_active_zones("SPX")
         assert len(zones) == 2
-        assert zones[0]["direction"] == "bullish"
-        assert zones[1]["direction"] == "bearish"
+        assert zones[0]["direction"] == "demand"
+        assert zones[1]["direction"] == "supply"
 
     def test_get_active_zones_respects_invalidation(self, context_with_zones):
         """Doesn't return zones that have been invalidated."""
@@ -216,7 +216,7 @@ class TestHistoricalTimeContextZones:
         context_with_zones.current_time = tz.localize(datetime(2026, 1, 5, 8, 30, 0))
         zones = context_with_zones.get_active_zones("SPX")
         assert len(zones) == 1
-        assert zones[0]["direction"] == "bullish"
+        assert zones[0]["direction"] == "demand"
 
 
 class TestHistoricalTimeContextUsagePattern:

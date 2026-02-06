@@ -55,8 +55,8 @@ STALE_THRESHOLD_DYNAMIC_LEVELS = 5  # EMAs should update frequently
 MARKET_CLOSE_PT = time(13, 0)  # 1:00 PM PT
 
 # Default zone proximity threshold for data availability checks.
-# Matches ZONE_PROXIMITY_MAX_DISTANCE constant in _qualification.py (300.0).
-ZONE_PROXIMITY_THRESHOLD = 300
+# Matches ZONE_HEALTH_MAX_DISTANCE constant in _qualification.py (50.0).
+ZONE_PROXIMITY_THRESHOLD = 50
 
 # =============================================================================
 # Level Sources and Expected Levels

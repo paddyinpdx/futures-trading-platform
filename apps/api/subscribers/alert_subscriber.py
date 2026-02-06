@@ -286,7 +286,15 @@ class AlertQualifierSubscriber:
                 conditions_repo = ConditionsRepository(db_pool)
                 levels = await level_repo.get_levels_as_dict(ticker)
                 zones = await zone_repo.get_current_zones(ticker)
-                fvg_zones = [dict(z) for z in zones]
+                fvg_zones = [
+                    {
+                        "direction": z["direction"],
+                        "top": float(z["top"]),
+                        "bottom": float(z["bottom"]),
+                        "created_at": z.get("timestamp"),
+                    }
+                    for z in zones
+                ]
                 conditions_row = await conditions_repo.get_latest(ticker)
                 market_conditions = dict(conditions_row) if conditions_row else None
                 # Fetch price series for level freshness scoring

@@ -6,7 +6,7 @@ through configurable rules for confidence adjustment, level context scoring,
 min confidence threshold, and hard rejections.
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 import pytz
@@ -19,6 +19,9 @@ pydantic = pytest.importorskip(
 from services.trading._qualification import (
     TradeAlertQualificationResult,
     TradeAlertQualifier,
+    _calculate_zone_health,
+    _normalize_zone_direction,
+    _resample_to_5m_closes,
 )
 
 
@@ -38,7 +41,11 @@ def base_config():
             "bullish_at_resistance_distance": 2,
             "bearish_at_support_distance": 2,
         },
-        "fvg": {"in_zone_bonus": 10},
+        "zone_health": {
+            "aligned_bonus": 40,
+            "opposing_penalty": -50,
+            "max_distance": 50.0,
+        },
         "conditions": {
             "freight_train_penalty": -25,
             "opinion_boost": {"prime": 20, "developing": 10, "weak": -15},
@@ -368,58 +375,6 @@ class TestFindNearestLevel:
         assert result["name"] == "settlement"
 
 
-class TestFvgZones:
-    """Tests for _check_fvg_zones method."""
-
-    def test_in_aligned_bullish_zone_returns_zone(self, qualifier):
-        """Price in bullish zone with bullish direction should return zone."""
-        zones = [{"direction": "bullish", "top": 6010, "bottom": 5990, "filled": False}]
-
-        result = qualifier._check_fvg_zones(6000.0, "bullish", zones)
-
-        assert result is not None
-        assert result["direction"] == "bullish"
-
-    def test_in_aligned_bearish_zone_returns_zone(self, qualifier):
-        """Price in bearish zone with bearish direction should return zone."""
-        zones = [{"direction": "bearish", "top": 6010, "bottom": 5990, "filled": False}]
-
-        result = qualifier._check_fvg_zones(6000.0, "bearish", zones)
-
-        assert result is not None
-        assert result["direction"] == "bearish"
-
-    def test_in_opposing_zone_returns_none(self, qualifier):
-        """Price in zone but wrong direction should return None."""
-        zones = [{"direction": "bearish", "top": 6010, "bottom": 5990, "filled": False}]
-
-        result = qualifier._check_fvg_zones(6000.0, "bullish", zones)
-
-        assert result is None
-
-    def test_filled_zone_returns_none(self, qualifier):
-        """Filled zone should be ignored."""
-        zones = [{"direction": "bullish", "top": 6010, "bottom": 5990, "filled": True}]
-
-        result = qualifier._check_fvg_zones(6000.0, "bullish", zones)
-
-        assert result is None
-
-    def test_price_outside_zone_returns_none(self, qualifier):
-        """Price outside zone boundaries should return None."""
-        zones = [{"direction": "bullish", "top": 6010, "bottom": 6005, "filled": False}]
-
-        result = qualifier._check_fvg_zones(6000.0, "bullish", zones)
-
-        assert result is None
-
-    def test_empty_zones_returns_none(self, qualifier):
-        """Empty zones list should return None."""
-        result = qualifier._check_fvg_zones(6000.0, "bullish", [])
-
-        assert result is None
-
-
 class TestHardRejections:
     """Tests for _check_hard_rejections method."""
 
@@ -704,18 +659,23 @@ class TestFullProcessPipeline:
         assert result.action == "skip"
         assert "bullish_at_resistance" in result.skip_reason
 
-    def test_fvg_bonus_applied(self, qualifier, sample_levels):
-        """FVG zone bonus should be applied when price is in aligned zone."""
+    def test_zone_health_bonus_applied(self, qualifier, sample_levels):
+        """Zone health bonus should be applied for aligned zone near price."""
         alert = {"direction": "bullish", "raw_score": 70}
-        fvg_zones = [{"direction": "bullish", "top": 6010, "bottom": 5990, "filled": False}]
         pt_tz = pytz.timezone("America/Los_Angeles")
+        zone_created = pt_tz.localize(datetime(2026, 1, 6, 7, 0))
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
+        fvg_zones = [
+            {"direction": "demand", "top": 5990, "bottom": 5980, "created_at": zone_created},
+        ]
 
         result = qualifier.process(
             alert, sample_levels, 6000.0, fvg_zones=fvg_zones, alert_time=alert_time
         )
 
-        assert "fvg" in str(result.tags).lower()
+        assert "zone_health" in str(result.tags).lower()
+        assert len(result.zone_health_breakdown) == 1
+        assert result.zone_health_breakdown[0]["adjustment"] > 0
 
     def test_level_evaluation_uses_current_price(self, qualifier, sample_levels):
         """Level evaluation now always uses current_price, not cached prices.
@@ -863,3 +823,324 @@ class TestEdgeCases:
         result = qualifier.process(alert, sample_levels, 6000.0)
 
         assert result.action in ["trade", "skip"]
+
+
+# ======================================================================
+# Zone Health Tests
+# ======================================================================
+
+
+class TestNormalizeZoneDirection:
+    """Tests for _normalize_zone_direction."""
+
+    def test_demand_stays_demand(self):
+        assert _normalize_zone_direction("demand") == "demand"
+
+    def test_supply_stays_supply(self):
+        assert _normalize_zone_direction("supply") == "supply"
+
+    def test_bullish_becomes_demand(self):
+        assert _normalize_zone_direction("bullish") == "demand"
+
+    def test_bearish_becomes_supply(self):
+        assert _normalize_zone_direction("bearish") == "supply"
+
+    def test_case_insensitive(self):
+        assert _normalize_zone_direction("Demand") == "demand"
+        assert _normalize_zone_direction("SUPPLY") == "supply"
+        assert _normalize_zone_direction("Bullish") == "demand"
+
+
+class TestResampleTo5mCloses:
+    """Tests for _resample_to_5m_closes."""
+
+    def setup_method(self):
+        self.tz = pytz.timezone("America/Los_Angeles")
+
+    def test_empty_prices_returns_empty(self):
+        up_to = self.tz.localize(datetime(2026, 1, 5, 10, 0, 0))
+        assert _resample_to_5m_closes([], up_to) == []
+
+    def test_prices_spanning_3_bars(self):
+        """Prices across 3 five-minute bars should produce 3 closes."""
+        base = self.tz.localize(datetime(2026, 1, 5, 10, 0, 0))
+        prices = [
+            # Bar 1: 10:00-10:04
+            (base.replace(minute=0, second=0), 6000.0),
+            (base.replace(minute=1, second=0), 6001.0),
+            (base.replace(minute=4, second=55), 6002.0),  # last in bar 1
+            # Bar 2: 10:05-10:09
+            (base.replace(minute=5, second=0), 6003.0),
+            (base.replace(minute=9, second=55), 6005.0),  # last in bar 2
+            # Bar 3: 10:10-10:14
+            (base.replace(minute=10, second=0), 6006.0),
+            (base.replace(minute=14, second=55), 6008.0),  # last in bar 3
+        ]
+        up_to = base.replace(minute=20, second=0)
+
+        result = _resample_to_5m_closes(prices, up_to)
+
+        assert len(result) == 3
+        # Check closes are the last price in each bar
+        assert result[0][1] == 6002.0  # Bar 1 close
+        assert result[1][1] == 6005.0  # Bar 2 close
+        assert result[2][1] == 6008.0  # Bar 3 close
+
+    def test_prices_after_up_to_excluded(self):
+        """Prices at or after up_to should be excluded."""
+        base = self.tz.localize(datetime(2026, 1, 5, 10, 0, 0))
+        prices = [
+            (base.replace(minute=0, second=0), 6000.0),
+            (base.replace(minute=4, second=0), 6001.0),
+            (base.replace(minute=5, second=0), 6002.0),  # At up_to - excluded
+            (base.replace(minute=10, second=0), 6003.0),  # After up_to - excluded
+        ]
+        up_to = base.replace(minute=5, second=0)
+
+        result = _resample_to_5m_closes(prices, up_to)
+
+        assert len(result) == 1
+        assert result[0][1] == 6001.0
+
+
+class TestCalculateZoneHealth:
+    """Tests for _calculate_zone_health."""
+
+    def setup_method(self):
+        self.tz = pytz.timezone("America/Los_Angeles")
+        self.zone_created = self.tz.localize(datetime(2026, 1, 5, 9, 0, 0))
+
+    def test_no_bars_inside_zone_full_health(self):
+        """Zone with no damaging bars should have health 1.0."""
+        # Bar closes outside zone
+        bar_closes = [
+            (self.tz.localize(datetime(2026, 1, 5, 9, 5, 0)), 6020.0),  # Above zone
+            (self.tz.localize(datetime(2026, 1, 5, 9, 10, 0)), 6025.0),  # Above zone
+        ]
+        health, damage_bars = _calculate_zone_health(6010.0, 6000.0, self.zone_created, bar_closes)
+
+        assert health == 1.0
+        assert damage_bars == 0
+
+    def test_bars_inside_zone_reduce_health(self):
+        """Bars closing inside zone should reduce health."""
+        bar_closes = [
+            (self.tz.localize(datetime(2026, 1, 5, 9, 5, 0)), 6005.0),  # Inside zone
+            (self.tz.localize(datetime(2026, 1, 5, 9, 10, 0)), 6005.0),  # Inside zone
+        ]
+        health, damage_bars = _calculate_zone_health(6010.0, 6000.0, self.zone_created, bar_closes)
+
+        # Zone depth=10, baseline=5 → starting HP=200
+        # Each bar at 6005: penetration=min(5,5)=5, damage=50
+        # Two bars: HP=200-100=100, health=100/200=0.5
+        assert health == 0.5
+        assert damage_bars == 2
+
+    def test_deep_zone_more_resilient(self):
+        """Deeper zones have more starting HP and are more resilient."""
+        # Bar close in the middle of both zones
+        bar_closes = [
+            (self.tz.localize(datetime(2026, 1, 5, 9, 5, 0)), 6005.0),
+        ]
+        # Shallow zone: 5 pts depth (6003-6008), bar at 6005 is in the middle
+        shallow_health, _ = _calculate_zone_health(6008.0, 6003.0, self.zone_created, bar_closes)
+        # Deep zone: 15 pts depth (6000-6015), bar at 6005 is in the zone
+        deep_health, _ = _calculate_zone_health(6015.0, 6000.0, self.zone_created, bar_closes)
+
+        # Deep zone should retain more health (more starting HP)
+        assert deep_health > shallow_health
+
+    def test_bars_before_zone_creation_ignored(self):
+        """Bars from before zone creation should not deal damage."""
+        bar_closes = [
+            (self.tz.localize(datetime(2026, 1, 5, 8, 55, 0)), 6005.0),  # Before zone
+        ]
+        health, damage_bars = _calculate_zone_health(6010.0, 6000.0, self.zone_created, bar_closes)
+
+        assert health == 1.0
+        assert damage_bars == 0
+
+    def test_empty_bar_closes(self):
+        """No bar data should return full health."""
+        health, damage_bars = _calculate_zone_health(6010.0, 6000.0, self.zone_created, [])
+
+        assert health == 1.0
+        assert damage_bars == 0
+
+
+class TestZoneHealthIntegration:
+    """Integration tests for zone health scoring in the qualification pipeline."""
+
+    @pytest.fixture
+    def zone_health_config(self):
+        return {
+            "min_qualified_trade_alert_score": 65,
+            "level_alignment": {
+                "max_distance": 30.0,
+                "aligned_bonus": 15,
+                "opposing_penalty": -20,
+                "max_bonus": 25,
+                "max_penalty": -25,
+            },
+            "zone_health": {
+                "aligned_bonus": 40,
+                "opposing_penalty": -50,
+                "max_distance": 50.0,
+            },
+            "hard_rejections": {
+                "bullish_at_resistance_distance": 2,
+                "bearish_at_support_distance": 2,
+            },
+            "conditions": {
+                "freight_train_penalty": -25,
+                "opinion_boost": {"prime": 20, "developing": 10, "weak": -15},
+                "overextension_boost": {"extreme": 15, "high": 10},
+                "deceleration_boost": 10,
+            },
+        }
+
+    @pytest.fixture
+    def zone_qualifier(self, zone_health_config):
+        tz = pytz.timezone("America/Los_Angeles")
+        return TradeAlertQualifier(zone_health_config, tz)
+
+    def test_bullish_near_healthy_demand_zone_positive(self, zone_qualifier):
+        """Bullish alert near a healthy demand zone should get positive adjustment."""
+        tz = pytz.timezone("America/Los_Angeles")
+        zone_created = tz.localize(datetime(2026, 1, 5, 9, 0, 0))
+        alert_time = tz.localize(datetime(2026, 1, 5, 10, 0, 0))
+
+        zones = [
+            {"direction": "demand", "top": 5990.0, "bottom": 5980.0, "created_at": zone_created},
+        ]
+        alert = {"direction": "bullish", "raw_score": 70, "source": "REV"}
+
+        result = zone_qualifier.process(alert, {}, 6000.0, fvg_zones=zones, alert_time=alert_time)
+
+        # Should have zone_health_breakdown with positive adjustment
+        assert len(result.zone_health_breakdown) == 1
+        assert result.zone_health_breakdown[0]["adjustment"] > 0
+        assert result.zone_health_breakdown[0]["zone_type"] == "demand"
+        assert result.zone_health_breakdown[0]["health_ratio"] == 1.0
+
+    def test_bullish_near_supply_zone_negative(self, zone_qualifier):
+        """Bullish alert near a supply zone should get negative adjustment."""
+        tz = pytz.timezone("America/Los_Angeles")
+        zone_created = tz.localize(datetime(2026, 1, 5, 9, 0, 0))
+        alert_time = tz.localize(datetime(2026, 1, 5, 10, 0, 0))
+
+        zones = [
+            {"direction": "supply", "top": 6020.0, "bottom": 6010.0, "created_at": zone_created},
+        ]
+        alert = {"direction": "bullish", "raw_score": 70, "source": "REV"}
+
+        result = zone_qualifier.process(alert, {}, 6000.0, fvg_zones=zones, alert_time=alert_time)
+
+        assert len(result.zone_health_breakdown) == 1
+        assert result.zone_health_breakdown[0]["adjustment"] < 0
+        assert result.zone_health_breakdown[0]["zone_type"] == "supply"
+
+    def test_bearish_near_supply_zone_positive(self, zone_qualifier):
+        """Bearish alert near a supply zone (aligned) should get positive adjustment."""
+        tz = pytz.timezone("America/Los_Angeles")
+        zone_created = tz.localize(datetime(2026, 1, 5, 9, 0, 0))
+        alert_time = tz.localize(datetime(2026, 1, 5, 10, 0, 0))
+
+        zones = [
+            {"direction": "supply", "top": 6020.0, "bottom": 6010.0, "created_at": zone_created},
+        ]
+        alert = {"direction": "bearish", "raw_score": 70, "source": "REV"}
+
+        result = zone_qualifier.process(alert, {}, 6000.0, fvg_zones=zones, alert_time=alert_time)
+
+        assert len(result.zone_health_breakdown) == 1
+        assert result.zone_health_breakdown[0]["adjustment"] > 0
+
+    def test_no_zones_no_adjustment(self, zone_qualifier):
+        """No zones should produce no zone health breakdown."""
+        alert = {"direction": "bullish", "raw_score": 70, "source": "REV"}
+
+        result = zone_qualifier.process(alert, {}, 6000.0)
+
+        assert result.zone_health_breakdown == []
+
+    def test_zone_beyond_max_distance_no_effect(self, zone_qualifier):
+        """Zone beyond max_distance should not contribute."""
+        tz = pytz.timezone("America/Los_Angeles")
+        zone_created = tz.localize(datetime(2026, 1, 5, 9, 0, 0))
+        alert_time = tz.localize(datetime(2026, 1, 5, 10, 0, 0))
+
+        zones = [
+            # 100 pts away, max_distance is 50
+            {"direction": "demand", "top": 5890.0, "bottom": 5880.0, "created_at": zone_created},
+        ]
+        alert = {"direction": "bullish", "raw_score": 70, "source": "REV"}
+
+        result = zone_qualifier.process(alert, {}, 6000.0, fvg_zones=zones, alert_time=alert_time)
+
+        assert result.zone_health_breakdown == []
+
+    def test_damaged_zone_smaller_adjustment(self, zone_qualifier):
+        """Zone with bar damage should produce smaller adjustment than healthy zone."""
+        tz = pytz.timezone("America/Los_Angeles")
+        zone_created = tz.localize(datetime(2026, 1, 5, 9, 0, 0))
+        alert_time = tz.localize(datetime(2026, 1, 5, 10, 0, 0))
+
+        zones = [
+            {"direction": "demand", "top": 5990.0, "bottom": 5980.0, "created_at": zone_created},
+        ]
+        alert = {"direction": "bullish", "raw_score": 70, "source": "REV"}
+
+        # Generate price series with bars inside the zone
+        prices = []
+        base_time = tz.localize(datetime(2026, 1, 5, 9, 5, 0))
+        for i in range(60):  # 5 minutes of 5-second bars inside zone
+            ts = base_time + timedelta(seconds=i * 5)
+            prices.append((ts, 5985.0))  # Inside zone
+
+        # Score with damage
+        result_damaged = zone_qualifier.process(
+            alert,
+            {},
+            6000.0,
+            fvg_zones=zones,
+            alert_time=alert_time,
+            price_series=prices,
+        )
+
+        # Score without damage (no price series)
+        result_healthy = zone_qualifier.process(
+            alert,
+            {},
+            6000.0,
+            fvg_zones=zones,
+            alert_time=alert_time,
+        )
+
+        # Damaged zone should have smaller adjustment
+        assert result_damaged.zone_health_breakdown, "Expected zone health breakdown with damage"
+        assert result_healthy.zone_health_breakdown, "Expected zone health breakdown without damage"
+        assert (
+            result_damaged.zone_health_breakdown[0]["adjustment"]
+            <= result_healthy.zone_health_breakdown[0]["adjustment"]
+        )
+        assert result_damaged.zone_health_breakdown[0]["health_ratio"] < 1.0
+
+    def test_direction_normalization_in_pipeline(self, zone_qualifier):
+        """Zones with 'bullish'/'bearish' direction should be normalized."""
+        tz = pytz.timezone("America/Los_Angeles")
+        zone_created = tz.localize(datetime(2026, 1, 5, 9, 0, 0))
+        alert_time = tz.localize(datetime(2026, 1, 5, 10, 0, 0))
+
+        # Use legacy "bullish" direction (should be treated as "demand")
+        zones = [
+            {"direction": "bullish", "top": 5990.0, "bottom": 5980.0, "created_at": zone_created},
+        ]
+        alert = {"direction": "bullish", "raw_score": 70, "source": "REV"}
+
+        result = zone_qualifier.process(alert, {}, 6000.0, fvg_zones=zones, alert_time=alert_time)
+
+        # Should still produce positive adjustment (bullish + demand = aligned)
+        assert len(result.zone_health_breakdown) == 1
+        assert result.zone_health_breakdown[0]["adjustment"] > 0
+        assert result.zone_health_breakdown[0]["zone_type"] == "demand"
