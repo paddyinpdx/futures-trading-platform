@@ -543,7 +543,7 @@ class TradeAlertQualifier:
         direction: str,
         level_price: float,
         fvg_zones: Optional[list[FVGZoneDict]],
-        zone_wall_cfg: dict[str, object],
+        zone_wall_cfg: Mapping[str, object],
         level_ticker: Optional[str],
         trace: QualificationTrace,
         price_series: Optional[list[tuple[datetime, float]]],

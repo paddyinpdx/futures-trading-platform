@@ -172,13 +172,21 @@ class TradeGatesSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    ranging_market: RangingMarketGateSettings = Field(default_factory=RangingMarketGateSettings)
-    opposing_zone_wall: OpposingZoneWallGateSettings = Field(
-        default_factory=OpposingZoneWallGateSettings
+    ranging_market: RangingMarketGateSettings = Field(
+        default_factory=lambda: RangingMarketGateSettings(enabled=False, require_acceleration=False)
     )
-    freight_train: FreightTrainGateSettings = Field(default_factory=FreightTrainGateSettings)
+    opposing_zone_wall: OpposingZoneWallGateSettings = Field(
+        default_factory=lambda: OpposingZoneWallGateSettings(
+            enabled=False, min_health=0.5, max_distance=30.0
+        )
+    )
+    freight_train: FreightTrainGateSettings = Field(
+        default_factory=lambda: FreightTrainGateSettings(enabled=False)
+    )
     level_congestion: LevelCongestionGateSettings = Field(
-        default_factory=LevelCongestionGateSettings
+        default_factory=lambda: LevelCongestionGateSettings(
+            enabled=False, min_opposing_levels=3, scan_distance=20.0
+        )
     )
 
 
