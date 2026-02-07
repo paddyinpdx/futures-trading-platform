@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict z9Tqp2mqdv3tWo7eDgHxT7rt2A067etBtSGIcdlwshG0pStN5oMG95KQk0fxx1T
+\restrict RXWbxjlEycQAyVAlYNM02YpGnDhlglJkHjUbcAbxbvuFdViPNP82KXxYHeseKIr
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -413,13 +413,11 @@ CREATE TABLE public.trade_alert_qualifications (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     trade_alert_id uuid NOT NULL,
     raw_score integer NOT NULL,
-    qualified_score integer NOT NULL,
     qualification_details jsonb,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     qualification_trace jsonb,
     backtest_run_id uuid,
     trade_skip_reason character varying(100),
-    CONSTRAINT trade_alert_confidences_qualified_score_check CHECK ((qualified_score >= 0)),
     CONSTRAINT trade_alert_confidences_raw_score_check CHECK ((raw_score >= 0))
 );
 
@@ -445,13 +443,6 @@ COMMENT ON COLUMN public.trade_alert_qualifications.trade_alert_id IS 'Reference
 --
 
 COMMENT ON COLUMN public.trade_alert_qualifications.raw_score IS 'Original confidence score from TradingView indicator (0-100)';
-
-
---
--- Name: COLUMN trade_alert_qualifications.qualified_score; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trade_alert_qualifications.qualified_score IS 'Confidence after signal qualification/enrichment (0-100) - used for trade decisions';
 
 
 --
@@ -1336,10 +1327,10 @@ CREATE INDEX idx_trade_alert_qualifications_created_at ON public.trade_alert_qua
 
 
 --
--- Name: idx_trade_alert_qualifications_scores; Type: INDEX; Schema: public; Owner: keryx
+-- Name: idx_trade_alert_qualifications_raw_score; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE INDEX idx_trade_alert_qualifications_scores ON public.trade_alert_qualifications USING btree (raw_score, qualified_score);
+CREATE INDEX idx_trade_alert_qualifications_raw_score ON public.trade_alert_qualifications USING btree (raw_score);
 
 
 --
@@ -1549,5 +1540,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict z9Tqp2mqdv3tWo7eDgHxT7rt2A067etBtSGIcdlwshG0pStN5oMG95KQk0fxx1T
+\unrestrict RXWbxjlEycQAyVAlYNM02YpGnDhlglJkHjUbcAbxbvuFdViPNP82KXxYHeseKIr
 
