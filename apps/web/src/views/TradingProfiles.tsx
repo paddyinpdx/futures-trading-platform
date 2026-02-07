@@ -451,17 +451,19 @@ export function TradingProfiles() {
               </Section>
 
               {/* Auto-Trade Restrictions (above Entry Settings per Part C) */}
-              <Section title='Auto-Trade Restrictions'>
+              <Section
+                title='Auto-Trade Restrictions'
+                action={
+                  <Button size='sm' variant='outline' onClick={addRestriction}>
+                    <Plus size={14} className='mr-1' />
+                    Add
+                  </Button>
+                }
+              >
                 <div className='space-y-2'>
-                  <div className='flex items-center justify-between mb-2'>
-                    <span className='text-sm text-muted-foreground'>
-                      When restrictions are not met, trades require manual approval
-                    </span>
-                    <Button size='sm' variant='outline' onClick={addRestriction}>
-                      <Plus size={14} className='mr-1' />
-                      Add
-                    </Button>
-                  </div>
+                  <span className='text-sm text-muted-foreground'>
+                    When restrictions are not met, trades require manual approval
+                  </span>
                   {restrictions.length === 0
                     ? (
                       <div className='text-sm text-muted-foreground italic'>
@@ -486,8 +488,8 @@ export function TradingProfiles() {
               {/* Qualification Gates */}
               <Section title='Qualification Gates'>
                 <p className='text-xs text-muted-foreground -mt-2'>
-                  Block trades when market conditions indicate poor setups. All gates disabled by
-                  default.
+                  Block trades when market conditions have a high probability of trade failures. All
+                  gates disabled by default.
                 </p>
                 <div className='space-y-3'>
                   <p className='text-[11px] text-muted-foreground/70 font-semibold uppercase tracking-widest mt-1'>
@@ -1440,10 +1442,7 @@ export function TradingProfiles() {
                         })}
                       className='h-4 w-4'
                     />
-                    <span className='text-sm font-medium text-cyan-600 w-24'>EMA Exit</span>
-                    <span className='text-sm text-muted-foreground'>
-                      Exit when price crosses 5m 8 EMA against position
-                    </span>
+                    <span className='text-sm font-medium text-cyan-600'>Loss of 5m 8 EMA</span>
                   </div>
                 </div>
               </Section>
@@ -1510,10 +1509,19 @@ export function TradingProfiles() {
 }
 
 // Helper Components
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section(
+  { title, action, children }: {
+    title: string
+    action?: React.ReactNode
+    children: React.ReactNode
+  },
+) {
   return (
     <div className='space-y-4'>
-      <h3 className='text-lg font-semibold'>{title}</h3>
+      <div className='flex items-center gap-3'>
+        <h3 className='text-lg font-semibold'>{title}</h3>
+        {action}
+      </div>
       {children}
     </div>
   )
