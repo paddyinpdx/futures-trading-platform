@@ -125,8 +125,8 @@ class TestQualificationSettings:
     """Tests for QualificationSettings with alert_types."""
 
     def test_default_alert_types(self):
-        """Qualification settings with min_qualified_trade_alert_score should have default alert types."""
-        settings = QualificationSettings(min_qualified_trade_alert_score=65)
+        """Qualification settings should have default alert types."""
+        settings = QualificationSettings()
 
         assert settings.alert_types.rev.enabled is True
         assert settings.alert_types.orb.enabled is False
@@ -134,13 +134,11 @@ class TestQualificationSettings:
     def test_alert_types_with_tickers(self):
         """Should support alert types with custom tickers."""
         settings = QualificationSettings(
-            min_qualified_trade_alert_score=70,
             alert_types=AlertTypesSettings(
                 rev=AlertTypeConfig(enabled=True, trade_alert_ticker="SPX"),
             ),
         )
 
-        assert settings.min_qualified_trade_alert_score == 70
         assert settings.alert_types.rev.trade_alert_ticker == "SPX"
 
 
@@ -152,7 +150,6 @@ class TestProfileSettingsIntegration:
         settings = ProfileSettings(
             position={"ticker": "MES1", "quantity": 2},
             qualification={
-                "min_qualified_trade_alert_score": 65,
                 "alert_types": {
                     "rev": {"enabled": True, "trade_alert_ticker": "SPX"},
                     "mac": {"enabled": True, "trade_alert_ticker": "MES1"},
@@ -177,7 +174,6 @@ class TestProfileSettingsIntegration:
         settings = ProfileSettings(
             position={"ticker": "MES1", "quantity": 1},
             qualification={
-                "min_qualified_trade_alert_score": 70,
                 "alert_types": {
                     "rev": True,
                     "mac": True,
@@ -511,7 +507,7 @@ class TestProfileSettingsWithHLS:
         """Profile should include hls_strategy with defaults."""
         settings = ProfileSettings(
             position={"ticker": "MES1", "quantity": 10},
-            qualification={"min_qualified_trade_alert_score": 65},
+            qualification={},
             management={
                 "max_open_trades": 3,
                 "exit_settings": {
@@ -530,7 +526,6 @@ class TestProfileSettingsWithHLS:
         settings = ProfileSettings(
             position={"ticker": "MES1", "quantity": 10},
             qualification={
-                "min_qualified_trade_alert_score": 65,
                 "alert_types": {
                     "rev": {"enabled": True, "trade_alert_ticker": "SPX"},
                     "hls": {"enabled": True, "trade_alert_ticker": "MES1"},
@@ -560,7 +555,7 @@ class TestProfileSettingsWithHLS:
 
         original = ProfileSettings(
             position={"ticker": "MES1", "quantity": 1},
-            qualification={"min_qualified_trade_alert_score": 70},
+            qualification={},
             management={
                 "max_open_trades": 3,
                 "exit_settings": {

@@ -40,12 +40,11 @@ class TestOpenTradesScaleOut:
 
         await db_pool.execute(
             """
-            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details)
-            VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualification_details)
+            VALUES ($1, $2, $3, $4)
             """,
             confidence_id,
             alert_id,
-            75,
             75,
             '{"tags": [], "action": "trade"}',
         )
@@ -134,12 +133,11 @@ class TestOpenTradesScaleOut:
 
         await db_pool.execute(
             """
-            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details)
-            VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualification_details)
+            VALUES ($1, $2, $3, $4)
             """,
             confidence_id,
             alert_id,
-            75,
             75,
             '{"tags": [], "action": "trade"}',
         )
@@ -253,12 +251,11 @@ class TestOpenTradesScaleOut:
 
         await db_pool.execute(
             """
-            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details)
-            VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualification_details)
+            VALUES ($1, $2, $3, $4)
             """,
             confidence_id,
             alert_id,
-            75,
             75,
             '{"tags": [], "action": "trade"}',
         )
@@ -347,12 +344,11 @@ class TestClosedTradesScaleOut:
 
         await db_pool.execute(
             """
-            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details)
-            VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualification_details)
+            VALUES ($1, $2, $3, $4)
             """,
             confidence_id,
             alert_id,
-            75,
             75,
             '{"tags": [], "action": "trade"}',
         )
@@ -500,12 +496,11 @@ class TestClosedTradesScaleOut:
 
         await db_pool.execute(
             """
-            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details)
-            VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualification_details)
+            VALUES ($1, $2, $3, $4)
             """,
             confidence_id,
             alert_id,
-            75,
             75,
             '{"tags": [], "action": "trade"}',
         )
@@ -601,12 +596,11 @@ class TestPendingTradesScaleOut:
 
         await db_pool.execute(
             """
-            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details)
-            VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualification_details)
+            VALUES ($1, $2, $3, $4)
             """,
             confidence_id,
             alert_id,
-            75,
             75,
             '{"tags": [], "action": "trade"}',
         )
@@ -690,12 +684,11 @@ class TestScaleOutDataTypes:
 
         await db_pool.execute(
             """
-            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details)
-            VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualification_details)
+            VALUES ($1, $2, $3, $4)
             """,
             confidence_id,
             alert_id,
-            75,
             75,
             '{"tags": [], "action": "trade"}',
         )
@@ -826,12 +819,11 @@ class TestShortPositionScaleOut:
 
         await db_pool.execute(
             """
-            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details)
-            VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualification_details)
+            VALUES ($1, $2, $3, $4)
             """,
             confidence_id,
             alert_id,
-            75,
             75,
             '{"tags": [], "action": "trade"}',
         )
@@ -915,12 +907,11 @@ class TestShortPositionScaleOut:
 
         await db_pool.execute(
             """
-            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details)
-            VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualification_details)
+            VALUES ($1, $2, $3, $4)
             """,
             confidence_id,
             alert_id,
-            75,
             75,
             '{"tags": [], "action": "trade"}',
         )
@@ -1031,12 +1022,11 @@ class TestShortPositionScaleOut:
 
         await db_pool.execute(
             """
-            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details)
-            VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualification_details)
+            VALUES ($1, $2, $3, $4)
             """,
             confidence_id,
             alert_id,
-            75,
             75,
             '{"tags": [], "action": "trade"}',
         )
@@ -1180,12 +1170,11 @@ class TestShortPositionScaleOut:
 
         await db_pool.execute(
             """
-            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details)
-            VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualification_details)
+            VALUES ($1, $2, $3, $4)
             """,
             confidence_id,
             alert_id,
-            75,
             75,
             '{"tags": [], "action": "trade"}',
         )
@@ -1267,12 +1256,11 @@ class TestShortPositionScaleOut:
 
         await db_pool.execute(
             """
-            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details)
-            VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualification_details)
+            VALUES ($1, $2, $3, $4)
             """,
             confidence_id,
             alert_id,
-            75,
             75,
             '{"tags": [], "action": "trade"}',
         )

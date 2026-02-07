@@ -333,14 +333,12 @@ class TestStoreConfidence:
 
         # Create a mock qualification result
         class MockQualificationResult:
-            qualified_score = 80
             raw_score = 75
             action = "trade"
             skip_reason = None
             tags = ["level_support"]
             nearest_support = 5990.0
             nearest_resistance = 6010.0
-            confluence_count = 2
             directional_bias = "bullish"
             qualification_trace = [{"step": "start", "result": "proceed"}]
 
@@ -352,7 +350,6 @@ class TestStoreConfidence:
 
         row = await db.fetchrow("SELECT * FROM trade_alert_qualifications WHERE id = $1", conf_id)
         assert row["raw_score"] == 75
-        assert row["qualified_score"] == 80
 
     @pytest.mark.asyncio
     async def test_stores_skip_reason_in_column(self, db):
@@ -371,14 +368,12 @@ class TestStoreConfidence:
 
         # Create a mock qualification result with skip
         class MockSkipResult:
-            qualified_score = 75
             raw_score = 75
             action = "skip"
             skip_reason = "score 40 < min 49"
             tags = ["below_min_score:40<49"]
             nearest_support = None
             nearest_resistance = None
-            confluence_count = 0
             directional_bias = None
             qualification_trace = [{"step": "min_score_check", "result": "disqualified"}]
 
@@ -420,14 +415,12 @@ class TestStoreConfidence:
 
         # Create a mock qualification result with skip
         class MockSkipResult:
-            qualified_score = 75
             raw_score = 75
             action = "skip"
             skip_reason = "score 40 < min 49"
             tags = ["below_min_score:40<49"]
             nearest_support = None
             nearest_resistance = None
-            confluence_count = 0
             directional_bias = None
             qualification_trace = [{"step": "min_score_check", "result": "disqualified"}]
 
@@ -638,8 +631,8 @@ class TestTradeApprovalRequired:
         conf_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details, created_at)
-            VALUES ($1, $2, 75, 80, '{"action": "trade"}'::jsonb, NOW())
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualification_details, created_at)
+            VALUES ($1, $2, 75, '{"action": "trade"}'::jsonb, NOW())
         """,
             conf_id,
             alert_id,
@@ -687,8 +680,8 @@ class TestTradeApprovalRequired:
         conf_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details, created_at)
-            VALUES ($1, $2, 75, 80, '{"action": "trade"}'::jsonb, NOW())
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualification_details, created_at)
+            VALUES ($1, $2, 75, '{"action": "trade"}'::jsonb, NOW())
         """,
             conf_id,
             alert_id,
@@ -736,8 +729,8 @@ class TestTradeApprovalRequired:
         conf_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details, created_at)
-            VALUES ($1, $2, 50, 40, '{"action": "skip", "reason": "Low confidence"}'::jsonb, NOW())
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualification_details, created_at)
+            VALUES ($1, $2, 50, '{"action": "skip", "reason": "Low confidence"}'::jsonb, NOW())
         """,
             conf_id,
             alert_id,
@@ -771,8 +764,8 @@ class TestTradeApprovalRequired:
         conf_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details, created_at)
-            VALUES ($1, $2, 75, 80, '{"action": "trade"}'::jsonb, NOW())
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualification_details, created_at)
+            VALUES ($1, $2, 75, '{"action": "trade"}'::jsonb, NOW())
         """,
             conf_id,
             alert_id,

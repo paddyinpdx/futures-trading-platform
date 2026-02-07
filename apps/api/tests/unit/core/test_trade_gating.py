@@ -11,6 +11,7 @@ Tests cover:
 """
 
 from datetime import datetime
+from typing import Any
 
 import pytest
 import pytz
@@ -26,16 +27,7 @@ from services.trading._qualification import (
 @pytest.fixture
 def base_config():
     """Minimal config for testing."""
-    return {
-        "min_qualified_trade_alert_score": 50,
-        "level_alignment": {
-            "max_distance": 30.0,
-            "aligned_bonus": 15,
-            "opposing_penalty": -20,
-            "max_bonus": 25,
-            "max_penalty": -25,
-        },
-    }
+    return {}
 
 
 @pytest.fixture
@@ -45,10 +37,10 @@ def qualifier(base_config):
     return TradeAlertQualifier(base_config, tz)
 
 
-def _make_gating_context(**overrides) -> TradeGatingContext:
+def _make_gating_context(**overrides: Any) -> TradeGatingContext:
     """Helper to create a TradeGatingContext with sensible defaults."""
     pt_tz = pytz.timezone("America/Los_Angeles")
-    defaults = {
+    defaults: dict[str, Any] = {
         "current_time": pt_tz.localize(datetime(2026, 1, 6, 8, 0)),  # Tuesday 8 AM PT
         "open_trade_count": 0,
         "max_open_trades": 3,

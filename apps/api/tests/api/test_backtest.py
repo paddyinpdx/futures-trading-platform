@@ -95,7 +95,7 @@ class TestBacktestRunAPI:
             "backtest",
             json={
                 "date": yesterday,
-                "trade_alert_qualification": {"min_qualified_trade_alert_score": 80},
+                "trade_alert_qualification": {},
             },
         )
 
@@ -323,7 +323,7 @@ class TestBacktestProfileTickerResolution:
                         "ticker": "MES1",
                         "quantity": 1,
                     },
-                    "qualification": {"min_qualified_trade_alert_score": 65},
+                    "qualification": {},
                     "management": {
                         "max_open_trades": 3,
                         "exit_settings": {"stop_loss_points": 10.0},
@@ -399,7 +399,7 @@ class TestBacktestFuturesInstrumentType:
                             "ticker": "MES1",
                             "quantity": 1,
                         },
-                        "qualification": {"min_qualified_trade_alert_score": 50},
+                        "qualification": {},
                         "management": {
                             "max_open_trades": 3,
                             "exit_settings": {"stop_loss_points": 10.0},
@@ -500,7 +500,7 @@ class TestBacktestFuturesInstrumentType:
                             "ticker": "MES1",
                             "quantity": 1,
                         },
-                        "qualification": {"min_qualified_trade_alert_score": 50},
+                        "qualification": {},
                         "management": {
                             "max_open_trades": 3,
                             "exit_settings": {"stop_loss_points": 10.0},
@@ -572,7 +572,7 @@ class TestBacktestFuturesInstrumentType:
                             "ticker": "MES1",
                             "quantity": 1,
                         },
-                        "qualification": {"min_qualified_trade_alert_score": 50},
+                        "qualification": {},
                         "management": {
                             "max_open_trades": 3,
                             "exit_settings": {"stop_loss_points": 10.0},
@@ -670,7 +670,6 @@ class TestBacktestFuturesInstrumentType:
                             "quantity": 1,
                         },
                         "qualification": {
-                            "min_qualified_trade_alert_score": 50,
                             "alert_types": {
                                 "rev": {
                                     "enabled": True,
@@ -796,7 +795,7 @@ class TestBacktestBearishDirection:
                     "name": profile_name,
                     "settings": {
                         "position": {"ticker": "MES1", "quantity": 1},
-                        "qualification": {"min_qualified_trade_alert_score": 50},
+                        "qualification": {},
                         "management": {
                             "max_open_trades": 3,
                             "exit_settings": {"stop_loss_points": 10.0},
@@ -874,7 +873,7 @@ class TestBacktestBearishDirection:
                     "name": profile_name,
                     "settings": {
                         "position": {"ticker": "MES1", "quantity": 1},
-                        "qualification": {"min_qualified_trade_alert_score": 50},
+                        "qualification": {},
                         "management": {
                             "max_open_trades": 3,
                             "exit_settings": {"stop_loss_points": 10.0},
@@ -966,7 +965,7 @@ class TestBacktestBearishDirection:
                     "name": profile_name,
                     "settings": {
                         "position": {"ticker": "MES1", "quantity": 1},
-                        "qualification": {"min_qualified_trade_alert_score": 50},
+                        "qualification": {},
                         "management": {
                             "max_open_trades": 5,  # Allow multiple trades
                             "exit_settings": {"stop_loss_points": 10.0},
@@ -1226,7 +1225,7 @@ class TestBacktestRunIsolation:
                             "ticker": "MES1",
                             "quantity": 1,
                         },
-                        "qualification": {"min_qualified_trade_alert_score": 50},
+                        "qualification": {},
                         "management": {
                             "max_open_trades": 3,
                             "exit_settings": {"stop_loss_points": 10.0},
@@ -1325,7 +1324,7 @@ class TestBacktestRunIsolation:
                             "ticker": "MES1",
                             "quantity": 1,
                         },
-                        "qualification": {"min_qualified_trade_alert_score": 50},
+                        "qualification": {},
                         "management": {
                             "max_open_trades": 3,
                             "exit_settings": {"stop_loss_points": 10.0},

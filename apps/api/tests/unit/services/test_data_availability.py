@@ -31,9 +31,7 @@ def _make_base_profile_dict() -> dict[str, Any]:
             "ticker": "MES1",
             "quantity": 1,
         },
-        "qualification": {
-            "min_qualified_trade_alert_score": 65,
-        },
+        "qualification": {},
         "management": {
             "max_open_trades": 3,
             "exit_settings": {

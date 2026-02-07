@@ -58,9 +58,12 @@ class TestTimeContextCrossTickerLookup:
         tc.market_conditions = [
             {
                 "timestamp": datetime(2026, 2, 4, 7, 0, tzinfo=PT),
-                "opinion": "bullish",
-                "momentum": "strong",
+                "ticker": "MES1",
+                "volatility_percentile": 50,
+                "opinion_score": 0.8,
+                "momentum_state": "BullAccel",
                 "overextension": None,
+                "price_structure": "TrendingUp",
             },
         ]
         return tc
@@ -96,7 +99,7 @@ class TestTimeContextCrossTickerLookup:
         tc = self._make_time_context()
         conditions = tc.get_market_conditions("MES1")
         assert conditions is not None
-        assert conditions["opinion"] == "bullish"
+        assert conditions["opinion_score"] == 0.8
 
     def test_get_market_conditions_with_wrong_ticker_returns_none(self):
         """get_market_conditions('SPX') should return None when TimeContext has MES1."""
@@ -168,25 +171,6 @@ class TestAlertSubscriberUsesPositionTicker:
             {
                 "position": {"ticker": "MES1", "quantity": 5},
                 "qualification": {
-                    "min_qualified_trade_alert_score": 65,
-                    "level_alignment": {
-                        "max_distance": 30.0,
-                        "aligned_bonus": 15,
-                        "opposing_penalty": -20,
-                        "max_bonus": 25,
-                        "max_penalty": -50,
-                    },
-                    "zone_health": {
-                        "aligned_bonus": 40,
-                        "opposing_penalty": -50,
-                        "max_distance": 50.0,
-                    },
-                    "conditions": {
-                        "freight_train_penalty": -25,
-                        "opinion_boost": {"prime": 20, "developing": 10, "weak": -15},
-                        "overextension_boost": {"extreme": 15, "high": 10},
-                        "deceleration_boost": 10,
-                    },
                     "alert_types": {
                         "rev": {"enabled": True, "trade_alert_ticker": "SPX"},
                     },
@@ -306,18 +290,5 @@ class TestAlertSubscriberUsesPositionTicker:
 
             result = await subscriber.handle(spx_alert_event)
 
-        # The qualification should succeed (not error/disqualified due to missing levels)
-        assert result["action"] in ("qualified", "disqualified"), f"Unexpected action: {result}"
-
-        # If qualified, the score should differ from raw (level adjustments applied)
-        # With vwap at 6005 and prior_rth_low at 5990, both near bullish alert at 6000,
-        # the qualifier should apply alignment bonuses
-        if result["action"] == "qualified":
-            qualified_score = result["qualified_score"]
-            # Score should have been adjusted (not identical to raw 75)
-            # The exact adjustment depends on the qualifier's scoring, but it should
-            # be different from raw_score since levels are within max_distance
-            assert qualified_score != 75 or len(result.get("qualification_tags", [])) > 0, (
-                "Expected level alignment to produce adjustments or tags, "
-                f"but got raw score unchanged with no tags. Result: {result}"
-            )
+        # With no gates enabled (default), all alerts qualify
+        assert result["action"] == "qualified", f"Unexpected action: {result}"

@@ -337,7 +337,7 @@ class TestResolveExitSettings:
             "name": "test-profile",
             "settings": {
                 "position": {"ticker": "MES1", "quantity": 1},
-                "qualification": {"min_qualified_trade_alert_score": 70},
+                "qualification": {},
                 "management": {
                     "max_open_trades": 3,
                     "exit_settings": {
@@ -371,7 +371,7 @@ class TestResolveExitSettings:
             "name": "default",
             "settings": {
                 "position": {"ticker": "MES1", "quantity": 1},
-                "qualification": {"min_qualified_trade_alert_score": 70},
+                "qualification": {},
                 "management": {
                     "max_open_trades": 3,
                     "exit_settings": {
@@ -437,7 +437,7 @@ class TestResolveExitSettings:
             "name": "test-profile",
             "settings": {
                 "position": {"ticker": "MES1", "quantity": 1},
-                "qualification": {"min_qualified_trade_alert_score": 70},
+                "qualification": {},
                 "management": {
                     "max_open_trades": 3,
                     "exit_settings": {
@@ -469,7 +469,7 @@ class TestResolveExitSettings:
             "name": "full-profile",
             "settings": {
                 "position": {"ticker": "MES1", "quantity": 1},
-                "qualification": {"min_qualified_trade_alert_score": 70},
+                "qualification": {},
                 "management": {
                     "max_open_trades": 3,
                     "exit_settings": {

@@ -4,7 +4,7 @@ Unit tests for dynamic support/resistance classification in qualification.
 Tests the changes from Jan 2026 to fix the ticker mismatch issue:
 - _find_nearest_level() now uses dynamic classification (not hardcoded lists)
 - _find_nearest_zone_support/resistance for FVG zones
-- _assess_data_completeness for trace step
+- _trace_data_completeness for trace step
 - Position ticker validation
 """
 
@@ -13,21 +13,14 @@ from typing import Any
 import pytest
 import pytz
 
-from services.trading._qualification import TradeAlertQualifier
+from services.trading._qualification import LevelsDict, TradeAlertQualifier
+from utils.trace_builder import QualificationTrace
 
 
 @pytest.fixture
 def qualifier():
     """Create a TradeAlertQualifier instance for testing."""
-    config: dict[str, Any] = {
-        "level_alignment": {
-            "max_distance": 10.0,
-            "aligned_bonus": 15,
-            "opposing_penalty": -20,
-            "max_bonus": 25,
-            "max_penalty": -25,
-        },
-    }
+    config: dict[str, Any] = {}
     tz = pytz.timezone("America/Los_Angeles")
     return TradeAlertQualifier(config, tz)
 
@@ -37,7 +30,7 @@ class TestDynamicSupportResistanceClassification:
 
     def test_find_nearest_support_level_below_price(self, qualifier: TradeAlertQualifier):
         """Support levels are those BELOW current price."""
-        levels = {
+        levels: LevelsDict = {
             "settlement": {"price": 6100.0, "ticker": "MES1"},  # Below price - support
             "prior_rth_high": {"price": 6150.0, "ticker": "MES1"},  # Above price - resistance
             "val": {"price": 6090.0, "ticker": "MES1"},  # Below price - support
@@ -54,7 +47,7 @@ class TestDynamicSupportResistanceClassification:
 
     def test_find_nearest_resistance_level_above_price(self, qualifier: TradeAlertQualifier):
         """Resistance levels are those ABOVE current price."""
-        levels = {
+        levels: LevelsDict = {
             "settlement": {"price": 6100.0, "ticker": "MES1"},  # Below price - support
             "prior_rth_high": {"price": 6150.0, "ticker": "MES1"},  # Above price - resistance
             "vah": {"price": 6160.0, "ticker": "MES1"},  # Above price - resistance
@@ -71,7 +64,7 @@ class TestDynamicSupportResistanceClassification:
 
     def test_no_support_when_all_levels_above_price(self, qualifier: TradeAlertQualifier):
         """Returns None when no levels are below price (no support)."""
-        levels = {
+        levels: LevelsDict = {
             "prior_rth_high": {"price": 6150.0, "ticker": "MES1"},
             "vah": {"price": 6160.0, "ticker": "MES1"},
         }
@@ -83,7 +76,7 @@ class TestDynamicSupportResistanceClassification:
 
     def test_no_resistance_when_all_levels_below_price(self, qualifier: TradeAlertQualifier):
         """Returns None when no levels are above price (no resistance)."""
-        levels = {
+        levels: LevelsDict = {
             "settlement": {"price": 6050.0, "ticker": "MES1"},
             "val": {"price": 6040.0, "ticker": "MES1"},
         }
@@ -95,7 +88,7 @@ class TestDynamicSupportResistanceClassification:
 
     def test_direction_parameter_is_ignored(self, qualifier: TradeAlertQualifier):
         """Direction parameter doesn't affect classification (kept for API compat)."""
-        levels = {
+        levels: LevelsDict = {
             "settlement": {"price": 6100.0, "ticker": "MES1"},
         }
         current_price = 6120.0
@@ -108,7 +101,7 @@ class TestDynamicSupportResistanceClassification:
 
     def test_handles_legacy_level_format(self, qualifier: TradeAlertQualifier):
         """Handles levels dict with price directly (not nested dict)."""
-        levels = {
+        levels: LevelsDict = {
             "settlement": 6100.0,  # Legacy format: price directly
             "prior_rth_high": 6150.0,
         }
@@ -126,59 +119,65 @@ class TestDynamicSupportResistanceClassification:
 class TestDataCompletenessAssessment:
     """Test the data completeness check for qualification trace."""
 
+    def _run_trace(
+        self,
+        qualifier: TradeAlertQualifier,
+        levels: LevelsDict,
+        conditions: Any,
+        zones: Any,
+    ) -> str:
+        """Run _trace_data_completeness and return the effect string from the trace step."""
+        trace = QualificationTrace(direction="bullish", raw_score=75)
+        qualifier._trace_data_completeness(levels, conditions, zones, "MES1", trace)
+        assert len(trace.steps) == 1
+        return trace.steps[0]["effect"]
+
     def test_all_data_present(self, qualifier: TradeAlertQualifier):
-        """Returns empty missing list when all data present."""
-        levels = {"prior_rth_high": {"price": 6100.0}, "val": {"price": 6050.0}}
-        conditions = {"volatility_percentile": 50, "momentum_state": "BullAccel"}
-        zones: list[dict[str, Any]] = []
+        """Trace shows all data available when all data present."""
+        levels: LevelsDict = {"prior_rth_high": {"price": 6100.0}, "val": {"price": 6050.0}}
+        conditions: dict[str, Any] = {"volatility_percentile": 50, "momentum_state": "BullAccel"}
 
-        result = qualifier._assess_data_completeness(levels, conditions, zones)
+        effect = self._run_trace(qualifier, levels, conditions, [])
 
-        assert result["missing"] == []
+        assert "✓" in effect
+        assert "Missing" not in effect
 
     def test_missing_levels(self, qualifier: TradeAlertQualifier):
         """Reports missing levels when none provided."""
-        levels: dict[str, Any] = {}
-        conditions = {"volatility_percentile": 50}
-        zones: list[dict[str, Any]] = []
+        effect = self._run_trace(qualifier, {}, {"volatility_percentile": 50}, [])
 
-        result = qualifier._assess_data_completeness(levels, conditions, zones)
-
-        assert "levels" in result["missing"]
+        assert "Missing" in effect
+        assert "levels" in effect
 
     def test_missing_static_levels(self, qualifier: TradeAlertQualifier):
         """Reports missing static levels when only EMAs present."""
-        levels = {
-            "5m8EMA": {"price": 6100.0},  # Only dynamic level, no static
+        levels: LevelsDict = {
+            "5m8EMA": {"price": 6100.0},
             "D21EMA": {"price": 6050.0},
         }
-        conditions = {"volatility_percentile": 50}
-        zones: list[dict[str, Any]] = []
 
-        result = qualifier._assess_data_completeness(levels, conditions, zones)
+        effect = self._run_trace(qualifier, levels, {"volatility_percentile": 50}, [])
 
-        assert "static_levels" in result["missing"]
+        assert "Missing" in effect
+        assert "static_levels" in effect
 
     def test_missing_conditions(self, qualifier: TradeAlertQualifier):
         """Reports missing conditions when None provided."""
-        levels = {"settlement": {"price": 6100.0}}
-        conditions = None
-        zones: list[dict[str, Any]] = []
+        levels: LevelsDict = {"settlement": {"price": 6100.0}}
 
-        result = qualifier._assess_data_completeness(levels, conditions, zones)
+        effect = self._run_trace(qualifier, levels, None, [])
 
-        assert "conditions" in result["missing"]
+        assert "Missing" in effect
+        assert "conditions" in effect
 
     def test_zones_optional(self, qualifier: TradeAlertQualifier):
         """Zones are optional - not reported as missing when empty."""
-        levels = {"prior_rth_high": {"price": 6100.0}}
-        conditions = {"volatility_percentile": 50}
-        zones: list[dict[str, Any]] = []
+        levels: LevelsDict = {"prior_rth_high": {"price": 6100.0}}
+        conditions: dict[str, Any] = {"volatility_percentile": 50}
 
-        result = qualifier._assess_data_completeness(levels, conditions, zones)
+        effect = self._run_trace(qualifier, levels, conditions, [])
 
-        # Zones should not be in missing list
-        assert "zones" not in result["missing"]
+        assert "zones" not in effect.lower() or "Missing" not in effect
 
 
 class TestPositionTickerValidation:

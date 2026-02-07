@@ -1143,7 +1143,7 @@ class TestOpenTradeFromQualifiedAlert:
 
         # Create qualification result mock
         qualification_result = MagicMock()
-        qualification_result.qualified_score = 85
+        qualification_result.raw_score = 85
         qualification_result.tags = ["near_support", "high_confidence"]
 
         alert_id = uuid4()

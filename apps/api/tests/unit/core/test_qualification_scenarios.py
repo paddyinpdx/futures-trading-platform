@@ -1,809 +1,571 @@
 """
 Trade Alert Qualification Scenario Tests
 
-These tests verify that the trade alert qualification mechanism produces
-sensible results that an end user would expect in various market scenarios.
+These tests verify the trade alert qualification mechanism produces
+sensible results in various market scenarios.
 
-The qualification system evaluates trade signals based on:
-1. Level Alignment: Distance-weighted scoring of all nearby levels
-2. Market Conditions: Momentum, opinion, overextension
-3. Zone Health: FVG zone scoring
-4. Min score threshold: Gate for trade execution
+The qualification system evaluates trade alerts through toggleable gates:
+1. Ranging Market: Blocks trades during sideways price action
+2. Opposing Zone Wall: Blocks trades into healthy opposing FVG zones
+3. Freight Train: Blocks trades against strong momentum
+4. Level Congestion: Blocks trades with many opposing levels nearby
 
-Each test represents a realistic trading scenario with expected behavior.
+All gates disabled by default. Missing data = gate passes (permissive).
 """
 
 import pytest
 from datetime import datetime
+from typing import Any, cast
+
 import pytz
 
 # Skip if pydantic not installed (required by core modules via schemas)
 pydantic = pytest.importorskip("pydantic", reason="pydantic required for qualification tests")
 
+from domain.types import MarketConditionsDict, ParsedTradeAlertDict, QualificationConfigDict
 from services.trading._qualification import TradeAlertQualifier
 
+PT = pytz.timezone("America/Los_Angeles")
+ALERT_TIME = PT.localize(datetime(2026, 1, 6, 8, 0))
 
-@pytest.fixture
-def qualifier():
-    """Create a qualifier with default config.
 
-    Note: TradeAlertQualifier receives the 'trade_alert_qualification' section
-    directly (extracted by AlertProcessingService), not the full config.
-    """
-    config = {
-        "min_qualified_trade_alert_score": 65,
-        "level_alignment": {
-            "max_distance": 30.0,
-            "aligned_bonus": 15,
-            "opposing_penalty": -20,
-            "max_bonus": 25,
-            "max_penalty": -50,
-            "weights": {
-                "1m200SMA": 0.5,
-                "5m8EMA": 0.7,
-                "vwap": 1.2,
-                "poc": 1.3,
-                "prior_rth_high": 1.4,
-                "prior_rth_low": 1.4,
+def _make_qualifier(gates_config: dict[str, Any] | None = None) -> TradeAlertQualifier:
+    """Create a qualifier with the given gates config."""
+    config: dict[str, Any] = {}
+    if gates_config is not None:
+        config["gates"] = gates_config
+    return TradeAlertQualifier(cast(QualificationConfigDict, config), PT)
+
+
+def _qualify(
+    qualifier: TradeAlertQualifier,
+    direction: str = "bullish",
+    raw_score: int = 75,
+    price: float = 6000.0,
+    levels: dict[str, Any] | None = None,
+    market_conditions: dict[str, Any] | None = None,
+    fvg_zones: list[Any] | None = None,
+    price_series: list[Any] | None = None,
+) -> Any:
+    """Run qualification with sensible defaults."""
+    alert: dict[str, Any] = {"direction": direction, "raw_score": raw_score, "price": price}
+    return qualifier.process(
+        cast(ParsedTradeAlertDict, alert),
+        levels or {},
+        price,
+        fvg_zones=fvg_zones,
+        market_conditions=cast(MarketConditionsDict, market_conditions)
+        if market_conditions
+        else None,
+        alert_time=ALERT_TIME,
+        price_series=price_series,
+    )
+
+
+class TestNoGatesBaseline:
+    """With no gates enabled, every alert qualifies regardless of market context."""
+
+    def test_bullish_alert_qualifies(self):
+        q = _make_qualifier()
+        result = _qualify(q, direction="bullish", raw_score=75)
+        assert result.action == "trade"
+        assert result.raw_score == 75
+        assert result.skip_reason is None
+
+    def test_bearish_alert_qualifies(self):
+        q = _make_qualifier()
+        result = _qualify(q, direction="bearish", raw_score=60)
+        assert result.action == "trade"
+        assert result.raw_score == 60
+        assert result.skip_reason is None
+
+    def test_low_raw_score_still_qualifies(self):
+        q = _make_qualifier()
+        result = _qualify(q, direction="bullish", raw_score=10)
+        assert result.action == "trade"
+
+    def test_freight_train_conditions_ignored_when_gate_disabled(self):
+        """BearAccel momentum present but freight_train gate is off."""
+        q = _make_qualifier()
+        result = _qualify(
+            q,
+            direction="bullish",
+            market_conditions={"momentum_state": "BearAccel"},
+        )
+        assert result.action == "trade"
+        assert result.skip_reason is None
+
+    def test_ranging_market_ignored_when_gate_disabled(self):
+        """Ranging price_structure present but ranging_market gate is off."""
+        q = _make_qualifier()
+        result = _qualify(
+            q,
+            direction="bullish",
+            market_conditions={"price_structure": "Ranging"},
+        )
+        assert result.action == "trade"
+        assert result.skip_reason is None
+
+    def test_level_congestion_ignored_when_gate_disabled(self):
+        """Many opposing levels present but level_congestion gate is off."""
+        q = _make_qualifier()
+        levels = {
+            "r1": {"price": 6005.0, "display_name": "R1"},
+            "r2": {"price": 6010.0, "display_name": "R2"},
+            "r3": {"price": 6015.0, "display_name": "R3"},
+        }
+        result = _qualify(q, direction="bullish", levels=levels)
+        assert result.action == "trade"
+
+
+class TestRangingMarketScenarios:
+    """With ranging_market gate enabled, block trades during sideways price action."""
+
+    def test_ranging_blocks_bullish(self):
+        q = _make_qualifier({"ranging_market": {"enabled": True}})
+        result = _qualify(
+            q,
+            direction="bullish",
+            market_conditions={"price_structure": "Ranging"},
+        )
+        assert result.action == "skip"
+        assert result.skip_reason == "ranging_market"
+        assert "gate:ranging_market:blocked" in result.tags
+
+    def test_ranging_blocks_bearish(self):
+        q = _make_qualifier({"ranging_market": {"enabled": True}})
+        result = _qualify(
+            q,
+            direction="bearish",
+            market_conditions={"price_structure": "Ranging"},
+        )
+        assert result.action == "skip"
+        assert result.skip_reason == "ranging_market"
+
+    def test_trending_up_passes(self):
+        q = _make_qualifier({"ranging_market": {"enabled": True}})
+        result = _qualify(
+            q,
+            direction="bullish",
+            market_conditions={"price_structure": "TrendingUp"},
+        )
+        assert result.action == "trade"
+        assert result.skip_reason is None
+
+    def test_trending_down_passes(self):
+        q = _make_qualifier({"ranging_market": {"enabled": True}})
+        result = _qualify(
+            q,
+            direction="bearish",
+            market_conditions={"price_structure": "TrendingDn"},
+        )
+        assert result.action == "trade"
+        assert result.skip_reason is None
+
+    def test_no_price_structure_data_passes(self):
+        """Missing price_structure = gate passes (permissive)."""
+        q = _make_qualifier({"ranging_market": {"enabled": True}})
+        result = _qualify(q, direction="bullish", market_conditions={})
+        assert result.action == "trade"
+
+    def test_no_conditions_data_passes(self):
+        """No market_conditions at all = gate passes (permissive)."""
+        q = _make_qualifier({"ranging_market": {"enabled": True}})
+        result = _qualify(q, direction="bullish")
+        assert result.action == "trade"
+
+    def test_require_acceleration_ranging_plus_bear_accel_blocks(self):
+        """Ranging + BearAccel blocks when require_acceleration is True."""
+        q = _make_qualifier(
+            {
+                "ranging_market": {"enabled": True, "require_acceleration": True},
+            }
+        )
+        result = _qualify(
+            q,
+            direction="bearish",
+            market_conditions={
+                "price_structure": "Ranging",
+                "momentum_state": "BearAccel",
             },
-        },
-        "conditions": {
-            "opinion_boost": {
-                "prime": 20,
-                "developing": 10,
-                "weak": -15,
+        )
+        assert result.action == "skip"
+        assert result.skip_reason == "ranging_market:BearAccel"
+
+    def test_require_acceleration_ranging_plus_bull_accel_blocks(self):
+        """Ranging + BullAccel blocks when require_acceleration is True."""
+        q = _make_qualifier(
+            {
+                "ranging_market": {"enabled": True, "require_acceleration": True},
+            }
+        )
+        result = _qualify(
+            q,
+            direction="bullish",
+            market_conditions={
+                "price_structure": "Ranging",
+                "momentum_state": "BullAccel",
             },
-        },
-    }
-    tz = pytz.timezone("America/Los_Angeles")
-    return TradeAlertQualifier(config, tz)
+        )
+        assert result.action == "skip"
+        assert result.skip_reason == "ranging_market:BullAccel"
+
+    def test_require_acceleration_ranging_plus_decel_passes(self):
+        """Ranging + BearDecel passes when require_acceleration is True (no accel)."""
+        q = _make_qualifier(
+            {
+                "ranging_market": {"enabled": True, "require_acceleration": True},
+            }
+        )
+        result = _qualify(
+            q,
+            direction="bearish",
+            market_conditions={
+                "price_structure": "Ranging",
+                "momentum_state": "BearDecel",
+            },
+        )
+        assert result.action == "trade"
+        assert result.skip_reason is None
 
 
-@pytest.fixture
-def trading_time():
-    """Return a datetime during lunch doldrums (10 AM PT = 0.85x multiplier)."""
-    tz = pytz.timezone("America/Los_Angeles")
-    return tz.localize(datetime(2026, 1, 9, 10, 0, 0))
+class TestFreightTrainScenarios:
+    """With freight_train gate enabled, block trades against strong momentum."""
+
+    def test_bullish_into_bear_accel_blocks(self):
+        q = _make_qualifier({"freight_train": {"enabled": True}})
+        result = _qualify(
+            q,
+            direction="bullish",
+            market_conditions={"momentum_state": "BearAccel"},
+        )
+        assert result.action == "skip"
+        assert "freight_train" in (result.skip_reason or "")
+        assert "BearAccel" in (result.skip_reason or "")
+
+    def test_bearish_into_bull_accel_blocks(self):
+        q = _make_qualifier({"freight_train": {"enabled": True}})
+        result = _qualify(
+            q,
+            direction="bearish",
+            market_conditions={"momentum_state": "BullAccel"},
+        )
+        assert result.action == "skip"
+        assert "freight_train" in (result.skip_reason or "")
+        assert "BullAccel" in (result.skip_reason or "")
+
+    def test_bullish_into_bull_accel_passes(self):
+        """Aligned momentum: bullish trade + BullAccel = good."""
+        q = _make_qualifier({"freight_train": {"enabled": True}})
+        result = _qualify(
+            q,
+            direction="bullish",
+            market_conditions={"momentum_state": "BullAccel"},
+        )
+        assert result.action == "trade"
+        assert result.skip_reason is None
+
+    def test_bearish_into_bear_accel_passes(self):
+        """Aligned momentum: bearish trade + BearAccel = good."""
+        q = _make_qualifier({"freight_train": {"enabled": True}})
+        result = _qualify(
+            q,
+            direction="bearish",
+            market_conditions={"momentum_state": "BearAccel"},
+        )
+        assert result.action == "trade"
+        assert result.skip_reason is None
+
+    def test_bull_decel_passes(self):
+        """Deceleration is not a freight train."""
+        q = _make_qualifier({"freight_train": {"enabled": True}})
+        result = _qualify(
+            q,
+            direction="bearish",
+            market_conditions={"momentum_state": "BullDecel"},
+        )
+        assert result.action == "trade"
+
+    def test_bear_decel_passes(self):
+        """Deceleration is not a freight train."""
+        q = _make_qualifier({"freight_train": {"enabled": True}})
+        result = _qualify(
+            q,
+            direction="bullish",
+            market_conditions={"momentum_state": "BearDecel"},
+        )
+        assert result.action == "trade"
+
+    def test_no_conditions_data_passes(self):
+        """No market_conditions = gate passes (permissive)."""
+        q = _make_qualifier({"freight_train": {"enabled": True}})
+        result = _qualify(q, direction="bullish")
+        assert result.action == "trade"
+
+    def test_no_momentum_state_passes(self):
+        """market_conditions present but no momentum_state = gate passes."""
+        q = _make_qualifier({"freight_train": {"enabled": True}})
+        result = _qualify(
+            q,
+            direction="bullish",
+            market_conditions={"price_structure": "TrendingUp"},
+        )
+        assert result.action == "trade"
 
 
-@pytest.fixture
-def prime_time():
-    """Return a datetime during prime trading (8 AM PT = no time adjustment)."""
-    tz = pytz.timezone("America/Los_Angeles")
-    return tz.localize(datetime(2026, 1, 9, 8, 0, 0))
+class TestLevelCongestionScenarios:
+    """With level_congestion gate enabled, block trades with many opposing levels nearby."""
 
-
-@pytest.fixture
-def opening_time():
-    """Return a datetime during opening hour (6:45 AM PT = 1.2x bonus)."""
-    tz = pytz.timezone("America/Los_Angeles")
-    return tz.localize(datetime(2026, 1, 9, 6, 45, 0))
-
-
-class TestLevelAlignmentBullish:
-    """
-    Test Level Alignment for BULLISH signals.
-
-    For bullish signals:
-    - Support BELOW price = GOOD (price has floor to bounce from)
-    - Resistance ABOVE price = BAD (price might stall)
-    """
-
-    def test_bullish_with_support_below_gets_bonus(self, qualifier, trading_time):
-        """
-        Scenario: Bullish reversal signal with POC support 3 points below.
-        Expected: Positive level context adjustment (POC weight=4).
-        """
-        alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
-        levels = {"poc": {"price": 5997.0, "ticker": "SPX"}}  # 3 pts below
-
-        result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
-
-        # POC below price for bullish = aligned = bonus × weight × decay
-        assert result.qualified_score >= 75, "Bullish with support below should get bonus"
-        assert "level_alignment" in str(result.tags) or result.confluence_count >= 1
-
-    def test_bullish_with_resistance_above_gets_penalty(self, qualifier, trading_time):
-        """
-        Scenario: Bullish signal but prior day high is 2 points above.
-        Expected: Negative adjustment (price might fail at resistance).
-        """
-        alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
-        levels = {"prior_rth_high": {"price": 6002.0, "ticker": "SPX"}}  # 2 pts above
-
-        result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
-
-        # Resistance above for bullish = opposing = penalty × weight × decay
-        assert result.qualified_score <= 75, "Bullish into resistance should get penalty"
-
-    def test_bullish_with_multiple_support_levels(self, qualifier, trading_time):
-        """
-        Scenario: Bullish signal with VWAP and POC both below price.
-        Expected: Cumulative bonus from both levels.
-        """
-        alert = {"direction": "bullish", "raw_score": 70, "price": 6000.0}
+    def test_three_resistance_levels_blocks_bullish(self):
+        """Default min_opposing_levels=3: 3 resistance levels blocks bullish."""
+        q = _make_qualifier({"level_congestion": {"enabled": True}})
         levels = {
-            "vwap": {"price": 5998.0, "ticker": "SPX"},  # 2 pts below
-            "poc": {"price": 5996.0, "ticker": "SPX"},  # 4 pts below
+            "r1": {"price": 6005.0, "display_name": "R1"},
+            "r2": {"price": 6010.0, "display_name": "R2"},
+            "r3": {"price": 6015.0, "display_name": "R3"},
         }
+        result = _qualify(q, direction="bullish", price=6000.0, levels=levels)
+        assert result.action == "skip"
+        assert "level_congestion" in (result.skip_reason or "")
 
-        result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
-
-        # Both VWAP and POC below = compounding decay-weighted bonuses
-        assert result.qualified_score > 70, "Multiple support levels should compound bonus"
-        assert result.confluence_count == 2
-
-    def test_bullish_with_conflicting_levels(self, qualifier, trading_time):
-        """
-        Scenario: Bullish signal with support below BUT resistance above.
-        Expected: Net effect depends on weights (could be positive, negative, or neutral).
-        """
-        alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
+    def test_two_resistance_levels_passes_bullish(self):
+        """2 opposing levels is below default threshold of 3."""
+        q = _make_qualifier({"level_congestion": {"enabled": True}})
         levels = {
-            "poc": {"price": 5998.0, "ticker": "SPX"},  # 2 pts below (supportive)
-            "prior_rth_high": {"price": 6002.0, "ticker": "SPX"},  # 2 pts above (opposing)
+            "r1": {"price": 6005.0, "display_name": "R1"},
+            "r2": {"price": 6010.0, "display_name": "R2"},
         }
-
-        result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
-
-        # POC below = aligned, prior_rth_high above = opposing
-        # Net depends on weights and decay
-        assert result.confluence_count == 2
-
-
-class TestLevelAlignmentBearish:
-    """
-    Test Level Alignment for BEARISH signals.
-
-    For bearish signals:
-    - Resistance ABOVE price = GOOD (price has ceiling to reject from)
-    - Support BELOW price = BAD (price might bounce)
-    """
-
-    def test_bearish_with_resistance_above_gets_bonus(self, qualifier, trading_time):
-        """
-        Scenario: Bearish reversal signal with prior day high 3 points above.
-        Expected: Positive adjustment (price rejecting from resistance).
-        """
-        alert = {"direction": "bearish", "raw_score": 75, "price": 6000.0}
-        levels = {"prior_rth_high": {"price": 6003.0, "ticker": "SPX"}}  # 3 pts above
-
-        result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
-
-        # prior_rth_high above for bearish = aligned = bonus × weight × decay
-        assert result.qualified_score >= 75, "Bearish with resistance above should get bonus"
-
-    def test_bearish_with_support_below_gets_penalty(self, qualifier, trading_time):
-        """
-        Scenario: Bearish signal but POC support is 2 points below.
-        Expected: Negative adjustment (price might bounce off support).
-        """
-        alert = {"direction": "bearish", "raw_score": 75, "price": 6000.0}
-        levels = {"poc": {"price": 5998.0, "ticker": "SPX"}}  # 2 pts below
-
-        result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
-
-        # Support below for bearish = opposing = penalty × weight × decay
-        assert result.qualified_score <= 75, "Bearish into support should get penalty"
-
-    def test_bearish_near_200sma_below_price(self, qualifier, trading_time):
-        """
-        Scenario: Bearish signal with 1m 200 SMA just below current price.
-        This is the exact bug scenario that was fixed - SMA below should be
-        treated as support (bad for bears), not resistance.
-        """
-        alert = {"direction": "bearish", "raw_score": 75, "price": 6921.50}
-        levels = {"1m200SMA": {"price": 6921.34, "ticker": "SPX"}}  # 0.16 pts below
-
-        result = qualifier.process(alert, levels, 6921.50, alert_time=trading_time)
-
-        # 1m200SMA BELOW price for bearish = support = opposing
-        # penalty × weight × decay should be negative
-        assert result.qualified_score <= 75, "Bearish with support below should NOT get bonus"
-
-
-class TestMarketConditions:
-    """
-    Test Market Conditions adjustments.
-
-    Market conditions affect qualification through:
-    - Volatility: Must be above minimum percentile
-    - Opinion: Reflects market sentiment (prime/developing/weak)
-    - Momentum: Accelerating or decelerating
-    """
-
-    def test_weak_conditions_penalty(self, qualifier, prime_time):
-        """
-        Scenario: Signal during weak market conditions (opinion < 4.0).
-        Expected: -15 penalty per config.
-        """
-        alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
-        market_conditions = {
-            "opinion_score": 3.0,  # Weak (< 4.0 threshold)
-            "momentum_state": "BullAccel",
-            "volatility_percentile": 50,
-        }
-
-        result = qualifier.process(
-            alert,
-            {},
-            6000.0,
-            market_conditions=market_conditions,
-            alert_time=prime_time,  # Use prime_time to avoid time adjustments
-        )
-
-        # Weak conditions = -15 penalty
-        assert result.qualified_score == 60, f"Expected 75-15=60, got {result.qualified_score}"
-        assert "weak" in str(result.tags).lower()
-
-    def test_prime_conditions_bonus(self, qualifier, prime_time):
-        """
-        Scenario: Signal during prime market conditions (opinion >= 8.0).
-        Expected: +20 bonus per config.
-        """
-        alert = {"direction": "bullish", "raw_score": 70, "price": 6000.0}
-        market_conditions = {
-            "opinion_score": 8.5,  # Prime (>= 8.0 threshold)
-            "momentum_state": "BullAccel",
-            "volatility_percentile": 50,
-        }
-
-        result = qualifier.process(
-            alert,
-            {},
-            6000.0,
-            market_conditions=market_conditions,
-            alert_time=prime_time,  # Use prime_time to avoid time adjustments
-        )
-
-        # Prime conditions = +20 bonus
-        assert result.qualified_score == 90, f"Expected 70+20=90, got {result.qualified_score}"
-        assert "prime" in str(result.tags).lower()
-
-    def test_freight_train_momentum_against_signal(self, qualifier, trading_time):
-        """
-        Scenario: Bullish reversal during strong bearish acceleration.
-        Expected: Penalty for fighting the momentum.
-        """
-        alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
-        market_conditions = {
-            "opinion": 5.0,
-            "momentum_state": "BearAccel",  # Strong bearish momentum
-            "volatility_percentile": 50,
-        }
-
-        result = qualifier.process(
-            alert, {}, 6000.0, market_conditions=market_conditions, alert_time=trading_time
-        )
-
-        # Bullish into BearAccel = freight train penalty
-        assert result.qualified_score < 75, "Bullish into BearAccel should get penalty"
-
-
-class TestStrongLevelBlocking:
-    """
-    Test that strong opposing levels block trades via score penalty.
-
-    With hard rejection removed, level alignment scoring with max_penalty=-50
-    handles blocking: a strong opposing level near price produces a large
-    enough penalty to drop below min_score (65).
-    """
-
-    def test_bullish_near_strong_resistance_blocked_by_score(self, qualifier, trading_time):
-        """
-        Scenario: Bullish signal with settlement (weight 1.5) only 1 point above.
-        Expected: Score drops below min_score due to large alignment penalty.
-        """
-        alert = {"direction": "bullish", "raw_score": 80, "price": 6000.0}
-        levels = {"settlement": {"price": 6001.0, "ticker": "SPX"}}
-
-        result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
-
-        assert result.action == "skip", "Strong opposition should block via scoring"
-        assert result.qualified_score < 65
-
-    def test_bearish_near_strong_support_blocked_by_score(self, qualifier, trading_time):
-        """
-        Scenario: Bearish signal with settlement (weight 1.5) only 1 point below.
-        Expected: Score drops below min_score due to large alignment penalty.
-        """
-        alert = {"direction": "bearish", "raw_score": 80, "price": 6000.0}
-        levels = {"settlement": {"price": 5999.0, "ticker": "SPX"}}
-
-        result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
-
-        assert result.action == "skip", "Strong opposition should block via scoring"
-        assert result.qualified_score < 65
-
-
-class TestTimeAdjustments:
-    """
-    Test Time-of-Day adjustments.
-
-    Different trading sessions have different characteristics:
-    - Early session (6:30-7:00 PT): Volatile, less reliable
-    - Lunch doldrums (11:00-12:00 PT): Low volume, choppy
-    - Late session (12:30-13:00 PT): Near close, time decay critical
-    """
-
-    def test_lunch_doldrums_adjustment(self, qualifier):
-        """
-        Scenario: Signal during lunch hour (11:30 AM PT).
-        Expected: Lunch doldrums adjustment applied.
-        """
-        tz = pytz.timezone("America/Los_Angeles")
-        lunch_time = tz.localize(datetime(2026, 1, 9, 11, 30, 0))
-
-        alert = {"direction": "bullish", "raw_score": 80, "price": 6000.0}
-        result = qualifier.process(alert, {}, 6000.0, alert_time=lunch_time)
-
-        # Lunch session multiplier or penalty
-        assert result.qualified_score <= 80, "Lunch doldrums should adjust confidence"
-
-
-class TestEdgeCases:
-    """
-    Test edge cases and boundary conditions.
-    """
-
-    def test_no_levels_available(self, qualifier, prime_time):
-        """
-        Scenario: Signal with no levels data available.
-        Expected: No level-based adjustments, rely on other factors.
-        """
-        alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
-
-        result = qualifier.process(alert, {}, 6000.0, alert_time=prime_time)
-
-        # No levels = no level context adjustment (use prime_time to avoid time adjustments)
-        assert result.qualified_score == 75, "No levels should mean no level adjustment"
-
-    def test_level_at_exact_max_distance_has_zero_decay(self, qualifier, trading_time):
-        """
-        Scenario: Level exactly 30 points away (at max_distance boundary).
-        Expected: Decay reaches 0.0, so no contribution despite passing the distance filter.
-        """
-        alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
-        levels = {"poc": {"price": 5970.0, "ticker": "SPX"}}  # Exactly 30 pts below
-
-        result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
-
-        # decay = max(0, 1 - 30/30) = 0.0 → contribution = 0 → not in breakdown
-        assert result.confluence_count == 0, "Level at exact max_distance has zero decay"
-        assert result.qualified_score == 75, "No adjustment from zero-decay level"
-
-    def test_level_just_inside_max_distance(self, qualifier, trading_time):
-        """
-        Scenario: Level 29.9 points away (just inside max_distance).
-        Expected: Small but nonzero contribution from the decay tail.
-        """
-        alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
-        levels = {"poc": {"price": 5970.1, "ticker": "SPX"}}  # 29.9 pts below
-
-        result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
-
-        assert result.confluence_count == 1, "Level just inside max_distance should contribute"
-
-    def test_level_just_outside_threshold(self, qualifier, trading_time):
-        """
-        Scenario: Level 30.1 points away (just outside max_distance).
-        Expected: Level should NOT be included.
-        """
-        alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
-        levels = {"poc": {"price": 5969.9, "ticker": "SPX"}}  # 30.1 pts below
-
-        result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
-
-        assert result.confluence_count == 0, "Level outside max_distance should not be included"
-
-    def test_very_high_confidence_signal(self, qualifier, prime_time):
-        """
-        Scenario: Very high confidence signal (100).
-        Expected: Can still be adjusted but has high base.
-        """
-        alert = {"direction": "bullish", "raw_score": 100, "price": 6000.0}
-        market_conditions = {
-            "opinion_score": 3.0,  # Weak = -15
-            "volatility_percentile": 50,
-        }
-
-        result = qualifier.process(
-            alert,
-            {},
-            6000.0,
-            market_conditions=market_conditions,
-            alert_time=prime_time,  # Use prime_time to avoid time adjustments
-        )
-
-        # 100 - 15 (weak) = 85
-        assert result.qualified_score == 85, (
-            f"High confidence signal still gets adjusted, got {result.qualified_score}"
-        )
-
-    def test_low_confidence_unchanged(self, qualifier, prime_time):
-        """
-        Scenario: Low confidence signal with no adjustments.
-        Expected: Confidence stays at original value when no factors apply.
-        """
-        alert = {"direction": "bullish", "raw_score": 40, "price": 6000.0}
-
-        result = qualifier.process(alert, {}, 6000.0, alert_time=prime_time)
-
-        # No levels, no market conditions, prime_time = no adjustments
-        # Confidence should remain at 40
-        assert result.qualified_score == 40, (
-            f"Low confidence should stay at 40, got {result.qualified_score}"
-        )
-        assert result.raw_score == 40
-
-
-class TestCombinedScenarios:
-    """
-    Test realistic combined scenarios with multiple factors.
-    """
-
-    def test_ideal_bullish_setup(self, qualifier, prime_time):
-        """
-        Scenario: Perfect bullish setup - support below, prime conditions.
-        Expected: Maximum possible boost.
-        """
-        alert = {"direction": "bullish", "raw_score": 70, "price": 6000.0}
+        result = _qualify(q, direction="bullish", price=6000.0, levels=levels)
+        assert result.action == "trade"
+
+    def test_three_support_levels_blocks_bearish(self):
+        """3 support levels below price blocks a bearish trade."""
+        q = _make_qualifier({"level_congestion": {"enabled": True}})
         levels = {
-            "vwap": {"price": 5998.0, "ticker": "SPX"},
-            "poc": {"price": 5997.0, "ticker": "SPX"},
+            "s1": {"price": 5995.0, "display_name": "S1"},
+            "s2": {"price": 5990.0, "display_name": "S2"},
+            "s3": {"price": 5985.0, "display_name": "S3"},
         }
-        market_conditions = {
-            "opinion_score": 9.0,  # Prime = +20
-            "momentum_state": "BullAccel",
-            "volatility_percentile": 80,
-        }
+        result = _qualify(q, direction="bearish", price=6000.0, levels=levels)
+        assert result.action == "skip"
+        assert "level_congestion" in (result.skip_reason or "")
 
-        result = qualifier.process(
-            alert,
-            levels,
-            6000.0,
-            market_conditions=market_conditions,
-            alert_time=prime_time,  # Use prime_time to avoid time adjustments
-        )
-
-        # 70 + level_alignment_bonus + 20 (prime) = high confidence
-        assert result.qualified_score > 85, (
-            f"Ideal setup should produce high confidence, got {result.qualified_score}"
-        )
-
-    def test_poor_bullish_setup(self, qualifier, prime_time):
-        """
-        Scenario: Poor bullish setup - resistance above, weak conditions, bearish momentum.
-        Expected: Significant penalty.
-        """
-        alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
+    def test_support_levels_dont_block_bullish(self):
+        """Support levels are aligned for bullish, not opposing."""
+        q = _make_qualifier({"level_congestion": {"enabled": True}})
         levels = {
-            "prior_rth_high": {"price": 6003.0, "ticker": "SPX"},  # Resistance above
+            "s1": {"price": 5995.0, "display_name": "S1"},
+            "s2": {"price": 5990.0, "display_name": "S2"},
+            "s3": {"price": 5985.0, "display_name": "S3"},
         }
-        market_conditions = {
-            "opinion_score": 3.0,  # Weak = -15
-            "momentum_state": "BearAccel",  # Freight train
-            "volatility_percentile": 50,
-        }
+        result = _qualify(q, direction="bullish", price=6000.0, levels=levels)
+        assert result.action == "trade"
 
-        result = qualifier.process(
-            alert,
-            levels,
-            6000.0,
-            market_conditions=market_conditions,
-            alert_time=prime_time,  # Use prime_time to isolate condition effects
-        )
-
-        # 75 - level_penalty - 15 (weak) - freight_train_penalty = low confidence
-        assert result.qualified_score < 65, (
-            f"Poor setup should produce low confidence, got {result.qualified_score}"
-        )
-
-    def test_mixed_signals(self, qualifier, prime_time):
-        """
-        Scenario: Mixed signals - some good, some bad factors.
-        Expected: Net effect reflects the balance.
-        """
-        alert = {"direction": "bearish", "raw_score": 75, "price": 6000.0}
+    def test_resistance_levels_dont_block_bearish(self):
+        """Resistance levels are aligned for bearish, not opposing."""
+        q = _make_qualifier({"level_congestion": {"enabled": True}})
         levels = {
-            "prior_rth_high": {
-                "price": 6002.0,
-                "ticker": "SPX",
-            },  # Good for bearish (resistance above)
-            "prior_rth_low": {"price": 5997.0, "ticker": "SPX"},  # Bad for bearish (into support)
+            "r1": {"price": 6005.0, "display_name": "R1"},
+            "r2": {"price": 6010.0, "display_name": "R2"},
+            "r3": {"price": 6015.0, "display_name": "R3"},
         }
-        market_conditions = {
-            "opinion_score": 6.0,  # Developing = +10
-            "volatility_percentile": 60,
+        result = _qualify(q, direction="bearish", price=6000.0, levels=levels)
+        assert result.action == "trade"
+
+    def test_custom_threshold_three_opposing_passes(self):
+        """With min_opposing_levels=4, 3 opposing levels passes."""
+        q = _make_qualifier(
+            {
+                "level_congestion": {"enabled": True, "min_opposing_levels": 4},
+            }
+        )
+        levels = {
+            "r1": {"price": 6005.0, "display_name": "R1"},
+            "r2": {"price": 6010.0, "display_name": "R2"},
+            "r3": {"price": 6015.0, "display_name": "R3"},
         }
+        result = _qualify(q, direction="bullish", price=6000.0, levels=levels)
+        assert result.action == "trade"
 
-        result = qualifier.process(
-            alert,
-            levels,
-            6000.0,
-            market_conditions=market_conditions,
-            alert_time=prime_time,  # Use prime_time to avoid time adjustments
+    def test_custom_threshold_four_opposing_blocks(self):
+        """With min_opposing_levels=4, 4 opposing levels blocks."""
+        q = _make_qualifier(
+            {
+                "level_congestion": {"enabled": True, "min_opposing_levels": 4},
+            }
         )
-
-        # The resistance bonus and support penalty should partially cancel out
-        # With developing opinion (+10), expect moderate change from 75
-        assert 60 <= result.qualified_score <= 95, (
-            f"Mixed signals should produce moderate confidence, got {result.qualified_score}"
-        )
-
-
-class TestQualificationTrace:
-    """
-    Test that qualification trace provides useful debugging info.
-    """
-
-    def test_trace_includes_level_alignment(self, qualifier, trading_time):
-        """
-        Verify trace includes Level Alignment step with details.
-        """
-        alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
-        levels = {"poc": {"price": 5997.0, "ticker": "SPX"}}
-
-        result = qualifier.process(alert, levels, 6000.0, alert_time=trading_time)
-
-        trace = result.qualification_trace
-        assert trace is not None, "Should have qualification trace"
-
-        steps = trace.get("steps", [])
-        alignment_step = next((s for s in steps if s["check"] == "Level Alignment"), None)
-        assert alignment_step is not None, "Trace should include Level Alignment step"
-        assert "effect" in alignment_step, "Step should include effect"
-
-    def test_trace_includes_market_conditions(self, qualifier, trading_time):
-        """
-        Verify trace includes market condition checks.
-        """
-        alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
-        market_conditions = {
-            "opinion": 3.0,
-            "volatility_percentile": 50,
+        levels = {
+            "r1": {"price": 6005.0, "display_name": "R1"},
+            "r2": {"price": 6010.0, "display_name": "R2"},
+            "r3": {"price": 6015.0, "display_name": "R3"},
+            "r4": {"price": 6018.0, "display_name": "R4"},
         }
+        result = _qualify(q, direction="bullish", price=6000.0, levels=levels)
+        assert result.action == "skip"
+        assert "level_congestion" in (result.skip_reason or "")
 
-        result = qualifier.process(
-            alert, {}, 6000.0, market_conditions=market_conditions, alert_time=trading_time
+    def test_levels_beyond_scan_distance_not_counted(self):
+        """Levels outside scan_distance are not counted as opposing."""
+        q = _make_qualifier(
+            {
+                "level_congestion": {"enabled": True, "scan_distance": 10.0},
+            }
         )
+        levels = {
+            "r1": {"price": 6005.0, "display_name": "R1"},  # 5 pts away - counted
+            "r2": {"price": 6008.0, "display_name": "R2"},  # 8 pts away - counted
+            "r3": {"price": 6025.0, "display_name": "R3"},  # 25 pts away - too far
+        }
+        result = _qualify(q, direction="bullish", price=6000.0, levels=levels)
+        assert result.action == "trade"  # Only 2 opposing within scan_distance
 
-        trace = result.qualification_trace
-        steps = trace.get("steps", [])
-
-        # Should have market conditions steps (volatility blocker removed, but momentum/opinion remain)
-        step_names = [s["check"] for s in steps]
-        assert "Momentum Check" in step_names or "Opinion Score" in step_names
-
-
-class TestLevelTouchCounting:
-    """
-    Test the _count_level_touches() pure function.
-
-    Uses a state machine to count transitions from outside → inside the
-    threshold zone around a level price.
-    """
-
-    def test_empty_price_list(self):
-        """Empty price list → 0 touches."""
-        from services.trading._qualification import _count_level_touches
-
-        up_to = datetime(2026, 1, 9, 12, 0, 0, tzinfo=pytz.UTC)
-        assert _count_level_touches([], 6000.0, 5.0, up_to) == 0
-
-    def test_price_never_enters_threshold(self):
-        """All prices far from level → 0 touches."""
-        from services.trading._qualification import _count_level_touches
-
-        up_to = datetime(2026, 1, 9, 12, 0, 0, tzinfo=pytz.UTC)
-        prices = [
-            (datetime(2026, 1, 9, 10, 0, tzinfo=pytz.UTC), 6020.0),
-            (datetime(2026, 1, 9, 10, 5, tzinfo=pytz.UTC), 6025.0),
-            (datetime(2026, 1, 9, 10, 10, tzinfo=pytz.UTC), 6030.0),
-        ]
-        assert _count_level_touches(prices, 6000.0, 5.0, up_to) == 0
-
-    def test_single_touch(self):
-        """Price enters zone once → 1 touch."""
-        from services.trading._qualification import _count_level_touches
-
-        up_to = datetime(2026, 1, 9, 12, 0, 0, tzinfo=pytz.UTC)
-        prices = [
-            (datetime(2026, 1, 9, 10, 0, tzinfo=pytz.UTC), 6020.0),  # Far away
-            (datetime(2026, 1, 9, 10, 5, tzinfo=pytz.UTC), 6003.0),  # Within 5 pts
-            (datetime(2026, 1, 9, 10, 10, tzinfo=pytz.UTC), 6002.0),  # Still in zone
-        ]
-        assert _count_level_touches(prices, 6000.0, 5.0, up_to) == 1
-
-    def test_multiple_touches_with_exits(self):
-        """Price enters zone, exits, enters again → 2 touches."""
-        from services.trading._qualification import _count_level_touches
-
-        up_to = datetime(2026, 1, 9, 12, 0, 0, tzinfo=pytz.UTC)
-        prices = [
-            (datetime(2026, 1, 9, 10, 0, tzinfo=pytz.UTC), 6020.0),  # Far
-            (datetime(2026, 1, 9, 10, 5, tzinfo=pytz.UTC), 6003.0),  # Touch 1 (enter)
-            (datetime(2026, 1, 9, 10, 10, tzinfo=pytz.UTC), 6001.0),  # Still in zone
-            (datetime(2026, 1, 9, 10, 15, tzinfo=pytz.UTC), 6015.0),  # Exit zone
-            (datetime(2026, 1, 9, 10, 20, tzinfo=pytz.UTC), 6004.0),  # Touch 2 (re-enter)
-            (datetime(2026, 1, 9, 10, 25, tzinfo=pytz.UTC), 6020.0),  # Exit again
-        ]
-        assert _count_level_touches(prices, 6000.0, 5.0, up_to) == 2
-
-    def test_staying_in_zone_is_one_touch(self):
-        """Price stays in zone for multiple bars → still 1 touch."""
-        from services.trading._qualification import _count_level_touches
-
-        up_to = datetime(2026, 1, 9, 12, 0, 0, tzinfo=pytz.UTC)
-        prices = [
-            (datetime(2026, 1, 9, 10, 0, tzinfo=pytz.UTC), 6002.0),
-            (datetime(2026, 1, 9, 10, 5, tzinfo=pytz.UTC), 6001.0),
-            (datetime(2026, 1, 9, 10, 10, tzinfo=pytz.UTC), 5999.0),
-            (datetime(2026, 1, 9, 10, 15, tzinfo=pytz.UTC), 6000.0),
-        ]
-        assert _count_level_touches(prices, 6000.0, 5.0, up_to) == 1
-
-    def test_respects_up_to_cutoff(self):
-        """Touches after up_to time are ignored."""
-        from services.trading._qualification import _count_level_touches
-
-        # Cutoff at 10:12 — only the first touch counts
-        up_to = datetime(2026, 1, 9, 10, 12, 0, tzinfo=pytz.UTC)
-        prices = [
-            (datetime(2026, 1, 9, 10, 0, tzinfo=pytz.UTC), 6020.0),  # Far
-            (datetime(2026, 1, 9, 10, 5, tzinfo=pytz.UTC), 6003.0),  # Touch 1 (before cutoff)
-            (datetime(2026, 1, 9, 10, 10, tzinfo=pytz.UTC), 6015.0),  # Exit
-            (datetime(2026, 1, 9, 10, 15, tzinfo=pytz.UTC), 6004.0),  # Touch 2 (after cutoff)
-            (datetime(2026, 1, 9, 10, 20, tzinfo=pytz.UTC), 6020.0),  # Far
-        ]
-        assert _count_level_touches(prices, 6000.0, 5.0, up_to) == 1
-
-    def test_three_distinct_touches(self):
-        """Three distinct enter/exit cycles → 3 touches."""
-        from services.trading._qualification import _count_level_touches
-
-        up_to = datetime(2026, 1, 9, 12, 0, 0, tzinfo=pytz.UTC)
-        prices = [
-            (datetime(2026, 1, 9, 10, 0, tzinfo=pytz.UTC), 6003.0),  # Touch 1
-            (datetime(2026, 1, 9, 10, 5, tzinfo=pytz.UTC), 6015.0),  # Exit
-            (datetime(2026, 1, 9, 10, 10, tzinfo=pytz.UTC), 6002.0),  # Touch 2
-            (datetime(2026, 1, 9, 10, 15, tzinfo=pytz.UTC), 6020.0),  # Exit
-            (datetime(2026, 1, 9, 10, 20, tzinfo=pytz.UTC), 5998.0),  # Touch 3
-            (datetime(2026, 1, 9, 10, 25, tzinfo=pytz.UTC), 6010.0),  # Exit
-        ]
-        assert _count_level_touches(prices, 6000.0, 5.0, up_to) == 3
+    def test_no_levels_passes(self):
+        """No levels at all = gate passes."""
+        q = _make_qualifier({"level_congestion": {"enabled": True}})
+        result = _qualify(q, direction="bullish", price=6000.0, levels={})
+        assert result.action == "trade"
 
 
-class TestFreshnessFactor:
-    """Test the _freshness_factor() pure function."""
+class TestMultipleGatesScenarios:
+    """Multiple gates enabled: first failing gate blocks, all pass = trade."""
 
-    def test_zero_touches_is_fresh(self):
-        from services.trading._qualification import _freshness_factor
-
-        assert _freshness_factor(0) == 1.0
-
-    def test_one_touch_is_fresh(self):
-        from services.trading._qualification import _freshness_factor
-
-        assert _freshness_factor(1) == 1.0
-
-    def test_two_touches_is_fresh(self):
-        from services.trading._qualification import _freshness_factor
-
-        assert _freshness_factor(2) == 1.0
-
-    def test_three_touches_is_stale(self):
-        from services.trading._qualification import _freshness_factor, STALE_LEVEL_FACTOR
-
-        assert _freshness_factor(3) == STALE_LEVEL_FACTOR
-
-    def test_five_touches_is_stale(self):
-        from services.trading._qualification import _freshness_factor, STALE_LEVEL_FACTOR
-
-        assert _freshness_factor(5) == STALE_LEVEL_FACTOR
-
-
-class TestLevelFreshness:
-    """
-    Integration tests for level freshness with the qualifier.
-
-    Verifies that freshness multiplies into the level alignment scoring
-    formula: contribution = base_adjustment x weight x decay x freshness
-    """
-
-    def test_fresh_opposing_level_full_penalty(self, qualifier, trading_time):
-        """
-        Scenario: Bullish signal with fresh resistance above (< 3 touches).
-        Expected: Full penalty applied (freshness = 1.0).
-        """
-        alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
-        levels = {"prior_rth_high": {"price": 6002.0, "ticker": "SPX"}}
-
-        # Price series with only 1 touch of the resistance level
-        price_series = [
-            (datetime(2026, 1, 9, 9, 0, tzinfo=pytz.UTC), 6001.0),  # Touch 1 (within 5 pts)
-            (datetime(2026, 1, 9, 9, 5, tzinfo=pytz.UTC), 5990.0),  # Away
-        ]
-
-        result = qualifier.process(
-            alert,
-            levels,
-            6000.0,
-            alert_time=trading_time,
-            price_series=price_series,
+    def test_first_failing_gate_blocks(self):
+        """Ranging market gate fires before freight train gate."""
+        q = _make_qualifier(
+            {
+                "ranging_market": {"enabled": True},
+                "freight_train": {"enabled": True},
+            }
         )
-
-        # Fresh level (1 touch < 3) → full penalty
-        assert result.qualified_score < 75, "Fresh opposing level should apply full penalty"
-        # Check breakdown has freshness = 1.0
-        assert len(result.level_alignment_breakdown) == 1
-        bd = result.level_alignment_breakdown[0]
-        assert bd["touch_count"] == 1
-        assert bd["freshness"] == 1.0
-
-    def test_stale_opposing_level_reduced_penalty(self, qualifier, trading_time):
-        """
-        Scenario: Bullish signal with stale resistance above (4 touches).
-        Expected: 25% penalty (freshness = 0.25).
-        """
-        alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
-        levels = {"prior_rth_high": {"price": 6002.0, "ticker": "SPX"}}
-
-        # Price series with 4 touches of the resistance level (enter/exit 4 times)
-        price_series = [
-            (datetime(2026, 1, 9, 8, 0, tzinfo=pytz.UTC), 6001.0),  # Touch 1
-            (datetime(2026, 1, 9, 8, 5, tzinfo=pytz.UTC), 5985.0),  # Away
-            (datetime(2026, 1, 9, 8, 10, tzinfo=pytz.UTC), 6003.0),  # Touch 2
-            (datetime(2026, 1, 9, 8, 15, tzinfo=pytz.UTC), 5980.0),  # Away
-            (datetime(2026, 1, 9, 8, 20, tzinfo=pytz.UTC), 5999.0),  # Touch 3
-            (datetime(2026, 1, 9, 8, 25, tzinfo=pytz.UTC), 5985.0),  # Away
-            (datetime(2026, 1, 9, 8, 30, tzinfo=pytz.UTC), 6004.0),  # Touch 4
-            (datetime(2026, 1, 9, 8, 35, tzinfo=pytz.UTC), 5980.0),  # Away
-        ]
-
-        result_stale = qualifier.process(
-            alert,
-            levels,
-            6000.0,
-            alert_time=trading_time,
-            price_series=price_series,
+        result = _qualify(
+            q,
+            direction="bullish",
+            market_conditions={
+                "price_structure": "Ranging",
+                "momentum_state": "BearAccel",
+            },
         )
+        assert result.action == "skip"
+        # Ranging market gate is checked first (Gate 1), so it should block
+        assert result.skip_reason == "ranging_market"
 
-        # Also get result without freshness for comparison
-        result_fresh = qualifier.process(
-            alert,
-            levels,
-            6000.0,
-            alert_time=trading_time,
+    def test_all_gates_pass_qualifies(self):
+        """All gates enabled but all conditions are favorable."""
+        q = _make_qualifier(
+            {
+                "ranging_market": {"enabled": True},
+                "freight_train": {"enabled": True},
+                "level_congestion": {"enabled": True},
+            }
         )
-
-        # Stale level should have less penalty than fresh level
-        assert result_stale.qualified_score > result_fresh.qualified_score, (
-            f"Stale level ({result_stale.qualified_score}) should have less penalty "
-            f"than fresh level ({result_fresh.qualified_score})"
+        levels = {
+            "s1": {"price": 5995.0, "display_name": "S1"},  # Support, not opposing for bullish
+        }
+        result = _qualify(
+            q,
+            direction="bullish",
+            levels=levels,
+            market_conditions={
+                "price_structure": "TrendingUp",
+                "momentum_state": "BullAccel",
+            },
         )
-        # Check breakdown
-        assert len(result_stale.level_alignment_breakdown) == 1
-        bd = result_stale.level_alignment_breakdown[0]
-        assert bd["touch_count"] == 4
-        assert bd["freshness"] == 0.25
+        assert result.action == "trade"
+        assert result.skip_reason is None
 
-    def test_no_price_series_backward_compatible(self, qualifier, trading_time):
+    def test_freight_train_blocks_even_when_ranging_also_true(self):
         """
-        Scenario: No price_series provided (backward compatibility).
-        Expected: Contribution unchanged, touch_count=0, freshness=1.0.
+        When ranging gate is NOT enabled but freight_train IS enabled,
+        freight train still blocks even though the market is also ranging.
         """
-        alert = {"direction": "bullish", "raw_score": 75, "price": 6000.0}
-        levels = {"poc": {"price": 5998.0, "ticker": "SPX"}}
-
-        result = qualifier.process(
-            alert,
-            levels,
-            6000.0,
-            alert_time=trading_time,
+        q = _make_qualifier(
+            {
+                "freight_train": {"enabled": True},
+            }
         )
+        result = _qualify(
+            q,
+            direction="bullish",
+            market_conditions={
+                "price_structure": "Ranging",
+                "momentum_state": "BearAccel",
+            },
+        )
+        assert result.action == "skip"
+        assert "freight_train" in (result.skip_reason or "")
 
-        assert len(result.level_alignment_breakdown) == 1
-        bd = result.level_alignment_breakdown[0]
-        assert bd["touch_count"] == 0
-        assert bd["freshness"] == 1.0
+    def test_second_gate_blocks_when_first_passes(self):
+        """Ranging passes (TrendingUp), but freight train blocks."""
+        q = _make_qualifier(
+            {
+                "ranging_market": {"enabled": True},
+                "freight_train": {"enabled": True},
+            }
+        )
+        result = _qualify(
+            q,
+            direction="bullish",
+            market_conditions={
+                "price_structure": "TrendingUp",
+                "momentum_state": "BearAccel",
+            },
+        )
+        assert result.action == "skip"
+        assert "freight_train" in (result.skip_reason or "")
+
+    def test_congestion_blocks_after_other_gates_pass(self):
+        """Ranging and freight train pass, but level congestion blocks."""
+        q = _make_qualifier(
+            {
+                "ranging_market": {"enabled": True},
+                "freight_train": {"enabled": True},
+                "level_congestion": {"enabled": True},
+            }
+        )
+        levels = {
+            "r1": {"price": 6005.0, "display_name": "R1"},
+            "r2": {"price": 6010.0, "display_name": "R2"},
+            "r3": {"price": 6015.0, "display_name": "R3"},
+        }
+        result = _qualify(
+            q,
+            direction="bullish",
+            price=6000.0,
+            levels=levels,
+            market_conditions={
+                "price_structure": "TrendingUp",
+                "momentum_state": "BullAccel",
+            },
+        )
+        assert result.action == "skip"
+        assert "level_congestion" in (result.skip_reason or "")
+
+    def test_qualification_trace_present_on_trade(self):
+        """Successful qualification includes a trace."""
+        q = _make_qualifier(
+            {
+                "ranging_market": {"enabled": True},
+                "freight_train": {"enabled": True},
+            }
+        )
+        result = _qualify(
+            q,
+            direction="bullish",
+            market_conditions={
+                "price_structure": "TrendingUp",
+                "momentum_state": "BullAccel",
+            },
+        )
+        assert result.action == "trade"
+        assert result.qualification_trace is not None
+
+    def test_qualification_trace_present_on_skip(self):
+        """Blocked qualification includes a trace."""
+        q = _make_qualifier({"freight_train": {"enabled": True}})
+        result = _qualify(
+            q,
+            direction="bullish",
+            market_conditions={"momentum_state": "BearAccel"},
+        )
+        assert result.action == "skip"
+        assert result.qualification_trace is not None

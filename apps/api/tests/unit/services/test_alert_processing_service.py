@@ -47,9 +47,7 @@ def base_config():
 @pytest.fixture
 def qualification_config():
     """Qualification config dict (profile-level settings)."""
-    return {
-        "min_qualified_trade_alert_score": 65,
-    }
+    return {}
 
 
 @pytest.fixture
@@ -80,7 +78,6 @@ def default_qualification_result():
     """Default qualification result for mocking."""
     return TradeAlertQualificationResult(
         action="trade",
-        qualified_score=75,
         raw_score=70,
         tags=["test_tag"],
     )
@@ -537,7 +534,7 @@ class TestAllowedTickers:
             market_close="13:00",
             allowed_tickers=[],  # Empty = allow all
         )
-        qualification_config = {"min_qualified_trade_alert_score": 0}
+        qualification_config = {}
 
         with (
             patch(
@@ -602,7 +599,6 @@ class TestQualifierSkipHandling:
         mock_qualifier.process = MagicMock(
             return_value=TradeAlertQualificationResult(
                 action="skip",
-                qualified_score=40,
                 raw_score=70,
                 skip_reason="score 40 < min 65",
             )
@@ -649,7 +645,7 @@ class TestConfidenceThreshold:
     """Tests for minimum confidence threshold check."""
 
     @pytest.mark.asyncio
-    async def test_skips_when_below_min_qualified_trade_alert_score(
+    async def test_accepts_trade_alert_with_any_score(
         self,
         mock_db_pool,
         mock_alert_repo,
@@ -662,7 +658,6 @@ class TestConfidenceThreshold:
         mock_qualifier.process = MagicMock(
             return_value=TradeAlertQualificationResult(
                 action="trade",
-                qualified_score=55,  # Below 65 minimum
                 raw_score=70,
             )
         )
@@ -674,7 +669,7 @@ class TestConfidenceThreshold:
             market_close="13:00",
             allowed_tickers=["SPX"],
         )
-        qualification_config = {"min_qualified_trade_alert_score": 65}
+        qualification_config = {}
 
         with (
             patch(
@@ -706,11 +701,10 @@ class TestConfidenceThreshold:
                 finally:
                     patch.stopall()
 
-        assert result.action == "skip"
-        assert "score_below_minimum" in result.reason
+        assert result.action == "ready_to_trade"
 
     @pytest.mark.asyncio
-    async def test_accepts_when_at_min_qualified_trade_alert_score(
+    async def test_accepts_trade_alert_with_qualifying_score(
         self,
         mock_db_pool,
         mock_alert_repo,
@@ -723,7 +717,6 @@ class TestConfidenceThreshold:
         mock_qualifier.process = MagicMock(
             return_value=TradeAlertQualificationResult(
                 action="trade",
-                qualified_score=65,  # Exactly at minimum
                 raw_score=70,
             )
         )
@@ -735,7 +728,7 @@ class TestConfidenceThreshold:
             market_close="13:00",
             allowed_tickers=["SPX"],
         )
-        qualification_config = {"min_qualified_trade_alert_score": 65}
+        qualification_config = {}
 
         with (
             patch(
@@ -1008,7 +1001,8 @@ class TestResultData:
                 finally:
                     patch.stopall()
 
-        assert result.qualified_score == 75  # From mock_qualifier
+        assert result.qualification_result is not None
+        assert result.qualification_result.raw_score == 70  # From mock_qualifier
 
     @pytest.mark.asyncio
     async def test_result_includes_qualification_tags(
@@ -1150,7 +1144,7 @@ class TestEdgeCases:
 
         assert "action" in result_dict
         assert "alert_id" in result_dict
-        assert "qualified_score" in result_dict
+        assert "qualification" in result_dict
 
 
 # =============================================================================

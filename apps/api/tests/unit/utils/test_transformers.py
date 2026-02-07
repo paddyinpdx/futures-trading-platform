@@ -140,7 +140,6 @@ class TestTransformPendingTrade:
             "breakeven_mode": "price_pct",
             "price_breakeven": None,
             "raw_score": 75,
-            "qualified_score": 80,
             "qualification_details": {"boost": 5},
         }
 

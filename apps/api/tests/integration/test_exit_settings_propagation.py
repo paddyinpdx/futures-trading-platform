@@ -62,7 +62,7 @@ class TestStopLossSimplification:
                 json.dumps(
                     {
                         "position": {"ticker": "MES1", "quantity": 1},
-                        "qualification": {"min_qualified_trade_alert_score": 65},
+                        "qualification": {},
                         "management": {
                             "max_open_trades": 3,
                             "exit_settings": {
@@ -89,12 +89,11 @@ class TestStopLossSimplification:
 
             await db_pool.execute(
                 """
-                INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details)
-                VALUES ($1, $2, $3, $4, $5)
+                INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualification_details)
+                VALUES ($1, $2, $3, $4)
                 """,
                 qualification_id,
                 alert_id,
-                75,
                 75,
                 json.dumps({"tags": [], "action": "trade"}),
             )
@@ -315,7 +314,7 @@ class TestAllExitTypesPropagate:
                 json.dumps(
                     {
                         "position": {"ticker": "MES1", "quantity": 10},
-                        "qualification": {"min_qualified_trade_alert_score": 65},
+                        "qualification": {},
                         "management": {
                             "max_open_trades": 3,
                             "exit_settings": complete_exit_settings,
@@ -340,12 +339,11 @@ class TestAllExitTypesPropagate:
 
             await db_pool.execute(
                 """
-                INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualified_score, qualification_details)
-                VALUES ($1, $2, $3, $4, $5)
+                INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualification_details)
+                VALUES ($1, $2, $3, $4)
                 """,
                 qualification_id,
                 alert_id,
-                75,
                 75,
                 json.dumps({"tags": [], "action": "trade"}),
             )
@@ -473,7 +471,7 @@ class TestProfileToTradeFlow:
                 json.dumps(
                     {
                         "position": {"ticker": "MES1", "quantity": 1},
-                        "qualification": {"min_qualified_trade_alert_score": 65},
+                        "qualification": {},
                         "management": {
                             "max_open_trades": 3,
                             "exit_settings": {
