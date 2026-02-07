@@ -563,7 +563,6 @@ class TradeAlertQualifiedSubscriber:
                     "message": event.message,
                     "direction": event.direction,
                     "raw_score": event.raw_score,
-                    "qualified_score": event.qualified_score,
                     "price": event.price,
                     "icons": event.icons,
                     "timestamp": event.timestamp.isoformat(),
@@ -607,7 +606,6 @@ class TradeAlertDisqualifiedSubscriber:
                     "message": event.message,
                     "direction": event.direction,
                     "raw_score": event.raw_score,
-                    "qualified_score": event.qualified_score,
                     "price": event.price,
                     "icons": event.icons,
                     "timestamp": event.timestamp.isoformat(),
@@ -843,7 +841,6 @@ class TradeConfirmationRequiredSubscriber:
                 {
                     "alert_id": event.alert_id,
                     "alert": event.alert,
-                    "qualified_score": event.qualified_score,
                     "qualification_tags": cast(list[JsonValue], event.qualification_tags),
                     "reason": event.reason,
                     "timestamp": event.timestamp.isoformat(),

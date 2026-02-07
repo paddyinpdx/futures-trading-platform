@@ -49,7 +49,7 @@ class ProfileConfigService:
 
     A profile contains:
     - Position: What to trade (ticker, quantity)
-    - Qualification: When to enter (min_qualified_trade_alert_score, alert_types, etc.)
+    - Qualification: When to enter (alert_types, gates, etc.)
     - Management: Trade limits and exits (max_open_trades, exit_settings)
 
     Only one profile can be active at a time (is_active=true).

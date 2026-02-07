@@ -7,7 +7,7 @@ AlertQualifierSubscriber:
     - Subscribes to TradeAlertStoredEvent
     - Fetches levels, zones, market conditions
     - Builds TradeGatingContext with external state
-    - Runs qualification pipeline (scoring + gating)
+    - Runs qualification pipeline (gates)
     - Publishes TradeAlertQualifiedEvent or TradeAlertDisqualifiedEvent
 
 TradeOpeningSubscriber:
@@ -104,7 +104,7 @@ class AlertQualifierSubscriber:
 
         tz = pytz.timezone(system_config.get("timezone", "America/Los_Angeles"))
         # Build the qualifier config dict from typed settings
-        # exclude alert_types (used for routing, not qualification scoring)
+        # exclude alert_types (used for routing, not qualification gating)
         # Cast to QualificationConfigDict since model_dump() returns dict[str, Any]
         qualifier_config: QualificationConfigDict = cast(
             QualificationConfigDict,
@@ -135,7 +135,6 @@ class AlertQualifierSubscriber:
             log_error("AlertQualifierSubscriber: No database pool available")
             return {
                 "action": "error",
-                "qualified_score": event.raw_score,
                 "reason": "no_db_pool",
                 "qualification_tags": [],
                 "trade_alert_qualification_id": None,
@@ -154,7 +153,6 @@ class AlertQualifierSubscriber:
             return {
                 "action": "error",
                 "reason": "no_profile_config_service",
-                "qualified_score": event.raw_score,
                 "qualification_tags": [],
                 "trade_alert_qualification_id": None,
             }
@@ -176,7 +174,6 @@ class AlertQualifierSubscriber:
                     return {
                         "action": "error",
                         "reason": "backtest_run_not_found",
-                        "qualified_score": event.raw_score,
                         "qualification_tags": [],
                         "trade_alert_qualification_id": None,
                     }
@@ -187,7 +184,6 @@ class AlertQualifierSubscriber:
                     return {
                         "action": "error",
                         "reason": "no_config_snapshot",
-                        "qualified_score": event.raw_score,
                         "qualification_tags": [],
                         "trade_alert_qualification_id": None,
                     }
@@ -199,7 +195,6 @@ class AlertQualifierSubscriber:
                     return {
                         "action": "error",
                         "reason": str(e),
-                        "qualified_score": event.raw_score,
                         "qualification_tags": [],
                         "trade_alert_qualification_id": None,
                     }
@@ -212,7 +207,6 @@ class AlertQualifierSubscriber:
                 return {
                     "action": "error",
                     "reason": str(e),
-                    "qualified_score": event.raw_score,
                     "qualification_tags": [],
                     "trade_alert_qualification_id": None,
                 }
@@ -222,7 +216,6 @@ class AlertQualifierSubscriber:
             return {
                 "action": "error",
                 "reason": "no_profile_settings",
-                "qualified_score": event.raw_score,
                 "qualification_tags": [],
                 "trade_alert_qualification_id": None,
             }
@@ -263,13 +256,11 @@ class AlertQualifierSubscriber:
             )
             await self._publish_disqualified(
                 event,
-                qualified_score=0,
                 reason=reason,
                 result=None,
             )
             return {
                 "action": "disqualified",
-                "qualified_score": 0,
                 "reason": reason,
                 "qualification_tags": [],
                 "trade_alert_qualification_id": str(qual_id),
@@ -316,16 +307,15 @@ class AlertQualifierSubscriber:
                     qual_id = await alert_repo.store_early_disqualification(
                         alert_id, raw_score, reason, backtest_run_uuid
                     )
-                    await self._publish_disqualified(event, 0, reason, None)
+                    await self._publish_disqualified(event, reason, None)
                     return {
                         "action": "disqualified",
-                        "qualified_score": 0,
                         "reason": reason,
                         "qualification_tags": [],
                         "trade_alert_qualification_id": str(qual_id),
                     }
 
-                # Store minimal qualification record: raw_score == qualified_score
+                # Store minimal qualification record
                 alert_id = (
                     UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
                 )
@@ -333,17 +323,15 @@ class AlertQualifierSubscriber:
 
                 skip_result = TradeAlertQualificationResult(
                     action="trade",
-                    qualified_score=raw_score,
                     raw_score=raw_score,
                     tags=[],
                 )
                 qual_id = await alert_repo.store_confidence(
                     alert_id, raw_score, skip_result, backtest_run_id=effective_backtest_run_id
                 )
-                await self._publish_qualified(event, raw_score, [], skip_result, qual_id)
+                await self._publish_qualified(event, [], skip_result, qual_id)
                 return {
                     "action": "qualified",
-                    "qualified_score": raw_score,
                     "qualification_tags": [],
                     "trade_alert_qualification_id": str(qual_id) if qual_id else None,
                 }
@@ -351,11 +339,10 @@ class AlertQualifierSubscriber:
             # Skip qualification for alerts without confidence (informational)
             if raw_score <= 0:
                 log_debug(f"Skipping qualification for informational alert: {event.alert_id}")
-                # Still publish qualified event (with same confidence) for downstream
-                await self._publish_qualified(event, raw_score, [], None)
+                # Still publish qualified event for downstream
+                await self._publish_qualified(event, [], None)
                 return {
                     "action": "qualified",
-                    "qualified_score": raw_score,
                     "qualification_tags": [],
                     "trade_alert_qualification_id": None,
                 }
@@ -435,19 +422,17 @@ class AlertQualifierSubscriber:
                 alert_id, raw_score, result, backtest_run_id=effective_backtest_run_id
             )
 
-            qualified_score = result.qualified_score
             qualification_tags = result.tags
 
             log_info(
-                f"Alert qualified: {raw_score} → {qualified_score}, tags: {qualification_tags}"
+                f"Alert qualified: raw_score={raw_score}, action={result.action}, tags: {qualification_tags}"
             )
 
             # Check qualification result action
             if result.action == "skip":
-                await self._publish_disqualified(event, qualified_score, result.skip_reason, result)
+                await self._publish_disqualified(event, result.skip_reason, result)
                 return {
                     "action": "disqualified",
-                    "qualified_score": qualified_score,
                     "reason": result.skip_reason,
                     "qualification_tags": qualification_tags,
                     "trade_alert_qualification_id": str(trade_alert_qualification_id)
@@ -459,14 +444,12 @@ class AlertQualifierSubscriber:
                 # The TradeOpeningSubscriber reads the action from qualification_details
                 await self._publish_qualified(
                     event,
-                    qualified_score,
                     qualification_tags,
                     result,
                     trade_alert_qualification_id,
                 )
                 return {
                     "action": "qualified",
-                    "qualified_score": qualified_score,
                     "qualification_tags": qualification_tags,
                     "trade_alert_qualification_id": str(trade_alert_qualification_id)
                     if trade_alert_qualification_id
@@ -491,12 +474,9 @@ class AlertQualifierSubscriber:
                 log_error(f"Error qualifying alert {event.alert_id}: {e}")
 
             # Publish disqualified on error
-            await self._publish_disqualified(
-                event, event.raw_score, f"qualification_error: {e}", None
-            )
+            await self._publish_disqualified(event, f"qualification_error: {e}", None)
             return {
                 "action": "error",
-                "qualified_score": event.raw_score,
                 "reason": f"qualification_error: {e}",
                 "qualification_tags": [],
                 "trade_alert_qualification_id": None,
@@ -505,7 +485,6 @@ class AlertQualifierSubscriber:
     async def _publish_qualified(
         self,
         event: TradeAlertStoredEvent,
-        qualified_score: int,
         tags: list[str],
         result: Any,
         trade_alert_qualification_id: Optional[UUID] = None,
@@ -520,7 +499,6 @@ class AlertQualifierSubscriber:
                 message=event.message,
                 direction=event.direction,
                 raw_score=event.raw_score,
-                qualified_score=qualified_score,
                 price=event.price,
                 icons=event.icons,
                 timestamp=datetime.now(pytz.UTC),
@@ -540,9 +518,8 @@ class AlertQualifierSubscriber:
     async def _publish_disqualified(
         self,
         event: TradeAlertStoredEvent,
-        qualified_score: int,
         reason: str,
-        result,
+        result: Any,
     ) -> None:
         """Publish TradeAlertDisqualifiedEvent."""
         await get_event_bus().publish(
@@ -554,7 +531,6 @@ class AlertQualifierSubscriber:
                 message=event.message,
                 direction=event.direction,
                 raw_score=event.raw_score,
-                qualified_score=qualified_score,
                 price=event.price,
                 icons=event.icons,
                 timestamp=datetime.now(pytz.UTC),
@@ -704,7 +680,6 @@ class TradeOpeningSubscriber:
             qualification_action = event.qualification_details.get("action", "trade")
 
         ticker = event.ticker
-        qualified_score = event.qualified_score
         alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
 
         # Prefer event's backtest context, fall back to parameters
@@ -733,7 +708,6 @@ class TradeOpeningSubscriber:
                         "price": event.price,
                         "icons": event.icons,
                     },
-                    qualified_score=qualified_score,
                     qualification_tags=event.qualification_tags or [],
                     reason=skip_reason,
                     timestamp=datetime.now(pytz.UTC),
@@ -802,13 +776,11 @@ class TradeOpeningSubscriber:
                 qd = event.qualification_details
                 qualification_result = TradeAlertQualificationResult(
                     action=qd.get("action", "trade"),
-                    qualified_score=qd.get("qualified_score", event.qualified_score),
                     raw_score=qd.get("raw_score", event.raw_score),
                     tags=qd.get("tags", []),
                     skip_reason=qd.get("skip_reason"),
                     nearest_support=qd.get("nearest_support"),
                     nearest_resistance=qd.get("nearest_resistance"),
-                    confluence_count=qd.get("confluence_count", 0),
                 )
 
             effective_account = account_name or ("Backtest" if is_backtest else None)

@@ -107,7 +107,6 @@ class AlertRepository(BaseRepository):
                     c.id,
                     c.trade_alert_id,
                     c.raw_score,
-                    c.qualified_score,
                     c.qualification_details,
                     c.qualification_trace,
                     c.trade_skip_reason,
@@ -134,7 +133,6 @@ class AlertRepository(BaseRepository):
                 a.icons,
                 eq.id as trade_alert_qualification_id,
                 eq.raw_score,
-                eq.qualified_score,
                 eq.qualification_details,
                 eq.qualification_trace,
                 eq.trade_skip_reason,
@@ -283,7 +281,6 @@ class AlertRepository(BaseRepository):
                 a.icons,
                 c.id as trade_alert_qualification_id,
                 c.raw_score as confidence,
-                c.qualified_score,
                 EXISTS (
                     SELECT 1 FROM trades t
                     JOIN trade_alert_qualifications c2 ON t.trade_alert_qualification_id = c2.id
@@ -484,8 +481,6 @@ class AlertRepository(BaseRepository):
         """
         import json
 
-        qualified_score = qualification_result.qualified_score
-
         # Build qualification_details JSONB
         details = {
             "action": qualification_result.action,
@@ -493,7 +488,6 @@ class AlertRepository(BaseRepository):
             "tags": qualification_result.tags,
             "nearest_support": qualification_result.nearest_support,
             "nearest_resistance": qualification_result.nearest_resistance,
-            "confluence_count": qualification_result.confluence_count,
         }
 
         # Extract qualification trace if available
@@ -501,11 +495,10 @@ class AlertRepository(BaseRepository):
 
         row = await self.fetchrow(
             """
-            INSERT INTO trade_alert_qualifications (trade_alert_id, raw_score, qualified_score, qualification_details, qualification_trace, trade_skip_reason, backtest_run_id)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            INSERT INTO trade_alert_qualifications (trade_alert_id, raw_score, qualification_details, qualification_trace, trade_skip_reason, backtest_run_id)
+            VALUES ($1, $2, $3, $4, $5, $6)
             ON CONFLICT (trade_alert_id, COALESCE(backtest_run_id, '00000000-0000-0000-0000-000000000000'::uuid)) DO UPDATE SET
                 raw_score = EXCLUDED.raw_score,
-                qualified_score = EXCLUDED.qualified_score,
                 qualification_details = EXCLUDED.qualification_details,
                 qualification_trace = EXCLUDED.qualification_trace,
                 trade_skip_reason = EXCLUDED.trade_skip_reason,
@@ -514,7 +507,6 @@ class AlertRepository(BaseRepository):
         """,
             alert_id,
             raw_score,
-            qualified_score,
             json.dumps(details),
             json.dumps(qualification_trace) if qualification_trace else None,
             qualification_result.skip_reason,
@@ -547,8 +539,7 @@ class AlertRepository(BaseRepository):
         Store a disqualification record for alerts rejected before full qualification.
 
         Used when an alert's (source, ticker) doesn't match the profile's configured
-        alert types. Creates a qualification record with qualified_score=raw_score
-        (since it was blocked before scoring, not scored to 0) and the skip reason,
+        alert types. Creates a qualification record with the skip reason,
         so the UI can show why the alert was ignored.
 
         Args:
@@ -568,18 +559,14 @@ class AlertRepository(BaseRepository):
             "tags": [],
             "nearest_support": None,
             "nearest_resistance": None,
-            "confluence_count": 0,
         }
 
-        # For early disqualification, qualified_score = raw_score (not 0)
-        # The alert was blocked before qualification, not scored down to 0
         row = await self.fetchrow(
             """
-            INSERT INTO trade_alert_qualifications (trade_alert_id, raw_score, qualified_score, qualification_details, trade_skip_reason, backtest_run_id)
-            VALUES ($1, $2, $2, $3, $4, $5)
+            INSERT INTO trade_alert_qualifications (trade_alert_id, raw_score, qualification_details, trade_skip_reason, backtest_run_id)
+            VALUES ($1, $2, $3, $4, $5)
             ON CONFLICT (trade_alert_id, COALESCE(backtest_run_id, '00000000-0000-0000-0000-000000000000'::uuid)) DO UPDATE SET
                 raw_score = EXCLUDED.raw_score,
-                qualified_score = EXCLUDED.raw_score,
                 qualification_details = EXCLUDED.qualification_details,
                 trade_skip_reason = EXCLUDED.trade_skip_reason,
                 created_at = now()
@@ -593,26 +580,6 @@ class AlertRepository(BaseRepository):
         )
         assert row is not None  # INSERT/UPSERT RETURNING always returns a row
         return UUID(str(row["id"]))
-
-    async def get_qualification_score(self, qualification_id: UUID) -> Optional[int]:
-        """
-        Get the qualified score from a qualification record.
-
-        Args:
-            qualification_id: Qualification record UUID
-
-        Returns:
-            Qualified score or None if not found
-        """
-        row = await self.fetchrow(
-            "SELECT qualified_score FROM trade_alert_qualifications WHERE id = $1", qualification_id
-        )
-        return row["qualified_score"] if row else None
-
-    # Keep old method name as alias for backward compatibility
-    async def get_confidence_score(self, trade_alert_qualification_id: UUID) -> Optional[int]:
-        """Alias for get_qualification_score for backward compatibility."""
-        return await self.get_qualification_score(trade_alert_qualification_id)
 
     async def get_qualification_stats_for_run(
         self, run_id: UUID, day_start, day_end

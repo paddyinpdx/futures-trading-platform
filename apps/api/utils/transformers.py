@@ -149,24 +149,6 @@ def get_direction(trade: TradeRow) -> str:
     return direction
 
 
-def get_confidence_level(score: Optional[int]) -> Optional[str]:
-    """Get confidence level from a score.
-
-    Returns:
-        'excellent' if score >= 75
-        'good' if score >= 50
-        'poor' if score < 50
-        None if score is None
-    """
-    if score is None:
-        return None
-    if score >= 75:
-        return "excellent"
-    if score >= 50:
-        return "good"
-    return "poor"
-
-
 def transform_partial_exit(exit_row: TradeExitRow) -> PartialExitDict:
     """Transform a trade_exits row to API response format.
 
@@ -233,7 +215,6 @@ def transform_base_trade_fields(trade: TradeRow) -> dict[str, Any]:
         "tags": format_tags(trade.get("tags")),
         "manual": trade.get("manual", False),
         "raw_confidence": safe_int(trade.get("raw_score")),
-        "qualified_confidence": safe_int(trade.get("qualified_score")),
         "qualification_details": safe_jsonb(trade.get("qualification_details")),
         "alert_source": trade.get("alert_source"),
         "price_source": trade.get("price_source", "live"),

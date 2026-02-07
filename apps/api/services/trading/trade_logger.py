@@ -147,7 +147,6 @@ class TradeLogger:
         ticker: str,
         direction: str,
         raw_score: int,
-        qualified_score: int,
         tags: list[str],
         context_time: Optional[datetime] = None,
         nearest_support: Optional[NearestLevelDict] = None,
@@ -162,7 +161,6 @@ class TradeLogger:
             ticker: Alert ticker (SPX, MES1, etc.)
             direction: Trade direction (bullish, bearish)
             raw_score: Original confidence score from indicator
-            qualified_score: Adjusted score after qualification
             tags: Qualification tags applied
             context_time: The logical time of the event
             nearest_support: Optional nearest support level info
@@ -171,12 +169,9 @@ class TradeLogger:
         Returns:
             UUID of the log entry, or None on failure
         """
-        delta = qualified_score - raw_score
-        delta_str = f"+{delta}" if delta >= 0 else str(delta)
-
         # Build main message
         parts = [f"QUALIFIED: {source} {ticker} {direction}"]
-        parts.append(f"{raw_score} → {qualified_score} ({delta_str})")
+        parts.append(f"raw_score={raw_score}")
 
         # Add tags if any
         if tags:

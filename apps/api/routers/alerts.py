@@ -18,7 +18,6 @@ from schemas.alerts import ManualAlertRequest
 from schemas.responses import AlertsHealthResponse, AlertsResponse, SourceFilterInfo
 from services.profile_config import get_profile_config_service
 from utils.dependencies import get_db, get_trading_engine_optional, get_tts, get_repositories
-from utils.transformers import get_confidence_level
 from utils.validation import parse_date_param
 
 
@@ -109,11 +108,6 @@ def _format_trade_alert(alert: dict[str, object]) -> dict[str, object]:
                 qd["qualification_trace"] = qualification_trace
             else:
                 alert_dict["qualification_details"] = {"qualification_trace": qualification_trace}
-
-    # Compute confidence level from qualified_score
-    qualified_score = alert_dict.get("qualified_score")
-    score_for_level = int(qualified_score) if isinstance(qualified_score, int | float) else None
-    alert_dict["confidence_level"] = get_confidence_level(score_for_level)
 
     alert_dict["alert_type"] = "trade"
     return alert_dict

@@ -253,8 +253,6 @@ class TradeService:
                 response["reason"] = result.reason.replace("_", " ")
             if result.trade_alert_qualification_id:
                 response["trade_alert_qualification_id"] = str(result.trade_alert_qualification_id)
-            if result.qualified_score is not None:
-                response["qualified_confidence"] = result.qualified_score
             if result.qualification_tags:
                 response["qualification_tags"] = result.qualification_tags
             if result.qualification_result:
@@ -270,7 +268,6 @@ class TradeService:
                 "action": "requires_confirmation",
                 "alert_id": str(result.alert_id),
                 "alert": result.alert,
-                "qualified_confidence": result.qualified_score,
                 "qualification_tags": result.qualification_tags,
                 "trade_alert_qualification_id": str(result.trade_alert_qualification_id)
                 if result.trade_alert_qualification_id
@@ -1944,7 +1941,6 @@ class TradeService:
                 ticker=ticker,
                 direction=direction,
                 raw_score=qualification_result.raw_score,
-                qualified_score=qualification_result.qualified_score,
                 tags=qualification_result.tags or [],
                 context_time=context_time,
                 nearest_support=qualification_result.nearest_support,
@@ -1978,9 +1974,6 @@ class TradeService:
         # Publish TradeOpenedEvent (subscribers handle WebSocket broadcast, TTS, positions snapshot)
         # Skip during backtesting to avoid noise
         if not is_backtest:
-            # Include qualified_score in trade for TTS formatter (avoids DB lookup in utils)
-            if qualification_result:
-                trade["qualified_score"] = qualification_result.qualified_score
             await get_event_bus().publish(
                 "TradeOpenedEvent",
                 TradeOpenedEvent(

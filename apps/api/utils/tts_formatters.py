@@ -13,22 +13,15 @@ def format_trade_open_for_tts(trade: TradeRow) -> str:
     Format trade open for TTS announcement.
 
     Args:
-        trade: Trade dict with keys: ticker, direction, entry_price,
-               and optionally qualified_score
+        trade: Trade dict with keys: ticker, direction, entry_price
 
     Returns:
         TTS-friendly string
     """
-    # Use qualified_score from trade dict if available
-    confidence_text = ""
-    qualified_score = trade.get("qualified_score")
-    if qualified_score is not None:
-        confidence_text = f"Confidence {qualified_score}. "
-
     ticker = trade.get("ticker", "futures")
     direction = trade.get("direction", "")
     entry_price = trade.get("entry_price", 0)
-    return f"Opened {ticker} {direction} at {entry_price:.2f}. {confidence_text}"
+    return f"Opened {ticker} {direction} at {entry_price:.2f}."
 
 
 def format_scale_out_for_tts(
