@@ -529,7 +529,8 @@ async def load_time_context(
                 volatility_percentile,
                 opinion_score,
                 overextension,
-                momentum_state
+                momentum_state,
+                price_structure
             FROM conditions
             WHERE ticker = $1
               AND DATE(created_at AT TIME ZONE $2) = $3
@@ -551,6 +552,7 @@ async def load_time_context(
             opinion_score=float(row["opinion_score"]) if row["opinion_score"] else None,
             overextension=float(row["overextension"]) if row["overextension"] else None,
             momentum_state=row["momentum_state"],
+            price_structure=row["price_structure"],
         )
         for row in conditions_raw
     ]

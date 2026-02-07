@@ -65,7 +65,6 @@ class TradeAlertProcessingResult:
     alert_id: Optional[UUID] = None
     trade_alert_qualification_id: Optional[UUID] = None
     reason: Optional[str] = None
-    qualified_score: Optional[int] = None
     qualification_tags: list[str] = field(default_factory=list)
     qualification_result: Optional[TradeAlertQualificationResult] = None
     alert: Optional[ParsedTradeAlertDict] = None  # Original alert data (for confirmation flow)
@@ -79,8 +78,6 @@ class TradeAlertProcessingResult:
             result["trade_alert_qualification_id"] = str(self.trade_alert_qualification_id)
         if self.reason:
             result["reason"] = self.reason
-        if self.qualified_score is not None:
-            result["qualified_score"] = self.qualified_score
         if self.qualification_tags:
             result["qualification_tags"] = self.qualification_tags
         if self.qualification_result:
@@ -235,8 +232,7 @@ class TradeAlertProcessingService:
         # =======================================================================
         raw_score = alert.get("raw_score", 0) or 0
         trade_alert_qualification_id = None
-        qualified_score = raw_score
-        qualification_tags = []
+        qualification_tags: list[str] = []
         qualification_result = None
 
         if raw_score > 0:
@@ -257,10 +253,10 @@ class TradeAlertProcessingService:
                 alert_id, raw_score, qualification_result
             )
 
-            qualified_score = qualification_result.qualified_score
             qualification_tags = qualification_result.tags
             log_info(
-                f"Alert qualification: {raw_score} → {qualified_score}, tags: {qualification_tags}"
+                f"Alert qualification: raw_score={raw_score}, action={qualification_result.action}, "
+                f"tags: {qualification_tags}"
             )
 
         # =======================================================================
@@ -281,7 +277,6 @@ class TradeAlertProcessingService:
                 alert_id=alert_id,
                 trade_alert_qualification_id=trade_alert_qualification_id,
                 reason=skip_reason,
-                qualified_score=qualified_score,
                 qualification_tags=qualification_tags,
                 qualification_result=qualification_result,
             )
@@ -297,16 +292,14 @@ class TradeAlertProcessingService:
                 alert_id=alert_id,
                 trade_alert_qualification_id=trade_alert_qualification_id,
                 reason=skip_reason,
-                qualified_score=qualified_score,
                 qualification_tags=qualification_tags,
                 qualification_result=qualification_result,
             )
 
-        # Check if qualifier says skip (e.g., hard rejections)
+        # Check if qualifier says skip (e.g., gate blocked)
         if qualification_result and qualification_result.action == "skip":
             log_debug(
-                f"Alert skipped: {raw_score} → {qualification_result.qualified_score}, "
-                f"reason: {qualification_result.skip_reason}"
+                f"Alert skipped: raw_score={raw_score}, reason: {qualification_result.skip_reason}"
             )
             return TradeAlertProcessingResult(
                 action="skip",
@@ -315,24 +308,6 @@ class TradeAlertProcessingService:
                 reason=qualification_result.skip_reason,
                 qualification_result=qualification_result,
             )
-
-        # Check minimum score threshold
-        if raw_score > 0:
-            min_score = self._qualification_config.get("min_qualified_trade_alert_score", 70)
-            if qualified_score < min_score:
-                skip_reason = f"score_below_minimum_{min_score}"
-                log_debug(f"Alert below minimum score: {qualified_score} < {min_score}")
-                if trade_alert_qualification_id:
-                    await self.alert_repo.set_trade_skip_reason(alert_id, skip_reason)
-                return TradeAlertProcessingResult(
-                    action="skip",
-                    alert_id=alert_id,
-                    trade_alert_qualification_id=trade_alert_qualification_id,
-                    reason=skip_reason,
-                    qualified_score=qualified_score,
-                    qualification_tags=qualification_tags,
-                    qualification_result=qualification_result,
-                )
 
         # Fetch management settings from profile (used for max trades and last entry)
         profile_config_service = get_profile_config_service()
@@ -358,7 +333,6 @@ class TradeAlertProcessingService:
                     alert_id=alert_id,
                     trade_alert_qualification_id=trade_alert_qualification_id,
                     reason=skip_reason,
-                    qualified_score=qualified_score,
                     qualification_tags=qualification_tags,
                     qualification_result=qualification_result,
                 )
@@ -371,7 +345,6 @@ class TradeAlertProcessingService:
                 alert_id=alert_id,
                 trade_alert_qualification_id=trade_alert_qualification_id,
                 reason="past_last_entry_time",
-                qualified_score=qualified_score,
                 qualification_tags=qualification_tags,
                 qualification_result=qualification_result,
                 alert=alert,
@@ -384,7 +357,6 @@ class TradeAlertProcessingService:
                 alert_id=alert_id,
                 trade_alert_qualification_id=trade_alert_qualification_id,
                 reason="require_approval_enabled",
-                qualified_score=qualified_score,
                 qualification_tags=qualification_tags,
                 qualification_result=qualification_result,
                 alert=alert,
@@ -395,7 +367,6 @@ class TradeAlertProcessingService:
             action="ready_to_trade",
             alert_id=alert_id,
             trade_alert_qualification_id=trade_alert_qualification_id,
-            qualified_score=qualified_score,
             qualification_tags=qualification_tags,
             qualification_result=qualification_result,
             alert=alert,
