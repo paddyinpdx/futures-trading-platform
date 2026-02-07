@@ -142,7 +142,7 @@ async def handle_context_alert(
             )
         return {"status": "ok", "type": "zone_fill", "zone_type": zone_type or "unknown"}
 
-    # Handle market conditions (from conditions-0dte indicator)
+    # Handle market conditions (COND alerts)
     if parsed["type"] == "market_conditions":
         cond_parsed = cast(ParsedConditionsAlertDict, parsed)
         # Build typed ConditionsInputDict from parsed data

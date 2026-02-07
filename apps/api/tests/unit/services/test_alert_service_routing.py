@@ -271,7 +271,7 @@ class TestContextAlertRouting:
         COND (market conditions) alert should be stored in conditions table.
         """
         ticker = "SPX"
-        source = "conditions-0dte"
+        source = "COND"
 
         repo = ConditionsRepository(db)
         await repo.insert(

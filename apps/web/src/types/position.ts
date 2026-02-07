@@ -62,6 +62,7 @@ export interface Position {
   realized_pnl_dollars?: number // Sum of P&L from partial exits
   exits?: PartialExit[] // For closed trades (all exits)
   scale_out_targets?: ScaleOutTarget[] // Tiered take profit targets
+  backtest_run_id?: string | null
 }
 
 export interface PositionsPnL {

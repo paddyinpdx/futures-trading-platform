@@ -14,7 +14,6 @@ Endpoints:
 
 import csv
 import io
-import re
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Literal, Optional, cast
@@ -123,36 +122,6 @@ def detect_type_from_source_prefix(message: str) -> Optional[DataType]:
         source = first_field.upper()
 
     return SOURCE_TO_TYPE.get(source)
-
-
-def detect_data_type_from_filename(filename: str) -> Optional[DataType]:
-    """
-    Detect data type from TradingView Pine Logs filename pattern.
-    Format: pine-logs-{INDICATOR_NAME}_{ID}.csv
-    """
-    base = filename.lower()
-
-    # Match pattern: pine-logs-{NAME}_{DIGITS}.csv
-    match = re.match(r"pine-logs-(.+?)_\d+\.csv", base, re.IGNORECASE)
-    if not match:
-        return None
-
-    indicator_name = match.group(1).strip().lower()
-
-    # Map indicator names to data types
-    if "reversal" in indicator_name or indicator_name.startswith("pb "):
-        return "trade_alerts"
-    elif "fvg" in indicator_name or "zone" in indicator_name:
-        return "zones"
-    elif "condition" in indicator_name or "market" in indicator_name:
-        return "conditions"
-    elif "level-alert" in indicator_name or "level_alert" in indicator_name:
-        # Level alerts (e.g., "approaching halfback") - must check before levels
-        return "level_alerts"
-    elif "mpl" in indicator_name or "kdl" in indicator_name or "level" in indicator_name:
-        return "levels"
-
-    return None
 
 
 def parse_csv_rows(
@@ -435,8 +404,9 @@ def parse_row_by_type(
 
     elif data_type == "conditions":
         # Format: source,ticker,opinion,overext,mom,vol,price_dev,vol_surge,structure,time_mult,session_pct
+        #   [,adx,adx_exhausted,chop,bull_fading,bear_fading]  (optional new fields)
         if len(parts) < 11:
-            raise ValueError(f"Expected 11 fields, got {len(parts)}")
+            raise ValueError(f"Expected at least 11 fields, got {len(parts)}")
 
         source = parts[0]
         ticker = parts[1].replace("!", "")
@@ -451,6 +421,13 @@ def parse_row_by_type(
             price_structure = parts[8] if parts[8] else None
             time_multiplier = float(parts[9]) if parts[9] else None
             session_progress = int(float(parts[10])) if parts[10] else None
+
+            # New fields (v26+): adx, adx_exhausted, choppiness, bull/bear conviction fading
+            adx = float(parts[11]) if len(parts) > 11 and parts[11] else None
+            adx_exhausted = parts[12] == "1" if len(parts) > 12 and parts[12] else None
+            choppiness = float(parts[13]) if len(parts) > 13 and parts[13] else None
+            bull_conviction_fading = parts[14] == "1" if len(parts) > 14 and parts[14] else None
+            bear_conviction_fading = parts[15] == "1" if len(parts) > 15 and parts[15] else None
         except (ValueError, IndexError) as e:
             raise ValueError(f"Invalid condition value: {e}")
 
@@ -468,11 +445,11 @@ def parse_row_by_type(
             session_progress=session_progress,
             source=source,
             tv_alert_message=message,
-            adx=None,
-            adx_exhausted=None,
-            choppiness=None,
-            bull_conviction_fading=None,
-            bear_conviction_fading=None,
+            adx=adx,
+            adx_exhausted=adx_exhausted,
+            choppiness=choppiness,
+            bull_conviction_fading=bull_conviction_fading,
+            bear_conviction_fading=bear_conviction_fading,
         )
 
     elif data_type == "level_alerts":
@@ -521,12 +498,9 @@ async def preview_csv_upload(
     """
     content = (await file.read()).decode("utf-8")
 
-    # Auto-detect type if not provided
+    # Auto-detect type from source prefix in each row if not provided
     if not data_type:
-        data_type = detect_data_type_from_filename(file.filename or "")
-        if not data_type:
-            # Try auto mode - detect from source prefix
-            data_type = "auto"
+        data_type = "auto"
 
     parsed_rows_by_type, settings, errors = parse_csv_rows(content, data_type)
 
@@ -746,9 +720,10 @@ async def insert_rows_by_type(
                 INSERT INTO conditions (
                     created_at, ticker, opinion_score, overextension, momentum_state,
                     volatility_percentile, price_deviation, volume_surge, price_structure,
-                    time_multiplier, session_progress, source, tv_alert_message
+                    time_multiplier, session_progress, source, tv_alert_message,
+                    adx, adx_exhausted, choppiness, bull_conviction_fading, bear_conviction_fading
                 )
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
                 ON CONFLICT DO NOTHING
                 """,
                 cond_row["created_at"],
@@ -764,6 +739,11 @@ async def insert_rows_by_type(
                 cond_row["session_progress"],
                 cond_row["source"],
                 cond_row["tv_alert_message"],
+                cond_row["adx"],
+                cond_row["adx_exhausted"],
+                cond_row["choppiness"],
+                cond_row["bull_conviction_fading"],
+                cond_row["bear_conviction_fading"],
             )
             if "INSERT 0 1" in result:
                 inserted += 1
@@ -816,12 +796,9 @@ async def commit_csv_upload(
     """
     content = (await file.read()).decode("utf-8")
 
-    # Auto-detect type if not provided
+    # Auto-detect type from source prefix in each row if not provided
     if not data_type:
-        data_type = detect_data_type_from_filename(file.filename or "")
-        if not data_type:
-            # Try auto mode - detect from source prefix
-            data_type = "auto"
+        data_type = "auto"
 
     parsed_rows_by_type, settings, parse_errors = parse_csv_rows(content, data_type)
 

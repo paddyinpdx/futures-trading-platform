@@ -15,7 +15,7 @@ interface QualificationStep {
   reported_at?: string | null
 }
 
-interface QualificationTrace {
+export interface QualificationTrace {
   signal: {
     direction: string
     original_confidence: number

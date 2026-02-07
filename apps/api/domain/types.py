@@ -464,7 +464,7 @@ class ParsedConditionsAlertDict(TypedDict, total=False):
     """
     Output of _parse_conditions_alert() for COND alerts.
 
-    Market conditions from conditions-0dte indicator. type is always "market_conditions".
+    Market conditions from COND alerts. type is always "market_conditions".
     """
 
     type: str  # "market_conditions"
@@ -474,7 +474,7 @@ class ParsedConditionsAlertDict(TypedDict, total=False):
     momentum_state: str
     volatility_percentile: int
     price_deviation: float
-    source: str  # "conditions-0dte"
+    source: str  # "COND"
     # Optional fields (newer enhanced version)
     volume_surge: bool
     price_structure: str

@@ -12,7 +12,7 @@ export function formatExitReason(reason: string): string {
     breakeven: 'BE Stop',
     breakeven_exit: 'BE Stop',
     trailing_stop: 'Trailing Stop',
-    ema_exit: 'Lost EMA',
+    ema_exit: 'Lost 5m 8 EMA',
     lost_ema: 'Lost 5m 8 EMA',
     eod_close: 'EOD Close',
     manual: 'Manual',

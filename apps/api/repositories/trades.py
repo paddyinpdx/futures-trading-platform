@@ -109,7 +109,9 @@ class TradeRepository(BaseRepository):
             t.peak_pnl_pct, t.max_drawdown_pct, t.price_source,
             t.quantity, t.exit_settings,
             t.initial_quantity, t.remaining_quantity,
+            t.backtest_run_id,
             c.qualification_details,
+            c.qualification_trace,
             ta.source as alert_source
         FROM trades t
         LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
@@ -152,6 +154,7 @@ class TradeRepository(BaseRepository):
                 SELECT
                     t.*,
                     c.qualification_details,
+                    c.qualification_trace,
                     ta.source as alert_source
                 FROM trades t
                 LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
@@ -165,6 +168,7 @@ class TradeRepository(BaseRepository):
                 SELECT
                     t.*,
                     c.qualification_details,
+                    c.qualification_trace,
                     ta.source as alert_source
                 FROM trades t
                 LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
@@ -192,6 +196,7 @@ class TradeRepository(BaseRepository):
                 SELECT
                     t.*,
                     c.qualification_details,
+                    c.qualification_trace,
                     ta.source as alert_source
                 FROM trades t
                 LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
@@ -207,6 +212,7 @@ class TradeRepository(BaseRepository):
                 SELECT
                     t.*,
                     c.qualification_details,
+                    c.qualification_trace,
                     ta.source as alert_source
                 FROM trades t
                 LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
@@ -234,6 +240,7 @@ class TradeRepository(BaseRepository):
                 SELECT
                     t.*,
                     c.qualification_details,
+                    c.qualification_trace,
                     ta.source as alert_source
                 FROM trades t
                 LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
@@ -249,6 +256,7 @@ class TradeRepository(BaseRepository):
                 SELECT
                     t.*,
                     c.qualification_details,
+                    c.qualification_trace,
                     ta.source as alert_source
                 FROM trades t
                 LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
@@ -314,6 +322,7 @@ class TradeRepository(BaseRepository):
                 SELECT
                     t.*,
                     c.qualification_details,
+                    c.qualification_trace,
                     ta.source as alert_source
                 FROM trades t
                 LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
@@ -327,6 +336,7 @@ class TradeRepository(BaseRepository):
                 SELECT
                     t.*,
                     c.qualification_details,
+                    c.qualification_trace,
                     ta.source as alert_source
                 FROM trades t
                 LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id

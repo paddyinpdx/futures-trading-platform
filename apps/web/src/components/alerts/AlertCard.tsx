@@ -1,13 +1,15 @@
 import type { Alert } from '@/api/types'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
-import { Info } from 'lucide-react'
+import { getAlertTypeBadgeClasses } from '@/utils/alertTypes'
 import { useState } from 'react'
 import { QualificationTable } from './QualificationTable'
 
 interface AlertCardProps {
   alert: Alert
 }
+
+const TRADE_ALERT_SOURCES = new Set(['REV', 'REVM', 'MAC', 'ORB', 'HLS', 'FVGREV'])
 
 interface AlertStyle {
   badge?: { icon: string; label: string; color: string }
@@ -34,8 +36,25 @@ export function AlertCard({ alert }: AlertCardProps) {
       : alert.qualification_details
     : null
 
-  // Determine alert style based on message content
+  // For trade alerts, use the shared alert type map
+  const isTradeAlert = TRADE_ALERT_SOURCES.has(alert.source?.toUpperCase?.() ?? '')
+
+  // Determine alert style based on source (trade alerts) or message content (other alerts)
   const getAlertStyle = (): AlertStyle => {
+    // Trade alerts: use source-based badge with direction-tinted background
+    if (isTradeAlert) {
+      const badge = getAlertTypeBadgeClasses(alert.source, alert.direction)
+      return {
+        badge: {
+          icon: badge.icon,
+          label: badge.label,
+          color: cn(badge.bgColor, badge.textColor, 'border', badge.borderColor),
+        },
+        borderColor: isBullish ? 'border-l-green-500' : 'border-l-red-500',
+        bgColor: isBullish ? 'bg-green-500/5' : 'bg-red-500/5',
+      }
+    }
+
     // Golden Cross
     if (msg.includes('golden cross')) {
       return {
@@ -59,30 +78,6 @@ export function AlertCard({ alert }: AlertCardProps) {
         },
         borderColor: 'border-l-gray-500',
         bgColor: 'bg-gray-500/5',
-      }
-    }
-
-    // Opening Range Breakout
-    if (msg.includes('orb|')) {
-      const orbColor = isBullish
-        ? 'bg-green-500/20 text-green-700 dark:text-green-400 border-green-500/30'
-        : 'bg-red-500/20 text-red-700 dark:text-red-400 border-red-500/30'
-      return {
-        badge: { icon: '🎆', label: 'ORB', color: orbColor },
-        borderColor: isBullish ? 'border-l-green-500' : 'border-l-red-500',
-        bgColor: isBullish ? 'bg-green-500/5' : 'bg-red-500/5',
-      }
-    }
-
-    // HLS - Prior RTH High/Low Scalp (internal level touch alerts)
-    if (msg.includes('hls|')) {
-      const hlsColor = isBullish
-        ? 'bg-teal-500/20 text-teal-700 dark:text-teal-400 border-teal-500/30'
-        : 'bg-amber-500/20 text-amber-700 dark:text-amber-400 border-amber-500/30'
-      return {
-        badge: { icon: '📍', label: 'HLS', color: hlsColor },
-        borderColor: isBullish ? 'border-l-teal-500' : 'border-l-amber-500',
-        bgColor: isBullish ? 'bg-teal-500/5' : 'bg-amber-500/5',
       }
     }
 
@@ -181,7 +176,7 @@ export function AlertCard({ alert }: AlertCardProps) {
       }
     }
 
-    // Bullish/Bearish trade alerts
+    // Bullish/Bearish fallback for non-trade alerts
     if (isBullish) {
       return {
         badge: {
@@ -220,6 +215,11 @@ export function AlertCard({ alert }: AlertCardProps) {
 
   const style = getAlertStyle()
 
+  // Qualification badge: green if qualified (action=trade), red if disqualified (action=skip)
+  const hasQualTrace = !!qualificationDetails?.qualification_trace
+  const qualAction = qualificationDetails?.action
+  const qualIsPass = qualAction === 'trade'
+
   return (
     <div
       className={cn(
@@ -246,7 +246,8 @@ export function AlertCard({ alert }: AlertCardProps) {
             style.badge.color,
           )}
         >
-          {style.badge.icon} {style.badge.label}
+          {style.badge.icon}
+          <span className='ml-1'>{style.badge.label}</span>
         </span>
       )}
 
@@ -264,19 +265,24 @@ export function AlertCard({ alert }: AlertCardProps) {
         ID: {alert.id.split('-')[0]}
       </button>
 
-      {/* Qualification Details Button */}
-      {qualificationDetails?.qualification_trace && (
+      {/* Qualification Badge */}
+      {hasQualTrace && (
         <button
           onClick={() => setShowQualification(true)}
-          className='inline-flex items-center justify-center w-4 h-4 rounded-full bg-blue-500/20 text-blue-600 cursor-pointer hover:bg-blue-500/30 transition-colors'
+          className={cn(
+            'px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap border cursor-pointer transition-colors',
+            qualIsPass
+              ? 'bg-green-500/20 text-green-600 dark:text-green-400 border-green-500/30 hover:bg-green-500/30'
+              : 'bg-red-500/20 text-red-600 dark:text-red-400 border-red-500/30 hover:bg-red-500/30',
+          )}
           title='View qualification details'
         >
-          <Info className='w-3 h-3' />
+          {qualIsPass ? 'Qual ✓' : 'Qual ✗'}
         </button>
       )}
 
       {/* Qualification Table Dialog */}
-      {qualificationDetails?.qualification_trace && (
+      {hasQualTrace && (
         <QualificationTable
           trace={qualificationDetails.qualification_trace}
           isOpen={showQualification}

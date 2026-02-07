@@ -191,6 +191,19 @@ def transform_scale_out_fields(
     return result
 
 
+def _merge_qualification_trace(
+    details: Optional[dict[str, Any]],
+    trace: Optional[dict[str, Any]],
+) -> Optional[dict[str, Any]]:
+    """Merge qualification_trace (separate DB column) into qualification_details."""
+    if not trace:
+        return details
+    if details:
+        details["qualification_trace"] = trace
+        return details
+    return {"qualification_trace": trace}
+
+
 def transform_base_trade_fields(trade: TradeRow) -> dict[str, Any]:
     """
     Transform common trade fields shared by all endpoints.
@@ -214,7 +227,10 @@ def transform_base_trade_fields(trade: TradeRow) -> dict[str, Any]:
         "is_live": trade.get("live", False),
         "tags": format_tags(trade.get("tags")),
         "manual": trade.get("manual", False),
-        "qualification_details": safe_jsonb(trade.get("qualification_details")),
+        "qualification_details": _merge_qualification_trace(
+            safe_jsonb(trade.get("qualification_details")),
+            safe_jsonb(trade.get("qualification_trace")),
+        ),
         "alert_source": trade.get("alert_source"),
         "price_source": trade.get("price_source", "live"),
         # Instrument type and contract multiplier (derived from ticker)
@@ -222,6 +238,7 @@ def transform_base_trade_fields(trade: TradeRow) -> dict[str, Any]:
         "contract_multiplier": get_contract_multiplier(ticker),
         "quantity": trade.get("quantity", 1),
         "initial_quantity": trade.get("initial_quantity") or trade.get("quantity", 1),
+        "backtest_run_id": str(trade["backtest_run_id"]) if trade.get("backtest_run_id") else None,
     }
 
 

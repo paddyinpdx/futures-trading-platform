@@ -641,7 +641,7 @@ def _parse_conditions_alert(
     ticker: str, parts: list[str], message: str = ""
 ) -> Optional[ParsedConditionsAlertDict]:
     """
-    Parse COND alert (market conditions from conditions-0dte indicator).
+    Parse COND alert (market conditions).
 
     Format: COND|ticker|opinion:6.5|overext:1.8|mom:BearDecel|vol:65|price_dev:1.2
     """
@@ -672,7 +672,7 @@ def _parse_conditions_alert(
             "momentum_state": metrics["mom"],
             "volatility_percentile": int(metrics["vol"]),
             "price_deviation": float(metrics["price_dev"]),
-            "source": "conditions-0dte",
+            "source": "COND",
         }
 
         # Optional fields (new in enhanced version)

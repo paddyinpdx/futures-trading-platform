@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { type PendingOrder, usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
+import { ALERT_TYPE_MAP, getAlertTypeColor } from '@/utils/alertTypes'
 import { formatExitReason, getExitReasonColor } from '@/utils/exitReasons'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
@@ -229,6 +230,35 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         </Card>
       </div>
 
+      {/* Trade Alert Types - show when there are closed positions */}
+      {displayedClosedPositions.length > 0 && (() => {
+        const typeCounts: Record<string, number> = {}
+        for (const pos of displayedClosedPositions) {
+          const source = pos.alert_source || 'Manual'
+          typeCounts[source] = (typeCounts[source] || 0) + 1
+        }
+        return Object.keys(typeCounts).length > 0 && (
+          <Card>
+            <CardContent className='py-4'>
+              <div className='flex flex-wrap items-center gap-x-6 gap-y-2'>
+                <span className='font-semibold'>Trade Alert Types</span>
+                {Object.entries(typeCounts)
+                  .sort(([, a], [, b]) => b - a)
+                  .map(([source, count]) => {
+                    const info = ALERT_TYPE_MAP[source.toUpperCase()]
+                    const icon = info?.icon ?? '📢'
+                    return (
+                      <span key={source} className={getAlertTypeColor(source)}>
+                        {icon} {source}: {count}
+                      </span>
+                    )
+                  })}
+              </div>
+            </CardContent>
+          </Card>
+        )
+      })()}
+
       {/* Exit Breakdown - show when there are closed positions */}
       {stats?.exit_breakdown && Object.keys(stats.exit_breakdown).length > 0 && (
         <Card>
@@ -315,9 +345,35 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
       {displayedClosedPositions.length > 0
         ? (
           <div>
-            <h2 className='text-2xl font-bold mb-4'>
-              {isToday ? 'Closed Positions' : 'Trades'}
-            </h2>
+            <div className='flex items-center gap-3 mb-4'>
+              <h2 className='text-2xl font-bold'>
+                {isToday ? 'Closed Positions' : 'Trades'}
+              </h2>
+              {(() => {
+                const btPositions = displayedClosedPositions.filter(p => p.backtest_run_id)
+                const nonBtPositions = displayedClosedPositions.filter(p => !p.backtest_run_id)
+                if (btPositions.length === 0) return null
+                const btId = btPositions[0].backtest_run_id!
+                return (
+                  <div className='flex items-center gap-2'>
+                    <span
+                      className='text-[10px] font-mono px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-400 border border-purple-500/20 cursor-pointer hover:text-purple-300 transition-colors'
+                      onClick={() => navigator.clipboard.writeText(btId)}
+                      title={`Backtest: ${btId}`}
+                    >
+                      BT: {btId.substring(0, 8)}
+                    </span>
+                    {nonBtPositions.length > 0 && (
+                      <span className='text-[10px] font-mono px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20'>
+                        +{nonBtPositions.length} {nonBtPositions.some(p => p.is_live)
+                          ? 'LIVE'
+                          : 'SIM'}
+                      </span>
+                    )}
+                  </div>
+                )
+              })()}
+            </div>
             <div className='grid gap-4 md:grid-cols-2 lg:grid-cols-3'>
               {displayedClosedPositions.map((position) => (
                 <PositionCard

@@ -1,14 +1,15 @@
 import { api } from '@/api/client'
 import type { PartialExit, Position, ScaleOutTarget } from '@/api/types'
+import { QualificationTable, type QualificationTrace } from '@/components/alerts/QualificationTable'
 import { PriceAge } from '@/components/common/PriceAge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
-import { formatPrice } from '@/lib/utils'
+import { cn, formatPrice } from '@/lib/utils'
+import { getAlertTypeBadgeClasses } from '@/utils/alertTypes'
 import { formatExitReason, getExitReasonColor } from '@/utils/exitReasons'
 import { FileText } from 'lucide-react'
 import { useState } from 'react'
-import { DirectionBadge } from './DirectionBadge'
 import { PnLDisplay } from './PnLDisplay'
 import { PriceTargetEditor } from './PriceTargetEditor'
 import { TradeLogsDialog } from './TradeLogsDialog'
@@ -74,6 +75,7 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
   const [showPriceEditor, setShowPriceEditor] = useState(false)
   const [priceEditorMode, setPriceEditorMode] = useState<'target' | 'stop'>('target')
   const [showLogs, setShowLogs] = useState(false)
+  const [showQualification, setShowQualification] = useState(false)
 
   const direction = position.direction
   // For closed trades with exits breakdown, hide redundant Exit/Target/Stop/ExitReason sections
@@ -161,7 +163,49 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
               LIVE
             </span>
           )}
-          <DirectionBadge direction={direction} />
+          {position.alert_source
+            ? (() => {
+              const badge = getAlertTypeBadgeClasses(position.alert_source, direction)
+              return (
+                <span
+                  className={cn(
+                    'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium border',
+                    badge.bgColor,
+                    badge.textColor,
+                    badge.borderColor,
+                  )}
+                >
+                  {badge.icon}
+                  <span className='ml-1'>{badge.label}</span>
+                </span>
+              )
+            })()
+            : (
+              <span className='inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium bg-slate-500/20 text-slate-400 border border-slate-500/30'>
+                Manual
+              </span>
+            )}
+          {(() => {
+            const qualDetails = position.qualification_details
+            const qualTrace = qualDetails?.qualification_trace
+            if (!qualTrace) return null
+            const qualAction = (qualDetails as Record<string, unknown>)?.action
+            const qualIsPass = qualAction === 'trade'
+            return (
+              <button
+                onClick={() => setShowQualification(true)}
+                className={cn(
+                  'px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap border cursor-pointer transition-colors',
+                  qualIsPass
+                    ? 'bg-green-500/20 text-green-600 dark:text-green-400 border-green-500/30 hover:bg-green-500/30'
+                    : 'bg-red-500/20 text-red-600 dark:text-red-400 border-red-500/30 hover:bg-red-500/30',
+                )}
+                title='View qualification details'
+              >
+                {qualIsPass ? 'Qual ✓' : 'Qual ✗'}
+              </button>
+            )
+          })()}
         </div>
       </CardHeader>
       <CardContent>
@@ -559,7 +603,9 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
             ? (
               <div className='text-sm'>
                 <p className='text-muted-foreground'>Exit Reason</p>
-                <p className='font-medium'>{formatExitReason(position.exit_reason || '')}</p>
+                <p className={cn('font-medium', getExitReasonColor(position.exit_reason || ''))}>
+                  {formatExitReason(position.exit_reason || '')}
+                </p>
               </div>
             )
             : !isClosed
@@ -613,6 +659,15 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
         tradeId={position.id}
         ticker={position.ticker}
       />
+
+      {position.qualification_details?.qualification_trace && (
+        <QualificationTable
+          trace={position.qualification_details.qualification_trace as QualificationTrace}
+          isOpen={showQualification}
+          onClose={() => setShowQualification(false)}
+          ticker={position.ticker}
+        />
+      )}
     </Card>
   )
 }

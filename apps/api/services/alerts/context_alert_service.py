@@ -257,7 +257,7 @@ class ContextAlertService:
         Args:
             ticker: Ticker symbol
             conditions: Conditions dict with opinion_score, momentum_state, etc.
-            source: Alert source (conditions-0dte)
+            source: Alert source (COND)
             message: Original alert message
 
         Returns:
