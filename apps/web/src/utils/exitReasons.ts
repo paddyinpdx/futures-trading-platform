@@ -9,10 +9,10 @@ export function formatExitReason(reason: string): string {
   const labels: Record<string, string> = {
     target: 'Take Profit',
     stop_loss: 'Stop Loss',
-    breakeven: 'Breakeven Exit',
-    breakeven_exit: 'Breakeven Exit', // Legacy: historical trades may use this reason
+    breakeven: 'BE Stop',
+    breakeven_exit: 'BE Stop',
     trailing_stop: 'Trailing Stop',
-    ema_exit: 'EMA Exit',
+    ema_exit: 'Lost EMA',
     lost_ema: 'Lost 5m 8 EMA',
     eod_close: 'EOD Close',
     manual: 'Manual',
@@ -21,7 +21,7 @@ export function formatExitReason(reason: string): string {
     target_1: 'Target 1',
     target_2: 'Target 2',
     target_3: 'Target 3',
-    runner_be_exit: 'Runner BE Exit',
+    runner_be_exit: 'Runner BE Stop',
     scale_out: 'Scale Out',
   }
   return labels[reason] || reason.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())
