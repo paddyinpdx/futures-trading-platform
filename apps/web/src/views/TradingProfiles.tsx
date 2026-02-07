@@ -970,7 +970,7 @@ export function TradingProfiles() {
                       Opening Range Breakout (ORB)
                     </label>
 
-                    {/* Prior RTH High/Low Scalp (internal, MES1 only) */}
+                    {/* Prior RTH High/Low Scalp */}
                     <label className='flex items-center gap-2 text-sm'>
                       <input
                         type='checkbox'
@@ -979,7 +979,6 @@ export function TradingProfiles() {
                         className='h-4 w-4'
                       />
                       Prior RTH High/Low Scalp (HLS)
-                      <span className='text-xs text-muted-foreground'>(MES1 only)</span>
                     </label>
 
                     {/* FVG Reversal */}
